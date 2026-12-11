@@ -29,9 +29,9 @@ beforeAll(async () => {
   browser = await launchEdge();
   page = await browser.newPage({ viewport: WIDE });
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
   await send(page, "write a long answer");
-  await waitForText(page, ".reply .md", "Paragraph 160.", 20_000);
+  await waitForText(page, ".reply .md", "Paragraph 160.");
   await waitForCount(page, ".composer-stop", 0);
 }, 60_000);
 
@@ -114,7 +114,7 @@ test("small touchpad steps up while a reply streams leave the end and stay", asy
   const target = chat();
   await toEnd(target);
   await send(target, "stream another long answer");
-  await waitForText(target, ".reply .md", "Stream line 010.", 20_000);
+  await waitForText(target, ".reply .md", "Stream line 010.");
   expect((await column(target)).pill).toBe(false);
   await pointAtChat(target);
   for (let step = 0; step < 16; step += 1) {

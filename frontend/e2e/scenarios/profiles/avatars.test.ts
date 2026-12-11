@@ -140,13 +140,8 @@ async function saveTopLeftQuadrant(
   });
 
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await dialog.waitFor({ state: "detached", timeout: 20_000 });
-  await waitForText(
-    page,
-    `[data-setting-key="${settingKey}"] .settings-row-saved`,
-    "Saved",
-    20_000,
-  );
+  await dialog.waitFor({ state: "detached" });
+  await waitForText(page, `[data-setting-key="${settingKey}"] .settings-row-saved`, "Saved");
 
   const saved = await page.evaluate(async (key) => {
     const token = sessionStorage.getItem("viki.token");

@@ -123,7 +123,7 @@ test("an attached excerpt shows its chip with a character count and comes back a
 
   await send(page, "Tell me about this excerpt");
   const cite = page.locator(".user-turn details.excerpt-cite");
-  await cite.waitFor({ timeout: 15_000 });
+  await cite.waitFor();
   expect(await cite.getAttribute("data-ref")).toBe(NOTE);
   expect(await cite.locator("summary").textContent()).toBe(`Excerpt: ${NOTE} (lines 1–3)`);
   await page.close();

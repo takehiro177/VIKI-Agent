@@ -93,7 +93,7 @@ test(
         .click({ timeout: 30_000 });
 
       // The save is immediate; the 10 s undo window only delays a Bot's wake, which Approve skips.
-      await expect.poll(cardStatus, { timeout: 15_000 }).toBe("done");
+      await expect.poll(cardStatus).toBe("done");
     } finally {
       await page.close();
     }

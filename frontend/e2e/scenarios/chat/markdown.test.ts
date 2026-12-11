@@ -45,7 +45,7 @@ test("markdown past the depth bound renders plain, in a real Edge window, withou
     workerUrls.push(worker.url());
   });
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
 
   // Turn 1: one delta already past the bound. The wait keys on the settled reason so it is
   // never true before the depth-exceeded parse result has landed.
@@ -54,7 +54,6 @@ test("markdown past the depth bound renders plain, in a real Edge window, withou
     ([want]: [string]) =>
       (document.querySelector('.reply .md-plain[data-reason="depth"]')?.textContent ?? "") === want,
     [LINE1] as [string],
-    { timeout: 15_000 },
   );
   expect(await page.locator(".reply .md ul").count()).toBe(0);
   expect(crashed).toBe(false);
@@ -66,23 +65,18 @@ test("markdown past the depth bound renders plain, in a real Edge window, withou
       (document.querySelectorAll('.reply .md-plain[data-reason="depth"]')[1]?.textContent ?? "") ===
       want,
     [LINE2] as [string],
-    { timeout: 15_000 },
   );
   expect(crashed).toBe(false);
 
   // Turn 3: an ordinary reply. Structure, not text: the worker parse still renders a real tree.
   await send(page, "depth 3");
-  await page.waitForFunction(
-    () => {
-      const strongs = [...document.querySelectorAll(".reply .md strong")];
-      const third = document.querySelectorAll(".reply .md")[2];
-      return (
-        strongs.some((node) => node.textContent === "b") && (third?.textContent ?? "").includes("©")
-      );
-    },
-    undefined,
-    { timeout: 15_000 },
-  );
+  await page.waitForFunction(() => {
+    const strongs = [...document.querySelectorAll(".reply .md strong")];
+    const third = document.querySelectorAll(".reply .md")[2];
+    return (
+      strongs.some((node) => node.textContent === "b") && (third?.textContent ?? "").includes("©")
+    );
+  });
   expect(crashed).toBe(false);
   expect(workerUrls.some((url) => url.includes("markdown.worker"))).toBe(true);
 

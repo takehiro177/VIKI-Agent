@@ -161,11 +161,9 @@ test("create on a clean profile writes the vault, adds the team's Bots, selects 
   expect(readdirSync(created)).toContain("Welcome.md");
 
   // fillStarterTeam (seatBots.ts) fires alongside the select, once Create resolves: one seat at
-  // a time, sequentially, so this allows up to 15s for every seat to land before asserting.
+  // a time, sequentially, so this waits for every seat to land before asserting.
   await expect
-    .poll(async () => ((await privateJson("/api/v2/bots")).bots as unknown[]).length, {
-      timeout: 15_000,
-    })
+    .poll(async () => ((await privateJson("/api/v2/bots")).bots as unknown[]).length)
     .toBe(TEAM_PROFILE_IDS.length);
   const teamBots = (await privateJson("/api/v2/bots")).bots as Array<{
     profile_id: string;
@@ -196,7 +194,7 @@ test("create on a clean profile writes the vault, adds the team's Bots, selects 
   // opens a new editor key, and a saved draft comes back only by an explicit choice — but it
   // is still saved, and the recovery disclosure is where the user gets it back.
   await page.locator(".draft-recovery summary").click();
-  await page.locator(".draft-recovery-list li").first().waitFor({ timeout: 15_000 });
+  await page.locator(".draft-recovery-list li").first().waitFor();
   expect(await page.locator(".draft-recovery-list li").count()).toBeGreaterThan(0);
 
   await page.close();

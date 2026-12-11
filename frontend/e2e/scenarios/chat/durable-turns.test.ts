@@ -71,7 +71,7 @@ async function openComposer(started: Server): Promise<Page> {
     response.url().endsWith("/api/v2/attachment-capabilities"),
   );
   await page.goto(appUrl(started.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
   await settings;
   await capabilities;
   return page;
@@ -121,7 +121,7 @@ test("a lost command POST response leaves exactly one command and one turn after
   });
   const box = page.getByLabel("Message", { exact: true });
   await box.fill("a lost response prompt");
-  await page.locator(".composer-submit:not([disabled])").waitFor({ timeout: 15_000 });
+  await page.locator(".composer-submit:not([disabled])").waitFor();
   await box.press("Enter");
   await waitForText(page, ".reply .md", FIRST_REPLY);
 
@@ -143,7 +143,7 @@ test("a double Enter gives exactly one command POST", async () => {
   );
   const box = page.getByLabel("Message", { exact: true });
   await box.fill("double enter prompt");
-  await page.locator(".composer-submit:not([disabled])").waitFor({ timeout: 15_000 });
+  await page.locator(".composer-submit:not([disabled])").waitFor();
   // Two presses back to back, with no wait between them: the second must land while the first
   // send is still in flight, which is exactly the race `sending.current` in Composer exists for.
   await Promise.all([box.press("Enter"), box.press("Enter")]);

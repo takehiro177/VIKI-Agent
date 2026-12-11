@@ -75,7 +75,7 @@ async function open(size: Size): Promise<Page> {
     (response) => new URL(response.url()).pathname === "/api/v2/settings",
   );
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
   await settings;
   await page.waitForFunction(
     (wanted) => document.documentElement.style.getPropertyValue("--font-scale") === wanted,

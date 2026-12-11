@@ -61,7 +61,6 @@ function postedApproval(page: Page) {
   return page.waitForResponse(
     (response) =>
       response.request().method() === "POST" && response.url().endsWith("/api/v2/approvals"),
-    { timeout: 15_000 },
   );
 }
 
@@ -99,7 +98,7 @@ async function approvals(page: Page, server: Server): Promise<ApprovalReceiptBod
 async function open(browser: Browser, server: Server): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
   return page;
 }
 
@@ -128,8 +127,8 @@ describe("a recorded allow (Bash)", () => {
     });
 
     await send(page, "count the notes");
-    await waitForText(page, ".card .chip", "Waiting for approval", 15_000);
-    await waitForText(page, ".card-tool-name", "Bash", 15_000);
+    await waitForText(page, ".card .chip", "Waiting for approval");
+    await waitForText(page, ".card-tool-name", "Bash");
     // The POST answers only after the attempt finalizes, while `request.answered` (which closes
     // the card) precedes that write — so the receipt, not the card, is what the ledger read waits
     // for. Without this the row can still read `delivering`.
@@ -138,7 +137,7 @@ describe("a recorded allow (Bash)", () => {
     const receipt = await (await accepted).json();
     expect(receipt.state).toBe("delivered_locally");
     // The card still closes on the server's own request.answered.
-    await waitForCount(page, ".card", 0, 15_000);
+    await waitForCount(page, ".card", 0);
 
     const recorded = await approvals(page, server);
     expect(recorded).toHaveLength(1);
@@ -160,9 +159,9 @@ describe("a recorded allow (Bash)", () => {
 
     // The tool is still running. A reload must neither reopen the card nor answer again.
     await page.reload();
-    await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
-    await waitForText(page, ".reply .md", "Counting them now.", 20_000);
-    await waitForText(page, ".user-turn", "count the notes", 20_000);
+    await page.locator('[data-region="shell"]').waitFor();
+    await waitForText(page, ".reply .md", "Counting them now.");
+    await waitForText(page, ".user-turn", "count the notes");
     expect(await page.locator(".composer-stop").count()).toBe(1);
     expect(await page.locator(".card").count()).toBe(0);
     expect(await approvals(page, server)).toHaveLength(1);
@@ -185,12 +184,10 @@ describe("a recorded allow (Bash)", () => {
     const page1 = await open(browser, server);
     // A reopened window can restore the preceding test's selection; this case needs a fresh turn.
     await newSidebarSession(page1);
-    await waitForCount(page1, ".reply", 0, 15_000);
-    await page1
-      .locator('textarea[aria-label="Message"][placeholder^="Talk to "]')
-      .waitFor({ timeout: 15_000 });
+    await waitForCount(page1, ".reply", 0);
+    await page1.locator('textarea[aria-label="Message"][placeholder^="Talk to "]').waitFor();
     await send(page1, "count the notes");
-    await waitForText(page1, ".card .chip", "Waiting for approval", 15_000);
+    await waitForText(page1, ".card .chip", "Waiting for approval");
 
     // A second page can never SELECT this session — the rail is built from on-disk transcripts
     // the fake CLI never writes (e2e/scenarios/chat/reload.test.ts) — but `vault.sessions` still
@@ -199,7 +196,6 @@ describe("a recorded allow (Bash)", () => {
     const page2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const firstLookup = page2.waitForResponse(
       (response) => response.request().method() === "GET" && response.url().includes("/approval?"),
-      { timeout: 15_000 },
     );
     await page2.goto(appUrl(server.port));
     const pending = await firstLookup;
@@ -213,7 +209,7 @@ describe("a recorded allow (Bash)", () => {
     const accepted = postedApproval(page1);
     await page1.locator(".card .btn", { hasText: "Allow once" }).first().click();
     const receipt = await (await accepted).json();
-    await waitForCount(page1, ".card", 0, 15_000);
+    await waitForCount(page1, ".card", 0);
 
     // The ledger outlives the previous test's session (one server per describe), so read this
     // session's rows, not the whole scope.
@@ -262,12 +258,12 @@ describe("a recorded denial (WebFetch)", () => {
     });
 
     await send(page, "go fetch that page for me");
-    await waitForText(page, ".card .chip", "Waiting for approval", 15_000);
+    await waitForText(page, ".card .chip", "Waiting for approval");
     const accepted = postedApproval(page);
     await page.locator(".card .btn.alt", { hasText: "Deny" }).dblclick();
     const receipt = await (await accepted).json();
-    await waitForCount(page, ".card", 0, 15_000);
-    await waitForText(page, ".tool-row--error", "WebFetch", 15_000);
+    await waitForCount(page, ".card", 0);
+    await waitForText(page, ".tool-row--error", "WebFetch");
 
     expect(posts).toHaveLength(1);
     const recorded = await approvals(page, server);

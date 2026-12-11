@@ -36,7 +36,7 @@ async function open(): Promise<{ page: Page; offHost: string[] }> {
     if (!request.url().startsWith(server.origin)) offHost.push(request.url());
   });
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
   return { page, offHost };
 }
 
@@ -44,18 +44,17 @@ test("a typed message opens a session, streams a reply, and takes a second turn"
   const { page, offHost } = await open();
 
   // Nothing selected and nothing live: the shell is the empty state.
-  await page.locator(".empty").waitFor({ timeout: 10_000 });
+  await page.locator(".empty").waitFor();
 
   await send(page, "prime directive 1?");
   await waitForText(page, ".user-turn", "prime directive 1?");
-  await waitForText(page, ".reply", "Never edit or overwrite anything in", 20_000);
+  await waitForText(page, ".reply", "Never edit or overwrite anything in");
 
   // Wait for structure, not just text: the fixture's backticks land as a <code> element once the
   // markdown renderer (not innerHTML) has run.
   await page.waitForFunction(
     () => (document.querySelector(".reply code")?.textContent ?? "") === "_raw/",
     undefined,
-    { timeout: 20_000 },
   );
 
   // It came through the markdown renderer rather than innerHTML: the fixture's backticks are a
@@ -72,7 +71,6 @@ test("a typed message opens a session, streams a reply, and takes a second turn"
   await page.waitForFunction(
     () => (document.querySelectorAll(".reply .md")[1]?.textContent ?? "") === "B",
     undefined,
-    { timeout: 20_000 },
   );
 
   // The header's mode chip shows only once a session reports its mode (0352a1f1 dropped the

@@ -56,7 +56,6 @@ function postedApproval(page: Page) {
   return page.waitForResponse(
     (response) =>
       response.request().method() === "POST" && response.url().endsWith("/api/v2/approvals"),
-    { timeout: 15_000 },
   );
 }
 
@@ -80,7 +79,7 @@ async function open(): Promise<Page> {
       response.request().method() === "GET",
   );
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
   await settings;
   return page;
 }
@@ -90,11 +89,11 @@ async function open(): Promise<Page> {
 async function openInbox(page: Page, count: string): Promise<void> {
   await page.getByRole("button", { name: "VIKI panel" }).click();
   await page.getByRole("dialog", { name: "VIKI panel" }).waitFor();
-  await waitForText(page, ".rail-section:has(.need-open) .rail-section-count", count, 15_000);
+  await waitForText(page, ".rail-section:has(.need-open) .rail-section-count", count);
   // A second Open Approvals sits beside Needs you's own button, so a name-based lookup is
   // ambiguous in strict mode.
   await page.locator("button.need-open").click();
-  await page.locator('[role="dialog"][aria-label="Approvals"]').waitFor({ timeout: 15_000 });
+  await page.locator('[role="dialog"][aria-label="Approvals"]').waitFor();
 }
 
 test("Deny in the inbox denies a background session's card, once, and it stays closed", async () => {
@@ -104,16 +103,16 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   // Each is selected the instant it is created, so by the time the third reaches its card, the
   // first two are held in the background: tracked, but off screen.
   await send(page, MESSAGE);
-  await waitForText(page, ".card .chip", "Waiting for approval", 15_000);
+  await waitForText(page, ".card .chip", "Waiting for approval");
 
   const newSession = page.locator("button", { hasText: "New session" });
   await newSession.click();
   await send(page, MESSAGE);
-  await waitForText(page, ".card .chip", "Waiting for approval", 15_000);
+  await waitForText(page, ".card .chip", "Waiting for approval");
 
   await newSession.click();
   await send(page, MESSAGE);
-  await waitForText(page, ".card .chip", "Waiting for approval", 15_000);
+  await waitForText(page, ".card .chip", "Waiting for approval");
 
   // The top bar may wrap to keep the name and controls visible at the narrowest window. The resize
   // switches the layout to its narrow mode asynchronously (a `matchMedia` change event), so the
@@ -121,8 +120,8 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   // bar this reads is missing its toggles, not the narrow layout this window already shows. The git chip
   // is hidden at 400px (below the sub-band's threshold), so there is nothing of its to wait for.
   await page.setViewportSize({ width: 400, height: 900 });
-  await page.locator('[data-region="left-rail-toggle"]').waitFor({ timeout: 15_000 });
-  await page.locator('[data-region="right-rail-toggle"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="left-rail-toggle"]').waitFor();
+  await page.locator('[data-region="right-rail-toggle"]').waitFor();
   const bar = await page.evaluate(() => {
     const el = document.querySelector<HTMLElement>(".topbar");
     const wordmark = document.querySelector<HTMLElement>(".wordmark");
@@ -237,20 +236,20 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   expect((await page.locator(".topbar").boundingBox())?.height).toBe(49);
 
   // The foreground card — the third, still-selected session — before the inbox touches anything.
-  await waitForCount(page, ".card-column .card", 1, 15_000);
+  await waitForCount(page, ".card-column .card", 1);
 
   // The badge counts every open card this window tracks, not only the one on screen; Approvals
   // opens from the VIKI panel drawer, which exists only below 1280px — and closes that drawer
   // the moment it opens (showDecisions), so the badge is read again once the rail docks, below.
   await page.setViewportSize({ width: 400, height: 900 });
   await openInbox(page, "3");
-  await waitForCount(page, ".decision-inbox-row", 3, 15_000);
+  await waitForCount(page, ".decision-inbox-row", 3);
 
   const firstRow = page.locator(".decision-inbox-row").nth(0);
   const accepted = postedApproval(page);
   await firstRow.locator(".btn.alt", { hasText: "Deny" }).click();
   const receipt = await (await accepted).json();
-  await waitForCount(page, ".decision-inbox-row", 2, 15_000);
+  await waitForCount(page, ".decision-inbox-row", 2);
 
   // The foreground session's own card is untouched: the denial reached a background one.
   expect(await page.locator(".card-column .card").count()).toBe(1);
@@ -259,7 +258,7 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   // breakpoint so the rail docks and the badge mounts there, then narrow back so the VIKI panel
   // drawer this test still expects below (the post-reload openInbox) exists again.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await waitForText(page, ".rail-section:has(.need-open) .rail-section-count", "2", 15_000);
+  await waitForText(page, ".rail-section:has(.need-open) .rail-section-count", "2");
   await page.setViewportSize({ width: 400, height: 900 });
 
   const recorded = await approvals(page);
@@ -279,10 +278,10 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
       response.request().method() === "GET",
   );
   await page.reload();
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
   await reloaded; // the settings document
   await openInbox(page, "2");
-  await waitForCount(page, ".decision-inbox-row", 2, 15_000);
+  await waitForCount(page, ".decision-inbox-row", 2);
   expect(await approvals(page)).toHaveLength(1);
 
   await page.close();
