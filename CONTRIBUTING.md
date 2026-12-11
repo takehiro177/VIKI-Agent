@@ -13,8 +13,8 @@ does not require a CLA.
   type checks and test suites, and `uv run python scripts/linux_check.py` runs the Linux suites
   in Docker. For a change only under `frontend/` or `docs/`, or to a Markdown file in the
   repository root, `uv run python scripts/check.py --since origin/main` is enough on Windows. A
-  test that fails and then passes when rerun alone is reported as flaky and does not fail the
-  check.
+  pytest or unit test that fails and then passes when rerun alone is reported as flaky and does
+  not fail the check.
 - Describe the change, how you verified it, and any remaining limitations.
 - Include only material you are authorized to contribute. Identify third-party files, their
   sources and licenses, and any rights you cannot grant; their licenses must allow distribution
