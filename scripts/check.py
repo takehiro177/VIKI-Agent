@@ -4,9 +4,11 @@
     uv run --directory <repo> python scripts/check.py --parallel # overlap Python and frontend
     uv run --directory <repo> python scripts/check.py --py       # Python only
     uv run --directory <repo> python scripts/check.py --fe       # frontend only
+    uv run --directory <repo> python scripts/check.py --since <ref>  # window-only: fewer tests
 
 The frontend lane (`--fe`, and the frontend half of `--parallel`) also runs desktop's own `lint`
-and `test` npm scripts. Exit code 0 only when everything passed.
+and `test` npm scripts. With `--parallel` the frontend lane ends with e2e, beside the Python lane.
+Exit code 0 only when everything passed.
 
 Python lane: `ruff check`, then `ruff format --check`, then the three pyright commands and pytest
 at once (four stages). A failure is reported in the order of `PY_CHECKS`, not the order of finish.
@@ -39,6 +41,21 @@ overlapped stages do not split each other's lines.
 
 Limits: a stage whose log does not grow for `IDLE_LIMIT_S` (a `[HUNG]` line) or that runs past
 `TOTAL_LIMIT_S` (a `[TIMEOUT]` line) is killed with its whole process tree and fails.
+
+`--since <ref>` (with the Python lane; it composes with `--py`, `--parallel` and `--no-rerun`): when
+every path changed since the merge base of <ref> and HEAD (commits, staged, unstaged and untracked
+files, both sides of a move) lies under `frontend/` or `docs/`, or is a `.md` file in the repo root,
+the Python lane skips ruff and pyright and runs one pytest stage on only the test files that can
+see window files: a test file whose own text, or the text of a `scripts/*.py` module or a
+non-test helper under `tests/` it reaches (through imports to any depth, and through a
+`<name>.py` it names), mentions `frontend`, `desktop`, `docs`, `CHANGELOG`, `README` or
+`ls-files`. Known limits: a test module's own imports are not followed, and no token names the
+root `*.md` files other than README (`AGENTS.md`, `CONTRIBUTING.md`, `CLA.md`), so a test that
+reads only those is not selected. The files go to `.check/pytest-since.txt` and pytest reads them as
+`@.check/pytest-since.txt`, which keeps the stage's label short. Any doubt runs every Python check:
+a ref that starts with `-`, a shallow checkout, a failed git command, no changed path, a path
+outside the window, no test file selected, or an unreadable file; a `[SINCE]` line says which.
+The Linux runner (Docker) never passes `--since` and runs everything.
 
 Output contract, read by `scripts/linux_results.py` `_python_failures` from the last non-empty
 line of the Linux runner's `python.log` (the output of `--py`): the last line is exactly
@@ -85,6 +102,10 @@ PY_CHECKS = [
     ["pytest", "-q", "-n", "auto", "--maxprocesses", "12", "--dist", "load"],
 ]
 PY_SERIAL = 2  # PY_CHECKS[:2] (ruff) run one after the other; the rest overlap
+WINDOW_ROOTS = ("frontend/", "docs/")  # a change only here (and in root *.md files) is window-only
+# Words a test or a script it reaches uses to name a file a window-only change may touch.
+SELECT_TOKENS = re.compile(r"frontend|desktop|docs|CHANGELOG|README|ls-files")
+SINCE_LIST = CHECK_DIR / "pytest-since.txt"  # read at call time: tests move CHECK_DIR
 FE_SCRIPTS = ["lint", "typecheck", "test:docs", "test", "build", "e2e"]  # frontend/package.json
 DESKTOP_SCRIPTS = ["lint", "test"]  # npm scripts in desktop/package.json
 
@@ -458,14 +479,183 @@ def _run_overlapped(
             raise
 
 
-def _python_commands() -> list[tuple[list[str], str]]:
+class _Fallback(Exception):
+    """Why `--since` cannot trust a window-only selection: every Python check then runs."""
+
+
+def _git(root: Path, *args: str) -> bytes:
+    text = "git " + " ".join(args)
+    try:
+        done = subprocess.run(["git", *args], cwd=root, capture_output=True, timeout=60)
+    except FileNotFoundError:
+        raise _Fallback("git not found") from None
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise _Fallback(f"{text} failed: {error}") from None
+    if done.returncode != 0:
+        lines = done.stderr.decode("utf-8", errors="replace").strip().splitlines()
+        raise _Fallback(f"{text} failed: {lines[0] if lines else f'exit {done.returncode}'}")
+    return done.stdout
+
+
+def _changed_paths(ref: str, root: Path) -> list[str]:
+    """Every path changed since the merge base of `ref` and HEAD: committed, staged, unstaged and
+    untracked. `--no-renames` lists both sides of a move; `-z` keeps odd names unquoted."""
+    if ref.startswith("-"):
+        raise _Fallback('a ref cannot start with "-"')
+    if _git(root, "rev-parse", "--is-shallow-repository").strip() == b"true":
+        raise _Fallback("shallow checkout")
+    base = _git(root, "merge-base", ref, "HEAD").decode("utf-8", errors="replace").strip()
+    changed = _git(root, "diff", "--name-only", "--no-renames", "-z", base, "--")
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    names = (changed + untracked).decode("utf-8", errors="replace").split("\0")
+    return sorted({name for name in names if name})
+
+
+def _outside(paths: list[str]) -> list[str]:
+    """The paths that are not window files: not under `WINDOW_ROOTS`, not a root `.md` file."""
+    return [
+        path
+        for path in paths
+        if not (path.startswith(WINDOW_ROOTS) or ("/" not in path and path.endswith(".md")))
+    ]
+
+
+_IMPORT_LINE = re.compile(
+    r"^[ \t]*(?:import[ \t]+(?P<plain>[^\n#]*)"
+    r"|from[ \t]+(?P<base>[\w.]+)[ \t]+import[ \t]+(?P<names>\([^)]*\)|[^\n#]*))",
+    re.MULTILINE,
+)
+_PY_SUFFIX = re.compile(r"\.py\b")
+
+
+def _named_py(text: str) -> set[str]:
+    """The `<name>` of every `<name>.py` in `text`. Looks back from each `.py`: a `(\\w+)\\.py`
+    search backtracks on every long word and took most of the selection's time."""
+    names = set()
+    for match in _PY_SUFFIX.finditer(text):
+        start = match.start()
+        begin = start
+        while begin and (text[begin - 1].isalnum() or text[begin - 1] == "_"):
+            begin -= 1
+        names.add(text[begin:start])
+    return names
+
+
+def _imported(text: str) -> set[str]:
+    """Every module name `text` imports, each with its prefixes (`a.b.c`: `a`, `a.b`, `a.b.c`)."""
+    found: set[str] = set()
+    for match in _IMPORT_LINE.finditer(text):
+        if match["plain"] is not None:
+            modules = [item.split()[0] for item in match["plain"].split(",") if item.strip()]
+        else:
+            listed = re.sub(r"#[^\n]*", "", match["names"]).strip("() \t\r\n")
+            base = match["base"]
+            modules = [base, *(f"{base}.{x.split()[0]}" for x in listed.split(",") if x.strip())]
+        for module in modules:
+            parts = module.split(".")
+            found.update(".".join(parts[: end + 1]) for end in range(len(parts)))
+    return found
+
+
+def _read(path: Path, root: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        raise _Fallback(f"could not read {path.relative_to(root).as_posix()}") from None
+
+
+def _test_files(root: Path) -> list[str]:
+    return sorted(path.relative_to(root).as_posix() for path in (root / "tests").rglob("test_*.py"))
+
+
+def _select_tests(root: Path) -> list[str]:
+    """The test files that can see a window file: their own text, or a `scripts/*.py` module or a
+    non-test helper under `tests/` they reach (imports to any depth, or a `<script>.py` they name)
+    mentions a token of `SELECT_TOKENS`. Test-module imports, `src/` and conftest are not
+    followed."""
+    texts: dict[str, str] = {}  # path under root -> text, for scripts and helpers
+    names: dict[str, list[str]] = {}  # importable name -> paths
+    stems: dict[str, str] = {}  # script stem -> path
+    for path in sorted((root / "scripts").glob("*.py")):
+        rel = path.relative_to(root).as_posix()
+        texts[rel] = _read(path, root)
+        names.setdefault(path.stem, []).append(rel)
+        stems[path.stem] = rel
+    for path in sorted((root / "tests").rglob("*.py")):
+        if path.name.startswith("test_") or path.name in ("conftest.py", "__init__.py"):
+            continue
+        rel = path.relative_to(root).as_posix()
+        texts[rel] = _read(path, root)
+        dotted = ".".join(path.relative_to(root / "tests").with_suffix("").parts)
+        for name in (dotted, f"tests.{dotted}"):
+            names.setdefault(name, []).append(rel)
+    reached = {
+        rel: [target for name in _imported(text) for target in names.get(name, [])]
+        for rel, text in texts.items()
+    }
+    seeing = {rel for rel, text in texts.items() if SELECT_TOKENS.search(text)}
+    grew = True
+    while grew:  # an import cycle ends here: a module joins `seeing` once
+        grew = False
+        for rel, targets in reached.items():
+            if rel not in seeing and seeing.intersection(targets):
+                seeing.add(rel)
+                grew = True
+    selected = []
+    for rel in _test_files(root):
+        text = _read(root / rel, root)
+        if not SELECT_TOKENS.search(text):
+            used = [t for name in _imported(text) for t in names.get(name, [])]
+            used += [stems[name] for name in _named_py(text) if name in stems]
+            if not seeing.intersection(used):
+                continue
+        selected.append(rel)
+    return selected
+
+
+def _since_selection(ref: str, root: Path = REPO) -> list[str] | None:
+    """The test files a window-only change since `ref` needs, written to the list pytest reads;
+    None, after a `[SINCE]` line that says why, when every Python check must run."""
+    started = perf_counter()
+    try:
+        paths = _changed_paths(ref, root)
+        if not paths:
+            raise _Fallback(f"no changed paths since {ref}")
+        if outside := _outside(paths):
+            more = f" and {len(outside) - 1} more" if len(outside) > 1 else ""
+            raise _Fallback(
+                f"{outside[0]} is outside frontend/, docs/ and the root *.md files{more}"
+            )
+        selected = _select_tests(root)
+        if not selected:
+            raise _Fallback("no test file selected")
+    except _Fallback as why:
+        _echo(f"[SINCE] every Python check runs: {why}\n")
+        return None
+    listing = CHECK_DIR / SINCE_LIST.name
+    listing.parent.mkdir(exist_ok=True)
+    listing.write_text("".join(f"{rel}\n" for rel in selected), encoding="utf-8")
+    _echo(
+        f"[SINCE] window-only change since {ref} ({len(paths)} paths): pytest runs {len(selected)}"
+        f" of {len(_test_files(root))} test files, ruff and pyright skipped"
+        f" ({perf_counter() - started:.1f}s); list in .check/{SINCE_LIST.name}\n"
+    )
+    return selected
+
+
+def _python_commands(selection: list[str] | None = None) -> list[tuple[list[str], str]]:
+    if selection is not None:  # the files are in SINCE_LIST; a short label keeps FAILED: readable
+        cmd = [*PY_CHECKS[-1], "--junitxml=.check/pytest.xml", f"@.check/{SINCE_LIST.name}"]
+        return [(cmd, " ".join(cmd))]
     commands = [list(cmd) for cmd in PY_CHECKS]
     commands[-1].append("--junitxml=.check/pytest.xml")
     return [(cmd, " ".join(cmd)) for cmd in commands]
 
 
-def _python_lane(stopped: Event | None = None) -> list[str]:
-    commands = _python_commands()
+def _python_lane(stopped: Event | None = None, selection: list[str] | None = None) -> list[str]:
+    commands = _python_commands(selection)
+    if selection is not None:
+        return _run_checks(commands, REPO, stopped)
     failed = _run_checks(commands[:PY_SERIAL], REPO, stopped)
     if stopped is None or not stopped.is_set():
         failed += _run_overlapped(commands[PY_SERIAL:], REPO, stopped)
@@ -498,9 +688,12 @@ def _desktop_checks(npm: str | None, stopped: Event | None = None) -> list[str]:
 
 
 def _frontend_lane(npm: str | None, stopped: Event | None = None) -> list[str]:
-    """Everything the e2e join must wait for: frontend lint through build, then desktop."""
+    """Frontend lint through build, desktop, then e2e; e2e no longer waits for the Python lane: no
+    browser test binds port 8765, and `tests/test_lifecycle.py` skips while it is taken."""
     failed = _frontend_checks(npm, FE_SCRIPTS[:-1], stopped)
     failed += _desktop_checks(npm, stopped)
+    if npm is not None:  # _frontend_checks already reported "npm not found"
+        failed += _frontend_checks(npm, FE_SCRIPTS[-1:], stopped)
     return failed
 
 
@@ -517,25 +710,35 @@ def main() -> int:
     parser.add_argument("--py", action="store_true", help="Python checks only")
     parser.add_argument("--fe", action="store_true", help="frontend checks only")
     parser.add_argument(
-        "--parallel", action="store_true", help="overlap Python and frontend checks; e2e runs last"
+        "--parallel",
+        action="store_true",
+        help="overlap Python and frontend checks; e2e ends the frontend lane",
     )
     parser.add_argument(
         "--no-rerun", action="store_true", help="do not rerun a failed unit or pytest stage"
     )
+    parser.add_argument(
+        "--since",
+        metavar="REF",
+        help="a window-only change since REF runs only the Python tests that read window or docs"
+        " files and skips ruff and pyright",
+    )
     args = parser.parse_args()
+    if args.since is not None and args.fe and not args.py:
+        parser.error("--since needs the Python lane")
     global _rerun
     _rerun = not args.no_rerun
     both = args.py == args.fe
     _reset_check_dir()
+    selection = _since_selection(args.since) if args.since is not None else None
     failed: list[str] = []
     if both and args.parallel:
         npm = shutil.which("npm")
         stopped = Event()
         with ThreadPoolExecutor(max_workers=2) as pool:
             try:
-                python = pool.submit(_python_lane, stopped)
+                python = pool.submit(_python_lane, stopped, selection)
                 frontend = pool.submit(_frontend_lane, npm, stopped)
-                # Join both lanes before e2e: Python lifecycle tests also bind port 8765.
                 failed += python.result()
                 failed += frontend.result()
             except BaseException:
@@ -543,11 +746,9 @@ def main() -> int:
                 for process in _running.copy():
                     _kill_tree(process)
                 raise
-        if npm is not None:
-            failed += _frontend_checks(npm, FE_SCRIPTS[-1:])
     else:
         if both or args.py:
-            failed += _python_lane()
+            failed += _python_lane(selection=selection)
         if both or args.fe:
             npm = shutil.which("npm")
             failed += _frontend_checks(npm, FE_SCRIPTS)
