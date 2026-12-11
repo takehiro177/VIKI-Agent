@@ -289,6 +289,28 @@ describe("shown again", () => {
     expect(screen.queryByRole("checkbox", { name: "Include b.txt" })).toBeNull();
   });
 
+  test("a return read that fails while a box is ticked shows no error and keeps the list", async () => {
+    const later = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
+        .mockReturnValueOnce(later.promise),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    rerender(view(api, false));
+    rerender(view(api, true));
+    await settle();
+    tick("a.txt");
+    later.reject(new Error("down"));
+    await settle();
+    expect(
+      (screen.getByRole("checkbox", { name: "Include a.txt" }) as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   test("a file opened while the return read is in flight stays open", async () => {
     const later = deferred<ReviewJson>();
     const api = stub({

@@ -147,7 +147,7 @@ export function Review({
         setSelected(new Set());
       },
       (error) => {
-        if (!controller.signal.aborted) setLoadError(codeOf(error));
+        if (!controller.signal.aborted && !(unlessBusy && busy())) setLoadError(codeOf(error));
       },
     );
   }
