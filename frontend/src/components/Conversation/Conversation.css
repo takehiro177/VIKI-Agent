@@ -559,9 +559,16 @@ html[data-motion="reduce"] .routing-target {
 }
 
 .md table {
-  margin: 10px 0;
   border-collapse: collapse;
   font-size: 14px;
+}
+
+/* A 12-column table at a 400 px window cannot shrink below the column's width; it scrolls here
+   instead of widening the whole conversation pane. The margin sits on the box so it still merges
+   with its neighbours' margins. */
+.md-table {
+  margin: 10px 0;
+  overflow-x: auto;
 }
 
 .md th,

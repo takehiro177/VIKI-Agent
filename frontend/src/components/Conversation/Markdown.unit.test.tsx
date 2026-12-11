@@ -95,6 +95,13 @@ test("ordinary markdown still renders as markdown", () => {
   expect(container.querySelector("strong")?.textContent).toBe("bold");
 });
 
+test("a markdown table renders inside its own .md-table box", () => {
+  const { container } = render(
+    <Markdown text={"| a | b |\n| - | - |\n| 1 | 2 |"} onOpenUrl={vi.fn()} />,
+  );
+  expect(container.querySelector(".md-table > table")).not.toBeNull();
+});
+
 test("a very deeply nested list renders the plain-text fallback instead of throwing, and the rest of the tree stays mounted", () => {
   // The parse refuses the depth before any DOM exists: the recursive stages overflow the call
   // stack on input like this, and Edge's layout crashes on a far shallower rendered list.

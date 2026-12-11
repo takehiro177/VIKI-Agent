@@ -15,6 +15,7 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **Smoother with many chats.** Several chats writing at once use less of your computer, so the window stays responsive while their answers stream in.
 - **VIKI sees your code work.** What VIKI sees adds worktrees left uncommitted or behind, cards that ask you something, terminals waiting for input and nearly full plan windows; turn on **Pull requests** to add failed checks and changes requested.
 - **What VIKI sees.** The Decision page lists the chats that wait on you, failed, stalled, finished unopened or are nearly full, with the cards, checks and tasks that need you, each with an Open link.
+- **Wide tables scroll in their own box.** A wide table in a reply now scrolls sideways inside its own box, so the conversation no longer scrolls sideways with it.
 - **A more finished window.** Every fold opens with the same chevron, buttons answer hover and a press, **Back** starts on the page title's edge, the right sidebar's labels and rows share one edge, empty lines and counts read the same way everywhere, and text cut short shows in full when you hover it.
 - **Agents show who they are.** The terminal menu beside **New session**, each agent's terminal
 tab, **Live now** and search show each coding agent's own icon, and a chat's tab leads with VIKI's
