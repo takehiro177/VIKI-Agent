@@ -51,11 +51,12 @@ see window files: a test file whose own text, or the text of a `scripts/*.py` mo
 non-test helper under `tests/` it reaches (through imports to any depth, and through a
 `<name>.py` it names), mentions `frontend`, `desktop`, `docs`, `CHANGELOG`, `README` or
 `ls-files`. Known limits: a test module's own imports are not followed, and no token names the
-root `*.md` files other than README (`AGENTS.md`, `CONTRIBUTING.md`, `CLA.md`), so a test that
-reads only those is not selected. The files go to `.check/pytest-since.txt` and pytest reads them as
-`@.check/pytest-since.txt`, which keeps the stage's label short. Any doubt runs every Python check:
-a ref that starts with `-`, a shallow checkout, a failed git command, no changed path, a path
-outside the window, no test file selected, or an unreadable file; a `[SINCE]` line says which.
+root `*.md` files other than README (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `CLA.md`), so a
+test that reads only those is not selected. The files go to `.check/pytest-since.txt` and pytest
+reads them as `@.check/pytest-since.txt`, which keeps the stage's label short. Any doubt runs
+every Python check: a ref that starts with `-`, a shallow checkout, a failed git command, no
+changed path, a path outside the window, no test file selected, or an unreadable file; a `[SINCE]`
+line says which.
 The Linux runner (Docker) never passes `--since` and runs everything.
 
 Output contract, read by `scripts/linux_results.py` `_python_failures` from the last non-empty

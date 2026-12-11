@@ -1360,6 +1360,27 @@ def test_a_selected_run_is_one_pytest_stage_that_reads_its_files_from_an_argfile
     assert first == still == {"check tests/test_a.py::test_one"}
 
 
+def test_parallel_since_gives_the_selection_to_the_python_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["check.py", "--parallel", "--since", "main"])
+    monkeypatch.setattr(check.shutil, "which", Mock(return_value=NPM))
+    monkeypatch.setattr(check, "_changed_paths", Mock(return_value=["frontend/a.ts"]))
+    monkeypatch.setattr(check, "_select_tests", Mock(return_value=["tests/test_a.py"]))
+    calls: list[tuple[list[str], Path]] = []
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        calls.append((cmd, cwd))
+        return True
+
+    _fake_runs(monkeypatch, run)
+    assert check.main() == 0
+    assert [cmd for cmd, cwd in calls if cwd == check.REPO] == [
+        SINCE_COMMAND
+    ]  # no ruff, no pyright
+    assert [cmd for cmd, cwd in calls if cwd == check.FRONTEND] == FE_COMMANDS
+
+
 def test_without_a_selection_since_runs_every_python_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
