@@ -16,11 +16,15 @@ and runs node, npm, uv and xvfb-run only as the user. Both files are plain LF te
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
+import shutil
 from pathlib import Path
 
 import pytest
+
+from viki_agent import winproc
 
 REPO = Path(__file__).resolve().parents[1]
 LINUX_DIR = REPO / "scripts" / "linux"
@@ -577,6 +581,71 @@ def test_run_sh_e2e_step_appends_the_only_filter_only_when_set() -> None:
     rerun = re.search(r"(?ms)^e2e_e2e_rerun\(\) \{$(.*?)^\}$", text)
     assert rerun is not None
     assert "VIKI_E2E_ONLY" not in rerun.group(1)
+
+
+def test_run_sh_e2e_steps_write_evidence_to_their_own_report_folders() -> None:
+    text = RUN_SH.read_text(encoding="utf-8")
+    for step, folder in (("e2e_e2e", "e2e-evidence"), ("e2e_e2e_rerun", "e2e-evidence-rerun")):
+        match = re.search(rf"(?ms)^{step}\(\) \{{$(.*?)^\}}$", text)
+        assert match is not None
+        assert f'as_user env VIKI_E2E_EVIDENCE="$REPORTS/{folder}" npm run e2e --' in match.group(1)
+
+
+def test_run_sh_keep_evidence_copies_only_plain_names_read_as_the_user() -> None:
+    text = RUN_SH.read_text(encoding="utf-8")
+    match = re.search(r"(?ms)^keep_evidence\(\) \{$(.*?)^\}$", text)
+    assert match is not None
+    body = match.group(1)
+    assert (
+        """as_user find "$REPORTS/$1" -maxdepth 1 -type f -printf '%f\\n' 2>/dev/null"""
+        """ | sort | head -n 250 \\\n    | while IFS= read -r name; do"""
+    ) in body
+    assert "*--*.png|*--*.json) ;;\n        *) continue ;;" in body
+    assert "$names" not in body
+    assert "for name in" not in body
+    assert '[ -d "$OUT/$1" ] || mkdir -p "$OUT/$1"' in body
+    assert body.rstrip().endswith("return 0")
+    assert "''|.*|*[!A-Za-z0-9._-]*) continue" in body
+    assert 'as_user cat "$REPORTS/$1/$name" > "$OUT/$1/$name" || rm -f "$OUT/$1/$name"' in body
+    # Each run's folder is copied right after its report, the first before the rerun.
+    order = [
+        "keep_report e2e.json",
+        "keep_evidence e2e-evidence\n",
+        'run_step e2e-rerun e2e_e2e_rerun "$files"',
+        "keep_report e2e-rerun.json",
+        "keep_evidence e2e-evidence-rerun",
+    ]
+    positions = [text.index(line) for line in order]
+    assert positions == sorted(positions)
+
+
+def test_keep_evidence_copies_only_evidence_names_in_a_real_sh(tmp_path: Path) -> None:
+    """The pinned loop run by the container's own `sh` and GNU find, `as_user` standing in as a
+    plain call: only plain `<file>--<test>.png|json` names are copied, at most 250 of them."""
+    sh = shutil.which("sh")
+    if sh is None:
+        pytest.skip("no sh on PATH")
+    probe = winproc.run([sh, "-c", "find . -maxdepth 0 -printf x"], cwd=tmp_path)
+    if probe.returncode != 0 or probe.stdout != "x":
+        pytest.skip("find has no -printf")
+    text = RUN_SH.read_text(encoding="utf-8")
+    match = re.search(r"(?ms)^keep_evidence\(\) \{$(.*?)^\}$", text)
+    assert match is not None
+    source = tmp_path / "reports" / "ev"
+    (source / "sub").mkdir(parents=True)
+    names = ["a--t.png", "a--t.json", "a b--t.png", ".x--t.json", "plain.png", "sub/c--t.png"]
+    names += [f"z-{i}--t.json" for i in range(260)]
+    for name in names:
+        (source / name).write_bytes(name.encode())
+    script = f'as_user() {{ "$@"; }}\nkeep_evidence() {{{match.group(1)}}}\nkeep_evidence ev\n'
+    env = {**os.environ, "REPORTS": str(tmp_path / "reports"), "OUT": str(tmp_path / "out")}
+    done = winproc.run([sh, "-c", script], cwd=tmp_path, env=env)
+    assert done.returncode == 0, done.stderr
+    copied = {p.name for p in (tmp_path / "out" / "ev").iterdir()}
+    assert {"a--t.png", "a--t.json"} <= copied
+    assert (tmp_path / "out" / "ev" / "a--t.png").read_bytes() == b"a--t.png"
+    assert not copied & {"a b--t.png", ".x--t.json", "plain.png", "sub", "c--t.png"}
+    assert len(copied) <= 250
 
 
 def test_linux_package_and_compile_prepare_the_snapshots_pinned_sidecar() -> None:
