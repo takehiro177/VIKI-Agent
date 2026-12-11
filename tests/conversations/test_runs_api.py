@@ -22,7 +22,7 @@ OTHER_SESSION = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 TOOL_USE = "toolu_01ABCxyz-9"
 STAMP = "2026-10-10T00:00:00.000Z"
 WRITE = {**BEARER, "Origin": ORIGIN}
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 class Actor:

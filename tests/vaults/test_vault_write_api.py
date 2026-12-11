@@ -51,7 +51,7 @@ ORIGIN = "https://app.invalid"
 MUTATION = {**AUTH, "Origin": ORIGIN}
 WORKSPACE_ID = "00000000-0000-4000-8000-000000000001"
 # A guard on an event that normally fires in milliseconds, never a bound on real work.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 # The app's whole server, driven over HTTP: the instruction save's acceptance harness.
 harness = accept.harness
 

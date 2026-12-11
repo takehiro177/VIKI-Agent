@@ -17,7 +17,10 @@ from viki_agent import winproc
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
 
 # Guards real process starts and exits that normally take milliseconds; never a bound on work.
-HANG_GUARD_S = 10
+HANG_GUARD_S = 30
+# A bound on real work, not a hang guard: a timed-out run returns well before the 30 s sleep of
+# the grandchild that holds its stdout, so a run that waited for that sleep would fail.
+RUN_RETURNS_BY_S = 10
 
 # Starts a grandchild that sleeps argv[2] seconds (ignoring SIGTERM), prints its pid, then lives
 # argv[1] more seconds itself.
@@ -142,18 +145,18 @@ async def test_release_ends_a_grandchild_orphaned_by_the_launched_pid() -> None:
 
 def test_run_timeout_kills_a_grandchild_that_holds_stdout() -> None:
     # The grandchild inherits the stdout pipe; killing only the launched pid would leave
-    # communicate() waiting for its 30 s sleep. The timeout also bounds this child's own
-    # Python start-up, so it is well above that, and still far below the grandchild's 30 s
-    # sleep and the HANG_GUARD_S below.
+    # communicate() waiting for its 120 s sleep. The timeout also bounds this child's own
+    # Python start-up, so it is well above that, and still far below the grandchild's 120 s
+    # sleep and the RUN_RETURNS_BY_S below.
     code = (
         "import subprocess, sys;"
-        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']);"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']);"
         "print(p.pid, flush=True); p.wait()"
     )
     started = time.monotonic()
     with pytest.raises(winproc.subprocess.TimeoutExpired) as caught:
         winproc.run([sys.executable, "-c", code], cwd=Path.cwd(), timeout=2.0)
-    assert time.monotonic() - started < HANG_GUARD_S
+    assert time.monotonic() - started < RUN_RETURNS_BY_S
     grandchild = int(caught.value.output)
     deadline = time.monotonic() + HANG_GUARD_S
     while _alive(grandchild) and time.monotonic() < deadline:

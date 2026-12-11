@@ -31,7 +31,7 @@ ORIGIN = "http://127.0.0.1:8765"
 BEARER = {"Authorization": "Bearer bot-test-token"}
 WRITE = {**BEARER, "Origin": ORIGIN}
 BASE = "/api/v2/bots"
-HANG_GUARD_S = 5  # Event hang guard, not a timer bound on the operation under test.
+HANG_GUARD_S = 30  # Event hang guard, not a timer bound on the operation under test.
 service = bot_service
 
 

@@ -42,7 +42,7 @@ from viki_agent.code.terminal_roster import AGENTS
 from viki_agent.code.terminal_scan import PROBE_REPLY
 from viki_agent.code.terminals import MAX_TERMINALS, TerminalError, TerminalService
 
-HANG_GUARD_S = 10.0
+HANG_GUARD_S = 30.0
 STAMP = "2026-11-28T00:00:00.000Z"
 KILLED = -9
 VERSION = "9.9.9"

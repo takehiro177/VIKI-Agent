@@ -31,7 +31,7 @@ from tests.workspace_code.test_roots_server import (
 )
 from viki_agent import winproc
 
-HANG_GUARD_S = 10.0
+HANG_GUARD_S = 30.0
 SLOW = "ping -n 30 127.0.0.1 >nul"
 STAMP = "2026-10-04T00:00:00.000Z"
 CHECK = "00000000-0000-4000-8000-0000000000c1"

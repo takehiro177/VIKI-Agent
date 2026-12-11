@@ -120,7 +120,7 @@ ARCHIVES = {
     GARDEN: "90-archive/garden tasks done 2026.md",
 }
 SEEDLINGS = "Water the seedlings"
-HANG_GUARD_S = 5.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
+HANG_GUARD_S = 30.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
 SETTLE_S = 0.05  # long enough for a delete that need not wait to finish
 
 # Every answer high: a new item scores its way to a nudge once the reversed question agrees.

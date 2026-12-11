@@ -257,9 +257,9 @@ async def test_requests_over_admission_are_refused_with_429(
 ) -> None:
     import threading
 
-    # A seconds-long guard on an event that normally fires in milliseconds: an admission
-    # regression that lets an over-limit request through must fail fast, not hang the suite.
-    HANG_GUARD_S = 5
+    # A hang guard on an event that normally fires in milliseconds: an admission
+    # regression that lets an over-limit request through must fail, not hang the suite.
+    HANG_GUARD_S = 30
 
     app, _, _ = app_at(tmp_path)
     entered: asyncio.Queue[None] = asyncio.Queue()

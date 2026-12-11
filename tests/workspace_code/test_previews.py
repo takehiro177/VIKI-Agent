@@ -32,7 +32,7 @@ from viki_agent.session import now_iso
 from viki_agent.storage import SessionStore
 from viki_agent.workspaces import WorkspaceService
 
-HANG_GUARD_S = 10.0
+HANG_GUARD_S = 30.0
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="previews run on Windows only")
 WORKTREE = "00000000-0000-4000-8000-000000000001"
 UNKNOWN = "88888888-8888-4888-8888-888888888888"

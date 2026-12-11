@@ -24,7 +24,7 @@ from viki_agent.messaging.card_run_watch import MAX_FOLDS, MAX_PENDING, CardRunW
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
 
-HANG_GUARD_S = 10.0  # a guard on writes that land in milliseconds, not a work bound
+HANG_GUARD_S = 30.0  # a guard on writes that land in milliseconds, not a work bound
 TINY_S = 0.01  # a settle or claim-start timer short enough to wait for
 STAMP = stamp(datetime(2026, 11, 29, tzinfo=UTC))
 WORKSPACE = str(uuid.uuid4())

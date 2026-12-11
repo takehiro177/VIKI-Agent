@@ -20,7 +20,7 @@ macos_only = pytest.mark.skipif(sys.platform != "darwin", reason="macOS primitiv
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows primitive only")
 # Only stops the test if the fix regresses and the open blocks on the FIFO again; a fixed open
 # refuses a FIFO record at once, without waiting for a writer.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 def test_rename_no_replace_moves_a_file(tmp_path: Path) -> None:

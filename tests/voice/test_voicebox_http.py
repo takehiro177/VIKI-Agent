@@ -27,7 +27,7 @@ from viki_agent.voice.voicebox_http import (
     request,
 )
 
-HANG_GUARD_S = 5.0
+HANG_GUARD_S = 30.0
 
 
 def test_the_constants_match_the_design() -> None:

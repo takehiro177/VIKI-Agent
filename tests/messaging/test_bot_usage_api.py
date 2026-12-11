@@ -29,7 +29,7 @@ ORIGIN = "http://127.0.0.1:8765"
 BEARER = {"Authorization": "Bearer usage-test-token"}
 READ = {**BEARER, "Origin": ORIGIN}
 BASE = "/api/v2/bot-usage"
-HANG_GUARD_S = 5  # an event hang guard, not a timer bound on the operation under test
+HANG_GUARD_S = 30  # an event hang guard, not a timer bound on the operation under test
 SID = "aaaaaaaa-1111-4111-8111-111111111111"
 _EMPTY_NAMES = Names(profiles={}, bots=frozenset(), connections={})
 

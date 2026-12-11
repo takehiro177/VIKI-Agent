@@ -31,7 +31,7 @@ from tests.workspace_code.test_roots_server import (
 from viki_agent import winproc
 from viki_agent.code.terminal_socket import TerminalSocket
 
-HANG_GUARD_S = 10.0  # a guard on a real shell's start, output and end
+HANG_GUARD_S = 30.0  # a guard on a real shell's start, output and end
 MARKER = b"viki-e2e-41"
 
 

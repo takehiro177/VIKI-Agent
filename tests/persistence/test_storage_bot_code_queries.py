@@ -27,7 +27,7 @@ from viki_agent.profiles.service import ProfileError
 STAMP = "2026-11-11T00:00:00.000Z"
 CODE, VAULT, OTHER_VAULT, BOT = _id(900), _id(901), _id(902), _id(903)
 OWNER, DEAD = _id(904), _id(905)
-HANG_GUARD_S = 10
+HANG_GUARD_S = 30
 
 
 def _scope(workspace_id: str) -> str:

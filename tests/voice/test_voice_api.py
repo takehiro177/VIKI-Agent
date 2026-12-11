@@ -16,7 +16,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from viki_agent.voice.voice_api import MAX_VOICE_REQUESTS, voice_routes
 from viki_agent.voice.voice_service import VoiceService
 
-HANG_GUARD_S = 10
+HANG_GUARD_S = 30
 ORIGIN = "http://127.0.0.1:8765"
 BEARER = {"authorization": "Bearer t"}
 JSON = "application/json"

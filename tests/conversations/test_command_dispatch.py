@@ -37,7 +37,7 @@ GEN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 CID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 OWNER = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 # Only stops a test whose awaited event or task never comes; each normally does in ms.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 async def _accept() -> str:

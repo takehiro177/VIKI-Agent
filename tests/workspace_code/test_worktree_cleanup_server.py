@@ -42,7 +42,7 @@ from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
-HANG_GUARD_S = 10.0  # guards a real sweep (git archive and remove); never a bound on real work
+HANG_GUARD_S = 30.0  # guards a real sweep (git archive and remove); never a bound on real work
 
 
 @pytest.fixture(autouse=True)

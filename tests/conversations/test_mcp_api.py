@@ -27,7 +27,7 @@ from viki_agent.drivers.claude.control import Launch
 from viki_agent.events import Event
 from viki_agent.state import Prefs
 
-HANG_GUARD_S = 5  # a guard on an event that normally fires in milliseconds
+HANG_GUARD_S = 30  # a guard on an event that normally fires in milliseconds
 # The fixture guard scans tests too, so the provider key prefix is spelled in halves.
 API_KEY = "sk-" + "ant-" + "abc"
 

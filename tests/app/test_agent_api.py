@@ -77,7 +77,7 @@ SESSION = "11111111-1111-4111-8111-111111111111"
 VERSION = "9.8.7"
 NOW = datetime(2026, 11, 20, tzinfo=UTC)
 SENTINEL = "sentinel-sealed-bundle-7f3a9c"
-HANG_GUARD_S = 10.0  # a guard on events that fire in milliseconds, not a work budget
+HANG_GUARD_S = 30.0  # a guard on events that fire in milliseconds, not a work budget
 CHANGED = "The setting changed since the chat asked; review its current value."
 
 

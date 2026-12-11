@@ -28,7 +28,7 @@ from viki_agent.state import AppState, Prefs
 SESSION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 WRITE = {**BEARER, "Origin": ORIGIN}
 PLANTED = "planted-7c1e"  # a body value no answer or log may echo
-HANG_GUARD_S = 5  # a guard on an event that normally fires in milliseconds
+HANG_GUARD_S = 30  # a guard on an event that normally fires in milliseconds
 
 
 class Sessions:

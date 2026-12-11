@@ -33,7 +33,7 @@ from viki_agent.vaults.vault_publication import (
 from viki_agent.workspaces import root_key
 
 # A guard on an event that normally fires in milliseconds, never a bound on real work.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 class _Store:

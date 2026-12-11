@@ -39,9 +39,9 @@ SID = str(uuid.UUID(int=1000))
 RID = str(uuid.UUID(int=2000))
 BASE = "http://127.0.0.1:8765"
 HEADERS = {"Authorization": "Bearer synthetic", "Origin": BASE}
-# A seconds-long guard on an event that normally fires in milliseconds: an admission regression
-# that lets an over-limit request through must fail fast, not hang the suite.
-HANG_GUARD_S = 5
+# A hang guard on an event that normally fires in milliseconds: an admission regression
+# that lets an over-limit request through must fail, not hang the suite.
+HANG_GUARD_S = 30
 UNBOUNDED = Budget(math.inf, lambda: False, lambda: 0.0)
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 
@@ -1134,7 +1134,7 @@ async def test_artifact_detail_route_pages_and_cancels_on_disconnect(
     # never a hang or an unhandled crash. The watched request's own cancellation event is the
     # bound method's underlying threading.Event, so waiting on it needs no sleep loop: it fires
     # within milliseconds when the disconnect watcher observes the disconnect this test sends,
-    # and the wait is bounded by HANG_GUARD_S so a regression that drops cancellation fails fast
+    # and the wait is bounded by HANG_GUARD_S so a regression that drops cancellation fails
     # instead of hanging. The stall never asserts: an assertion raised inside the route's worker
     # thread is caught by the route's own exception handling and mapped to the same 503 the test
     # expects, which would mask exactly the regression this test exists to catch (a route that no

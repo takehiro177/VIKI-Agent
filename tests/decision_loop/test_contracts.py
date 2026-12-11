@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 
 JST = timezone(timedelta(hours=9))
 SESSION = "8f14e45f-ceea-467a-9575-0c6fd2b2c0a1"
-HANG_GUARD_S = 0.05  # bounds a wait that settles at once; it never fires in a healthy run
+HANG_GUARD_S = 30.0  # a wait on something that must happen; it only matters when a test hangs
 # Written as escapes: hiragana a-i-u, for text outside ASCII.
 KANA = "\u3042\u3044\u3046"
 

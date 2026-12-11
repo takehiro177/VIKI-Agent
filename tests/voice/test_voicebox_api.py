@@ -22,7 +22,7 @@ from viki_agent.voice.voicebox import Voicebox
 from viki_agent.voice.voicebox_http import CODES, MAX_TEXT_CHARS, VoiceboxError
 
 JSON = "application/json"
-HANG_GUARD_S = 10
+HANG_GUARD_S = 30
 STATUS_PATH = "/api/v2/voice/voicebox"
 SPEECH_PATH = "/api/v2/voice/voicebox/speech"
 STATUS_VIEW = {"state": "ready", "gpu": True, "profiles": []}

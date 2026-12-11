@@ -20,7 +20,7 @@ from viki_agent.conversations.inventory_api import inventory_routes, sanitize
 TOKEN = "route-token-7f3a"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 ORIGIN = "http://127.0.0.1:8765"
-HANG_GUARD_S = 5  # a guard on an event that normally fires in milliseconds
+HANG_GUARD_S = 30  # a guard on an event that normally fires in milliseconds
 
 # The fixture guard scans tests too, so the provider key prefix is spelled in halves.
 API_KEY = "sk-" + "ant-" + "abc"

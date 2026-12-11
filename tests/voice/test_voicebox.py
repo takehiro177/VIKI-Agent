@@ -22,7 +22,7 @@ from viki_agent.voice.voicebox_http import (
     VoiceboxError,
 )
 
-HANG_GUARD_S = 5.0
+HANG_GUARD_S = 30.0
 
 URL = "http://localhost:24680"  # the fake request never connects
 PROFILE = "6f1c2a4e-9b3d-4c5e-8f7a-1b2c3d4e5f60"

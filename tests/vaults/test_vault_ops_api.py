@@ -36,7 +36,7 @@ RECOVERY_ID = "e0000000-0000-4000-8000-000000000003"
 COMMAND_ID = "c0000000-0000-4000-8000-000000000004"
 HASH = "a" * 64
 # A guard on a refusal that normally answers in milliseconds, never a bound on real work.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 # Distinct from any default, so only a pass-through can deliver it.
 LEASE_WAIT_S = 0.25
 

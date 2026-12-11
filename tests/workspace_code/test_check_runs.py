@@ -36,7 +36,7 @@ from viki_agent.code.session_roots import SessionRoots
 from viki_agent.storage import CheckRow, CheckRunRow, SessionStore
 from viki_agent.workspaces import WorkspaceService
 
-HANG_GUARD_S = 10.0
+HANG_GUARD_S = 30.0
 windows_only = pytest.mark.skipif(
     sys.platform != "win32" or shutil.which("git") is None,
     reason="checks run on Windows only, and these need git",

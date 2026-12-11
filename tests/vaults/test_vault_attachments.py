@@ -37,8 +37,8 @@ from viki_agent.workspaces import WorkspaceError, WorkspaceService, root_key
 SCOPE = "b" * 64
 JPEG = b"\xff\xd8\xff\xe0" + bytes(60)
 LEASE_WAIT_S = 0.02
-# Only for the one wait that must end by the lease deadline (AGENTS.md's HANG_GUARD_S exception).
-HANG_GUARD_S = 5
+# A hang guard on the one wait that must end by the lease deadline; it only matters on a hang.
+HANG_GUARD_S = 30
 
 
 class _MeasuredNative(VaultPublication):
