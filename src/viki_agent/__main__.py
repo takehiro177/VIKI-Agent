@@ -652,6 +652,14 @@ def _window_host_pid(args: Sequence[str]) -> int | None:
     return pid
 
 
+def _app_launch(args: Sequence[str]) -> bool:
+    """Whether `args` start the app, or wake the running one into another window: no argument,
+    `--dev` and `--window-host=<pid>`, the only ones the launch reads. Every other argv is the
+    agent CLI's, so a command it does not know, as `projects` for `project`, gets its usage error
+    instead of one more window."""
+    return all(arg == "--dev" or arg.startswith(WINDOW_HOST_FLAG) for arg in args)
+
+
 def _host_gone(windows: window.WindowManager, uvi: uvicorn.Server | None) -> None:
     """The app closed its end, so stop now, without the grace."""
     _stop_opening(windows)
@@ -1388,7 +1396,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # shell runs `viki-agent <command>` as this same entry point, and the CLI reads those
     # variables from its own environment (ADR-086).
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] in agent_cli.COMMANDS:
+    if not _app_launch(args):
         return agent_cli.main(list(args))
     # Every give-up path below is windowless: there is no console and no parent to report to, so
     # a bare `return 2` leaves the user double-clicking an icon that does nothing at all. The

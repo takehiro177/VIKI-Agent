@@ -270,7 +270,7 @@ def _prepare_stand_ins(root: Path) -> tuple[Path, Path]:
 
 
 def _check_cli_dispatch(app: Path, data_dir: Path, home: Path) -> tuple[bool, str]:
-    """`__main__.main` dispatches a CLI command (`agent_cli.COMMANDS`) before anything else,
+    """`__main__.main` dispatches a CLI command (any argv but the app's own) before anything else,
     including the VIKI_AGENT_* scrub and the single-instance/port/data start-up below it, so
     this runs apart from the steps that need the running server: it never binds a port or
     touches app data. Runs against this run's own temp `data_dir` and `home`, a minimal PATH,
