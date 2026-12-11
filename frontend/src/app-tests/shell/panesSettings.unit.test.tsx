@@ -177,7 +177,7 @@ test("a stored layout.panes with two groups is adopted, each group's active chat
       [B, true],
     ]),
   );
-}, 20_000);
+});
 
 test("a structural change (Split right via Ctrl+\\) PATCHes exactly { layout.panes } once, about 1s later", async () => {
   const shell = fakeShellApi({

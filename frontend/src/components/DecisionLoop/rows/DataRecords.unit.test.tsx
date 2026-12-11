@@ -443,7 +443,8 @@ test("selection stops at 50 and announces the limit", async () => {
   await screen.findByText(/decisions match/);
   for (const checkbox of screen.getAllByRole("checkbox")) fireEvent.click(checkbox);
   fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
-  await waitFor(() => expect(screen.getAllByRole("checkbox")).toHaveLength(51));
+  await waitFor(() => expect(document.querySelectorAll("input[type=checkbox]")).toHaveLength(51));
+  expect(screen.getAllByRole("checkbox")).toHaveLength(51);
   fireEvent.click(screen.getAllByRole("checkbox")[50] as HTMLElement);
   expect(screen.getByText(t("decision_page.data.select.limit"))).toBeTruthy();
   expect(screen.getByRole("button", { name: "Delete selected (50)" })).toBeTruthy();

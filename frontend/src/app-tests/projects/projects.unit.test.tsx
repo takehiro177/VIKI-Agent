@@ -542,7 +542,7 @@ test("a vault chat that made a worktree names it and its stage in its Live now c
   await settled();
   const row = document.querySelector(`[data-live-key="session:${VAULT_SESSION}"]`);
   expect(row?.textContent).toContain("fix-login · Working");
-}, 30_000);
+});
 
 test("AC-8: a chat in a worktree names it and its stage in its Live now caption", async () => {
   const { socket } = mount();
@@ -811,7 +811,7 @@ test("AC-1, AC-7: the App menu's Switch vault opens Settings › Vault, with no 
   expect(within(page).queryByText("app")).toBeNull();
   expect(screen.queryByRole("button", { name: "Add project…" })).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
-}, 30_000);
+});
 
 test("AC-2: the project page's Settings tab holds Trust, Share, Remove and Open in VS Code", async () => {
   const { viki, shell } = mount();
@@ -838,7 +838,7 @@ test("AC-2: the project page's Settings tab holds Trust, Share, Remove and Open 
     }),
   );
   expect(openCode).toHaveBeenCalledWith(CODE_ID, "", null);
-}, 30_000);
+});
 
 test("AC-2: Trust this project lands on the project's Settings tab with its trust button focused", async () => {
   mount(
@@ -857,7 +857,7 @@ test("AC-2: Trust this project lands on the project's Settings tab with its trus
   );
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Trust this folder"));
   expect(page.contains(document.activeElement)).toBe(true);
-}, 30_000);
+});
 
 test("AC-3: Add project… opens its dialog over Projects", async () => {
   mount();
@@ -870,7 +870,7 @@ test("AC-3: Add project… opens its dialog over Projects", async () => {
   );
   await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog", { name: "Add project…" })).toBeNull();
-}, 30_000);
+});
 
 test("AC-4: Also in makes the worktree in every ticked project and opens one chat with the draft", async () => {
   const other = workspaceFixture({
@@ -941,7 +941,7 @@ test("AC-4: Also in makes the worktree in every ticked project and opens one cha
   expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
     "Add search everywhere.",
   );
-}, 30_000);
+});
 
 test("AC-9: a worktree chat's place chip names it, and Show worktree opens its page", async () => {
   mount();
@@ -955,7 +955,7 @@ test("AC-9: a worktree chat's place chip names it, and Show worktree opens its p
   expect(screen.getByRole("region", { name: "fix-login" }).querySelector("h2")?.textContent).toBe(
     "fix-login",
   );
-}, 30_000);
+});
 
 test("AC-9: a main-checkout chat's chip reads project · main checkout", async () => {
   mount();
@@ -964,7 +964,7 @@ test("AC-9: a main-checkout chat's chip reads project · main checkout", async (
   expect(
     screen.getAllByText("app · main checkout").some((el) => el.classList.contains("chip")),
   ).toBe(true);
-}, 30_000);
+});
 
 test("AC-9: a vault chat with a shared project reads 1 project and manages it in Projects", async () => {
   const { socket } = mount();
@@ -980,7 +980,7 @@ test("AC-9: a vault chat with a shared project reads 1 project and manages it in
   expect(icons().getByRole("button", { name: "Projects" }).getAttribute("aria-current")).toBe(
     "page",
   );
-}, 30_000);
+});
 
 test("AC-9: a Bot copy chat's chip reads project · Bot worktree", async () => {
   const { socket } = mount();
@@ -991,7 +991,7 @@ test("AC-9: a Bot copy chat's chip reads project · Bot worktree", async () => {
   await settled();
   await openChat(VAULT_SESSION);
   expect(screen.getAllByText("app · Bot worktree").length).toBeGreaterThan(0);
-}, 30_000);
+});
 
 const OTHER_SESSION = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 
@@ -1023,7 +1023,7 @@ test("a vault chat that made a worktree shows it in Work, holds its project in F
   expect(project.getAttribute("aria-disabled")).toBeNull();
   expect(within(files).getByText(/^This chat works in fix-login/)).toBeTruthy();
   expect(placeChip("app › fix-login")).toBeTruthy();
-}, 30_000);
+});
 
 test("the worktree a vault chat made counts that chat: Open chat, and Working while it runs", async () => {
   const { socket } = mount(
@@ -1041,7 +1041,7 @@ test("the worktree a vault chat made counts that chat: Open chat, and Working wh
   runLive(socket, VAULT_SESSION);
   await settled();
   await waitFor(() => expect(within(slot()).getByText("Working")).toBeTruthy());
-}, 30_000);
+});
 
 test.each([
   ["another chat made it", { owner_session: OTHER_SESSION }],
@@ -1072,7 +1072,7 @@ test("a main-checkout chat that made a worktree keeps its main checkout", async 
   expect(
     screen.getAllByText("app · main checkout").some((el) => el.classList.contains("chip")),
   ).toBe(true);
-}, 30_000);
+});
 
 /** A session-metadata client with nothing saved: it turns the rows' Session menu on. */
 const organization = (): SessionMetadataApi => ({
@@ -1093,7 +1093,7 @@ test("AC-10: a worktree chat's row starts a new chat in the same worktree", asyn
   expect(roots.record).toHaveBeenCalledWith(
     expect.objectContaining({ session_id: id, workspace_id: CODE_ID, worktree_id: WORKTREE_ID }),
   );
-}, 30_000);
+});
 
 test("AC-10: a main-checkout chat's row offers New chat in main checkout; a vault chat's none", async () => {
   const { roots } = mount({ organization: organization() });
@@ -1109,7 +1109,7 @@ test("AC-10: a main-checkout chat's row offers New chat in main checkout; a vaul
   );
   await click(within(row(VAULT_SESSION)).getByRole("button", { name: "Session menu" }));
   expect(screen.queryByRole("menuitem", { name: /^New chat in/ })).toBeNull();
-}, 30_000);
+});
 
 test("AC-12: a ready worktree's page opens it in VS Code by its id", async () => {
   const { viki } = mount();
@@ -1120,7 +1120,7 @@ test("AC-12: a ready worktree's page opens it in VS Code by its id", async () =>
   await click(screen.getByRole("button", { name: "More" }));
   await click(screen.getByRole("menuitem", { name: "Open in VS Code" }));
   expect(openCode).toHaveBeenCalledWith(CODE_ID, "", null, WORKTREE_ID);
-}, 30_000);
+});
 
 test("AC-12: a Bot copy worktree's page offers no Open in VS Code", async () => {
   mount({}, { tree: { ...worktree, bot_copy: BOT_COPY } });
@@ -1129,7 +1129,7 @@ test("AC-12: a Bot copy worktree's page offers no Open in VS Code", async () => 
   focusSkipsInert();
   await click(screen.getByRole("button", { name: "More" }));
   expect(screen.queryByRole("menuitem", { name: "Open in VS Code" })).toBeNull();
-}, 30_000);
+});
 
 test("AC-5, AC-13: a stored root with plain extras resumes as a vault chat, without the old words", async () => {
   // A row recorded before B1b: the vault chat with "app" as an extra folder.
@@ -1151,7 +1151,7 @@ test("AC-5, AC-13: a stored root with plain extras resumes as a vault chat, with
   const text = document.body.textContent ?? "";
   expect(text).not.toContain("Selected folders provide conversation context");
   expect(text).not.toContain("+1 folder");
-}, 30_000);
+});
 
 /** Also in with all three chats live: the window's limit stops the start before anything is made.
  * Returns what a test needs to free a slot and press Retry. */
@@ -1248,7 +1248,7 @@ test("Also in refused at the session limit says so in the limit's words", async 
   const text = document.body.textContent ?? "";
   expect(text).toContain("The most sessions allowed at once are running.");
   expect(text).not.toContain("The worktree could not be made. Try again.");
-}, 30_000);
+});
 
 test("Also in's Retry after a chat slot was freed starts the task once", async () => {
   const { startTask, freeASlot } = await alsoInAtTheLimit();
@@ -1257,7 +1257,7 @@ test("Also in's Retry after a chat slot was freed starts the task once", async (
   await click(screen.getAllByRole("button", { name: "Retry" })[0] as HTMLElement);
   await settled();
   expect(startTask).toHaveBeenCalledTimes(1);
-}, 30_000);
+});
 
 /** The ⋯ More menu's items on fix-login's worktree page. */
 async function moreItems(): Promise<string[]> {
@@ -1271,25 +1271,25 @@ test("AC-12: an untrusted project's worktree page offers no Open in VS Code", as
   mount({}, {}, { code: { policy: "existing_readonly" } });
   await settled();
   expect(await moreItems()).not.toContain("Open in VS Code");
-}, 30_000);
+});
 
 test("AC-12: a missing project's worktree page offers no Open in VS Code", async () => {
   mount({}, {}, { code: { root_available: false } });
   await settled();
   expect(await moreItems()).not.toContain("Open in VS Code");
-}, 30_000);
+});
 
 test("AC-12: a Bot-made worktree page offers no Open in VS Code, even without a copy row", async () => {
   mount({}, { tree: { ...worktree, origin: "bot" } });
   await settled();
   expect(await moreItems()).not.toContain("Open in VS Code");
-}, 30_000);
+});
 
 test("AC-12: a trusted project's ready worktree page still offers Open in VS Code", async () => {
   mount();
   await settled();
   expect(await moreItems()).toContain("Open in VS Code");
-}, 30_000);
+});
 
 test("AC-10: a removed worktree's chat row offers no New chat in this worktree", async () => {
   mount({ organization: organization() }, { tree: { ...worktree, state: "removed" } });
@@ -1298,7 +1298,7 @@ test("AC-10: a removed worktree's chat row offers no New chat in this worktree",
   await click(within(row).getByRole("button", { name: "Session menu" }));
   expect(screen.getAllByRole("menuitem").length).toBeGreaterThan(0);
   expect(screen.queryByRole("menuitem", { name: /^New chat in/ })).toBeNull();
-}, 30_000);
+});
 
 test("AC-2: Remove from list on a missing project lands on its Settings tab with that button focused", async () => {
   mount({}, {}, { code: { root_available: false } });
@@ -1316,7 +1316,7 @@ test("AC-2: Remove from list on a missing project lands on its Settings tab with
       within(page).getByRole("button", { name: "Remove from list" }),
     ),
   );
-}, 30_000);
+});
 
 // B2: git health and the git actions as App wires them (AC-16).
 
@@ -1386,7 +1386,7 @@ test("AC-16: tree rows and the project page's table show changes, ahead and behi
 
   const page = await openProjectPage();
   expect(within(page).getByRole("table").textContent).toContain("2 changed ↑3 ↓1");
-}, 30_000);
+});
 
 test("AC-16: Update from base on the worktree page merges, then reads health and Changes again", async () => {
   const { api, state } = syncApi(healthRow({ base_behind: 2 }));
@@ -1419,7 +1419,7 @@ test("AC-16: Update from base on the worktree page merges, then reads health and
   await waitFor(() =>
     expect(screen.getByRole("region", { name: "fix-login" }).textContent).not.toContain("↓2"),
   );
-}, 30_000);
+});
 
 test("AC-16: a stopped merge shows Needs you, and Fix conflicts in chat drafts in its chat", async () => {
   const { socket } = mount({
@@ -1447,7 +1447,7 @@ test("AC-16: a stopped merge shows Needs you, and Fix conflicts in chat drafts i
     ),
   );
   expect(socket.sent.filter((sent) => sent.type === "turn.send")).toEqual([]);
-}, 30_000);
+});
 
 test("AC-16: Abort merge asks first, then reads health again and the worktree is Idle", async () => {
   const { api, state } = syncApi(healthRow({ conflicts: 1, operation: "merge" }));
@@ -1476,7 +1476,7 @@ test("AC-16: Abort merge asks first, then reads health again and the worktree is
   });
   expect(await screen.findByText("The merge was aborted.")).toBeTruthy();
   await waitFor(() => expect(worktreeHead()).toContain("Idle"));
-}, 30_000);
+});
 
 test("AC-16: the main button pushes its commit count; an unknown answer says so", async () => {
   const { api } = syncApi(
@@ -1507,7 +1507,7 @@ test("AC-16: the main button pushes its commit count; an unknown answer says so"
     "The push may not have finished. Status was read again.",
   );
   await waitFor(() => expect(projectReads(api)).toBeGreaterThan(reads));
-}, 30_000);
+});
 
 test("AC-16: a tree row's Push 2 commits opens that worktree's page and pushes nothing yet", async () => {
   const { api } = syncApi(
@@ -1527,7 +1527,7 @@ test("AC-16: a tree row's Push 2 commits opens that worktree's page and pushes n
   const page = screen.getByRole("region", { name: "fix-login" });
   expect(within(page).getByRole("button", { name: "Push 2 commits" })).toBeTruthy();
   expect(push).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 /** Opens New worktree from the tree's head and creates "add-search" from the default start. */
 async function createAddSearch(): Promise<void> {
@@ -1555,7 +1555,7 @@ test("AC-16: New worktree fetches the base first, then creates from the fetched 
     CODE_ID,
     expect.objectContaining({ name: "add-search", base: BASE_OID }),
   );
-}, 30_000);
+});
 
 test("AC-16: an offline fetch offers Retry and Use last fetched, which creates from that oid", async () => {
   const { api } = syncApi(healthRow(), { outcome: "offline", base: "origin/main", oid: BASE_OID });
@@ -1575,7 +1575,7 @@ test("AC-16: an offline fetch offers Retry and Use last fetched, which creates f
     CODE_ID,
     expect.objectContaining({ name: "add-search", base: BASE_OID }),
   );
-}, 30_000);
+});
 
 test("AC-16: an older server's 404s read as Git status unknown, and New worktree starts from HEAD", async () => {
   const { api } = syncApi(healthRow());
@@ -1596,7 +1596,7 @@ test("AC-16: an older server's 404s read as Git status unknown, and New worktree
   expect(api.fetch).toHaveBeenCalledTimes(1);
   expect(roots.create).toHaveBeenCalledTimes(1);
   expect(vi.mocked(roots.create).mock.calls[0]?.[1]).not.toHaveProperty("base");
-}, 30_000);
+});
 
 test("AC-16: a chat turn ending in a worktree reads its project's health again", async () => {
   let clock = 1_000_000;
@@ -1628,7 +1628,7 @@ test("AC-16: a chat turn ending in a worktree reads its project's health again",
   );
   await settled();
   expect(projectReads(api)).toBe(reads + 1);
-}, 30_000);
+});
 
 test("a vault chat's turn ending reads the health of the worktree it made again", async () => {
   let clock = 1_000_000;
@@ -1663,7 +1663,7 @@ test("a vault chat's turn ending reads the health of the worktree it made again"
   );
   await settled();
   expect(projectReads(api)).toBe(reads + 1);
-}, 30_000);
+});
 
 // B3: pull requests as App wires them (AC-13), from the props main.tsx passes.
 
@@ -1708,7 +1708,7 @@ test("AC-13: a tree row's Merge #41 opens the worktree page and merges nothing y
 
   expect(within(worktreePage()).getByRole("button", { name: "Merge #41" })).toBeTruthy();
   expect(prActions.merge).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 test("AC-13: the Merge confirm names the PR and commit, and sends that commit", async () => {
   const { prActions } = mountWithPull(pullJson(HEAD), healthRow({ remote: CLEAN_REMOTE }));
@@ -1736,7 +1736,7 @@ test("AC-13: the Merge confirm names the PR and commit, and sends that commit", 
     }),
   );
   expect(await screen.findByText(/PR #41 is in GitHub's merge queue/)).toBeTruthy();
-}, 30_000);
+});
 
 test("AC-13: Merge answered merged with cleanup remove lands on the project with the note", async () => {
   const { prActions, pulls } = mountWithPull(pullJson(HEAD), healthRow({ remote: CLEAN_REMOTE }));
@@ -1767,7 +1767,7 @@ test("AC-13: Merge answered merged with cleanup remove lands on the project with
   expect(document.querySelector(".projects-note")?.textContent).toBe("The worktree is removed.");
   // The project's pull requests are read again after the write.
   await waitFor(() => expect(pulls.api.project.mock.calls.length).toBeGreaterThan(reads));
-}, 30_000);
+});
 
 test("AC-13: Publish draft PR asks first, then pushes, then creates with the shown title", async () => {
   const { prActions, pulls, push } = mountWithPull(
@@ -1811,7 +1811,7 @@ test("AC-13: Publish draft PR asks first, then pushes, then creates with the sho
   );
   expect(await screen.findByText("Draft pull request #42 is open on GitHub.")).toBeTruthy();
   await waitFor(() => expect(pulls.api.project.mock.calls.length).toBeGreaterThan(reads));
-}, 30_000);
+});
 
 test("AC-13: Send failures to chat puts the draft in the worktree's chat, unsent", async () => {
   const failed = pullJson(HEAD, {
@@ -1841,7 +1841,7 @@ test("AC-13: Send failures to chat puts the draft in the worktree's chat, unsent
   );
   expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toContain("unit");
   expect(socket.sent.filter((sent) => sent.type === "turn.send")).toEqual([]);
-}, 30_000);
+});
 
 test("R2: a tab change on the worktree page reads the project's pull requests, and a review that asked for changes removes Merge", async () => {
   const { pulls } = mountWithPull(pullJson(HEAD), healthRow({ remote: CLEAN_REMOTE }));
@@ -1861,7 +1861,7 @@ test("R2: a tab change on the worktree page reads the project's pull requests, a
     expect(within(worktreePage()).queryByRole("button", { name: "Merge #41" })).toBeNull(),
   );
   expect(within(worktreePage()).getByRole("button", { name: "Send review to chat" })).toBeTruthy();
-}, 30_000);
+});
 
 const WAITING: [string, string, Partial<PullJson>][] = [
   ["waiting_review", "Waiting for review", { review_decision: "REVIEW_REQUIRED" }],
@@ -1965,7 +1965,7 @@ test("AC-18: the header's Storage opens the panel in the page pane, from the sto
   const budget = within(panel).getByLabelText<HTMLInputElement>("Work home budget (GB)");
   expect(budget.value).toBe("20");
   expect(budget.disabled).toBe(false);
-}, 30_000);
+});
 
 test("AC-18: read-only settings leave the panel's switch and budget disabled", async () => {
   mountWithStorage({ readOnly: true });
@@ -1979,7 +1979,7 @@ test("AC-18: read-only settings leave the panel's switch and budget disabled", a
   expect(within(panel).getByLabelText<HTMLInputElement>("Work home budget (GB)").disabled).toBe(
     true,
   );
-}, 30_000);
+});
 
 test("AC-18: Reclaim previews, Delete sends exactly the preview's token, then storage is read again", async () => {
   const { storage } = mountWithStorage();
@@ -2000,7 +2000,7 @@ test("AC-18: Reclaim previews, Delete sends exactly the preview's token, then st
   expect(storage.reclaim).toHaveBeenCalledTimes(1);
   expect(storage.reclaim.mock.calls[0]?.[0]).toBe(RECLAIM_TOKEN);
   await waitFor(() => expect(storage.read.mock.calls.length).toBeGreaterThan(reads));
-}, 30_000);
+});
 
 test("AC-18: the panel's Budget field patches code.storage_budget_gb", async () => {
   const { shell } = mountWithStorage();
@@ -2016,7 +2016,7 @@ test("AC-18: the panel's Budget field patches code.storage_budget_gb", async () 
 
   const patch = shell.calls.find((call) => call.method === "patchSettings");
   expect(patch?.args[2]).toEqual({ "code.storage_budget_gb": 30 });
-}, 30_000);
+});
 
 test("AC-18: the project page's Size column shows each worktree's size from the storage read", async () => {
   mountWithStorage();
@@ -2025,4 +2025,4 @@ test("AC-18: the project page's Size column shows each worktree's size from the 
   await settled();
   expect(within(page).getByRole("columnheader", { name: t("projects.table.size") })).toBeTruthy();
   expect(page.querySelector(".wtable-size")?.textContent).toBe(formatBytes(2 * GB));
-}, 30_000);
+});

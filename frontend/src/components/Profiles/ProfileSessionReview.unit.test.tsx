@@ -6,7 +6,10 @@ import {
   type ProfileLaunchApi,
   ProfileLaunchApiError,
 } from "../../clients/profiles/profileLaunchApi";
+import { HANG_GUARD_MS } from "../../testing/hangGuard";
 import { ProfileSessionReview } from "./ProfileSessionReview";
+
+const WAIT = { timeout: HANG_GUARD_MS, interval: 1 };
 
 afterEach(() => {
   cleanup();
@@ -412,7 +415,7 @@ it("names the connection when the list loads, and says Claude Code's default for
       />
     </ModelConnectionsContext.Provider>,
   );
-  await vi.waitFor(() => expect(container.textContent).toContain("Work gateway · gpt-x"));
+  await vi.waitFor(() => expect(container.textContent).toContain("Work gateway · gpt-x"), WAIT);
   expect(container.textContent).not.toContain("11111111-2222-4333-8444-555555555555");
   rerender(
     <ProfileSessionReview
@@ -420,7 +423,10 @@ it("names the connection when the list loads, and says Claude Code's default for
       sessionId="b"
     />,
   );
-  await vi.waitFor(() => expect(container.textContent).toContain("Model: Claude Code's default."));
+  await vi.waitFor(
+    () => expect(container.textContent).toContain("Model: Claude Code's default."),
+    WAIT,
+  );
 });
 
 it.each([

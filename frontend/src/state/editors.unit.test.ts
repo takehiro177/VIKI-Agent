@@ -7,9 +7,12 @@ import {
   type DurableApi,
   DurableApiError,
 } from "../clients/conversations/durableApi";
+import { HANG_GUARD_MS } from "../testing/hangGuard";
 import type { Attachment } from "../turnInput";
 import { createEditorStore, draftFits, MAX_DRAFT_BYTES, trimTrailingNewlines } from "./editors";
 import type { VaultExcerptPart } from "./excerptApi";
+
+const WAIT = { timeout: HANG_GUARD_MS, interval: 1 };
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -93,10 +96,7 @@ test("final admission cancels after draft preparation without inventing a pendin
   store.edit(A, "captured request");
   let allowed = true;
   const sending = store.submit(A, G, undefined, undefined, undefined, () => allowed);
-  await vi.waitFor(() => expect(api.getDraftCommand).toHaveBeenCalled(), {
-    timeout: 50,
-    interval: 1,
-  });
+  await vi.waitFor(() => expect(api.getDraftCommand).toHaveBeenCalled(), WAIT);
   store.edit(A, "newer words");
   allowed = false;
   lookup.resolve(null);
@@ -360,7 +360,7 @@ test("save, command acceptance, and clear stay serial; intervening typing surviv
   const sent = store.submit(A, G);
   await vi.waitFor(() => {
     expect(calls).toEqual(["save:0:first", "post"]);
-  });
+  }, WAIT);
   store.edit(A, "next words");
   posting.resolve(receipt({ command_id: A, session_id: A, generation: G, draft_revision: 1 }));
   expect(await sent).toMatchObject({ state: "accepted" });
@@ -994,7 +994,7 @@ test("attachments added during admission survive its delayed clear", async () =>
   store.edit(A, "first");
   store.attach(A, [IMAGE]);
   const sending = store.submit(A, G);
-  await vi.waitFor(() => expect(api.submitCommand).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(api.submitCommand).toHaveBeenCalledOnce(), WAIT);
   const next = { ...IMAGE, asset_id: B, name: "second.png" };
   store.attach(A, [next]);
   const input = vi.mocked(api.submitCommand).mock.calls[0]?.[0];

@@ -1432,7 +1432,7 @@ test("with the editor cap reached an Approve shows the refusal and no success li
     }).disabled,
   ).toBe(false);
   expect(screen.queryByText(DRAFTED)).toBeNull();
-}, 30_000);
+});
 
 const LATE_REJECT =
   "Could not finish “Reject · notes/one.md”. The proposal was withdrawn, but this window has no room for the draft to VIKI.";
@@ -1476,7 +1476,7 @@ test("a vault Reject sent at close with no room for its draft is named after the
   const dialog = screen.getByRole("dialog", { name: "Approvals" });
   expect(within(dialog).getByRole("alert").textContent).toBe(LATE_REJECT);
   expect(screen.getAllByText(LATE_REJECT)).toHaveLength(1);
-}, 30_000);
+});
 
 /** The excerpt lane App owns: the Vault view hands a part up, the composer shows its chip, and
  * the send carries it on the draft the command names. */
