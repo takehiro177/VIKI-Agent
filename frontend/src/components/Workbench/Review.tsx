@@ -127,6 +127,8 @@ export function Review({
   /** What the user is working with now, for a read that decides when its answer lands. */
   const working = useRef({ ticked: false, open: false, committing: false });
   working.current = { ticked: selected.size > 0, open: view !== null, committing };
+  /** True while the read in flight is one whose answer must land (not the return read). */
+  const mustLand = useRef(false);
   const busy = () => Object.values(working.current).some(Boolean);
 
   /** With `unlessBusy`, an answer that lands while a file is ticked or open or a commit runs is dropped. */
@@ -134,12 +136,15 @@ export function Review({
     // A completed mutation refreshes the checkout now on screen, if this view still lives.
     const target = reviewTarget.current;
     if (target === null) return;
+    mustLand.current = !unlessBusy;
     reviewCall.current?.abort();
     const controller = new AbortController();
     reviewCall.current = controller;
     target.api.review(target.workspaceId, target.worktreeId, controller.signal).then(
       (next) => {
-        if (controller.signal.aborted || (unlessBusy && busy())) return;
+        if (controller.signal.aborted) return;
+        mustLand.current = false;
+        if (unlessBusy && busy()) return;
         setReview(next);
         setLoadError(null);
         // The panels below read on `shown` themselves; the return read must not make them read twice.
@@ -148,7 +153,9 @@ export function Review({
         setSelected(new Set());
       },
       (error) => {
-        if (!controller.signal.aborted && !(unlessBusy && busy())) setLoadError(codeOf(error));
+        if (controller.signal.aborted) return;
+        mustLand.current = false;
+        if (!(unlessBusy && busy())) setLoadError(codeOf(error));
       },
     );
   }
@@ -184,7 +191,8 @@ export function Review({
   useEffect(() => {
     const back = shown && !wasShown.current;
     wasShown.current = shown;
-    if (back && !busy()) load(true);
+    // A read that must land is replaced by a fresh one that must land too: its answer is as new as the return.
+    if (back && !busy()) load(!mustLand.current);
   }, [shown]);
 
   const viewPath = view?.path ?? null;

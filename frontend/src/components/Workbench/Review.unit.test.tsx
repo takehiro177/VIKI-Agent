@@ -342,6 +342,83 @@ describe("shown again", () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
+  test("a git action's read in flight when the tab returns still lands", async () => {
+    const gitRead = deferred<ReviewJson>();
+    const backRead = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
+        .mockReturnValueOnce(gitRead.promise)
+        .mockReturnValueOnce(backRead.promise),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    rerender(view(api, false));
+    rerender(view(api, false, 1));
+    rerender(view(api, true, 1));
+    await settle();
+    // The pending read is replaced by a fresh one, which lands whatever the user does.
+    expect(reviewCalls(api)).toHaveLength(3);
+    tick("a.txt");
+    backRead.resolve(review({ head_oid: NEXT, entries: [text("a.txt"), text("b.txt", D2)] }));
+    await settle();
+    expect(screen.getByText(/Branch main at 222222222222/)).toBeTruthy();
+  });
+
+  test.each([true, false])(
+    "a git action's read in flight when the tab returns never leaves its stale answer, old first: %s",
+    async (oldFirst) => {
+      const oldRead = deferred<ReviewJson>();
+      const newRead = deferred<ReviewJson>();
+      const api = stub({
+        review: vi
+          .fn()
+          .mockResolvedValueOnce(review({ entries: [] }))
+          .mockReturnValueOnce(oldRead.promise)
+          .mockReturnValueOnce(newRead.promise),
+      });
+      const { rerender } = render(view(api, true));
+      await settle();
+      rerender(view(api, false));
+      rerender(view(api, false, 1));
+      rerender(view(api, true, 1));
+      await settle();
+      const answers = [
+        () => oldRead.resolve(review({ entries: [] })),
+        () => newRead.resolve(review({ entries: [text("a.txt")] })),
+      ];
+      for (const answer of oldFirst ? answers : answers.reverse()) {
+        answer();
+        await settle();
+      }
+      expect(screen.getByRole("button", { name: "a.txt" })).toBeTruthy();
+    },
+  );
+
+  test("a git action's read starting while the return read is in flight lands", async () => {
+    const backRead = deferred<ReviewJson>();
+    const gitRead = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
+        .mockReturnValueOnce(backRead.promise)
+        .mockReturnValueOnce(gitRead.promise),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    rerender(view(api, false));
+    rerender(view(api, true));
+    rerender(view(api, true, 1));
+    await settle();
+    tick("a.txt");
+    backRead.resolve(review({ entries: [] }));
+    gitRead.resolve(review({ head_oid: NEXT, entries: [text("a.txt")] }));
+    await settle();
+    expect(screen.getByText(/Branch main at 222222222222/)).toBeTruthy();
+  });
+
   test("a file opened while the return read is in flight stays open", async () => {
     const later = deferred<ReviewJson>();
     const api = stub({
