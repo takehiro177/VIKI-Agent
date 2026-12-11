@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Remove worktree no longer leaves an empty folder behind.** While a closing chat or another program still has a worktree's folder open, **Remove worktree…** refuses and keeps every file; once it lets go, Remove works. On Windows it used to empty the folder and leave the worktree in the list.
 - **Chats that need a push.** Decision lists a chat left unopened for two hours, a turn with no activity for an hour, a failed chat you haven't opened for an hour, a nearly full chat left quiet for an hour, and a chat that keeps rerunning a command that fails, with a button that opens it or drafts the next message.
 - **Vaults you opened work on their own too.** A vault you opened from an existing folder now gets cards that start by themselves, the Checker's automatic runs and draft pull requests after a passed check, as a vault VIKI Agent created does.
 - **Bots pass cards on.** A Bot hands a card to the seat that fits, or opens a card for one part and lets its own card wait; Kanban starts the next Bot by itself. Every Bot now knows its team, the seat texts are new (**Settings › Bots › Update all**), and a card run started by VIKI Agent gets the same write fence as a marked chat: its file edits to instruction, skill, settings and memory files are refused.

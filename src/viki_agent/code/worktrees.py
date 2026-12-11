@@ -553,6 +553,30 @@ def _delete_trash(trash: Path) -> None:
         _LOGGER.warning("worktree: trash not deleted (%s)", type(exc).__name__)
 
 
+def _git_would_refuse(tree: Path, staged: str) -> bool:
+    """Whether Git's own `worktree remove` would refuse `tree` in place, by the checks it skips
+    for a tree renamed aside: `<tree>/.git` is not a file naming an admin folder whose `gitdir`
+    names it back (a folder there is a repository of its own), that admin folder holds
+    submodules (`modules`), or a submodule in `staged` (`ls-files --stage`) is checked out."""
+    pointer = tree / ".git"
+    try:
+        text = git_guard._pointer(pointer)
+        admin = Path(tree, text.removeprefix("gitdir: "))
+        back = Path(admin, git_guard._pointer(admin / "gitdir"))
+        if not text.startswith("gitdir: ") or os.path.normcase(
+            os.path.realpath(back)
+        ) != os.path.normcase(os.path.realpath(pointer)):
+            return True
+        if os.path.lexists(admin / "modules"):
+            return True
+    except OSError, ValueError, CodeError:  # missing, a folder, unreadable, too long, not text
+        return True
+    links = [
+        entry.partition("\t")[2] for entry in staged.split("\0") if entry.startswith("160000 ")
+    ]
+    return any(os.path.lexists(tree / link / ".git") for link in links)
+
+
 class WorktreeService:
     def __init__(
         self,
@@ -1604,19 +1628,18 @@ class WorktreeService:
                 code = "unknown_worktree" if exc.code == "not_found" else "worktree_busy"
                 raise WorktreeError(code) from None
             entered = False
-            scratch: Path | None = None
             try:
                 async with self._lease(root):
                     entered = True
-                    removal = await asyncio.to_thread(self._settle_removal, root.path, row, read)
-                    if removal.outcome == "removed":  # moved aside under the lease
-                        scratch = await asyncio.to_thread(self._trash_scratch, row, None)
+                    removal, trash = await asyncio.to_thread(
+                        self._settle_removal, root.path, row, read
+                    )
             except BaseException:
                 if not entered:
                     await asyncio.to_thread(self._put_back, worktree_id, read)
                 raise
-            if scratch is not None:
-                await asyncio.to_thread(_delete_trash, scratch)
+            if trash is not None:
+                await asyncio.to_thread(_delete_trash, trash)
             return removal
         finally:
             self._roots.unblock(worktree_id)
@@ -1648,10 +1671,13 @@ class WorktreeService:
             raise WorktreeError(_RENAMED.get(exc.code, exc.code)) from None
         return row, root
 
-    def _settle_removal(self, code_root: Path, row: WorktreeRow, read: str) -> Removal:
+    def _settle_removal(
+        self, code_root: Path, row: WorktreeRow, read: str
+    ) -> tuple[Removal, Path | None]:
         """Under the lease: keep a worktree with any change in the state `read` it had before
         this removal (a `kept` one, such as a half-restored tree, stays `kept`, so no sweep
-        archives it over its archive), else let Git remove it."""
+        archives it over its archive), else let Git remove it. Answers the removal and the
+        folder to delete once the lease is released."""
         # POSIX can remove an open cwd. Recheck after the lease wait, before reading or
         # changing Git state, and keep the row's original state when a process entered meanwhile.
         if sys.platform != "win32" and has_process_inside(Path(row["path"])):
@@ -1665,43 +1691,59 @@ class WorktreeService:
                 self._put_back(row["worktree_id"], read)
             raise
 
-    def _settle_guarded_removal(self, code_root: Path, row: WorktreeRow, read: str) -> Removal:
+    def _settle_guarded_removal(
+        self, code_root: Path, row: WorktreeRow, read: str
+    ) -> tuple[Removal, Path | None]:
         """An adopted tree, which the app did not make, has its `status` pinned to the
         repository's own admin folder for it (`_adopted_pin`); one whose admin folder cannot be
-        found is kept as it was (`unknown_state`), no Git run in it. Git's own `worktree remove`
-        then refuses a tree whose `.git` does not point back at that folder."""
+        found is kept as it was (`unknown_state`), no Git run in it. A present tree is renamed
+        aside before Git unregisters it (`_remove_aside`), so Git deletes nothing in place; the
+        checks Git then skips run first (`_git_would_refuse`). Answers the removal and the
+        folder to delete once the lease is released."""
         tree = Path(row["path"])
-        options: tuple[str, ...] = ()
         if tree.exists(follow_symlinks=False):
+            options: tuple[str, ...] = ()
             with self._adopted_pin(code_root, row) as pin:
                 if pin == "no_admin":
-                    return self._finish(row, read, "kept", "unknown_state", None)
+                    return self._finish(row, read, "kept", "unknown_state", None), None
                 with self._guarded(tree) as found:
                     try:
+                        staged = self._git.git(tree, "ls-files", "-z", "--stage")
+                        # Last before the rename: Git does not check a renamed tree is clean.
                         raw = self._git.git(
                             tree, "status", "--porcelain=v2", "-z", "--untracked-files=normal"
                         )
                         changes = parse_status_v2(raw)
                     except Exception as exc:  # ValueError, RuntimeError or TimeoutExpired (TID251)
-                        _git_failed("status", exc)
-                        return self._finish(row, "kept", "kept", "unknown_state", None)
+                        _git_failed("ls-files or status", exc)
+                        return self._finish(row, "kept", "kept", "unknown_state", None), None
                 if pin == "unpinned":  # a pin's options name the tree's admin folder: not root's
-                    options = found
+                    options = found  # a Bot copy's keep its programs off in Git's run too
             if changes.entries:
-                return self._finish(row, read, "kept", "dirty", len(changes.entries))
-        elif not self._still_listed(code_root, row):
-            # Folder gone and registration pruned: `worktree remove` would refuse forever.
-            return self._finish(row, "removed", "removed", None, None)
-        try:
-            # Git checks the tree is clean with a `status` of its own, started inside the tree
-            # with this command's settings: a Bot copy's options keep its programs off there too.
-            self._git.git(
-                code_root, *options, "worktree", "remove", row["path"], timeout=REMOVE_TIMEOUT_S
-            )
-        except Exception as exc:  # RuntimeError, or TimeoutExpired (TID251 bans naming it)
-            _git_failed("worktree remove", exc)
-            return self._finish(row, "kept", "kept", "git_refused", None)
-        return self._finish(row, "removed", "removed", None, None)
+                return self._finish(row, read, "kept", "dirty", len(changes.entries)), None
+            if _git_would_refuse(tree, staged):
+                return self._finish(row, "kept", "kept", "git_refused", None), None
+            moved, trash = self._remove_aside(code_root, row, options)
+            if moved == "in_use":
+                # ponytail: a program outside the app holding the folder reads as "a chat runs
+                # there" too; give it words of its own if that misleads.
+                self._put_back(row["worktree_id"], read)
+                raise WorktreeError("worktree_in_use")
+            if moved != "removed":  # a tree Git refused, renamed back or not, stays `kept`
+                return self._finish(row, "kept", "kept", "git_refused", None), None
+            removal = self._finish(row, "removed", "removed", None, None)
+            self._trash_scratch(row, trash)  # a work-home tree's scratch goes with it
+            return removal, trash
+        if self._still_listed(code_root, row):
+            try:
+                self._git.git(
+                    code_root, "worktree", "remove", row["path"], timeout=REMOVE_TIMEOUT_S
+                )
+            except Exception as exc:  # RuntimeError, or TimeoutExpired (TID251 bans naming it)
+                _git_failed("worktree remove", exc)
+                return self._finish(row, "kept", "kept", "git_refused", None), None
+        # Else the folder is gone and its registration pruned: `worktree remove` would refuse.
+        return self._finish(row, "removed", "removed", None, None), self._trash_scratch(row, None)
 
     @contextmanager
     def _adopted_pin(
@@ -3033,34 +3075,52 @@ class WorktreeService:
                 return self._kept(row, decision, "git_refused", back), None
         if has_process_inside(tree):
             return self._kept(row, decision, "in_use", back), None
-        trash = tree.parent / f".trash-{row['worktree_id']}"  # beside the tree, in its folder
         try:
             with _hooks_off() as hooks:  # made before the rename, so its failure renames nothing
-                try:
-                    os.rename(tree, trash)
-                except OSError:
-                    return self._kept(row, decision, "in_use", back), None
-                try:
-                    self._git.git(
-                        code_root, *hooks, "worktree", "remove", row["path"],
-                        timeout=REMOVE_TIMEOUT_S,
-                    )  # fmt: skip
-                except Exception as exc:  # RuntimeError, or TimeoutExpired (TID251 bans naming it)
-                    _git_failed("worktree remove", exc)
-                    try:
-                        os.rename(trash, tree)
-                    except OSError as undo:
-                        _LOGGER.warning("worktree: rename back failed (%s)", type(undo).__name__)
-                        return self._kept(row, decision, "git_refused", "kept"), None
-                    return self._kept(row, decision, "git_refused", back), None
+                moved, trash = self._remove_aside(code_root, row, hooks)
         except WorktreeError as exc:  # `_hooks_off` made no folder
             _git_failed("worktree remove", exc)
+            return self._kept(row, decision, "git_refused", back), None
+        if moved == "in_use":
+            return self._kept(row, decision, "in_use", back), None
+        if moved == "stuck":
+            return self._kept(row, decision, "git_refused", "kept"), None
+        if moved == "git_refused":
             return self._kept(row, decision, "git_refused", back), None
         if not keep_branch:
             self._delete_proven(code_root, row["branch"], head, decision, proof)
         self._removed(row["worktree_id"])
         self._trash_scratch(row, trash)  # a work-home tree's scratch goes with it
         return decision, trash
+
+    def _remove_aside(
+        self, code_root: Path, row: WorktreeRow, options: tuple[str, ...]
+    ) -> tuple[Literal["removed", "in_use", "git_refused", "stuck"], Path]:
+        """Under the lease, spawns blocked: rename the row's tree to `.trash-<id>` beside it,
+        then `git worktree remove` its path, which Git unregisters without entering the folder.
+        `in_use`: the rename was refused (on Windows while a process has its cwd or an open file
+        inside) and nothing changed. `git_refused`: Git refused and the tree is renamed back;
+        `stuck` when that rename failed too (logged). Answers the renamed folder too, to delete
+        after the lease only when `removed`."""
+        tree = Path(row["path"])
+        trash = tree.parent / f".trash-{row['worktree_id']}"  # beside the tree, in its folder
+        try:
+            os.rename(tree, trash)
+        except OSError:
+            return "in_use", trash
+        try:
+            self._git.git(
+                code_root, *options, "worktree", "remove", row["path"], timeout=REMOVE_TIMEOUT_S
+            )
+        except Exception as exc:  # RuntimeError, or TimeoutExpired (TID251 bans naming it)
+            _git_failed("worktree remove", exc)
+            try:
+                os.rename(trash, tree)
+            except OSError as undo:
+                _LOGGER.warning("worktree: rename back failed (%s)", type(undo).__name__)
+                return "stuck", trash
+            return "git_refused", trash
+        return "removed", trash
 
     def _delete_proven(
         self, code_root: Path, branch: str, head: str, decision: Decision, proof: Proof | None

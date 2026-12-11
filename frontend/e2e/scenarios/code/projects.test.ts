@@ -368,6 +368,7 @@ test("two chats in two worktrees change one file name, the checkout stays clean,
   // A worktree with no change is removed: its folder goes, its branch stays.
   await newWorktree(page, "e2e-c");
   await closeRunningWork(page, 2, true);
+  await waitForCount(page, ".session-tabs [role=tab]", 1, 30_000);
   expect(existsSync(join(WORK, "e2e-c"))).toBe(true);
   await removeWorktree(page, "e2e-c");
   await waitForText(
