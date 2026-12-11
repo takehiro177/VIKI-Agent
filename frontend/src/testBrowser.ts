@@ -24,7 +24,16 @@ if (typeof window !== "undefined") {
   };
   // jsdom cannot paint Canvas2D. Graphic unit tests supply a context; browser tests paint for real.
   HTMLCanvasElement.prototype.getContext = () => null;
-  afterEach(() => {
+  afterEach(async () => {
+    // Vitest globals are off, so Testing Library never cleans up by itself. Without this, a test
+    // that fails or times out before its own cleanup leaves its mount and storage to the next test.
+    // React loads only when something is mounted, so tests that render nothing never import it.
+    if (document.body.childElementCount > 0) {
+      const { cleanup } = await import("@testing-library/react");
+      cleanup();
+    }
+    sessionStorage.clear();
+    localStorage.clear();
     // jsdom retains sheets when a containing element is removed. Clear only detached owners
     // after test cleanup; connected styles remain available to visibility and appearance checks.
     for (const sheet of [...document.styleSheets]) {

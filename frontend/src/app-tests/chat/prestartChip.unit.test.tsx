@@ -263,7 +263,7 @@ test.each([false, true])(
     try {
       await act(async () => Promise.resolve());
       const key = get.mock.calls[0]?.[0] as string;
-      await waitFor(() => expect(chipText(container)).not.toBeNull(), { timeout: 50 });
+      await waitFor(() => expect(chipText(container)).not.toBeNull());
       const expected = customDefault
         ? "viki-llm/11111111-1111-4111-8111-111111111111/example/model"
         : null;
@@ -273,7 +273,7 @@ test.each([false, true])(
       expect(save).not.toHaveBeenCalled();
       expect(durable.submissions).toEqual([]); // no generation/barrier, so no durable first prompt
       act(() => socket.synchronize(key));
-      await waitFor(() => expect(durable.submissions).toHaveLength(1), { timeout: 50 });
+      await waitFor(() => expect(durable.submissions).toHaveLength(1));
     } finally {
       await act(async () => viki.client.close());
     }
@@ -284,7 +284,7 @@ test("an effort-only save cannot replace the model snapshot captured before its 
   const { container, viki, socket, get, save } = renderApp({ customDefault: true, manual: true });
   try {
     await act(async () => Promise.resolve());
-    await waitFor(() => expect(chipText(container)).not.toBeNull(), { timeout: 50 });
+    await waitFor(() => expect(chipText(container)).not.toBeNull());
     const key = get.mock.calls[0]?.[0] as string;
     const written = deferred<ChatPrefs>();
     save.mockReturnValue(written.promise);
@@ -307,7 +307,7 @@ test("a later picker change does not retarget a first Send already waiting on it
   const { container, viki, socket, save, get } = renderApp({ manual: true });
   try {
     await act(async () => Promise.resolve());
-    await waitFor(() => expect(chipText(container)).not.toBeNull(), { timeout: 50 });
+    await waitFor(() => expect(chipText(container)).not.toBeNull());
     const key = get.mock.calls[0]?.[0] as string;
     const written = deferred<ChatPrefs>();
     save.mockReturnValue(written.promise);
@@ -329,7 +329,7 @@ test("model_review_required keeps the same draft editable and Reopen never sends
   });
   try {
     await act(async () => Promise.resolve());
-    await waitFor(() => expect(chipText(container)).not.toBeNull(), { timeout: 50 });
+    await waitFor(() => expect(chipText(container)).not.toBeNull());
     const key = get.mock.calls[0]?.[0] as string;
     const input = composerBox(container);
     typeAndSend(container, "keep this prompt");
@@ -375,7 +375,7 @@ test("model_review_required keeps the same draft editable and Reopen never sends
       (container.querySelector('.model-chip[aria-haspopup="menu"]') as HTMLButtonElement).disabled,
     ).toBe(false);
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(durable.submissions).toHaveLength(1), { timeout: 50 });
+    await waitFor(() => expect(durable.submissions).toHaveLength(1));
     expect(durable.submissions[0]?.session_id).toBe(key);
   } finally {
     await act(async () => viki.client.close());
@@ -404,15 +404,10 @@ test("an existing uninitialized chat can explicitly select the current custom de
   const { container, viki, socket } = renderApp({ sessions: [ROW], customDefault: true });
   try {
     await openRow(container, ROW);
-    await waitFor(
-      () => expect(chipText(container)).toBe("My connection · example/model · high ▾"),
-      { timeout: 50 },
-    );
+    await waitFor(() => expect(chipText(container)).toBe("My connection · example/model · high ▾"));
     pick(container, "My connection · example/model");
-    await waitFor(
-      () =>
-        expect(container.querySelector(".chip-note")?.getAttribute("data-kind")).toBe("applied"),
-      { timeout: 50 },
+    await waitFor(() =>
+      expect(container.querySelector(".chip-note")?.getAttribute("data-kind")).toBe("applied"),
     );
     expect(
       socket.sent
@@ -428,14 +423,10 @@ test("an existing uninitialized chat can explicitly select the current native de
   const { container, viki, socket } = renderApp({ sessions: [ROW] });
   try {
     await openRow(container, ROW);
-    await waitFor(() => expect(chipText(container)).toBe("Default (recommended) · high ▾"), {
-      timeout: 50,
-    });
+    await waitFor(() => expect(chipText(container)).toBe("Default (recommended) · high ▾"));
     pick(container, "Default (recommended)");
-    await waitFor(
-      () =>
-        expect(container.querySelector(".chip-note")?.getAttribute("data-kind")).toBe("applied"),
-      { timeout: 50 },
+    await waitFor(() =>
+      expect(container.querySelector(".chip-note")?.getAttribute("data-kind")).toBe("applied"),
     );
     expect(
       socket.sent.filter((sent) => sent.type === "session.set_model").map((sent) => sent.model),
@@ -448,19 +439,15 @@ test("an existing uninitialized chat can explicitly select the current native de
 test("a native billing refusal leaves New session usable for an explicit custom model pick", async () => {
   const { container, viki, socket } = renderApp({ customDefault: true, billingBlocked: true });
   try {
-    await waitFor(
-      () => expect(chipText(container)).toBe("My connection · example/model · high ▾"),
-      { timeout: 50 },
-    );
+    await waitFor(() => expect(chipText(container)).toBe("My connection · example/model · high ▾"));
     const button = container.querySelector<HTMLButtonElement>('[data-region="new-session"]');
     if (!button) throw new Error("no New session button");
     expect(button?.disabled).toBe(false);
     fireEvent.click(button);
-    await waitFor(() => expect(opens(socket)).toHaveLength(1), { timeout: 50 });
+    await waitFor(() => expect(opens(socket)).toHaveLength(1));
     pick(container, "My connection · example/model");
-    await waitFor(
-      () => expect(socket.sent.filter((sent) => sent.type === "session.set_model")).toHaveLength(1),
-      { timeout: 50 },
+    await waitFor(() =>
+      expect(socket.sent.filter((sent) => sent.type === "session.set_model")).toHaveLength(1),
     );
     expect(screen.getByRole("status", { name: "Chat activity" }).textContent).not.toContain(
       "unavailable",
@@ -765,11 +752,7 @@ test("a delayed first send preserves a freshly restored new draft", async () => 
       saved_at: "2026-09-14T00:00:00.000Z",
     });
     await act(async () => fireEvent.click(screen.getByText("Drafts and send history")));
-    const restore = await screen.findByLabelText(
-      "Restore text from draft recovered-draft",
-      {},
-      { timeout: 50 },
-    );
+    const restore = await screen.findByLabelText("Restore text from draft recovered-draft", {});
     await act(async () => fireEvent.click(restore));
     const current = composerBox(container);
     expect(current.value).toBe("fresh new draft");
@@ -795,7 +778,7 @@ test("a new chat's chosen Claude account is saved before its first session.open"
   const { container, viki, socket, get, save } = renderApp({ accounts: true, manual: true });
   try {
     await act(async () => Promise.resolve());
-    await waitFor(() => expect(accountSelect()).toBeTruthy(), { timeout: 50 });
+    await waitFor(() => expect(accountSelect()).toBeTruthy());
     const key = get.mock.calls[0]?.[0] as string;
     expect(accountSelect().value).toBe("");
     const written = deferred<ChatPrefs>();
@@ -816,7 +799,7 @@ test("the folder's or Bot's choice sends no account and opens at once", async ()
   const { container, viki, socket, get, save } = renderApp({ accounts: true, manual: true });
   try {
     await act(async () => Promise.resolve());
-    await waitFor(() => expect(accountSelect()).toBeTruthy(), { timeout: 50 });
+    await waitFor(() => expect(accountSelect()).toBeTruthy());
     const key = get.mock.calls[0]?.[0] as string;
     fireEvent.change(accountSelect(), { target: { value: WORK } });
     fireEvent.change(accountSelect(), { target: { value: "" } });
@@ -832,7 +815,7 @@ test("without an extra account this launch, a new chat offers no account select"
   const { viki, container } = renderApp({ manual: true });
   try {
     await act(async () => Promise.resolve());
-    await waitFor(() => expect(chipText(container)).not.toBeNull(), { timeout: 50 });
+    await waitFor(() => expect(chipText(container)).not.toBeNull());
     expect(screen.queryByRole("combobox", { name: "Claude account for this chat" })).toBeNull();
   } finally {
     await act(async () => viki.client.close());

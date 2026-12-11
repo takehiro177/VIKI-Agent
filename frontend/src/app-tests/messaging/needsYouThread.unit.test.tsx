@@ -352,4 +352,4 @@ test("a paused noResult thread's right-rail row opens its tab in the chat view, 
     .map((frame) => frame.session_id);
   expect(opened).not.toContain("b1");
   expect(opened).not.toContain(THREAD_ID);
-}, 30_000);
+});

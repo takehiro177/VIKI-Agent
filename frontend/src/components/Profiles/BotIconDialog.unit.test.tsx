@@ -82,11 +82,9 @@ function renderDialog(controls: BotHueControls, onSaved = vi.fn(), onClose = vi.
 it("offers Automatic and all 27 named emblems as one radio group", () => {
   renderDialog({ hues: {}, icons: {}, set: vi.fn().mockResolvedValue("saved") });
   expect(screen.getByRole("radiogroup", { name: "Choose an icon" })).toBeTruthy();
-  expect(screen.getAllByRole("radio")).toHaveLength(28);
-  expect(screen.getByRole("radio", { name: "Automatic" })).toBeTruthy();
-  for (const icon of BOT_ICON_IDS) {
-    expect(screen.getByRole("radio", { name: LABELS[icon] })).toBeTruthy();
-  }
+  // One query: each radio is named by the text of the <label> that wraps it.
+  const names = screen.getAllByRole("radio").map((radio) => radio.closest("label")?.textContent);
+  expect(names).toEqual(["Automatic", ...BOT_ICON_IDS.map((icon) => LABELS[icon])]);
   expect(document.querySelectorAll("form")).toHaveLength(0);
   expect(document.querySelectorAll('[data-hue="pink"]')).toHaveLength(28);
   const dialog = screen.getByRole("dialog");

@@ -6,7 +6,10 @@ import {
   type McpServerRow,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
+import { HANG_GUARD_MS } from "../../testing/hangGuard";
 import { ToolsInventory, type ToolsInventoryChat } from "./ToolsInventory";
+
+const WAIT = { timeout: HANG_GUARD_MS, interval: 1 };
 
 afterEach(cleanup);
 
@@ -82,9 +85,7 @@ it("names the selected session and renders observation and source values as repo
     screen.getByText("Choose a running chat to inspect its reported tools and connections."),
   ).toBeTruthy();
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "s2" } });
-  const context = within(
-    await screen.findByRole("region", { name: "Session observation" }, { timeout: 50 }),
-  );
+  const context = within(await screen.findByRole("region", { name: "Session observation" }));
   expect(context.getByRole("heading", { name: "Observed in this session" })).toBeTruthy();
   expect(context.getByText("Beta")).toBeTruthy();
   expect(context.getByText(`Observed: ${observed}`)).toBeTruthy();
@@ -104,9 +105,7 @@ it("missing observation and server source stay distinct from an empty inventory"
   );
   render(<ToolsInventory api={fakeApi(get)} chats={[chat()]} />);
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "s1" } });
-  expect(
-    await screen.findByText("Observation time not reported", {}, { timeout: 50 }),
-  ).toBeTruthy();
+  expect(await screen.findByText("Observation time not reported")).toBeTruthy();
   expect(screen.getByText("Source not reported")).toBeTruthy();
   expect(screen.getByText("No turn has ended yet.")).toBeTruthy();
   expect(screen.getByText("Connected").parentElement?.textContent).toBe("Connected · user");
@@ -144,7 +143,7 @@ it("Refresh reloads the selected chat", async () => {
   await screen.findByText("mcp__viki_echo__echo");
   expect(get).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-  await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2), WAIT);
 });
 
 it("Refresh is disabled with no chat selected", () => {

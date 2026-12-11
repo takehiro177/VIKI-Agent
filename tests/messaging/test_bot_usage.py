@@ -31,7 +31,7 @@ from tests.messaging.test_usage_reader import (
     TRANSCRIPT_FIXTURE,
     _stream_model_usage,
 )
-from viki_agent import catalog
+from viki_agent import catalog, storage
 from viki_agent.automation.routines import stamp
 from viki_agent.catalog import Catalog, project_dir
 from viki_agent.code import session_roots
@@ -545,8 +545,10 @@ def test_250_calls_commit_in_transactions_of_at_most_100_rows(
 
 
 def test_a_held_write_lock_stops_the_capture_and_keeps_committed_rows(
-    service: BotService,
+    service: BotService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The lock is held on purpose: the store must answer busy at once, not after its wait.
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", 0)
     bot = _bot(service)
     _bind_chat(service, bot)
     chat = bot["chat_session_id"]

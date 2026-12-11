@@ -147,7 +147,11 @@ def test_failed_update_or_commit_does_not_publish_or_reappear_later(
     assert AppState(tmp_path / "state.json", Prefs()).prefs(SID) == Prefs(mode="plan")
 
 
-def test_busy_writer_keeps_last_good_data_and_releases_connection(tmp_path: Path) -> None:
+def test_busy_writer_keeps_last_good_data_and_releases_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The lock is held on purpose and `busy` is the expected answer: do not wait for it.
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", 0)
     state = AppState(tmp_path / "state.json", Prefs())
     state.remember(SID, mode="plan")
     with contextlib.closing(sqlite3.connect(state.database_path, isolation_level=None)) as writer:
@@ -4045,8 +4049,11 @@ def test_delete_session_metadata_runs_the_guard_before_deleting(tmp_path: Path) 
 
 
 def test_delete_session_metadata_keeps_the_guarded_read_inside_its_own_write_transaction(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The second writer meets the delete's own lock on this thread and `busy` is the expected
+    # answer: do not wait for a lock that this thread holds.
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", 0)
     state = AppState(tmp_path / "state.json", Prefs())
     state.store.update_session_metadata(_SCOPE, SID, lambda _: _label(SID))
 
@@ -4297,7 +4304,9 @@ def test_every_store_connection_uses_the_platform_busy_timeout(
 ) -> None:
     """The pin above checks the constant; this checks every store connect actually passes it,
     over one create, one read and one write. The migration backup stage keeps SQLite's default
-    and is not a store connection, so it is never exercised here."""
+    and is not a store connection, so it is never exercised here. Off the event loop the opened
+    connection then raises its statements' wait to BUSY_WAIT_S with `PRAGMA busy_timeout`
+    (test_storage_busy T9 to T12); this test pins only the connect argument."""
     real_connect = sqlite3.connect
     timeouts: list[object] = []
 
