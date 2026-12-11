@@ -30,7 +30,7 @@ from starlette.types import Message
 from starlette.websockets import WebSocketDisconnect
 
 from viki_agent import __main__ as launcher
-from viki_agent import rails, server
+from viki_agent import rails, server, storage
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import QUERY_MAX_CHARS, Catalog, HistoryPage
@@ -1953,10 +1953,14 @@ def test_attachment_capabilities_carry_the_observed_cli_image_input_status(
     assert body["image_input"] == {"status": "unverified", "reason": "evidence_unavailable"}
 
 
-def test_attachment_capabilities_survive_a_writer_holding_the_store(tmp_path: Path) -> None:
+def test_attachment_capabilities_survive_a_writer_holding_the_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A committing writer's BEGIN EXCLUSIVE must not turn attachment-capabilities into a 500.
     The observed CLI version is already held by readiness, so the route needs no store read to
     answer image_input."""
+    # The lock is held on purpose and `busy` is the expected answer: do not wait for it.
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", 0)
     app = _p1_app(tmp_path, cli_version=FIXTURE_VERSION)
     writer = sqlite3.connect(tmp_path / "data" / "app.sqlite3")
     writer.execute("BEGIN EXCLUSIVE")

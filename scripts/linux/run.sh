@@ -8,6 +8,8 @@
 # In the main image the steps run as uid 1000. From the first of them on, root never writes
 # through, runs, chmods or chowns a path uid 1000 can change: /out stays root's, user steps write
 # their reports to /tmp/reports, and root copies each one into /out by reading it as the user.
+# The e2e suite's failed-test evidence goes to /tmp/reports/e2e-evidence (rerun: e2e-evidence-rerun)
+# and reaches /out/<folder>/ the same way.
 SUITE="${1:-}"
 OUT=/out
 WORK=/tmp/work
@@ -86,6 +88,26 @@ keep_report_file() {
   as_user cat "$1" > "$OUT/$2" || rm -f "$OUT/$2"
 }
 
+# Copies the folder $REPORTS/$1 of failed-test evidence (the first 250 names in sort order, so a
+# test's files stay together) into /out/$1. Root lists and reads it as the user and copies only
+# plain <file>--<test>.png and .json names: any other name, and anything that is not a regular
+# file, is skipped.
+keep_evidence() {
+  as_user find "$REPORTS/$1" -maxdepth 1 -type f -printf '%f\n' 2>/dev/null | sort | head -n 250 \
+    | while IFS= read -r name; do
+      case "$name" in
+        ''|.*|*[!A-Za-z0-9._-]*) continue ;;
+      esac
+      case "$name" in
+        *--*.png|*--*.json) ;;
+        *) continue ;;
+      esac
+      [ -d "$OUT/$1" ] || mkdir -p "$OUT/$1"
+      as_user cat "$REPORTS/$1/$name" > "$OUT/$1/$name" || rm -f "$OUT/$1/$name"
+    done
+  return 0
+}
+
 # pytest's lastfailed cache as /out/$1, read the same way; {} when pytest left none.
 keep_lastfailed() {
   as_user cat "$WORK/.pytest_cache/v/cache/lastfailed" > "$OUT/$1" 2>/dev/null || printf '{}' > "$OUT/$1"
@@ -152,12 +174,12 @@ e2e_setup() {
 
 e2e_e2e() {
   # VIKI_E2E_ONLY (set by linux_check.py --only, a validated e2e/... path) narrows the run to one file.
-  cd "$WORK/frontend" && as_user npm run e2e -- ${VIKI_E2E_ONLY:+"$VIKI_E2E_ONLY"} --reporter=dot --reporter=json --outputFile="$REPORTS/e2e.json"
+  cd "$WORK/frontend" && as_user env VIKI_E2E_EVIDENCE="$REPORTS/e2e-evidence" npm run e2e -- ${VIKI_E2E_ONLY:+"$VIKI_E2E_ONLY"} --reporter=dot --reporter=json --outputFile="$REPORTS/e2e.json"
 }
 
 e2e_e2e_rerun() {
   files="$1"
-  cd "$WORK/frontend" && as_user npm run e2e -- $files --reporter=dot --reporter=json --outputFile="$REPORTS/e2e-rerun.json"
+  cd "$WORK/frontend" && as_user env VIKI_E2E_EVIDENCE="$REPORTS/e2e-evidence-rerun" npm run e2e -- $files --reporter=dot --reporter=json --outputFile="$REPORTS/e2e-rerun.json"
 }
 
 # Chromium sandboxes itself with user namespaces (the desktop container runs with
@@ -286,10 +308,12 @@ case "$SUITE" in
     run_step setup e2e_setup || exit 0
     run_step e2e e2e_e2e
     keep_report e2e.json
+    keep_evidence e2e-evidence
     files="$(failing_files "$OUT/e2e.json")"
     if [ -n "$files" ]; then
       run_step e2e-rerun e2e_e2e_rerun "$files"
       keep_report e2e-rerun.json
+      keep_evidence e2e-evidence-rerun
     fi
     ;;
   desktop)

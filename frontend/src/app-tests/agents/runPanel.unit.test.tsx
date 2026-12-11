@@ -573,7 +573,7 @@ test("a Jump the app refuses changes nothing and marks nothing", async () => {
   expect(container.querySelector(".routing-target")).toBeNull();
   expect(container.querySelector(".turn-search-target")).toBeNull();
   expect(runs()?.textContent).toContain("Ready for review 1");
-}, 30_000);
+});
 
 test("the run list reads a running run's transcript through the app's subagentsApi", async () => {
   const rest = fakeRest({ rails: { ...emptyRails(), agents: [agent({ name: "researcher" })] } });

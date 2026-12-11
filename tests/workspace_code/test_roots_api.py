@@ -76,7 +76,7 @@ W_KEYS = {
 BEARER = {"Authorization": "Bearer secret"}
 AUTH = {**BEARER, "Origin": ORIGIN}
 JSON = {**AUTH, "Content-Type": "application/json"}
-HANG_GUARD_S = 30.0  # a guard on events that must happen, never a bound on real work
+HANG_GUARD_S = 30  # a hang guard on something that must happen, never a bound on real work
 
 
 @pytest.fixture(autouse=True)

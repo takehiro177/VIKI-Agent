@@ -1,7 +1,7 @@
 /** Settings › Chat's Claude accounts: the list, Add with its client-side checks, Remove, Sign in
  * for the accounts this launch runs, and (through DocumentPage) the server's field code under the
  * row. */
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
 import {
@@ -217,11 +217,12 @@ test("two quick Removes build on each other: the final list is empty", async () 
   const settings = withAccountsKey(settingsFixture(), JSON.stringify(SAVED));
   // The prop never changes here (the parent has not re-rendered), as between two quick clicks.
   const sent: unknown[] = [];
+  const resolvers: Array<() => void> = [];
   const patch = vi.fn(
     (changes: Record<string, unknown>) =>
       new Promise<SettingsPatchResult>((resolve) => {
         sent.push(JSON.parse(changes[ACCOUNTS_KEY] as string));
-        setTimeout(() => resolve({} as SettingsPatchResult), 10);
+        resolvers.push(() => resolve({} as SettingsPatchResult));
       }),
   );
   render(
@@ -239,8 +240,13 @@ test("two quick Removes build on each other: the final list is empty", async () 
     fireEvent.click(screen.getByRole("button", { name: "Remove Work" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove Home" }));
   });
+  await waitFor(() => expect(resolvers).toHaveLength(1));
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    resolvers[0]?.();
+  });
+  await waitFor(() => expect(sent).toHaveLength(2));
+  await act(async () => {
+    resolvers[1]?.();
   });
   expect(sent).toEqual([[SAVED[1]], []]);
 });
