@@ -7,8 +7,7 @@
     uv run --directory <repo> python scripts/check.py --since <ref>  # window-only: fewer tests
 
 The frontend lane (`--fe`, and the frontend half of `--parallel`) also runs desktop's own `lint`
-and `test` npm scripts. With `--parallel` the frontend lane ends with e2e, beside the Python lane.
-Exit code 0 only when everything passed.
+and `test` npm scripts. Exit code 0 only when everything passed.
 
 Python lane: `ruff check`, then `ruff format --check`, then the three pyright commands and pytest
 at once (four stages). A failure is reported in the order of `PY_CHECKS`, not the order of finish.
@@ -40,7 +39,9 @@ result line is `[PASS]` or `[FAIL] <cmd> (<s>s) <log path>`. The console gets wh
 overlapped stages do not split each other's lines.
 
 Limits: a stage whose log does not grow for `IDLE_LIMIT_S` (a `[HUNG]` line) or that runs past
-`TOTAL_LIMIT_S` (a `[TIMEOUT]` line) is killed with its whole process tree and fails.
+`TOTAL_LIMIT_S` (a `[TIMEOUT]` line) is killed with its whole process tree and fails. The e2e stage
+names Vitest's `default` reporter: under a coding agent Vitest's own choice prints only failures,
+and a passing browser run would then write nothing for longer than `IDLE_LIMIT_S`.
 
 `--since <ref>` (with the Python lane; it composes with `--py`, `--parallel` and `--no-rerun`): when
 every path changed since the merge base of <ref> and HEAD (commits, staged, unstaged and untracked
@@ -673,9 +674,9 @@ def _frontend_checks(
         "--reporter=json",
         f"--outputFile={CHECK_DIR / 'unit.json'}",
     ]
+    extra = {"test": report, "e2e": ["--", "--reporter=default"]}
     commands = [
-        ([npm, "run", stage, *(report if stage == "test" else [])], f"npm run {stage}")
-        for stage in scripts
+        ([npm, "run", stage, *extra.get(stage, [])], f"npm run {stage}") for stage in scripts
     ]
     return _run_checks(commands, FRONTEND, stopped)
 
@@ -688,12 +689,9 @@ def _desktop_checks(npm: str | None, stopped: Event | None = None) -> list[str]:
 
 
 def _frontend_lane(npm: str | None, stopped: Event | None = None) -> list[str]:
-    """Frontend lint through build, desktop, then e2e; e2e no longer waits for the Python lane: no
-    browser test binds port 8765, and `tests/test_lifecycle.py` skips while it is taken."""
+    """Everything the e2e join must wait for: frontend lint through build, then desktop."""
     failed = _frontend_checks(npm, FE_SCRIPTS[:-1], stopped)
     failed += _desktop_checks(npm, stopped)
-    if npm is not None:  # _frontend_checks already reported "npm not found"
-        failed += _frontend_checks(npm, FE_SCRIPTS[-1:], stopped)
     return failed
 
 
@@ -710,9 +708,7 @@ def main() -> int:
     parser.add_argument("--py", action="store_true", help="Python checks only")
     parser.add_argument("--fe", action="store_true", help="frontend checks only")
     parser.add_argument(
-        "--parallel",
-        action="store_true",
-        help="overlap Python and frontend checks; e2e ends the frontend lane",
+        "--parallel", action="store_true", help="overlap Python and frontend checks; e2e runs last"
     )
     parser.add_argument(
         "--no-rerun", action="store_true", help="do not rerun a failed unit or pytest stage"
@@ -739,6 +735,7 @@ def main() -> int:
             try:
                 python = pool.submit(_python_lane, stopped, selection)
                 frontend = pool.submit(_frontend_lane, npm, stopped)
+                # Join both lanes before e2e: Python lifecycle tests also bind port 8765.
                 failed += python.result()
                 failed += frontend.result()
             except BaseException:
@@ -746,6 +743,8 @@ def main() -> int:
                 for process in _running.copy():
                     _kill_tree(process)
                 raise
+        if npm is not None:
+            failed += _frontend_checks(npm, FE_SCRIPTS[-1:])
     else:
         if both or args.py:
             failed += _python_lane(selection=selection)

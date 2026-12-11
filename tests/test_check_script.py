@@ -43,8 +43,8 @@ PY_COMMANDS = [
     PYTEST_COMMAND,
 ]
 FE_COMMANDS = [
-    [NPM, "run", stage] for stage in ("lint", "typecheck", "test:docs", "test", "build", "e2e")
-]
+    [NPM, "run", stage] for stage in ("lint", "typecheck", "test:docs", "test", "build")
+] + [[NPM, "run", "e2e", "--", "--reporter=default"]]
 DESKTOP_COMMANDS = [[NPM, "run", stage] for stage in ("lint", "test")]
 
 
@@ -175,14 +175,25 @@ def test_missing_npm_is_one_failure_and_python_still_runs(
 
 
 @pytest.mark.parametrize("args", [["--parallel"], ["--parallel", "--py", "--fe"]])
-def test_parallel_e2e_ends_the_frontend_lane_beside_python(
+def test_parallel_lanes_overlap_and_join_before_e2e(
     args: list[str], monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["check.py", *args])
     monkeypatch.setattr(check.shutil, "which", Mock(return_value=NPM))
     overlap = threading.Barrier(2)
-    e2e_started = threading.Event()
+    joining = threading.Event()
+    python_done = threading.Event()
+    frontend_done = threading.Event()
     calls: list[tuple[list[str], Path]] = []
+    original_result = Future.result
+
+    def result(self, timeout=None):
+        # Only the runner's own join counts: the Python lane also waits on its overlapped stages.
+        if threading.current_thread() is threading.main_thread():
+            joining.set()
+        return original_result(self, timeout)
+
+    monkeypatch.setattr(Future, "result", result)
 
     # FE_COMMANDS and DESKTOP_COMMANDS share stage names ("lint", "test" both run via npm in each),
     # so their command lists are value-equal; every comparison below pairs cmd with cwd to tell
@@ -192,10 +203,18 @@ def test_parallel_e2e_ends_the_frontend_lane_beside_python(
         if (cmd, cwd) in ((PY_COMMANDS[0], check.REPO), (FE_COMMANDS[0], check.FRONTEND)):
             overlap.wait(HANG_GUARD_S)
         if (cmd, cwd) == (PY_COMMANDS[-1], check.REPO):
-            # Hold Python until e2e has started: a runner that joins first never gets there.
-            assert e2e_started.wait(HANG_GUARD_S)
+            assert frontend_done.wait(HANG_GUARD_S)
+            # Hold Python until the runner joins; starting e2e before that must fail.
+            assert joining.wait(HANG_GUARD_S)
+            python_done.set()
+        elif (cmd, cwd) == (DESKTOP_COMMANDS[-1], check.DESKTOP):
+            # The frontend worker's last step: FE_COMMANDS[:-1] then desktop, before the e2e join.
+            frontend_done.set()
         elif (cmd, cwd) == (FE_COMMANDS[-1], check.FRONTEND):
-            e2e_started.set()
+            try:
+                assert python_done.is_set() and frontend_done.is_set()
+            finally:
+                joining.set()  # release workers even if the barrier is broken by a mutant
         return True
 
     _fake_runs(monkeypatch, run)
@@ -203,15 +222,11 @@ def test_parallel_e2e_ends_the_frontend_lane_beside_python(
     assert sorted(cmd for cmd, cwd in calls if cwd == check.REPO) == sorted(PY_COMMANDS)
     assert [cmd for cmd, cwd in calls if cwd == check.FRONTEND] == FE_COMMANDS
     assert [cmd for cmd, cwd in calls if cwd == check.DESKTOP] == DESKTOP_COMMANDS
-    # The frontend lane runs FE_COMMANDS[:-1], then desktop, then e2e.
-    assert [call_ for call_ in calls if call_[1] != check.REPO][-1] == (
-        FE_COMMANDS[-1],
-        check.FRONTEND,
-    )
+    assert calls[-1] == (FE_COMMANDS[-1], check.FRONTEND)
+    # Desktop runs inside the frontend worker: after FE_COMMANDS[:-1], before the e2e join.
     assert (
         calls.index((FE_COMMANDS[-2], check.FRONTEND))
         < calls.index((DESKTOP_COMMANDS[0], check.DESKTOP))
-        < calls.index((DESKTOP_COMMANDS[-1], check.DESKTOP))
         < calls.index((FE_COMMANDS[-1], check.FRONTEND))
     )
     assert capsys.readouterr().out.endswith("All checks passed.\n")
