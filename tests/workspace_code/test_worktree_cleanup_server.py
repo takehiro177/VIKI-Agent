@@ -43,6 +43,9 @@ from viki_agent.state import AppState, Prefs
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
 HANG_GUARD_S = 30.0  # guards a real sweep (git archive and remove); never a bound on real work
+# How long a regressed sweep gets to archive and remove before a test says nothing happened: a
+# window on something that must not happen, so it is not the hang guard and does not grow with it.
+STAYS_READY_WINDOW_S = 10.0
 
 
 @pytest.fixture(autouse=True)
@@ -182,9 +185,9 @@ def test_the_same_idle_dirty_worktree_stays_with_a_read_only_settings_document(
     monkeypatch.setattr(SettingsService, "flag", lambda self, key: None)
     again = _build(folders, worktree_sweep_s=0.02)
     with running(again) as client:
-        # Polls for the whole guard window: with the fix, nothing ever happens, so this always
-        # runs it out; a real archive-and-remove (the mutant, or a regression) ends it early.
-        deadline = time.monotonic() + HANG_GUARD_S
+        # Polls for the whole window: with the fix, nothing ever happens, so this always runs it
+        # out; a real archive-and-remove (the mutant, or a regression) ends it early.
+        deadline = time.monotonic() + STAYS_READY_WINDOW_S
         state = "ready"
         while state in ("ready", "removing") and time.monotonic() < deadline:
             time.sleep(0.05)
