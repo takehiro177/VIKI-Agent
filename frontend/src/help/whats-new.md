@@ -15,6 +15,7 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **Finished cards let go of their worktree in a protected vault.** A card its Bot sets to Done or Cancelled releases its worktree about 15 seconds later instead of at the next app start, and a Bot's Home offers **Resume** for a stopped card there too.
 - **Quieter in the background.** VIKI Agent does less work between replies, and while its window is hidden its panels stop refreshing until you come back.
 - **Smoother with many chats.** Several chats writing at once use less of your computer, so the window stays responsive while their answers stream in.
+- **Changes shows what changed while you were away.** The Changes tab on a worktree's page reads the worktree again when you open it, so a file changed while you were on another tab is listed. It leaves the list alone while a file is ticked or open.
 - **VIKI sees your code work.** What VIKI sees adds worktrees left uncommitted or behind, cards that ask you something, terminals waiting for input and nearly full plan windows; turn on **Pull requests** to add failed checks and changes requested.
 - **What VIKI sees.** The Decision page lists the chats that wait on you, failed, stalled, finished unopened or are nearly full, with the cards, checks and tasks that need you, each with an Open link.
 - **Wide tables scroll in their own box.** A wide table in a reply now scrolls sideways inside its own box, so the conversation no longer scrolls sideways with it.

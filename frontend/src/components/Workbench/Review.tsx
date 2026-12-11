@@ -124,24 +124,38 @@ export function Review({
   /** The path button to focus once Back returns to the list: an entry's or an integration path's. */
   const returnTo = useRef<{ path: string; integration: boolean } | null>(null);
 
-  function load() {
+  /** What the user is working with now, for a read that decides when its answer lands. */
+  const working = useRef({ ticked: false, open: false, committing: false });
+  working.current = { ticked: selected.size > 0, open: view !== null, committing };
+  /** True while the read in flight is one whose answer must land (not the return read). */
+  const mustLand = useRef(false);
+  const busy = () => Object.values(working.current).some(Boolean);
+
+  /** With `unlessBusy`, an answer that lands while a file is ticked or open or a commit runs is dropped. */
+  function load(unlessBusy = false) {
     // A completed mutation refreshes the checkout now on screen, if this view still lives.
     const target = reviewTarget.current;
     if (target === null) return;
+    mustLand.current = !unlessBusy;
     reviewCall.current?.abort();
     const controller = new AbortController();
     reviewCall.current = controller;
     target.api.review(target.workspaceId, target.worktreeId, controller.signal).then(
       (next) => {
         if (controller.signal.aborted) return;
+        mustLand.current = false;
+        if (unlessBusy && busy()) return;
         setReview(next);
         setLoadError(null);
-        setAnswers((n) => n + 1);
+        // The panels below read on `shown` themselves; the return read must not make them read twice.
+        if (!unlessBusy) setAnswers((n) => n + 1);
         // A fresh review is reviewed again: nothing stays ticked from the old one.
         setSelected(new Set());
       },
       (error) => {
-        if (!controller.signal.aborted) setLoadError(codeOf(error));
+        if (controller.signal.aborted) return;
+        mustLand.current = false;
+        if (!(unlessBusy && busy())) setLoadError(codeOf(error));
       },
     );
   }
@@ -170,6 +184,16 @@ export function Review({
   useEffect(() => {
     if (reloadKey !== 0) refresh();
   }, [reloadKey]);
+
+  // The tab stays mounted while hidden, so a file changed meanwhile shows only by reading again.
+  const wasShown = useRef(shown);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the tab being shown again reads; the rest is its state then.
+  useEffect(() => {
+    const back = shown && !wasShown.current;
+    wasShown.current = shown;
+    // A read that must land is replaced by a fresh one that must land too: its answer is as new as the return.
+    if (back && !busy()) load(!mustLand.current);
+  }, [shown]);
 
   const viewPath = view?.path ?? null;
   useEffect(() => {

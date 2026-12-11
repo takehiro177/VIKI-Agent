@@ -44,7 +44,7 @@ Select a project's name. Its page shows the folder, the branch of the main check
 
 ## A worktree's page
 Select a worktree's name. The page shows its stage, one line of why, the main button, the branch and its base, and the chats there with **New chat**. Its tabs:
-- **Changes**: review the changed files, commit, integrate and push.
+- **Changes**: review the changed files, commit, integrate and push. The tab reads the worktree again when you open it, unless a file is ticked or open.
 - **Checks**: your saved checks and their runs in this worktree.
 - **Pull request**: the branch's GitHub pull request, read through your own `gh`: its state, review decision and checks, each with a **Details** link. **Send to chat** puts the review comments and failed checks in the message box of the worktree's chat, quoted as text from GitHub; nothing is sent until you send it.
 - **Previews**: run a preview of this worktree.
