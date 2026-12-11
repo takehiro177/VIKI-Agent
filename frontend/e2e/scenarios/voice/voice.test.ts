@@ -103,12 +103,20 @@ async function open(size = { width: 1440, height: 900 }): Promise<Page> {
   });
   await page.goto(appUrl(running().port));
   await page.locator('[data-region="shell"]').waitFor();
+  // While the app is not ready, New session does nothing (`handleNewSession` returns early).
+  await page.waitForFunction(() => document.documentElement.dataset.appReady === "true");
   // A new page adopts the tab layout an earlier test saved, so it may open that test's chat. A
-  // new session, as a user starts one, gives every test a chat of its own.
+  // new session, as a user starts one, gives every test a chat of its own: no turn, no reply,
+  // an empty box.
   await newSidebarSession(page);
   await page.waitForFunction(() => {
     const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
-    return box !== null && box.value === "";
+    return (
+      box !== null &&
+      box.value === "" &&
+      document.querySelector(".user-turn") === null &&
+      document.querySelector(".reply") === null
+    );
   });
   // The status fetch answered "ready": an unready mic has another class and hides when narrow.
   await page.locator(".voice-mic-ready").waitFor();
@@ -117,19 +125,23 @@ async function open(size = { width: 1440, height: 900 }): Promise<Page> {
 
 /** The draft once it matches `pattern`; on timeout, the error names what the box held. */
 async function waitForDraft(page: Page, pattern: RegExp): Promise<string> {
-  const source = pattern.source;
   const handle = await page
-    .waitForFunction((source) => {
-      const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
-      return box !== null && new RegExp(source).test(box.value) ? box.value : false;
-    }, source)
+    .waitForFunction(
+      ({ source, flags }) => {
+        const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+        return box !== null && new RegExp(source, flags).test(box.value)
+          ? { value: box.value }
+          : false;
+      },
+      { source: pattern.source, flags: pattern.flags },
+    )
     .catch(async (error: Error) => {
       const held = await page.getByLabel("Message").inputValue();
       throw new Error(
         `the draft stayed ${JSON.stringify(held)}, never matching ${pattern}: ${error.message}`,
       );
     });
-  return (await handle.jsonValue()) as string;
+  return ((await handle.jsonValue()) as { value: string }).value;
 }
 
 /** The mic is not pressed and not finishing or cancelling: the next press starts a capture. */
@@ -166,7 +178,7 @@ test("dictation fills the draft and waits for Send", async () => {
     await page.locator(".composer-submit:not([disabled])").waitFor();
     await box.press("Enter");
     await waitForText(page, ".user-turn", "meeting notes final-");
-    await waitForText(page, ".reply", "Never edit or overwrite anything in", 20_000);
+    await waitForText(page, ".reply", "Never edit or overwrite anything in");
   } finally {
     await page.close();
   }
@@ -235,32 +247,45 @@ test("at 400 px the ready mic and Send lie inside the pill", async () => {
   try {
     await page.getByLabel("Message").fill("x");
     await page.locator(".composer-submit:not([disabled])").waitFor();
-    // The pill reflows while the new chat's controls load; one read of every box in one frame
-    // is polled until the layout settles, and a lasting overflow still fails.
+    // The pill reflows while the new chat's controls load; every box is read in one frame, and
+    // the poll accepts only when the next frame reads clean too. A lasting overflow still fails.
     await expect
       .poll(() =>
-        page.evaluate(() => {
-          const composer = document.querySelector(".composer");
-          const pill = document.querySelector('[data-region="composer"]')?.getBoundingClientRect();
-          if (!composer || !pill) return ["the composer is not rendered"];
-          const problems: string[] = [];
-          if (composer.scrollWidth > composer.clientWidth + 1)
-            problems.push("the composer scrolls");
-          for (const selector of [".voice-mic", ".composer-submit"]) {
-            const element = document.querySelector(selector);
-            const inner = element?.getBoundingClientRect();
-            if (!element || !inner || inner.width === 0) {
-              problems.push(`${selector} is not visible`);
-            } else if (
-              inner.x < pill.x ||
-              inner.x + inner.width > pill.x + pill.width ||
-              inner.y < pill.y ||
-              inner.y + inner.height > pill.y + pill.height
-            ) {
-              problems.push(`${selector} lies outside the pill`);
+        page.evaluate(async () => {
+          const read = (): string[] => {
+            const composer = document.querySelector(".composer");
+            const pill = document
+              .querySelector('[data-region="composer"]')
+              ?.getBoundingClientRect();
+            if (!composer || !pill) return ["the composer is not rendered"];
+            const problems: string[] = [];
+            if (composer.scrollWidth > composer.clientWidth + 1)
+              problems.push("the composer scrolls");
+            for (const selector of [".voice-mic", ".composer-submit"]) {
+              const element = document.querySelector(selector);
+              const inner = element?.getBoundingClientRect();
+              if (
+                !element ||
+                !inner ||
+                inner.width === 0 ||
+                inner.height === 0 ||
+                getComputedStyle(element).visibility === "hidden"
+              ) {
+                problems.push(`${selector} is not visible`);
+              } else if (
+                inner.x < pill.x ||
+                inner.x + inner.width > pill.x + pill.width ||
+                inner.y < pill.y ||
+                inner.y + inner.height > pill.y + pill.height
+              ) {
+                problems.push(`${selector} lies outside the pill`);
+              }
             }
-          }
-          return problems;
+            return problems;
+          };
+          const first = read();
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          return [...first, ...read()];
         }),
       )
       .toEqual([]);
@@ -293,18 +318,25 @@ test.skipIf(process.platform !== "win32")(
       Origin: running().origin,
       "Content-Type": "application/json",
     };
-    const current = await fetch(`${running().origin}/api/v2/settings`, { headers });
-    const { revision } = (await current.json()) as { revision: number };
-    const patched = await fetch(`${running().origin}/api/v2/settings`, {
-      method: "PATCH",
-      headers,
-      body: JSON.stringify({
-        command_id: randomUUID(),
-        expected_revision: revision,
-        changes: { "voice.backend": "cuda" },
-      }),
-    });
-    expect(patched.status).toBe(200);
+    // The window saves its tab layout to this same settings document about a second after a tab
+    // opens, so that save can land between the read and the write here. The server answers 409
+    // and changes nothing; the revision is read again and the write sent once more.
+    let patched: Response | undefined;
+    for (let attempt = 0; attempt < 2 && patched?.status !== 200; attempt++) {
+      const current = await fetch(`${running().origin}/api/v2/settings`, { headers });
+      const { revision } = (await current.json()) as { revision: number };
+      patched = await fetch(`${running().origin}/api/v2/settings`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({
+          command_id: randomUUID(),
+          expected_revision: revision,
+          changes: { "voice.backend": "cuda" },
+        }),
+      });
+      if (patched.status !== 409) break;
+    }
+    expect(patched?.status).toBe(200);
 
     try {
       await page.locator(".voice-mic").click();
