@@ -1710,6 +1710,7 @@ class WorktreeService:
         folder to delete once the lease is released."""
         tree = Path(row["path"])
         if tree.exists(follow_symlinks=False):
+            self._drop_leftover_trash(row)  # first: the status read stays last before the rename
             options: tuple[str, ...] = ()
             with self._adopted_pin(code_root, row) as pin:
                 if pin == "no_admin":
@@ -1732,7 +1733,6 @@ class WorktreeService:
             if _git_would_refuse(code_root, tree, staged):
                 _LOGGER.warning("worktree: git worktree remove not run: Git would refuse the tree")
                 return self._finish(row, "kept", "kept", "git_refused", None), None
-            self._drop_leftover_trash(row)
             moved, trash = self._remove_aside(code_root, row, options)
             if moved == "in_use":
                 # ponytail: a program outside the app holding the folder reads as "a chat runs
@@ -1756,11 +1756,13 @@ class WorktreeService:
         return self._finish(row, "removed", "removed", None, None), self._trash_scratch(row, None)
 
     def _drop_leftover_trash(self, row: WorktreeRow) -> None:
-        """Before the rename, delete the `.trash-<id>` an earlier act left beside the present
+        """Before the tree's look, delete the `.trash-<id>` an earlier act left beside the present
         tree when its delete failed (a reclaim's, say), only where the next sweep's purge would
         delete it in any row state: a plain folder beside a tree in the private area or in a
-        managed work-home folder (`_area_trash`, `_home_trash`). Any other stays, and the rename
-        refuses as before. This removal holds the id in `_removing`, so no purge races it."""
+        managed work-home folder (`_area_trash`, `_home_trash`). A removal that then keeps the
+        tree (`dirty`, `git_refused`) has only done the purge's work early. Any other stays, and
+        the rename refuses as before. This removal holds the id in `_removing`, so no purge
+        races it."""
         tree = Path(row["path"])
         trash = tree.parent / f".trash-{row['worktree_id']}"
         if _plain_path(trash) and (tree.parent == self._area or self._standing(row)[0]):

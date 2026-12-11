@@ -387,3 +387,21 @@ async def test_a_leftover_trash_beside_the_tree_goes_with_the_removal(tmp_path: 
     assert (removal.outcome, removal.reason) == ("removed", None)
     assert not path.exists() and not leftover.exists()
     assert root_key(path) not in rig.listed()
+
+
+@needs_git
+async def test_a_leftover_trash_beside_an_unmanaged_tree_stays(tmp_path: Path) -> None:
+    """Outside the private area and a managed work-home folder the purge keeps such a folder."""
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    rig.service = WorktreeService(
+        rig.store, rig.workspaces, rig.git, rig.coordinator, rig.resolver, rig.roots,
+        area=rig.area.parent / "another-area",
+    )  # fmt: skip
+    leftover = path.parent / f".trash-{worktree_id}"
+    leftover.mkdir()
+    (leftover / "kept.txt").write_text("kept\n", encoding="utf-8")
+
+    assert await rig.refusal(worktree_id) == "worktree_in_use"
+    assert (leftover / "kept.txt").read_text(encoding="utf-8") == "kept\n"
+    assert (path / "a.txt").exists() and rig.state(worktree_id) == "ready"
