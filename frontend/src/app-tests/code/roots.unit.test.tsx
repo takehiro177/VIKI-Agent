@@ -6,7 +6,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki, sessionRow, snapshotData } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, sessionRow, snapshotData } from "../../accept/m3b/fakes";
 import type { CodeApi } from "../../clients/code/codeApi";
 import type { OutsideApi } from "../../clients/code/outsideApi";
 import {
@@ -206,6 +206,44 @@ async function startFromPage(): Promise<void> {
   await click(first as Element);
 }
 
+/** What a reload leaves: the vault names these sessions live, the App reopens each and every one
+ * reports itself, so the live count is `ids.length` with no chat started in this window. */
+function seedLive(fake: ReturnType<typeof mount>, ids: string[]): void {
+  act(() =>
+    fake.socket.receive({
+      v: 2,
+      generation: GENERATION,
+      request_id: "",
+      type: "vault.sessions",
+      session_id: "",
+      seq: 1,
+      data: { others: [], live: ids },
+    }),
+  );
+  for (const id of ids) {
+    act(() =>
+      fake.socket.receive({
+        v: 2,
+        generation: GENERATION,
+        request_id: "",
+        type: "session.started",
+        session_id: id,
+        seq: 2,
+        data: {
+          model: "sonnet",
+          mode: "auto",
+          effort: "low",
+          commands: [],
+          agents: [],
+          models: [],
+          cli_version: "2.1.259",
+          resumed: true,
+        },
+      }),
+    );
+  }
+}
+
 const inProjects = () => screen.queryByRole("heading", { name: "Projects", level: 1 }) !== null;
 
 test("the outside client App is given reaches the project page's roots", async () => {
@@ -299,16 +337,13 @@ test("a refusal says its words, keeps Projects and opens no session", async () =
 
 test("at three live sessions a start answers too_many_sessions and records nothing", async () => {
   const api = rootsApi([], undefined, true);
-  mount(api);
+  const fake = mount(api);
   await settled();
-  for (let i = 0; i < 3; i++) {
-    await startFromPage();
-    expect(inProjects()).toBe(false);
-  }
-  expect(api.record).toHaveBeenCalledTimes(3);
+  seedLive(fake, ["s-1", "s-2", "s-3"]);
+  await settled();
 
   await startFromPage();
-  expect(api.record).toHaveBeenCalledTimes(3);
+  expect(api.record).not.toHaveBeenCalled();
   expect(inProjects()).toBe(true);
   expect(screen.getByText(/The most sessions allowed at once are running/)).toBeTruthy();
 });
@@ -325,16 +360,21 @@ test("a start uses the advertised eight-session limit before recording a root", 
     },
   );
   await settled();
-  for (let i = 1; i <= 8; i++) {
-    await startFromPage();
-    expect(newSession).toHaveBeenCalledTimes(i);
-  }
-  expect(api.record).toHaveBeenCalledTimes(8);
+  seedLive(
+    fake,
+    Array.from({ length: 7 }, (_, i) => `s-${i + 1}`),
+  );
+  await settled();
+  // Seven live is above the default limit of three: this start still succeeds, making eight.
   await startFromPage();
-  expect(api.record).toHaveBeenCalledTimes(8);
-  expect(newSession).toHaveBeenCalledTimes(8);
+  expect(api.record).toHaveBeenCalledTimes(1);
+  expect(newSession).toHaveBeenCalledTimes(1);
+  expect(inProjects()).toBe(false);
+  await startFromPage();
+  expect(api.record).toHaveBeenCalledTimes(1);
+  expect(newSession).toHaveBeenCalledTimes(1);
   expect(inProjects()).toBe(true);
-}, 30_000);
+});
 
 test("a folder or worktree label reaches the rail row, the tab and the header", async () => {
   const api = rootsApi([

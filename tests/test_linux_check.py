@@ -1321,6 +1321,54 @@ def test_the_exact_summary_lists_new_known_and_flaky_ids(
     assert recorded["ensure_image"] == ["main"]  # one target, built or reused once
 
 
+def test_an_evidence_line_names_each_non_empty_folder_right_before_logs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    flaky_head = linux_results.Failures(frozenset({"e2e fileY > testY"}), frozenset())
+    _patch_flow(monkeypatch, tmp_path, {("head", "e2e"): flaky_head})
+    out_dir = tmp_path / ".linux-check" / "runs" / STAMP / "head-e2e"
+    (out_dir / "e2e-evidence").mkdir(parents=True)
+    (out_dir / "e2e-evidence" / "x.png").write_bytes(b"png")
+    (out_dir / "e2e-evidence-rerun").mkdir()
+
+    assert linux_check.main(["--suite", "e2e"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-2:] == [
+        f"evidence: .linux-check/runs/{STAMP}/head-e2e/e2e-evidence",
+        f"logs: .linux-check/runs/{STAMP}",
+    ]
+    assert not any("e2e-evidence-rerun" in line for line in lines)
+    assert lines[-3].startswith("flaky, passed on one of its two runs")
+
+
+def test_an_unlistable_evidence_folder_gives_no_line_and_keeps_the_verdict(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _patch_flow(monkeypatch, tmp_path, {("head", "e2e"): PASSED})
+    out_dir = tmp_path / ".linux-check" / "runs" / STAMP / "head-e2e"
+    (out_dir / "e2e-evidence").mkdir(parents=True)
+    (out_dir / "e2e-evidence" / "x.png").write_bytes(b"png")
+
+    def refuse(self: Path) -> Any:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+
+    assert linux_check.main(["--suite", "e2e"]) == 0
+    out = capsys.readouterr().out
+    assert "evidence:" not in out
+    assert out.splitlines()[-1] == f"logs: .linux-check/runs/{STAMP}"
+
+
+def test_a_run_with_no_evidence_prints_no_evidence_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _patch_flow(monkeypatch, tmp_path, {("head", "e2e"): PASSED})
+    assert linux_check.main(["--suite", "e2e"]) == 0
+    assert "evidence:" not in capsys.readouterr().out
+
+
 def test_a_runner_error_from_docker_ready_exits_two(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

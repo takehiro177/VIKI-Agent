@@ -586,7 +586,7 @@ def test_baseline_insert_and_cas_are_atomic_across_connections(store: storage.Se
             {"workspace_id": CODE, "git_fingerprint": str(index) * 64, "created_at": STAMP}
         )
 
-    assert sorted(_race(store, insert)) == [False, True]
+    assert sorted(map(repr, _race(store, insert))) == ["False", "True"]
     baseline = store.bot_code_baseline(CODE)
     assert baseline is not None
     fingerprint = baseline["git_fingerprint"]
@@ -594,7 +594,7 @@ def test_baseline_insert_and_cas_are_atomic_across_connections(store: storage.Se
     def replace(candidate: storage.SessionStore, index: int) -> bool:
         return candidate.replace_bot_code_baseline(CODE, fingerprint, str(index + 2) * 64, STAMP)
 
-    assert sorted(_race(store, replace)) == [False, True]
+    assert sorted(map(repr, _race(store, replace))) == ["False", "True"]
     after = store.bot_code_baseline(CODE)
     assert after is not None and after["git_fingerprint"] in {"2" * 64, "3" * 64}
     assert not store.replace_bot_code_baseline(VAULT, "a" * 64, "b" * 64, STAMP)

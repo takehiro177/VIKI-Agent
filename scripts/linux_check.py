@@ -7,6 +7,9 @@
 `--only` (with `--suite e2e` alone) runs that one browser file on the head only and compares
 nothing with the base: no base run, and the base cache is neither read nor written.
 
+The summary ends with an `evidence: <folder>` line for each e2e-evidence folder of a run that
+holds a file (screenshots and logs of failed browser tests), then `logs:`.
+
 `snapshot_tree` packs what `git add -A` would commit and `snapshot_commit` a commit's tree, each
 as a tar. `ensure_image` reuses the local image of a `scripts/linux/Dockerfile` target tagged with
 that folder's fingerprint, or builds it. `run_suite` feeds a snapshot to `sh /runner/run.sh
@@ -397,6 +400,22 @@ def _load_base(cache_path: Path) -> linux_results.Failures | None:
     return linux_results.from_json(data)
 
 
+def _evidence_lines(run_dir: Path) -> list[str]:
+    """`evidence: <path>` (relative to REPO, posix) for each `run_dir/*/e2e-evidence*` folder
+    that holds a file, sorted; a folder that cannot be listed gives no line."""
+    lines: list[str] = []
+    try:
+        for p in run_dir.glob("*/e2e-evidence*"):
+            try:
+                if p.is_dir() and any(f.is_file() for f in p.iterdir()):
+                    lines.append(f"evidence: {p.relative_to(REPO).as_posix()}")
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return sorted(lines)
+
+
 def _run_check(args: argparse.Namespace) -> int:
     """Run every ``args.suites`` entry per the module docstring and return the process's exit
     code. Raises RunnerError or linux_results.ResultsError when the check itself cannot run;
@@ -494,6 +513,8 @@ def _run_check(args: argparse.Namespace) -> int:
         emit("also failing on main, not counted: " + ", ".join(sorted(known)))
     if flaky:
         emit("flaky, passed on one of its two runs, not counted: " + ", ".join(sorted(flaky)))
+    for line in _evidence_lines(run_dir):
+        emit(line)
     emit(f"logs: {run_dir.relative_to(REPO).as_posix()}")
 
     _write_text(run_dir / "summary.txt", "\n".join(lines) + "\n")

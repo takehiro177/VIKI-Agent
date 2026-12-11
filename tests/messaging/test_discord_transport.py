@@ -23,6 +23,7 @@ BINDING = RemoteBinding("discord", (APPLICATION,), BOT, OWNER, CHANNEL)
 CUTOFF = 1791853324000
 POST = (CUTOFF - 1420070400000) << 22
 TOKEN = "synthetic-bot-token"
+HANG_GUARD_S = 30  # a hang guard on an event that must happen; a loaded machine may be slow
 INFO = GatewayInfo("wss://gateway.discord.gg/", 1, 1000, 999, 14400000, 1)
 HELLO = {"op": 10, "d": {"heartbeat_interval": 45000}}
 READY = {
@@ -427,7 +428,7 @@ async def test_ready_bot_and_application_gate_identify_and_startup_drain() -> No
     assert "presence" not in identify["d"] and "shard" not in identify["d"]
     rig.socket.put(event(4, number=1))
     rig.socket.put(event(5, number=2))
-    result = await asyncio.wait_for(pending, 0.05)
+    result = await asyncio.wait_for(pending, HANG_GUARD_S)
     assert result.id == str(POST + 2)
     uri, options = rig.connector.calls[0]
     assert uri == "wss://gateway.discord.gg/?v=10&encoding=json"

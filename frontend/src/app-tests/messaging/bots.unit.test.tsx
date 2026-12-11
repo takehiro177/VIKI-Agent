@@ -874,7 +874,7 @@ test("disconnecting a running Bot thread disables its native card and resync doe
     choice: { kind: "permission", allow: false },
   });
   expect(durable.submissions).toHaveLength(1);
-}, 15_000);
+});
 
 test("Bots primary navigation opens canonical identity and activity without starting a turn", async () => {
   const { socket, container } = setup();

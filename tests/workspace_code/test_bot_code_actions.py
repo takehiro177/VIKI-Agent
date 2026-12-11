@@ -47,7 +47,7 @@ SIMILAR = "viki/20261004-ab13"  # a branch named like the copy's, with no worktr
 BEARER = {"Authorization": "Bearer secret"}
 AUTH = {**BEARER, "Origin": ORIGIN}
 JSON = {**AUTH, "Content-Type": "application/json"}
-HANG_GUARD_S = 2.0  # a guard on events that fire at once, never a bound on real work
+HANG_GUARD_S = 30  # a hang guard on events that must happen; real work may be slow when loaded
 
 
 @pytest.fixture(autouse=True)

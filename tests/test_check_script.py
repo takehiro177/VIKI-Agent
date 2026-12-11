@@ -18,6 +18,8 @@ from unittest.mock import Mock, call
 
 import pytest
 
+from viki_agent import winproc
+
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
@@ -41,8 +43,8 @@ PY_COMMANDS = [
     PYTEST_COMMAND,
 ]
 FE_COMMANDS = [
-    [NPM, "run", stage] for stage in ("lint", "typecheck", "test:docs", "test", "build", "e2e")
-]
+    [NPM, "run", stage] for stage in ("lint", "typecheck", "test:docs", "test", "build")
+] + [[NPM, "run", "e2e", "--", "--reporter=default"]]
 DESKTOP_COMMANDS = [[NPM, "run", stage] for stage in ("lint", "test")]
 
 
@@ -1107,6 +1109,329 @@ def test_kill_tree_ends_the_stage_and_its_grandchild(tmp_path: Path) -> None:
         if pid is not None:
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGTERM)
+
+
+SINCE_COMMAND = [*PYTEST_COMMAND, "@.check/pytest-since.txt"]
+
+
+@pytest.fixture
+def git_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A temp repo must not read the developer's Git config or need an identity of its own.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@example.com")
+
+
+def _git(cwd: Path, *args: str) -> str:
+    done = winproc.run(["git", *args], cwd=cwd, timeout=HANG_GUARD_S)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def _commit(root: Path) -> None:
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "c")
+
+
+def _repo(root: Path, files: dict[str, str]) -> Path:
+    root.mkdir(parents=True)
+    _git(root, "init", "-q", "-b", "main")
+    _write(root, files)
+    _commit(root)
+    return root
+
+
+def test_since_lists_committed_staged_unstaged_and_untracked_paths_and_both_sides_of_a_move(
+    tmp_path: Path, git_env: None
+) -> None:
+    repo = _repo(
+        tmp_path / "repo",
+        {"src/a.py": "a\n", "README.md": "r\n", "docs/old.md": "o\n", "frontend/keep.ts": "k\n"},
+    )
+    _git(repo, "switch", "-q", "-c", "topic")
+    _write(repo, {"docs/committed.md": "c\n"})
+    _commit(repo)
+    _write(repo, {"frontend/staged.ts": "s\n"})
+    _git(repo, "add", "frontend/staged.ts")
+    _write(repo, {"README.md": "changed\n", "docs/untracked.md": "u\n"})  # README is tracked
+    _git(repo, "mv", "src/a.py", "frontend/a.py")  # a move lists the old path and the new one
+    assert check._changed_paths("main", repo) == [
+        "README.md",
+        "docs/committed.md",
+        "docs/untracked.md",
+        "frontend/a.py",
+        "frontend/staged.ts",
+        "src/a.py",
+    ]
+    inside = ["README.md", "docs/x.md", "frontend/a/b.ts"]
+    # Only the root's own *.md files and the two folders count: a name that merely starts with
+    # `frontend` or `docs`, a bare `frontend`, and a README below the root do not.
+    outside = [
+        "src/a.py",
+        "a/b.md",
+        "frontendx/a.py",
+        "docs.py",
+        "docsx/a.md",
+        "sub/README.md",
+        "frontend",
+    ]
+    assert check._outside([*inside, *outside]) == outside
+
+
+def test_since_runs_every_check_and_says_why_when_it_cannot_judge_the_change(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    repo = _repo(tmp_path / "repo", {"README.md": "r\n", "tests/test_a.py": "x = 1\n"})
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "second")
+
+    def why(ref: str, root: Path = repo) -> str:
+        assert check._since_selection(ref, root) is None
+        return capsys.readouterr().out.strip()
+
+    head = "[SINCE] every Python check runs: "
+    assert re.fullmatch(
+        re.escape(head + "git merge-base nosuch HEAD failed: ") + ".+", why("nosuch")
+    )
+    assert why("-x") == head + 'a ref cannot start with "-"'
+    assert why("HEAD") == head + "no changed paths since HEAD"
+    _write(repo, {"src/new.py": "n\n"})
+    outside = " is outside frontend/, docs/ and the root *.md files"
+    assert why("HEAD") == head + "src/new.py" + outside
+    _write(repo, {"src/two.py": "t\n"})
+    assert why("HEAD") == head + "src/new.py" + outside + " and 1 more"
+    (repo / "src" / "new.py").unlink()
+    (repo / "src" / "two.py").unlink()
+    _write(repo, {"README.md": "changed\n"})
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", Mock(side_effect=PermissionError("held")))
+        assert why("HEAD") == head + "could not read tests/test_a.py"
+    assert why("HEAD") == head + "no test file selected"  # test_a.py names no window file
+    shallow = tmp_path / "shallow"
+    _git(tmp_path, "clone", "-q", "--depth", "1", repo.as_uri(), shallow.name)
+    assert why("HEAD", shallow) == head + "shallow checkout"
+    with monkeypatch.context() as patch:
+        patch.setattr(check.subprocess, "run", Mock(side_effect=FileNotFoundError))
+        assert why("HEAD") == head + "git not found"
+
+
+def test_since_works_on_a_detached_head_and_writes_the_list_it_prints(
+    tmp_path: Path, git_env: None, capsys
+) -> None:
+    repo = _repo(
+        tmp_path / "repo",
+        {"tests/test_w.py": "path = 'frontend'\n", "tests/test_p.py": "x = 1\n", "a.md": "a\n"},
+    )
+    _git(repo, "checkout", "-q", "--detach")
+    _write(repo, {"frontend/a.ts": "a\n"})
+    assert check._since_selection("HEAD", repo) == ["tests/test_w.py"]
+    assert re.fullmatch(
+        r"\[SINCE\] window-only change since HEAD \(1 paths\): pytest runs 1 of 2 test files,"
+        r" ruff and pyright skipped \(\d+\.\ds\); list in \.check/pytest-since\.txt",
+        capsys.readouterr().out.strip(),
+    )
+    assert (check.CHECK_DIR / "pytest-since.txt").read_text("utf-8") == "tests/test_w.py\n"
+
+
+def test_select_follows_scripts_and_helpers_to_any_depth_but_not_test_modules(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        {
+            "scripts/leaf.py": "WHERE = 'frontend/dist'\n",
+            "scripts/mid.py": "import leaf\n",
+            "scripts/tool.py": "WHERE = 'docs'\n",
+            "scripts/plain.py": "x = 1\n",
+            "scripts/a.py": "import b\nWHERE = 'README'\n",  # a and b import each other
+            "scripts/b.py": "import a\n",
+            "scripts/c.py": "import d\n",  # c and d import each other, and name no window file
+            "scripts/d.py": "import c\n",
+            "tests/helpers.py": "WHERE = 'desktop'\n",
+            "tests/x/__init__.py": "",
+            "tests/x/test_y.py": "WHERE = 'CHANGELOG'\n",
+            "tests/test_own.py": "WHERE = 'ls-files'\n",
+            "tests/test_depth_two.py": "import mid\n",
+            "tests/test_mention.py": "RUN = ['python', 'scripts/tool.py']\n",
+            "tests/test_helper.py": "from helpers import (\n    one,\n    two,\n)\n",
+            "tests/test_helper_prefixed.py": "from tests.helpers import one\n",
+            "tests/test_cycle.py": "import b\n",
+            "tests/test_clean_cycle.py": "import c\n",
+            "tests/test_follower.py": "from tests.x import test_y\n",
+            "tests/test_plain.py": "import plain\n",
+            "tests/test_nothing.py": "x = 1\n",
+        },
+    )
+    assert check._select_tests(tmp_path) == [
+        "tests/test_cycle.py",
+        "tests/test_depth_two.py",
+        "tests/test_helper.py",
+        "tests/test_helper_prefixed.py",
+        "tests/test_mention.py",
+        "tests/test_own.py",
+        "tests/x/test_y.py",
+    ]
+
+
+def test_select_on_this_tree_picks_the_files_that_can_see_window_files() -> None:
+    selected = check._select_tests(check.REPO)
+    total = len(list((check.REPO / "tests").rglob("test_*.py")))
+    assert "tests/test_transport.py" not in selected
+    assert selected == sorted(selected)
+    assert 0 < len(selected) < total / 2
+    # One file per token, each chosen because dropping that token alone removes it from the
+    # selection (so a token lost from SELECT_TOKENS fails here). Read on 2026-12-11:
+    for name in (
+        "tests/app/test_brand_icons.py",  # frontend: through scripts/brand_icons.py only
+        "tests/llm/test_magpie.py",  # desktop: reads desktop/build/magpie-release.json
+        "tests/app/test_agent_api_outside.py",  # docs: names the path docs/work/
+        "tests/automation/test_kanban.py",  # README: writes kanban/README.md in a temp folder
+        "tests/workspace_code/test_worktree_done.py",  # CHANGELOG: writes one in a temp repo
+        "tests/workspace_code/test_outside_git.py",  # ls-files: runs `git ls-files`
+    ):
+        assert name in selected
+    # The docs, README and CHANGELOG files above name a path in their own text; no test that
+    # really reads the repo's docs/ or README.md is selected by that token alone (for example
+    # tests/test_agent_logos.py also names frontend and docs).
+    # A floor, because a shrinking selection skips tests without any failure to show for it:
+    # 132 of 679 on 2026-12-11.
+    assert len(selected) >= 100
+
+
+def _since_main(
+    monkeypatch: pytest.MonkeyPatch, *args: str, selection: list[str] | None = None
+) -> list[tuple[list[str], Path]]:
+    """`main` for `--py --since main`; the stages record their commands and pass."""
+    monkeypatch.setattr(sys, "argv", ["check.py", "--py", "--since", "main", *args])
+    if selection is not None:
+        monkeypatch.setattr(check, "_since_selection", Mock(return_value=selection))
+    calls: list[tuple[list[str], Path]] = []
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        calls.append((cmd, cwd))
+        return True
+
+    _fake_runs(monkeypatch, run)
+    return calls
+
+
+@pytest.mark.parametrize("failing", [False, True])
+def test_a_selected_run_is_one_pytest_stage_that_reads_its_files_from_an_argfile(
+    failing: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["check.py", "--py", "--since", "main"])
+    monkeypatch.setattr(check, "_changed_paths", Mock(return_value=["frontend/a.ts"]))
+    monkeypatch.setattr(check, "_select_tests", Mock(return_value=["tests/test_a.py"]))
+    calls: list[tuple[list[str], Path]] = []
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        calls.append((cmd, cwd))
+        check._echo(f"\n$ {' '.join(cmd)}\n[{'FAIL' if failing else 'PASS'}] {' '.join(cmd)}\n")
+        return not failing
+
+    _fake_runs(monkeypatch, run)
+    assert check.main() == (1 if failing else 0)
+    assert calls == [(SINCE_COMMAND, check.REPO)]  # no ruff, no pyright
+    assert (check.CHECK_DIR / "pytest-since.txt").read_text("utf-8") == "tests/test_a.py\n"
+    output = capsys.readouterr().out
+    lines = output.splitlines()
+    assert re.fullmatch(
+        r"\[SINCE\] window-only change since main \(1 paths\): pytest runs 1 of \d+ test files,"
+        r" ruff and pyright skipped \(\d+\.\ds\); list in \.check/pytest-since\.txt",
+        lines[0],
+    )
+    if not failing:
+        assert lines[-1] == "All checks passed."
+        return
+    assert lines[-1] == "FAILED: " + " ".join(SINCE_COMMAND)
+    (tmp_path / "python.log").write_text(output, encoding="utf-8")
+    (tmp_path / "pytest-first.json").write_text(
+        '{"tests/test_a.py::test_one": true}', encoding="utf-8"
+    )
+    first, still = linux_results._python_failures("check", tmp_path)
+    assert first == still == {"check tests/test_a.py::test_one"}
+
+
+def test_parallel_since_gives_the_selection_to_the_python_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["check.py", "--parallel", "--since", "main"])
+    monkeypatch.setattr(check.shutil, "which", Mock(return_value=NPM))
+    monkeypatch.setattr(check, "_changed_paths", Mock(return_value=["frontend/a.ts"]))
+    monkeypatch.setattr(check, "_select_tests", Mock(return_value=["tests/test_a.py"]))
+    calls: list[tuple[list[str], Path]] = []
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        calls.append((cmd, cwd))
+        return True
+
+    _fake_runs(monkeypatch, run)
+    assert check.main() == 0
+    assert [cmd for cmd, cwd in calls if cwd == check.REPO] == [
+        SINCE_COMMAND
+    ]  # no ruff, no pyright
+    assert [cmd for cmd, cwd in calls if cwd == check.FRONTEND] == FE_COMMANDS
+
+
+def test_without_a_selection_since_runs_every_python_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    since = Mock(return_value=None)
+    monkeypatch.setattr(check, "_since_selection", since)
+    calls = _since_main(monkeypatch)
+    assert check.main() == 0
+    since.assert_called_once_with("main")
+    assert sorted(cmd for cmd, cwd in calls) == sorted(PY_COMMANDS)
+
+
+def test_an_empty_since_ref_still_goes_through_the_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    since = Mock(return_value=None)
+    monkeypatch.setattr(check, "_since_selection", since)
+    monkeypatch.setattr(sys, "argv", ["check.py", "--py", "--since", ""])
+    _fake_runs(monkeypatch, lambda cmd, cwd: True)
+    assert check.main() == 0
+    since.assert_called_once_with("")
+
+
+def test_a_selected_pytest_run_that_fails_is_rerun_and_reported_as_flaky(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    calls = _since_main(monkeypatch, selection=["tests/test_a.py"])
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        calls.append((cmd, cwd))
+        if cmd == SINCE_COMMAND:
+            check.PYTEST_LASTFAILED.write_text('{"tests/test_a.py::test_one": true}', "utf-8")
+        return cmd != SINCE_COMMAND
+
+    _fake_runs(monkeypatch, run)
+    assert check.main() == 0
+    assert [cmd for cmd, cwd in calls] == [SINCE_COMMAND, PYTEST_RERUN]
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-3:-1] == ["FLAKY: tests/test_a.py::test_one", ""]
+    assert lines[-1] == "All checks passed."
+
+
+def test_docker_runs_everything_and_since_needs_the_python_lane(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    for name in ("scripts/linux/run.sh", "scripts/linux_check.py"):
+        assert "--since" not in (check.REPO / name).read_text(encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["check.py", "--fe", "--since", "main"])
+    with pytest.raises(SystemExit) as stop:
+        check.main()
+    assert stop.value.code == 2
+    assert "--since needs the Python lane" in capsys.readouterr().err
 
 
 def test_stop_signals_raise_keyboard_interrupt() -> None:
