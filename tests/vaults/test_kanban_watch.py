@@ -156,11 +156,15 @@ async def watch(
     loop = asyncio.get_running_loop()
     asked: list[tuple[str, str]] = []
     changed: list[str] = []
+    stopped = threading.Event()
 
     def counted(watched: str, folder: str) -> object:
         asked.append((watched, folder))
         if len(asked) > passes:
-            loop.call_soon_threadsafe(task.cancel)  # this pass is cancelled before it compares
+            # Past the scripted passes: ask the watch to stop and hold this pass until it has, so
+            # the pass never hands the watch a stamp to compare.
+            loop.call_soon_threadsafe(task.cancel)
+            stopped.wait(HANG_GUARD_S)
             return None
         return folder_stamp(watched, folder)
 
@@ -171,6 +175,7 @@ async def watch(
     )
     with contextlib.suppress(asyncio.CancelledError):
         await task
+    stopped.set()
     assert set(asked) == {(workspace_id, KANBAN_FOLDER)}
     return changed
 
@@ -218,10 +223,13 @@ async def test_a_change_awaits_the_hook_after_the_notice_and_the_first_pass_does
         """The notices and hook calls, in order, over one pass per step."""
         order.clear()
         queue = list(steps)
+        stopped = threading.Event()
 
         def folder_stamp(_workspace_id: str, _folder: str) -> object:
             if not queue:
+                # Hold the pass past the steps until the watch has stopped: it must not compare.
                 loop.call_soon_threadsafe(task.cancel)
+                stopped.wait(HANG_GUARD_S)
                 return None
             return queue.pop(0)
 
@@ -232,6 +240,7 @@ async def test_a_change_awaits_the_hook_after_the_notice_and_the_first_pass_does
         task = asyncio.create_task(server._watch_kanban_loop(hub, reader, "w", 0, hook, settle_s=0))
         with contextlib.suppress(asyncio.CancelledError):
             await task
+        stopped.set()
         return list(order)
 
     assert await run(ONE, ONE) == []  # the first pass only records the stamp
@@ -245,10 +254,13 @@ async def test_a_change_waits_for_the_folder_to_settle_and_a_later_change_moves_
     # at t=12, quiet at t=26 and t=27, then later passes with no change.
     steps = [(0, ONE), (0, TWO), (10, TWO), (12, ONE), (26, ONE), (27, ONE), (40, ONE), (60, ONE)]
     loop = asyncio.get_running_loop()
+    stopped = threading.Event()
 
     def folder_stamp(_workspace_id: str, _folder: str) -> object:
         if not steps:
+            # Hold the pass past the steps until the watch has stopped: it must not compare.
             loop.call_soon_threadsafe(task.cancel)
+            stopped.wait(HANG_GUARD_S)
             return None
         at, stamp_ = steps.pop(0)
         now[0] = at  # the pass reads the stamp, then the loop reads the clock
@@ -267,6 +279,7 @@ async def test_a_change_waits_for_the_folder_to_settle_and_a_later_change_moves_
     )
     with contextlib.suppress(asyncio.CancelledError):
         await task
+    stopped.set()
     # No hook at t=10 or t=26, one at t=27 (15 s after the change at t=12), none after.
     assert seen == [(0, "sent w"), (12, "sent w"), (27, "hook w")]
 
