@@ -144,7 +144,9 @@ def test_the_action_follows_the_since_the_picture_builds(
     (made,) = p.lines
     since = WALL - timedelta(seconds=ago)
     assert made.since == since
-    assert made.flag == action_registry.REGISTRY[name].when.flag
+    when = action_registry.REGISTRY[name].when
+    assert when is not None  # a built-in action always has one; only a look record has none
+    assert made.flag == when.flag
     assert raised(name, p, since + LIMITS[name] - ONE_SECOND) == []
     assert raised(name, p, since + LIMITS[name]) == ["c1"]
 

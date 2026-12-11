@@ -22,6 +22,7 @@ STALLED = "act_chat_stalled"
 FAILED = "act_chat_failed"
 NEARLY_FULL = "act_chat_context_nearly_full"
 LOOPING = "act_chat_looping"
+IDEA = "act_idea"
 SINCE = datetime(2026, 12, 9, 1, 0, tzinfo=UTC)
 TWO_HOURS = timedelta(hours=2)
 ONE_HOUR = timedelta(hours=1)
@@ -56,7 +57,7 @@ def swap(monkeypatch: pytest.MonkeyPatch, *records: ActionRecord) -> None:
 
 
 def test_the_built_in_records_pass_the_checks() -> None:
-    assert list(action_registry.REGISTRY) == [FIRST, STALLED, FAILED, NEARLY_FULL, LOOPING]
+    assert list(action_registry.REGISTRY) == [FIRST, STALLED, FAILED, NEARLY_FULL, LOOPING, IDEA]
     first = action_registry.REGISTRY[FIRST]
     assert first.when == When("chat", "unopened", TWO_HOURS)
     assert first.steps == (Step("open_chat", "Open the chat"),)
@@ -123,7 +124,7 @@ def test_the_built_in_records_pass_the_checks() -> None:
 
 
 def test_names_are_kept_for_good() -> None:
-    assert {FIRST, STALLED, FAILED, NEARLY_FULL, LOOPING} <= set(action_registry.REGISTRY)
+    assert {FIRST, STALLED, FAILED, NEARLY_FULL, LOOPING, IDEA} <= set(action_registry.REGISTRY)
 
 
 def test_the_copied_chat_flags_equal_the_pictures() -> None:
@@ -237,6 +238,50 @@ def test_a_bad_record_is_refused(changes: dict[str, Any], problem: str) -> None:
     bad = replace(_FIRST, **changes)
     with pytest.raises(ValueError, match=f"^action {re.escape(bad.name)}: .*{re.escape(problem)}"):
         action_registry.registry((bad,))
+
+
+_IDEA = action_registry.REGISTRY[IDEA]
+
+
+@pytest.mark.parametrize(
+    ("changes", "problem"),
+    [
+        pytest.param(
+            {"when": When("chat", "unopened", TWO_HOURS)}, "a look record has a when", id="when"
+        ),
+        pytest.param({"steps": (Step("open_chat", "Open"),)}, "has steps", id="steps"),
+        pytest.param({"origin": "saved"}, "origin is not built_in or look", id="origin-other"),
+        pytest.param({"name": "idea"}, "the name is not", id="name-without-prefix"),
+        pytest.param({"title": "idea 2"}, "title holds a digit", id="title-digit"),
+        pytest.param({"what": ""}, "what is not", id="what-empty"),
+        pytest.param({"why": "Ask jev"}, "why holds a banned", id="why-jev"),
+        pytest.param({"what": "Wait {who}."}, "the slot {who}", id="slot-unknown"),
+        pytest.param({"kind": "alarm"}, "kind is not", id="kind-unknown"),
+        pytest.param({"level_cap": "silent"}, "level_cap", id="level-silent"),
+        pytest.param({"cooldown": timedelta(0)}, "cooldown", id="cooldown-zero"),
+        pytest.param({"status": "paused"}, "status", id="status-other"),
+    ],
+)
+def test_a_bad_look_record_is_refused(changes: dict[str, Any], problem: str) -> None:
+    bad = replace(_IDEA, **changes)
+    with pytest.raises(ValueError, match=f"^action {re.escape(bad.name)}: .*{re.escape(problem)}"):
+        action_registry.registry((bad,))
+
+
+def test_a_built_in_record_without_a_when_is_refused() -> None:
+    bad = replace(_FIRST, when=None)
+    with pytest.raises(ValueError, match=f"^action {FIRST}: a built_in record has no when"):
+        action_registry.registry((bad,))
+
+
+def test_a_look_record_with_no_when_and_no_steps_passes_and_is_never_raised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = replace(_IDEA, name="act_other_idea")
+    swap(monkeypatch, other, _IDEA)
+    assert list(action_registry.REGISTRY) == ["act_other_idea", IDEA]
+    late = SINCE + timedelta(days=3)
+    assert action_registry.candidates(pic(line()), SCOPE, late) == []
 
 
 def test_words_that_only_contain_the_former_kanban_name_pass() -> None:
