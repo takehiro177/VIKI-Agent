@@ -1734,6 +1734,7 @@ _DECISION_BOOL_KEYS = {
     "decision.in_context": True,
     "decision.learning": True,
     "decision.team.handoffs": False,
+    "decision.ideas": True,
 }
 
 
@@ -1811,6 +1812,7 @@ _DECISION_NUMBER_KEYS = {
     "decision.limit.message_draft": (tuple(range(11)), 3),
     "decision.limit.check": (tuple(range(11)), 3),
     "decision.limit.inbox_triage": (tuple(range(11)), 3),
+    "decision.limit.idea": (tuple(range(11)), 3),
 }
 
 

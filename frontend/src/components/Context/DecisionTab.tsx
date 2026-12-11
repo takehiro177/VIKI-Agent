@@ -32,6 +32,7 @@ import type {
   CallSummary,
   CallsView,
   DecisionLoopApi,
+  IdeaRunView,
   ModelErrorCode,
   VersionSetting,
 } from "../../clients/decisionLoop/types";
@@ -220,6 +221,72 @@ function DetailBody({ detail }: { detail: CallDetailView }): ReactElement {
   );
 }
 
+/** Each code the idea run or its reply check can give, in plain words: why a run ended with no
+ * ideas (`reason`) and why a reply or one idea was dropped (`dropped`). */
+const IDEA_REASON_WORDS: Readonly<Record<string, string>> = {
+  tool_used: "the run tried to use a tool or raised a card",
+  stopped: "the run was stopped",
+  deadline: "the run took too long",
+  not_sent: "the digest could not be sent",
+  cancelled: "the run was cancelled",
+  error: "the run failed",
+  unavailable: "the run could not start",
+  internal: "VIKI Agent hit an internal error",
+  too_many_sessions: "Claude Code had too many sessions open",
+  cli_missing: "Claude Code was not found",
+  not_logged_in: "Claude Code was not signed in",
+  billing: "Claude Code reported a billing problem",
+  crashed: "Claude Code stopped unexpectedly",
+  reply_too_long: "the reply was too long",
+  reply_not_json: "the reply was not in the expected format",
+  reply_shape: "the reply did not have the expected shape",
+  too_many_ideas: "the reply had too many ideas",
+  idea_shape: "an idea did not have the expected shape",
+  unknown_target: "an idea named an item that was not listed",
+  repeated_target: "two ideas named the same item",
+  bad_steps: "an idea had steps that are not allowed",
+  bad_draft: "an idea had a message that is not allowed",
+  bad_facts: "an idea cited facts that do not belong to its item",
+  bad_note: "an idea had a note that was empty or too long",
+};
+
+/** The words for one code; an unknown one shows as another reason, never as raw text. */
+export function ideaReasonText(code: string): string {
+  return Object.hasOwn(IDEA_REASON_WORDS, code)
+    ? (IDEA_REASON_WORDS[code] ?? "")
+    : "another reason";
+}
+
+/** "Ideas kept: 2 · dropped: an idea had a note that was empty or too long (1)": what an idea
+ * run produced, in words. A reply dropped whole names its reason instead. */
+function ideaOutcomeText(run: IdeaRunView): string {
+  if (run.reason !== "") return `The reply was dropped: ${ideaReasonText(run.reason)}`;
+  const dropped = Object.entries(run.dropped).map(
+    ([reason, n]) => `${ideaReasonText(reason)} (${n})`,
+  );
+  const kept = `Ideas kept: ${run.kept}`;
+  return dropped.length === 0 ? kept : `${kept} · dropped: ${dropped.join(", ")}`;
+}
+
+/** "Last idea run": when the scope's latest idea run started, the exact digest it was given
+ * and its outcome, or an empty state before the first since the app started. */
+function LastIdeaRun({ run }: { run: IdeaRunView | null | undefined }): ReactElement {
+  return (
+    <section className="context-decision-idea">
+      <h3>Last idea run</h3>
+      {run === null || run === undefined ? (
+        <p>No idea run since VIKI Agent started</p>
+      ) : (
+        <>
+          <p>{`Started at ${localClock(run.at)} · ${ideaOutcomeText(run)}`}</p>
+          <pre className="mono context-decision-pre">{run.digest}</pre>
+          <CopyButton getText={() => run.digest} label="Copy the idea run's digest" />
+        </>
+      )}
+    </section>
+  );
+}
+
 type CallsLoadState =
   | { status: "loading" }
   | { status: "error" }
@@ -311,12 +378,18 @@ export function DecisionTab({
     );
   } else if (callsState.view.calls.length === 0) {
     body = (
-      <p>{callsState.view.latest === "rules" ? "Rules only: no model call" : "No decisions yet"}</p>
+      <>
+        <p>
+          {callsState.view.latest === "rules" ? "Rules only: no model call" : "No decisions yet"}
+        </p>
+        <LastIdeaRun run={callsState.view.last_idea_run} />
+      </>
     );
   } else {
     const { calls } = callsState.view;
     body = (
       <>
+        <LastIdeaRun run={callsState.view.last_idea_run} />
         <label className="context-decision-field">
           <span className="lbl">Call</span>
           <select value={selectedId ?? ""} onChange={(event) => setSelectedId(event.target.value)}>

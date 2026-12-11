@@ -211,6 +211,8 @@ export function DoRow({
   const messageDraftLimit = limitOf(values["decision.limit.message_draft"], 3);
   const inboxGrant = grantOf(values["decision.grant.inbox_triage"], "allowed");
   const inboxLimit = limitOf(values["decision.limit.inbox_triage"], 3);
+  const ideasOn = values["decision.ideas"] !== false;
+  const ideaLimit = limitOf(values["decision.limit.idea"], 3);
   const checkGrant = grantOf(values["decision.grant.check"], "ask");
   const checkLimit = limitOf(values["decision.limit.check"], 3);
   const handoffs = values["decision.team.handoffs"] === true;
@@ -488,6 +490,30 @@ export function DoRow({
           }
           disabled={disabled}
         />
+        <GrantLine
+          label={t("decision_page.ideas.label")}
+          hint={t("decision_page.ideas.hint")}
+          limits={[
+            {
+              key: "decision.limit.idea",
+              label: "Daily limit: idea runs",
+              value: ideaLimit,
+              today: t("decision_page.ideas.last"),
+            },
+          ]}
+          onLimit={saveLimit}
+          disabled={disabled}
+        >
+          <div className="dloop-switch-row">
+            <span id={`${uid}-ideas`}>Ideas</span>
+            <Switch
+              checked={ideasOn}
+              labelledBy={`${uid}-ideas`}
+              disabled={disabled}
+              onChange={(checked) => void savePatch({ "decision.ideas": checked })}
+            />
+          </div>
+        </GrantLine>
         <GrantLine
           label={t("decision_page.upkeep.label")}
           hint={t("decision_page.upkeep.hint")}

@@ -18,6 +18,7 @@ from uuid import UUID
 from claude_agent_sdk import CanUseTool, ClaudeAgentOptions, ClaudeSDKClient, HookMatcher
 from claude_agent_sdk.types import HookEvent
 
+from viki_agent.drivers.claude import no_tools
 from viki_agent.drivers.claude.transport import ClaudeTransport
 from viki_agent.turn_input import (
     Attachment,
@@ -53,7 +54,11 @@ class Launch:
     not read it.
     `read_only_tools` asks for the read-only file tools only: `build_argv` adds
     `--tools=Read,Glob,Grep` and `--strict-mcp-config`, and refuses an `mcp_config` beside it.
-    Only the inbox suggestion run sets it (hard rule 4's third exception).
+    The inbox suggestion run, a Bot's reflect or dream run and Decision's idea run set it (hard
+    rule 4's third exception).
+    `no_tools` is the idea run's: beside `read_only_tools` only, its `hooks` are exactly
+    `no_tools.hooks()`, one `PreToolUse` callback that denies every tool call. `build_argv` adds no
+    element for it and refuses it without `read_only_tools` or with any other `hooks`.
     `add_dirs` is up to MAX_ADD_DIRS absolute paths: each shared project's root and, when it
     exists, its work-home folder, resolved by the caller: `build_argv` turns each into its own
     `--add-dir=<path>` element and refuses more than MAX_ADD_DIRS, a non-absolute entry, or either
@@ -68,7 +73,7 @@ class Launch:
     needs Bot memory settings. Kept out of repr: it is the user's own text.
     `hooks` are that Bot session's write-fence hooks (`messaging/bot_fence.py`, ADR-089): no
     flag either; the SDK names them in initialize and calls them over the control channel. They
-    need Bot memory settings, or `worker`. Kept out of repr and comparison.
+    need Bot memory settings, `worker` or `no_tools`. Kept out of repr and comparison.
     `worker` marks a worker chat VIKI started in a worktree it made: its `hooks` are the
     worker's own (`WriteFence.worker_hooks()`). `build_argv` refuses a worker launch without
     `hooks` or `cwd`, or with Bot memory settings, `add_dirs`, an `mcp_config`,
@@ -98,6 +103,7 @@ class Launch:
     agent_cli: bool = False
     claude_config_dir: str | None = None
     worker: bool = False
+    no_tools: bool = False
 
 
 def build_argv(
@@ -116,7 +122,8 @@ def build_argv(
     `append_system_prompt` adds no element: the transport sends it in initialize.
     `--mcp-config=<absolute path>` is present only for a resolved app MCP config.
     `--settings=<absolute path>` names only a generated Bot memory settings file.
-    `--tools=Read,Glob,Grep` and `--strict-mcp-config` are present only for `read_only_tools`.
+    `--tools=Read,Glob,Grep` and `--strict-mcp-config` are present only for `read_only_tools`;
+    `no_tools` adds nothing beside them (its hook rides initialize).
     `--add-dir=<absolute path>` elements, one per `launch.add_dirs` entry, follow the
     session-id/resume/fork-session elements and precede `--mcp-config` (ADR-050).
     A Bot's `code_worktree` instead adds one element before its settings and optional app MCP.
@@ -211,7 +218,13 @@ def build_argv(
         argv.append(f"--settings={path}")
     if launch.append_system_prompt is not None and launch.bot_memory_settings is None:
         raise ValueError("a system prompt is only for a Bot session")
-    if launch.hooks is not None and launch.bot_memory_settings is None and not launch.worker:
+    if launch.no_tools:
+        # The idea run: read-only, and its one deny-every-tool hook, nothing more (hard rule 5).
+        if not launch.read_only_tools:
+            raise ValueError("a no-tools launch needs read-only tools")
+        if launch.hooks != no_tools.hooks():
+            raise ValueError("a no-tools launch carries exactly its deny hook")
+    elif launch.hooks is not None and launch.bot_memory_settings is None and not launch.worker:
         raise ValueError("app hooks are only for a Bot session")
     if launch.mcp_config is not None:
         # A relative path would resolve against the child's cwd (the vault), not the app's file.
@@ -269,7 +282,8 @@ class ClaudeControl:
     ) -> None:
         self._transport = transport
         self._timeout = control_timeout_s
-        # `hooks` only for a Bot session or a worker chat: the SDK lists them in initialize.
+        # `hooks` only for a Bot session, a worker chat or the idea run: the SDK lists them in
+        # initialize.
         self._client = ClaudeSDKClient(
             ClaudeAgentOptions(can_use_tool=can_use_tool, hooks=hooks), transport=transport
         )

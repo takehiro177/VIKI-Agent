@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import { createFakeDecisionLoopApi, decisionLoopExamples } from "../../clients/decisionLoop/fake";
 import type { CallDetailView, CallsView } from "../../clients/decisionLoop/types";
-import { DecisionTab, type DecisionTabApi } from "./DecisionTab";
+import { DecisionTab, type DecisionTabApi, ideaReasonText } from "./DecisionTab";
 
 afterEach(cleanup);
 
@@ -327,4 +327,104 @@ it("a fresh request for the same call re-selects it, even after the user picked 
     />,
   );
   expect(picker.value).toBe(CALL_2_ID);
+});
+
+const IDEA_AT = "2026-10-21T15:30:00.000Z";
+const IDEA_DIGEST = "VIKI Agent asks for ideas (Decision).\n  Reply: {}\n\nNothing fits these yet";
+
+it("shows Last idea run with its time, its exact digest and its outcome", async () => {
+  const base = decisionLoopExamples().calls;
+  const api = createFakeDecisionLoopApi({
+    calls: {
+      ...base,
+      last_idea_run: {
+        at: IDEA_AT,
+        digest: IDEA_DIGEST,
+        reason: "",
+        kept: 2,
+        dropped: { too_long: 1, bad_steps: 3 },
+      },
+    },
+  });
+  const { container } = render(<DecisionTab api={api} openChatId={null} enabled={true} />);
+  expect(await screen.findByRole("heading", { name: "Last idea run", level: 3 })).toBeTruthy();
+  expect(
+    screen.getByText(
+      `Started at ${clock(IDEA_AT)} · Ideas kept: 2 · dropped: another reason (1), an idea had steps that are not allowed (3)`,
+    ),
+  ).toBeTruthy();
+  const pres = container.querySelectorAll("pre.mono");
+  expect(pres[0]?.textContent).toBe(IDEA_DIGEST);
+});
+
+it("names why a whole idea reply was dropped", async () => {
+  const base = decisionLoopExamples().calls;
+  const api = createFakeDecisionLoopApi({
+    calls: {
+      ...base,
+      last_idea_run: {
+        at: IDEA_AT,
+        digest: IDEA_DIGEST,
+        reason: "tool_used",
+        kept: 0,
+        dropped: {},
+      },
+    },
+  });
+  render(<DecisionTab api={api} openChatId={null} enabled={true} />);
+  expect(
+    await screen.findByText(
+      `Started at ${clock(IDEA_AT)} · The reply was dropped: the run tried to use a tool or raised a card`,
+    ),
+  ).toBeTruthy();
+});
+
+it("shows an empty Last idea run before any run, with or without calls", async () => {
+  const base = decisionLoopExamples().calls;
+  const first = createFakeDecisionLoopApi({ calls: { ...base, last_idea_run: null } });
+  render(<DecisionTab api={first} openChatId={null} enabled={true} />);
+  expect(await screen.findByText("No idea run since VIKI Agent started")).toBeTruthy();
+  cleanup();
+  const none = createFakeDecisionLoopApi({
+    calls: { enabled: true, latest: null, calls: [], last_idea_run: null },
+  });
+  render(<DecisionTab api={none} openChatId={null} enabled={true} />);
+  expect(await screen.findByText("No decisions yet")).toBeTruthy();
+  expect(screen.getByText("No idea run since VIKI Agent started")).toBeTruthy();
+});
+
+it.each([
+  "tool_used",
+  "stopped",
+  "deadline",
+  "not_sent",
+  "cancelled",
+  "error",
+  "unavailable",
+  "internal",
+  "too_many_sessions",
+  "cli_missing",
+  "not_logged_in",
+  "billing",
+  "crashed",
+  "reply_too_long",
+  "reply_not_json",
+  "reply_shape",
+  "too_many_ideas",
+  "idea_shape",
+  "unknown_target",
+  "repeated_target",
+  "bad_steps",
+  "bad_draft",
+  "bad_facts",
+  "bad_note",
+])("gives the idea run code %s plain words", (code) => {
+  const words = ideaReasonText(code);
+  expect(words).not.toBe("another reason");
+  expect(words).not.toContain("_");
+});
+
+it("shows an unknown idea run code as another reason", () => {
+  expect(ideaReasonText("brand_new_code")).toBe("another reason");
+  expect(ideaReasonText("constructor")).toBe("another reason");
 });

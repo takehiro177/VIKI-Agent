@@ -174,6 +174,7 @@ from viki_agent.decision_loop.contracts import (
     parse_settings,
 )
 from viki_agent.decision_loop.engine import DecisionLoopEngine
+from viki_agent.decision_loop.idea_runs import IdeaRuns
 from viki_agent.decision_loop.inbox_host import SuggestionHost
 from viki_agent.decision_loop.key_store import DecisionKeyStore
 from viki_agent.decision_loop.missions import MissionService
@@ -1081,6 +1082,7 @@ def create_app(
     decision_engine: DecisionLoopEngine | None = None
     decision_watch: ChatWatch | None = None
     inbox_host: SuggestionHost | None = None
+    idea_runs: IdeaRuns | None = None
     kanban_watch: tuple[VaultService, str] | None = None  # the reader and the vault it watches
     scope = draft_scope(vault)
     assets = AssetService(config.data_dir / "assets", manager.app_state.store, scope)
@@ -2775,6 +2777,9 @@ def create_app(
                     # The engine's stop leaves a suggestion start in flight (it is shielded):
                     # cancel it here, before close_all(), so it creates no chat during shutdown.
                     await inbox_host.close()
+                if idea_runs is not None:
+                    # Likewise: no idea run starts from here, and the one in flight is cancelled.
+                    await idea_runs.close()
                 if decision_client is not None:
                     try:
                         await decision_client.close()
@@ -3657,6 +3662,14 @@ def create_app(
             cards=CardReads(lambda ws, ref: reader.read(ws, ref).source),
             terminals=terminals.rows,
         )
+
+        def idea_run_ended() -> None:
+            if decision_engine is not None:
+                decision_engine.wake("mission")
+
+        # Decision's idea runs: one contained read-only run at a time in its own empty folder
+        # under the data folder; the engine decides when one may start, and its end wakes it.
+        idea_runs = IdeaRuns(manager, decision_store, config.data_dir, wake=idea_run_ended)
         decision_engine = DecisionLoopEngine(
             decision_store,
             decision_agenda,
@@ -3694,6 +3707,7 @@ def create_app(
             if worktree_service is not None
             else None,
             sight=decision_sight,
+            ideas=idea_runs,
         )
         decision_watch.bind_wake(lambda: decision_engine.wake("change"))
         tasks.bind_cards(lambda: decision_engine.wake("change"))
@@ -3746,6 +3760,7 @@ def create_app(
                     inbox=inbox_host,
                     cards=card_line,
                     workers=decision_workers,
+                    ideas=idea_runs,
                 ),
                 authorized=authorized,
                 origins=origins,

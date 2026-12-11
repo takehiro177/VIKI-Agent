@@ -62,6 +62,7 @@ The row **What VIKI sees** shows counts and only the lines that need you, each w
 - Projects: a trusted project whose uncommitted changes have sat for a day, with **Open in Code** and **Take a look**.
 - Second looks: a reply that finished a long or corrected task and edited notes, with **Take a second look**.
 - Project plans: a project with no changes for two weeks, or tasks three days overdue, with **Open note** and Plan next steps or Check these tasks.
+- Ideas: while the **Ideas** switch is on, a flagged item nothing else covers, after 30 minutes, gets a run with no tools that reads a short digest and may suggest next steps as an Idea card. Each step is a button, and nothing starts until you press one. **Last idea run**, in **Context & loadout**, shows the digest it read. Claude Code keeps its own transcript of each idea run, as for any session.
 - Message drafts: Draft a handoff when your chat's context is 70% full or more, and Draft literature notes after a reply fetched web pages. VIKI puts a draft in the message box only when you select it, and sends nothing.
 - Saved checks: a trusted project at a new commit your saved checks have not run on, with **Run checks**.
 - Inbox suggestions: captures waiting for a destination, with **Triage inbox** and **Suggest destinations**. Nothing in your vault changes until you send the filing draft.

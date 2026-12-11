@@ -50,6 +50,7 @@ import {
   FEEDBACK_SHOWN,
   FINDING_KINDS,
   type HeldBackRow,
+  type IdeaRunView,
   ITEM_STATES,
   type ItemAction,
   type ItemEvidence,
@@ -1016,18 +1017,35 @@ function callSummary(value: unknown): value is CallSummary {
     nullableUuid(value.session_id)
   );
 }
+/** The idea run's digest is at most 6,000 characters and keeps its line breaks. */
+const MAX_IDEA_DIGEST = 6_000;
+function ideaRun(value: unknown): value is IdeaRunView {
+  return (
+    exact(value, ["at", "digest", "reason", "kept", "dropped"]) &&
+    stamp(value.at) &&
+    stateText(value.digest, MAX_IDEA_DIGEST) &&
+    text(value.reason, MAX_LABEL) &&
+    count(value.kept) &&
+    object(value.dropped) &&
+    Object.entries(value.dropped).every(([reason, n]) => text(reason, MAX_LABEL) && count(n))
+  );
+}
 function callsView(value: unknown): value is CallsView {
   return (
-    exact(value, ["enabled", "latest", "calls"]) &&
+    exactBesides(value, ["enabled", "latest", "calls"], ["last_idea_run"]) &&
     flag(value.enabled) &&
     nullableOneOf(value.latest, POLICIES) &&
     boundedArray(value.calls, MAX_CALLS) &&
     value.calls.every(callSummary)
   );
 }
-/** GET `calls`. */
+/** GET `calls`. A malformed `last_idea_run` becomes null; the rest of the view stays. */
 export function parseCalls(value: unknown): CallsView | null {
-  return callsView(value) ? value : null;
+  if (!callsView(value)) return null;
+  if (!("last_idea_run" in value) || value.last_idea_run === null || ideaRun(value.last_idea_run)) {
+    return value;
+  }
+  return { ...value, last_idea_run: null };
 }
 
 function usedMax(value: unknown): boolean {

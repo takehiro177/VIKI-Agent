@@ -70,6 +70,7 @@ from viki_agent.drivers.claude.driver import (
     ClaudeDriver,
     DriverConfig,
 )
+from viki_agent.drivers.claude.no_tools import hooks as deny_every_tool
 from viki_agent.events import (
     BackgroundChanged,
     CodeCopy,
@@ -922,7 +923,9 @@ class SessionActor:
                 code_worktree=code_copy.path if code_copy is not None else None,
                 append_system_prompt=bot_prompt,
                 hooks=(
-                    worker.fence.worker_hooks()
+                    deny_every_tool()
+                    if self._launch.no_tools
+                    else worker.fence.worker_hooks()
                     if worker is not None
                     else None
                     if fence is None
@@ -1755,8 +1758,13 @@ class SessionActor:
         if self._stream.state["background"] or self._stream.state.get("shells"):
             self._emit(BackgroundChanged(agents=0))
         if self._sent:
-            read_only_tools = self._launch.read_only_tools  # a read-only session stays read-only
-            self._launch = Launch(self.session_id, resume=True, read_only_tools=read_only_tools)
+            # A read-only session stays read-only, and a no-tools one keeps its deny hook.
+            self._launch = Launch(
+                self.session_id,
+                resume=True,
+                read_only_tools=self._launch.read_only_tools,
+                no_tools=self._launch.no_tools,
+            )
 
     def _emit_from(self, token: object, event: Event) -> None:
         if token is not self._token:
@@ -2259,16 +2267,22 @@ class SessionManager:
         session_id: str,
         *,
         read_only_tools: bool = False,
+        no_tools: bool = False,
         root_resolver: RootResolver | None = None,
         expected_model: object = MODEL_UNSPECIFIED,
         agent_cli: bool = False,
     ) -> SessionActor:
-        """A brand-new session with an id the client generated. Only the inbox suggestion run
-        passes `read_only_tools` (`Launch.read_only_tools`). It runs on the Claude account
-        choose_account holds for it, if any, checked again at each new spawn."""
+        """A brand-new session with an id the client generated. The inbox suggestion run, a
+        Bot's reflect or dream run and Decision's idea run pass `read_only_tools`
+        (`Launch.read_only_tools`); only the idea run also passes `no_tools` (`Launch.no_tools`),
+        refused without `read_only_tools`, so each of its spawns carries the one hook that denies
+        every tool call. It runs on the Claude account choose_account holds for it, if any,
+        checked again at each new spawn."""
+        if no_tools and not read_only_tools:
+            raise ValueError("no_tools needs read-only tools")
         actor = self._actors[session_id] = self._actor(
             session_id,
-            Launch(session_id, read_only_tools=read_only_tools),
+            Launch(session_id, read_only_tools=read_only_tools, no_tools=no_tools),
             registration_pending=True,
             root_resolver=root_resolver,
             agent_cli=agent_cli,

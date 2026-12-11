@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -57,7 +58,15 @@ class FakeIdeas:
         self.kept_for.append((scope, picture))
         return list(self.ideas)
 
-    def consider(self, scope: str, inputs: IdeaInputs, now: datetime) -> None:
+    def consider(
+        self,
+        scope: str,
+        inputs: IdeaInputs,
+        now: datetime,
+        *,
+        held: Any = None,
+        day: str | None = None,
+    ) -> None:
         self.considered.append((scope, inputs, now))
 
 

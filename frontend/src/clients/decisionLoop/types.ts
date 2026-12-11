@@ -676,12 +676,27 @@ export interface CallSummary {
   session_id: string | null;
 }
 
+/** The scope's last idea run since the app started. */
+export interface IdeaRunView {
+  at: string;
+  /** The exact digest text the run was given: monospace, never trimmed or reflowed. */
+  digest: string;
+  /** Why the whole reply was dropped; "" when it was read. */
+  reason: string;
+  /** The ideas kept. */
+  kept: number;
+  /** The ideas dropped, counted by reason. */
+  dropped: Record<string, number>;
+}
+
 export interface CallsView {
   enabled: boolean;
   /** How the latest decision was made, or null before the first. */
   latest: DecisionPolicy | null;
   /** The last 20 model calls. */
   calls: CallSummary[];
+  /** The last idea run, null before the first since the app started; absent from an older server. */
+  last_idea_run?: IdeaRunView | null;
 }
 
 export interface CallDetailView {
