@@ -9,7 +9,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { KeySpec, SettingsView } from "../../clients/app/shellApi";
 import { type CodeApi, CodeApiError } from "../../clients/code/codeApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
@@ -540,7 +540,20 @@ test("a chat tab the session listing drops leaves the file pane's tabs in place"
     () => true,
   );
   if (!layout) throw new Error("no file pane");
-  await mount({ stored: layout });
+  const { socket } = await mount({ stored: layout });
+  // No tab drops before the server's first live report.
+  await act(async () => {
+    socket.receive({
+      v: 2,
+      generation: GENERATION,
+      request_id: "",
+      type: "vault.sessions",
+      session_id: "",
+      seq: 1,
+      data: { others: [], live: [] },
+    });
+  });
+  await settled();
 
   expect(paneSections()).toHaveLength(2);
   expect(
