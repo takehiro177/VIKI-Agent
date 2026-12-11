@@ -968,6 +968,44 @@ and includes the chats you start with **Take a second look**.
 **Pause automatic starts at Claude plan usage** holds these chats too, and VIKI starts none in your
 quiet hours. Neither holds your own **Take a second look**.
 
+### Ideas
+
+The line **Ideas for things nothing else covers**, in **What VIKI may do**, has a switch,
+**Ideas** (on by default), and a select, **Daily limit: idea runs** (3 by default, from 0 to 10). It
+is not one of the three-choice grants: an idea run only suggests, so there is nothing to allow.
+[What an idea run reads and sends](security.md#ideas) is in the security page.
+
+When an item in what VIKI sees is flagged, nothing else covers it (no listed item or action names
+it) and it has waited 30 minutes, VIKI starts one idea run at its next check: a Claude run with no
+tools that reads a short digest and may reply with up to 3 ideas. Only one idea run goes at a time.
+The run is a task of its own, so a check never waits for it; its end triggers the next check.
+
+VIKI holds the run, and starts it at the first check after the hold ends, while:
+
+- **Ideas** is off, or **Daily limit: idea runs** is reached for the day (a run counts when it
+  starts, even if it keeps nothing);
+- Decision is off or paused, or no app window is open;
+- it's your quiet hours;
+- **Pause automatic starts at Claude plan usage** holds;
+- **Stop all** was pressed within one check interval;
+- **Never send** cannot be read, or holds back the item's note (a card's or a task's note, with
+  any tag rule counted as holding it);
+- an earlier run was already shown that item in the same state.
+
+An idea shows as one card, **Idea:** with the kind of item and its flag, in code words. Its **Why
+now** line quotes the run's note, and its evidence lists the facts it cited. It has one button per
+step the run proposed, in order: open the item itself, put one of four fixed messages in the chat's
+box (chat items only), or start a chat in plan mode. Nothing starts until you press a button; the draft is sent only when you send it. An
+idea is a suggestion that asks first and stops at a badge, so it adds no alert and no nudge, and
+VIKI starts no work for it. It closes when its item clears or changes, and another card that names
+the same chat and fact wins over it.
+
+VIKI keeps at most 10 ideas in memory and forgets them at a restart; Claude Code's own transcript
+of each idea run stays, as for any session. **Last idea run**,
+under **Context & loadout** › **Decision**, shows the start time of the last run, how many ideas it
+kept, how many it dropped by reason and the exact digest, with a **Copy** button; before any run it
+reads "No idea run since VIKI Agent started".
+
 ### Plan next steps for my projects
 
 **Plan next steps for my projects** picks **Off**, **Ask first** or **Allowed** (the default). When

@@ -4,15 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import re
 from dataclasses import replace
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, cast
 
 import pytest
-from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny, ToolPermissionContext
+from claude_agent_sdk import (
+    HookJSONOutput,
+    HookMatcher,
+    PermissionResultAllow,
+    PermissionResultDeny,
+    ToolPermissionContext,
+)
 
 from viki_agent.drivers.base import InventoryDriver
+from viki_agent.drivers.claude import no_tools
 from viki_agent.drivers.claude.control import ClaudeControl, Launch, build_argv
+from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
 from viki_agent.drivers.claude.transport import ClaudeTransport
 from viki_agent.turn_input import Attachment, AttachmentUnavailable, TurnInput
 
@@ -511,6 +520,110 @@ def test_a_worker_launch_refuses_every_forbidden_companion(tmp_path: Path, compa
 def test_hooks_without_the_worker_flag_still_need_a_bot_session(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="app hooks"):
         build_argv(["claude.exe"], _worker(tmp_path, worker=False), mode="auto", effort="low")
+
+
+# Decision's idea run: read-only tools, and one PreToolUse hook that denies every tool call.
+async def _allow_hook(input_data: Any, tool_use_id: str | None, context: Any) -> HookJSONOutput:
+    return {}
+
+
+def _no_tools(**changes: Any) -> Launch:
+    launch = Launch(NEW, read_only_tools=True, no_tools=True, hooks=no_tools.hooks())
+    return replace(launch, **changes)
+
+
+@pytest.mark.parametrize("model", [None, "sonnet"])
+def test_a_no_tools_launch_adds_no_argv_element(model: str | None) -> None:
+    for resume in (False, True):
+        hooked = _no_tools(resume=resume)
+        plain = Launch(NEW, resume=resume, read_only_tools=True)
+        argv = build_argv(["claude.exe"], hooked, mode="default", effort="low", model=model)
+        assert argv == build_argv(["claude.exe"], plain, mode="default", effort="low", model=model)
+        assert argv[-len(READ_ONLY) - (1 if model else 0) :][: len(READ_ONLY)] == READ_ONLY
+    assert Launch(NEW).no_tools is False
+
+
+def test_no_tools_is_refused_without_read_only_tools() -> None:
+    with pytest.raises(ValueError, match="read-only"):
+        build_argv(["claude.exe"], _no_tools(read_only_tools=False), mode="auto", effort="low")
+
+
+@pytest.mark.parametrize(
+    "hooks",
+    [
+        None,
+        {},
+        {"PreToolUse": []},
+        {"PreToolUse": [HookMatcher(matcher=".*", hooks=[no_tools.deny, no_tools.deny])]},
+        {"PreToolUse": [*no_tools.hooks()["PreToolUse"], HookMatcher(matcher="Bash")]},
+        {"PreToolUse": [HookMatcher(matcher="Read", hooks=[no_tools.deny])]},
+        {"PreToolUse": [HookMatcher(matcher=".*", hooks=[_allow_hook])]},
+        {**no_tools.hooks(), "PostToolUse": [HookMatcher(matcher=".*")]},
+    ],
+    ids=["none", "empty", "no-matcher", "twice", "extra", "one-tool", "allow", "second-event"],
+)
+def test_a_no_tools_launch_carries_exactly_its_deny_hook(hooks: Any) -> None:
+    with pytest.raises(ValueError, match="no-tools"):
+        build_argv(["claude.exe"], _no_tools(hooks=hooks), mode="auto", effort="low")
+
+
+def test_the_deny_hook_rides_only_a_no_tools_launch() -> None:
+    for launch in (
+        Launch(NEW, hooks=no_tools.hooks()),
+        Launch(NEW, read_only_tools=True, hooks=no_tools.hooks()),
+    ):
+        with pytest.raises(ValueError, match="app hooks"):
+            build_argv(["claude.exe"], launch, mode="auto", effort="low")
+
+
+@pytest.mark.parametrize(
+    "tool",
+    ["Read", "Glob", "Grep", "Bash", "Write", "WebFetch", "Task", "mcp__server__call", "Unknown"],
+)
+async def test_the_deny_hook_denies_every_tool(tool: str) -> None:
+    (matcher,) = no_tools.hooks()["PreToolUse"]
+    assert matcher.matcher is not None and re.fullmatch(matcher.matcher, tool)
+    (callback,) = matcher.hooks
+    for data in ({"tool_name": tool, "tool_input": {"file_path": "C:/elsewhere"}}, {}):
+        reply = await callback(cast(Any, data), "toolu_1", cast(Any, {"signal": None}))
+        assert reply == {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": no_tools.MSG_NO_TOOLS,
+            }
+        }
+
+
+async def test_a_no_tools_driver_names_one_hook_in_initialize() -> None:
+    spawner = FakeSpawner([])
+    driver = ClaudeDriver(
+        _no_tools(),
+        mode="default",
+        effort="low",
+        model=None,
+        config=DriverConfig(
+            cli=("claude.exe",),
+            vault=Path.cwd(),
+            env={},
+            spawner=spawner,
+            grace_s=0.01,
+            poll_s=0.01,
+            control_timeout_s=0.05,
+        ),
+        emit=lambda event: None,
+    )
+    try:
+        await driver.open()
+        request = spawner.children[0].process.replayer.seen[0]["request"]
+        assert set(request) == {"subtype", "hooks", "perTaskStopAffordance"}
+        assert list(request["hooks"]) == ["PreToolUse"]
+        (matcher,) = request["hooks"]["PreToolUse"]
+        assert matcher["matcher"] == ".*"
+        assert len(matcher["hookCallbackIds"]) == 1
+        assert spawner.children[0].argv[-len(READ_ONLY) :] == READ_ONLY
+    finally:
+        await driver.close()
 
 
 async def _allow(

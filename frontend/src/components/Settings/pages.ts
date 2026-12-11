@@ -166,6 +166,8 @@ export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "decision.limit.message_draft",
   "decision.limit.check",
   "decision.limit.inbox_triage",
+  "decision.ideas",
+  "decision.limit.idea",
   "decision.learning",
   "decision.shadow",
   "decision.launcher_session",

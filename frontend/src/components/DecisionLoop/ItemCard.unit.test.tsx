@@ -335,3 +335,25 @@ test("what/why/evidence/action text renders as a literal text node, never parsed
   expect(screen.getByText("<u>underline</u> label")).toBeTruthy();
   expect(screen.getByRole("button", { name: "<u>underline</u> action" })).toBeTruthy();
 });
+
+test("an idea card shows its quoted note under Why now and one button per step, in order", () => {
+  const actions: ItemAction[] = [
+    { type: "open_code", label: "Open in Code", primary: true, workspace_id: "w-1" },
+    { type: "draft_chat", label: "Draft it in this chat", primary: false, text: "Draft text" },
+    { type: "start_prepare", label: "Prepare a plan", primary: false },
+  ];
+  const item = baseItem({
+    candidate: "act_idea",
+    kind: "suggest",
+    what: "A run failed.",
+    why: "VIKI's idea run suggested this; nothing happens until you press a button. Its note: “Look at the log first.”",
+    evidence: [],
+    actions,
+  });
+  const { container, onAction } = mount(item);
+  expect(container.textContent).toContain(`Why now: ${item.why}`);
+  const labels = [...container.querySelectorAll(".dloop-item-action")].map((el) => el.textContent);
+  expect(labels).toEqual(["Open in Code", "Draft it in this chat", "Prepare a plan"]);
+  fireEvent.click(screen.getByRole("button", { name: "Prepare a plan" }));
+  expect(onAction).toHaveBeenCalledWith(actions[2]);
+});

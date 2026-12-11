@@ -9,8 +9,10 @@ Every method is async and answers the view its route sends, built by `wire.py`: 
 `data.episodes` shows -- though it deletes every item and call, and the learned snapshot, too;
 `data` answers the stored-data summary; `records` lists one kind, `record` shows one decision or
 suggestion, and `delete` removes selected data and answers `{deleted, kept}`;
-`test` answers the TestResult; `calls` the Calls list and `call` one CallDetail, its answers
-decoded and labelled by the playbook; `missions` and `stop_missions` the Page's missions block;
+`test` answers the TestResult; `calls` the Calls list (with an `ideas` port, plus the scope's
+"Last idea run", `last_idea_run`, from the port's memory: null before its first run since the app
+started) and `call` one CallDetail, its answers decoded and labelled by the playbook; `missions`
+and `stop_missions` the Page's missions block;
 `start_mission` and `stop_mission` a Mission; `start_seat` and `stop_seat` the missions block, as
 `stop_missions` does (which also stops every seat run, check run and worker chat), and so do
 `run_checks`, `stop_checks`, `suggest_inbox` and `stop_worker`; `create_proposal` and
@@ -50,12 +52,13 @@ hold, and the user's own mission start runs while it holds. That start needs a v
 policy allows its work (`detectors.POLICY_WORK`), as the user's other starts read it.
 
 Stop all (`stop_missions`) tells the engine first (`engine.note_stop_all`), so a cycle in flight
-starts nothing more, then stops the missions, the seat runs, the check runs and, with a `workers`
-port (`WorkerStops`), the worker chats, each even when one before it failed; the first failure is
-then its answer. The workers' stop comes after the engine's Stop-all count has moved, which a
-worker's send admitted before it rechecks. With a `cards` port (`CardStops`) it stops, last and
-whatever failed before, the live runs of the cards that started by themselves; that stop is logged
-as one fixed line when it fails and is never the answer.
+starts nothing more, then, with an `ideas` port (`IdeaRunsPort`), stops the idea run in flight
+from memory (it keeps no idea), then stops the missions, the seat runs, the check runs and,
+with a `workers` port (`WorkerStops`), the worker chats, each even when one before it failed; the
+first failure is then its answer. The workers' stop comes after the engine's Stop-all count has
+moved, which a worker's send admitted before it rechecks. With a `cards` port (`CardStops`) it
+stops, last and whatever failed before, the live runs of the cards that started by themselves;
+that stop is logged as one fixed line when it fails and is never the answer.
 
 The worker chats are VIKI's chats in the worktrees it made (`workers`, `WorkerStops`). The
 missions block and the page's `missions.workers` list the running ones, read in a worker thread;
@@ -147,7 +150,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.decision_loop import (
@@ -192,6 +195,7 @@ from viki_agent.decision_loop.contracts import (
 )
 from viki_agent.decision_loop.cycle import decode_answers, work_grants
 from viki_agent.decision_loop.engine import DecisionLoopEngine
+from viki_agent.decision_loop.idea_runs import IdeaOutcome
 from viki_agent.decision_loop.key_store import DecisionKeyStore
 from viki_agent.decision_loop.missions import MissionService
 from viki_agent.decision_loop.plan_brake import Hold, PlanReading, no_reading, plan_hold
@@ -215,6 +219,15 @@ _RANK = {level: rank for rank, level in enumerate(LEVELS)}
 # The timings that held a decided level back. The cycle applies the hourly nudge cap, so until
 # one decides such an item again it lists no louder than a badge.
 _HELD = ("at", "after_focus")
+
+
+class IdeaRunsPort(Protocol):
+    """What the service reaches of the idea runs (`idea_runs.IdeaRuns`), on the event loop and
+    from memory: Stop all's `stop`, and each scope's `last` finished run since the app started."""
+
+    def stop(self) -> None: ...
+
+    def last(self, scope: str) -> IdeaOutcome | None: ...
 
 
 @dataclass(frozen=True)
@@ -280,8 +293,10 @@ class DecisionLoopService:
         inbox: InboxHost | None = None,
         cards: CardStops | None = None,
         workers: WorkerStops | None = None,
+        ideas: IdeaRunsPort | None = None,
     ) -> None:
         self._plan_reading = plan_reading
+        self._ideas = ideas
         self._seats = seats
         self._checks = checks
         self._cards = cards
@@ -474,9 +489,13 @@ class DecisionLoopService:
         return wire.test_view(await self._engine.test_key())
 
     async def calls(self) -> dict[str, Any]:
-        """The scope's kept model calls, newest first, and how its latest decision was made."""
-        settings, calls, latest = await asyncio.to_thread(self._calls_reads, self._local())
-        return wire.calls_view(settings, calls, latest=latest)
+        """The scope's kept model calls, newest first, and how its latest decision was made; with
+        an `ideas` port, also the scope's last idea run (`last_idea_run`)."""
+        scope, settings, calls, latest = await asyncio.to_thread(self._calls_reads, self._local())
+        view = wire.calls_view(settings, calls, latest=latest)
+        if self._ideas is not None:
+            view["last_idea_run"] = _idea_run(self._ideas.last(scope))
+        return view
 
     async def call(self, call_id: str) -> dict[str, Any]:
         """One kept call of the scope; `unknown_item` when there is none or it does not open."""
@@ -514,6 +533,8 @@ class DecisionLoopService:
         """Stop every one of VIKI's running chats, seat runs, check runs and worker chats; answer
         the missions block, or raise the first stop's failure once every stop has run."""
         self._engine.note_stop_all()
+        if self._ideas is not None:  # from memory: the run in flight ends and keeps no idea
+            self._ideas.stop()
         stops: list[Callable[[], Awaitable[object]]] = [self._missions.stop_all]
         if self._seats is not None:
             stops.append(self._seats.stop_all)
@@ -1073,12 +1094,15 @@ class DecisionLoopService:
             self._store.forget_learning(scope, restart_at=None)
         return deleted, kept
 
-    def _calls_reads(self, local: datetime) -> tuple[DecisionSettings, list[CallEntry], str | None]:
-        """The settings, the scope's kept calls and the policy of its newest decision."""
+    def _calls_reads(
+        self, local: datetime
+    ) -> tuple[str, DecisionSettings, list[CallEntry], str | None]:
+        """The scope, the settings, the scope's kept calls and the policy of its newest
+        decision."""
         scope, _chat_only = self._scope()
         recent = self._stats.page_parts(scope, local)["recent"]
         latest = recent[0]["policy"] if recent else None
-        return self._read_settings(), self._agenda.calls(scope), latest
+        return scope, self._read_settings(), self._agenda.calls(scope), latest
 
     def _call(self, call_id: str) -> CallRecord:
         scope, _chat_only = self._scope()
@@ -1292,6 +1316,21 @@ def _started(missions: Sequence[str], sessions: Sequence[str], workers: Sequence
             taken[index] += more
             room -= more
     return [one for ids, count in zip(sources, taken, strict=True) for one in ids[:count]]
+
+
+def _idea_run(outcome: IdeaOutcome | None) -> dict[str, Any] | None:
+    """The "Last idea run" record as the calls view carries it: when it started, the exact digest
+    it was given, why its reply was dropped whole ("" when it was read), how many ideas it kept
+    and the ideas dropped by reason; None before the scope's first run since the app started."""
+    if outcome is None:
+        return None
+    return {
+        "at": stamp(outcome.at),
+        "digest": outcome.digest,
+        "reason": outcome.reason,
+        "kept": outcome.kept,
+        "dropped": dict(outcome.dropped),
+    }
 
 
 def _places(item: ItemRecord) -> set[Opened]:

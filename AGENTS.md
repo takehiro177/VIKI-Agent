@@ -249,9 +249,13 @@ route or control only once it is implemented and tested. The read and wire contr
    file on macOS, and `xdg-terminal-exec`, else `x-terminal-emulator -e`, on Linux; never
    `--console`, `--sso` or `--email`. The third:
    `--tools=Read,Glob,Grep` and `--strict-mcp-config`, with no
-   `--mcp-config`, passed only for the inbox suggestion run's session and a Bot's reflect or dream
-   run (`Launch.read_only_tools`; `messaging/bot_reflect.py`, ADR-090). Neither is a Bot-bound
-   session: it gets no `--settings`, no system prompt and no hooks. Never a JSON-string value, a
+   `--mcp-config`, passed only for the inbox suggestion run's session, a Bot's reflect or dream
+   run (`Launch.read_only_tools`; `messaging/bot_reflect.py`, ADR-090) and Decision's idea run,
+   which runs in its own new, empty private folder, `<data>/idea-runs/<session id>`, as its
+   working folder (`decision_loop/idea_runs.py`). None is a Bot-bound session: it gets no
+   `--settings` and no system prompt, and only the idea run gets a hook, its one
+   deny-every-tool `PreToolUse` callback (`Launch.no_tools`, hard rule 5).
+   Never a JSON-string value, a
    relative path, a second `--mcp-config`, or `--strict-mcp-config` outside those sessions. The fourth: one `--add-dir=<absolute path>` element per entry of
    `Launch.add_dirs`, in equals form, at most 7, for at most 3 projects the user shares with vault
    chats (`chat.workspace_ids`; a chat's own change to it waits for Apply): for each, its root, a
@@ -343,7 +347,8 @@ route or control only once it is implemented and tested. The read and wire contr
    the approved memory records it recalls (`messaging/bot_recall.py`, ADR-087), resolved before every spawn, resume included
    (`ProfileLaunchService.bot_system_prompt`, ADR-084, ADR-085). No other session gets a system
    prompt, and no argv element or file carries one. The SDK's own `initialize` names hook
-   callbacks only for a Bot-bound session (routine runs included) and a worker chat (hard rule 4).
+   callbacks only for a Bot-bound session (routine runs included), a worker chat and Decision's
+   idea run (hard rule 4).
    A Bot-bound session's are the `PreToolUse` matchers of its
    write fence, MCP gate and push guard (`messaging/bot_fence.py`, ADR-089, ADR-094). The write
    fence also refuses the tainted places to a session with a card run the app started (a task,
@@ -371,7 +376,11 @@ route or control only once it is implemented and tested. The read and wire contr
    escapes (`$'\147it'`), Git config files, `include.path` and hooks, `ext::` already allowed in
    your own Git config, `git lfs pre-push`, Git plugins, `curl` with a token, `xargs` reading the
    subcommand from a file, links and junctions,
-   a command on a folder that holds a protected place, or bare names after `cd`. All are built from
+   a command on a folder that holds a protected place, or bare names after `cd`. The idea run's
+   is one `PreToolUse` callback that matches every tool and answers every call with
+   `permissionDecision: "deny"` (`drivers/claude/no_tools.py`, `Launch.no_tools`); `build_argv`
+   refuses it without read-only tools or beside any other hook, and adds no element for it.
+   All are built from
    `ClaudeAgentOptions.hooks`. A fence, gate or guard callback
    answers only nothing or `permissionDecision: "deny"`, never `allow` or `ask`, so every other
    call still reaches the permission card or the mode's own decision; an internal error denies.
@@ -478,7 +487,7 @@ route or control only once it is implemented and tested. The read and wire contr
   `--allowedTools`, `--disallowedTools`, `--strict-mcp-config`, `--max-turns`, `--bare`,
   `--setting-sources`, `--system-prompt`, `--agent`, `--agents`, and no permission-bypass
   flags. `--mcp-config` only as hard rule 4 allows; `--strict-mcp-config` only under hard rule 4's
-  third exception, for the suggestion run's session only. `--add-dir` only as hard rule 4's fourth
+  third exception, for the sessions it names only. `--add-dir` only as hard rule 4's fourth
   exception allows. `--settings` only as hard rule 4's fifth exception allows.
 - **Files:** no vault writes except through the journalled publication service (and
   bootstrap or restore of a new folder), no instruction-file write but hard rule 1's one

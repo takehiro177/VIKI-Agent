@@ -313,6 +313,32 @@ def test_inbox_triage_keys_default_to_allowed_and_three_round_trip_and_sit_in_or
     assert keys[keys.index("decision.limit.check") + 1] == "decision.limit.inbox_triage"
 
 
+def test_idea_keys_default_on_and_three_round_trip_and_sit_after_inbox_triage(
+    tmp_path: Path,
+) -> None:
+    service = _service(_store(tmp_path))
+    effective = service.read().effective
+    assert (effective["decision.ideas"], effective["decision.limit.idea"]) == (True, 3)
+    defaults = parse_settings(effective)
+    assert (defaults.ideas, defaults.limit_idea) == (True, 3)
+    saved, _replayed = service.patch(
+        str(uuid.uuid4()), 0, {"decision.ideas": False, "decision.limit.idea": 10}
+    )
+    parsed = parse_settings(saved.effective)
+    assert (parsed.ideas, parsed.limit_idea) == (False, 10)
+    for key, bad in (
+        ("decision.ideas", "yes"),
+        ("decision.limit.idea", 11),
+        ("decision.limit.idea", -1),
+    ):
+        with pytest.raises(settings_module.SettingsError) as failure:
+            service.patch(str(uuid.uuid4()), saved.document.revision, {key: bad})
+        assert key in failure.value.fields
+    keys = list(settings_module.KEYS)
+    assert keys[keys.index("decision.limit.inbox_triage") + 1] == "decision.ideas"
+    assert keys[keys.index("decision.ideas") + 1] == "decision.limit.idea"
+
+
 def test_look_switches_sit_after_watch_kanban() -> None:
     keys = list(settings_module.KEYS)
     kanban = keys.index("decision.watch.kanban")

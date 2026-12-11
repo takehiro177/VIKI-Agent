@@ -506,6 +506,8 @@ class DecisionSettings:
     limit_message_draft: int = 3
     limit_check: int = 3
     limit_inbox_triage: int = 3
+    ideas: bool = True
+    limit_idea: int = 3
     learning: bool = True
     shadow: str = "off"
     launcher_session: str = ""
@@ -1311,6 +1313,8 @@ def parse_settings(effective: Mapping[str, object]) -> DecisionSettings:
         limit_inbox_triage=int(
             _number(effective, "decision.limit.inbox_triage", _LIMITS, default.limit_inbox_triage)
         ),
+        ideas=_flag(effective, "decision.ideas", default.ideas),
+        limit_idea=int(_number(effective, "decision.limit.idea", _LIMITS, default.limit_idea)),
         learning=_flag(effective, "decision.learning", default.learning),
         shadow=_option(effective, "decision.shadow", SHADOWS, default.shadow),
         launcher_session=_canonical_uuid(effective.get("decision.launcher_session")),
