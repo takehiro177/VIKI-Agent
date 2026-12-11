@@ -3532,11 +3532,19 @@ export function App({
   // A tab drops silently once a complete listing shows its chat is gone: not held here, not
   // listed and not live. A partial or failed listing proves nothing, so nothing drops then.
   // Only a drop touches the layout, so a pane left with no active tab keeps none. File,
-  // terminal and thread tabs are not chats, so this keeps them.
+  // terminal and thread tabs are not chats, so this keeps them. A listing proves nothing until
+  // the server's live report is in and the restore has reopened its chats: a chat with no
+  // transcript and no process yet, opened a moment before a reload, is in neither list.
   useEffect(() => {
-    if (restSnapshot.sessionsStatus !== "ready") return;
+    if (
+      restSnapshot.sessionsStatus !== "ready" ||
+      appSnapshot.live === undefined ||
+      !archiveMetadataReady
+    )
+      return;
     const keep = new Set([
       ...Object.keys(appSnapshot.sessions),
+      ...Object.keys(viki.store.getSnapshot().sessions),
       ...restSnapshot.sessions.map((row) => row.session_id),
       ...(appSnapshot.live?.ids ?? []),
     ]);
@@ -3563,6 +3571,8 @@ export function App({
     restSnapshot.sessions,
     appSnapshot.sessions,
     appSnapshot.live,
+    archiveMetadataReady,
+    viki,
     updatePanes,
   ]);
 
