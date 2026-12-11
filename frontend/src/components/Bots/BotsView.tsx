@@ -206,6 +206,8 @@ export function BotsView({
   const scope = `${selectedId ?? (shownSeat ? `seat:${shownSeat}` : "")}:${activeWorkspaceId}`;
   const current = useRef(scope);
   current.current = scope;
+  // An action is judged only against a Bot read in this selection; valid() refuses anything else.
+  const admitted = verifiedScope === scope;
   // The caller passes a new arrow each render; reading it through a ref keeps the effect keyed on
   // the list alone, so a caller that sets state in the callback cannot loop.
   const botsChanged = useRef(onBotsChanged);
@@ -962,6 +964,7 @@ export function BotsView({
                   className="btn go"
                   disabled={
                     busy ||
+                    !admitted ||
                     selected.bot.workspace_id !== activeWorkspaceId ||
                     BLOCKED_CHAT_STATES.has(selected.chat_status.state)
                   }
@@ -1029,13 +1032,18 @@ export function BotsView({
                   <button
                     type="button"
                     className="btn alt"
-                    disabled={busy || selected.bot.workspace_id !== activeWorkspaceId}
+                    disabled={busy || !admitted || selected.bot.workspace_id !== activeWorkspaceId}
                     onClick={unarchive}
                   >
                     {t("bots.threads.unarchive")}
                   </button>
                 ) : null}
-                <button type="button" className="btn alt" disabled={busy} onClick={newChat}>
+                <button
+                  type="button"
+                  className="btn alt"
+                  disabled={busy || !admitted}
+                  onClick={newChat}
+                >
                   New conversation
                 </button>
                 {onEditProfile && selected.bot.profile ? (
@@ -1048,7 +1056,12 @@ export function BotsView({
                     Edit profile
                   </button>
                 ) : null}
-                <button type="button" className="btn txt" disabled={busy} onClick={remove}>
+                <button
+                  type="button"
+                  className="btn txt"
+                  disabled={busy || !admitted}
+                  onClick={remove}
+                >
                   Remove Bot
                 </button>
               </div>
@@ -1072,7 +1085,9 @@ export function BotsView({
                   type="button"
                   className="btn alt"
                   disabled={
-                    busy || (!selected.bot.delivery.enabled && !selected.bot.delivery.available)
+                    busy ||
+                    !admitted ||
+                    (!selected.bot.delivery.enabled && !selected.bot.delivery.available)
                   }
                   onClick={() => delivery(!selected.bot.delivery.enabled)}
                 >
