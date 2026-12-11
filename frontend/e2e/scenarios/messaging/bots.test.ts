@@ -28,9 +28,10 @@ afterAll(async () => {
 });
 
 async function privateJson(path: string, payload?: object): Promise<Record<string, unknown>> {
-  // The Bot routes admit bots_api.MAX_REQUESTS (4) requests at once and answer the rest
-  // `429 overloaded` without running them; while a page loads, its own Bot reads can hold all
-  // four. A 429 therefore did nothing, so it is sent again every 250 ms for up to 30 s.
+  // The Bot routes (bots_api.MAX_REQUESTS) and the profile routes each admit four requests at
+  // once and answer the rest `429 overloaded` without running them; while a page loads, its own
+  // Bot reads can hold all four. Such a 429 did nothing, so the request is sent again: a poll of
+  // the server's admission every 250 ms for up to 30 s, not a fixed delay.
   const deadline = Date.now() + 30_000;
   let response: Response;
   for (;;) {
