@@ -36,7 +36,7 @@
   max-width: 420px;
   padding: 6px 8px;
   border: 1px solid var(--b1);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--s0);
   color: var(--t0);
   font: inherit;
@@ -59,7 +59,7 @@
 .routine-editor-days {
   flex-direction: row;
   flex-wrap: wrap;
-  gap: 8px 14px;
+  gap: 8px 12px;
 }
 
 .routine-editor-days legend {

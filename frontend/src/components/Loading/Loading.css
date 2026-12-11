@@ -106,7 +106,7 @@
 .skel {
   display: block;
   background: var(--fill-raised);
-  border-radius: 3px;
+  border-radius: 4px;
   -webkit-mask-image: linear-gradient(
     75deg,
     black 30%,

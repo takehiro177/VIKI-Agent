@@ -117,7 +117,7 @@
   background: none;
   font: inherit;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
   text-align: left;
   cursor: pointer;
@@ -142,7 +142,7 @@
 .projects-chip {
   padding: 0 6px;
   border: 1px solid var(--b-strong);
-  border-radius: 3px;
+  border-radius: 4px;
   font-size: 12px;
   line-height: 18px;
   color: var(--t2);
@@ -261,7 +261,7 @@ button.projects-row-name {
 
 .stage-mark[data-stage="needs_you"] {
   color: var(--t0);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .stage-mark[data-stage="missing"],
@@ -277,7 +277,7 @@ button.projects-row-name {
   max-width: 100%;
   padding: 0 8px;
   border: 1px solid var(--b-strong);
-  border-radius: 3px;
+  border-radius: 4px;
   background: none;
   font: inherit;
   font-size: 12px;
@@ -318,7 +318,7 @@ button.projects-row-name {
   border-radius: 8px;
   background: var(--g1);
   color: var(--t1);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .projects-dialog h2 {
@@ -339,7 +339,7 @@ button.projects-row-name {
   min-width: 0;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--g2);
   color: var(--t0);
   font: inherit;

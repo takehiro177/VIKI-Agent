@@ -1,8 +1,8 @@
 /* The chat Home's status card and Outline. Every row must hold at the 240px sidebar (a 207px
    container): text truncates, times and marks keep their size. */
 .chat-home-card {
-  margin-top: 14px;
-  padding: 10px;
+  margin-top: 16px;
+  padding: 8px;
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -28,7 +28,7 @@
 .chat-home-time {
   flex: none;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--t3);
   white-space: nowrap;
 }
@@ -42,7 +42,7 @@
 }
 
 .chat-home-sub {
-  margin-top: 3px;
+  margin-top: 2px;
   font-size: 12px;
   line-height: 17px;
   color: var(--t3);
@@ -50,7 +50,7 @@
 }
 
 .chat-home-runs {
-  margin-top: 3px;
+  margin-top: 2px;
   font-size: 12px;
   line-height: 17px;
   color: var(--t3);
@@ -67,11 +67,11 @@
 .chat-home-outline-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
   min-height: 26px;
-  padding: 3px 6px;
+  padding: 2px 6px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: none;

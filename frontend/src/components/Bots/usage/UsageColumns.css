@@ -38,7 +38,7 @@
   /* Reserved for the axis tick text: wide enough for a compact count like "123.4M" at 12px,
      with room to spare. The grid and row below are both inset by this same amount, so a tick
      label never sits over a column. */
-  --tick-gutter: 42px;
+  --tick-gutter: 44px;
   position: relative;
   padding-right: var(--tick-gutter);
   min-width: 0;

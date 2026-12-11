@@ -4,7 +4,7 @@
 
 .bot-usage-notes {
   display: grid;
-  gap: 18px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -18,7 +18,7 @@
   margin: 0;
   color: var(--t0);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .bot-usage-notes-list {

@@ -17,6 +17,7 @@ import type { PermissionRequestedData, QuestionAskedData } from "../../protocol"
 import type { ApprovalView } from "../../state/approvals";
 import { Markdown } from "../Conversation/Markdown";
 import { AgentFace } from "../Face/AgentFace";
+import { Icon } from "../Icon/Icon";
 import { DecisionNotes, DecisionText, useOverflowing } from "./DecisionText";
 import { splitPlanDetails } from "./planDetails";
 import { visibleText } from "./visibleText";
@@ -403,7 +404,7 @@ function QuestionGroup({
                 <DecisionText text={option.label} />
                 {selection.has(index) ? (
                   <span className="card-option-check" aria-hidden="true">
-                    ✓
+                    <Icon name="check" size={12} />
                   </span>
                 ) : null}
               </span>

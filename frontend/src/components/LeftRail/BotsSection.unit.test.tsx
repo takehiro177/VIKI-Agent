@@ -528,13 +528,13 @@ test("CSS: a Bot row is one 28 px line that never wraps, and the name takes the 
 });
 
 test("CSS: a chat row keeps its glyph under the face, and a blocked row is dimmed", () => {
-  expect(rule(".rail-bot-chat")).toMatch(/padding:\s*3px 8px 3px 30px/);
+  expect(rule(".rail-bot-chat")).toMatch(/padding:\s*4px 8px 4px 32px/);
   expect(rule(".rail-bot-glyph")).toMatch(/width:\s*14px/);
   expect(rule(".rail-bot-glyph")).toMatch(/height:\s*14px/);
   // The dimming sits on the children, so a focused blocked row keeps a full-strength ring.
   expect(base.get(".rail-bot-chat[data-blocked]") ?? "").not.toMatch(/opacity/);
   expect(rule(".rail-bot-chat[data-blocked] > *")).toMatch(/opacity:\s*0\.5/);
-  expect(rule(".rail-bot-older")).toMatch(/padding:\s*3px 8px 3px 52px/);
+  expect(rule(".rail-bot-older")).toMatch(/padding:\s*4px 8px 4px 52px/);
   // The age or the short reason never shrinks and is never cut: only the title takes the ellipsis.
   expect(rule(".rail-bot-chat-aside")).toMatch(/flex:\s*none/);
   expect(base.get(".rail-bot-chat[data-blocked] .rail-bot-chat-aside")).toBeUndefined();

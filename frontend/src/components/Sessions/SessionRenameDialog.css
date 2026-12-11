@@ -19,7 +19,7 @@
   border-radius: 8px;
   background: var(--g1);
   color: var(--t1);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .session-rename-dialog h2 {
@@ -34,7 +34,7 @@
   min-width: 0;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--g2);
   color: var(--t0);
   font: inherit;

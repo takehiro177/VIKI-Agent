@@ -14,12 +14,12 @@
 
 .storage-title {
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .storage-subtitle {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .storage-header {
@@ -32,7 +32,7 @@
 
 .storage-warning {
   color: var(--err);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .storage-scroll {

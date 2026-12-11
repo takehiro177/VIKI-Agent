@@ -107,7 +107,9 @@ test("a star survives leaving the view and coming back", async () => {
   await showView(page, "Vault");
   await page.getByRole("navigation", { name: "Notes" }).waitFor();
   expect(await star().getAttribute("aria-pressed")).toBe("true");
-  expect(await star().textContent()).toBe("★");
+  const mark = star().locator('svg[data-icon="star"]');
+  expect(await mark.count()).toBe(1);
+  expect(await mark.evaluate((el) => getComputedStyle(el).fill)).not.toBe("none");
   await page.close();
 });
 

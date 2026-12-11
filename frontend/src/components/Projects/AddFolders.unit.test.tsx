@@ -73,7 +73,10 @@ test("each picked folder registers", async () => {
     "This folder is already registered as the other kind (vault or code).",
   );
 
+  expect(refused?.querySelector("svg")?.getAttribute("data-icon")).toBe("close");
+
   const added = rows.find((row) => row.textContent?.includes("Added · Not trusted"));
+  expect(added?.querySelector("svg")?.getAttribute("data-icon")).toBe("check");
   expect(added?.textContent).toContain("Project");
   within(added as HTMLElement).getByRole("button", { name: "Trust…" });
 

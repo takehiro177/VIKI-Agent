@@ -24,6 +24,7 @@
  */
 import { type MouseEvent, type ReactNode, useRef } from "react";
 import { useModalFocus } from "../Dialog/useModalFocus";
+import { Icon } from "../Icon/Icon";
 import "./RailDrawer.css";
 
 export interface RailDrawerProps {
@@ -85,7 +86,9 @@ export function RailDrawer({
             aria-label="Close"
             onClick={onClose}
           >
-            <span aria-hidden="true">✕</span>
+            <span aria-hidden="true">
+              <Icon name="close" size={14} />
+            </span>
           </button>
         </div>
         {children}

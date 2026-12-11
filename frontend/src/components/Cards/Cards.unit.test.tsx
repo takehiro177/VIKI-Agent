@@ -1086,6 +1086,7 @@ test("single picks expose positional selection and progress before the whole ask
   if (!second) throw new Error("Missing second option");
   fireEvent.click(second);
   expect(second.classList.contains("card-option--selected")).toBe(true);
+  expect(second.querySelector(".card-option-check svg")?.getAttribute("data-icon")).toBe("check");
   expect(choices.map((button) => button.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
   expect(choices.every((button) => !button.disabled)).toBe(true);
   expect(screen.getByText("Questions selected: 1 of 2.")).toBeTruthy();

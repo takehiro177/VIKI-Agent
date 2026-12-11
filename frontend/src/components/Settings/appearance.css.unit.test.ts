@@ -17,19 +17,19 @@ test("compact density overrides exactly the five surfaces the record names, each
   expect(ruleIn(css, 'html[data-density="compact"] .conversation-scroll')).toMatch(
     /padding:\s*16px 16px 0/,
   );
-  // Conversation.css: `.conversation-list { gap: 18px }` — the record calls this ".turn gap",
+  // Conversation.css: `.conversation-list { gap: 16px }` — the record calls this ".turn gap",
   // but `.turn` sets no gap of its own; its parent's `gap` is what actually spaces turns apart.
-  expect(ruleIn(css, 'html[data-density="compact"] .conversation-list')).toMatch(/gap:\s*14px/);
-  // LeftRail.css: `.sess { padding: 8px 12px }` / `.sess-selected { padding: 7px 11px }`.
+  expect(ruleIn(css, 'html[data-density="compact"] .conversation-list')).toMatch(/gap:\s*12px/);
+  // LeftRail.css: `.sess { padding: 8px 12px }` / `.sess-selected { padding: 8px 12px }`.
   expect(ruleIn(css, 'html[data-density="compact"] .sess')).toMatch(/padding:\s*6px 12px/);
-  expect(ruleIn(css, 'html[data-density="compact"] .sess-selected')).toMatch(/padding:\s*5px 11px/);
-  // Shell.css: `.composer-slot { padding: 10px 16px 14px }`.
+  expect(ruleIn(css, 'html[data-density="compact"] .sess-selected')).toMatch(/padding:\s*6px 12px/);
+  // Shell.css: `.composer-slot { padding: 8px 16px 12px }`.
   expect(ruleIn(css, 'html[data-density="compact"] .composer-slot')).toMatch(
-    /padding:\s*6px 16px 10px/,
+    /padding:\s*4px 16px 8px/,
   );
-  // RightRail.css: `.rail-section { margin-top: 18px }` — the record calls this "padding", but
+  // RightRail.css: `.rail-section { margin-top: 20px }` — the record calls this "padding", but
   // that property does not exist on `.rail-section`; `margin-top` is the one that does.
-  expect(ruleIn(css, 'html[data-density="compact"] .rail-section')).toMatch(/margin-top:\s*14px/);
+  expect(ruleIn(css, 'html[data-density="compact"] .rail-section')).toMatch(/margin-top:\s*16px/);
 });
 
 test("reduce-motion stops exactly the four animated surfaces the record names", () => {

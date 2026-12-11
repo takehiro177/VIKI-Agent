@@ -256,7 +256,7 @@ test.each([
   },
 );
 
-test("three warm edge motions render and reduced motion/forced colors disable them", async () => {
+test("session rows show the shared state marks, and a finished row's check never animates", async () => {
   const { page, update } = await open(1440, 900);
   try {
     await (await rail(page)).click();
@@ -282,41 +282,29 @@ test("three warm edge motions render and reduced motion/forced colors disable th
         questions: [{ header: "Choice", question: "Continue?", options: [], multi_select: false }],
       },
     };
-    for (const [status, events, name, duration] of [
-      ["running", [started], "sess-edge-trace", "3.2s"],
-      ["needs-you", [started, waiting], "sess-edge-attention", "6.8s, 4.5s"],
-      ["done", [started, done], "sess-edge-trace", "11s"],
+    for (const [state, events] of [
+      ["working", [started]],
+      ["needs", [started, waiting]],
+      ["done", [started, done]],
     ] as const) {
       update([...events]);
-      const edge = page.locator(`.sess-activity[data-activity="${status}"]`);
-      await edge.waitFor();
-      expect(
-        await edge.evaluate((node) => getComputedStyle(node, "::before").animationName),
-      ).toContain(name);
-      expect(
-        await edge.evaluate((node) => getComputedStyle(node, "::before").animationDuration),
-      ).toBe(duration);
-      const angles = await edge.evaluate(async (node) => {
-        const animations = node.getAnimations({ subtree: true });
-        for (const animation of animations) {
-          animation.pause();
-          animation.currentTime = 0;
-        }
-        const first = getComputedStyle(node, "::before").getPropertyValue("--viki-edge-turn");
-        for (const animation of animations) animation.currentTime = 2000;
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        return [first, getComputedStyle(node, "::before").getPropertyValue("--viki-edge-turn")];
-      });
-      expect(angles[0]).not.toBe(angles[1]);
+      const mark = page.locator(`[data-session-id="${ID}"] .m .state-mark[data-state="${state}"]`);
+      await mark.waitFor();
+      expect(await mark.evaluate((node) => node.parentElement?.getAttribute("aria-hidden"))).toBe(
+        "true",
+      );
+      expect(await page.locator(".sess-activity").count()).toBe(0);
+      expect(await page.locator(".sess-dot").count()).toBe(0);
+      if (state === "done") {
+        expect(await mark.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(0);
+      }
     }
+    // The one live motion left is the working dot's own breathing; reduced motion stills it.
+    update([started]);
+    const dot = page.locator(`[data-session-id="${ID}"] .state-mark-dot`);
+    await dot.waitFor();
     await page.emulateMedia({ reducedMotion: "reduce" });
-    expect(
-      await page
-        .locator(".sess-activity")
-        .evaluate((node) => getComputedStyle(node, "::before").animationName),
-    ).toBe("none");
-    await page.emulateMedia({ forcedColors: "active" });
-    expect(await page.locator(".sess-activity").isVisible()).toBe(false);
+    expect(await dot.evaluate((node) => getComputedStyle(node).animationName)).toBe("none");
   } finally {
     await page.close();
   }

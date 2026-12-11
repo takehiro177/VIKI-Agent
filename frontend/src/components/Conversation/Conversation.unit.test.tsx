@@ -115,7 +115,7 @@ test("a bare fenced block's text is not shrunk by inline-code padding", () => {
 });
 
 test("an opened thought's full text sits under the row and keeps the row's dim type", () => {
-  expect(rule(".thought-block")).toMatch(/margin-top:\s*10px/);
+  expect(rule(".thought-block")).toMatch(/margin-top:\s*12px/);
   // It does not inherit from the button, so it states its own face.
   expect(rule(".thought-full")).toMatch(/font-size:\s*13px/);
   expect(rule(".thought-full")).toMatch(/white-space:\s*pre-wrap/);
@@ -838,6 +838,12 @@ test("checking Select for export in the menu notifies the parent, and the chip s
       .getByRole("menuitemcheckbox", { name: "Select for export" })
       .getAttribute("aria-checked"),
   ).toBe("true");
+  expect(
+    screen
+      .getByRole("menuitemcheckbox", { name: "Select for export" })
+      .querySelector(".turn-menu-check svg")
+      ?.getAttribute("data-icon"),
+  ).toBe("check");
 });
 
 // A turn the app sent with a vault excerpt in front of it; the plain rows below pin that a turn

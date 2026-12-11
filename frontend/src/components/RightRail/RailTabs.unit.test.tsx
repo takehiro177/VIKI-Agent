@@ -171,7 +171,7 @@ describe("RailTabs", () => {
   test("the mark stays on the label's row and adds no height", () => {
     const css = readCss(import.meta.url, "RailTabs.css");
     const rule = ruleIn(css, ".rail-tab-mark");
-    expect(rule).toMatch(/margin-left:\s*3px/);
+    expect(rule).toMatch(/margin-left:\s*2px/);
     expect(rule).toMatch(/flex:\s*none/);
     expect(rule).toMatch(/white-space:\s*nowrap/);
     expect(rule).toMatch(/max-height:\s*1em/);

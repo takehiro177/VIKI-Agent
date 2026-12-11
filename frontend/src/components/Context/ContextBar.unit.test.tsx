@@ -148,12 +148,10 @@ test("the track is var(--track), sized 64x3 small and 12px-tall full-width large
   expect(ruleIn(css, ".context-bar-large")).toMatch(/height:\s*12px/);
 });
 
-test("segment and reserved widths transition at 400ms, dropped under reduced motion", () => {
-  expect(ruleIn(css, ".context-bar-segment")).toMatch(/transition:\s*width 400ms/);
-  expect(ruleIn(css, ".context-bar-reserved")).toMatch(/transition:\s*width 400ms/);
-  const reduced = narrowBlock(css, "@media (prefers-reduced-motion: reduce)");
-  expect(ruleIn(reduced, ".context-bar-segment")).toMatch(/transition:\s*none/);
-  expect(ruleIn(reduced, ".context-bar-reserved")).toMatch(/transition:\s*none/);
+test("segment and reserved widths snap with no transition", () => {
+  expect(ruleIn(css, ".context-bar-segment")).not.toMatch(/transition/);
+  expect(ruleIn(css, ".context-bar-reserved")).not.toMatch(/transition/);
+  expect(css).not.toMatch(/transition/);
 });
 
 test("under forced colours, segments gain a CanvasText right border and the mark turns Highlight", () => {

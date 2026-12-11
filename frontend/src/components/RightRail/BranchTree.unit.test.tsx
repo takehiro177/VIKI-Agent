@@ -139,12 +139,12 @@ describe("rows", () => {
     const first = container.querySelector(".work-tree-facts");
     expect(first?.querySelector(".work-tree-stage")?.textContent).toBe("Needs you · ");
     expect(first?.textContent).toContain("↑3 ↓1 · #41");
-    expect(first?.querySelector(".work-pr-glyph")?.textContent).toBe("✗");
+    expect(first?.querySelector(".work-pr-glyph .ico")?.getAttribute("data-icon")).toBe("close");
   });
 
   test.each([
-    [{ kind: "open", number: 39, checks: "passed" }, "↑5", "↑5 · #39 ✓checks passed"],
-    [{ kind: "open", number: 40, checks: "running" }, "↑2", "↑2 · #40 ○checks running"],
+    [{ kind: "open", number: 39, checks: "passed" }, "↑5", "↑5 · #39 checks passed"],
+    [{ kind: "open", number: 40, checks: "running" }, "↑2", "↑2 · #40 checks running"],
     [{ kind: "open", number: 40, checks: null }, "↑2", "↑2 · #40"],
     [{ kind: "none" }, "↑1", "↑1 · no PR"],
     [{ kind: "merged", number: 38 }, "", "#38 merged"],

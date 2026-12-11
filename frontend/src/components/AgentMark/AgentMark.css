@@ -51,7 +51,7 @@
 /* A solid tile in the text colour, inverted, so a letter carries the same weight as the vendor
    icons beside it in both themes. */
 .mark-tile {
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--t2);
   color: var(--g0);
   font-family: var(--font-mono);

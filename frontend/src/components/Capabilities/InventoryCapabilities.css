@@ -1,6 +1,6 @@
 .inventory-capabilities {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
   color: var(--t1);
 }
@@ -27,7 +27,7 @@
 .inventory-capabilities select {
   min-width: 0;
   max-width: 100%;
-  padding: 8px 10px;
+  padding: 8px;
   color: var(--t0);
   background: var(--s0);
   border: 1px solid var(--line);
@@ -78,7 +78,7 @@
   color: var(--t1);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 8px;
   font: inherit;
   cursor: pointer;
 }
@@ -91,7 +91,7 @@
 }
 .inventory-capabilities-list strong {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .inventory-capabilities-list small,
 .inventory-capabilities-list span {
@@ -104,9 +104,9 @@
   min-width: 0;
 }
 .inventory-capabilities-detail h3 {
-  margin: 14px 0;
+  margin: 16px 0;
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
 }
 .inventory-capabilities-detail h4 {
@@ -115,14 +115,14 @@
 }
 .inventory-capabilities-detail dl {
   display: grid;
-  gap: 8px 14px;
+  gap: 8px 12px;
   font-size: 13px;
 }
 
 .inventory-capabilities-detail dl > div {
   display: grid;
   grid-template-columns: 100px minmax(0, 1fr);
-  gap: 14px;
+  gap: 12px;
 }
 .inventory-capabilities-detail dt {
   color: var(--t2);

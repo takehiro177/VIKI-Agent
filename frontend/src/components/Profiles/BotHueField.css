@@ -7,7 +7,7 @@
 .bot-hue-field > legend {
   padding: 0;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t1);
 }
 
@@ -61,7 +61,7 @@
 }
 
 .bot-hue-choice:has(input:checked) .bot-hue-choice-name {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .bot-hue-selected-check {

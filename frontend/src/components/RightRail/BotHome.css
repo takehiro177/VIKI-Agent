@@ -16,7 +16,7 @@
 
 .bot-home-group {
   min-width: 0;
-  padding-top: 10px;
+  padding-top: 12px;
 }
 
 .bot-home-group + .bot-home-group {
@@ -55,7 +55,7 @@
 /* The turn as `.rail-fold`'s chevron (LeftRail.css): 0.12s, motion-safe. */
 @media (prefers-reduced-motion: no-preference) {
   .bot-home-group-caret {
-    transition: transform 0.12s ease;
+    transition: transform 0.12s var(--motion-ease-out);
   }
 }
 
@@ -107,7 +107,7 @@ html[data-motion="reduce"] .bot-home-group-caret {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-height: 32px;
   padding: 0;
   font-size: 13px;
@@ -160,11 +160,11 @@ html[data-motion="reduce"] .bot-home-group-caret {
 }
 
 /* The chip, the started-by-itself words and a closed result sit under the title line, indented
-   past the mark's gutter (14px mark + 8px gap). A row without them is one 32px line. */
+   past the mark's gutter (14px mark + 6px gap). A row without them is one 32px line. */
 .bot-home-row-extra {
   flex: 0 0 100%;
   min-width: 0;
-  padding: 0 0 6px 22px;
+  padding: 0 0 6px 20px;
 }
 
 .bot-home-chip {

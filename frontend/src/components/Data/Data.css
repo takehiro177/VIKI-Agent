@@ -44,7 +44,7 @@
 .data-table th,
 .data-table td {
   text-align: left;
-  padding: 6px 10px 6px 0;
+  padding: 6px 8px 6px 0;
   border-bottom: 1px solid var(--hair);
   vertical-align: top;
   /* A path or a sha256 has no natural break point; without this the Data view scrolls sideways
@@ -93,7 +93,7 @@
 }
 
 .data-export-warning {
-  margin: 0 0 6px 22px;
+  margin: 0 0 6px 20px;
   color: var(--t3);
   font-size: 12px;
 }
@@ -111,7 +111,7 @@
   background: var(--s1);
   border: 1px solid var(--b1);
   border-radius: 6px;
-  padding: 10px;
+  padding: 8px;
   box-sizing: border-box;
 }
 
@@ -162,14 +162,14 @@
 }
 
 .data-reset-scope {
-  margin: 2px 0 0 22px;
+  margin: 2px 0 0 20px;
   color: var(--t2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .data-reset-reason {
   color: var(--t2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 /* ResetDialog: the shared modal chrome (base.css's .menu-panel shadow/border) sized for a short
@@ -241,7 +241,7 @@
 
   .data-table td {
     border-bottom: none;
-    padding: 3px 0;
+    padding: 4px 0;
   }
 
   .data-table td[data-label]::before {

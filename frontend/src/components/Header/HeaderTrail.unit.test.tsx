@@ -300,7 +300,7 @@ describe("HeaderTrail.css", () => {
   test("the agents pill wears the --or role tokens, not the shared .chip utility's own ones", () => {
     const rule = ruleIn(css, ".agents-pill");
     expect(rule).toMatch(/height:\s*22px/);
-    expect(rule).toMatch(/border-radius:\s*11px/);
+    expect(rule).toMatch(/border-radius:\s*999px/);
     expect(rule).toMatch(/color:\s*var\(--or\)/);
     expect(rule).toMatch(/background:\s*rgb\(var\(--or-rgb\)\s*\/\s*0\.08\)/);
     expect(rule).toMatch(/border:\s*1px solid rgb\(var\(--or-rgb\)\s*\/\s*0\.45\)/);
@@ -321,7 +321,7 @@ describe("HeaderTrail.css", () => {
   test("the mode chip is a bordered pill in the neutral tokens, with a disabled cursor", () => {
     const rule = ruleIn(css, ".mode-chip");
     expect(rule).toMatch(/height:\s*22px/);
-    expect(rule).toMatch(/border-radius:\s*11px/);
+    expect(rule).toMatch(/border-radius:\s*999px/);
     expect(rule).toMatch(/color:\s*var\(--t1\)/);
     expect(rule).toMatch(/border:\s*1px solid var\(--b1\)/);
     expect(ruleIn(css, ".mode-chip:disabled")).toMatch(/cursor:\s*default/);
@@ -331,7 +331,7 @@ describe("HeaderTrail.css", () => {
     const rule = ruleIn(css, ".header-tools-button");
     expect(rule).toMatch(/width:\s*28px/);
     expect(rule).toMatch(/height:\s*28px/);
-    expect(rule).toMatch(/border-radius:\s*3px/);
+    expect(rule).toMatch(/border-radius:\s*4px/);
     expect(ruleIn(css, ".header-tools-button .ico")).toMatch(/stroke-width:\s*1\.5/);
   });
 

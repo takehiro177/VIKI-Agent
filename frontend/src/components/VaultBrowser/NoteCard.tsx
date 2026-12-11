@@ -2,6 +2,7 @@ import { useId } from "react";
 import { t, tf } from "../../i18n/t";
 import type { OverviewNote, VaultEntry } from "../../state/vaultApi";
 import { FOLDER_SECTIONS, fallbackTitle } from "../../state/vaultOverviewStats";
+import { Icon } from "../Icon/Icon";
 import "./NoteCard.css";
 
 export type NoteCardKind =
@@ -208,7 +209,7 @@ export function NoteCard({
           disabled={disabled}
           onClick={() => onToggleMark(noteRef)}
         >
-          {marked ? "★" : "☆"}
+          <Icon name="star" size={14} />
         </button>
       ) : null}
     </article>
