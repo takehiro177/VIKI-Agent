@@ -1,7 +1,6 @@
 /** Actual App geometry with synthetic REST data; no backend, provider or screenshots. */
 import type { Browser, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import { GENERATION, snapshotData } from "../../../src/accept/m3b/fakes";
 import type { Rails } from "../../../src/protocol";
 import { capabilitiesFixture, settingsFixture } from "../../../src/testShell";
@@ -14,7 +13,7 @@ import {
 import { launchEdge } from "../../harness";
 import { focusShellControl, newSidebarSession } from "../../sidebar-navigation";
 
-const PORT = 5411;
+const ORIGIN = inject("viteOrigin");
 const LONG_NAME = "A".repeat(32);
 const SESSION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const rails: Rails = {
@@ -32,19 +31,12 @@ const rails: Rails = {
   },
 };
 let browser: Browser | undefined;
-let server: ViteDevServer | undefined;
 
 beforeAll(async () => {
-  server = await createServer({
-    server: { host: "127.0.0.1", port: PORT, strictPort: true },
-    logLevel: "silent",
-  });
-  await server.listen();
   browser = await launchEdge();
 });
 afterAll(async () => {
   await browser?.close();
-  await server?.close();
 });
 
 async function open(
@@ -53,6 +45,7 @@ async function open(
   height = 900,
   attachmentsAvailable = true,
   liveSessionCount = 1,
+  fontScale = 1,
 ): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
@@ -145,6 +138,7 @@ async function open(
       "/api/v2/settings": settingsFixture({
         "identity.assistant_name": assistantName,
         "onboarding.completed": true,
+        "accessibility.font_scale": fontScale,
       }),
       "/api/v2/attachment-capabilities": {
         provider: "claude",
@@ -177,7 +171,7 @@ async function open(
   const capabilities = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/v2/capabilities",
   );
-  await page.goto(`http://127.0.0.1:${PORT}/#token=screen-fit-synthetic`);
+  await page.goto(`${ORIGIN}/#token=screen-fit-synthetic`);
   await page.waitForFunction(
     (name) => document.querySelector(".wordmark")?.textContent === name,
     assistantName === "VIKI" ? "VIKI Agent" : assistantName,
@@ -194,9 +188,10 @@ async function open(
     );
   }
   await page.waitForFunction(
-    () =>
-      document.documentElement.style.getPropertyValue("--font-scale") === "1" &&
-      getComputedStyle(document.documentElement).zoom === "1",
+    (wanted) =>
+      document.documentElement.style.getPropertyValue("--font-scale") === wanted &&
+      getComputedStyle(document.documentElement).zoom === wanted,
+    String(fontScale),
   );
   await page.evaluate(() => document.fonts.ready);
   await settle(page);
@@ -339,6 +334,7 @@ async function expectFit(page: Page, focusedControl?: "Message" | "Send"): Promi
 test("continued resizing, scaling and navigation keeps controls in view", async () => {
   const page = await open(1440);
   try {
+    // The subject is a live scale change, so the scale is written in the page.
     for (const width of [400, 900, 1000, 1280, 400]) {
       await scale(page, 1);
       await page.setViewportSize({ width, height: 900 });
@@ -383,9 +379,8 @@ test("the admitted assistant name fits its top bar and rail", async () => {
     [800, 600, 1],
   ] as const) {
     for (const attachmentsAvailable of height < 900 ? [true, false] : [true]) {
-      const page = await open(width, LONG_NAME, height, attachmentsAvailable);
+      const page = await open(width, LONG_NAME, height, attachmentsAvailable, 1, fontScale);
       try {
-        await scale(page, fontScale);
         if (await page.getByRole("button", { name: "VIKI panel", exact: true }).count()) {
           await page.getByRole("button", { name: "VIKI panel", exact: true }).click();
           await page.getByRole("dialog", { name: "VIKI panel" }).waitFor();
@@ -441,6 +436,7 @@ test("collapsing, pointer focusing and restoring a rail keeps the frame in view"
     await handle.press("Enter");
     expect(Number(await handle.getAttribute("aria-valuenow"))).toBeGreaterThan(0);
     await expectFit(page);
+    // The subject is a live scale change, so the scale is written in the page.
     await scale(page, 1.5);
     await expectFit(page);
   } finally {
@@ -459,9 +455,8 @@ test("native pane scrolling keeps the session-limit panel reachable", async () =
     [1440, 900, 1, "VIKI", true],
     [1600, 900, 1.15, "VIKI", true],
   ] as const) {
-    const page = await open(width, name, height, true, 8);
+    const page = await open(width, name, height, true, 8, fontScale);
     try {
-      await scale(page, fontScale);
       if (wideRails) {
         await page.getByRole("separator", { name: "Resize left rail", exact: true }).press("End");
         await page.getByRole("separator", { name: "Resize right rail", exact: true }).press("End");

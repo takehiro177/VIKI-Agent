@@ -1,7 +1,6 @@
 /** Actual App menus with synthetic REST/socket data; no backend, provider or screenshots. */
 import type { Browser, Locator, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import { capabilitiesFixture, settingsFixture } from "../../../src/testShell";
 import {
   ACCEPTED_MEDIA_TYPES,
@@ -11,22 +10,15 @@ import {
 } from "../../../src/turnInput";
 import { launchEdge } from "../../harness";
 
-const PORT = 5422;
+const ORIGIN = inject("viteOrigin");
 const LONG_NAME = "A".repeat(32);
 let browser: Browser | undefined;
-let server: ViteDevServer | undefined;
 
 beforeAll(async () => {
-  server = await createServer({
-    server: { host: "127.0.0.1", port: PORT, strictPort: true },
-    logLevel: "silent",
-  });
-  await server.listen();
   browser = await launchEdge();
 });
 afterAll(async () => {
   await browser?.close();
-  await server?.close();
 });
 
 async function settle(page: Page): Promise<void> {
@@ -93,7 +85,7 @@ async function open(width: number, height: number, scale: number, assistantName:
   const capabilities = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/v2/capabilities",
   );
-  await page.goto(`http://127.0.0.1:${PORT}/#token=menu-fit-synthetic`);
+  await page.goto(`${ORIGIN}/#token=menu-fit-synthetic`);
   await page.waitForFunction(
     (name) => document.querySelector(".wordmark")?.textContent === name,
     assistantName === "VIKI" ? "VIKI Agent" : assistantName,
@@ -103,9 +95,10 @@ async function open(width: number, height: number, scale: number, assistantName:
   await capabilities;
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   await page.evaluate(() => document.fonts.ready);
-  await page.evaluate((value) => {
-    document.documentElement.style.setProperty("--font-scale", String(value));
-  }, scale);
+  await page.waitForFunction(
+    (wanted) => document.documentElement.style.getPropertyValue("--font-scale") === wanted,
+    String(scale),
+  );
   await settle(page);
   return page;
 }
@@ -312,6 +305,7 @@ test("an open menu remains bounded through resizing and a font-scale change", as
       });
       await toggle.click();
       await menu.waitFor();
+      // The subject is a live scale change, so the scale is written in the page.
       await page.evaluate(() => document.documentElement.style.setProperty("--font-scale", "1.5"));
       await settle(page);
       await expectFit(menu, menu.getByRole("menuitem").first());

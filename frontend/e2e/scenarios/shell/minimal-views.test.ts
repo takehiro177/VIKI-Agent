@@ -1,7 +1,6 @@
 /** Populated view layouts with synthetic REST/WebSocket data; no backend or screenshots. */
 import type { Browser, Locator, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import { GENERATION, sessionRow, snapshotData } from "../../../src/accept/m3b/fakes";
 import type {
   RoutineDetailData,
@@ -78,23 +77,14 @@ const metadata: DisplayMetadata = {
   status: "draft",
 };
 let browser: Browser | undefined;
-let server: ViteDevServer | undefined;
-let baseUrl = "";
+const ORIGIN = inject("viteOrigin");
 
 beforeAll(async () => {
-  server = await createServer({
-    server: { host: "127.0.0.1", port: 0, strictPort: true },
-    logLevel: "silent",
-  });
-  await server.listen();
-  baseUrl = server.resolvedUrls?.local[0] ?? "";
-  if (!baseUrl) throw new Error("Synthetic view server has no URL");
   browser = await launchEdge();
 });
 
 afterAll(async () => {
   await browser?.close();
-  await server?.close();
 });
 
 async function open(width: number, fontScale: number) {
@@ -429,7 +419,7 @@ async function open(width: number, fontScale: number) {
   const capabilities = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/v2/capabilities",
   );
-  await page.goto(`${baseUrl}#token=minimal-views-synthetic`);
+  await page.goto(`${ORIGIN}/#token=minimal-views-synthetic`);
   // Wait for the capabilities response itself, then one animation frame so the render it
   // triggers has painted.
   await capabilities;
