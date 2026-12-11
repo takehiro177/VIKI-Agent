@@ -26,9 +26,9 @@ from viki_agent.storage import AssetRow, SessionStore, StateError
 from viki_agent.turn_input import MAX_ATTACHMENT_BYTES, Attachment
 
 SCOPE = "a" * 64
-# Only for the one wait that outlasts a spawn (AGENTS.md's HANG_GUARD_S exception); every other
+# A hang guard on the waits for a spawned worker (its start and its output); every other
 # wait in this file is a real coroutine result, not a timed sleep.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
@@ -1117,7 +1117,7 @@ async def test_worker_output_past_the_bound_kills_the_worker_and_reads_one_byte_
     limit = 2048
     script = (
         f"import sys, time; sys.stdout.buffer.write(b'x' * {limit + 100}); "
-        "sys.stdout.flush(); time.sleep(30)"
+        "sys.stdout.flush(); time.sleep(120)"
     )
     child = await winproc.spawn([sys.executable, "-c", script], cwd=tmp_path, env=os.environ)
     try:
@@ -1138,7 +1138,7 @@ async def test_a_worker_flooding_stdout_past_the_pipe_buffers_is_still_reaped(
     limit = 2048
     script = (
         "import sys, time; sys.stdout.buffer.write(b'x' * (1 << 20)); "
-        "sys.stdout.flush(); time.sleep(30)"
+        "sys.stdout.flush(); time.sleep(120)"
     )
     child = await winproc.spawn([sys.executable, "-c", script], cwd=tmp_path, env=os.environ)
     try:

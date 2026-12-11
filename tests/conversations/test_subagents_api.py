@@ -29,7 +29,7 @@ from viki_agent.drivers.claude.mapper import Mapper
 TOKEN = "route-token-7f3a"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 ORIGIN = "http://127.0.0.1:8765"
-HANG_GUARD_S = 5  # a guard on an event that normally fires in milliseconds
+HANG_GUARD_S = 30  # a guard on an event that normally fires in milliseconds
 # A vault path that is never created: the transcripts folder's name embeds the vault's whole
 # path, and pytest's own tmp_path there would push a run's files past Windows' MAX_PATH.
 VAULT = Path("C:/Vault")

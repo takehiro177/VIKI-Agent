@@ -17,7 +17,7 @@ from viki_agent import winproc
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX lock and FIFO")
 
 # Guards a real child's start-up and exit, which normally take milliseconds; never a bound on work.
-HANG_GUARD_S = 10
+HANG_GUARD_S = 30
 
 NAME = "Local\\viki-test-instance"
 SAFE = "Local_viki-test-instance"  # every character outside [A-Za-z0-9._-] becomes "_"

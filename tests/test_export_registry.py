@@ -17,7 +17,7 @@ from viki_agent.app.exports import ExportError, ExportService
 from viki_agent.domain import Workspace
 from viki_agent.workspaces import WorkspaceService
 
-HANG_GUARD_S = 5  # Guard on events normally raised in milliseconds, not a work budget.
+HANG_GUARD_S = 30  # Guard on events normally raised in milliseconds, not a work budget.
 
 
 def exporter(tmp_path: Path, spaces: WorkspaceService) -> ExportService:

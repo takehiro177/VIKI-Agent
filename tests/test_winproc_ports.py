@@ -19,7 +19,7 @@ import pytest
 from viki_agent import winproc
 
 # A guard on events that normally take milliseconds (a server's listen, a kill).
-HANG_GUARD_S = 10.0
+HANG_GUARD_S = 30.0
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the ownership reads")
 

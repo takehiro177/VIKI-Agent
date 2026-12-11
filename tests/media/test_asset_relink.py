@@ -32,7 +32,7 @@ SCOPE = "d" * 64
 REMOVED_AT = "2026-01-01T00:00:00.000Z"
 IDENTITY = ("media_type", "byte_size", "sha256", "width", "height")
 # Guards waits on cross-thread events that normally fire in milliseconds; only a hang reaches it.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 @dataclass

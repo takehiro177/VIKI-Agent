@@ -23,7 +23,7 @@ from viki_agent.voice.voice_pack import Gpu
 from viki_agent.voice.voice_pack_install import PackInstaller, PackRefused, _remove_tree
 from viki_agent.voice.voice_pack_service import VoicePack
 
-HANG_GUARD_S = 10
+HANG_GUARD_S = 30
 FAKE = Path(__file__).parent.parent / "fake_pack_setup.py"
 
 

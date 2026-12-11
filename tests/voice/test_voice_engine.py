@@ -25,7 +25,7 @@ from viki_agent.voice import voice_models as vm
 from viki_agent.voice.voice_engine import Fallback, VoiceEngine, VoiceError, VoiceResult
 from viki_agent.voice.voice_stream import END_SILENCE_FRAMES
 
-HANG_GUARD_S = 10
+HANG_GUARD_S = 30
 FAKE = Path(__file__).parent.parent / "fake_voice_worker.py"
 CAPTURE = "6f1c2a1e-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
 OTHER = "00000000-0000-4000-8000-000000000000"

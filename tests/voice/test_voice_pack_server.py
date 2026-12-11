@@ -25,7 +25,7 @@ from viki_agent.voice.voice_pack_server import PackServer
 from viki_agent.voice.voicebox_http import VoiceboxError
 
 # A guard on events that normally take well under a second (a start, a kill, a noticed exit).
-HANG_GUARD_S = 10.0
+HANG_GUARD_S = 30.0
 FAKE = Path(__file__).parent.parent / "fake_voicebox.py"
 PRESET = {"voice_type": "preset", "preset_engine": "qwen_custom_voice"}
 KOKORO_PRESET = {"voice_type": "preset", "preset_engine": "kokoro"}

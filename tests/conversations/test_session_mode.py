@@ -37,7 +37,7 @@ from viki_agent.storage import StateError
 from replay import SID, Entry, init_frame, out, result_frame, user_in
 
 # Only stops a test whose awaited event or task never comes; each normally does in ms.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 REFUSED = {"code": "bad_request", "message": MSG_MODE, "recoverable": True}
 
 

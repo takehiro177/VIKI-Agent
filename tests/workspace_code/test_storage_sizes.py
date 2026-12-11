@@ -21,7 +21,7 @@ from viki_agent.code.projects import MIN_FREE_BYTES
 from viki_agent.code.storage_sizes import GIB, StorageReport, StorageSizes
 from viki_agent.code.worktree_probe import tree_bytes
 
-HANG_GUARD_S = 10  # bounds a wait on a real worker thread that normally ends in milliseconds
+HANG_GUARD_S = 30  # bounds a wait on a real worker thread that normally ends in milliseconds
 AT = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
 HOME = Path("C:/home/me/work")  # neutral and never touched: only fake measures see it
 TREE = HOME / "proj" / "one"

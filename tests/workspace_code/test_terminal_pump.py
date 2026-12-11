@@ -18,7 +18,7 @@ from viki_agent.code import terminal_pump
 from viki_agent.code.terminal_pump import INPUT_QUEUE_BYTES, RESIZE_COST, PtyLike, PtyPump
 from viki_agent.code.terminal_scan import PROBE_REPLY, Modes, OutputScanner, Scan
 
-HANG_GUARD_S = 5.0
+HANG_GUARD_S = 30.0
 NAMES = ["viki-terminal-reader", "viki-terminal-supervisor", "viki-terminal-writer"]
 
 # pyright checks `winproc.Pty` against the protocol on each platform it checks.

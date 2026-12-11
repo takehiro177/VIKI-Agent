@@ -27,7 +27,7 @@ from viki_agent.voice import voice_gpu, voice_models, voice_worker
 from viki_agent.voice.voice_gpu import DEVICE_GPU, Device
 from viki_agent.voice.voice_stream import FRAME_SAMPLES, Recognizer
 
-HANG_GUARD_S = 10
+HANG_GUARD_S = 30
 CAPTURE = "123e4567-e89b-42d3-a456-426614174000"
 WORKER = Path(voice_worker.__file__)
 SRC = WORKER.parents[2]

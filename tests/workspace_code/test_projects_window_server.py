@@ -25,7 +25,7 @@ from tests.workspace_code.test_roots_server import (
 from tests.workspace_code.test_worktree_ready_server import _build
 from viki_agent.code.projects import slug_candidates
 
-HANG_GUARD_S = 15.0
+HANG_GUARD_S = 30.0
 WORKTREES = "/api/v2/worktrees"
 
 

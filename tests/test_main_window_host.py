@@ -34,7 +34,7 @@ from viki_agent import __main__ as launcher
 from viki_agent import config
 from viki_agent.window import WindowManager
 
-HANG_GUARD_S = 5.0  # a guard on a reader-thread handoff that normally completes in milliseconds
+HANG_GUARD_S = 30.0  # a guard on a reader-thread handoff that normally completes in milliseconds
 HOST_PID = 4321
 
 

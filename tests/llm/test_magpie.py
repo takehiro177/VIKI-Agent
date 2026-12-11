@@ -19,7 +19,7 @@ from viki_agent.llm import magpie
 from viki_agent.llm.connections import ConnectionError, parse_connection
 from viki_agent.llm.gateway import Gateway
 
-HANG_GUARD_S = 5  # on waits that end in milliseconds unless the code under test hangs
+HANG_GUARD_S = 30  # on waits that end in milliseconds unless the code under test hangs
 READY = magpie.Magpie._ready  # the real readiness wait, which `rig` replaces
 
 

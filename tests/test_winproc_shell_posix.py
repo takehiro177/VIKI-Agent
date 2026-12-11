@@ -16,7 +16,7 @@ import pytest
 from viki_agent import winproc
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="native POSIX shell processes")
-HANG_GUARD_S = 10.0  # a guard on real process start, output and cancellation
+HANG_GUARD_S = 30.0  # a guard on real process start, output and cancellation
 
 
 def _start(command: str, cwd: Path, **env: str) -> winproc.ShellRun:

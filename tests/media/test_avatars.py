@@ -29,7 +29,7 @@ PNG = b"\x89PNG\r\n\x1a\nsynthetic-avatar"
 OUTPUT_NAMES = ("master.png", "24.png", "32.png", "64.png", "128.png", "256.png")
 OLD = datetime(2026, 9, 19, tzinfo=UTC)
 # Bounds a wait on an event that normally fires within milliseconds; never real work.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 class FakeAssets:

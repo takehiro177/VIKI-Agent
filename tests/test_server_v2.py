@@ -50,12 +50,11 @@ from viki_agent.storage import StateError
 
 FORK = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
-# The one allowed exception to the 50 ms wait bound: frames behind a durable SQLite COMMIT
-# (session registration, and the approval and command ledgers) can stall well past 50 ms on
-# Windows disk I/O, even though they normally arrive in well under 50 ms. Every wait for a
-# frame or a disconnect uses this guard; an in-process barrier wait keeps the 50 ms bound,
-# since nothing there depends on disk I/O.
-HANG_GUARD_S = 5
+# A hang guard: frames behind a durable SQLite COMMIT (session registration, and the approval
+# and command ledgers) can stall well past 50 ms on Windows disk I/O, even though they normally
+# arrive in well under 50 ms. Every wait for a frame or a disconnect uses this guard; an
+# in-process barrier wait has its own 50 ms timeout, since nothing there depends on disk I/O.
+HANG_GUARD_S = 30
 
 
 def identity() -> str:

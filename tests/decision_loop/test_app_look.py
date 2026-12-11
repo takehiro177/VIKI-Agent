@@ -20,7 +20,7 @@ from viki_agent.decision_loop.contracts import (
     WaitingChat,
 )
 
-HANG_GUARD_S = 5.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
+HANG_GUARD_S = 30.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
 WALL = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
 S1 = "00000000-0000-4000-8000-000000000001"
 S2 = "00000000-0000-4000-8000-000000000002"

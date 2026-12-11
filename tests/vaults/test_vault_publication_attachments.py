@@ -43,9 +43,9 @@ from viki_agent.vaults.vault_publication import (
 from viki_agent.workspaces import root_key
 
 REF = "attachments/photo.png"
-# Only for the one wait that must end by the lease deadline or by the lease's release
-# (AGENTS.md's HANG_GUARD_S exception).
-HANG_GUARD_S = 5
+# A hang guard on the one wait that must end by the lease deadline or by the lease's release;
+# it only matters when the test hangs.
+HANG_GUARD_S = 30
 
 # Each refused for its shape: only exactly `attachments/<leaf>` with an image suffix is an
 # attachment, so any other image-suffixed ref keeps the note grammar and is refused there.

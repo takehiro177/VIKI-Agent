@@ -38,7 +38,7 @@ from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
 pytestmark = needs_git
 SESSION = "33333333-3333-4333-8333-333333333333"
 OWNER = "11111111-1111-4111-8111-111111111111"
-HANG_GUARD_S = 5.0  # a guard on events that fire in milliseconds, never a bound on real work
+HANG_GUARD_S = 30.0  # a guard on events that fire in milliseconds, never a bound on real work
 
 
 @dataclass

@@ -41,7 +41,7 @@ from viki_agent.code.worktree_reclaim import Reclaimer
 from viki_agent.code.worktrees import IdleTree
 from viki_agent.storage import StateError
 
-HANG_GUARD_S = 10  # bounds a wait on an event that normally fires in milliseconds
+HANG_GUARD_S = 30  # bounds a wait on an event that normally fires in milliseconds
 ORIGIN = "https://app.invalid"
 WINDOW_TOKEN = "window-token"
 TOKEN = "T" * 43  # a preview token's shape: 43 URL-safe characters

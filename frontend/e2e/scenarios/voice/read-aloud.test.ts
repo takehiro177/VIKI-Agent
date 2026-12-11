@@ -146,10 +146,10 @@ test("read aloud speaks with the saved voice and speed, never an online voice, a
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.addInitScript(FAKE_ENGINE);
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
 
   await send(page, "prime directive 1?");
-  await waitForText(page, ".reply", "Prime directive 1", 20_000);
+  await waitForText(page, ".reply", "Prime directive 1");
   await waitForCount(page, ".composer-stop", 0);
 
   // Settings → Chat: speed and the English voice, saved, and no online voice offered.

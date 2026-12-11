@@ -10,19 +10,16 @@
  * runs; no backend and no vault are involved.
  */
 import type { Browser, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import type { Rails, SearchHit, SessionRow } from "../../../src/protocol";
 import { capabilitiesFixture } from "../../../src/testShell";
 import { launchEdge } from "../../harness";
 import { navigateSidebar } from "../../sidebar-navigation";
 
-const PORT = 5197;
-const ORIGIN = `http://127.0.0.1:${PORT}`;
+const ORIGIN = inject("viteOrigin");
 /** Any request to this host means an injected tag was parsed as markup. */
 const EVIL = "https://evil.example";
 
-let server: ViteDevServer | undefined;
 let browser: Browser | undefined;
 
 const IMG = `<img src="${EVIL}/p.png" onerror="window.__pwned=1">`;
@@ -100,17 +97,11 @@ const hits: SearchHit[] = [
 ];
 
 beforeAll(async () => {
-  server = await createServer({
-    server: { host: "127.0.0.1", port: PORT, strictPort: true },
-    logLevel: "silent",
-  });
-  await server.listen();
   browser = await launchEdge();
 });
 
 afterAll(async () => {
   await browser?.close();
-  await server?.close();
 });
 
 async function open(): Promise<{ page: Page; offOrigin: string[] }> {
@@ -139,9 +130,9 @@ async function open(): Promise<{ page: Page; offOrigin: string[] }> {
     });
   });
   await page.goto(`${ORIGIN}/#token=hostile`);
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 10_000 });
-  await page.locator('[data-session-id="s1"]').waitFor({ timeout: 10_000 });
-  await page.locator(".tile").first().waitFor({ state: "attached", timeout: 10_000 });
+  await page.locator('[data-region="shell"]').waitFor();
+  await page.locator('[data-session-id="s1"]').waitFor();
+  await page.locator(".tile").first().waitFor({ state: "attached" });
   return { page, offOrigin };
 }
 
@@ -150,9 +141,9 @@ test("hostile vault text renders as text: no script, no anchor, no off-origin re
 
   // The palette shows the same strings through a third route.
   await page.keyboard.press("Control+k");
-  await page.locator('[role="dialog"] input').waitFor({ timeout: 5_000 });
+  await page.locator('[role="dialog"] input').waitFor();
   await page.keyboard.type("x");
-  await page.locator(".hit").first().waitFor({ timeout: 5_000 });
+  await page.locator(".hit").first().waitFor();
 
   expect(await page.evaluate(() => (window as { __pwned?: number }).__pwned)).toBeUndefined();
   // Nothing injected became an element: the payloads are text nodes, so no tag exists for them.
@@ -184,14 +175,14 @@ test("routine names render as text in the rail and in the Routines view", async 
   const { page, offOrigin } = await open();
 
   const railNames = page.locator(".rail-section--routines .routines-rail-name");
-  await railNames.first().waitFor({ timeout: 10_000 });
+  await railNames.first().waitFor();
   expect((await railNames.allTextContents()).sort()).toEqual([...ROUTINE_NAMES].sort());
   // A name is a text node: no element sits inside it, so the payloads built nothing.
   expect(await page.locator(".rail-section--routines .routines-rail-name *").count()).toBe(0);
 
   await navigateSidebar(page, "Routines");
   const rowNames = page.locator(".routines-row-name");
-  await rowNames.first().waitFor({ timeout: 10_000 });
+  await rowNames.first().waitFor();
   expect((await rowNames.allTextContents()).sort()).toEqual([...ROUTINE_NAMES].sort());
   expect(await page.locator(".routines-row-name *").count()).toBe(0);
 

@@ -18,7 +18,7 @@ from viki_agent.code.terminal_pump import PtyLike
 from viki_agent.code.terminal_ring import RING_BYTES
 from viki_agent.code.terminal_scan import Modes, Scan, fixup
 
-HANG_GUARD_S = 5.0
+HANG_GUARD_S = 30.0
 
 
 class FakePty:

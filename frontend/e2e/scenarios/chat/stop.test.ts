@@ -40,21 +40,21 @@ test("Stop cancels a running turn, and a second turn on the same session still w
   if (!browser) throw new Error("Edge did not launch");
   const page: Page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
 
   await send(page, "count for me");
   await waitForText(page, ".user-turn", "count for me");
   // The fixture counts 1..85 and then stalls: waiting for "85" is waiting for every delta before
   // the stall to have actually arrived, not just the first one.
-  await waitForText(page, ".reply .md", "85", 15_000);
+  await waitForText(page, ".reply .md", "85");
 
   const stop = page.getByLabel("Stop");
-  await stop.waitFor({ timeout: 5_000 });
+  await stop.waitFor();
   await stop.click();
 
   // The turn only ends "cancelled" once the CLI's own result frame says so, which its script
   // withholds until it has actually seen our interrupt control frame.
-  await waitForText(page, ".reply-cancelled", "Stopped", 15_000);
+  await waitForText(page, ".reply-cancelled", "Stopped");
   await waitForCount(page, ".composer-stop", 0);
 
   // Rule out the layered stop's last-resort kill: that path also ends with "cancelled", but it
@@ -70,7 +70,6 @@ test("Stop cancels a running turn, and a second turn on the same session still w
   await page.waitForFunction(
     () => (document.querySelectorAll(".reply .md")[1]?.textContent ?? "") === "done",
     undefined,
-    { timeout: 15_000 },
   );
   await waitForCount(page, ".composer-stop", 0);
 

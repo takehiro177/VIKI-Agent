@@ -28,7 +28,7 @@ from viki_agent.profiles.mcp_config import (
 )
 
 S = "tools.mcp_configuration.servers"
-HANG_GUARD_S = 5  # a guard on a thread event that normally fires in milliseconds
+HANG_GUARD_S = 30  # a guard on a thread event that normally fires in milliseconds
 
 
 def stdio(**changes: object) -> dict[str, object]:

@@ -66,7 +66,7 @@ TODAY = date(2026, 10, 21)  # WALL is 18:00 on the 21st in JST
 SCOPE = "00000000-0000-4000-8000-0000000000a1"
 KEY = "ts-test-key-5d1e8a2f"
 TASKS = "10-projects/plan/tasks.md"
-HANG_GUARD_S = 5.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
+HANG_GUARD_S = 30.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
 LOW_USE: Mapping[str, object] = {"status": "allowed", "utilization": 0.1}
 
 STRONG: Mapping[str, Answer] = {

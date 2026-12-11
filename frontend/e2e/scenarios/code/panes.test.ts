@@ -253,6 +253,24 @@ test("tabs and the panes", async () => {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       ),
   );
+  // The spacers were appended outside React while each column still follows new content, so the
+  // next render would pin it to its end again. A user's upward wheel is what stops following:
+  // scroll to the end, let two frames pass, wheel up over the scroller, wait for its pill.
+  for (const index of [0, 1]) {
+    const scroller = panes.nth(index).locator(".conversation-scroll");
+    await scroller.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    const box = await scroller.boundingBox();
+    if (!box) throw new Error("the pane's scroller was not rendered");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -200);
+    await panes.nth(index).locator(".jump-pill").waitFor();
+  }
   await leftScroll.evaluate((el) => el.scrollTo(0, 0));
   await rightScroll.evaluate((el) => el.scrollTo(0, 0));
   await page.evaluate(

@@ -352,6 +352,58 @@ def test_prepare_conflict_when_catalog_row_is_evicted_between_read_and_write(set
     assert_nothing_prepared(service, state, sid)
 
 
+def save_layout(service: Any) -> int:
+    """Save the tab layout as the window does (`layout.panes` through the settings document),
+    which moves the one settings revision; return the new revision."""
+    revision = service.settings.read().document.revision
+    layout = f'{{"v":1,"n":{revision}}}'  # a new value: an unchanged one moves no revision
+    saved, _replayed = service.settings.patch(ident(), revision, {"layout.panes": layout})
+    assert saved.document.revision == revision + 1
+    return saved.document.revision
+
+
+def test_prepare_survives_a_settings_write_between_read_and_write(setup: Any) -> None:
+    # Only the settings revision moved, so prepare runs once more and binds the newer settings.
+    service, _state, _vault, pid, wid = setup
+    sid, cid = ident(), ident()
+    read_catalog = service._catalog
+    saved: list[int] = []
+    calls: list[None] = []
+
+    def save_once_then_read() -> dict[str, Any]:
+        calls.append(None)
+        result = read_catalog()
+        if not saved:
+            saved.append(save_layout(service))
+        return result
+
+    service._catalog = save_once_then_read
+    prepared = service.prepare(pid, cid, sid, 1, wid)
+    assert prepared["session_id"] == sid and prepared["launchable"]
+    assert prepared["settings_revision"] == saved[0] == service.settings.read().document.revision
+    assert len(calls) == 2
+
+
+def test_prepare_conflict_when_settings_move_twice(setup: Any) -> None:
+    # A settings write before each run: one re-run only, then today's conflict.
+    service, state, _vault, pid, wid = setup
+    sid, cid = ident(), ident()
+    read_catalog = service._catalog
+    calls: list[None] = []
+
+    def save_then_read() -> dict[str, Any]:
+        calls.append(None)
+        result = read_catalog()
+        save_layout(service)
+        return result
+
+    service._catalog = save_then_read
+    with pytest.raises(ProfileError, match="conflict"):
+        service.prepare(pid, cid, sid, 1, wid)
+    assert len(calls) == 2
+    assert_nothing_prepared(service, state, sid)
+
+
 def test_a_session_whose_catalog_is_gone_reviews_as_capability_changed(setup: Any) -> None:
     # A full catalog store may evict a bound catalog of another native version. The session's
     # review then answers what its start answers, capability_changed, rather than corrupt.

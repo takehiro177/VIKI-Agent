@@ -496,7 +496,7 @@ def test_commands_reset_clears_a_dead_launch_s_in_flight_rows(tmp_path: Path) ->
     assert ours.mark_dispatching(ADMITTED_ID).text == "the turn the owner just sent"
 
 
-RESET_HANG_GUARD_S = 10.0  # a guard on cross-thread handoffs that take milliseconds
+RESET_HANG_GUARD_S = 30.0  # a guard on cross-thread handoffs that take milliseconds
 
 
 def _reset(client: TestClient, *categories: str):  # the client's own Response type

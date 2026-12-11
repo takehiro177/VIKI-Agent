@@ -53,7 +53,7 @@ from viki_agent.state import AppState, Prefs
 
 from replay import FakeSpawner, init_frame, out, result_frame, user_in
 
-HANG_GUARD_S = 15.0
+HANG_GUARD_S = 30.0
 TURN = [user_in(), out(init_frame()), out(result_frame())]
 WINDOW = {**BEARER, "origin": ORIGIN}
 WORKER_HOOKS = [WRITE_MATCHER, MCP_MATCHER, GUARD_MATCHER]

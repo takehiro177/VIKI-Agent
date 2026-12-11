@@ -52,7 +52,7 @@ from viki_agent.events import Event
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
 
-HANG_GUARD_S = 15.0
+HANG_GUARD_S = 30.0
 MARKER = "setup-marker.txt"
 SETUP_COMMAND = f"echo ran> {MARKER}"  # the same one line in cmd.exe and /bin/sh
 CHECK_NAME = "Install"

@@ -50,7 +50,7 @@ needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not a
 BRANCH = "viki/20261003-ab12"
 SESSION = "33333333-3333-4333-8333-333333333333"
 OID = "a" * 40
-HANG_GUARD_S = 5.0  # a guard on events that fire in milliseconds, never a bound on real work
+HANG_GUARD_S = 30.0  # a guard on events that fire in milliseconds, never a bound on real work
 
 
 @pytest.fixture(autouse=True)

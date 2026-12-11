@@ -1073,7 +1073,8 @@ worktree is removed." or "Its work is archived and its branch is kept." **Remove
 missing worktree does the same for the record of a folder that is gone; on a project whose folder
 is gone, use **Remove from list…** on its **Settings** tab. **Remove worktree…** deletes the worktree's
 folder, including ignored files such as build output, and keeps the branch and its commits; it
-refuses when files are changed or new, or when a chat runs there.
+refuses when files are changed or new, when a chat runs there, or while a closing chat or another
+program has the folder open.
 
 #### In a chat and on Kanban
 

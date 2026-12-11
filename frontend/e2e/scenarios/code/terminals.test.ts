@@ -119,8 +119,8 @@ test("a Shell started from the New terminal menu is a tab that runs typed input,
   // keyboard and Shell: a terminal tab beside the chat tab, its screen with the keyboard and
   // no message box in its pane.
   await send(page, "hello");
-  await waitForText(page, ".reply .md", REPLY, 20_000);
-  await waitForCount(page, ".composer-stop", 0, 20_000);
+  await waitForText(page, ".reply .md", REPLY);
+  await waitForCount(page, ".composer-stop", 0);
   expect(await tabIds(page)).toHaveLength(1);
   const [chat] = await tabIds(page);
   if (chat === undefined) throw new Error("the chat's tab was expected");
@@ -183,7 +183,7 @@ test("a Shell started from the New terminal menu is a tab that runs typed input,
     .getByRole("button", { name: /^Tab actions:/ })
     .click();
   await page.getByRole("menuitem", { name: "Split right", exact: true }).click();
-  await waitForCount(page, "section.conversation.pane", 2, 15_000);
+  await waitForCount(page, "section.conversation.pane", 2);
   const panes = page.locator("section.conversation.pane");
   expect(await tabIds(panes.nth(0))).toEqual([chat]);
   expect(await tabIds(panes.nth(1))).toEqual(["t1"]);
@@ -194,7 +194,7 @@ test("a Shell started from the New terminal menu is a tab that runs typed input,
   const settings = settingsRead(page);
   await page.reload();
   await settings;
-  await waitForCount(page, "section.conversation.pane", 2, 20_000);
+  await waitForCount(page, "section.conversation.pane", 2);
   expect(await tabIds(panes.nth(0))).toEqual([chat]);
   expect(await tabIds(panes.nth(1))).toEqual(["t1"]);
   await panes.nth(1).locator(`${HOST}[data-terminal-tab="t1"]`).waitFor({ timeout: 30_000 });
@@ -203,11 +203,11 @@ test("a Shell started from the New terminal menu is a tab that runs typed input,
   // 6. At 1100 px wide the panes fold into one, and its strip shows both tabs; widening brings
   // the two panes back.
   await page.setViewportSize({ width: 1100, height: 1000 });
-  await waitForCount(page, "section.conversation.pane", 0, 15_000);
+  await waitForCount(page, "section.conversation.pane", 0);
   expect(await page.locator('[role="tablist"].session-tabs').count()).toBe(1);
   expect(await tabIds(page)).toEqual([chat, "t1"]);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await waitForCount(page, "section.conversation.pane", 2, 15_000);
+  await waitForCount(page, "section.conversation.pane", 2);
 
   // 7. `exit` ends the shell: the ended line shows in its pane; Close takes the tab off the strip
   // and disposes its screen.
@@ -219,9 +219,9 @@ test("a Shell started from the New terminal menu is a tab that runs typed input,
   await ended.waitFor({ timeout: 30_000 });
   expect(await ended.textContent()).toContain("ended");
   await ended.getByRole("button", { name: /^Close / }).click();
-  await waitForCount(page, "#session-tab-t1", 0, 15_000);
-  await waitForCount(page, ".terminal-ended", 0, 15_000);
-  await waitForCount(page, ".terminal-screen", 0, 15_000);
+  await waitForCount(page, "#session-tab-t1", 0);
+  await waitForCount(page, ".terminal-ended", 0);
+  await waitForCount(page, ".terminal-screen", 0);
   expect(await tabIds(page)).toEqual([chat]);
   await page.close();
 }, 180_000);

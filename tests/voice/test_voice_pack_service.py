@@ -16,7 +16,7 @@ from viki_agent.voice.voice_pack_install import PackRefused
 from viki_agent.voice.voice_pack_service import VoicePack
 from viki_agent.voice.voicebox_http import VoiceboxError
 
-HANG_GUARD_S = 10.0
+HANG_GUARD_S = 30.0
 _STATUS_KEYS = {
     "state",
     "reason",

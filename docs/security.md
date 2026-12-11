@@ -109,6 +109,9 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
 - **The three variables:** `VIKI_AGENT_URL`, `VIKI_AGENT_KEY` and `VIKI_AGENT_CLI`, set only in
   that process's own environment. Nothing logs the key, even by accident.
 - **Loopback only:** the command reaches only `127.0.0.1`, on this computer.
+- **A command it doesn't have:** a word it doesn't know, such as `projects` for `project`, prints
+  its usage and exits with code 2. Only `viki-agent` on its own starts VIKI Agent, or opens
+  another window of the one already running.
 - **Access:** the surface accepts only that chat process's own key, refuses a request carrying
   an Origin, and accepts no window token.
 - **Credentials stay out of reach:** a request to read or change a credential setting is

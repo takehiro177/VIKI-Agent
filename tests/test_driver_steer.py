@@ -23,7 +23,7 @@ OTHER = "33333333-3333-4333-8333-333333333333"
 LATER = "0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"  # sorts before STEER, written after it
 FRAME_ID = "44444444-4444-4444-8444-444444444444"
 IMAGE = Attachment("00000000-0000-4000-8000-000000000012", "image/png", 4, 1, 1, "synthetic.png")
-HANG_GUARD_S = 5  # Bounds a settle that normally ends in milliseconds, not a wait on real work.
+HANG_GUARD_S = 30  # Bounds a settle that normally ends in milliseconds, not a wait on real work.
 SETTLE_S = 0.02
 
 

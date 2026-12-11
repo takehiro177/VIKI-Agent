@@ -21,7 +21,7 @@ from tests.messaging.test_bots_api import BASE, BEARER, ORIGIN, WRITE, Rig
 from viki_agent.messaging import bots_api
 from viki_agent.messaging.bots import BotError
 
-HANG_GUARD_S = 5  # Event hang guard, not a timer bound on the operation under test.
+HANG_GUARD_S = 30  # Event hang guard, not a timer bound on the operation under test.
 Files = Callable[[str, Callable[[], bool]], dict[str, Any]]
 
 

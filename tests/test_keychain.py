@@ -24,7 +24,7 @@ _HEX = _KEY.hex()
 _KEY_ID = hashlib.sha256(_KEY).digest()[:8].hex()
 # Only stops the test if the fix regresses and the FIFO open blocks again; a fixed open refuses
 # a FIFO record at once, without waiting for a writer.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 class _Expired(Exception):

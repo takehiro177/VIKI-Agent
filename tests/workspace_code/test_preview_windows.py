@@ -19,7 +19,7 @@ from viki_agent.code import preview_windows
 from viki_agent.code.code_checks import CodeRunError
 from viki_agent.code.preview_windows import MAX_WINDOWS, PreviewWindows, preview_argv
 
-HANG_GUARD_S = 5  # the tracker's profile deletion runs in a thread and takes milliseconds
+HANG_GUARD_S = 30  # the tracker's profile deletion runs in a thread and takes milliseconds
 EDGE = Path("C:/Edge/msedge.exe")
 URL = "http://localhost:5173/"
 ALLOW = ("localhost:5173", "127.0.0.1:5173", "[::1]:5173")

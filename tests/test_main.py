@@ -1489,6 +1489,36 @@ def test_a_second_launch_wakes_the_running_instance_and_exits_0(
         running.release()
 
 
+@pytest.mark.parametrize(
+    "args",
+    [["projects", "list", "--json"], ["worktrees", "list"], ["kanban"], ["--version"]],
+)
+def test_a_word_the_cli_does_not_know_gets_its_usage_and_asks_for_no_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    args: list[str],
+) -> None:
+    """A chat's mistyped `viki-agent` command, as `projects` for `project`, is the CLI's to
+    refuse: it must not ask the app the user has open for another window."""
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(launcher.config, "load", lambda env: cfg)
+    monkeypatch.setattr(launcher, "_configure_logging", lambda log_dir: None)
+    _forbid_serving(monkeypatch)
+    _acknowledge_wakes(monkeypatch)
+
+    running = winproc.single_instance(launcher.MUTEX_NAME)  # "the first instance"
+    assert running is not None
+    signal = winproc.Signal.create(launcher.OPEN_EVENT)
+    try:
+        assert launcher.main(args) == 2
+        assert signal.wait(0) is False  # no window was asked for
+    finally:
+        signal.close()
+        running.release()
+    assert "usage: viki-agent" in capsys.readouterr().err
+
+
 def test_a_delivered_wake_without_admission_reports_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alerts: list[str]
 ) -> None:

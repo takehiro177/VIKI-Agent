@@ -54,7 +54,7 @@ afterAll(() => {
 async function open(browser: Browser, server: Server): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
   return page;
 }
 
@@ -79,7 +79,7 @@ describe("a question card (AskUserQuestion)", () => {
     await send(page, "tea or coffee?");
     // Cards.tsx: the chip is the question's own `header`, not a fixed label — this is the
     // fixture's AskUserQuestion input, worded nowhere in the frontend.
-    await waitForText(page, ".card .chip", "Beverage", 15_000);
+    await waitForText(page, ".card .chip", "Beverage");
     expect(await textOf(page, ".card-question")).toBe("Do you prefer Tea or Coffee?");
     await waitForText(page, ".card-option", "Tea");
     await waitForText(page, ".card-option", "Coffee");
@@ -92,8 +92,8 @@ describe("a question card (AskUserQuestion)", () => {
     // not send its closing line ("You chose Tea.") unless a question.answer for this exact
     // pending request actually reached the CLI — so this line is the wire proof that the click
     // produced a real frame, not a local UI change.
-    await waitForCount(page, ".card", 0, 15_000);
-    await waitForText(page, ".reply .md", "You chose Tea.", 15_000);
+    await waitForCount(page, ".card", 0);
+    await waitForText(page, ".reply .md", "You chose Tea.");
     await waitForCount(page, ".composer-stop", 0);
 
     // ...and this is what that frame said. One answer, an allow, and an answers map keyed by the
@@ -130,7 +130,7 @@ describe("a permission card, denied (WebFetch)", () => {
     await send(page, "go fetch that page for me");
     // Cards.tsx: for a "tool" card the chip is fixed ("Waiting for approval"); the question is
     // mapper.tool_question(tool) — WebFetch's own sentence, not a generic one.
-    await waitForText(page, ".card .chip", "Waiting for approval", 15_000);
+    await waitForText(page, ".card .chip", "Waiting for approval");
     expect(await textOf(page, ".card-question")).toBe("May I read this web page?");
     expect(await textOf(page, ".card-tool-name")).toBe("WebFetch");
 
@@ -144,9 +144,9 @@ describe("a permission card, denied (WebFetch)", () => {
     // tool_result with is_error true, "The owner declined this fetch.") only plays once a
     // permission.respond for this exact pending request reached the CLI, so this is the wire
     // proof that the click produced a real frame.
-    await waitForCount(page, ".card", 0, 15_000);
-    await waitForText(page, ".tool-row--error", "WebFetch", 15_000);
-    await waitForCount(page, ".composer-stop", 0, 15_000);
+    await waitForCount(page, ".card", 0);
+    await waitForText(page, ".tool-row--error", "WebFetch");
+    await waitForCount(page, ".composer-stop", 0);
 
     // ...and this is the frame itself, the whole body, which is the only place deny and allow are
     // distinguishable in this run: that continuation is an is_error tool_result either way. The

@@ -101,6 +101,9 @@ chat you opened there. A worker chat is the exception: it never gets one, reopen
 <li><strong class="label-term">The three variables</strong><div class="label-body"><code>VIKI_AGENT_URL</code>, <code>VIKI_AGENT_KEY</code> and <code>VIKI_AGENT_CLI</code>, set only in
 that process&#x27;s own environment. Nothing logs the key, even by accident.</div></li>
 <li><strong class="label-term">Loopback only</strong><div class="label-body">the command reaches only <code>127.0.0.1</code>, on this computer.</div></li>
+<li><strong class="label-term">A command it doesn&#x27;t have</strong><div class="label-body">a word it doesn&#x27;t know, such as <code>projects</code> for <code>project</code>, prints
+its usage and exits with code 2. Only <code>viki-agent</code> on its own starts VIKI Agent, or opens
+another window of the one already running.</div></li>
 <li><strong class="label-term">Access</strong><div class="label-body">the surface accepts only that chat process&#x27;s own key, refuses a request carrying
 an Origin, and accepts no window token.</div></li>
 <li><strong class="label-term">Credentials stay out of reach</strong><div class="label-body">a request to read or change a credential setting is

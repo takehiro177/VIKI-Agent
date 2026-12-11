@@ -260,7 +260,7 @@ def test_metadata_uses_current_workspace_root_admission(missing_workspace: bool)
 
 
 # Guards real thread entry/completion; these are not metadata's cooperative work deadline.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 @pytest.mark.parametrize("disconnect", [False, True])

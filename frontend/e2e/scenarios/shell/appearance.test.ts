@@ -9,8 +9,7 @@
  *   npx vitest run -c vitest.e2e.config.ts e2e/scenarios/shell/appearance.test.ts
  */
 import type { Browser, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, inject, test } from "vitest";
 import { appUrl, launchEdge, send, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
 import { sidebarNavigation } from "../../sidebar-navigation";
@@ -543,26 +542,13 @@ test("at the M band, the sidebar Vault navigation stays clear of the right rail 
 });
 
 describe("with no backend", () => {
-  const PORT = 5198;
-  let vite: ViteDevServer | undefined;
-
-  beforeAll(async () => {
-    vite = await createServer({
-      server: { host: "127.0.0.1", port: PORT, strictPort: true },
-      logLevel: "silent",
-    });
-    await vite.listen();
-  });
-
-  afterAll(async () => {
-    await vite?.close();
-  });
+  const ORIGIN = inject("viteOrigin");
 
   test("the page's own language and theme are set before any settings document loads", async () => {
     if (!browser) throw new Error("Edge did not launch");
     const page = await browser.newPage({ viewport: VIEWPORT, locale: "ja-JP" });
-    await page.goto(`http://127.0.0.1:${PORT}/`);
-    await page.waitForSelector('[data-region="shell"]', { timeout: 10_000 });
+    await page.goto(`${ORIGIN}/`);
+    await page.waitForSelector('[data-region="shell"]');
     // `index.html` sets `lang` before React ever mounts; with no backend, `appearanceFromSettings`
     // never sees a document, so its `dark` fallback is what stays on screen.
     expect(await page.evaluate(() => document.documentElement.lang)).toBe("en");

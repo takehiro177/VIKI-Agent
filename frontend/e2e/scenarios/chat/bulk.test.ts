@@ -57,10 +57,10 @@ test(
     if (!browser) throw new Error("Edge did not launch");
     const page: Page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await page.goto(appUrl(server.port));
-    await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+    await page.locator('[data-region="shell"]').waitFor();
 
     await send(page, "please reply at length");
-    await page.locator(".reply .md").first().waitFor({ timeout: 15_000 });
+    await page.locator(".reply .md").first().waitFor();
     // Length, not a substring: a truncation or a duplicated chunk both still "contain" any given
     // fragment, so only the exact character count actually proves nothing was lost or repeated.
     // The wait itself gets most of the test's own budget (see TEST_TIMEOUT_MS above) rather than
@@ -74,15 +74,14 @@ test(
       () => document.querySelector(".reply .md")?.textContent?.length ?? 0,
     );
     expect(length).toBe(EXPECTED_LENGTH);
-    await waitForCount(page, ".composer-stop", 0, 15_000);
+    await waitForCount(page, ".composer-stop", 0);
 
     // The huge reply did not wedge the tab: the composer still accepts a second turn.
     await send(page, "still there?");
-    await waitForCount(page, ".user-turn", 2, 15_000);
+    await waitForCount(page, ".user-turn", 2);
     await page.waitForFunction(
       () => (document.querySelectorAll(".reply .md")[1]?.textContent ?? "") === "still here",
       undefined,
-      { timeout: 15_000 },
     );
     await waitForCount(page, ".composer-stop", 0);
 

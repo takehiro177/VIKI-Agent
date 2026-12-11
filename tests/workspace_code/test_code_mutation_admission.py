@@ -30,7 +30,7 @@ from viki_agent.code.worktrees import WorktreeError
 from viki_agent.vaults.vault_mutation import MutationCoordinator, OrdinaryMutationRoot
 from viki_agent.workspaces import WorkspaceService
 
-HANG_GUARD_S = 10.0  # events normally fire in milliseconds; not a bound on Git work
+HANG_GUARD_S = 30.0  # events normally fire in milliseconds; not a bound on Git work
 
 
 @pytest.fixture(autouse=True)

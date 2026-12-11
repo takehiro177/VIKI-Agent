@@ -17,15 +17,12 @@
  *   npx vitest run --config vitest.e2e.config.ts e2e/scenarios/shell/narrow-layout.test.ts
  */
 import type { Browser, Locator, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import type { Rails, SearchResult, SessionRow, SessionsResult } from "../../../src/protocol";
 import { capabilitiesFixture, FAKE_WORKSPACE_ID, settingsFixture } from "../../../src/testShell";
 import { launchEdge } from "../../harness";
 
-const PORT = 5197;
-const ORIGIN = `http://127.0.0.1:${PORT}`;
-let server: ViteDevServer | undefined;
+const ORIGIN = inject("viteOrigin");
 let browser: Browser | undefined;
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -105,17 +102,11 @@ const rails: Rails = {
 };
 
 beforeAll(async () => {
-  server = await createServer({
-    server: { host: "127.0.0.1", port: PORT, strictPort: true },
-    logLevel: "silent",
-  });
-  await server.listen();
   browser = await launchEdge();
 });
 
 afterAll(async () => {
   await browser?.close();
-  await server?.close();
 });
 
 interface OpenOptions {
@@ -210,7 +201,7 @@ async function open(width: number, options: OpenOptions = {}): Promise<Page> {
     (response) => new URL(response.url()).pathname === "/api/v2/capabilities",
   );
   await page.goto(`${ORIGIN}/#token=narrow-layout`);
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 10_000 });
+  await page.locator('[data-region="shell"]').waitFor();
   await capabilities;
   await page.locator(".readiness-banner").waitFor({ state: "hidden" });
   await page.evaluate(() => document.fonts.ready);

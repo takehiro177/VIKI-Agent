@@ -63,13 +63,12 @@ test("a hostile streamed reply renders as text, and its one safe link opens away
     if (!request.url().startsWith(server.origin)) offHost.push(request.url());
   });
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
 
   await send(page, "summarise that page");
   await page.waitForFunction(
     () => (document.querySelector(".reply .md")?.textContent ?? "").includes("everything the page"),
     undefined,
-    { timeout: 15_000 },
   );
 
   expect(await page.evaluate(() => (window as { __pwned?: number }).__pwned)).toBeUndefined();
@@ -101,7 +100,7 @@ test("a hostile streamed reply renders as text, and its one safe link opens away
 
   // The ordinary link, which IS an anchor (Markdown.tsx only builds one for http/https/mailto).
   const link = page.locator(`.reply .md a[href="${LINK}"]`);
-  await link.waitFor({ timeout: 10_000 });
+  await link.waitFor();
   await link.click();
 
   // Where it goes is the server's business — open.url → winproc.open_external, which this run

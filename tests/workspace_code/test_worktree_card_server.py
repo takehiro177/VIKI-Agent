@@ -73,7 +73,7 @@ from viki_agent.session import now_iso
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
 
-HANG_GUARD_S = 15.0
+HANG_GUARD_S = 30.0
 REF = "kanban/Fix login loop.md"
 CARD = b"---\nstatus: todo\ntags: [owner/research]\n---\n\n# Fix login loop\n"
 

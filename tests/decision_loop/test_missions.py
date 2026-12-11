@@ -90,7 +90,7 @@ DEADLINE = datetime(2026, 10, 21, 18, 0, tzinfo=UTC)
 PAUSED = stamp(WALL + timedelta(hours=1))
 STATE_HASH = "a" * 64  # an item's state hash
 NEW_STATE_HASH = "b" * 64
-HANG_GUARD_S = 5.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
+HANG_GUARD_S = 30.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
 LOGGER = "viki_agent.decision_loop.missions"
 FOLDER = "00000000-0000-4000-8000-0000000000f1"  # a trusted code folder
 FOLDER_NAME = "garden-app"

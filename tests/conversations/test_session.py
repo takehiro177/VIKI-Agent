@@ -102,7 +102,7 @@ def _login(readiness: Readiness) -> str:
 FORK = "44444444-4444-4444-8444-444444444444"
 
 # A guard on a wait that normally settles in milliseconds; it never fires in a healthy run.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 class Seen:

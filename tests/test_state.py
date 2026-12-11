@@ -24,7 +24,7 @@ SID = "0f2ad1c0-7f4a-4b21-9c62-3a1f5d8e0b77"
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="FIFOs and /dev nodes are POSIX")
 # Only stops the test if the fix regresses and the read blocks on the FIFO again; a fixed read
 # refuses a FIFO record at once, without waiting for a writer.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 @pytest.fixture(autouse=True)

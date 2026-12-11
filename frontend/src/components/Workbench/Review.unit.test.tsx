@@ -207,6 +207,262 @@ describe("check evidence", () => {
   });
 });
 
+describe("shown again", () => {
+  const view = (api: ReviewApi, shown: boolean, reloadKey = 0) => (
+    <Review
+      api={api}
+      folder={folder()}
+      initialWorktree={null}
+      onOpenUrl={vi.fn()}
+      shown={shown}
+      reloadKey={reloadKey}
+    />
+  );
+
+  test("hidden and shown again with nothing ticked reads once more and lists the new entry", async () => {
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [] }))
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] })),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    expect(screen.getByText("No changes to review.")).toBeTruthy();
+    rerender(view(api, false));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(1);
+    rerender(view(api, true));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "a.txt" })).toBeTruthy();
+  });
+
+  test("hidden and shown again with a box ticked reads nothing", async () => {
+    const api = stub({ review: vi.fn().mockResolvedValue(review({ entries: [text("a.txt")] })) });
+    const { rerender } = render(view(api, true));
+    await settle();
+    tick("a.txt");
+    rerender(view(api, false));
+    rerender(view(api, true));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(1);
+    expect(
+      (screen.getByRole("checkbox", { name: "Include a.txt" }) as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+
+  test("hidden and shown again with a file open reads nothing", async () => {
+    const api = stub({
+      review: vi.fn().mockResolvedValue(review({ entries: [text("a.txt")] })),
+      view: vi.fn().mockResolvedValue({ path: "a.txt", diff: "d", content: null, reason: null }),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    await click("a.txt");
+    rerender(view(api, false));
+    rerender(view(api, true));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(1);
+  });
+
+  test("a box ticked while the return read is in flight stays ticked and the old list stays", async () => {
+    const later = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
+        .mockReturnValueOnce(later.promise),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    rerender(view(api, false));
+    rerender(view(api, true));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(2);
+    tick("a.txt");
+    later.resolve(review({ entries: [text("b.txt")] }));
+    await settle();
+    expect(
+      (screen.getByRole("checkbox", { name: "Include a.txt" }) as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(screen.queryByRole("checkbox", { name: "Include b.txt" })).toBeNull();
+  });
+
+  test("a return read that fails while a box is ticked shows no error and keeps the list", async () => {
+    const later = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
+        .mockReturnValueOnce(later.promise),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    rerender(view(api, false));
+    rerender(view(api, true));
+    await settle();
+    tick("a.txt");
+    later.reject(new Error("down"));
+    await settle();
+    expect(
+      (screen.getByRole("checkbox", { name: "Include a.txt" }) as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test.each([true, false])("checks read once on return, read first: %s", async (listFirst) => {
+    const list = vi.fn().mockResolvedValue([]);
+    const later = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [] }))
+        .mockReturnValueOnce(listFirst ? later.promise : Promise.resolve(review({ entries: [] }))),
+    });
+    const el = (shown: boolean) => (
+      <Review
+        api={api}
+        folder={folder()}
+        initialWorktree={null}
+        onOpenUrl={vi.fn()}
+        shown={shown}
+        checks={{ list } as unknown as ChecksApi}
+      />
+    );
+    const { rerender } = render(el(true));
+    await settle();
+    expect(list).toHaveBeenCalledTimes(1);
+    rerender(el(false));
+    rerender(el(true));
+    await settle();
+    later.resolve(review({ entries: [] }));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(2);
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  test("a git action's read in flight when the tab returns still lands", async () => {
+    const gitRead = deferred<ReviewJson>();
+    const backRead = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
+        .mockReturnValueOnce(gitRead.promise)
+        .mockReturnValueOnce(backRead.promise),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    rerender(view(api, false));
+    rerender(view(api, false, 1));
+    rerender(view(api, true, 1));
+    await settle();
+    // The pending read is replaced by a fresh one, which lands whatever the user does.
+    expect(reviewCalls(api)).toHaveLength(3);
+    tick("a.txt");
+    backRead.resolve(review({ head_oid: NEXT, entries: [text("a.txt"), text("b.txt", D2)] }));
+    await settle();
+    expect(screen.getByText(/Branch main at 222222222222/)).toBeTruthy();
+  });
+
+  test.each([true, false])(
+    "a git action's read in flight when the tab returns never leaves its stale answer, old first: %s",
+    async (oldFirst) => {
+      const oldRead = deferred<ReviewJson>();
+      const newRead = deferred<ReviewJson>();
+      const api = stub({
+        review: vi
+          .fn()
+          .mockResolvedValueOnce(review({ entries: [] }))
+          .mockReturnValueOnce(oldRead.promise)
+          .mockReturnValueOnce(newRead.promise),
+      });
+      const { rerender } = render(view(api, true));
+      await settle();
+      rerender(view(api, false));
+      rerender(view(api, false, 1));
+      rerender(view(api, true, 1));
+      await settle();
+      const answers = [
+        () => oldRead.resolve(review({ entries: [] })),
+        () => newRead.resolve(review({ entries: [text("a.txt")] })),
+      ];
+      for (const answer of oldFirst ? answers : answers.reverse()) {
+        answer();
+        await settle();
+      }
+      expect(screen.getByRole("button", { name: "a.txt" })).toBeTruthy();
+    },
+  );
+
+  test("a git action's read starting while the return read is in flight lands", async () => {
+    const backRead = deferred<ReviewJson>();
+    const gitRead = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
+        .mockReturnValueOnce(backRead.promise)
+        .mockReturnValueOnce(gitRead.promise),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    rerender(view(api, false));
+    rerender(view(api, true));
+    rerender(view(api, true, 1));
+    await settle();
+    tick("a.txt");
+    backRead.resolve(review({ entries: [] }));
+    gitRead.resolve(review({ head_oid: NEXT, entries: [text("a.txt")] }));
+    await settle();
+    expect(screen.getByText(/Branch main at 222222222222/)).toBeTruthy();
+  });
+
+  test("a file opened while the return read is in flight stays open", async () => {
+    const later = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
+        .mockReturnValueOnce(later.promise),
+      view: vi.fn().mockResolvedValue({ path: "a.txt", diff: "d", content: null, reason: null }),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    rerender(view(api, false));
+    rerender(view(api, true));
+    await settle();
+    await click("a.txt");
+    later.resolve(review({ entries: [text("b.txt")] }));
+    await settle();
+    await click("Back to the list");
+    expect(screen.getByRole("button", { name: "a.txt" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "b.txt" })).toBeNull();
+  });
+
+  test("hidden and shown again while a commit runs reads nothing", async () => {
+    const commitCall = deferred<CommitJson>();
+    const api = stub({
+      review: vi.fn().mockResolvedValue(review({ entries: [text("a.txt")] })),
+      commit: vi.fn().mockReturnValue(commitCall.promise),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    tick("a.txt");
+    write("msg");
+    await click(COMMIT);
+    // A read answered meanwhile clears the ticks, so only the commit guard is left.
+    rerender(view(api, true, 1));
+    await settle();
+    const reads = reviewCalls(api).length;
+    rerender(view(api, false, 1));
+    rerender(view(api, true, 1));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(reads);
+  });
+});
+
 describe("the checkout", () => {
   test("the picker lists this folder and the folder's ready worktrees only", async () => {
     noteWorktree(worktree({ branch: "viki/one" }));

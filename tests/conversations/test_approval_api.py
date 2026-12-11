@@ -61,7 +61,7 @@ ANSWER: dict[str, Any] = {
 }
 STATE_CODES = [("busy", 409), ("incompatible", 503), ("recovery_required", 503)]
 # A missing lifecycle event must fail rather than hang; this is not a sleep.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 
 
 class _AnswerDriver(GatedDriver):

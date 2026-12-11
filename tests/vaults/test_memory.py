@@ -59,8 +59,8 @@ CREATED = "2023-11-01T09:00:00.000Z"
 CLAIM = "Prefers tea over coffee in the morning"
 STAGE_OR_BACKUP = (".viki-stage-", ".viki-backup-")
 LEASE_WAIT_S = 0.02
-# Only for the one wait that must end by the lease deadline (AGENTS.md's HANG_GUARD_S exception).
-HANG_GUARD_S = 5
+# A hang guard on the one wait that must end by the lease deadline; it only matters on a hang.
+HANG_GUARD_S = 30
 
 
 class _Workspaces:

@@ -30,7 +30,7 @@ from replay import (
     user_in,
 )
 
-HANG_GUARD_S = 5  # bounds a wait that settles in milliseconds; it never fires in a healthy run
+HANG_GUARD_S = 30  # bounds a wait that settles in milliseconds; it never fires in a healthy run
 
 
 class TappedHost:

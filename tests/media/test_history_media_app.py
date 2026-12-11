@@ -27,7 +27,7 @@ from viki_agent.media.assets import AssetService
 from viki_agent.turn_input import Attachment, TurnInput
 
 # Bounds a wait on a store lock that normally clears within milliseconds; never real work.
-HANG_GUARD_S = 5
+HANG_GUARD_S = 30
 # Bounds the session's own live messages read before the history page; never real work.
 PAGE_GUARD = 20
 

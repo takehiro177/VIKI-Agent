@@ -64,7 +64,7 @@ async function openComposer(): Promise<Page> {
     response.url().endsWith("/api/v2/attachment-capabilities"),
   );
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
   await settings;
   await capabilities;
   return page;

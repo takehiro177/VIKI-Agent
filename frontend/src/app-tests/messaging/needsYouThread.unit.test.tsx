@@ -1,8 +1,8 @@
 /**
  * P14b: the right rail's thread row (state/needsYou.ts, components/RightRail/NeedsYou.tsx) wired
  * through App.tsx's `onOpenThread`: the row opens the thread as a tab in the chat view. Setup
- * copied from app-tests/messaging/bots.unit.test.tsx's own `setup()` and its "a Bot-thread reply
- * draws its own Bot icon" test (the `durable.submitCommand` auto-reply override), trimmed to only
+ * copied from app-tests/messaging/botsHarness.tsx's `setup()` and botsIconsAndMemory.unit.test.tsx's
+ * "a Bot-thread reply draws its own Bot icon" test (the `durable.submitCommand` auto-reply override), trimmed to only
  * what this test needs: one Bot, one saved team thread, no ordinary chat, no native-request cards.
  */
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -89,7 +89,7 @@ async function settled() {
     for (let i = 0; i < 8; i++) await Promise.resolve();
   });
 }
-/** Trimmed to this test's own needs from bots.unit.test.tsx's `setup()`: one Bot, no profile
+/** Trimmed to this test's own needs from botsHarness.tsx's `setup()`: one Bot, no profile
  * editing, no routines/usage/learning wiring. */
 function setup() {
   const bots = {
