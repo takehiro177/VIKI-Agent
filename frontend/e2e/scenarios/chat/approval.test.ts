@@ -70,7 +70,7 @@ function postedApproval(page: Page) {
  * `scripts/e2e_server.py` serves `frontend/dist` (`__main__.STATIC_DIR`), never `src`. A dist
  * built before durable approvals answers cards over the socket instead: no POST ever leaves the
  * page, the card still closes on the server's `request.answered`, and every assertion here fails
- * as a 15-second timeout that names nothing. `scripts/check.py` runs `build` before `e2e`, so
+ * as a 30-second timeout that names nothing. `scripts/check.py` runs `build` before `e2e`, so
  * the full check is safe; running this file alone is not. One line beats an hour.
  */
 async function assertServedBundleIsCurrent(server: Server): Promise<void> {
