@@ -531,12 +531,12 @@ route or control only once it is implemented and tested. The read and wire contr
   run). For a change whose every path lies under `frontend/` or `docs/` or is a `.md` file in the
   repo root, the Windows check may be `scripts/check.py --since origin/main`, which skips ruff and
   pyright and runs only the Python tests that can see window files; the Linux check never takes
-  `--since` and runs everything. A pytest or unit test that fails and then passes when rerun
-  alone is reported as flaky and does not fail the Windows check (`scripts/check.py` prints
-  `FLAKY: <ids>`); on Linux the same holds for a browser test too. A failing browser test on
-  Windows is not rerun. Add `--suite package` or `--suite compile` for an installer or compile
-  change. No suite runs on macOS. For a code change under `desktop/`, a maintainer also runs
-  `npm --prefix desktop run e2e` on Windows by hand, with VIKI Agent closed, before merging.
+  `--since` and runs everything. A test that fails and then passes when rerun alone is reported
+  as flaky and does not fail the check: the Linux check reruns every suite's failures, and
+  `scripts/check.py` reruns the stages its docstring names and prints `FLAKY: <ids>`. Add
+  `--suite package` or `--suite compile` for an installer or compile change. No suite runs on
+  macOS. For a code change under `desktop/`, a maintainer also runs `npm --prefix desktop run e2e`
+  on Windows by hand, with VIKI Agent closed, before merging.
   Never push a `*-ci` branch.
 
 ## Where things are
