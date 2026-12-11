@@ -195,7 +195,8 @@ async def test_the_cleanup_runs_no_filter_program_of_a_bot_copy_and_keeps_what_i
 async def test_removing_a_clean_bot_copy_runs_no_filter_program_of_its_own(
     tmp_path: Path, bot: bool
 ) -> None:
-    """`git worktree remove` checks the tree with a `status` of its own, started inside it."""
+    """The removal's own `ls-files` and `status` run inside the tree with the Bot copy's
+    options; `git worktree remove` then runs on the tree renamed aside and never enters it."""
     rig, worktree = await _cleanup_tree(tmp_path, bot=bot)
     tree = Path(worktree.path)
     marker = tmp_path / "ran"

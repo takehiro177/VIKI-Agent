@@ -553,21 +553,29 @@ def _delete_trash(trash: Path) -> None:
         _LOGGER.warning("worktree: trash not deleted (%s)", type(exc).__name__)
 
 
-def _git_would_refuse(tree: Path, staged: str) -> bool:
-    """Whether Git's own `worktree remove` would refuse `tree` in place, by the checks it skips
-    for a tree renamed aside: `<tree>/.git` is not a file naming an admin folder whose `gitdir`
-    names it back (a folder there is a repository of its own), that admin folder holds
-    submodules (`modules`), or a submodule in `staged` (`ls-files --stage`) is checked out."""
+def _same_path(one: Path, other: Path) -> bool:
+    return os.path.normcase(os.path.realpath(one)) == os.path.normcase(os.path.realpath(other))
+
+
+def _git_would_refuse(code_root: Path, tree: Path, staged: str) -> bool:
+    """Whether Git's own `worktree remove`, run from `code_root`, would refuse `tree` in place,
+    by the checks it skips for a tree renamed aside, or refuses it before it renames anything
+    (a lock): `<tree>/.git` is not a file naming an admin folder in this repository's
+    `worktrees` folder whose `gitdir` names it back (a folder there is a repository of its
+    own), that admin folder holds a `locked` file or submodules (`modules`), or a submodule
+    in `staged` (`ls-files --stage`) is checked out."""
     pointer = tree / ".git"
     try:
         text = git_guard._pointer(pointer)
-        admin = Path(tree, text.removeprefix("gitdir: "))
-        back = Path(admin, git_guard._pointer(admin / "gitdir"))
-        if not text.startswith("gitdir: ") or os.path.normcase(
-            os.path.realpath(back)
-        ) != os.path.normcase(os.path.realpath(pointer)):
+        if not text.startswith("gitdir: "):
             return True
-        if os.path.lexists(admin / "modules"):
+        admin = Path(tree, text.removeprefix("gitdir: "))
+        common = git_guard._discovered_common(code_root)
+        if common is None or not _same_path(admin.parent, common / "worktrees"):
+            return True
+        if not _same_path(Path(admin, git_guard._pointer(admin / "gitdir")), pointer):
+            return True
+        if os.path.lexists(admin / "locked") or os.path.lexists(admin / "modules"):
             return True
     except OSError, ValueError, CodeError:  # missing, a folder, unreadable, too long, not text
         return True
@@ -1721,8 +1729,10 @@ class WorktreeService:
                     options = found  # a Bot copy's keep its programs off in Git's run too
             if changes.entries:
                 return self._finish(row, read, "kept", "dirty", len(changes.entries)), None
-            if _git_would_refuse(tree, staged):
+            if _git_would_refuse(code_root, tree, staged):
+                _LOGGER.warning("worktree: git worktree remove not run: Git would refuse the tree")
                 return self._finish(row, "kept", "kept", "git_refused", None), None
+            self._drop_leftover_trash(row)
             moved, trash = self._remove_aside(code_root, row, options)
             if moved == "in_use":
                 # ponytail: a program outside the app holding the folder reads as "a chat runs
@@ -1744,6 +1754,17 @@ class WorktreeService:
                 return self._finish(row, "kept", "kept", "git_refused", None), None
         # Else the folder is gone and its registration pruned: `worktree remove` would refuse.
         return self._finish(row, "removed", "removed", None, None), self._trash_scratch(row, None)
+
+    def _drop_leftover_trash(self, row: WorktreeRow) -> None:
+        """Before the rename, delete the `.trash-<id>` an earlier act left beside the present
+        tree when its delete failed (a reclaim's, say), only where the next sweep's purge would
+        delete it in any row state: a plain folder beside a tree in the private area or in a
+        managed work-home folder (`_area_trash`, `_home_trash`). Any other stays, and the rename
+        refuses as before. This removal holds the id in `_removing`, so no purge races it."""
+        tree = Path(row["path"])
+        trash = tree.parent / f".trash-{row['worktree_id']}"
+        if _plain_path(trash) and (tree.parent == self._area or self._standing(row)[0]):
+            _delete_trash(trash)
 
     @contextmanager
     def _adopted_pin(

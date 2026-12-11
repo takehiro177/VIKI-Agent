@@ -51,6 +51,17 @@ def _worktree(rig: Rig) -> tuple[str, Path]:
     return worktree_id, path
 
 
+def _admin(tree: Path) -> Path:
+    return Path(_git(tree, "rev-parse", "--absolute-git-dir").strip())
+
+
+def _rewrite(path: Path, text: str) -> None:
+    """In place: Git for Windows marks `.git` hidden, and mode `w` cannot open a hidden file."""
+    with path.open("r+", encoding="utf-8", newline="") as opened:
+        opened.write(text)
+        opened.truncate()
+
+
 def _with_in_use(rig: Rig, in_use: Callable[[str], bool]) -> None:
     rig.service = WorktreeService(
         rig.store, rig.workspaces, rig.git, rig.coordinator, rig.resolver, rig.roots,
@@ -299,3 +310,80 @@ async def test_a_repository_of_its_own_in_the_folder_keeps_the_worktree(tmp_path
 
     assert (removal.outcome, removal.reason) == ("kept", "git_refused")
     assert (path / ".git").is_dir() and (path / "a.txt").exists()
+
+
+@needs_git
+async def test_a_pointer_to_a_sibling_worktree_keeps_the_worktree(tmp_path: Path) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    sibling = path.parent / "sibling"
+    _git(rig.repo, "worktree", "add", "-b", "viki/sibling", str(sibling), "HEAD")
+    _rewrite(path / ".git", f"gitdir: {_admin(sibling).as_posix()}\n")
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert (path / "a.txt").exists() and root_key(path) in rig.listed()
+
+
+@needs_git
+async def test_a_pointer_to_another_repositorys_worktree_keeps_the_worktree(
+    tmp_path: Path,
+) -> None:
+    """That admin folder names this tree back, but it is not in this repository's `worktrees`."""
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(rig.repo), str(clone))
+    _git(clone, "config", "core.autocrlf", "false")
+    other = tmp_path / "other"
+    _git(clone, "worktree", "add", "-b", "other", str(other), "HEAD")
+    admin = _admin(other)
+    _rewrite(admin / "gitdir", f"{(path / '.git').as_posix()}\n")
+    _rewrite(path / ".git", f"gitdir: {admin.as_posix()}\n")
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert (path / "a.txt").exists() and root_key(path) in rig.listed()
+
+
+@needs_git
+async def test_a_locked_worktree_is_kept_and_never_renamed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    _git(rig.repo, "worktree", "lock", "--reason", "mine", str(path))
+    real_rename = os.rename
+    renamed: list[str] = []
+
+    def rename(source: str, target: str) -> None:
+        renamed.append(str(source))
+        real_rename(source, target)
+
+    monkeypatch.setattr(os, "rename", rename)
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert renamed == []
+    assert (path / "a.txt").read_text(encoding="utf-8") == "alpha\n"
+    assert root_key(path) in rig.listed()
+    assert "\0locked mine\0" in _git(rig.repo, "worktree", "list", "--porcelain", "-z")
+
+
+@needs_git
+async def test_a_leftover_trash_beside_the_tree_goes_with_the_removal(tmp_path: Path) -> None:
+    """A reclaim whose delete failed leaves `.trash-<id>` beside a present tree."""
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    leftover = path.parent / f".trash-{worktree_id}"
+    (leftover / "pkg").mkdir(parents=True)
+    (leftover / "pkg" / "index.js").write_text("built\n", encoding="utf-8")
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("removed", None)
+    assert not path.exists() and not leftover.exists()
+    assert root_key(path) not in rig.listed()
