@@ -1132,3 +1132,34 @@ describe("a question proposal's view", () => {
 it("rejects long_context: true (the view only ever carries the literal false)", () => {
   expect(parseCallDetail({ ...EXAMPLES.call_detail, long_context: true })).toBeNull();
 });
+
+describe("calls: last_idea_run", () => {
+  const run = {
+    at: "2026-10-21T15:30:00.000Z",
+    digest: "Line one\nLine two",
+    reason: "",
+    kept: 1,
+    dropped: { too_long: 2 },
+  };
+  it("keeps a well-formed record and a null one", () => {
+    expect(parseCalls({ ...EXAMPLES.calls, last_idea_run: run })).toEqual({
+      ...EXAMPLES.calls,
+      last_idea_run: run,
+    });
+    expect(parseCalls({ ...EXAMPLES.calls, last_idea_run: null })?.last_idea_run).toBeNull();
+  });
+  it("drops a malformed record and keeps the rest of the view", () => {
+    for (const bad of [
+      { ...run, kept: -1 },
+      { ...run, at: "yesterday" },
+      { ...run, dropped: { too_long: "2" } },
+      { ...run, digest: "x".repeat(6_001) },
+      { ...run, extra: 1 },
+      "text",
+    ]) {
+      const view = parseCalls({ ...EXAMPLES.calls, last_idea_run: bad });
+      expect(view?.last_idea_run).toBeNull();
+      expect(view?.calls).toEqual(EXAMPLES.calls.calls);
+    }
+  });
+});

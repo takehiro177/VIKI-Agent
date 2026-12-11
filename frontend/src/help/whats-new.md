@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Ideas.** When something flagged waits and nothing else covers it, VIKI runs a Claude chat with no tools on a short digest and offers its suggestions as idea cards; nothing starts until you press a button, and **Last idea run** shows the digest.
 - **Chats that need a push.** Decision lists a chat left unopened for two hours, a turn with no activity for an hour, a failed chat you haven't opened for an hour, a nearly full chat left quiet for an hour, and a chat that keeps rerunning a command that fails, with a button that opens it or drafts the next message. A chat does not get a second card for a fact another card already shows.
 - **Fewer "busy" errors.** When several chats and Bots save at the same moment, VIKI Agent now waits for its store, usually well under a second, instead of answering "The app store is busy" at once.
 - **Vaults you opened work on their own too.** A vault you opened from an existing folder now gets cards that start by themselves, the Checker's automatic runs and draft pull requests after a passed check, as a vault VIKI Agent created does.

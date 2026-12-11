@@ -92,6 +92,8 @@ _DEFAULT_VALUES: Mapping[str, object] = {
     "decision.limit.message_draft": 3,
     "decision.limit.check": 3,
     "decision.limit.inbox_triage": 3,
+    "decision.ideas": True,
+    "decision.limit.idea": 3,
     "decision.learning": True,
     "decision.shadow": "off",
     "decision.launcher_session": "",

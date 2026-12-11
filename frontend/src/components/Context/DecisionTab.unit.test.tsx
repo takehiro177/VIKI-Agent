@@ -328,3 +328,65 @@ it("a fresh request for the same call re-selects it, even after the user picked 
   );
   expect(picker.value).toBe(CALL_2_ID);
 });
+
+const IDEA_AT = "2026-10-21T15:30:00.000Z";
+const IDEA_DIGEST = "VIKI Agent asks for ideas (Decision).\n  Reply: {}\n\nNothing fits these yet";
+
+it("shows Last idea run with its time, its exact digest and its outcome", async () => {
+  const base = decisionLoopExamples().calls;
+  const api = createFakeDecisionLoopApi({
+    calls: {
+      ...base,
+      last_idea_run: {
+        at: IDEA_AT,
+        digest: IDEA_DIGEST,
+        reason: "",
+        kept: 2,
+        dropped: { too_long: 1, bad_steps: 3 },
+      },
+    },
+  });
+  const { container } = render(<DecisionTab api={api} openChatId={null} enabled={true} />);
+  expect(await screen.findByRole("heading", { name: "Last idea run", level: 3 })).toBeTruthy();
+  expect(
+    screen.getByText(
+      `Started at ${clock(IDEA_AT)} · Ideas kept: 2 · dropped by reason: too_long 1, bad_steps 3`,
+    ),
+  ).toBeTruthy();
+  const pres = container.querySelectorAll("pre.mono");
+  expect(pres[0]?.textContent).toBe(IDEA_DIGEST);
+});
+
+it("names why a whole idea reply was dropped", async () => {
+  const base = decisionLoopExamples().calls;
+  const api = createFakeDecisionLoopApi({
+    calls: {
+      ...base,
+      last_idea_run: {
+        at: IDEA_AT,
+        digest: IDEA_DIGEST,
+        reason: "tool_used",
+        kept: 0,
+        dropped: {},
+      },
+    },
+  });
+  render(<DecisionTab api={api} openChatId={null} enabled={true} />);
+  expect(
+    await screen.findByText(`Started at ${clock(IDEA_AT)} · The reply was dropped: tool_used`),
+  ).toBeTruthy();
+});
+
+it("shows an empty Last idea run before any run, with or without calls", async () => {
+  const base = decisionLoopExamples().calls;
+  const first = createFakeDecisionLoopApi({ calls: { ...base, last_idea_run: null } });
+  render(<DecisionTab api={first} openChatId={null} enabled={true} />);
+  expect(await screen.findByText("No idea run since VIKI Agent started")).toBeTruthy();
+  cleanup();
+  const none = createFakeDecisionLoopApi({
+    calls: { enabled: true, latest: null, calls: [], last_idea_run: null },
+  });
+  render(<DecisionTab api={none} openChatId={null} enabled={true} />);
+  expect(await screen.findByText("No decisions yet")).toBeTruthy();
+  expect(screen.getByText("No idea run since VIKI Agent started")).toBeTruthy();
+});

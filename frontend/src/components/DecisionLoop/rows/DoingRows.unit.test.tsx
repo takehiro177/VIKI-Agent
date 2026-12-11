@@ -835,6 +835,7 @@ test("the body groups its lines under four headings, in order", () => {
     "Take a second look at my work",
     "Plan next steps for my projects",
     "Suggest destinations for my inbox",
+    "Ideas for things nothing else covers",
     "Vault upkeep proposals",
   ]);
   expect(linesUnder("Work that can make changes")).toEqual([
@@ -1407,4 +1408,33 @@ test("an allowed inbox grant alone makes the brake hold show Holding", () => {
     nowMs: NOON,
   });
   expect(screen.getByRole("status").textContent).toBe("Holding");
+});
+
+// --- Ideas ---------------------------------------------------------------------------------------
+
+const IDEAS_LABEL = "Ideas for things nothing else covers";
+
+test("the Ideas switch defaults to on, patches decision.ideas and reads its stored key", () => {
+  const { patch } = mountDoRow();
+  const toggle = within(lineOf(IDEAS_LABEL)).getByRole("switch", { name: "Ideas" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(toggle);
+  expect(patch).toHaveBeenCalledWith({ "decision.ideas": false });
+  cleanup();
+  mountDoRow({ values: { ...DEFAULT_VALUES, "decision.ideas": false } });
+  const off = within(lineOf(IDEAS_LABEL)).getByRole("switch", { name: "Ideas" });
+  expect(off.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(off);
+  expect(patch).toHaveBeenCalledTimes(1);
+});
+
+test("the idea run limit defaults to 3, patches decision.limit.idea and reads its stored key", () => {
+  const { patch } = mountDoRow();
+  const select = screen.getByLabelText("Daily limit: idea runs") as HTMLSelectElement;
+  expect(select.value).toBe("3");
+  fireEvent.change(select, { target: { value: "6" } });
+  expect(patch).toHaveBeenCalledWith({ "decision.limit.idea": 6 });
+  cleanup();
+  mountDoRow({ values: { ...DEFAULT_VALUES, "decision.limit.idea": 7 } });
+  expect((screen.getByLabelText("Daily limit: idea runs") as HTMLSelectElement).value).toBe("7");
 });

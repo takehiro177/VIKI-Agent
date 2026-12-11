@@ -998,6 +998,41 @@ This is the run **Ask VIKI to suggest** starts:
 - **When none starts:** VIKI starts none while **Never send** holds a tag, a folder over a capture
   or a folder in `10-projects/`.
 
+#### Ideas
+
+With **Ideas** switched on, the default, an idea run reads a short digest of what VIKI sees and may
+suggest next steps for a flagged item nothing else covers. It starts no work and changes nothing.
+
+- **What it reads:** only the digest VIKI hands it as one message. The digest holds the counts, up
+  to 20 lines of what VIKI sees as words (the kind of item, its flag, a count or percent where it
+  has one, and how long it has waited), the types of the items already open, and, for at most 3
+  items nothing fits, a few fixed fact sentences. It holds no chat text, title, note name, path,
+  session id or folder name. Text other people wrote reaches it only as a card's question: at most 3,
+  each its first line, cut to 160 characters and marked untrusted. The digest is at most 6,000
+  characters.
+- **What it sends:** the digest goes to the selected model provider through Claude Code, in one
+  Claude run, as your other read-only runs do. VIKI starts it only when an item nothing serves has
+  waited 30 minutes, and leaves out an item an earlier run was shown in the same state (VIKI
+  remembers the newest 64).
+- **No usable tool:** the run is created with read-only tools and one hook that denies every tool
+  call, MCP tools included. A permission or question card it raises is denied. A reply that comes
+  after any tool call or card, or after three minutes, or after **Stop all**, is dropped whole.
+- **Its own folder:** the run works in a new, empty, private folder in the app's data folder, made
+  for that run alone. VIKI removes it after the run, and only while it is still empty.
+- **What it can cause:** its reply is read as untrusted data and kept only if it fits a fixed
+  shape: at most 3 ideas, each naming one of the listed items, citing that item's own fact
+  sentences, with one note of at most 200 characters and steps from a short list. A step opens the
+  item itself, puts one of four fixed messages in a chat's box, or starts a chat in plan mode that
+  only plans. The idea's note shows only inside quotation marks on its card and nothing reads it as
+  an instruction. VIKI starts nothing for an idea; each step waits for you to press its button.
+- **What it keeps:** kept ideas and the record of the last run stay in memory and are gone when VIKI
+  Agent restarts. Only the day's run count and a hash of each item the run was shown are stored.
+- **Where you see it:** **Last idea run**, under **Context & loadout** › **Decision**, shows when
+  the run started, how many ideas it kept, how many it dropped by reason, and the exact digest, with
+  a **Copy** button. Before any run it reads "No idea run since VIKI Agent started".
+- **When none starts:** **Never send** can hold back a card's or task's note, and then VIKI leaves
+  that item out; while **Never send** cannot be read, VIKI starts no idea run.
+
 #### Bot learning runs
 
 On a Bot's Learning card, **Reflect on its own after finished work** and **Dream on its own once

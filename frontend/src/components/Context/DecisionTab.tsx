@@ -32,6 +32,7 @@ import type {
   CallSummary,
   CallsView,
   DecisionLoopApi,
+  IdeaRunView,
   ModelErrorCode,
   VersionSetting,
 } from "../../clients/decisionLoop/types";
@@ -220,6 +221,34 @@ function DetailBody({ detail }: { detail: CallDetailView }): ReactElement {
   );
 }
 
+/** "Kept 2, dropped: too_long 1": what an idea run produced, in words. A reply dropped whole
+ * names its reason instead. */
+function ideaOutcomeText(run: IdeaRunView): string {
+  if (run.reason !== "") return `The reply was dropped: ${run.reason}`;
+  const dropped = Object.entries(run.dropped).map(([reason, n]) => `${reason} ${n}`);
+  const kept = `Ideas kept: ${run.kept}`;
+  return dropped.length === 0 ? kept : `${kept} · dropped by reason: ${dropped.join(", ")}`;
+}
+
+/** "Last idea run": when the scope's latest idea run started, the exact digest it was given
+ * and its outcome, or an empty state before the first since the app started. */
+function LastIdeaRun({ run }: { run: IdeaRunView | null | undefined }): ReactElement {
+  return (
+    <section className="context-decision-idea">
+      <h3>Last idea run</h3>
+      {run === null || run === undefined ? (
+        <p>No idea run since VIKI Agent started</p>
+      ) : (
+        <>
+          <p>{`Started at ${localClock(run.at)} · ${ideaOutcomeText(run)}`}</p>
+          <pre className="mono context-decision-pre">{run.digest}</pre>
+          <CopyButton getText={() => run.digest} label="Copy the idea run's digest" />
+        </>
+      )}
+    </section>
+  );
+}
+
 type CallsLoadState =
   | { status: "loading" }
   | { status: "error" }
@@ -311,12 +340,18 @@ export function DecisionTab({
     );
   } else if (callsState.view.calls.length === 0) {
     body = (
-      <p>{callsState.view.latest === "rules" ? "Rules only: no model call" : "No decisions yet"}</p>
+      <>
+        <p>
+          {callsState.view.latest === "rules" ? "Rules only: no model call" : "No decisions yet"}
+        </p>
+        <LastIdeaRun run={callsState.view.last_idea_run} />
+      </>
     );
   } else {
     const { calls } = callsState.view;
     body = (
       <>
+        <LastIdeaRun run={callsState.view.last_idea_run} />
         <label className="context-decision-field">
           <span className="lbl">Call</span>
           <select value={selectedId ?? ""} onChange={(event) => setSelectedId(event.target.value)}>

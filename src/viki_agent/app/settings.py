@@ -414,6 +414,10 @@ KEYS: Mapping[str, SettingSpec] = {
     "decision.limit.inbox_triage": _spec(
         "decision.limit.inbox_triage", "number", tuple(range(11)), 3, "now", False
     ),
+    "decision.ideas": _spec("decision.ideas", "bool", None, True, "now", False),
+    "decision.limit.idea": _spec(
+        "decision.limit.idea", "number", tuple(range(11)), 3, "now", False
+    ),
     "decision.learning": _spec("decision.learning", "bool", None, True, "now", False),
     "decision.shadow": _spec(
         "decision.shadow",

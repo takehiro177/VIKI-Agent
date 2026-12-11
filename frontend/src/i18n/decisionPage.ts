@@ -225,6 +225,10 @@ export const catalog = defineCatalog({
       "On a new commit in a trusted project, runs the checks you have run there before. They are your own commands and can change files.",
     "decision_page.handoffs.hint":
       "On: a card one Bot writes for another counts like your own card. Off: that card gets Start instead.",
+    "decision_page.ideas.label": "Ideas for things nothing else covers",
+    "decision_page.ideas.hint":
+      "When something in the picture waits unserved, a run with no tools reads a short digest of it and may suggest next steps as idea cards. Nothing starts until you press a button. The digest goes to Anthropic.",
+    "decision_page.ideas.last": "The last idea run is under Context & loadout, in Decision.",
     "decision_page.upkeep.label": "Vault upkeep proposals",
     "decision_page.upkeep.hint":
       "Link notes, mark replaced notes and archive ticked tasks, in an ordinary vault. Each waits in Approvals. 0 turns them off.",

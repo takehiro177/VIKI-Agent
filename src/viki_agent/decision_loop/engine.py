@@ -286,8 +286,20 @@ overlap rule (`overlap.drop_repeats`) drops each action or idea that another can
 the same chat and the same fact: a fixed type wins over a registered action, and an action over
 an idea, and a type the owner muted (`DecisionLoopStore.preferences`) wins over none. Last,
 after the starts and unless halted, the engine hands the host the picture, the candidates the
-cycle ran and the type of each item it left open (`IdeaHost.consider`); the host
-answers from memory and the engine awaits no run.
+cycle ran, the type of each item it left open (`IdeaHost.consider`), the cycle's day and what
+holds each line (`held`); the host answers from memory and the engine awaits no run: a run is a
+task of its own, and its end wakes the engine through the host. Every line is held, so the host
+starts nothing, unless a line nothing serves has waited `ideas.IDEA_WAIT` (`ideas.build_digest`
+with nothing held) while the cycle's Ideas switch (`decision.ideas`) is on, and then, after the
+scope's "ideas" record is read in a worker thread (`idea_runs.read_record` for the cycle's day; a
+failed read fails the cycle) and, last, the settings again (`_gate`), Decision is still on, not
+paused and an app window open, the switch still on, that read's quiet hours do not hold at its
+clock read, the plan brake does not hold, Never send reads as usable and unchanged from the
+cycle's settings, no Stop all holds (`_stopped`) and the day's runs are under that read's
+`decision.limit.idea`. Then a line is held only when Never send holds back its note (a card's or
+a task's `action.ref`, its tags unknown, so any tag rule holds it) or a run was already shown it
+(its tried hash, `idea_runs.tried_hash`, in the record). One run at a time is the host's own
+hold. A held run is not remembered, so it starts at the first cycle after the hold ends.
 
 The model. The cycle's `ask` answers None, leaving that item to the rules, while: no key is
 saved; a request was refused with 401 and the key has not been saved since; the day's measured
@@ -360,6 +372,7 @@ from viki_agent.automation.routines import parse_stamp
 from viki_agent.automation.scheduler import Clock
 from viki_agent.decision_loop import (
     arbiter,
+    idea_runs,
     improve,
     learning,
     looks,
@@ -433,16 +446,22 @@ from viki_agent.decision_loop.detectors import (
     kanban_keep,
     seat_candidates,
 )
-from viki_agent.decision_loop.ideas import Idea, idea_candidates
+from viki_agent.decision_loop.ideas import Idea, build_digest, idea_candidates
 from viki_agent.decision_loop.key_store import DecisionKeyStore, KeyStatus
 from viki_agent.decision_loop.missions import MissionError, MissionService
 from viki_agent.decision_loop.overlap import drop_repeats
-from viki_agent.decision_loop.picture import ChatSource, Picture, WorktreeLinks, build_picture
+from viki_agent.decision_loop.picture import (
+    ChatSource,
+    Picture,
+    PictureLine,
+    WorktreeLinks,
+    build_picture,
+)
 from viki_agent.decision_loop.plan_brake import PlanReading, no_reading, plan_hold
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.proposals import QuestionProposals
 from viki_agent.decision_loop.sight import Sight
-from viki_agent.decision_loop.state import History, Mention, Owner
+from viki_agent.decision_loop.state import History, Mention, Owner, _held, _rules
 from viki_agent.decision_loop.stats import DecisionLoopStats, LearningRow
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.storage import StateError
@@ -521,13 +540,22 @@ class IdeaHost(Protocol):
     """What the engine reaches of the idea runs. Both calls run on the event loop, answer from
     memory and do no I/O; the engine awaits no run. `kept(scope, picture, now)` answers the
     scope's kept ideas; the engine lists only those whose line `picture` still shows with the same
-    kind, key, flag and `since` (`ideas.idea_candidates`). `consider(scope, inputs, now)` takes a
-    pass's inputs, from which the host finds the lines nothing serves; a run it starts is a task of
-    its own."""
+    kind, key, flag and `since` (`ideas.idea_candidates`). `consider(scope, inputs, now, held=,
+    day=)` takes a pass's inputs, from which the host finds the lines nothing serves, leaving out
+    each line `held` answers True for; a run it starts counts on `day` and is a task of its
+    own."""
 
     def kept(self, scope: str, picture: Picture, now: datetime) -> Sequence[Idea]: ...
 
-    def consider(self, scope: str, inputs: IdeaInputs, now: datetime) -> None: ...
+    def consider(
+        self,
+        scope: str,
+        inputs: IdeaInputs,
+        now: datetime,
+        *,
+        held: Callable[[PictureLine], bool] | None = None,
+        day: str | None = None,
+    ) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -1244,7 +1272,8 @@ class DecisionLoopEngine:
             left = tuple(
                 done.candidate.type for done in result.committed if done.item.state == "open"
             )
-            self._ideas.consider(scope, IdeaInputs(picture, tuple(candidates), left), now)
+            inputs = IdeaInputs(picture, tuple(candidates), left)
+            await self._consider_ideas(run, self._ideas, settings, inputs, now, day, stop_alls)
 
     async def _plan_seats(
         self,
@@ -2095,6 +2124,42 @@ class DecisionLoopEngine:
         if started:
             self.wake("mission")
 
+    async def _consider_ideas(
+        self,
+        run: _Run,
+        host: IdeaHost,
+        settings: DecisionSettings,
+        inputs: IdeaInputs,
+        now: datetime,
+        day: str,
+        stop_alls: int,
+    ) -> None:
+        """Hand `host` the pass's inputs (`IdeaHost.consider`) with what holds each line, so it
+        starts a run only as the module docstring says; a held run is not remembered."""
+        held: Callable[[PictureLine], bool] = _every_line
+        scope = inputs.picture.scope
+        waiting = build_digest(inputs.picture, inputs.served, inputs.open_types, _no_line, now).ids
+        if settings.ideas and waiting:
+            # The count first, so no await lies between the settings read and the start.
+            stored = await _until_halted(
+                run, asyncio.to_thread(self._store.get_json, scope, idea_runs.RECORD)
+            )
+            record = idea_runs.read_record(stored, day)
+            gate = await self._gate(settings)
+            if run.halt.is_set():
+                return
+            if not (
+                gate is None
+                or gate.quiet
+                or gate.brake  # the run spends plan
+                or gate.never_send
+                or self._stopped(stop_alls)
+                or not gate.settings.ideas
+                or record.runs >= gate.settings.limit_idea
+            ):
+                held = _idea_held(gate.settings, frozenset(record.tried))
+        host.consider(scope, inputs, now, held=held, day=day)
+
     async def _poll(self, wall: datetime) -> None:
         """Poll the missions; keep each one that ended, or whose plan waits, as a report."""
         try:
@@ -2352,6 +2417,32 @@ async def _until_halted[T](run: _Run, work: Awaitable[T]) -> T:
     if not task.done() or task.cancelled():
         raise _Halted
     return task.result()
+
+
+def _every_line(_line: PictureLine) -> bool:
+    return True
+
+
+def _no_line(_line: PictureLine) -> bool:
+    return False
+
+
+def _idea_held(settings: DecisionSettings, tried: frozenset[str]) -> Callable[[PictureLine], bool]:
+    """What holds a picture line out of an idea run: every line while Never send cannot be read;
+    a line whose note (a card's or a task's `action.ref`) Never send holds back, its tags unknown,
+    so any tag rule holds it (`state._held`); and a line a run was already shown, by its tried
+    hash (`idea_runs.tried_hash`)."""
+    rules = _rules(settings.never_send, settings.never_send_invalid)
+
+    def held(line: PictureLine) -> bool:
+        if rules is None:
+            return True
+        ref = line.action.ref if line.action is not None else None
+        if ref is not None and _held(rules, ref, None, ""):
+            return True
+        return idea_runs.tried_hash(line) in tried
+
+    return held
 
 
 def _offers_second_looks(obs: Observation, settings: DecisionSettings) -> bool:

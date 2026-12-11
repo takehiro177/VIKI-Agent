@@ -6,8 +6,8 @@ that decided, the model's answers as numbers, and what the user saw and did. Bes
 spend and usage, the arbiter's `lambda` and learned snapshot (`learned`, restarted from
 `learn_since`), the second looks', the project plans', the message drafts', the saved checks' and
 the inbox suggestions' restart stamps (`second_looks`, `project_plans`, `message_drafts`,
-`saved_checks`, `inbox_triage`) and the last
-hour's nudge and alert showings (`loud`).
+`saved_checks`, `inbox_triage`), the idea runs' day count and tried hashes (`ideas`, no text) and
+the last hour's nudge and alert showings (`loud`).
 Each method checks its arguments, then the store's privacy, then runs one transaction, a write
 one except that `preferences`, `review_seen_at`, `spent_on`, `usage_on`, `showings_since`,
 `exposures_since`, `get_json`, `learn_since` and `decision_records` only read;
@@ -68,6 +68,7 @@ JSON_NAMES = (
     "message_drafts",
     "saved_checks",
     "inbox_triage",
+    "ideas",
 )
 POLICIES = ("rules", "model")
 SHOWN_LEVELS = ("list", "badge", "nudge", "alert")  # the user could see these; silent is held
@@ -908,7 +909,8 @@ class DecisionLoopStore:
 
     def get_json(self, scope: str, name: str) -> object:
         """The scope's stored `lambda`, `learned`, `second_looks`, `project_plans`,
-        `message_drafts`, `saved_checks` or `inbox_triage` value; None when unset or unreadable."""
+        `message_drafts`, `saved_checks`, `inbox_triage` or `ideas` value; None when unset or
+        unreadable."""
         _require_scope(scope)
         _require(name in JSON_NAMES)
         with self._transaction(write=False) as connection:
@@ -924,7 +926,7 @@ class DecisionLoopStore:
 
     def set_json(self, scope: str, name: str, value: object, now: datetime) -> None:
         """Store *value* as the scope's `lambda`, `learned`, `second_looks`, `project_plans`,
-        `message_drafts`, `saved_checks` or `inbox_triage`, as canonical JSON of at most
+        `message_drafts`, `saved_checks`, `inbox_triage` or `ideas`, as canonical JSON of at most
         MAX_JSON_BYTES."""
         _require_scope(scope)
         _require(name in JSON_NAMES)
