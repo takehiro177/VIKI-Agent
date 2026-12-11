@@ -208,8 +208,15 @@ describe("check evidence", () => {
 });
 
 describe("shown again", () => {
-  const view = (api: ReviewApi, shown: boolean) => (
-    <Review api={api} folder={folder()} initialWorktree={null} onOpenUrl={vi.fn()} shown={shown} />
+  const view = (api: ReviewApi, shown: boolean, reloadKey = 0) => (
+    <Review
+      api={api}
+      folder={folder()}
+      initialWorktree={null}
+      onOpenUrl={vi.fn()}
+      shown={shown}
+      reloadKey={reloadKey}
+    />
   );
 
   test("hidden and shown again with nothing ticked reads once more and lists the new entry", async () => {
@@ -257,6 +264,72 @@ describe("shown again", () => {
     rerender(view(api, true));
     await settle();
     expect(reviewCalls(api)).toHaveLength(1);
+  });
+
+  test("a box ticked while the return read is in flight stays ticked and the old list stays", async () => {
+    const later = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
+        .mockReturnValueOnce(later.promise),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    rerender(view(api, false));
+    rerender(view(api, true));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(2);
+    tick("a.txt");
+    later.resolve(review({ entries: [text("b.txt")] }));
+    await settle();
+    expect(
+      (screen.getByRole("checkbox", { name: "Include a.txt" }) as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(screen.queryByRole("checkbox", { name: "Include b.txt" })).toBeNull();
+  });
+
+  test("a file opened while the return read is in flight stays open", async () => {
+    const later = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
+        .mockReturnValueOnce(later.promise),
+      view: vi.fn().mockResolvedValue({ path: "a.txt", diff: "d", content: null, reason: null }),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    rerender(view(api, false));
+    rerender(view(api, true));
+    await settle();
+    await click("a.txt");
+    later.resolve(review({ entries: [text("b.txt")] }));
+    await settle();
+    await click("Back to the list");
+    expect(screen.getByRole("button", { name: "a.txt" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "b.txt" })).toBeNull();
+  });
+
+  test("hidden and shown again while a commit runs reads nothing", async () => {
+    const commitCall = deferred<CommitJson>();
+    const api = stub({
+      review: vi.fn().mockResolvedValue(review({ entries: [text("a.txt")] })),
+      commit: vi.fn().mockReturnValue(commitCall.promise),
+    });
+    const { rerender } = render(view(api, true));
+    await settle();
+    tick("a.txt");
+    write("msg");
+    await click(COMMIT);
+    // A read answered meanwhile clears the ticks, so only the commit guard is left.
+    rerender(view(api, true, 1));
+    await settle();
+    const reads = reviewCalls(api).length;
+    rerender(view(api, false, 1));
+    rerender(view(api, true, 1));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(reads);
   });
 });
 

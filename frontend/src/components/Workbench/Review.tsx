@@ -124,7 +124,13 @@ export function Review({
   /** The path button to focus once Back returns to the list: an entry's or an integration path's. */
   const returnTo = useRef<{ path: string; integration: boolean } | null>(null);
 
-  function load() {
+  /** What the user is working with now, for a read that decides when its answer lands. */
+  const working = useRef({ ticked: false, open: false, committing: false });
+  working.current = { ticked: selected.size > 0, open: view !== null, committing };
+  const busy = () => Object.values(working.current).some(Boolean);
+
+  /** With `unlessBusy`, an answer that lands while a file is ticked or open or a commit runs is dropped. */
+  function load(unlessBusy = false) {
     // A completed mutation refreshes the checkout now on screen, if this view still lives.
     const target = reviewTarget.current;
     if (target === null) return;
@@ -133,7 +139,7 @@ export function Review({
     reviewCall.current = controller;
     target.api.review(target.workspaceId, target.worktreeId, controller.signal).then(
       (next) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || (unlessBusy && busy())) return;
         setReview(next);
         setLoadError(null);
         setAnswers((n) => n + 1);
@@ -177,7 +183,7 @@ export function Review({
   useEffect(() => {
     const back = shown && !wasShown.current;
     wasShown.current = shown;
-    if (back && selected.size === 0 && view === null && !committing) load();
+    if (back && !busy()) load(true);
   }, [shown]);
 
   const viewPath = view?.path ?? null;
