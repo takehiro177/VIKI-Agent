@@ -77,13 +77,13 @@ test("a lost connection mid-stream reconnects, replays what was missed, and Stop
   const page: Page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await exposeSocket(page);
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
 
   await send(page, "count for me");
   await waitForText(page, ".user-turn", "count for me");
   // Close the socket after only the first few numbers, well before the fixture's own pacing has
   // finished — the deltas still to come are the gap this test is actually about.
-  await waitForText(page, ".reply .md", "n03", 15_000);
+  await waitForText(page, ".reply .md", "n03");
   const before = await textOf(page, ".reply .md");
 
   // Simulate the network dropping the socket out from under the page — not a navigation, so
@@ -92,15 +92,15 @@ test("a lost connection mid-stream reconnects, replays what was missed, and Stop
   // history load) the thing actually being exercised here.
   await page.evaluate(() => (window as unknown as { __socket?: WebSocket }).__socket?.close());
 
-  await waitForText(page, ".banner", "Disconnected", 10_000);
+  await waitForText(page, ".banner", "Disconnected");
   // The reconnect is the socket's own backoff (500ms by default), not anything this test drives.
-  await waitForCount(page, ".banner", 0, 10_000);
+  await waitForCount(page, ".banner", 0);
 
   // The fixture keeps counting up to "n10" whether or not anyone is connected; seeing it land
   // is the proof that whatever the CLI emitted during the disconnect actually reached the page —
   // either replayed on reconnect or streamed live afterwards, which `after_seq` makes seamless
   // either way.
-  await waitForText(page, ".reply .md", "n10", 20_000);
+  await waitForText(page, ".reply .md", "n10");
   const after = await textOf(page, ".reply .md");
 
   // Grew past the pre-drop snapshot (the gap was not silently dropped) and the pre-drop text is
@@ -112,9 +112,9 @@ test("a lost connection mid-stream reconnects, replays what was missed, and Stop
 
   // The turn the drop happened in the middle of is still the live one: Stop still reaches it.
   const stop = page.getByLabel("Stop");
-  await stop.waitFor({ timeout: 5_000 });
+  await stop.waitFor();
   await stop.click();
-  await waitForText(page, ".reply-cancelled", "Stopped", 15_000);
+  await waitForText(page, ".reply-cancelled", "Stopped");
   await waitForCount(page, ".composer-stop", 0);
 
   // Rule out the layered stop's last-resort kill (see e2e/scenarios/chat/stop.test.ts): that path also ends

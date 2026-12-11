@@ -62,19 +62,19 @@ test(
     try {
       await page.goto(appUrl(running().port));
       await navigateSidebar(page, "Kanban");
-      await page.getByRole("heading", { name: "To do (0)" }).waitFor({ timeout: 15_000 });
+      await page.getByRole("heading", { name: "To do (0)" }).waitFor();
       const kanban = page.locator(".kanban-page");
       expect(await kanban.getByRole("button", { name: /refresh/i }).count()).toBe(0);
 
       writeCard("todo");
-      await page.getByRole("heading", { name: "To do (1)" }).waitFor({ timeout: 15_000 });
+      await page.getByRole("heading", { name: "To do (1)" }).waitFor();
       const liveCard = page.getByRole("button", { name: "Live card", exact: true });
-      await liveCard.waitFor({ timeout: 15_000 });
+      await liveCard.waitFor();
 
       writeCard("review");
       const reviewHeading = page.getByRole("heading", { name: "Ready for review (1)" });
-      await reviewHeading.waitFor({ timeout: 15_000 });
-      await page.getByRole("region", { name: /^Needs you/ }).waitFor({ timeout: 15_000 });
+      await reviewHeading.waitFor();
+      await page.getByRole("region", { name: /^Needs you/ }).waitFor();
     } finally {
       await page.close();
     }

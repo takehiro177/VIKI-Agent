@@ -201,7 +201,7 @@ export async function send(page: Page, text: string): Promise<void> {
   const box = composer.getByLabel("Message");
   await box.fill(text);
   try {
-    await composer.locator(".composer-submit:not([disabled])").waitFor({ timeout: 15_000 });
+    await composer.locator(".composer-submit:not([disabled])").waitFor({ timeout: HANG_GUARD_MS });
   } catch (error) {
     const submit = composer.locator(".composer-submit");
     const disabled =
@@ -282,7 +282,11 @@ export async function openedUrls(port: number): Promise<string[]> {
 }
 
 /** Wait until the server has opened `url`; on timeout, say what it opened instead. */
-export async function waitForOpenedUrl(url: string, port: number, timeout = 10_000): Promise<void> {
+export async function waitForOpenedUrl(
+  url: string,
+  port: number,
+  timeout = HANG_GUARD_MS,
+): Promise<void> {
   const deadline = Date.now() + timeout;
   let urls: string[] = [];
   while (Date.now() < deadline) {

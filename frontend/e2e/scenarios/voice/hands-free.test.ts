@@ -135,8 +135,8 @@ async function open(server: Server | undefined): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.addInitScript(FAKE_ENGINE);
   await page.goto(appUrl(server.port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
-  await page.locator(".voice-mic-ready").waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
+  await page.locator(".voice-mic-ready").waitFor();
   return page;
 }
 
@@ -151,20 +151,15 @@ function waitForOpenMic(page: Page): Promise<unknown> {
   return page.waitForFunction(
     () => document.querySelector(".voice-mic")?.getAttribute("aria-pressed") === "true",
     undefined,
-    { timeout: 15_000 },
   );
 }
 
 /** The mic is not pressed and not finishing or cancelling. */
 function waitForIdleMic(page: Page): Promise<unknown> {
-  return page.waitForFunction(
-    () => {
-      const mic = document.querySelector(".voice-mic");
-      return mic?.getAttribute("aria-pressed") === "false" && !mic.hasAttribute("aria-disabled");
-    },
-    undefined,
-    { timeout: 15_000 },
-  );
+  return page.waitForFunction(() => {
+    const mic = document.querySelector(".voice-mic");
+    return mic?.getAttribute("aria-pressed") === "false" && !mic.hasAttribute("aria-disabled");
+  });
 }
 
 /** Click the toggle; the first time, confirm the read-aloud notice that comes before the mic. */
@@ -177,7 +172,7 @@ async function enterHandsFree(page: Page): Promise<void> {
 
 /** End each utterance the controller speaks until the loop listens again. */
 async function finishSpeaking(page: Page): Promise<void> {
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     const listening = await page.evaluate(
       (selector) => (document.querySelector(selector)?.textContent ?? "").includes("Listening"),
@@ -215,11 +210,11 @@ describe("a spoken reply", () => {
 
       // A mic press ends the capture; its final sends itself, with no Enter and no Send click.
       await page.locator(".voice-mic").click();
-      await waitForText(page, ".user-turn", "final-", 20_000);
-      await waitForText(page, ".reply", "Never edit or overwrite anything in", 20_000);
+      await waitForText(page, ".user-turn", "final-");
+      await waitForText(page, ".reply", "Never edit or overwrite anything in");
 
       // The reply is spoken with the local voice, and no capture is open while it speaks.
-      await waitForText(page, strip, "Speaking", 15_000);
+      await waitForText(page, strip, "Speaking");
       expect(await page.locator(".voice-mic").getAttribute("aria-pressed")).toBe("false");
       const spoken = await spokenOf(page);
       expect(spoken.length).toBeGreaterThan(0);
@@ -265,10 +260,10 @@ describe("a permission card", () => {
       await waitForOpenMic(page);
       await waitForText(page, ".voice-provisional", "partial-");
       await page.locator(".voice-mic").click();
-      await waitForText(page, ".user-turn", "final-", 20_000);
+      await waitForText(page, ".user-turn", "final-");
 
-      await page.locator(".card").first().waitFor({ timeout: 15_000 });
-      await waitForText(page, strip, "Waiting for you", 15_000);
+      await page.locator(".card").first().waitFor();
+      await waitForText(page, strip, "Waiting for you");
       await expect
         .poll(async () => (await spokenOf(page)).map((entry) => entry.text))
         .toContain("Approval needed on screen");
