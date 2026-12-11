@@ -663,9 +663,9 @@ describe("BotHome hand-offs", () => {
   });
 
   it("does not offer Resume for a todo card handed on", async () => {
-    const note = homeWith(HANDED_SOURCE);
-    await waitFor(() => expect(note).toHaveBeenCalled());
-    await new Promise((done) => setTimeout(done, 100));
+    homeWith(HANDED_SOURCE);
+    // The hand-off read moves the card out of Needs you into Planned in one commit: wait for that.
+    await screen.findByRole("button", { name: /Planned/ });
     expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull();
   });
 });

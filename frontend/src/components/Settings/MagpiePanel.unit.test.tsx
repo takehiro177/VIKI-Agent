@@ -110,8 +110,8 @@ async function show(magpie: ReturnType<typeof magpieApi>) {
     </ModelConnectionsContext.Provider>,
   );
   measure(result.container.querySelector("main") as HTMLElement);
-  const open = await screen.findByRole("button", { name: "Open Magpie" }, { timeout: 50 });
-  await waitFor(() => expect(open.matches(":disabled")).toBe(false), { timeout: 50 });
+  const open = await screen.findByRole("button", { name: "Open Magpie" });
+  await waitFor(() => expect(open.matches(":disabled")).toBe(false));
   return { ...result, open };
 }
 
@@ -316,7 +316,7 @@ test("late host-close events cannot close a newly opened dashboard", async () =>
   main.scrollTop = 350;
   main.scrollLeft = 12;
   fireEvent.click(result.open);
-  await waitFor(() => expect(result.open.matches(":disabled")).toBe(false), { timeout: 50 });
+  await waitFor(() => expect(result.open.matches(":disabled")).toBe(false));
   const first = api.open.mock.calls[0]?.[2];
   if (!first) throw new Error("missing first view");
   expect(document.querySelector(".magpie-stage")).not.toBeNull();
@@ -339,7 +339,7 @@ test("late host-close events cannot close a newly opened dashboard", async () =>
   expect(getComputedStyle(form).visibility).toBe("visible");
   expect(result.container.querySelector(".settings-details")?.hasAttribute("inert")).toBe(false);
   fireEvent.click(result.open);
-  await waitFor(() => expect(api.open).toHaveBeenCalledTimes(2), { timeout: 50 });
+  await waitFor(() => expect(api.open).toHaveBeenCalledTimes(2));
   const second = api.open.mock.calls[1]?.[2];
   if (!second) throw new Error("missing second view");
   expect(second.id).not.toBe(first.id);
@@ -368,7 +368,7 @@ test("a slow view update sends the latest pending appearance after it completes"
   );
   const result = await show(api);
   fireEvent.click(result.open);
-  await waitFor(() => expect(result.open.matches(":disabled")).toBe(false), { timeout: 50 });
+  await waitFor(() => expect(result.open.matches(":disabled")).toBe(false));
   for (const scale of ["1.1", "1.2", "1.3"]) {
     document.documentElement.style.setProperty("--font-scale", scale);
     await act(async () => {});

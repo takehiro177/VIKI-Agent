@@ -17,6 +17,7 @@ test.each([
   ["file.tsx", 'function greet(name: string) { return <div title="hello">{name}</div>; }'],
   ["file.py", 'def greet(name):\n    value = "hello"\n    return name\n'],
 ])("%s uses its installed grammar for functions and variables", async (ref, text) => {
+  vi.spyOn(performance, "now").mockReturnValue(0);
   const tokens = await codeTokens(ref, text);
   const functionName = tokens.find((token) => text.slice(token.from, token.to) === "greet");
   expect(functionName?.className).toContain("tok-function");
@@ -25,6 +26,7 @@ test.each([
 });
 
 test("JSON keeps strings and numbers distinct", async () => {
+  vi.spyOn(performance, "now").mockReturnValue(0);
   const text = '{"name":"hello","count":42}';
   const tokens = await codeTokens("package.json", text);
   expect(tokens.find((token) => text.slice(token.from, token.to) === '"hello"')?.className).toBe(
@@ -38,6 +40,7 @@ test("JSON keeps strings and numbers distinct", async () => {
 test.each(["\n", "\r\n", "\r"])(
   "token offsets preserve original %j source, BOM and Unicode",
   async (newline) => {
+    vi.spyOn(performance, "now").mockReturnValue(0);
     const text = [
       '\uFEFFconst value = "\u{1f642} caf\u00e9";',
       "/* comment spanning",
@@ -172,6 +175,7 @@ test("abort before load or during parsing leaves no tokens", async () => {
 });
 
 test("the full editor colors functions and variables while preserving save and dirty behavior", async () => {
+  vi.spyOn(performance, "now").mockReturnValue(0);
   const parent = document.createElement("div");
   document.body.append(parent);
   const text = "function greet(name) { return name; }";

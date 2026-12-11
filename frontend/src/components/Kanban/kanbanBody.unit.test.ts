@@ -131,9 +131,9 @@ describe("OPTION_RE", () => {
       const start = performance.now();
       OPTION_RE.test(line);
       const took = performance.now() - start;
-      console.log(`new OPTION_RE, 200000 spaces: ${took.toFixed(1)} ms`);
-      // The old regex takes about 41 s here; the bound is loose so a busy machine does not flake.
-      expect(took).toBeLessThan(2000);
+      // A hang guard, not a budget: the old regex takes about 41 s here.
+      const REDOS_GUARD_MS = 2_000;
+      expect(took).toBeLessThan(REDOS_GUARD_MS);
     }
   });
 });
