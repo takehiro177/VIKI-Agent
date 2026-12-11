@@ -1,8 +1,13 @@
 import { afterEach } from "vitest";
+import { HANG_GUARD_MS } from "./testing/hangGuard";
 
 // jsdom has no matchMedia. Keep the existing docked-shell/no-preferences defaults;
 // responsive and preference tests install their own media-query fakes.
 if (typeof window !== "undefined") {
+  // Loaded lazily inside the window check so the node-environment test files never load it.
+  // This is the one @testing-library/dom copy that @testing-library/react reads.
+  const { configure } = await import("@testing-library/dom");
+  configure({ asyncUtilTimeout: HANG_GUARD_MS });
   window.matchMedia ??= (query: string): MediaQueryList => {
     const events = new EventTarget();
     return Object.assign(events, {

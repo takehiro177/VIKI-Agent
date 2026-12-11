@@ -8,26 +8,69 @@
 The frontend lane (`--fe`, and the frontend half of `--parallel`) also runs desktop's own `lint`
 and `test` npm scripts. Exit code 0 only when everything passed.
 
-A stage still running after 30 minutes is killed with its whole process tree and fails.
+Python lane: `ruff check`, then `ruff format --check`, then the three pyright commands and pytest
+at once (four stages). A failure is reported in the order of `PY_CHECKS`, not the order of finish.
+pytest also writes `.check/pytest.xml` (JUnit). The unit stage (`npm run test`) also writes
+`.check/unit.json`, Vitest's JSON report, beside its console output.
+
+Reruns: a pytest or unit stage reruns once only when its first run ended by itself with exit code 1
+(a stage killed for a limit, or ended with another code, fails with a `[RERUN]` line). pytest then
+reruns with `--lf --lfnf=none` and no `-n`, reading the first failures from its `lastfailed` cache
+only if this stage wrote it (not older than the stage start; none when `PYTEST_ADDOPTS` has
+`-p no:cacheprovider`); the unit stage reruns only its failed files, with `--no-file-parallelism`
+(report `.check/unit-rerun.json`). A stage whose rerun exits 0 passes and prints `FLAKY: <ids>`
+(unit ids `<path> > <test>` or `<path>`, pytest node ids, as in `scripts/linux_results.py`). A
+missing or unreadable report means no rerun. `--no-rerun` turns both reruns off, and none starts
+once the check is stopping. When `PYTEST_ADDOPTS` names `--basetemp=<X>` the pytest rerun uses
+`--basetemp=<X>-rerun`, because pytest clears a named basetemp at start and the first run's kept
+folders would go. A unit stage whose own log shows Vitest's "unhandled errors" banner, or cannot
+be read, is not rerun and stays failed, since Vitest's JSON report does not record those errors.
+Before a pytest run that may be rerun (reruns on, cache on) the `lastfailed` file is deleted, so it
+holds only this run's failures and not ids of older runs or renamed tests; `--no-rerun` leaves it.
+
+Disk: pytest does not start with under `DISK_START_MIN` free on the drive of its temp root (the
+`--basetemp` in `PYTEST_ADDOPTS`, else the system temp folder), and a running pytest is killed
+under `DISK_KILL_MIN`, each with a `[DISK]` line. The guard deletes nothing.
+
+Logs: `.check/` under the repo root is emptied of files at start. Every stage tees its output
+(stdout and stderr together) to the console and to `.check/NN-<slug>.log`, NN in launch order; its
+result line is `[PASS]` or `[FAIL] <cmd> (<s>s) <log path>`. The console gets whole lines, so
+overlapped stages do not split each other's lines.
+
+Limits: a stage whose log does not grow for `IDLE_LIMIT_S` (a `[HUNG]` line) or that runs past
+`TOTAL_LIMIT_S` (a `[TIMEOUT]` line) is killed with its whole process tree and fails.
+
+Output contract, read by `scripts/linux_results.py` `_python_failures` from the last non-empty
+line of the Linux runner's `python.log` (the output of `--py`): the last line is exactly
+`FAILED: <labels joined by ", ">` or `All checks passed.`. A label is a stage's command text, so
+pytest's label starts with `pytest `. Every other line prints before it.
 """
 
 from __future__ import annotations
 
 import argparse
+import codecs
 import contextlib
+import itertools
+import json
 import os
+import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Event
-from time import perf_counter
+from threading import Event, Lock, Thread
+from time import perf_counter, time
+from typing import IO
 
 REPO = Path(__file__).resolve().parents[1]
 FRONTEND = REPO / "frontend"
 DESKTOP = REPO / "desktop"
+CHECK_DIR = REPO / ".check"  # per-stage logs and pytest.xml; emptied of files at the start of a run
 PY_CHECKS = [
     ["ruff", "check", "src", "tests", "scripts"],
     ["ruff", "format", "--check", "src", "tests", "scripts"],
@@ -41,12 +84,24 @@ PY_CHECKS = [
     # 2026-10-20.
     ["pytest", "-q", "-n", "auto", "--maxprocesses", "12", "--dist", "load"],
 ]
-FE_SCRIPTS = ["lint", "typecheck", "test", "build", "e2e"]  # npm scripts in frontend/package.json
+PY_SERIAL = 2  # PY_CHECKS[:2] (ruff) run one after the other; the rest overlap
+FE_SCRIPTS = ["lint", "typecheck", "test:docs", "test", "build", "e2e"]  # frontend/package.json
 DESKTOP_SCRIPTS = ["lint", "test"]  # npm scripts in desktop/package.json
 
 # A hung stage (a wedged subprocess, a frozen test run) must not block a person or CI forever.
-STAGE_LIMIT_S = 30 * 60
+IDLE_LIMIT_S = 15 * 60  # no growth of the stage's log
+TOTAL_LIMIT_S = 90 * 60
+DISK_START_MIN = 15 * 1024**3  # free bytes on pytest's temp drive under which pytest does not start
+DISK_KILL_MIN = 3 * 1024**3  # free bytes under which a running pytest is killed
+DISK_POLL_S = 10.0
+POLL_S = 1.0  # how often a waiting stage looks at its limits
+PUMP_JOIN_S = 5.0  # how long a finished stage waits for its output; a stray grandchild can hold it
+PYTEST_LASTFAILED = REPO / ".pytest_cache" / "v" / "cache" / "lastfailed"
+UNHANDLED_ERRORS = re.compile(r"Vitest caught \d+ unhandled errors? during the test run")
+_rerun = True  # main turns it off with --no-rerun
 _running: set[subprocess.Popen[bytes]] = set()
+_log_numbers = itertools.count(1)
+_console = Lock()
 
 
 def _kill_tree(process: subprocess.Popen[bytes]) -> None:
@@ -63,28 +118,307 @@ def _kill_tree(process: subprocess.Popen[bytes]) -> None:
     process.wait()
 
 
-def _run(cmd: list[str], cwd: Path) -> bool:
-    print(f"\n$ {' '.join(cmd)}", flush=True)
-    started = perf_counter()
-    process = subprocess.Popen(cmd, cwd=cwd, start_new_session=sys.platform != "win32")
-    _running.add(process)
+def _echo(text: str) -> None:
+    with _console:
+        try:
+            sys.stdout.write(text)
+        except UnicodeEncodeError:  # a console codec that cannot show a stage's character
+            encoding = sys.stdout.encoding or "ascii"
+            sys.stdout.write(text.encode(encoding, "replace").decode(encoding))
+        sys.stdout.flush()
+
+
+def _reset_check_dir() -> None:
+    global _log_numbers
+    CHECK_DIR.mkdir(exist_ok=True)
+    for entry in CHECK_DIR.iterdir():
+        if entry.is_file() or entry.is_symlink():  # files and links only; a folder is left alone
+            with contextlib.suppress(OSError):  # another check of this repo may hold the log open
+                entry.unlink()
+    _log_numbers = itertools.count(1)
+
+
+def _log_slug(cmd: list[str]) -> str:
+    words = [Path(cmd[0]).stem, *(arg for arg in cmd[1:] if not arg.startswith("-"))]
+    return re.sub(r"[^a-z0-9]+", "-", " ".join(words).lower())[:40].strip("-")
+
+
+def _log_path(cmd: list[str]) -> Path:
+    CHECK_DIR.mkdir(exist_ok=True)
+    return CHECK_DIR / f"{next(_log_numbers):02d}-{_log_slug(cmd)}.log"
+
+
+def _show(path: Path) -> str:
     try:
-        passed = process.wait(timeout=STAGE_LIMIT_S) == 0
-    except subprocess.TimeoutExpired:
-        print(
-            f"[TIMEOUT] {' '.join(cmd)} ran past {STAGE_LIMIT_S}s: killed its process tree",
-            flush=True,
-        )
-        _kill_tree(process)
-        passed = False
+        return path.relative_to(REPO).as_posix()
+    except ValueError:
+        return str(path)
+
+
+class _Tee(Thread):
+    """Copies a stage's output to its log and, line by line, to the console."""
+
+    def __init__(self, stream: IO[bytes], log: Path) -> None:
+        super().__init__(daemon=True)
+        self.stream = stream
+        self.log = log
+        self.last_output = perf_counter()
+
+    def run(self) -> None:
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        pending = ""
+        with self.log.open("wb") as sink, contextlib.suppress(OSError, ValueError):
+            while chunk := self.stream.read(65536):  # unbuffered: returns what has arrived
+                sink.write(chunk)
+                sink.flush()
+                self.last_output = perf_counter()
+                head, newline, pending = (pending + decoder.decode(chunk)).rpartition("\n")
+                if newline:
+                    _echo(head.replace("\r\n", "\n") + "\n")
+        pending += decoder.decode(b"", final=True)
+        if pending:
+            _echo(pending + "\n")
+
+
+def _pytest_temp_root() -> Path:
+    found = re.search(r"--basetemp[=\s]+(\S+)", os.environ.get("PYTEST_ADDOPTS", ""))
+    return Path(found.group(1)) if found else Path(tempfile.gettempdir())
+
+
+def _low_disk(root: Path, floor: int) -> str | None:
+    """Words for the free space on the drive of `root` when it is under `floor` bytes, else None."""
+    probe = root
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    free = shutil.disk_usage(probe).free
+    if free >= floor:
+        return None
+    return f"{free / 1024**3:.1f} GB free on {probe}, under {floor / 1024**3:.0f} GB"
+
+
+def _wait(
+    process: subprocess.Popen[bytes],
+    tee: _Tee,
+    cmd: list[str],
+    started: float,
+    disk_root: Path | None = None,
+) -> str | None:
+    """None when the stage exits; else the line naming the limit it ran past."""
+    text = " ".join(cmd)
+    disk_looked = perf_counter()
+    while True:
+        try:
+            process.wait(timeout=POLL_S)
+        except subprocess.TimeoutExpired:
+            now = perf_counter()
+            if disk_root is not None and now - disk_looked >= DISK_POLL_S:
+                disk_looked = now
+                if low := _low_disk(disk_root, DISK_KILL_MIN):
+                    return f"[DISK] {text} killed its process tree: {low}"
+            if now - started > TOTAL_LIMIT_S:
+                return f"[TIMEOUT] {text} ran past {TOTAL_LIMIT_S}s: killed its process tree"
+            if now - tee.last_output > IDLE_LIMIT_S:
+                return f"[HUNG] {text} wrote no output for {IDLE_LIMIT_S}s: killed its process tree"
+        else:
+            return None
+
+
+def _run(cmd: list[str], cwd: Path, watch_disk: bool | None = None) -> bool:
+    return _run_code(cmd, cwd, watch_disk) == 0
+
+
+def _run_code(cmd: list[str], cwd: Path, watch_disk: bool | None = None) -> int | None:
+    """The stage's exit code; None when a limit stopped it or it did not start."""
+    if watch_disk is None:
+        watch_disk = cmd[0] == "pytest"
+    disk_root = _pytest_temp_root() if watch_disk else None
+    if disk_root is not None and (low := _low_disk(disk_root, DISK_START_MIN)):
+        _echo(f"\n[DISK] {' '.join(cmd)} not started: {low}\n")
+        return None
+    log = _log_path(cmd)
+    _echo(f"\n$ {' '.join(cmd)}\n")
+    started = perf_counter()
+    process = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        bufsize=0,
+        start_new_session=sys.platform != "win32",
+    )
+    assert process.stdout is not None
+    _running.add(process)
+    tee = _Tee(process.stdout, log)
+    tee.start()
+    try:
+        limit = _wait(process, tee, cmd, started, disk_root)
+        if limit is not None:
+            _echo(limit + "\n")
+            _kill_tree(process)
+        code = None if limit is not None else process.returncode
     except BaseException:
         _kill_tree(process)
         raise
     finally:
         _running.discard(process)
+        tee.join(PUMP_JOIN_S)
     elapsed = perf_counter() - started
-    print(f"[{'PASS' if passed else 'FAIL'}] {' '.join(cmd)} ({elapsed:.2f}s)", flush=True)
-    return passed
+    _echo(f"[{'PASS' if code == 0 else 'FAIL'}] {' '.join(cmd)} ({elapsed:.2f}s) {_show(log)}\n")
+    return code
+
+
+def _read_json(path: Path) -> dict[str, object] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _unhandled_errors(cmd: list[str]) -> bool | None:
+    """Whether the newest log of `cmd` (`NN-<slug>.log`) holds Vitest's unhandled-errors banner.
+
+    None when there is no such log or it cannot be read.
+    """
+    logs = sorted(CHECK_DIR.glob(f"??-{_log_slug(cmd)}.log"))
+    try:
+        text = logs[-1].read_text(encoding="utf-8", errors="replace")
+    except IndexError, OSError:
+        return None
+    return UNHANDLED_ERRORS.search(text) is not None
+
+
+def _unit_plan(cmd: list[str], report: Path) -> tuple[list[str], list[str]] | None:
+    """The rerun of only the failed files in Vitest's JSON report, and the ids that failed.
+
+    None when the first run reported unhandled errors, or when the stage's log cannot be read:
+    Vitest exits 1 for them even when every test passed and its JSON report does not record
+    them, so a rerun of the failed files could pass and hide them.
+    """
+    data = _read_json(report)
+    results = data.get("testResults") if data else None
+    if not isinstance(results, list):
+        return None
+    files: list[str] = []
+    ids: list[str] = []
+    for result in results:
+        if not isinstance(result, dict) or result.get("status") != "failed":
+            continue
+        name = result.get("name")
+        if not isinstance(name, str):
+            continue
+        files.append(name)
+        try:
+            path = Path(name).relative_to(REPO).as_posix()
+        except ValueError:
+            path = name
+        assertions = result.get("assertionResults")
+        failed = [
+            f"{path} > {item['fullName']}"
+            for item in (assertions if isinstance(assertions, list) else [])
+            if isinstance(item, dict)
+            and item.get("status") == "failed"
+            and isinstance(item.get("fullName"), str)
+        ]
+        ids += failed or [path]
+    if not files:
+        return None
+    unhandled = _unhandled_errors(cmd)
+    if unhandled is None:
+        _echo(f"[RERUN] {' '.join(cmd)} not rerun: the unit stage's log could not be read\n")
+        return None
+    if unhandled:
+        _echo(f"[RERUN] {' '.join(cmd)} not rerun: the first run reported unhandled errors\n")
+        return None
+    rerun = [
+        *cmd[:3],
+        "--",
+        *files,
+        "--no-file-parallelism",
+        "--reporter=default",
+        "--reporter=json",
+        f"--outputFile={report.with_name('unit-rerun.json')}",
+    ]
+    return rerun, ids
+
+
+def _pytest_plan(cmd: list[str], began: float) -> tuple[list[str], list[str]] | None:
+    """The rerun of pytest's last failures, and their ids; None when no list can be trusted.
+
+    pytest clears a named `--basetemp` at session start, so a rerun in the first run's folder
+    would delete the folders that run kept for its failed tests. When `PYTEST_ADDOPTS` names
+    `--basetemp=<X>`, the rerun gets `--basetemp=<X>-rerun` (a command-line option wins over the
+    environment's). Only the `=` spelling is handled, not `--basetemp <X>`.
+    """
+    if "no:cacheprovider" in os.environ.get("PYTEST_ADDOPTS", ""):
+        _echo("[RERUN] pytest not rerun: PYTEST_ADDOPTS turns its cache off, so --lf has no list\n")
+        return None
+    try:
+        fresh = PYTEST_LASTFAILED.stat().st_mtime >= began - 2  # 2 s: file-system timestamp grain
+    except OSError:
+        fresh = False
+    if not fresh:
+        _echo("[RERUN] pytest not rerun: its failed-test list was not written by this run\n")
+        return None
+    data = _read_json(PYTEST_LASTFAILED)
+    if not data:
+        return None
+    rerun = [cmd[0], "-q", "--lf", "--lfnf=none"]
+    named = [
+        word
+        for word in shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
+        if word.startswith("--basetemp=")
+    ]
+    if named:
+        rerun.append(f"{named[-1]}-rerun")
+    return rerun, sorted(data)
+
+
+def _rerun_plan(cmd: list[str], began: float) -> tuple[list[str], list[str]] | None:
+    """The command that reruns what failed in `cmd`, and the ids that failed; None when neither."""
+    if cmd[0] == "pytest":
+        return _pytest_plan(cmd, began)
+    for arg in cmd:
+        if arg.startswith("--outputFile="):
+            return _unit_plan(cmd, Path(arg.partition("=")[2]))
+    return None
+
+
+def _run_stage(cmd: list[str], cwd: Path, stopped: Event | None = None) -> bool:
+    """The stage, then one rerun of what failed; a stage that passes only then prints FLAKY.
+
+    No rerun starts once `stopped` is set: on Windows a tree killed by Ctrl+C returns 1.
+    """
+    began = time()
+    cache_on = "no:cacheprovider" not in os.environ.get("PYTEST_ADDOPTS", "")
+    if _rerun and cmd[0] == "pytest" and cache_on:
+        # pytest keeps an id in `lastfailed` until it runs and passes, so an id of an older run or
+        # a renamed test would reach FLAKY; start empty so the file holds only this run's failures.
+        with contextlib.suppress(OSError):
+            PYTEST_LASTFAILED.unlink(missing_ok=True)
+    code = _run_code(cmd, cwd)
+    if code == 0:
+        return True
+    if not _rerun:
+        return False
+    if code != 1:  # killed, not started, or ended early: no test list this run can be trusted
+        shown = "killed" if code is None else f"exit {code}"
+        _echo(
+            f"[RERUN] {' '.join(cmd)} not rerun: the first run did not end with test failures"
+            f" ({shown})\n"
+        )
+        return False
+    if stopped is not None and stopped.is_set():
+        _echo(f"[RERUN] {' '.join(cmd)} not rerun: the check is stopping\n")
+        return False
+    plan = _rerun_plan(cmd, began)
+    if plan is None:
+        return False
+    rerun, ids = plan
+    if _run_code(rerun, cwd) != 0:
+        return False
+    _echo("FLAKY: " + ", ".join(ids) + "\n")
+    return True
 
 
 def _run_checks(
@@ -95,7 +429,7 @@ def _run_checks(
         for cmd, label in commands:
             if stopped is not None and stopped.is_set():
                 break
-            if not _run(cmd, cwd):
+            if not _run_stage(cmd, cwd, stopped):
                 failed.append(label)
     except BaseException:
         if stopped is not None:
@@ -104,12 +438,55 @@ def _run_checks(
     return failed
 
 
+def _run_overlapped(
+    commands: list[tuple[list[str], str]], cwd: Path, stopped: Event | None = None
+) -> list[str]:
+    """Every command at once; the failed labels come back in the order given."""
+    with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+        futures = [pool.submit(_run_stage, cmd, cwd, stopped) for cmd, _ in commands]
+        try:
+            return [
+                label
+                for (_, label), future in zip(commands, futures, strict=True)
+                if not future.result()
+            ]
+        except BaseException:
+            if stopped is not None:
+                stopped.set()
+            for process in _running.copy():
+                _kill_tree(process)
+            raise
+
+
+def _python_commands() -> list[tuple[list[str], str]]:
+    commands = [list(cmd) for cmd in PY_CHECKS]
+    commands[-1].append("--junitxml=.check/pytest.xml")
+    return [(cmd, " ".join(cmd)) for cmd in commands]
+
+
+def _python_lane(stopped: Event | None = None) -> list[str]:
+    commands = _python_commands()
+    failed = _run_checks(commands[:PY_SERIAL], REPO, stopped)
+    if stopped is None or not stopped.is_set():
+        failed += _run_overlapped(commands[PY_SERIAL:], REPO, stopped)
+    return failed
+
+
 def _frontend_checks(
     npm: str | None, scripts: list[str], stopped: Event | None = None
 ) -> list[str]:
     if npm is None:
         return ["npm not found"]
-    commands = [([npm, "run", stage], f"npm run {stage}") for stage in scripts]
+    report = [
+        "--",
+        "--reporter=default",
+        "--reporter=json",
+        f"--outputFile={CHECK_DIR / 'unit.json'}",
+    ]
+    commands = [
+        ([npm, "run", stage, *(report if stage == "test" else [])], f"npm run {stage}")
+        for stage in scripts
+    ]
     return _run_checks(commands, FRONTEND, stopped)
 
 
@@ -142,16 +519,21 @@ def main() -> int:
     parser.add_argument(
         "--parallel", action="store_true", help="overlap Python and frontend checks; e2e runs last"
     )
+    parser.add_argument(
+        "--no-rerun", action="store_true", help="do not rerun a failed unit or pytest stage"
+    )
     args = parser.parse_args()
+    global _rerun
+    _rerun = not args.no_rerun
     both = args.py == args.fe
-    python_commands = [(cmd, " ".join(cmd)) for cmd in PY_CHECKS]
+    _reset_check_dir()
     failed: list[str] = []
     if both and args.parallel:
         npm = shutil.which("npm")
         stopped = Event()
         with ThreadPoolExecutor(max_workers=2) as pool:
             try:
-                python = pool.submit(_run_checks, python_commands, REPO, stopped)
+                python = pool.submit(_python_lane, stopped)
                 frontend = pool.submit(_frontend_lane, npm, stopped)
                 # Join both lanes before e2e: Python lifecycle tests also bind port 8765.
                 failed += python.result()
@@ -165,7 +547,7 @@ def main() -> int:
             failed += _frontend_checks(npm, FE_SCRIPTS[-1:])
     else:
         if both or args.py:
-            failed += _run_checks(python_commands, REPO)
+            failed += _python_lane()
         if both or args.fe:
             npm = shutil.which("npm")
             failed += _frontend_checks(npm, FE_SCRIPTS)

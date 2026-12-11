@@ -33,7 +33,7 @@
  *
  * Every label asserted here is the `en` catalog row: the harness's Edge asks for English.
  *
- * Run from frontend/ (binds 8765; check it is free first, and build first):
+ * Run from frontend/ (starts its own server on a free port; build first):
  *   npm run e2e -- e2e/scenarios/code/projects.test.ts
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
@@ -43,8 +43,6 @@
 import { execFileSync } from "node:child_process";
 // @ts-expect-error see above
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-// @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
 // @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
@@ -58,7 +56,7 @@ import {
   waitForCount,
   waitForText,
 } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import {
   navigateSidebar,
   newWorktree,
@@ -67,20 +65,19 @@ import {
 } from "../../sidebar-navigation";
 import { addProject } from "./addProject";
 
-/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/vaults/browser.test.ts` does. */
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
-const CODE = join(SCRATCH, "code");
+/** The scratch folder of the server this test starts, set right after the start. */
+let SCRATCH = "";
+let CODE = "";
 /** A second project, for Also in. */
-const OTHER = join(SCRATCH, "other");
+let OTHER = "";
 /** The project's folder under the work home: `<home>/viki-work/<slug>`, one folder per worktree. */
-const WORK = join(SCRATCH, "home", "viki-work", "code");
-const OTHER_WORK = join(SCRATCH, "home", "viki-work", "other");
-const REMOTE = join(SCRATCH, "remote.git");
+let WORK = "";
+let OTHER_WORK = "";
+let REMOTE = "";
 /** Another clone of `origin`, the way a colleague pushes to it. */
-const PEER = join(SCRATCH, "peer");
-const HOOKS = join(SCRATCH, "hooks");
-const MARKER = join(HOOKS, "ran");
+let PEER = "";
+let HOOKS = "";
+let MARKER = "";
 const FIXTURE = "tests/fixtures/claude/code-write.jsonl";
 /** The start of the fixture's reply. */
 const REPLY = "Prime directive";
@@ -89,6 +86,11 @@ const NO_PAGE = "VIKI doesn't know this host's pull request page. Open it on you
 
 let browser: Browser | undefined;
 let server: Server | undefined;
+/** The running server; a test that reads it before the start fails here. */
+function running(): Server {
+  if (!server) throw new Error("the e2e server is not running");
+  return server;
+}
 
 beforeAll(async () => {
   browser = await launchEdge();
@@ -195,7 +197,7 @@ async function openApp(width: number): Promise<Page> {
       new URL(response.url()).pathname === "/api/v2/settings" &&
       response.request().method() === "GET",
   );
-  await page.goto(appUrl());
+  await page.goto(appUrl(running().port));
   await page.waitForSelector('[data-region="shell"]');
   await settings;
   return page;
@@ -214,9 +216,10 @@ const fileHead = (page: Page, name: string): Locator =>
 
 async function browseTheProject(width: number): Promise<void> {
   server = await startServer({ git: true });
+  pathsOf(server.scratch);
   makeBrowseRepository();
   const page = await openApp(width);
-  await addProject(page, CODE);
+  await addProject(page, running().origin, CODE);
 
   // The tree lists the repository's files, never `.env`.
   let files = await projectTab(page, "Files");
@@ -307,9 +310,10 @@ async function closeRunningWork(page: Page, before: number, newest = false): Pro
 
 test("two chats in two worktrees change one file name, the checkout stays clean, and Remove keeps what holds work", async () => {
   server = await startServer({ git: true, fixture: FIXTURE });
+  pathsOf(server.scratch);
   makeSharedRepository();
   const page = await openApp(1440);
-  await addProject(page, CODE);
+  await addProject(page, running().origin, CODE);
 
   // An empty project says so and offers New worktree.
   const tree = await openProjects(page);
@@ -388,9 +392,10 @@ test("two chats in two worktrees change one file name, the checkout stays clean,
 
 test("a worktree's change is reviewed, committed, integrated into main and pushed from its page", async () => {
   server = await startServer({ git: true, fixture: FIXTURE });
+  pathsOf(server.scratch);
   makeIntegrateRepository();
   const page = await openApp(1440);
-  await addProject(page, CODE);
+  await addProject(page, running().origin, CODE);
 
   // A chat in the new worktree: the fake CLI writes shared.txt into the folder it was spawned in.
   await newWorktree(page, "e2e-int");
@@ -434,7 +439,7 @@ test("a worktree's change is reviewed, committed, integrated into main and pushe
   await review.getByRole("button", { name: `Push ${branch}` }).click();
   await waitForText(page, '[aria-label="Push"] [role="status"]', `Pushed ${branch} to origin.`);
   await page.getByText(NO_PAGE, { exact: true }).waitFor();
-  expect(await openedUrls()).toEqual([]);
+  expect(await openedUrls(server.port)).toEqual([]);
 
   // The project's own checkout: push main.
   await review.locator(".review-bar select").selectOption({ label: "This folder" });
@@ -467,9 +472,10 @@ test("a worktree's change is reviewed, committed, integrated into main and pushe
 
 test("Add project… registers a folder and Trust lands on its Settings tab, focused", async () => {
   server = await startServer({ git: true });
+  pathsOf(server.scratch);
   makeSharedRepository();
   const page = await openApp(1440);
-  const project = await addProject(page, CODE, { checkFocus: true });
+  const project = await addProject(page, running().origin, CODE, { checkFocus: true });
 
   // The Settings tab holds the project's own controls.
   await project.getByRole("switch", { name: "Share with vault chats", exact: true }).waitFor();
@@ -502,11 +508,12 @@ async function openNewWorktreeDialog(page: Page, project: string): Promise<Locat
 
 test("Also in makes one named worktree in two trusted projects, each on viki/<name>, and opens one chat", async () => {
   server = await startServer({ git: true, fixture: FIXTURE });
+  pathsOf(server.scratch);
   makeSharedRepository();
   makeOtherRepository();
   const page = await openApp(1440);
-  await addProject(page, CODE);
-  await addProject(page, OTHER);
+  await addProject(page, running().origin, CODE);
+  await addProject(page, running().origin, OTHER);
 
   // Also in lists one checkbox per other trusted project, and only while Start from is the
   // current checkout.
@@ -558,7 +565,7 @@ test("Also in makes one named worktree in two trusted projects, each on viki/<na
 
 /** The project ids vault chats share: the effective `chat.workspace_ids` setting. */
 async function sharedProjectIds(page: Page): Promise<string[]> {
-  const response = await page.request.get(`${ORIGIN}/api/v2/settings`, {
+  const response = await page.request.get(`${running().origin}/api/v2/settings`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` },
   });
   const { effective } = (await response.json()) as { effective: Record<string, unknown> };
@@ -568,9 +575,10 @@ async function sharedProjectIds(page: Page): Promise<string[]> {
 
 test("the Share with vault chats switch writes the setting, shows the count and the header chip, and turning it off clears them", async () => {
   server = await startServer({ git: true });
+  pathsOf(server.scratch);
   makeSharedRepository();
   const page = await openApp(1440);
-  const project = await addProject(page, CODE);
+  const project = await addProject(page, running().origin, CODE);
   const chip = project.locator(".worktree-head .chip", { hasText: "Shared with vault chats" });
   const share = (checked: boolean) =>
     project.getByRole("switch", { name: "Share with vault chats", exact: true, checked });
@@ -650,13 +658,14 @@ async function moreItem(page: Page, worktree: Locator, item: string): Promise<vo
 
 test("New worktree fetches and starts from origin/main; Update from base merges it, a conflict needs you, and Abort merge returns the stage", async () => {
   server = await startServer({ git: true, fixture: FIXTURE });
+  pathsOf(server.scratch);
   makeRemoteRepository();
   const base = git("rev-parse", "main").trim();
   const first = peerPush("remote.txt", "from the peer\n", "peer one");
   const worktreeDir = join(WORK, "e2e-sync");
   const here = (...args: string[]) => gitIn(worktreeDir, ...args);
   const page = await openApp(1440);
-  await addProject(page, CODE);
+  await addProject(page, running().origin, CODE);
 
   // New worktree runs the fetch first: the project's remote-tracking copy and the new branch both
   // sit on the peer's commit, while the project's own `main` has not moved.
@@ -722,3 +731,16 @@ test("New worktree fetches and starts from origin/main; Update from base merges 
   expect(readFileSync(join(worktreeDir, "shared.txt"), "utf-8")).toBe("the worktree's line\n");
   await page.close();
 }, 240_000);
+
+/** Point the paths at the scratch folder of the server just started. */
+function pathsOf(scratch: string): void {
+  SCRATCH = scratch;
+  CODE = join(SCRATCH, "code");
+  OTHER = join(SCRATCH, "other");
+  WORK = join(SCRATCH, "home", "viki-work", "code");
+  OTHER_WORK = join(SCRATCH, "home", "viki-work", "other");
+  REMOTE = join(SCRATCH, "remote.git");
+  PEER = join(SCRATCH, "peer");
+  HOOKS = join(SCRATCH, "hooks");
+  MARKER = join(HOOKS, "ran");
+}

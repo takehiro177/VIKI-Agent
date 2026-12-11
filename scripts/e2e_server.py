@@ -28,14 +28,32 @@ reviewed fixture version; default harness runs retain their read-only existing v
 `--model-connections` also requires scratch mode and a repository fixture. It uses the fixture
 version for ordinary model-connection replays, without the Bot vault bootstrap.
 
-Binds config.PORT itself, as the launcher does, at the top of `main` once the token is checked:
-before the scratch folder is cleared, the config loaded, the store opened or anything registered,
-so an already-taken port refuses with nothing touched instead of starting a lifespan against the
-data folder of whichever process (a live VIKI Agent, or another harness run) holds it. Prints
-"listening" on stdout once everything is built, just before serving the bound socket; on a taken
-port it prints one line to stderr instead, and nothing to stdout, and exits 3. The caller should
-still poll an authenticated route once it sees "listening", which proves the lifespan has finished
-and that the server answering holds this run's token.
+Binds its port itself, as the launcher does, at the top of `main` once the token and flags are
+checked: before the scratch folder is cleared, the config loaded, the store opened or anything
+registered, so an already-taken port refuses with nothing touched instead of starting a lifespan
+against the data folder of whichever process (a live VIKI Agent, or another harness run) holds it.
+Prints "listening" on stdout once everything is built, just before serving the bound socket; on a
+taken port it prints one line to stderr instead, and nothing to stdout, and exits 3. The caller
+should still poll an authenticated route once it sees "listening", which proves the lifespan has
+finished and that the server answering holds this run's token.
+
+The port is config.PORT unless `--port N` says otherwise, and `0` asks the OS for a free one. Any
+other port needs `--scratch` (exit 2 before anything is bound): without it this script serves the
+owner's real data folder, and the fixed port is what stops it starting beside the owner's running
+app. Off config.PORT the run differs from a default one in three ways, all in this process only:
+`server.ALLOWED_HOSTS` and `server.ORIGINS` are replaced by that port's `127.0.0.1` and `localhost`
+pairs before any app is built, so it admits its own port and refuses config.PORT; its scratch
+folder is `SCRATCH/<port>` rather than SCRATCH, and before creating it the run removes sibling
+port folders whose port it can bind itself (so no live run holds it); and the ready line is
+`listening {"port": N, "scratch": "<absolute path>"}`. Per-port mode follows the request: a
+`--port 0` run is never a default run, whatever port the OS hands it. The product (`viki-agent`)
+still binds and admits config.PORT only, and so does every run of this script without
+`--scratch`, the live smoke run (`npm run live`) included.
+
+Accepted limit: a default-port `--scratch` run still clears the whole scratch root, live per-port
+runs' folders included, and so does a checkout from before per-port folders existed. The harness
+callers always pass a port, so this takes a hand-started default run, or an older checkout, while
+port 8765 is free.
 
 Two things a test cannot otherwise see are made visible here, and only here (`create_app` itself
 is untouched, and this file is never installed as a script):
@@ -145,14 +163,38 @@ def main(argv: list[str] | None = None) -> int:
     ):
         print(refusal, file=sys.stderr)
         return 2
+    if not 0 <= args.port <= 65535:
+        print(f"--port {args.port} is outside 0-65535.", file=sys.stderr)
+        return 2
+    if args.port != config.PORT and not args.scratch:
+        # Without --scratch this run serves the owner's real data folder, and the fixed port is
+        # what stops it starting beside the owner's running app.
+        print(f"--port {args.port} needs --scratch.", file=sys.stderr)
+        return 2
     # The launcher's own order: own the port before anything is deleted, opened or registered, so
     # a taken port refuses with nothing touched — no scratch folder cleared, no store opened.
-    sock = _listen(config.HOST, config.PORT)
+    sock = _listen(config.HOST, args.port)
     if sock is None:
-        print(f"port {config.PORT} is taken: another VIKI or harness is running", file=sys.stderr)
+        print(f"port {args.port} is taken: another VIKI or harness is running", file=sys.stderr)
         return 3
+    port = args.port or sock.getsockname()[1]
+    root = SCRATCH
+    served: dict[str, Any] = {}
+    if args.port != config.PORT:  # the request, not the result: `--port 0` is never a default run
+        # Read per request by SecurityMiddleware and when each app is built, so set before either
+        # app below exists; nothing under src/ changes. If a refactor ever captured them earlier,
+        # this server would refuse its own port: it fails closed and never admits a foreign host.
+        # Known limit: llm/gateway.py and app/agent_grants.py still hand child processes a :8765
+        # URL. No browser scenario follows one today; a scenario that does must thread the port
+        # through first.
+        server.ALLOWED_HOSTS = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
+        server.ORIGINS = frozenset({f"http://127.0.0.1:{port}", f"http://localhost:{port}"})
+        root = SCRATCH / str(port)
+        # Only off the default port: a default run calls `_serve(app, sock)` exactly as before.
+        served = {"port": port, "scratch": root}
     if args.scratch:
         _scratch(
+            root,
             args.fixture,
             dirty=args.dirty,
             no_vault=args.no_vault,
@@ -223,7 +265,9 @@ def main(argv: list[str] | None = None) -> int:
         # read-only recovery shell instead of nothing. `--damaged-store` is the only way an
         # end-to-end run reaches it.
         return _serve(
-            _recovery_app(cfg, token, readiness, log_file=log_file, refusal=exc.code), sock
+            _recovery_app(cfg, token, readiness, log_file=log_file, refusal=exc.code),
+            sock,
+            **served,
         )
     # A registration is what makes the scratch vault this run's workspace: the CLI does not
     # decide it, and config.load() does not ask the folder for a CLAUDE.md.
@@ -244,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         ).create(
             str(uuid.uuid4()),
             "Bot test vault",
-            str(SCRATCH / "workspaces"),
+            str(root / "workspaces"),
             "vault",
             "en",
             False,
@@ -328,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     # Before the static Mount at "/", which matches everything and would answer these first.
     app.router.routes[:0] = _test_routes(token, opened, written, previews)
-    return _serve(app, sock)
+    return _serve(app, sock, **served)
 
 
 def _recovery_app(
@@ -363,22 +407,29 @@ def _recovery_app(
     )
 
 
-def _serve(app: Any, sock: socket.socket) -> int:
+def _serve(
+    app: Any, sock: socket.socket, port: int = config.PORT, scratch: Path | None = None
+) -> int:
     """Print the readiness line and serve the socket `main` bound, until killed.
 
     `main` owns the socket first (the launcher's own `_listen`), so a port already held by a live
     app or another harness run was refused there, before any scratch folder, store or workspace
     was touched, instead of starting the ASGI lifespan — and any startup sweep it runs — against
     that other process's own data folder. "listening" means bound: the caller may poll the moment
-    it sees the line.
+    it sees the line. A per-port run (`main` passes `scratch`) carries the port and the scratch
+    folder as JSON after the word: `listening {"port": N, "scratch": "<absolute path>"}`.
     """
-    print("listening", flush=True)
+    if scratch is None:
+        print("listening", flush=True)
+    else:
+        ready = {"port": port, "scratch": str(scratch.absolute())}
+        print(f"listening {json.dumps(ready)}", flush=True)
     uvicorn.Server(
         uvicorn.Config(
             app,
             host=config.HOST,  # run() below serves the bound socket, so uvicorn never binds
             # this host itself
-            port=config.PORT,
+            port=port,
             ws_max_size=server.WS_MAX_SIZE,
             access_log=False,
             log_level="warning",
@@ -389,6 +440,12 @@ def _serve(app: Any, sock: socket.socket) -> int:
 
 def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=config.PORT,
+        help=f"with --scratch: the loopback port, 0 for a free one (default {config.PORT})",
+    )
     parser.add_argument("--fixture", default="", help="replay script for the fake CLI (.jsonl)")
     parser.add_argument(
         "--dirty",
@@ -644,7 +701,7 @@ class _RecordingChild:
 # the way in also means a run never inherits the last run's state.json. On Windows this is the
 # per-user temp directory; on POSIX the fixed deny set (workspaces.SYSTEM_DENY) refuses /tmp and
 # /private, so this sits under the real home's cache directory instead, read here — before HOME
-# is replaced below.
+# is replaced below. A run off config.PORT uses its own `SCRATCH/<port>` folder instead.
 SCRATCH = (
     Path(tempfile.gettempdir()) / "viki-e2e"
     if sys.platform == "win32"
@@ -652,13 +709,56 @@ SCRATCH = (
 )
 
 
-def _bot_scratch_is_safe() -> bool:
-    # The only recursive cleanup target is the explicitly named harness root, without aliases.
+def _bot_scratch_is_safe(root: Path | None = None) -> bool:
+    # The only recursive cleanup target is the explicitly named harness root, without aliases,
+    # or, for a per-port run, its own port folder directly under that root.
     return (
         SCRATCH.is_absolute()
         and SCRATCH.name == "viki-e2e"
         and SCRATCH.resolve() == SCRATCH.absolute()
+        and (root is None or root == SCRATCH or _is_port_folder(root))
     )
+
+
+def _is_port_folder(path: Path) -> bool:
+    """A per-port run's folder: directly under SCRATCH, named by its port's decimal digits, not
+    a link, and resolving directly under SCRATCH's own resolved path."""
+    name = path.name
+    return (
+        path.parent == SCRATCH
+        and name.isascii()
+        and name.isdigit()
+        and str(int(name)) == name
+        and 0 < int(name) < 65536
+        and not path.is_symlink()
+        and not path.is_junction()
+        and path.resolve().parent == SCRATCH.resolve()
+    )
+
+
+def _reap_stale_port_folders(keep: Path) -> None:
+    """Remove the per-port folders whose server is gone; `keep` is this run's own.
+
+    A server binds its port before it creates its folder and holds it until it exits, so a port
+    this process can bind itself means the run that made the folder is gone. The probe binds a
+    fresh socket with no reuse option and closes it at once (a bind answers at once, where a
+    refused loopback connect takes about 2 s on Windows); any bind error — in use, in TIME_WAIT,
+    anything else — keeps the folder, and so does every name `_is_port_folder` rejects. SCRATCH
+    itself is never removed here, and a SCRATCH that is itself a link is not searched.
+    """
+    if SCRATCH.is_symlink() or SCRATCH.is_junction() or not SCRATCH.is_dir():
+        return
+    for child in SCRATCH.iterdir():
+        if child == keep or not _is_port_folder(child) or not child.is_dir():
+            continue
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            probe.bind((config.HOST, int(child.name)))
+        except OSError:
+            continue  # still held, or unknown: kept
+        finally:
+            probe.close()
+        shutil.rmtree(child, ignore_errors=True)
 
 
 def _bot_mode_error(args: argparse.Namespace, env: Mapping[str, str]) -> str | None:
@@ -696,6 +796,7 @@ def _synthetic_replay_error(
 
 
 def _scratch(
+    root: Path,
     fixture: str,
     dirty: bool = False,
     no_vault: bool = False,
@@ -707,6 +808,10 @@ def _scratch(
     Written before config.load and before the env scrub, because both read os.environ — and
     because `claude_home` comes from Path.home(), which only USERPROFILE (Windows) or HOME
     (POSIX) can move.
+
+    `root` is SCRATCH on the default port, or this run's `SCRATCH/<port>` folder on another
+    one; only `root` is cleared. A per-port run first reaps sibling port folders whose server is
+    gone (`_reap_stale_port_folders`) and refuses a `root` that `_is_port_folder` rejects.
 
     `dirty` makes the scratch vault a git repository with one uncommitted file. It is the
     only way to reach the surfaces that talk about uncommitted changes at all: rails.py reports
@@ -723,16 +828,22 @@ def _scratch(
     On POSIX only HOME is rewired: there are no per-account TEMP/LOCALAPPDATA/APPDATA variables
     to point elsewhere, and nothing else in the app reads them off this OS.
     """
-    if bots and not _bot_scratch_is_safe():
+    if bots and not _bot_scratch_is_safe(root):
         raise ValueError("unsafe Bot scratch root")
-    shutil.rmtree(SCRATCH, ignore_errors=True)
-    parent = SCRATCH / "workspaces" if bots else SCRATCH
+    if root != SCRATCH:
+        # A linked SCRATCH aliases both sides of `_is_port_folder`'s resolve check alike, so it
+        # is refused here outright.
+        if SCRATCH.is_symlink() or SCRATCH.is_junction() or not _is_port_folder(root):
+            raise ValueError("unsafe per-port scratch folder")
+        _reap_stale_port_folders(keep=root)
+    shutil.rmtree(root, ignore_errors=True)
+    parent = root / "workspaces" if bots else root
     if bots:
         parent.mkdir(parents=True, exist_ok=True)
         resolved = parent.resolve()
-        if resolved != parent.absolute() or not resolved.is_relative_to(SCRATCH.resolve()):
+        if resolved != parent.absolute() or not resolved.is_relative_to(root.resolve()):
             raise ValueError("unsafe Bot workspace parent")
-    vault, home, data = parent / "vault", SCRATCH / "home", SCRATCH / "data"
+    vault, home, data = parent / "vault", root / "home", root / "data"
     common_env = {
         "VIKI_DATA_DIR": str(data),
         "VIKI_CLAUDE_CLI": sys.executable,

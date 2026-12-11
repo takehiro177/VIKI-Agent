@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
+import json
 import os
+import re
 import signal
 import sys
 import threading
 import time
 from concurrent.futures import Future
 from pathlib import Path
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -18,19 +22,62 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
 import check  # noqa: E402
+import linux_results  # noqa: E402
 
 HANG_GUARD_S = 30  # a process starts slowly under a parallel run's load
 NPM = "test-npm"
+PYTEST_COMMAND = [
+    "pytest",
+    *("-q", "-n", "auto", "--maxprocesses", "12", "--dist", "load"),
+    "--junitxml=.check/pytest.xml",
+]
+PYTEST_RERUN = ["pytest", "-q", "--lf", "--lfnf=none"]
 PY_COMMANDS = [
     ["ruff", "check", "src", "tests", "scripts"],
     ["ruff", "format", "--check", "src", "tests", "scripts"],
     ["pyright", "--pythonplatform", "Windows"],
     ["pyright", "-p", "pyright-posix.json", "--pythonplatform", "Linux"],
     ["pyright", "-p", "pyright-posix.json", "--pythonplatform", "Darwin"],
-    ["pytest", "-q", "-n", "auto", "--maxprocesses", "12", "--dist", "load"],
+    PYTEST_COMMAND,
 ]
-FE_COMMANDS = [[NPM, "run", stage] for stage in ("lint", "typecheck", "test", "build", "e2e")]
+FE_COMMANDS = [
+    [NPM, "run", stage] for stage in ("lint", "typecheck", "test:docs", "test", "build", "e2e")
+]
 DESKTOP_COMMANDS = [[NPM, "run", stage] for stage in ("lint", "test")]
+
+
+def _unit_command(report: Path) -> list[str]:
+    return [
+        NPM,
+        *("run", "test", "--", "--reporter=default", "--reporter=json"),
+        f"--outputFile={report}",
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _isolated_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Logs go to a private folder, not the repo's .check; the environment's pytest options (the
+    # lead's runs set some) must not change the command main builds; no rerun may read the repo's
+    # own pytest cache.
+    monkeypatch.setattr(check, "CHECK_DIR", tmp_path / ".check")
+    monkeypatch.setattr(check, "_log_numbers", itertools.count(1))
+    monkeypatch.setattr(check, "PYTEST_LASTFAILED", tmp_path / "lastfailed")
+    monkeypatch.setattr(check, "_rerun", True)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    FE_COMMANDS[3] = _unit_command(tmp_path / ".check" / "unit.json")
+
+
+def _fake_runs(monkeypatch: pytest.MonkeyPatch, run) -> None:
+    """Stages run through `run(cmd, cwd) -> bool`: exit 0 when it passes, 1 when it fails."""
+
+    def run_code(cmd: list[str], cwd: Path, watch_disk: bool | None = None) -> int | None:
+        return 0 if run(cmd, cwd) else 1
+
+    monkeypatch.setattr(check, "_run_code", run_code)
+
+
+def _python(code: str) -> list[str]:
+    return [sys.executable, "-c", code]
 
 
 @pytest.mark.parametrize(
@@ -51,20 +98,25 @@ def test_serial_selection_preserves_exact_commands_and_order(
     monkeypatch.setattr(sys, "argv", ["check.py", *args])
     npm = Mock(return_value=NPM)
     monkeypatch.setattr(check.shutil, "which", npm)
-    executor = Mock(side_effect=AssertionError("serial mode started a worker"))
-    monkeypatch.setattr(check, "ThreadPoolExecutor", executor, raising=False)
+    # Serial mode starts no lane worker; only the Python lane's four overlapped stages use a pool.
+    executor = Mock(side_effect=check.ThreadPoolExecutor)
+    monkeypatch.setattr(check, "ThreadPoolExecutor", executor)
 
     def run(cmd: list[str], cwd: Path) -> bool:
         calls.append((cmd, cwd))
         return True
 
-    monkeypatch.setattr(check, "_run", run)
+    _fake_runs(monkeypatch, run)
     assert check.main() == 0
-    assert calls == [(cmd, check.REPO) for cmd in PY_COMMANDS if python] + [
+    # The Python lane's last four stages overlap, so their start order is not fixed.
+    python_calls = [cmd for cmd, cwd in calls if cwd == check.REPO]
+    assert python_calls[:2] == (PY_COMMANDS[:2] if python else [])
+    assert sorted(python_calls[2:]) == (sorted(PY_COMMANDS[2:]) if python else [])
+    assert calls[len(python_calls) :] == [
         (cmd, check.FRONTEND) for cmd in FE_COMMANDS if frontend
     ] + [(cmd, check.DESKTOP) for cmd in DESKTOP_COMMANDS if frontend]
     assert capsys.readouterr().out.endswith("All checks passed.\n")
-    executor.assert_not_called()
+    assert executor.call_args_list == ([call(max_workers=4)] if python else [])
     if frontend:
         npm.assert_called_once_with("npm")
     else:
@@ -76,19 +128,20 @@ def test_stage_failures_aggregate_without_skipping_checks(
     parallel: bool, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     calls: list[tuple[list[str], Path]] = []
-    monkeypatch.setattr(sys, "argv", ["check.py", *(["--parallel"] if parallel else [])])
+    argv = ["check.py", "--no-rerun", *(["--parallel"] if parallel else [])]
+    monkeypatch.setattr(sys, "argv", argv)
     monkeypatch.setattr(check.shutil, "which", Mock(return_value=NPM))
 
     def run(cmd: list[str], cwd: Path) -> bool:
         calls.append((cmd, cwd))
         return False
 
-    monkeypatch.setattr(check, "_run", run)
+    _fake_runs(monkeypatch, run)
     assert check.main() == 1
-    assert [cmd for cmd, cwd in calls if cwd == check.REPO] == PY_COMMANDS
+    assert sorted(cmd for cmd, cwd in calls if cwd == check.REPO) == sorted(PY_COMMANDS)
     assert [cmd for cmd, cwd in calls if cwd == check.FRONTEND] == FE_COMMANDS
     assert [cmd for cmd, cwd in calls if cwd == check.DESKTOP] == DESKTOP_COMMANDS
-    fe_labels = [f"npm run {cmd[-1]}" for cmd in FE_COMMANDS]
+    fe_labels = [f"npm run {cmd[2]}" for cmd in FE_COMMANDS]
     desktop_labels = [f"desktop npm run {cmd[-1]}" for cmd in DESKTOP_COMMANDS]
     # Serial runs desktop after all of FE_COMMANDS (e2e included). Parallel runs desktop inside
     # the frontend worker, after FE_COMMANDS[:-1] but before the e2e join, so e2e is last there.
@@ -112,9 +165,9 @@ def test_missing_npm_is_one_failure_and_python_still_runs(
         calls.append((cmd, cwd))
         return True
 
-    monkeypatch.setattr(check, "_run", run)
+    _fake_runs(monkeypatch, run)
     assert check.main() == 1
-    assert calls == ([] if "--fe" in args else [(cmd, check.REPO) for cmd in PY_COMMANDS])
+    assert sorted(cmd for cmd, cwd in calls) == ([] if "--fe" in args else sorted(PY_COMMANDS))
     assert capsys.readouterr().out.endswith("FAILED: npm not found\n")
     npm.assert_called_once_with("npm")
 
@@ -133,7 +186,9 @@ def test_parallel_lanes_overlap_and_join_before_e2e(
     original_result = Future.result
 
     def result(self, timeout=None):
-        joining.set()
+        # Only the runner's own join counts: the Python lane also waits on its overlapped stages.
+        if threading.current_thread() is threading.main_thread():
+            joining.set()
         return original_result(self, timeout)
 
     monkeypatch.setattr(Future, "result", result)
@@ -160,9 +215,9 @@ def test_parallel_lanes_overlap_and_join_before_e2e(
                 joining.set()  # release workers even if the barrier is broken by a mutant
         return True
 
-    monkeypatch.setattr(check, "_run", run)
+    _fake_runs(monkeypatch, run)
     assert check.main() == 0
-    assert [cmd for cmd, cwd in calls if cwd == check.REPO] == PY_COMMANDS
+    assert sorted(cmd for cmd, cwd in calls if cwd == check.REPO) == sorted(PY_COMMANDS)
     assert [cmd for cmd, cwd in calls if cwd == check.FRONTEND] == FE_COMMANDS
     assert [cmd for cmd, cwd in calls if cwd == check.DESKTOP] == DESKTOP_COMMANDS
     assert calls[-1] == (FE_COMMANDS[-1], check.FRONTEND)
@@ -222,7 +277,7 @@ def test_abnormal_exit_stops_new_parallel_stages(
         assert frontend_started.wait(HANG_GUARD_S)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(check, "_run", run)
+    _fake_runs(monkeypatch, run)
     if failure == "interrupt":
         monkeypatch.setattr(Future, "result", interrupt)
     with pytest.raises(KeyboardInterrupt if failure == "interrupt" else OSError):
@@ -233,73 +288,742 @@ def test_abnormal_exit_stops_new_parallel_stages(
     assert set(killed) == set(registered)
 
 
-@pytest.mark.parametrize(("returncode", "passed", "label"), [(0, True, "PASS"), (3, False, "FAIL")])
-def test_run_reports_result_and_elapsed_time_without_capturing_output(
-    returncode: int, passed: bool, label: str, monkeypatch: pytest.MonkeyPatch, capsys
+def test_python_lane_runs_ruff_in_turn_then_the_other_four_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[tuple[str, int]] = []
+    overlap = threading.Barrier(4)
+    finished = [threading.Event() for _ in PY_COMMANDS]
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        index = PY_COMMANDS.index(cmd)
+        events.append(("start", index))
+        if index >= 2:
+            overlap.wait(HANG_GUARD_S)  # all four stages are running together, or this times out
+            if index < len(PY_COMMANDS) - 1:
+                # Finish in reverse order, so the reported order cannot be the finishing order.
+                assert finished[index + 1].wait(HANG_GUARD_S)
+        events.append(("end", index))
+        finished[index].set()
+        return False
+
+    _fake_runs(monkeypatch, run)
+    assert check._python_lane() == [" ".join(cmd) for cmd in PY_COMMANDS]
+    assert events[:4] == [("start", 0), ("end", 0), ("start", 1), ("end", 1)]
+    assert [index for kind, index in events[4:] if kind == "end"] == [5, 4, 3, 2]
+
+
+def test_pytest_writes_junit_and_adds_no_basetemp(monkeypatch: pytest.MonkeyPatch) -> None:
+    cmd, label = check._python_commands()[-1]
+    assert cmd == PYTEST_COMMAND
+    assert label.startswith("pytest ")  # scripts/linux_results.py reads a pytest label by prefix
+    assert check.PY_CHECKS[-1] == PYTEST_COMMAND[:-1]  # building the command leaves the list alone
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-rfEsp --basetemp=C:/work/pt")  # theirs, not ours
+    assert check._python_commands()[-1][0] == PYTEST_COMMAND
+
+
+@pytest.mark.parametrize(("exit_code", "passed", "label"), [(0, True, "PASS"), (3, False, "FAIL")])
+def test_run_tees_output_to_the_console_and_a_log_and_reports_the_result(
+    exit_code: int, passed: bool, label: str, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     monkeypatch.setattr(check, "_running", set())
-    cmd = ["test-command", "argument"]
-    clock = Mock(side_effect=[12.0, 14.25])
-    stage = Mock()
+    original_wait = check._wait
 
-    def wait(timeout: float) -> int:
+    def wait(*args):
         # Pins that _run keeps the stage in _running while it waits: a mutant that deletes
         # _running.add(process) would otherwise pass every test here, and main's --parallel
         # cleanup would then kill nothing on an abnormal exit.
-        assert check._running == {stage}
-        return returncode
+        assert len(check._running) == 1
+        return original_wait(*args)
 
-    stage.wait = Mock(side_effect=wait)
-    popen = Mock(return_value=stage)
-    monkeypatch.setattr(check, "perf_counter", clock, raising=False)
-    monkeypatch.setattr(check.subprocess, "Popen", popen)
+    monkeypatch.setattr(check, "_wait", wait)
+    code = "import sys; print('to stdout'); print('to stderr', file=sys.stderr); sys.exit({})"
+    cmd = _python(code.format(exit_code))
     assert check._run(cmd, check.REPO) is passed
-    popen.assert_called_once_with(cmd, cwd=check.REPO, start_new_session=sys.platform != "win32")
-    stage.wait.assert_called_once_with(timeout=check.STAGE_LIMIT_S)
-    assert (
-        capsys.readouterr().out
-        == f"\n$ test-command argument\n[{label}] test-command argument (2.25s)\n"
+    [log] = check.CHECK_DIR.glob("01-*.log")
+    assert sorted(log.read_text(encoding="utf-8").splitlines()) == ["to stderr", "to stdout"]
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == ["", f"$ {' '.join(cmd)}"]
+    assert sorted(lines[2:4]) == ["to stderr", "to stdout"]
+    assert len(lines) == 5
+    assert re.fullmatch(
+        rf"\[{label}\] {re.escape(' '.join(cmd))} \(\d+\.\d\ds\) {re.escape(str(log))}", lines[4]
     )
-    assert clock.call_count == 2
     assert check._running == set()
 
 
-def test_a_stage_past_the_limit_is_killed_and_fails(
+def test_a_silent_stage_is_killed_as_hung(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    monkeypatch.setattr(check, "IDLE_LIMIT_S", 0.5)
+    monkeypatch.setattr(check, "POLL_S", 0.05)
+    cmd = _python("import time; time.sleep(60)")
+    started = time.monotonic()
+    assert check._run(cmd, check.REPO) is False
+    assert time.monotonic() - started < HANG_GUARD_S  # the 60 s sleep was cut short
+    lines = capsys.readouterr().out.splitlines()
+    assert f"[HUNG] {' '.join(cmd)} wrote no output for 0.5s: killed its process tree" in lines
+    assert lines[-1].startswith(f"[FAIL] {' '.join(cmd)} (")
+
+
+def test_a_stage_that_keeps_writing_is_not_hung(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The idle limit counts silence, not run time: this stage outlives the limit by writing often.
+    monkeypatch.setattr(check, "IDLE_LIMIT_S", 4)
+    monkeypatch.setattr(check, "POLL_S", 0.05)
+    code = "import time\nfor _ in range(14):\n    print('beat', flush=True)\n    time.sleep(0.4)\n"
+    assert check._run(_python(code), check.REPO) is True
+
+
+def test_a_stage_past_the_total_limit_is_killed_with_its_children_and_fails(
     monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
+    # The stage keeps writing, so only the total limit can stop it. Its child holds the output
+    # pipe open; a runner that waited for the pipe to close would never return.
+    monkeypatch.setattr(check, "TOTAL_LIMIT_S", 1)
+    monkeypatch.setattr(check, "POLL_S", 0.05)
+    code = (
+        "import subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "while True:\n"
+        "    print('tick', flush=True)\n"
+        "    time.sleep(0.1)\n"
+    )
+    cmd = _python(code)
+    started = time.monotonic()
+    assert check._run(cmd, check.REPO) is False
+    assert time.monotonic() - started < HANG_GUARD_S
+    out = capsys.readouterr().out  # the command text holds newlines here, so compare whole text
+    assert f"[TIMEOUT] {' '.join(cmd)} ran past 1s: killed its process tree\n" in out
+    assert f"\n[FAIL] {' '.join(cmd)} (" in out
+
+
+def test_a_stage_that_writes_bytes_that_are_not_utf8_still_ends_with_its_last_line(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # The tee decodes with "replace". A strict decoder would end the tee thread at the first bad
+    # byte; the pipe would fill, the stage would block on its write, and only the idle limit (cut
+    # short here) would end it, with no exit code.
+    monkeypatch.setattr(check, "IDLE_LIMIT_S", 4)
+    monkeypatch.setattr(check, "POLL_S", 0.05)
+    code = (
+        "import sys\n"
+        "out = sys.stdout.buffer\n"
+        "out.write(b'\\xff\\xfe\\n')\n"
+        "for _ in range(2000):\n"
+        "    out.write(b'x' * 99 + b'\\n')\n"  # about 200 KB: far more than a pipe holds
+        "out.write(b'last line')\n"  # no newline
+        "out.flush()\n"
+    )
+    assert check._run_code(_python(code), check.REPO) == 0
+    [log] = check.CHECK_DIR.glob("01-*.log")
+    assert log.read_bytes() == b"\xff\xfe\n" + (b"x" * 99 + b"\n") * 2000 + b"last line"
+    assert "last line" in capsys.readouterr().out.splitlines()
+
+
+# The grandchild holds the stage's output pipe and waits for a release file (or six seconds), then
+# leaves a file behind.
+_WAITS_FOR_RELEASE = (
+    "import sys, time\n"
+    "from pathlib import Path\n"
+    "release, done = Path(sys.argv[1]), Path(sys.argv[2])\n"
+    "end = time.monotonic() + 6\n"
+    "while not release.exists() and time.monotonic() < end:\n"
+    "    time.sleep(0.05)\n"
+    "done.write_text('done', encoding='utf-8')\n"
+)
+_LAUNCH_AND_EXIT = "import subprocess, sys\nsubprocess.Popen([sys.executable, *sys.argv[1:]])\n"
+
+
+def test_a_stage_that_exits_does_not_wait_for_a_grandchild_that_holds_its_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The pump join is bounded by PUMP_JOIN_S: an unbounded join would return only when the
+    # grandchild ended, and `done` would then exist.
+    monkeypatch.setattr(check, "PUMP_JOIN_S", 0.2)
+    grandchild = tmp_path / "grandchild.py"
+    grandchild.write_text(_WAITS_FOR_RELEASE, encoding="utf-8")
+    release, done = tmp_path / "release", tmp_path / "done"
+    cmd = [*_python(_LAUNCH_AND_EXIT), str(grandchild), str(release), str(done)]
+    try:
+        assert check._run_code(cmd, check.REPO) == 0
+        assert not done.exists(), "the stage waited for its grandchild"
+    finally:
+        release.write_text("go", encoding="utf-8")
+        deadline = time.monotonic() + HANG_GUARD_S
+        while not done.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)  # polls real OS state: leave no grandchild behind
+
+
+def test_an_interrupted_overlap_kills_every_stage_still_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No `stopped` flag here, as on plain --py: the cleanup does not depend on it.
     monkeypatch.setattr(check, "_running", set())
-    cmd = ["test-command", "argument"]
-    clock = Mock(side_effect=[12.0, 14.25])
-    stage = Mock()
-    stage.wait = Mock(side_effect=check.subprocess.TimeoutExpired(cmd, check.STAGE_LIMIT_S))
-    monkeypatch.setattr(check, "perf_counter", clock, raising=False)
-    monkeypatch.setattr(check.subprocess, "Popen", Mock(return_value=stage))
+    commands = [([f"stage{index}"], f"stage{index}") for index in range(3)]
+    started = threading.Barrier(3)
+    release = threading.Event()
+    registered: list[Mock] = []
     killed: list[object] = []
     monkeypatch.setattr(check, "_kill_tree", killed.append)
-    assert check._run(cmd, check.REPO) is False
-    assert killed == [stage]
-    assert capsys.readouterr().out == (
-        "\n$ test-command argument\n"
-        f"[TIMEOUT] test-command argument ran past {check.STAGE_LIMIT_S}s:"
-        " killed its process tree\n"
-        "[FAIL] test-command argument (2.25s)\n"
-    )
+    original_shutdown = check.ThreadPoolExecutor.shutdown
+
+    def shutdown(self, *args, **kwargs):
+        release.set()  # let the other stages end only after the cleanup has run
+        return original_shutdown(self, *args, **kwargs)
+
+    monkeypatch.setattr(check.ThreadPoolExecutor, "shutdown", shutdown)
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        stage = Mock()
+        registered.append(stage)
+        check._running.add(stage)  # what a real stage does while it runs
+        started.wait(HANG_GUARD_S)
+        if cmd == ["stage0"]:
+            raise KeyboardInterrupt
+        assert release.wait(HANG_GUARD_S)
+        check._running.discard(stage)
+        return True
+
+    _fake_runs(monkeypatch, run)
+    with pytest.raises(KeyboardInterrupt):
+        check._run_overlapped(commands, check.REPO)
+    assert len(registered) == 3
+    assert set(killed) == set(registered)
 
 
 def test_an_interrupt_kills_the_running_stage_and_propagates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(check, "_running", set())
-    cmd = ["test-command"]
-    stage = Mock()
-    stage.wait = Mock(side_effect=KeyboardInterrupt)
-    monkeypatch.setattr(check.subprocess, "Popen", Mock(return_value=stage))
-    killed: list[object] = []
-    monkeypatch.setattr(check, "_kill_tree", killed.append)
+    stages: list[check.subprocess.Popen[bytes]] = []
+    original_kill = check._kill_tree
+
+    def kill(process: check.subprocess.Popen[bytes]) -> None:
+        stages.append(process)
+        original_kill(process)
+
+    monkeypatch.setattr(check, "_kill_tree", kill)
+    monkeypatch.setattr(check, "_wait", Mock(side_effect=KeyboardInterrupt))
     with pytest.raises(KeyboardInterrupt):
-        check._run(cmd, check.REPO)
-    assert killed == [stage]
+        check._run(_python("import time; time.sleep(60)"), check.REPO)
+    [stage] = stages
+    assert stage.poll() is not None
     assert check._running == set()
+
+
+def test_main_empties_the_log_folder_of_files_and_numbers_stage_logs_in_launch_order(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["check.py", "--py"])
+    monkeypatch.setattr(check, "PY_CHECKS", [_python(f"print('stage {i}')") for i in range(6)])
+    (check.CHECK_DIR / "kept").mkdir(parents=True)
+    (check.CHECK_DIR / "kept" / "inner.txt").write_text("keep", encoding="utf-8")
+    (check.CHECK_DIR / "99-old.log").write_text("old", encoding="utf-8")
+    assert check.main() == 0
+    logs = sorted(check.CHECK_DIR.glob("*.log"))
+    assert [log.name[:2] for log in logs] == ["01", "02", "03", "04", "05", "06"]
+    texts = [log.read_text(encoding="utf-8").strip() for log in logs]
+    assert texts[:2] == ["stage 0", "stage 1"]  # the serial stages
+    assert sorted(texts[2:]) == ["stage 2", "stage 3", "stage 4", "stage 5"]
+    assert (check.CHECK_DIR / "kept" / "inner.txt").read_text(encoding="utf-8") == "keep"
+    assert capsys.readouterr().out.endswith("\nAll checks passed.\n")
+
+
+@pytest.mark.parametrize("failing", [False, True])
+def test_the_last_line_is_the_result_line_that_linux_results_reads(
+    failing: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # scripts/linux_results.py `_python_failures` takes the last non-empty line of the Linux
+    # runner's python.log (this script's output under --py), needs it to start with "FAILED: ",
+    # splits it on ", " and treats a label that starts with "pytest " as the pytest stage.
+    monkeypatch.setattr(sys, "argv", ["check.py", "--py"])
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        passed = not failing or cmd[:2] != ["ruff", "check"] and cmd[0] != "pytest"
+        check._echo(f"\n$ {' '.join(cmd)}\n[{'PASS' if passed else 'FAIL'}] {' '.join(cmd)}\n")
+        return passed
+
+    _fake_runs(monkeypatch, run)
+    assert check.main() == (1 if failing else 0)
+    output = capsys.readouterr().out
+    assert output.endswith("\n")
+    last = output.splitlines()[-1]
+    if not failing:
+        assert last == "All checks passed."
+        return
+    assert last == "FAILED: " + ", ".join([" ".join(PY_COMMANDS[0]), " ".join(PYTEST_COMMAND)])
+    (tmp_path / "python.log").write_text(output, encoding="utf-8")
+    (tmp_path / "pytest-first.json").write_text(
+        '{"tests/test_a.py::test_one": true}', encoding="utf-8"
+    )
+    first, still = linux_results._python_failures("check", tmp_path)
+    expected = {"check python: ruff check src tests scripts", "check tests/test_a.py::test_one"}
+    assert first == still == expected
+
+
+def test_a_log_another_check_holds_open_is_skipped_when_the_folder_is_emptied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    check.CHECK_DIR.mkdir(parents=True)
+    busy, idle = check.CHECK_DIR / "01-busy.log", check.CHECK_DIR / "02-idle.log"
+    busy.write_text("held", encoding="utf-8")
+    idle.write_text("old", encoding="utf-8")
+    original = Path.unlink
+
+    def unlink(self: Path, *args, **kwargs) -> None:
+        if self.name == busy.name:
+            raise PermissionError("held open by another check")  # what Windows raises
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    check._reset_check_dir()
+    assert busy.exists()
+    assert not idle.exists()
+
+
+def _failed_unit_report(*, readable: bool = True) -> str:
+    if not readable:
+        return "{not json"
+    frontend = check.REPO / "frontend" / "src"
+    return json.dumps(
+        {
+            "testResults": [
+                {
+                    "name": str(frontend / "a.test.ts"),
+                    "status": "failed",
+                    "assertionResults": [
+                        {"fullName": "A does b", "status": "failed"},
+                        {"fullName": "A is ok", "status": "passed"},
+                    ],
+                },
+                {"name": str(frontend / "b.test.ts"), "status": "failed", "assertionResults": []},
+                {"name": str(frontend / "c.test.ts"), "status": "passed", "assertionResults": []},
+            ]
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("first_ok", "report", "rerun_ok", "passed", "flaky"),
+    [
+        (True, None, None, True, None),
+        (
+            False,
+            "ok",
+            True,
+            True,
+            "FLAKY: frontend/src/a.test.ts > A does b, frontend/src/b.test.ts",
+        ),
+        (False, "ok", False, False, None),
+        (False, "unreadable", None, False, None),
+        (False, "missing", None, False, None),
+    ],
+)
+def test_a_failed_unit_stage_reruns_only_its_failed_files_once(
+    first_ok: bool,
+    report: str | None,
+    rerun_ok: bool | None,
+    passed: bool,
+    flaky: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    cmd = FE_COMMANDS[3]
+    calls: list[list[str]] = []
+
+    def run(command: list[str], cwd: Path) -> bool:
+        calls.append(command)
+        if command is cmd:
+            check._log_path(command).write_text("FAIL a.test.ts\n", encoding="utf-8")
+            if report in ("ok", "unreadable"):
+                text = _failed_unit_report(readable=report == "ok")
+                (check.CHECK_DIR / "unit.json").write_text(text, encoding="utf-8")
+            return first_ok
+        assert rerun_ok is not None
+        return rerun_ok
+
+    _fake_runs(monkeypatch, run)
+    assert check._run_stage(cmd, check.FRONTEND) is passed
+    frontend = check.REPO / "frontend" / "src"
+    rerun = [
+        *cmd[:3],
+        "--",
+        str(frontend / "a.test.ts"),
+        str(frontend / "b.test.ts"),
+        "--no-file-parallelism",
+        "--reporter=default",
+        "--reporter=json",
+        f"--outputFile={check.CHECK_DIR / 'unit-rerun.json'}",
+    ]
+    assert calls == [cmd] + ([rerun] if rerun_ok is not None else [])
+    lines = capsys.readouterr().out.splitlines()
+    assert [line for line in lines if line.startswith("FLAKY")] == ([flaky] if flaky else [])
+
+
+@pytest.mark.parametrize(
+    ("lastfailed", "rerun_ok", "passed", "flaky"),
+    [
+        ('{"tests/test_a.py::test_two": true, "tests/test_a.py::test_one": true}', True, True,
+         "FLAKY: tests/test_a.py::test_one, tests/test_a.py::test_two"),
+        ('{"tests/test_a.py::test_one": true}', False, False, None),
+        ("{not json", None, False, None),
+        ("{}", None, False, None),
+        (None, None, False, None),
+    ],
+)  # fmt: skip
+def test_a_failed_pytest_stage_reruns_its_last_failures_once_without_xdist(
+    lastfailed: str | None,
+    rerun_ok: bool | None,
+    passed: bool,
+    flaky: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    calls: list[list[str]] = []
+
+    def run(command: list[str], cwd: Path) -> bool:
+        calls.append(command)
+        if command is PYTEST_COMMAND and lastfailed is not None:
+            check.PYTEST_LASTFAILED.write_text(lastfailed, encoding="utf-8")  # pytest writes it
+        return command is not PYTEST_COMMAND and rerun_ok is True
+
+    _fake_runs(monkeypatch, run)
+    assert check._run_stage(PYTEST_COMMAND, check.REPO) is passed
+    assert calls == [PYTEST_COMMAND] + ([PYTEST_RERUN] if rerun_ok is not None else [])
+    lines = capsys.readouterr().out.splitlines()
+    assert [line for line in lines if line.startswith("FLAKY")] == ([flaky] if flaky else [])
+
+
+@pytest.mark.parametrize(
+    ("addopts", "named"),
+    [
+        ("", []),
+        ("-rfEsp", []),
+        ("-rfEsp --basetemp=C:/work/pt -q", ["--basetemp=C:/work/pt-rerun"]),
+        ("--basetemp=/a/pt --basetemp=/b/pt", ["--basetemp=/b/pt-rerun"]),  # the last one wins
+        ("--basetemp /a/pt", []),  # only the `=` spelling is handled
+    ],
+)
+def test_the_pytest_rerun_gets_its_own_basetemp_when_the_environment_names_one(
+    addopts: str, named: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # pytest clears a named basetemp at start: a rerun in the same folder would delete the
+    # folders the first run kept for its failed tests.
+    monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
+    calls: list[list[str]] = []
+
+    def run(command: list[str], cwd: Path) -> bool:
+        calls.append(command)
+        if command is PYTEST_COMMAND:
+            check.PYTEST_LASTFAILED.write_text('{"tests/test_a.py::test_one": true}', "utf-8")
+        return command is not PYTEST_COMMAND
+
+    _fake_runs(monkeypatch, run)
+    assert check._python_commands()[-1] == (PYTEST_COMMAND, " ".join(PYTEST_COMMAND))
+    assert check._run_stage(PYTEST_COMMAND, check.REPO) is True
+    assert calls == [PYTEST_COMMAND, [*PYTEST_RERUN, *named]]
+
+
+@pytest.mark.parametrize("stopping", [False, True])
+def test_no_rerun_starts_once_the_check_is_stopping(
+    stopping: bool, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # On Windows a tree killed by Ctrl+C returns 1, and pytest may just have written lastfailed.
+    stopped = threading.Event()
+    calls: list[list[str]] = []
+
+    def run(command: list[str], cwd: Path) -> bool:
+        calls.append(command)
+        if len(calls) == 1:
+            check.PYTEST_LASTFAILED.write_text('{"tests/test_a.py::test_one": true}', "utf-8")
+        if stopping:
+            stopped.set()  # the interrupt arrives while the first run ends
+        return len(calls) > 1
+
+    _fake_runs(monkeypatch, run)
+    assert check._run_stage(PYTEST_COMMAND, check.REPO, stopped) is (not stopping)
+    assert calls == [PYTEST_COMMAND] + ([] if stopping else [PYTEST_RERUN])
+    line = f"[RERUN] {' '.join(PYTEST_COMMAND)} not rerun: the check is stopping"
+    assert (line in capsys.readouterr().out.splitlines()) is stopping
+
+
+@pytest.mark.parametrize(
+    "banner",
+    [
+        "Vitest caught 1 unhandled error during the test run.",
+        "Vitest caught 3 unhandled errors during the test run.",
+        None,
+    ],
+)
+def test_a_unit_stage_that_reported_unhandled_errors_is_not_rerun(
+    banner: str | None, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # Vitest exits 1 for unhandled errors even when every test passed and its JSON report does
+    # not record them: a rerun of the one flaky file would pass and hide them.
+    cmd = FE_COMMANDS[3]
+    calls: list[list[str]] = []
+
+    def run(command: list[str], cwd: Path) -> bool:
+        calls.append(command)
+        if command is not cmd:
+            return True
+        # What a real stage leaves: its own log, and a report with one failed file. Another
+        # stage's log holds the banner too, and must not count.
+        other = "Vitest caught 9 unhandled errors during the test run.\n"
+        check._log_path([NPM, "run", "lint"]).write_text(other, encoding="utf-8")
+        text = "FAIL a.test.ts\n" + (
+            f"\n{banner}\nThis might cause false positives.\n" if banner else ""
+        )
+        check._log_path(command).write_text(text, encoding="utf-8")
+        report = json.loads(_failed_unit_report())
+        report["testResults"] = report["testResults"][:1]
+        (check.CHECK_DIR / "unit.json").write_text(json.dumps(report), encoding="utf-8")
+        return False
+
+    _fake_runs(monkeypatch, run)
+    assert check._run_stage(cmd, check.FRONTEND) is (banner is None)
+    out = capsys.readouterr().out
+    line = f"[RERUN] {' '.join(cmd)} not rerun: the first run reported unhandled errors"
+    assert (line in out.splitlines()) is (banner is not None)
+    assert len(calls) == (1 if banner else 2)
+    assert ("FLAKY: " in out) is (banner is None)
+
+
+@pytest.mark.parametrize("log", ["missing", "unreadable"])
+def test_a_unit_stage_whose_log_cannot_be_read_is_not_rerun(
+    log: str, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # Without its log nobody can say whether Vitest reported unhandled errors: no rerun, as for
+    # a missing or unreadable report.
+    cmd = FE_COMMANDS[3]
+    calls: list[list[str]] = []
+
+    def run(command: list[str], cwd: Path) -> bool:
+        calls.append(command)
+        if command is cmd:
+            check.CHECK_DIR.mkdir(parents=True, exist_ok=True)
+            if log == "unreadable":
+                check._log_path(command).write_text("FAIL a.test.ts\n", encoding="utf-8")
+            (check.CHECK_DIR / "unit.json").write_text(_failed_unit_report(), encoding="utf-8")
+        return command is not cmd
+
+    original = Path.read_text
+
+    def read_text(self: Path, *args, **kwargs) -> str:
+        if self.suffix == ".log":
+            raise PermissionError("held by another process")
+        return original(self, *args, **kwargs)
+
+    if log == "unreadable":
+        monkeypatch.setattr(Path, "read_text", read_text)
+    _fake_runs(monkeypatch, run)
+    assert check._run_stage(cmd, check.FRONTEND) is False
+    assert calls == [cmd]
+    line = f"[RERUN] {' '.join(cmd)} not rerun: the unit stage's log could not be read"
+    assert line in capsys.readouterr().out.splitlines()
+
+
+def test_run_code_is_the_exit_code_or_none_when_a_limit_killed_the_stage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert check._run_code(_python("import sys; sys.exit(3)"), check.REPO) == 3
+    monkeypatch.setattr(check, "IDLE_LIMIT_S", 0.5)
+    monkeypatch.setattr(check, "POLL_S", 0.05)
+    assert check._run_code(_python("import time; time.sleep(60)"), check.REPO) is None
+
+
+@pytest.mark.parametrize(
+    ("code", "age", "rerun_ok", "line", "flaky"),
+    [
+        # killed for a limit: an earlier run's list must not be used
+        (None, "old", None, "(killed)", False),
+        (2, "fresh", None, "(exit 2)", False),
+        (1, "old", None, "its failed-test list was not written by this run", False),
+        (1, "fresh", True, None, True),
+    ],
+)
+def test_pytest_is_rerun_only_after_exit_1_and_a_list_this_run_wrote(
+    code: int | None,
+    age: str,
+    rerun_ok: bool | None,
+    line: str | None,
+    flaky: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    lastfailed = '{"tests/test_a.py::test_one": true}'
+    if age == "old":
+        # A list from an earlier run that the stage could not delete (a locked file on Windows):
+        # only its age tells it from this run's.
+        check.PYTEST_LASTFAILED.write_text(lastfailed, encoding="utf-8")
+        earlier = time.time() - 3600
+        os.utime(check.PYTEST_LASTFAILED, (earlier, earlier))
+        monkeypatch.setattr(Path, "unlink", Mock(side_effect=PermissionError("locked")))
+    run = Mock(side_effect=[code, 0])
+
+    def run_code(cmd: list[str], cwd: Path, watch_disk: bool | None = None) -> int | None:
+        if age == "fresh" and cmd is PYTEST_COMMAND:
+            check.PYTEST_LASTFAILED.write_text(lastfailed, encoding="utf-8")  # pytest writes it
+        return run(cmd)
+
+    monkeypatch.setattr(check, "_run_code", run_code)
+    assert check._run_stage(PYTEST_COMMAND, check.REPO) is flaky
+    assert run.call_args_list == [call(PYTEST_COMMAND)] + ([call(PYTEST_RERUN)] if flaky else [])
+    out = capsys.readouterr().out
+    assert ("[RERUN] pytest" in out) is (line is not None)
+    assert line is None or line in out
+    assert ("FLAKY: tests/test_a.py::test_one\n" in out) is flaky
+
+
+@pytest.mark.parametrize("code", [3, None])
+def test_a_unit_stage_that_did_not_end_with_test_failures_is_not_rerun(
+    code: int | None, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    cmd = FE_COMMANDS[3]
+    check.CHECK_DIR.mkdir(parents=True)
+    (check.CHECK_DIR / "unit.json").write_text(_failed_unit_report(), encoding="utf-8")
+    run = Mock(return_value=code)
+    monkeypatch.setattr(check, "_run_code", lambda cmd, cwd, watch_disk=None: run(cmd))
+    assert check._run_stage(cmd, check.FRONTEND) is False
+    run.assert_called_once_with(cmd)
+    shown = "killed" if code is None else f"exit {code}"
+    assert f"not rerun: the first run did not end with test failures ({shown})" in (
+        capsys.readouterr().out
+    )
+
+
+def test_pytest_is_not_rerun_when_the_environment_turns_its_cache_off(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    check.PYTEST_LASTFAILED.write_text('{"tests/test_a.py::test_one": true}', encoding="utf-8")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-rfEsp -p no:cacheprovider")
+    run = Mock(return_value=False)
+    _fake_runs(monkeypatch, run)
+    assert check._run_stage(PYTEST_COMMAND, check.REPO) is False
+    run.assert_called_once()
+    assert "[RERUN] pytest not rerun: PYTEST_ADDOPTS turns its cache off" in capsys.readouterr().out
+
+
+def test_no_rerun_leaves_both_stages_failed_after_one_run(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    check.PYTEST_LASTFAILED.write_text('{"tests/test_a.py::test_one": true}', encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["check.py", "--no-rerun"])
+    monkeypatch.setattr(check.shutil, "which", Mock(return_value=NPM))
+    calls: list[list[str]] = []
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        calls.append(cmd)
+        if cmd == FE_COMMANDS[3]:
+            (check.CHECK_DIR / "unit.json").write_text(_failed_unit_report(), encoding="utf-8")
+        return cmd not in (PYTEST_COMMAND, FE_COMMANDS[3])
+
+    _fake_runs(monkeypatch, run)
+    assert check.main() == 1
+    assert len(calls) == len(PY_COMMANDS) + len(FE_COMMANDS) + len(DESKTOP_COMMANDS)
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1] == f"FAILED: {' '.join(PYTEST_COMMAND)}, npm run test"
+    assert "FLAKY" not in out
+
+
+def test_a_run_whose_only_failures_passed_on_rerun_ends_with_all_checks_passed(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # scripts/linux_results.py `_python_failures` reads the last non-empty line of `--py` output;
+    # a FLAKY line must come before it and the last line must stay the pass line.
+    monkeypatch.setattr(sys, "argv", ["check.py", "--py"])
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        if cmd == PYTEST_COMMAND:
+            check.PYTEST_LASTFAILED.write_text('{"tests/test_a.py::test_one": true}', "utf-8")
+        return cmd != PYTEST_COMMAND
+
+    _fake_runs(monkeypatch, run)
+    assert check.main() == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == "All checks passed."
+    assert lines[-3:-1] == ["FLAKY: tests/test_a.py::test_one", ""]
+
+
+@pytest.mark.parametrize("rerun", [True, False])
+def test_the_failed_list_is_cleared_before_a_pytest_run_that_may_be_rerun(
+    rerun: bool, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # pytest keeps an id in lastfailed until it runs and passes, so an id of a renamed test would
+    # reach FLAKY. Without a rerun the Linux runner reads the file itself: it is left alone.
+    monkeypatch.setattr(check, "_rerun", rerun)
+    stale = '{"tests/test_a.py::test_renamed": true}'
+    check.PYTEST_LASTFAILED.write_text(stale, encoding="utf-8")
+    present: list[bool] = []
+
+    def run(command: list[str], cwd: Path) -> bool:
+        if command is not PYTEST_COMMAND:
+            return True
+        present.append(check.PYTEST_LASTFAILED.exists())
+        data = json.loads(check.PYTEST_LASTFAILED.read_text("utf-8")) if present[-1] else {}
+        data["tests/test_a.py::test_real"] = True  # pytest adds this run's failures to the file
+        check.PYTEST_LASTFAILED.write_text(json.dumps(data), encoding="utf-8")
+        return False
+
+    _fake_runs(monkeypatch, run)
+    assert check._run_stage(PYTEST_COMMAND, check.REPO) is rerun
+    assert present == [not rerun]
+    out = capsys.readouterr().out
+    assert ("FLAKY: tests/test_a.py::test_real\n" in out) is rerun
+    assert "test_renamed" not in out
+
+
+def test_the_disk_guard_watches_the_drive_of_pytests_temp_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert check._pytest_temp_root() == Path(check.tempfile.gettempdir())
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-rfEsp --basetemp=D:/work/pt -q")
+    assert check._pytest_temp_root() == Path("D:/work/pt")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--basetemp C:/other")
+    assert check._pytest_temp_root() == Path("C:/other")
+
+
+def _free(*gigabytes: float) -> Mock:
+    """A `disk_usage` that reports each size in turn, then keeps the last."""
+    sizes = [SimpleNamespace(free=int(size * 1024**3)) for size in gigabytes]
+    return Mock(side_effect=lambda path: sizes.pop(0) if len(sizes) > 1 else sizes[0])
+
+
+def test_pytest_is_not_started_with_under_15_gb_free(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    disk = _free(14.5)
+    monkeypatch.setattr(check.shutil, "disk_usage", disk)
+    started = Mock(side_effect=AssertionError("a process was started"))
+    monkeypatch.setattr(check.subprocess, "Popen", started)
+    cmd = _python("pass")
+    assert check._run(cmd, check.REPO, watch_disk=True) is False
+    started.assert_not_called()
+    [line] = [line for line in capsys.readouterr().out.splitlines() if line]
+    assert re.fullmatch(r"\[DISK\] .* not started: 14\.5 GB free on .*, under 15 GB", line)
+
+
+def test_a_running_pytest_is_killed_with_under_3_gb_free_and_the_guard_deletes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setattr(check.shutil, "disk_usage", _free(40, 2.5))
+    monkeypatch.setattr(check, "DISK_POLL_S", 0.05)
+    monkeypatch.setattr(check, "POLL_S", 0.05)
+    keep = tmp_path / "pytest-of-someone"
+    keep.mkdir()
+    cmd = _python("import time; time.sleep(60)")
+    started = time.monotonic()
+    assert check._run(cmd, check.REPO, watch_disk=True) is False
+    assert time.monotonic() - started < HANG_GUARD_S
+    out = capsys.readouterr().out
+    assert f"[DISK] {' '.join(cmd)} killed its process tree: 2.5 GB free on " in out
+    assert out.rstrip().splitlines()[-1].startswith("[FAIL] ")
+    assert keep.is_dir()
+
+
+def test_only_the_pytest_stage_is_watched_for_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    disk = _free(1)  # would refuse any watched stage
+    monkeypatch.setattr(check.shutil, "disk_usage", disk)
+    assert check._run(_python("pass"), check.REPO) is True
+    disk.assert_not_called()
 
 
 # The grandchild locks a byte of a shared file, signals ready by writing its own pid, then sleeps:

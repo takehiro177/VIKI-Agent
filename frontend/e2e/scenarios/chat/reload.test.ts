@@ -41,9 +41,9 @@
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, send, textOf, waitForCount, waitForText } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
-let server: Server | undefined;
+let server: Server;
 let browser: Browser | undefined;
 
 beforeAll(async () => {
@@ -76,7 +76,7 @@ test("a lost connection mid-stream reconnects, replays what was missed, and Stop
   if (!browser) throw new Error("Edge did not launch");
   const page: Page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await exposeSocket(page);
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
 
   await send(page, "count for me");

@@ -4,7 +4,7 @@
  *
  *   npx vitest run --config vitest.shots.config.ts e2e/bot-threads.shots.ts
  *
- * Run from frontend/ after a fresh build with port 8765 free. PNGs land in
+ * Run from frontend/ after a fresh build (the server takes a free port). PNGs land in
  * `test-results/bot-threads/` at 1440×1000 and 400×700 in light and dark themes.
  */
 // @ts-expect-error the frontend harness omits Node's ambient types
@@ -191,9 +191,10 @@ async function assertDeleteDialog(dialog: Locator, hasDraft: boolean): Promise<v
 
 test("selected list states and the thread remove confirmation", async () => {
   if (!browser) throw new Error("Edge did not launch");
+  if (!server) throw new Error("the server did not start");
   const page = await browser.newPage({ viewport: SIZES[0], colorScheme: "light" });
   try {
-    await page.goto(appUrl());
+    await page.goto(appUrl(server.port));
     await ready(page);
 
     // Create every thread before starting the scripted turn, which keeps New shared thread

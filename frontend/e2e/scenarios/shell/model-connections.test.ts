@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import type { ModelConnectionsListing } from "../../../src/clients/app/modelConnectionsApi";
 import type { ClientMessage, ServerMessage } from "../../../src/protocol";
 import { appUrl, launchEdge, send, TEST_TOKEN, waitForText } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
 let browser: Browser | undefined;
@@ -30,11 +30,12 @@ async function providers(page: Page) {
 }
 
 async function api(method: string, path: string, body?: unknown) {
-  const response = await fetch(`${ORIGIN}/api/v2/${path}`, {
+  if (!server) throw new Error("the server did not start");
+  const response = await fetch(`${server.origin}/api/v2/${path}`, {
     method,
     headers: {
       authorization: `Bearer ${TEST_TOKEN}`,
-      origin: ORIGIN,
+      origin: server.origin,
       "content-type": "application/json",
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -79,7 +80,7 @@ test("Magpie choices save through VIKI without direct fields or an automatic def
       inferenceTests++;
       return route.fulfill({ status: 503, json: { error: { code: "unavailable" } } });
     });
-    await page.goto(appUrl());
+    await page.goto(appUrl(server.port));
     await page.waitForSelector('[data-region="shell"]');
     await page.keyboard.press("Control+Comma");
     await page.waitForSelector('[data-region="settings"]');
@@ -157,7 +158,7 @@ test("a saved connection survives reload, clears keys and keeps a chat's saved p
   if (!browser) throw new Error("Browser did not start");
   const page = await browser.newPage();
   try {
-    await page.goto(appUrl());
+    await page.goto(appUrl(server.port));
     await page.waitForSelector('[data-region="shell"]');
     await providers(page);
     await page.getByLabel("Connection name").fill("My test connection");
@@ -284,7 +285,7 @@ test("a default changed in another window requires reopening and a second Send",
       )
       .then((response) => ({ url: response.url(), status: response.status() }));
     const socketReady = pageA.waitForEvent("websocket");
-    await pageA.goto(appUrl());
+    await pageA.goto(appUrl(server.port));
     const socket = await socketReady;
     const prefs = await initialPrefs;
     expect(prefs.status).toBe(200);
@@ -304,7 +305,7 @@ test("a default changed in another window requires reopening and a second Send",
     );
     expect(opens).toHaveLength(0);
 
-    await pageB.goto(appUrl());
+    await pageB.goto(appUrl(server.port));
     await pageB.waitForSelector('[data-region="shell"]');
     await providers(pageB);
     const rowB = pageB.locator(".llm-connection").filter({ hasText: modelB.name });
@@ -404,7 +405,7 @@ test.each([800, 1024])(
     });
     const page = await browser.newPage({ viewport: { width, height: 600 } });
     try {
-      await page.goto(appUrl());
+      await page.goto(appUrl(server.port));
       const chip = page.locator('.model-chip[aria-haspopup="menu"]');
       await chip.waitFor();
       const triggerBox = await chip.boundingBox();

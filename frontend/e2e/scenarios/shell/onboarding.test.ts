@@ -10,32 +10,20 @@
  *
  * Every string asserted here is an English catalog row: the UI is English only.
  *
- * Run from frontend/ (binds 8765; check it is free first):
+ * Run from frontend/ (the server starts on a free port):
  *   npx vitest run -c vitest.e2e.config.ts e2e/scenarios/shell/onboarding.test.ts
  */
-// The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these three
+// The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these two
 // modules are this file's own business, so they are suppressed here rather than added to it
 // (src/testing/css.ts does the same for the same reason).
 // @ts-expect-error see above
 import { existsSync, readdirSync } from "node:fs";
 // @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
-// @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
-
-/**
- * `scripts/e2e_server.py`'s own SCRATCH root, mirrored here: one fixed folder, wiped on every
- * start. Windows keeps the temp-dir root; POSIX mirrors `Path.home() / ".cache" / "viki-e2e"`
- * (the fixed POSIX deny set covers `/tmp` and `/private`, so a scratch root under either is
- * refused).
- */
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
-const SCRATCH_HOME = join(SCRATCH, "home");
+import { type Server, startServer } from "../../server";
 
 /** The default team's seven Bot seats (`components/Bots/team.ts`'s `TEAM`, fixed-id ones only),
  * hard-coded: this suite stays a black box over the real backend and never imports frontend
@@ -68,8 +56,9 @@ afterEach(async () => {
 
 async function openApp(): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
+  if (!server) throw new Error("the server did not start");
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  await page.goto(appUrl());
+  await page.goto(appUrl(server.port));
   await page.waitForSelector('[data-region="shell"]');
   return page;
 }
@@ -107,7 +96,8 @@ async function reloadAfterShellReads(page: Page): Promise<void> {
  * are named for — shows up here even on a run where the DOM race above is won by chance.
  */
 async function onboardingCompleted(): Promise<boolean> {
-  const response = await fetch(`http://127.0.0.1:${PORT}/api/v2/settings`, {
+  if (!server) throw new Error("the server did not start");
+  const response = await fetch(`${server.origin}/api/v2/settings`, {
     headers: { Authorization: `Bearer ${TEST_TOKEN}` },
   });
   const body = (await response.json()) as { effective: Record<string, unknown> };
@@ -117,7 +107,8 @@ async function onboardingCompleted(): Promise<boolean> {
 /** A private GET, read the way harness.ts's own test-only routes are: a real request with the
  * test's Bearer token, not a DOM proxy for it (mirrors bot-seats.test.ts's own `privateJson`). */
 async function privateJson(path: string): Promise<Record<string, unknown>> {
-  const response = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+  if (!server) throw new Error("the server did not start");
+  const response = await fetch(`${server.origin}${path}`, {
     headers: { Authorization: `Bearer ${TEST_TOKEN}` },
   });
   if (!response.ok) throw new Error(`GET ${path} answered ${response.status}.`);
@@ -154,7 +145,7 @@ test("create on a clean profile writes the vault, adds the team's Bots, selects 
   const parent = await page.locator("#create-parent").inputValue();
   // Both fields must be read before the submit: the result panel replaces the form.
   const folder = await page.locator("#create-folder").inputValue();
-  expect(parent.toLowerCase()).toContain(SCRATCH_HOME.toLowerCase());
+  expect(parent.toLowerCase()).toContain(join(server.scratch, "home").toLowerCase());
 
   // Nothing creates the suggested parent first: the scratch home has never held a vault, so
   // `%USERPROFILE%\VIKI\Vaults` does not exist when Create is pressed. That the default create
@@ -219,7 +210,7 @@ test("open an existing folder lands in the plain chat-only chat, and onboarding 
   await page.locator("#onboarding-card-open").click();
   // `--scratch` still creates its vault folder even with no VIKI_VAULT, so there is something
   // real to register read-only.
-  await page.getByLabel("Folder path").fill(join(SCRATCH, "vault"));
+  await page.getByLabel("Folder path").fill(join(server.scratch, "vault"));
   await page.getByRole("button", { name: "Open" }).click();
   await page.waitForSelector('[data-region="open-vault-result"]');
   await waitForText(page, '[data-region="open-vault-result"]', "read-only");

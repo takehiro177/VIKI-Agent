@@ -19,7 +19,7 @@
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, send, textOf, waitForText } from "./harness";
-import { PORT, type Server, startServer } from "./server";
+import { type Server, startServer } from "./server";
 
 let server: Server | undefined;
 let browser: Browser | undefined;
@@ -42,11 +42,13 @@ const PROMPT =
 test("VIKI answers from the vault's own CLAUDE.md, in the user's own environment", async () => {
   if (!browser) throw new Error("Edge did not launch");
   const page: Page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  if (!server) throw new Error("the server did not start");
+  const { origin, port } = server;
   const offHost: string[] = [];
   page.on("request", (request) => {
-    if (!request.url().startsWith(`http://127.0.0.1:${PORT}`)) offHost.push(request.url());
+    if (!request.url().startsWith(origin)) offHost.push(request.url());
   });
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 20_000 });
 
   // The user's own transcripts, read from ~/.claude/projects — the fake CLI writes none, so this
