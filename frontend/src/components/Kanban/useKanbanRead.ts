@@ -12,6 +12,11 @@
  * below — kept through the unread lane too, so it does not lose its place before `kanbanLanes`
  * even sees it return).
  *
+ * After the body loop, the names a held body waits on (`cardWaits`) that have no card in `kanban/`
+ * but one in `ARCHIVE_FOLDER` (from the same entries response) are read with one more
+ * `api.metadata` call, at most `KANBAN_BATCH` refs, into `archive` (name to ref and status).
+ * `reading` stays true until that call settles; a failed call keeps the previous map.
+ *
  * On a later pass, a ref whose fresh metadata item reports a transient mid-write hiccup (`state`
  * `changed`/`unknown`, or `unreadable` with `reason` `missing_note`/`target_busy`/`read_failed` —
  * a note moving, locked, or failing mid-read) and that read readable in the last committed pass
@@ -45,8 +50,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
-import type { VaultApi, VaultMetadataItem } from "../../state/vaultApi";
-import { type CardRead, readCard } from "./kanbanBody";
+import { folderListing } from "../../state/folderListing";
+import { metadataRef, type VaultApi, type VaultMetadataItem } from "../../state/vaultApi";
+import { type CardRead, cardWaits, readCard } from "./kanbanBody";
 import {
   KANBAN_BATCH,
   type KanbanLane,
@@ -61,6 +67,13 @@ import {
 
 export const KANBAN_RETRY_MS = 1_000;
 export const KANBAN_RETRY_MAX_MS = 30_000;
+export const ARCHIVE_FOLDER = "90-archive/kanban";
+
+/** A waited card found only in the archive: its ref and its status (null when unreadable). */
+export interface ArchivedCard {
+  ref: string;
+  status: string | null;
+}
 
 export type KanbanReadState =
   | { phase: "loading" }
@@ -75,6 +88,8 @@ export type KanbanReadState =
       stale: boolean;
       /** Per Needs-you card, the modified time Kanban first saw it waiting at. */
       waitingSince: ReadonlyMap<string, number>;
+      /** Archived cards some held body waits on, by name (file name without `.md`). */
+      archive: ReadonlyMap<string, ArchivedCard>;
     };
 
 export interface UseKanbanReadOptions {
@@ -106,6 +121,26 @@ function hasRetryCard(lanes: readonly KanbanLane[]): boolean {
   return lanes.some((lane) =>
     lane.cards.some((card) => card.unread !== null && RETRY_UNREAD_CODES.has(card.unread.code)),
   );
+}
+
+/** A card's name: its file name without the folder and `.md`. */
+function nameOf(ref: string): string {
+  return ref.slice(ref.lastIndexOf("/") + 1).replace(/\.md$/, "");
+}
+
+/** The archived card refs of one entries response, by name; empty when the listing is unusable. */
+function archivedByName(raw: Record<string, unknown>): Map<string, string> {
+  const names = new Map<string, string>();
+  try {
+    for (const { ref } of folderListing(raw, ARCHIVE_FOLDER, true).entries) {
+      if (typeof ref === "string" && metadataRef(ref) && ref.endsWith(".md")) {
+        names.set(nameOf(ref), ref);
+      }
+    }
+  } catch {
+    // an unusable archive listing leaves no archived names
+  }
+  return names;
 }
 
 function isReadableItem(item: VaultMetadataItem | undefined): boolean {
@@ -180,6 +215,7 @@ export function useKanbanRead({
     const bodies = new Map<string, CardRead>(priorReady?.bodies ?? []);
     const bodyAt = new Map<string, number>();
     let waitingSince = new Map<string, number>(priorReady?.waitingSince ?? []);
+    let archive = new Map<string, ArchivedCard>(priorReady?.archive ?? []);
     let lastReadable = new Map<string, VaultMetadataItem>(
       priorReady ? [...priorReady.items].filter(([, item]) => isReadableItem(item)) : [],
     );
@@ -236,8 +272,11 @@ export function useKanbanRead({
         : null;
 
       let listing: KanbanListing | null = null;
+      let archiveNames = new Map<string, string>();
       try {
-        listing = kanbanListing(await api.entries(workspaceId, undefined, signal));
+        const raw = await api.entries(workspaceId, undefined, signal);
+        listing = kanbanListing(raw);
+        archiveNames = archivedByName(raw);
       } catch {
         threw = true;
       }
@@ -341,6 +380,7 @@ export function useKanbanRead({
         items,
         bodies: new Map(bodies),
         waitingSince,
+        archive: new Map(archive),
         reading: willRead,
         stale: false,
       });
@@ -368,9 +408,48 @@ export function useKanbanRead({
           else bodyAt.delete(ref);
           setState((now) => (now.phase === "ready" ? { ...now, bodies: new Map(bodies) } : now));
         }
-        if (signal.aborted) return;
-        setState((now) => (now.phase === "ready" ? { ...now, reading: false } : now));
       }
+      if (signal.aborted) return;
+
+      // A card waiting on an archived card is read by its archived status: one metadata call for
+      // the waited names found only in the archive. `reading` stays true until it settles; a
+      // failed call keeps the previous map.
+      const kanbanNames = new Set(listing.refs.map(nameOf));
+      const waitedRefs = new Map<string, string>(); // archive ref to the waited name
+      for (const read of bodies.values()) {
+        for (const name of cardWaits(read.source)) {
+          const ref = archiveNames.get(name);
+          if (ref !== undefined && !kanbanNames.has(name)) waitedRefs.set(ref, name);
+        }
+      }
+      if (api.metadata && waitedRefs.size > 0) {
+        setState((now) => (now.phase === "ready" ? { ...now, reading: true } : now));
+        try {
+          const batch = await api.metadata(
+            workspaceId,
+            [...waitedRefs.keys()].slice(0, KANBAN_BATCH),
+            signal,
+          );
+          const read = new Map<string, ArchivedCard>();
+          for (const entry of batch.items) {
+            const name = waitedRefs.get(entry.ref);
+            if (name === undefined) continue;
+            const status = isReadableItem(entry) ? (entry.display_metadata?.status ?? null) : null;
+            read.set(name, { ref: entry.ref, status });
+          }
+          archive = read;
+        } catch {
+          // keep the previous map, and retry like a failed body read
+          threw = true;
+        }
+        if (signal.aborted) return;
+      } else {
+        archive = new Map();
+      }
+      const settled = archive;
+      setState((now) =>
+        now.phase === "ready" ? { ...now, archive: settled, reading: false } : now,
+      );
 
       await botsPending;
       if (signal.aborted) return;

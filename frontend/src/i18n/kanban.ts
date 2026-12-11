@@ -47,6 +47,8 @@ export const catalog = defineCatalog({
     "kanban.card.done_of": "{done} of {total} done",
     "kanban.card.checker_pass": "Checker passed",
     "kanban.card.checker_fail": "Checker failed",
+    "kanban.card.waiting": "Waiting for {card}",
+    "kanban.card.handed": "Handed to {bot}",
     "kanban.unread.unsupported": "The front matter uses a form Kanban cannot read.",
     "kanban.unread.truncated": "The front matter is longer than Kanban reads.",
     "kanban.unread.changed": "The note changed while it was read.",
@@ -122,6 +124,16 @@ export const catalog = defineCatalog({
       "Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. Never push or open a pull request; VIKI Agent publishes from the card. {check}\n{card}",
     "kanban.wake.start_thread":
       "Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card. {check}\n{card}",
+    "kanban.wake.start_plain_thread":
+      "Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. It has no project: work in this vault. {check}\n{card}",
+    "kanban.wake.handoff_thread":
+      "Kanban: another seat handed you a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card. {check}\n{card}",
+    "kanban.wake.handoff_plain_thread":
+      "Kanban: another seat handed you a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. It has no project: work in this vault. {check}\n{card}",
+    "kanban.wake.wait_over_thread":
+      "Kanban: the cards your card waited for are ready. Load /kanban, read each card its waits line names, then continue the card named on the next line, a JSON string. Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card. {check}\n{card}",
+    "kanban.wake.wait_over_plain_thread":
+      "Kanban: the cards your card waited for are ready. Load /kanban, read each card its waits line names, then continue the card named on the next line, a JSON string. It has no project: work in this vault. {check}\n{card}",
     "kanban.wake.check_seated":
       "A Checker Bot is seated here: ask for the check as /kanban says when one is seated.",
     "kanban.wake.check_unseated":
@@ -166,13 +178,9 @@ export const catalog = defineCatalog({
     "kanban.publish.title_invalid":
       "This card's title can't be a pull request title. Keep it to 256 characters or fewer, with no hidden characters, then try again.",
     "kanban.publish.no_link": "Pushed and opened a draft pull request. Refresh to see its link.",
-    "kanban.start.no_project":
-      "This card has no project/<slug> tag, so it can't start in a worktree.",
     "kanban.start.several_projects":
       "This card has more than one project/ tag. Keep one, and it can start.",
     "kanban.start.no_owner": "No Bot works this card's owner seat, so it can't start.",
-    "kanban.start.no_project_no_seat_bot":
-      "This card has no project/<slug> tag, and no Bot works the {seat} seat, so it can't start. Add the tag, and add a Bot for that seat in Bots.",
     "kanban.start.open_bots": "Open Bots",
     // Refusal codes of the card-line routes that `projects.refusal.*` doesn't word.
     "kanban.refusal.card_held": "Another Bot is working on this card now.",
@@ -192,10 +200,14 @@ export const catalog = defineCatalog({
       "This card's project isn't a Git repository with a commit yet, so its worktree can't be made.",
     "kanban.refusal.auto_off":
       "This project isn't switched to Bots work on their own, or isn't trusted.",
+    "kanban.refusal.auto_vault_off": "This vault doesn't let its Bots work on their own.",
     "kanban.refusal.auto_held":
       "Starting cards by themselves is on hold (Stop all, the plan-usage pause, or no plan reading yet after a restart).",
     "kanban.refusal.auto_full": "Two cards have already started by themselves.",
     "kanban.refusal.card_started": "This card has already started, so it waits for your Start.",
+    "kanban.refusal.card_seat":
+      "This card's code stays with the Bot whose worktree it uses, so it waits for your Start.",
+    "kanban.refusal.auto_budget": "This card has started 8 times, so it waits for your Start.",
     "kanban.refusal.provider_unavailable":
       "Claude Code isn't ready to start chats. Check it in Settings › Providers.",
     "kanban.refusal.models_unread":

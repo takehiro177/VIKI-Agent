@@ -297,6 +297,11 @@ const LIST_MAX = 2 << 20;
 const CHAT_MAX = 2 << 20;
 const BODY_MAX = 4 << 10;
 const TIMEOUT = 15_000;
+// The Bot routes share one limiter, 4 requests wide, that answers 429 `overloaded` before it runs
+// anything. The window's own roster readers (the Bots page, the rails, the card runners) can fill
+// it for a moment, so a request it refused is sent once more after this pause. No other answer is
+// sent again.
+const OVERLOAD_RETRY_MS = 1000;
 const OUTCOMES: readonly BotOutcome[] = [
   "succeeded",
   "failed",
@@ -679,6 +684,19 @@ function serverError(status: number, body: unknown): BotsApiError {
 
 export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): BotsApi {
   const base = "/api/v2/bots";
+  const pause = (signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      const done = (): void => {
+        signal?.removeEventListener("abort", stop);
+        resolve();
+      };
+      const stop = (): void => {
+        clearTimeout(timer);
+        reject(new BotsApiError(0, "cancelled"));
+      };
+      const timer = setTimeout(done, OVERLOAD_RETRY_MS);
+      signal?.addEventListener("abort", stop, { once: true });
+    });
   async function request(
     path: string,
     method: "GET" | "POST" | "PUT" | "DELETE",
@@ -686,6 +704,22 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
     signal?: AbortSignal,
     chat = false,
     maximumBody = BODY_MAX,
+  ): Promise<{ status: number; body: unknown }> {
+    try {
+      return await send(path, method, payload, signal, chat, maximumBody);
+    } catch (error) {
+      if (!(error instanceof BotsApiError) || error.code !== "overloaded") throw error;
+      await pause(signal);
+      return send(path, method, payload, signal, chat, maximumBody);
+    }
+  }
+  async function send(
+    path: string,
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    payload: object | undefined,
+    signal: AbortSignal | undefined,
+    chat: boolean,
+    maximumBody: number,
   ): Promise<{ status: number; body: unknown }> {
     if (signal?.aborted) throw new BotsApiError(0, "cancelled");
     const body = payload === undefined ? undefined : JSON.stringify(payload);

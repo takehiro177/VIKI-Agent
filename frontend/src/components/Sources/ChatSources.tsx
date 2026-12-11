@@ -176,7 +176,7 @@ function DigestGroupSection({
   for (const entry of entries) (entry.viki ? main : agentOnly).push(entry);
   return (
     <details className="digest-group" open={group === "changed"}>
-      <summary>
+      <summary className="lbl">
         {`${title} `}
         <span className="digest-count">{entries.length}</span>
       </summary>
@@ -204,7 +204,7 @@ export function ChatSources({ view, onOpenCode }: ChatSourcesProps): ReactElemen
   return (
     <RailSection title={TITLE} className="chat-sources">
       {groups.length === 0 ? (
-        <p>{EMPTY_MESSAGE}</p>
+        <p className="rail-empty">{EMPTY_MESSAGE}</p>
       ) : (
         <div className="chat-digest">
           {groups.map(({ key, title }) => (

@@ -67,6 +67,10 @@ class _Message(TypedDict):
     text: str
 
 
+# Each scanned transcript's newest messages by (size, mtime_ns): an unchanged tail is not re-read.
+_TAILS: dict[Path, tuple[int, int, tuple[Received, ...]]] = {}
+
+
 def _utf16_len(s: str) -> int:
     """The length the client's JS `.length` sees: UTF-16 code units, not code points."""
     return len(s.encode("utf-16-le")) // 2
@@ -212,6 +216,7 @@ def between_chats(catalog: Catalog) -> dict[str, object]:
 
     `partial` when the listing itself is not ready, or a scanned transcript could not be read; a
     transcript that simply vanished, or holds nothing of the shape sought, is not a failure."""
+    global _TAILS
     listing = catalog.list_sessions()
     # Only a lowercase-UUID session id can ever pass the client's `to_session_id`/
     # `from_session_id` checks, so a listed row shaped otherwise is skipped outright.
@@ -223,28 +228,40 @@ def between_chats(catalog: Catalog) -> dict[str, object]:
 
     partial = listing.state != "ready"
     messages: list[_Message] = []
-    for row in non_other[:SCAN_SESSIONS]:
-        path = catalog.transcript_path(row.session_id)
-        if path is None:
+    scanned = non_other[:SCAN_SESSIONS]
+    paths = catalog.paths_for([row.session_id for row in scanned])
+    tails = _TAILS
+    fresh: dict[Path, tuple[int, int, tuple[Received, ...]]] = {}
+    for row in scanned:
+        path = paths.get(row.session_id)
+        if path is None or not path.is_file():
             continue
         stat = _stat_for_read(path)
         if isinstance(stat, str):
             if stat == "unreadable":
                 partial = True
             continue
-        try:
-            raw = _tail_window(path, stat.st_size, window=SCAN_BYTES)
-        except FileNotFoundError:
-            continue
-        except OSError:
-            partial = True
-            continue
-        if _MARKER not in raw:
-            continue
-        # Keep only each tail's own newest MAX_MESSAGES before adding to the request's list: the
-        # global cap below can never keep more than MAX_MESSAGES from any one tail anyway, so
-        # this bounds the cost of a tail holding far more distinct elements than that.
-        newest = heapq.nlargest(MAX_MESSAGES, received_messages(raw), key=lambda r: r.at)
+        key = (stat.st_size, stat.st_mtime_ns)
+        known = tails.get(path)
+        if known is not None and known[:2] == key:
+            newest = known[2]
+        else:
+            try:
+                raw = _tail_window(path, stat.st_size, window=SCAN_BYTES)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                partial = True
+                continue
+            # Keep only each tail's own newest MAX_MESSAGES before adding to the request's list:
+            # the global cap below can never keep more than MAX_MESSAGES from any one tail anyway,
+            # so this bounds the cost of a tail holding far more distinct elements than that.
+            newest = (
+                tuple(heapq.nlargest(MAX_MESSAGES, received_messages(raw), key=lambda r: r.at))
+                if _MARKER in raw
+                else ()
+            )
+        fresh[path] = (*key, newest)
         for received in newest:
             messages.append(
                 _Message(
@@ -256,5 +273,6 @@ def between_chats(catalog: Catalog) -> dict[str, object]:
                 )
             )
 
+    _TAILS = fresh
     messages.sort(key=lambda m: m["at"], reverse=True)
     return {"messages": messages[:MAX_MESSAGES], "partial": partial}

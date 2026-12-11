@@ -266,9 +266,9 @@ In that case it stays open so you or VIKI can still start it, and its button the
 Whichever you pick, VIKI also checks soon after you switch chats or notes, open the launcher or come
 back to the window.
 
-Under it, ten switches, each on by default, sit in three groups: **In your vault**, **In the app**
-and **Improvements**. These switches also work with simple rules. Each one turns a group of items on
-or off:
+Under it, eleven switches, ten of them on by default, sit in three groups: **In your vault**,
+**In the app** and **Improvements**. These switches also work with simple rules. Each one turns a
+group of items on or off:
 
 | Switch | What VIKI lists while it is on |
 |---|---|
@@ -282,6 +282,7 @@ or off:
 | **Kanban** | [Kanban cards](#kanban-cards) that need you or stopped moving |
 | **Vault health** | [Stopped saves, deleted notes about to expire, a nearly full store for deleted notes and memories to review](#vault-chats-and-bridges) |
 | **Messaging** | [Messaging bridges](#vault-chats-and-bridges) that stopped |
+| **Pull requests** | Pull requests and checks of your worktrees' branches, read with your `gh`; off by default |
 
 A switch also gates the work VIKI may start from what it lists. The text beside the switch says so,
 and so does the matching line in [What VIKI may do](#what-viki-may-do):
@@ -302,6 +303,123 @@ The items for [projects](#projects), [second looks](#second-looks),
 [project plans](#project-plans), [message drafts](#message-drafts) and
 [saved checks](#saved-checks) come with their grants in [What VIKI may do](#what-viki-may-do), as
 the sections below describe.
+
+### What VIKI sees
+
+The row **What VIKI sees** on the **Decision** page shows counts (chats, terminals, worktrees,
+pull requests, cards, checks, approvals and tasks) and only the lines that need you, each with an
+**Open** link. A chat gets a line when it:
+
+- has waited on you for 10 minutes,
+- finished 15 minutes ago and you have not opened it since,
+- failed and you have not opened it since,
+- shows no activity for 30 minutes during a turn,
+- has run the same command and seen it fail 4 times in a turn with no edit between (a subagent's
+  commands and commands longer than a row do not count; a success, an edit, a new turn, the end of
+  the turn, you stepping in or 10 minutes with no new counted failure clear it), or
+- has its context 80% full.
+
+The other lines, in the order the row lists them:
+
+- **Terminals:** one that has asked for input for 10 minutes, or one that failed. A failed terminal
+  stays listed until you close it.
+- **Plan windows:** a Claude plan window at 80 % or more, with its reset time.
+- **Cards:** blocked and review cards. A blocked card shows the first line of its question ("Asks
+  you"); a card in review shows the checker's last verdict ("Checker: PASS" or "Checker: FAIL"),
+  or "Needs you" when it has none, even if the card still holds an answered question. Both show
+  the card's Done when progress ("Done 4 of 6"). VIKI reads a card's text again only when the
+  card changes, at most 4 cards at each check.
+- **Pull requests:** a worktree's pull request with failed checks or with changes requested. This
+  needs **Pull requests** in [What VIKI watches](#what-viki-watches).
+- **Worktrees:** one with a merge conflict, one whose pull request is merged (this needs
+  **Pull requests**), one with changes left uncommitted for 2 hours, and one 10 or more commits
+  behind its base.
+- **Saved checks and tasks:** saved checks that failed and overdue dated tasks.
+
+Approvals are counted, not listed. The row lists at most 5 lines of a kind and 20 in all.
+
+With **Pull requests** off, a check starts no git process unless there is a reason. A worktree is
+read when a chat linked to it finished a turn since its last reading, or when a linked chat is
+open and the worktree has no reading from the last 30 minutes. Each check reads one worktree, the
+one never read first and then the oldest reading, and a reading older than 30 minutes is not
+shown.
+
+With **Pull requests** on, the pull request read also runs git (to list the branches and find
+the remote) and your own `gh`, for one folder at most at each check and once per folder every 10
+minutes. It skips the read while both of VIKI Agent's `gh` slots are busy. Switch it off and the
+readings are dropped, so no pull request line stays and **Pull requests** counts 0.
+
+**Chats and runs** also turns the terminals and the git part off: with it off, no terminal is
+shown and no worktree is read, so no git line shows. The plan windows have no switch.
+
+The row says when VIKI last looked ("As of" a time), and its durations are as of that look. While
+**Proactive VIKI** is paused, the row keeps the last picture. A part Decision does not read (its
+switch in [What VIKI watches](#what-viki-watches) is off, or its read failed) counts 0 and lists
+nothing.
+
+Card questions and pull request titles are text other people can write. The row shows them as
+text only, and they are not sent to the Decision model.
+
+VIKI's read-only runs (the inbox suggestion run and Bots' reflect and dream runs), Decision's own
+chats and VIKI's chat in the launcher are left out. Bot chats are listed like yours. **Chats and runs** in
+[What VIKI watches](#what-viki-watches) also turns the chat part off. A chat whose turn fails or
+fills its context starts a check at most once every 30 seconds; the rest wait for the regular
+check.
+
+The picture stays on this computer. It is not part of what is sent to the Decision model.
+
+### Actions
+
+An action is a kind of item built from [What VIKI sees](#what-viki-sees). Each action has its own
+name, starting with `act_`, and its own steps, wording, level limit and cooldown. Like any kind of
+item it has its own **Stop these**, **Not now** and learned offset, so muting one action mutes only
+that action. The window shows an action by its name without `act_`, so `act_chat_left_unopened`
+reads **Chat left unopened**.
+
+Five actions are built in:
+
+| Action | When | Shows as | Buttons |
+|---|---|---|---|
+| **Chat left unopened** | a chat finished and you have not opened it for 2 hours | **Ready for you** | **Open the chat** |
+| **Chat stalled** | a turn has shown no activity for 1 hour | **Report** | **Open the chat** |
+| **Chat failed** | a turn failed 1 hour ago or more and you have not opened the chat since | **Report** | **Open the chat**, **Draft a message to carry on** |
+| **Chat context nearly full** | the context is 80 % full or more and the chat has had no activity for 1 hour | **Suggestion** | **Draft a handoff**, **Open the chat** |
+| **Chat looping** | the same command failed 4 times with no edit between, for 10 minutes | **Report** | **Open the chat**, **Draft a message to step back** |
+
+**Chat left unopened** is the first. The chat rail marks a finished chat unopened after 15
+minutes and says nothing more; this item says the chat has waited a long time. **Chat stalled**
+comes after a longer wait than What VIKI sees, which lists a quiet running turn at 30 minutes,
+because a long command can be quiet that long; the chat rail still shows the chat as working.
+**Chat failed** adds a next step to the failure the chat rail already shows: **Draft a message to
+carry on** puts a message in the chat's box that asks it to say what is done and what is left, and
+carry on; you send it. **Chat context nearly full** puts the same handoff message as in
+[Message drafts](#message-drafts) in the chat's box; you send it and take the handoff to a fresh
+chat. **Chat looping** shows once the chat has kept failing the same command for 10 minutes;
+**Draft a message to step back** puts a message in the chat's box that asks it to stop retrying
+and say what it tried, what the error says and what it thinks the cause is. When you send it
+while the turn runs, Claude reads it after its current step; a profile chat on a Claude Code
+version that cannot steer keeps it in the box with a note. A poll that fails every round, such as
+waiting on pending checks, also shows.
+
+Each action is no louder than a badge. Each makes one item per chat for the UTC day its fact began,
+so an item you dismiss does not come back for the same fact that day. A chat has one flag at a
+time, so at most one of the five applies to it: a finished chat you have not opened shows as
+**Chat left unopened**, not as **Chat context nearly full**. VIKI knows only the chats it has seen
+since the app started, because it keeps chats in memory and not in storage. It reads the first five
+flagged chats at each check. An item does not name the chat yet; **Open the chat** opens it.
+
+A vault chat you keep open and quiet for an hour can show both **Draft a handoff** items, and a Bot
+run VIKI started for a seat that failed can show as both **Chat failed** and a report on that run.
+A seat VIKI started whose run has had no activity for an hour shows both as
+**For your information** and as **Chat stalled**. An older build that does not have an action keeps
+its items and its mute but cannot unmute it.
+
+To the Decision model, an action sends its name in words, its fixed title and roughly how long the
+chat has waited ("hours"), and no chat title or text.
+
+A retired action is no longer raised, but its stored items, its mute and what VIKI learned about it
+still read. A name stays known once it is registered. The window drops a row whose name it cannot
+place and keeps the rest of the panel.
 
 ### Kanban cards
 
@@ -548,6 +666,8 @@ These kinds of item follow their own rules for what reaches the Decision model.
 - **Vault, chats and bridges:** the items VIKI notices elsewhere in the app send only their kind to
   the Decision model. For a waiting chat, the item also sends the kind of card and roughly how long
   it has waited. The notes, memories, chats, messages, servers and bridges stay on this computer.
+  An action (see [Actions](#actions)) also sends its name in words, its fixed title and roughly how
+  long the chat has waited.
 - **Projects:** a project's item sends only its kind to the Decision model, never the project's
   folder or its changes. A chat VIKI starts in the project sends what it reads to Anthropic, as your chats
   do.
@@ -686,7 +806,7 @@ none of its own while one is open, so one stays free for yours.
 **Under Decision, VIKI starts a Bot only through its own tested routine, under Start Bots' work.
 Outside Decision, the Checker launcher starts the Checker on a card set to review and the card's
 Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the card starter
-starts a never-started `todo` card in a project you switched on, two at a time
+starts a never-started `todo` card in a project or vault you switched on, two at a time
 ([The card starter](security.md#the-card-starter)). In the same projects the card publisher
 pushes a card's checked commit and opens its draft pull request after the Checker passes it
 ([Automatic Card Publish](security.md#pull-request-writes-from-the-window)). Stop all holds the card starter for one

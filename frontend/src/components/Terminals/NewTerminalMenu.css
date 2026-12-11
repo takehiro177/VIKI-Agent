@@ -54,6 +54,14 @@
   white-space: nowrap;
 }
 
+/* Icon first, then the name; a long label ends in an ellipsis inside the menu's max-width. */
+.new-terminal-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .new-terminal-note {
   margin: 0;
   padding: 6px 12px;

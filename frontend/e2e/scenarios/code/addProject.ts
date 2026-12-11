@@ -12,7 +12,6 @@
  */
 import type { Locator, Page } from "playwright-core";
 import { TEST_TOKEN } from "../../harness";
-import { ORIGIN } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
 export interface AddProjectOptions {
@@ -31,11 +30,12 @@ export function projectName(folder: string): string {
  */
 export async function addProject(
   page: Page,
+  origin: string,
   folder: string,
   { checkFocus = false }: AddProjectOptions = {},
 ): Promise<Locator> {
   const name = projectName(folder);
-  const picker = await page.request.get(`${ORIGIN}/api/v2/folders/pick`, {
+  const picker = await page.request.get(`${origin}/api/v2/folders/pick`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` },
   });
   const { available } = (await picker.json()) as { available: boolean };

@@ -9,6 +9,7 @@
  */
 
 import type { ChangeProposalItem, QuestionProposalItem } from "../../state/decisionsApi";
+import type { LiveNowState } from "../../state/liveNow";
 
 export const CANDIDATES = [
   "approvals",
@@ -48,9 +49,20 @@ export const CANDIDATES = [
   "note_superseded",
   "tasks_ticked",
 ] as const;
-export type DecisionCandidate = (typeof CANDIDATES)[number];
+/** A registered action's name: letters and single underscores after `act_`, 4 to 32 characters
+ * (the server's own shape and bounds). `MAX_ACTION_NAMES` bounds how many such names a list the
+ * server sends may carry. */
+export const ACTION_NAME_SHAPE = "act_[a-z]+(?:_[a-z]+)*";
+export const MAX_ACTION_NAME = 32;
+export const MAX_ACTION_NAMES = 64;
+export type ActionName = `act_${string}`;
+const ACTION_NAME = new RegExp(`^${ACTION_NAME_SHAPE}$`);
+export function isActionName(value: unknown): value is ActionName {
+  return typeof value === "string" && value.length <= MAX_ACTION_NAME && ACTION_NAME.test(value);
+}
+export type DecisionCandidate = (typeof CANDIDATES)[number] | ActionName;
 export const TOPICS = [...CANDIDATES, "unwatched"] as const;
-export type DecisionTopic = (typeof TOPICS)[number];
+export type DecisionTopic = DecisionCandidate | "unwatched";
 export const KINDS = ["inform", "ask", "suggest", "ready", "report"] as const;
 export type DecisionKind = (typeof KINDS)[number];
 export const LEVELS = ["silent", "list", "badge", "nudge", "alert"] as const;
@@ -527,6 +539,83 @@ export interface LearningView {
   inbox_triage: LearningInboxTriage[];
 }
 
+export const PICTURE_COUNTS = [
+  "chats",
+  "terminals",
+  "worktrees",
+  "pulls",
+  "cards",
+  "checks",
+  "approvals",
+  "tasks",
+] as const;
+export type PictureCount = (typeof PICTURE_COUNTS)[number];
+export const PICTURE_FLAGS = {
+  chat: ["waiting", "failed", "stalled", "looping", "unopened", "context_full"],
+  terminal: ["waiting", "failed"],
+  limit: ["nearly_full"],
+  card: ["question", "verdict_fail", "verdict_pass", "needs_you"],
+  pull: ["checks_failed", "changes_requested"],
+  worktree: ["conflict", "merged", "uncommitted", "behind"],
+  check: ["failed"],
+  task: ["overdue"],
+} as const;
+export type PictureKind = keyof typeof PICTURE_FLAGS;
+export type PictureFlag = (typeof PICTURE_FLAGS)[PictureKind][number];
+export const PICTURE_SOURCES = [
+  "chat watch",
+  "terminals",
+  "plan limits",
+  "kanban",
+  "github",
+  "git",
+  "saved checks",
+  "vault tasks",
+] as const;
+export type PictureSource = (typeof PICTURE_SOURCES)[number];
+export const PICTURE_ACTIONS = ["open_chat", "open_note", "open_code"] as const;
+
+/** One thing VIKI sees: a chat, terminal, plan limit, card, pull request, worktree, check or task
+ * that needs the owner. */
+export interface PictureLineView {
+  kind: PictureKind;
+  key: string;
+  flag: PictureFlag;
+  /** A chat line's live state; null on the other kinds. */
+  state: LiveNowState | null;
+  title: string;
+  /** A card question line's first line; "" on the other kinds. */
+  detail: string;
+  /** A stamp, or "" when the source has none. */
+  since: string;
+  /** A limit line's reset time, or "" when unknown and on the other kinds. */
+  until: string;
+  source: PictureSource;
+  /** A `context_full` or `nearly_full` line's percent; null otherwise. */
+  percent: number | null;
+  /** The flag's own numbers when it has them (ticked and all items, conflicts, commits behind,
+   * failed and all checks); null otherwise. */
+  count: number | null;
+  total: number | null;
+  /** A pull request's number on a pull line, and on a merged worktree line; null otherwise. */
+  number: number | null;
+  /** A chat, terminal or pull line's worktree name when it runs in one; null otherwise. */
+  worktree: string | null;
+  /** Only `open_chat`, `open_note` or `open_code`; null only on a limit line. */
+  action: ItemAction | null;
+}
+
+/** What VIKI sees of the owner's chats, terminals, limits, cards, pulls, worktrees, checks and
+ * tasks. `at` is "" and `lines` empty
+ * unless `state` is "seen". */
+export interface PictureView {
+  state: "off" | "none" | "seen";
+  at: string;
+  chats: boolean;
+  counts: Record<PictureCount, number>;
+  lines: PictureLineView[];
+}
+
 export interface PageView {
   enabled: boolean;
   /** The stored setting: a stamp, or "" when not paused. */
@@ -566,8 +655,15 @@ export interface PageView {
   changes: { today: number; limit: number };
   /** New message drafts raised today across workspaces against `decision.limit.message_draft`. */
   message_drafts: { today: number; limit: number };
-  data: { episodes: number; oldest: string | null; max: number; retention_days: number };
+  data: {
+    episodes: number;
+    oldest: string | null;
+    max: number;
+    retention_days: number;
+  };
   learning: LearningView;
+  /** Null when an older server sends none, or sends one this client cannot read. */
+  picture: PictureView | null;
 }
 
 /** One model call; the client marks "this chat" when `session_id` is the open chat. */
@@ -639,7 +735,13 @@ export interface QuestionProposalView {
   label: string;
   current_text: string;
   proposed_text: string;
-  tried: { decisions: number; agree: number; labels: number; live: TrialRate; trial: TrialRate };
+  tried: {
+    decisions: number;
+    agree: number;
+    labels: number;
+    live: TrialRate;
+    trial: TrialRate;
+  };
 }
 
 /** POST changes/{id}: the result of approving, rejecting or redrafting a vault-change proposal
@@ -745,7 +847,12 @@ export interface DataSummaryView {
     newest: string | null;
     max: number;
   };
-  chats: { count: number; running: number; oldest: string | null; newest: string | null };
+  chats: {
+    count: number;
+    running: number;
+    oldest: string | null;
+    newest: string | null;
+  };
   proposals: {
     wordings: number;
     changes: number;
@@ -807,7 +914,13 @@ export type DataRecordsView =
       next: DataCursor | null;
       rows: DataSuggestionRow[];
     }
-  | { kind: "calls"; total: number; deletable: number; next: null; rows: DataCallRow[] };
+  | {
+      kind: "calls";
+      total: number;
+      deletable: number;
+      next: null;
+      rows: DataCallRow[];
+    };
 
 export interface DataDecisionView {
   kind: "decisions";

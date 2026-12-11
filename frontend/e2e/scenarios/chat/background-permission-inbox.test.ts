@@ -23,13 +23,13 @@ import {
   waitForCount,
   waitForText,
 } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { sidebarNavigation } from "../../sidebar-navigation";
 
 const FIXTURE = "tests/fixtures/claude/write-permission.jsonl";
 const MESSAGE = "Create a new note in the knowledge base.";
 
-let server: Server | undefined;
+let server: Server;
 let browser: Browser | undefined;
 
 beforeAll(async () => {
@@ -61,7 +61,7 @@ function postedApproval(page: Page) {
 }
 
 async function approvals(page: Page): Promise<ApprovalReceiptBody[]> {
-  const response = await page.request.get(`http://127.0.0.1:${PORT}/api/v2/approvals`, {
+  const response = await page.request.get(`${server.origin}/api/v2/approvals`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` },
   });
   expect(response.status()).toBe(200);
@@ -79,7 +79,7 @@ async function open(): Promise<Page> {
       new URL(response.url()).pathname === "/api/v2/settings" &&
       response.request().method() === "GET",
   );
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await settings;
   return page;
@@ -268,7 +268,7 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   expect(recorded[0]?.state).toBe("delivered_locally");
 
   // Hard rule 6: a deny, and nothing else, reached claude — once, with no rule smuggled back.
-  expect(await controlResponses(PORT)).toEqual([
+  expect(await controlResponses(server.port)).toEqual([
     { behavior: "deny", message: "The owner denied this request." },
   ]);
 

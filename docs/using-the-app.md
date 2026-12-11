@@ -197,7 +197,9 @@ knows it, the time the chat entered its state. Under it come the Bot's name, the
 the folder label, and one line worked out from what the window already holds, with nothing written
 by the agent for it: the waiting request, why the chat failed to start or stopped, the running tool
 and its target, **Thinking** or **Writing**, how many background agents run, or else the last
-finished reply text (for a failed reply with none, its error). The line is cut at 120 characters.
+finished reply text (for a failed reply with none, its error). The line is cut at 120 characters. A
+chat's row leads with VIKI's mark, or with its saved connection's letter, and a terminal's row with
+its agent's icon; Bot and routine rows keep their own icons.
 A row shows as much of that as fits, and pointing at the line shows all of it. Selecting a row opens
 that chat, from another page too, and closes the drawer in a narrow window. A page with unsaved
 edits that you choose to stay on keeps the chat from opening. The row's actions button has **Stop**
@@ -557,7 +559,10 @@ chat's title.
 
 A chat's tab shows a state mark after its title while the chat needs you, is working, has failed,
 or finished since you last opened it: the same mark as in [Live now](#live-now). The tab of a
-Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not.
+Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not. A
+chat's tab leads with VIKI's mark, or with the first letter of its saved model connection's name
+when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon.
+Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on.
 
 Show up to four chats side by side:
 
@@ -1396,6 +1401,9 @@ project list` shows them.
   and leaves a backup beside it, `app.sqlite3.v49-backup-<id>.sqlite3`. An older VIKI Agent
   refuses the upgraded database; going back means restoring the backup, which loses what changed
   since.
+- **Upgrade, actions:** the first start with this version moves the database to schema 51 and
+  leaves a backup beside it, `app.sqlite3.v50-backup-<id>.sqlite3`. An older VIKI Agent refuses the
+  upgraded database; going back means restoring the backup, which loses what changed since.
 ### Bot worktrees in the Worktrees tab
 
 Archived changes of a Bot worktree list under **Archived changes** with **Restore**, and a restored
@@ -1633,7 +1641,8 @@ menu offers:
 - **Shell:** your own shell alone.
 - **Agents:** each coding agent from VIKI Agent's fixed list of 19 that it found installed on this
   computer. **More agents** lists the rest of that list, each with a link to get it; install it,
-  then start it here.
+  then start it here. Each agent shows its own icon, from its maker's site ([where each icon comes
+  from](agent-logos.md)).
 - **Run in:** last in the menu, as "Run in: folder · branch". It is the selected chat's project,
   or its worktree when that is ready. Without a chat, it is the last place you used in
   this window, else the first trusted folder by name. Select it to choose another trusted folder
@@ -1820,18 +1829,23 @@ of the vault that works its owner seat, shows **Start**.
    (for example kept for its open pull request), a reopened card's **Start** continues on the same
    worktree and branch.
 
+**Vault cards.** A todo or working card with no `project/<slug>` tag, and a Bot of the vault that
+works its owner seat, shows **Start**. It opens that Bot's task chat in the vault, with no
+worktree. In a vault with **Bots work on their own** on (**Settings › Vault**, on by default), a vault card
+starts by itself under the same rules, and its chats run in auto mode.
+
 In a project with **Bots work on their own** on (project **Settings**), the card's Engineer,
 Checker and fix sessions run in auto mode: Claude Code's auto mode decides most of their commands
 instead of you, unless the Bot's profile pins a mode. What it still asks shows in Kanban's
 **Needs you** as
 "<Bot> is waiting for you in its chat." with **Open chat**. Switching the project off stops a
 card's auto chat at its next start or resume, with "Bots work on their own is off for this card's
-project, so this auto-mode chat can't continue", unless your default mode is Auto.
+project or vault, so this auto-mode chat can't continue", unless your default mode is Auto.
 
 In that project a card can also start by itself. While a VIKI Agent window is open on the vault, a
 todo code card with exactly one `project/<slug>` tag of that project, starts
 within about a minute. At most 2 such cards run at once; your own **Start** clicks don't count.
-Only a card that has never started does this: a stopped or failed card waits for your **Start**. A
+Only a card that has never started does this: a stopped or failed card waits for your **Start**, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A
 Bot-thread turn that names the card is not a start, so a card one Bot hands to another in a Bot
 thread still starts by itself. Decision's **Stop all** stops the cards that started by themselves
 and holds new automatic starts for one check interval, and the plan-usage pause holds them too.

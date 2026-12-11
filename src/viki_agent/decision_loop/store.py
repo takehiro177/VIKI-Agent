@@ -33,8 +33,8 @@ from typing import Any
 
 from viki_agent.automation.routines import RoutineError, _uuid, parse_stamp, stamp
 from viki_agent.conversations.drafts import require_private_store
+from viki_agent.decision_loop import action_registry
 from viki_agent.decision_loop.contracts import (
-    CANDIDATES,
     FEEDBACK_HELD,
     FEEDBACK_REASONS,
     FEEDBACK_SHOWN,
@@ -288,7 +288,7 @@ def _decision_filter(
 ) -> tuple[str, list[object]]:
     """Validated scope and optional predicates for decision rows; times are UTC stamps."""
     _require_scope(scope)
-    _require(topic is None or topic in TOPICS)
+    _require(topic is None or topic in TOPICS or action_registry.known(topic))
     _require(shown is None or shown in ("held", "listed", "attention", "report"))
     _require(answer is None or answer in (*FEEDBACK_SHOWN, *FEEDBACK_HELD, "none"))
     _require(
@@ -345,7 +345,7 @@ def _decision(shared: Mapping[str, object], entry: EpisodeInput) -> dict[str, ob
     there, which nothing reads."""
     _require(isinstance(entry, EpisodeInput))
     _require(
-        entry.candidate in CANDIDATES
+        action_registry.known(entry.candidate)
         and _hex_key(entry.item_key)
         and _hex_key(entry.state_hash)
         and entry.policy in POLICIES
@@ -717,7 +717,7 @@ class DecisionLoopStore:
 
     def unmute(self, scope: str, candidate: str, now: datetime) -> Prefs:
         _require_scope(scope)
-        _require(candidate in CANDIDATES)
+        _require(action_registry.known(candidate))
         stamped = stamp(now)
         with self._transaction() as connection:
             _upsert_preference(connection, scope, f"mute:{candidate}", "0", stamped)

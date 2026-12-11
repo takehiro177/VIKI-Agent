@@ -13,7 +13,7 @@ import {
   snapshotData,
 } from "../../accept/m3b/fakes";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
-import type { ResetOutcome } from "../../clients/app/shellApi";
+import type { ResetOutcome, WorkspaceJson } from "../../clients/app/shellApi";
 import type { RoutineItem, RoutinesApi } from "../../clients/automation/routinesApi";
 import type { CardLineApi } from "../../clients/code/cardLineApi";
 import {
@@ -2025,12 +2025,16 @@ function writableKanbanShell(canStart = true, extraEffective: Record<string, unk
 /** Like `writableKanbanShell`, but the active vault is protected and migrated with no VIKI
  * bootstrap — a vault VIKI Agent doesn't save to, like the owner's. App's `writeScope` needs
  * `policy === "ordinary"`, so this leaves it null and Kanban falls into message mode (P2-P4)
- * instead of `write`. `extraEffective` merges into the effective settings, as there. */
-function protectedKanbanShell(extraEffective: Record<string, unknown> = {}) {
+ * instead of `write`. `extraEffective` merges into the effective settings, as there. `bootstrap`
+ * is `none` as a vault opened from a folder has it; `pending` is one still being set up. */
+function protectedKanbanShell(
+  extraEffective: Record<string, unknown> = {},
+  bootstrap: WorkspaceJson["bootstrap"] = "none",
+) {
   const workspace = workspaceFixture({
     policy: "protected",
     source: "migrated",
-    bootstrap: "none",
+    bootstrap,
     root_physical_id: "12:34",
   });
   const settings = settingsFixture({ "onboarding.completed": true });
@@ -3117,10 +3121,12 @@ test("a claim lost to a network failure is asked again on the next read", async 
 });
 
 test("with no Bot in the Checker seat, the launcher reads no Kanban and claims nothing", async () => {
-  const vaultApi = reviewKanbanVault();
   const cardRun = vi.fn();
   const app = setup(
-    { vaultApi, shell: writableKanbanShell(true, { "bots.max_tasks": 5, ...PROACTIVE_ON }) },
+    {
+      vaultApi: reviewKanbanVault(),
+      shell: writableKanbanShell(true, { "bots.max_tasks": 5, ...PROACTIVE_ON }),
+    },
     (bots) => {
       bots.list = researchBotsList();
       bots.cardRun = cardRun;
@@ -3130,26 +3136,59 @@ test("with no Bot in the Checker seat, the launcher reads no Kanban and claims n
   await settled();
   await waitFor(() => expect(app.bots.list).toHaveBeenCalled());
   await settled();
-  // The rail's Kanban count lists the vault in any window with Bots but never opens a card;
-  // the launcher reads the card text, so `note` is what shows it never ran.
-  expect(vaultApi.note).not.toHaveBeenCalled();
+  // The rail's Kanban count reads the bodies of the vault's needs-you, working and todo cards
+  // through `note`, so `note` no longer shows the launcher stayed away. Only the launcher claims
+  // a check and prepares the Checker's task thread: neither happened.
   expect(cardRun).not.toHaveBeenCalled();
+  expect(app.launch.prepare).not.toHaveBeenCalled();
 });
 
-test("a vault Kanban doesn't save to gets no Checker run, even with a Bot in the Checker seat", async () => {
-  const vaultApi = reviewKanbanVault();
+test("a protected vault opened from a folder (bootstrap none) gets its Checker run", async () => {
+  const cardRun = vi.fn().mockResolvedValue(CLAIMED);
+  const durable = fakeDurable();
+  const app = setup(
+    {
+      vaultApi: reviewKanbanVault(),
+      shell: protectedKanbanShell({ "bots.max_tasks": 5, ...PROACTIVE_ON }),
+      durable,
+    },
+    (bots) => {
+      bots.list = checkerTeamList();
+      bots.cardRun = cardRun;
+    },
+  );
+  launchableForAnyProfile(app);
+  await settled();
+  await waitFor(() => expect(durable.commands.size).toBe(1));
+  const [command] = [...durable.commands.values()];
+  expect(command?.text).toBe(checkThreadMessage(CHECK_REF));
+  expect(cardRun).toHaveBeenCalledExactlyOnceWith(
+    CHECKER_BOT,
+    expect.objectContaining({ session_id: command?.session_id, ref: CHECK_REF, kind: "check" }),
+    expect.any(AbortSignal),
+  );
+});
+
+test("a vault still being set up (bootstrap pending) gets no Checker run", async () => {
   const cardRun = vi.fn();
-  const app = setup({ vaultApi, shell: protectedKanbanShell(PROACTIVE_ON) }, (bots) => {
-    bots.list = checkerTeamList();
-    bots.cardRun = cardRun;
-  });
+  const app = setup(
+    {
+      vaultApi: reviewKanbanVault(),
+      shell: protectedKanbanShell({ "bots.max_tasks": 5, ...PROACTIVE_ON }, "pending"),
+    },
+    (bots) => {
+      bots.list = checkerTeamList();
+      bots.cardRun = cardRun;
+    },
+  );
   launchableForAnyProfile(app);
   await settled();
   await waitFor(() => expect(app.bots.list).toHaveBeenCalled());
   await settled();
-  // Same as the test above: the count lists the vault, only the launcher opens a card.
-  expect(vaultApi.note).not.toHaveBeenCalled();
+  // Same as the test above: the count may read card bodies through `note`, but only the
+  // launcher claims a check or prepares a Checker thread.
   expect(cardRun).not.toHaveBeenCalled();
+  expect(app.launch.prepare).not.toHaveBeenCalled();
 });
 
 // D-4 (A-13 withdraws A-12 (d)'s gate): the launcher's own starts run outside Proactive VIKI, a

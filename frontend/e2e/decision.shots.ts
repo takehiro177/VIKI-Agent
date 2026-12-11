@@ -4,7 +4,7 @@
  *
  *   npx vitest run --config vitest.shots.config.ts e2e/decision.shots.ts
  *
- * Run from frontend/. The scratch server binds 8765 and must be free; build the app freshly first.
+ * Run from frontend/. The scratch server takes a free port; build the app freshly first.
  * No real vault or provider home is used. PNGs go to test-results/decision as
  * decision-<view>-<width>-<theme>.png. Narrow charts and confirm views also get answer- and
  * action-focused frames so both parts have a readable viewport.
@@ -132,7 +132,8 @@ async function open(size: (typeof SIZES)[number], theme: Theme, enabled = true):
       body: JSON.stringify(body),
     });
   });
-  await page.goto(appUrl());
+  if (!server) throw new Error("the server did not start");
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
   await navigateSidebar(page, "Decision");

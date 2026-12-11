@@ -6,7 +6,7 @@ import type { BotRow } from "../../clients/messaging/botsApi";
 import { type KanbanCard, startTarget, wakeTarget } from "../Kanban/kanbanCards";
 import { type SeatId, seatOf, TEAM, teamRoster } from "./team";
 
-export type StartGap = "tag" | "one_tag" | "bot";
+export type StartGap = "one_tag" | "bot";
 
 export interface CardStartGaps {
   gaps: StartGap[];
@@ -15,8 +15,7 @@ export interface CardStartGaps {
   seatName: string | null;
 }
 
-/** What a todo or working card still lacks before Start works, or null when nothing is missing or
- * the card is a vault-only card (no project tag, owner other than a folderless Engineer). */
+/** What a todo or working card still lacks before Start works, or null when nothing is missing. */
 export function cardStartGaps(
   card: KanbanCard,
   bots: readonly BotRow[],
@@ -38,8 +37,5 @@ export function cardStartGaps(
       return done(["one_tag"]);
     case "no_owner":
       return done(["bot"]);
-    case "no_project":
-      if (seat !== "engineer") return null;
-      return done(ownerBot ? ["tag"] : ["tag", "bot"]);
   }
 }

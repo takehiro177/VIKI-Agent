@@ -4,15 +4,19 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { blankProfileDocument } from "../../../src/clients/profiles/profileApi";
 import { SEAT_STARTERS } from "../../../src/components/Profiles/seatStarters";
 import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
 let server: Server | undefined;
 let browser: Browser | undefined;
+function running(): Server {
+  if (!server) throw new Error("Server did not start");
+  return server;
+}
 const INSTRUCTIONS = "You are the synthetic Bot.";
 /** First line of the memory rule that follows a Bot's instructions in its system prompt, before
  * the Bot rules; both texts are pinned in tests/messaging/test_bot_memory_rule.py. */
-const MEMORY_RULE_HEAD = "Memory rule from VIKI Agent (skip it if this chat has no auto memory):";
+const MEMORY_RULE_HEAD = "Memory rule from VIKI Agent:";
 
 beforeAll(async () => {
   server = await startServer({ bots: true, fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
@@ -24,11 +28,13 @@ afterAll(async () => {
 });
 
 async function privateJson(path: string, payload?: object): Promise<Record<string, unknown>> {
-  const response = await fetch(`${ORIGIN}${path}`, {
+  const response = await fetch(`${running().origin}${path}`, {
     method: payload === undefined ? "GET" : "POST",
     headers: {
       authorization: `Bearer ${TEST_TOKEN}`,
-      ...(payload === undefined ? {} : { origin: ORIGIN, "content-type": "application/json" }),
+      ...(payload === undefined
+        ? {}
+        : { origin: running().origin, "content-type": "application/json" }),
     },
     ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   });
@@ -50,7 +56,7 @@ async function createBot(
     document,
   });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  await page.goto(appUrl());
+  await page.goto(appUrl(running().port));
   await page.locator('[data-region="shell"]').waitFor();
   await navigateSidebar(page, "Bots");
   await page.getByRole("button", { name: "New Bot", exact: true }).click();

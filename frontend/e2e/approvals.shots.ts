@@ -1,6 +1,6 @@
 /** Synthetic Needs you and approval-card captures in light and dark themes.
  *
- * Run after `npm run build`, with port 8765 free:
+ * Run after `npm run build` (the server takes a free port):
  * `npx vitest run --config vitest.shots.config.ts e2e/approvals.shots.ts`
  * The server and browser use synthetic fixtures only. PNGs land in `test-results/approvals/`.
  */
@@ -33,7 +33,7 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function open(size: Size, theme: Theme): Promise<Page> {
+async function open(size: Size, theme: Theme, port: number): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({
     viewport: { width: size.width, height: size.height },
@@ -45,7 +45,7 @@ async function open(size: Size, theme: Theme): Promise<Page> {
       response.request().method() === "GET",
   );
   try {
-    await page.goto(appUrl());
+    await page.goto(appUrl(port));
     await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
     await settings;
     await page.evaluate(() => document.fonts.ready);
@@ -179,7 +179,7 @@ test("Needs you and targeted approval captures at both sizes and themes", async 
       const server: Server = await startServer({ fixture: FIXTURE });
       let page: Page | undefined;
       try {
-        page = await open(size, theme);
+        page = await open(size, theme, server.port);
         await setTheme(page, theme);
         await stageCards(page);
         const prefix = `approvals-${theme}-${size.name}`;

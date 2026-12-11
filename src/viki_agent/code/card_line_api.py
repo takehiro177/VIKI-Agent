@@ -1,13 +1,16 @@
-"""The window's Kanban code-card writes, window token only: the owner's click, or the window's
-automatic first start: `POST /api/v2/kanban/{vault_id}/start` (`CardLine.start`, 201),
+"""The window's Kanban card writes, window token only: the owner's click, or the window's
+automatic start: `POST /api/v2/kanban/{vault_id}/start` (`CardLine.start`, 201),
 `.../publish` (`CardPublish.publish`, 201) and `.../release` (`CardLine.release`, 200). Start's
 body takes an optional `auto`, exactly `true` when sent (else `invalid_body`): sent only for the
-window's automatic first start, which `CardLine.start(auto=True)` admits by its own rules.
+window's automatic start, which `CardLine.start(auto=True)` admits by its own rules, and an
+optional `start_key` (a string; the service refuses any but a 64-digit lowercase hex key sent with
+`auto` whose derived session id is the body's `session_id`): a hand-off's keyed start.
 Publish's body takes the same optional `auto`, sent only for the window's automatic publish
 after a passed check, which `CardPublish.publish(auto=True)` pins by its own rules.
 
 The dry run, `POST .../check` (200), takes `{"cards": [{"ref", "bot_id", "auto"}]}`, 1 to
-`MAX_CHECK_CARDS` cards with exactly those keys (`auto` a boolean), and answers `{"codes": [...]}`
+`MAX_CHECK_CARDS` cards with exactly those keys (`auto` a boolean) and an optional `start_key` (a
+string, as Start's), and answers `{"codes": [...]}`
 in the cards' order: per card `CardLine.check`'s refusal code, or null when Start would claim (a
 code with no status here reads `unavailable`). It writes nothing. The give-back, `POST .../unclaim`
 (200), takes `{"ref", "session_id"}` and answers `{"unclaimed": bool}` (`CardLine.unclaim`).
@@ -99,9 +102,12 @@ STATUS = {
             "nothing_to_publish",
             "baseline_changed",
             "auto_off",
+            "auto_vault_off",
             "auto_held",
             "auto_full",
             "card_started",
+            "card_seat",
+            "auto_budget",
             "auto_unchecked",
             "auto_moved",
             "auto_done",
@@ -153,9 +159,14 @@ MESSAGES = {
     "vault_unavailable": "Can't read the vault right now. Try again in a moment.",
     "push_unknown": "The push didn't finish in time. Refresh to see whether it went through.",
     "auto_off": "This project doesn't let its Bots work on their own.",
+    "auto_vault_off": "This vault doesn't let its Bots work on their own.",
     "auto_held": "Cards don't start by themselves right now. Try again later.",
     "auto_full": "Enough cards started by themselves are running. This one waits.",
     "card_started": "This card has started before, so it waits for your Start.",
+    "card_seat": (
+        "This card's code stays with the Bot whose worktree it uses, so it waits for your Start."
+    ),
+    "auto_budget": "This card has started 8 times, so it waits for your Start.",
     "auto_unchecked": "This card waits for your Publish.",
     "auto_moved": "The card's branch moved after its check. It waits for your Publish.",
     "auto_done": "This check's work was published before.",
@@ -198,8 +209,9 @@ _START_BODY: dict[str, Callable[[Any], bool]] = {
     "bot_id": _text,
     "session_id": _text,
     "auto": lambda value: value is True,
+    "start_key": _text,
 }
-_START_OPTIONAL = frozenset({"auto"})
+_START_OPTIONAL = frozenset({"auto", "start_key"})
 _PUBLISH_BODY: dict[str, Callable[[Any], bool]] = {
     "ref": _text,
     "worktree_id": _text,
@@ -217,16 +229,18 @@ _CARD_KEYS = frozenset({"ref", "bot_id", "auto"})
 
 
 def _cards(value: object) -> bool:
-    """1 to `MAX_CHECK_CARDS` cards, each exactly `{ref, bot_id, auto}`, `auto` a boolean."""
+    """1 to `MAX_CHECK_CARDS` cards, each exactly `{ref, bot_id, auto}` or `{ref, bot_id, auto,
+    start_key}`, `auto` a boolean and `start_key` a string."""
     return (
         isinstance(value, list)
         and 1 <= len(value) <= MAX_CHECK_CARDS
         and all(
             isinstance(card, dict)
-            and card.keys() == _CARD_KEYS
+            and card.keys() - {"start_key"} == _CARD_KEYS
             and _text(card["ref"])
             and _text(card["bot_id"])
             and isinstance(card["auto"], bool)
+            and _text(card.get("start_key", ""))
             for card in value
         )
     )
@@ -248,7 +262,12 @@ def card_line_routes(
 
     async def start(request: Request, vault_id: str) -> Response:
         body = await _body(request, _START_BODY, limit=MAX_BODY_BYTES, optional=_START_OPTIONAL)
-        if "auto" in body:  # the window's automatic first start
+        if "start_key" in body:  # a hand-off's keyed start: the service refuses it without auto
+            started = await line.start(
+                vault_id, body["ref"], body["bot_id"], body["session_id"],
+                auto="auto" in body, start_key=body["start_key"],
+            )  # fmt: skip
+        elif "auto" in body:  # the window's automatic start
             started = await line.start(
                 vault_id, body["ref"], body["bot_id"], body["session_id"], auto=True
             )
@@ -283,8 +302,9 @@ def card_line_routes(
         body = await _body(request, _CHECK_BODY, limit=MAX_BODY_BYTES)
         codes: list[str | None] = []
         for card in body["cards"]:
+            extra = {"start_key": card["start_key"]} if "start_key" in card else {}
             try:
-                await line.check(vault_id, card["ref"], card["bot_id"], auto=card["auto"])
+                await line.check(vault_id, card["ref"], card["bot_id"], auto=card["auto"], **extra)
             except CodeError as error:
                 codes.append(error.code if error.code in STATUS else "unavailable")
             else:

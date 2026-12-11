@@ -99,7 +99,8 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
  * card, so no settings page shows them either. `updates.check` is switched on Diagnostics and
  * About's Updates card, so no settings page shows it either. `chat.claude_account_picks` is
  * written by the per-folder select on the Vault settings page, Bot settings' select and the new
- * chat's select, so no settings page shows it as a row either. */
+ * chat's select, so no settings page shows it as a row either. `bots.manual_vaults` is switched on
+ * Settings › Vault's Bots work on their own card, so no settings page shows it as a row either. */
 export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "chat.llm_connections",
   "bots.hues",
@@ -108,6 +109,7 @@ export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "bots.auto_reflect",
   "bots.auto_dream",
   "bots.auto_projects",
+  "bots.manual_vaults",
   "updates.check",
   "layout.left_rail_width",
   "layout.right_rail_width",
@@ -137,6 +139,7 @@ export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "decision.watch.kanban",
   "decision.watch.vault_health",
   "decision.watch.messaging",
+  "decision.watch.pulls",
   "decision.cadence",
   "decision.daily_cap_usd",
   "decision.nudges_per_hour",

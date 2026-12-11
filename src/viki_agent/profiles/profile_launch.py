@@ -18,6 +18,7 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     auto_project_ids,
+    vault_switched_off,
 )
 from viki_agent.conversations.drafts import (
     MAX_DRAFT_KEYS,
@@ -30,7 +31,7 @@ from viki_agent.conversations.drafts import (
 from viki_agent.domain import CARD_VAULT_POLICIES, ProviderReadiness, Workspace
 from viki_agent.drivers.base import StartFacts
 from viki_agent.llm.connections import PREFIX, ConnectionError, Connections
-from viki_agent.messaging import bot_memory_rule
+from viki_agent.messaging import bot_memory_rule, bot_team
 from viki_agent.messaging.bot_memory import app_memory_directory, memory_ref, write_settings
 from viki_agent.profiles.mcp_config import (
     McpConfigError,
@@ -669,16 +670,51 @@ class ProfileLaunchService:
             return False
         return folder.policy == "ordinary" and folder.persistent
 
+    def _vault_run(self, session_id: str) -> tuple[str, str] | None:
+        """(Bot id, vault id) of the task, check or fix run of `session_id` on a card worked in
+        its vault, or None: no Bot worktree link the session reaches, bound to it or linked at or
+        before its run started, in any copy state. Raises the store's StateError."""
+        with self.store._connection() as connection:
+            row = connection.execute(
+                "SELECT r.bot_id,r.workspace_id FROM card_runs r WHERE r.session_id=? "
+                "AND r.kind IN ('task','check','fix') AND NOT EXISTS "
+                "(SELECT 1 FROM worktree_cards l "
+                "JOIN bot_code_copies c ON c.worktree_id=l.worktree_id "
+                "WHERE l.vault_id=r.workspace_id AND l.card_key=r.card_key "
+                "AND (c.session_id=r.session_id OR r.started_at>=l.linked_at))",
+                (session_id,),
+            ).fetchone()
+        return (row[0], row[1]) if row is not None else None
+
+    def _card_vault(self, vault_id: str) -> bool:
+        """Whether `vault_id` is still a persistent vault whose policy runs card sessions: a
+        policy change outside Settings leaves a vault that no longer runs them."""
+        try:
+            vault = self.workspaces.get(vault_id)
+        except WorkspaceError:
+            return False
+        return vault.policy in CARD_VAULT_POLICIES and vault.persistent
+
     def _auto_card(self, session_id: str, bot_id: str, settings: EffectiveSettings) -> bool:
         """Whether `session_id` is `bot_id`'s own and reaches a card copy whose trusted project
-        `settings` lets its Bots work on their own (`bots.auto_projects`). Its own: the
-        session's card run (task, check or fix) is `bot_id`'s, and so is the copy when it is
-        bound to this session. A Checker's check run reaches the Engineer's copy, so the copy's
-        Bot alone does not decide. A copy or run that cannot be read is not auto."""
+        `settings` lets its Bots work on their own (`bots.auto_projects`), or, with no copy, is
+        `bot_id`'s own run on a card worked in its vault, a card vault that is not in
+        `bots.manual_vaults` (its Bots work on their own; an unreadable list keeps every vault
+        off). Its own: the session's card run (task,
+        check or fix) is `bot_id`'s, and so is the copy when it is bound to this session. A
+        Checker's check run reaches the Engineer's copy, so the copy's Bot alone does not
+        decide. A copy or
+        run that cannot be read is not auto."""
         try:
             copy = self.store.card_copy_for_session(session_id)
             if copy is None:
-                return False
+                run = self._vault_run(session_id)
+                return (
+                    run is not None
+                    and run[0] == bot_id
+                    and not vault_switched_off(settings.effective["bots.manual_vaults"], run[1])
+                    and self._card_vault(run[1])
+                )
             with self.store._connection() as connection:
                 run = connection.execute(
                     "SELECT bot_id FROM card_runs WHERE session_id=?", (session_id,)
@@ -699,9 +735,11 @@ class ProfileLaunchService:
         self, binding: dict[str, Any], document: dict[str, Any], prefs: Prefs
     ) -> None:
         """Raise `auto_off` when an unpinned Bot session bound in auto mode reaches a card copy
-        whose project no longer lets its Bots work on their own or is no longer trusted, unless
-        the default mode is auto now, or when the settings cannot be read; `launch_changed`
-        when the copy cannot."""
+        whose project, or a card worked in its vault whose vault, no longer lets its Bots work
+        on their own or is no longer trusted, unless the default mode is auto now, or when the
+        settings cannot be read; `launch_changed` when the copy or run cannot. A vault card session
+        whose card run is no longer on record (pruned) is not rechecked; it keeps the mode it was
+        prepared with."""
         if (
             prefs.mode != "auto"
             or binding["bot_id"] is None
@@ -710,18 +748,27 @@ class ProfileLaunchService:
             return
         try:
             project = self._card_project(binding["session_id"])
+            run = self._vault_run(binding["session_id"]) if project is None else None
+            if project is None and run is None:
+                return
         except StateError:
             raise ProfileError("launch_changed") from None
-        if project is None:
-            return
         try:
             settings = self.settings.read()
         except SettingsError:
             raise ProfileError("auto_off") from None
-        switched = project in auto_project_ids(settings.effective["bots.auto_projects"])
+        if project is not None:
+            switched = project in auto_project_ids(
+                settings.effective["bots.auto_projects"]
+            ) and self._trusted(project)
+        else:
+            switched = (
+                run is not None
+                and not vault_switched_off(settings.effective["bots.manual_vaults"], run[1])
+                and self._card_vault(run[1])
+            )
         if settings.document.read_only or (
-            not (switched and self._trusted(project))
-            and settings.effective["chat.default_mode"] != "auto"
+            not switched and settings.effective["chat.default_mode"] != "auto"
         ):
             raise ProfileError("auto_off")
 
@@ -1024,8 +1071,9 @@ class ProfileLaunchService:
 
     def bot_system_prompt(self, session_id: str) -> str | None:
         """The text every spawn of this Bot session, resume included, appends to Claude Code's
-        system prompt (ADR-084): the pinned revision's instructions, then the memory rule and the
-        Bot rules, as every Bot-bound session gets its Bot's memory folder and skips the vault's
+        system prompt (ADR-084): the pinned revision's instructions, rules, team, recall: the
+        memory rule and the Bot rules, then the team block, then recall, as every Bot-bound
+        session gets its Bot's memory folder and skips the vault's
         instruction files (bot_memory_settings_path). None without a Bot. Sent on resume too:
         Claude Code reuses a session's recorded system prompt only until compaction. A Bot
         session binds only a proven-version or start-checked catalog, as its required
@@ -1037,6 +1085,12 @@ class ProfileLaunchService:
             document["instructions"],
             kanban=bot_memory_rule.kanban_skill_present(
                 Path(self._bot_workspace(binding).root.display)
+            ),
+        )
+        text = bot_team.append_team(
+            text,
+            bot_team.team_text(
+                self.store, self.profiles, binding["workspace_id"], binding["bot_id"]
             ),
         )
         # The approved memory this Bot recalls (ADR-087), as data after the rules; none until

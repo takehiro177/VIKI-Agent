@@ -563,7 +563,7 @@ def test_bind_run_prunes_the_workspace_after_binding(store: SessionStore) -> Non
                 connection,
                 workspace_id=workspace_id,
                 card_key=f"{i:064x}",
-                kind="task",
+                kind="routine",
                 state="ended",
                 ended_at=_at(i),
             )
@@ -621,10 +621,10 @@ def test_prune_deletes_the_oldest_ended_thread_task_and_routine_rows_first(
 ) -> None:
     workspace_id = _id()
     with store._connection(write=True) as connection:
-        oldest = _seed(
+        oldest = _seed(  # an older task run of the card whose newest task run is `newer_task`
             connection,
             workspace_id=workspace_id,
-            card_key="a" * 64,
+            card_key="e" * 64,
             kind="task",
             state="ended",
             ended_at=_at(1),
@@ -652,6 +652,7 @@ def test_prune_deletes_the_oldest_ended_thread_task_and_routine_rows_first(
             card_key="e" * 64,
             kind="task",
             state="ended",
+            started_at=_at(99),
             ended_at=_at(100),
         )
         filler = [
@@ -685,10 +686,10 @@ def test_prune_deletes_ended_check_and_fix_rows_once_no_others_remain(
 ) -> None:
     workspace_id = _id()
     with store._connection(write=True) as connection:
-        old_task = _seed(
+        old_task = _seed(  # an older task run of the card whose newest task run is `live`
             connection,
             workspace_id=workspace_id,
-            card_key="a" * 64,
+            card_key="f" * 64,
             kind="task",
             state="ended",
             ended_at=_at(0),
@@ -717,6 +718,7 @@ def test_prune_deletes_ended_check_and_fix_rows_once_no_others_remain(
             card_key="f" * 64,
             kind="task",
             state="live",
+            started_at=_at(10),
             ended_at=None,
         )
         filler = [
@@ -754,7 +756,7 @@ def test_prune_is_scoped_to_its_workspace(store: SessionStore) -> None:
                 connection,
                 workspace_id=workspace_a,
                 card_key=f"{i:064x}",
-                kind="task",
+                kind="routine",
                 state="ended",
                 ended_at=_at(i),
             )
@@ -885,6 +887,60 @@ def test_prune_keeps_the_task_check_and_fix_rows_of_a_card_whose_copy_is_not_for
     assert settled_check["run_id"] in remaining  # check and fix rows go after the others
     assert all(row["run_id"] in remaining for row in filler)
     assert len(remaining) == card_runs.MAX_CARD_RUNS
+
+
+def test_prune_keeps_the_newest_task_row_of_a_card_with_no_link(store: SessionStore) -> None:
+    """A vault card has no `worktree_cards` link, so its newest task row is its only record that
+    it ever started: prune keeps it past the cap and deletes the card's older task rows and its
+    other rows, as it deletes every row of a linked card whose copy is `former`. Of two task rows
+    that started together the larger `run_id` is the newer."""
+    workspace_id = _id()
+    vault_card, linked, tied = "a" * 64, "b" * 64, "c" * 64
+    with store._connection(write=True) as connection:
+        _card_copy(connection, workspace_id, linked, "former")
+
+        def ended(i: int, key: str, **row: Any) -> dict[str, Any]:
+            return _seed(
+                connection,
+                workspace_id=workspace_id,
+                card_key=key,
+                state="ended",
+                started_at=row.pop("started_at", _at(i)),
+                ended_at=_at(10 + i),
+                **row,
+            )
+
+        old_first = ended(0, vault_card, kind="task")
+        old_second = ended(1, vault_card, kind="task")
+        newest = ended(2, vault_card, kind="task")
+        thread = ended(3, vault_card, kind="thread", thread_id=_id())
+        linked_first = ended(4, linked, kind="task")
+        linked_second = ended(5, linked, kind="task")
+        tied_low = ended(6, tied, kind="task", started_at=_at(6), run_id="0" * 36)
+        tied_high = ended(7, tied, kind="task", started_at=_at(6), run_id="1" * 36)
+        filler = [
+            _seed(
+                connection,
+                workspace_id=workspace_id,
+                card_key=f"{i:064x}",
+                kind="routine",
+                state="ended",
+                ended_at=_at(1000 + i),
+            )
+            for i in range(card_runs.MAX_CARD_RUNS - 2)
+        ]
+        card_runs.prune(connection, workspace_id)
+        remaining = {
+            item["run_id"]
+            for item in connection.execute(
+                "SELECT run_id FROM card_runs WHERE workspace_id=?", (workspace_id,)
+            ).fetchall()
+        }
+    assert newest["run_id"] in remaining
+    assert tied_high["run_id"] in remaining
+    for gone in (old_first, old_second, thread, linked_first, linked_second, tied_low):
+        assert gone["run_id"] not in remaining
+    assert all(item["run_id"] in remaining for item in filler)
 
 
 # --- bind_routine ---
@@ -1413,6 +1469,42 @@ def test_rows_for_bot_fix_count_searches_the_review_index(store: SessionStore) -
         sql, params = next(call for call in spy.calls if "kind='fix'" in call[0])
         plan = _plan(connection, sql, params)
     assert any("SEARCH card_runs" in step and "card_runs_review" in step for step in plan), plan
+    assert not any("SCAN card_runs" in step for step in plan), plan
+
+
+# --- app_card_run ---
+
+
+def test_app_card_run_counts_task_check_fix_and_routine_rows(store: SessionStore) -> None:
+    assert card_runs.GUARDED_KINDS == ("task", "check", "fix", "routine")
+    thread = _id()
+    with store._connection(write=True) as connection:
+        sessions = {}
+        for n, kind in enumerate(("task", "check", "fix", "routine", "thread")):
+            extra: dict[str, Any] = {"card_key": f"{n:064x}"}
+            if kind in ("check", "fix"):
+                extra["review_key"] = f"{n + 9:064x}"
+            if kind == "thread":
+                extra["thread_id"] = thread
+            row = _seed(connection, kind=kind, **extra)
+            sessions[kind] = row["session_id"]
+        ended = _seed(connection, kind="task", state="ended", ended_at=_LATER, card_key="e" * 64)
+        connection.row_factory = sqlite3.Row
+        for kind in ("task", "check", "fix", "routine"):
+            assert card_runs.app_card_run(connection, sessions[kind]), kind
+        assert not card_runs.app_card_run(connection, sessions["thread"])
+        assert card_runs.app_card_run(connection, ended["session_id"])  # ended still counts
+        assert not card_runs.app_card_run(connection, _id())  # no row at all
+
+
+def test_app_card_run_reads_with_one_indexed_lookup(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        row = _seed(connection, kind="task")
+        spy = _Spy(connection)
+        assert card_runs.app_card_run(cast(sqlite3.Connection, spy), row["session_id"])
+        (sql, params) = spy.calls[0]
+        assert len(spy.calls) == 1 and "LIMIT 1" in sql
+        plan = _plan(connection, sql, params)
     assert not any("SCAN card_runs" in step for step in plan), plan
 
 

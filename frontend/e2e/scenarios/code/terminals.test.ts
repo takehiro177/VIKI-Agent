@@ -21,7 +21,7 @@
  *
  * Every label asserted here is the `en` catalog row: the harness's Edge asks for English.
  *
- * Run from frontend/ (binds 8765; check it is free first, and build first):
+ * Run from frontend/ (starts its own server on a free port; build first):
  *   npm run e2e -- e2e/scenarios/code/terminals.test.ts
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
@@ -29,8 +29,6 @@
 // (`e2e/scenarios/code/checks.test.ts` does the same).
 // @ts-expect-error see above
 import { mkdirSync } from "node:fs";
-// @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
 // @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
@@ -40,10 +38,9 @@ import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 import { addProject } from "./addProject";
 
-/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/checks.test.ts` does. */
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
-const CODE = join(SCRATCH, "code");
+/** The scratch folder of the server this test starts, set right after the start. */
+let SCRATCH = "";
+let CODE = "";
 
 const FIXTURE = "tests/fixtures/claude/text-two-turns.jsonl";
 /** The start of the fixture's reply. */
@@ -55,6 +52,11 @@ const PRINTED = "viki-e2e-41";
 
 let browser: Browser | undefined;
 let server: Server | undefined;
+/** The running server; a test that reads it before the start fails here. */
+function running(): Server {
+  if (!server) throw new Error("the e2e server is not running");
+  return server;
+}
 
 beforeAll(async () => {
   browser = await launchEdge();
@@ -84,7 +86,7 @@ async function openApp(): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const settings = settingsRead(page);
-  await page.goto(appUrl());
+  await page.goto(appUrl(running().port));
   await page.waitForSelector('[data-region="shell"]');
   await settings;
   return page;
@@ -106,9 +108,11 @@ function waitForKeyboard(page: Page): Promise<unknown> {
 
 test("a Shell started from the New terminal menu is a tab that runs typed input, splits, survives a reload and closes", async () => {
   server = await startServer({ fixture: FIXTURE });
+  SCRATCH = server.scratch;
+  CODE = join(SCRATCH, "code");
   mkdirSync(CODE, { recursive: true });
   const page = await openApp();
-  await addProject(page, CODE);
+  await addProject(page, server.origin, CODE);
   await navigateSidebar(page, "Chat");
 
   // 1. One chat message, so the strip holds a chat tab; then the New terminal menu from the

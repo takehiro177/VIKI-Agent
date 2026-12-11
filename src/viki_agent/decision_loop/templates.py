@@ -128,6 +128,12 @@ code sets are checked equal by an assertion in `cycle.py`); "limit" alone also d
 action `_work_actions` would otherwise add on an "ask" or "allowed" grant — an item with a
 mission already active still shows its open/stop actions, since those are decided first and
 never consult `hold`.
+
+A registered action (`action_registry.record`) is worded from its record alone (`_action_item`):
+its title, its `what` and `why` with `{wait}` filled from `words["wait"]` ("a while" when
+missing), no evidence, and one button per step (`open_chat` or `draft_chat` for the chat in
+`facts["session"]`) in the step's own label, then "See why" when `call_id` is set. It has no
+work, so `grants`, `mission` and `hold` do not touch it.
 """
 
 from __future__ import annotations
@@ -137,7 +143,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import PurePosixPath
 
-from viki_agent.decision_loop import contracts, playbook, rules
+from viki_agent.decision_loop import action_registry, contracts, playbook, rules
 
 _FIELD_LIMIT = 300
 _EVIDENCE_LABEL_LIMIT = 120
@@ -287,6 +293,9 @@ def render(
     `answers` came from, when there was one; passing it adds a "see why" action. `hold` is one
     of `cycle.HOLD_CODES` or None; see the module docstring.
     """
+    action = action_registry.record(candidate.type)
+    if action is not None:
+        return _action_item(candidate, action, call_id)
     why = _why(candidate, outcome, answers)
     if hold is not None:
         why = f"{why} {HOLD_WHY[hold]}"
@@ -296,6 +305,28 @@ def render(
         why=_field(why),
         evidence=_evidence(candidate),
         actions=_actions(candidate, outcome, mission, grants, call_id, hold),
+    )
+
+
+def _action_item(
+    candidate: contracts.Candidate, action: action_registry.ActionRecord, call_id: str | None
+) -> contracts.ItemBody:
+    """A registered action's body: its record's words, one button per step, no evidence."""
+    wait = candidate.words.get("wait") or "a while"
+    session_id = _str_or_none(candidate.facts.get("session"))
+    built = [
+        _action(step.type, label=step.label, session_id=session_id, text=step.text)
+        for step in action.steps
+    ]
+    if call_id is not None:
+        built.append(_action("open_context", call_id=call_id))
+    built[0] = replace(built[0], primary=True)
+    return contracts.ItemBody(
+        title=_field(candidate.title),
+        what=_field(action.what.replace("{wait}", wait)),
+        why=_field(action.why.replace("{wait}", wait)),
+        evidence=(),
+        actions=tuple(built),
     )
 
 

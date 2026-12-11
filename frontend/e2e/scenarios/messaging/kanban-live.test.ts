@@ -3,7 +3,7 @@
  * open: the live `kanban.changed` push (the server's 1 s watch on kanban/) is what moves it
  * through To do, Ready for review and Needs you, never a manual refresh.
  *
- * Run from frontend/ (binds 8765; check it is free first):
+ * Run from frontend/ (binds a free port):
  *   npm run e2e -- e2e/scenarios/messaging/kanban-live.test.ts
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
@@ -12,8 +12,6 @@
 // @ts-expect-error see above
 import { mkdirSync, writeFileSync } from "node:fs";
 // @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
-// @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -21,14 +19,15 @@ import { appUrl, launchEdge } from "../../harness";
 import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
-/** `scripts/e2e_server.py`'s own `--bots-team` SCRATCH root, mirrored as `e2e/kanban.shots.ts`. */
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
-const VAULT = join(SCRATCH, "workspaces", "vault");
+const VAULT = () => join(running().scratch, "workspaces", "vault");
 const TEST_TIMEOUT_MS = 90_000;
 
 let server: Server | undefined;
 let browser: Browser | undefined;
+function running(): Server {
+  if (!server) throw new Error("Server did not start");
+  return server;
+}
 
 beforeAll(async () => {
   server = await startServer({
@@ -47,9 +46,9 @@ afterAll(async () => {
 /** Writes (or rewrites) the one card this scenario watches, direct fs the way `kanban.shots.ts`'s
  * own `writeCard` does, so the live watch sees it exactly as a human editing the note would. */
 function writeCard(status: string): void {
-  mkdirSync(join(VAULT, "kanban"), { recursive: true });
+  mkdirSync(join(VAULT(), "kanban"), { recursive: true });
   writeFileSync(
-    join(VAULT, "kanban", "live-card.md"),
+    join(VAULT(), "kanban", "live-card.md"),
     `---\ntype: card\nstatus: ${status}\ntags: [owner/research]\n---\n\n# Live card\n`,
     "utf-8",
   );
@@ -61,7 +60,7 @@ test(
     if (!browser) throw new Error("Browser did not launch");
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     try {
-      await page.goto(appUrl());
+      await page.goto(appUrl(running().port));
       await navigateSidebar(page, "Kanban");
       await page.getByRole("heading", { name: "To do (0)" }).waitFor({ timeout: 15_000 });
       const kanban = page.locator(".kanban-page");

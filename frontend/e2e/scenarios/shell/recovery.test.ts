@@ -7,7 +7,7 @@
  * /api/sessions, no /api/rails, no drafts, no export. Only a real one can prove the page stops
  * asking for them — a mocked capabilities route would leave every other route answering.
  *
- * Run from frontend/ (binds 8765; check it is free first):
+ * Run from frontend/ (the server starts on a free port):
  *   npx vitest run -c vitest.e2e.config.ts e2e/scenarios/shell/recovery.test.ts
  */
 import type { Browser, Page } from "playwright-core";
@@ -30,6 +30,7 @@ afterAll(async () => {
 
 async function openApp(): Promise<{ page: Page; asked: string[] }> {
   if (!browser) throw new Error("Edge did not launch");
+  if (!server) throw new Error("the server did not start");
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
   const asked: string[] = [];
   page.on("request", (request) => {
@@ -38,7 +39,7 @@ async function openApp(): Promise<{ page: Page; asked: string[] }> {
   page.on("websocket", (socket) => {
     asked.push(new URL(socket.url()).pathname);
   });
-  await page.goto(appUrl());
+  await page.goto(appUrl(server.port));
   await page.waitForSelector('[data-region="shell"]');
   return { page, asked };
 }

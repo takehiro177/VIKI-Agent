@@ -51,6 +51,7 @@ function baseProps(overrides: Partial<DecisionLoopPageProps> = {}): DecisionLoop
  * row's own disclosure name. The card and the How VIKI works strip are not rows. */
 const ROW_NAMES = [
   "What VIKI watches",
+  "What VIKI sees",
   "Decision model",
   "What leaves this computer",
   "How VIKI may reach you",
@@ -60,7 +61,17 @@ const ROW_NAMES = [
   "Data",
 ] as const;
 
-const ROW_BODY_IDS = ["watch", "model", "privacy", "reach", "do", "how", "learning", "data"];
+const ROW_BODY_IDS = [
+  "watch",
+  "sees",
+  "model",
+  "privacy",
+  "reach",
+  "do",
+  "how",
+  "learning",
+  "data",
+];
 const GROUP_NAMES = [
   "What VIKI notices",
   "How VIKI decides",
@@ -168,7 +179,7 @@ test("the page head, the card and the strip come first, then five groups in orde
   const rowsIn = (group: HTMLElement) =>
     Array.from(group.querySelectorAll(".dloop-disclosure")).map((button) => button.textContent);
   expect(groups.map(rowsIn)).toEqual([
-    ["What VIKI watches"],
+    ["What VIKI watches", "What VIKI sees"],
     ["Decision model", "What leaves this computer"],
     ["How VIKI may reach you"],
     ["What VIKI may do"],

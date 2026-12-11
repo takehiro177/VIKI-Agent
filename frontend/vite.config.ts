@@ -30,5 +30,11 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/testBrowser.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
+    // TEST_HANG_GUARD_MS from src/testing/hangGuard.ts, written as a literal because the config
+    // cannot import source without tripping Vite's native config loader. hangGuard.unit.test.ts
+    // pins the two together.
+    testTimeout: 120_000,
+    hookTimeout: 120_000,
+    allowOnly: false,
   },
 });

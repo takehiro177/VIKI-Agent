@@ -2,35 +2,55 @@
  * CardStartRunner: the window-side card starter. Renders nothing. It
  * reads the vault's Kanban with its own `useKanbanRead` and acts only on a ready read that is
  * neither `reading` nor `stale` and whose listing is complete (not `partial`, nothing `omitted`):
- * it asks `startActions` which never-started todo code cards to start (the card's project tag maps to a project
- * in `autoIds`, at most `MAX_AUTO_CARDS` at once) and hands one at a time to `launch` (App's
+ * it asks `startActions` which never-started todo cards to start (the card's project tag maps to a project
+ * in `autoIds`, or it has no project tag and `autoVault` is on, at most `MAX_AUTO_CARDS` at once) and hands one at a time to `launch` (App's
  * claim, then task thread). Nothing starts while the window is offline.
  *
- * Each tried card is remembered for the window's life in a module-level map keyed by the
- * `botsApi` object (as `CardCheckRunner` does), so a remount does not ask again. A `busy` answer
- * is dropped from it instead and tried again on the next read (a new listing) or `START_RETRY_MS`
- * later on the same read while that read is still ready, whichever comes first: one retry timer
- * at most, dropped on unmount and on a new read. A `refused` or `failed` card is never asked
- * again in this window. A busy card on the current read and a refused or failed card are both
- * passed over before the cap, so neither holds one of its slots. A `held` answer (a hold or a full
- * cap that every card would get) is kept like `busy`, and also stops the pass for that listing: no
- * further card is asked on it, only on the next read or after the same `START_RETRY_MS`.
- * Unmounting aborts the in-flight
- * launch's signal, and the runner starts nothing after that; a launch that settles after it with
- * anything but `started` counts as busy (the claim may have landed), so the next window mount
- * asks again with the same session id. The server's claim, first-start rule and cap are what bound
- * starts across windows and reloads; this memory only keeps one window from asking twice.
+ * Each attempt, a card's start under one key (`attemptId`: workspace, ref and start key, the key null
+ * for a first start without the hand-off marker), is remembered for the window's life in a
+ * module-level map keyed by the `botsApi` object (as `CardCheckRunner` does), so a remount does not
+ * ask again. A `busy` answer is dropped from it instead and tried again on the next read (a new
+ * listing) or `START_RETRY_MS` later on the same read while that read is still ready, whichever
+ * comes first: one retry timer at most, dropped on unmount and on a new read. A `refused` or
+ * `failed` attempt is never asked again in this window, but a card handed on again has a new state
+ * text, so a new key and a new attempt. A busy attempt on the current read and a refused or failed
+ * one are both passed over before the cap, so neither holds one of its slots. A `held` answer (a
+ * hold or a full cap that every card would get) is kept like `busy`, and also stops the pass for
+ * that listing: no further card is asked on it, only on the next read or after the same
+ * `START_RETRY_MS`. Unmounting aborts the in-flight launch's signal, and the runner starts nothing
+ * after that; a launch that settles after it with anything but `started` counts as busy (the claim
+ * may have landed), so the next window mount asks again with the same session id. The server's
+ * claim, key rule, cap and budget are what bound starts across windows and reloads; this memory
+ * only keeps one window from asking twice.
  *
- * The session id a card's start used is kept with that memory and passed again on a retry after
- * `busy` (a lost answer included), so the server can replay that session's own claim instead of
- * refusing the card as already started; it is dropped once the card settles any other way. A kept
- * card is offered again even when the Bots list already shows its claim (a live automatic task run
- * is the claim that session made, and does not count against the cap it replays into); once its
- * newest run is anything else, the session id is dropped on that read.
+ * A card with the hand-off marker starts under `keyedSession` of the SHA-256 of its state text
+ * (`stateText`); the runner hashes each state text and each waited review card's Handoff text once
+ * (one cache for both) and derives each keyed session once, and renders again when one lands. A
+ * card starts only once its key and session are derived.
+ *
+ * The session id an attempt used is kept with that memory, with its message, and passed again on a
+ * retry after `busy` (a lost answer included), so the server can replay that session's own claim
+ * instead of refusing the card as already started; the card's kept sessions are dropped once the
+ * card settles any other way. A kept card is offered again even when the Bots list already shows
+ * its claim (a live automatic task run is the claim that session made, and does not count against
+ * the cap it replays into); once its newest run is anything else, the session id is dropped on that
+ * read.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BotsApi } from "../../clients/messaging/botsApi";
-import { isLiveAutoClaim, type StartAction, startActions } from "./cardStarts";
+import { reviewKey } from "./cardChecks";
+import {
+  attemptId,
+  isLiveAutoClaim,
+  type KeptStart,
+  keyedSession,
+  nameOf,
+  type StartAction,
+  type StartMessage,
+  startActions,
+  stateText,
+} from "./cardStarts";
+import { cardWaits, handOffSeat, handoffKeyText } from "./kanbanBody";
 import { cardRuns, type KanbanListing, kanbanLanes } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 
@@ -51,9 +71,12 @@ export interface CardStartRunnerProps {
   online: boolean;
   /** Workspace ids of the projects switched to Bots work on their own; empty starts nothing. */
   autoIds: ReadonlySet<string>;
+  /** Whether this vault is switched to Bots work on their own: plain cards start only then. */
+  autoVault?: boolean;
   /** Claims `action`'s run for `sessionId` (with `auto: true`), then starts its task thread under
-   * that id; `signal` aborts once this unmounts. `sessionId` is fresh for a card's first try and
-   * the same one again for a retry after `busy`. */
+   * that id; `signal` aborts once this unmounts. `sessionId` is fresh for a card's first try (the
+   * keyed session of `action.startKey` when it has one) and the same one again for a retry after
+   * `busy`. */
   launch: (
     action: StartAction,
     signal: AbortSignal,
@@ -64,10 +87,10 @@ export interface CardStartRunnerProps {
 interface StartMemory {
   /** Attempt ids asked of the server and not answered `busy`. */
   tried: Set<string>;
-  /** Per workspace, the refs answered `refused` or `failed`. */
-  dead: Map<string, Set<string>>;
-  /** The session id of each attempt that was answered `busy`. */
-  sessions: Map<string, string>;
+  /** The attempt ids answered `refused` or `failed`. */
+  dead: Set<string>;
+  /** The session id and message of each attempt that was answered `busy`, by attempt id. */
+  sessions: Map<string, { sessionId: string; message: StartMessage }>;
 }
 
 // In-memory only, keyed by the botsApi object, for the window's life: a fresh client, or a
@@ -77,14 +100,18 @@ const startMemory = new WeakMap<object, StartMemory>();
 function memoryFor(botsApi: object): StartMemory {
   let memory = startMemory.get(botsApi);
   if (!memory) {
-    memory = { tried: new Set(), dead: new Map(), sessions: new Map() };
+    memory = { tried: new Set(), dead: new Set(), sessions: new Map() };
     startMemory.set(botsApi, memory);
   }
   return memory;
 }
 
-function attemptId(workspaceId: string, action: StartAction): string {
-  return JSON.stringify([workspaceId, action.ref]);
+/** Forgets every kept session of one card, whatever its key. */
+function dropSessions(memory: StartMemory, workspaceId: string, ref: string): void {
+  for (const id of [...memory.sessions.keys()]) {
+    const [keptWorkspace, keptRef] = JSON.parse(id) as [string, string, string | null];
+    if (keptWorkspace === workspaceId && keptRef === ref) memory.sessions.delete(id);
+  }
 }
 
 export function CardStartRunner({
@@ -94,6 +121,7 @@ export function CardStartRunner({
   changes,
   online,
   autoIds,
+  autoVault,
   launch,
 }: CardStartRunnerProps): null {
   const { state, bots, projects } = useKanbanRead({ api, workspaceId, botsApi, changes, online });
@@ -103,8 +131,14 @@ export function CardStartRunner({
   launchRef.current = launch;
   const signalRef = useRef<AbortSignal | null>(null);
   const inFlight = useRef(false);
-  // A busy card's ref, with the listing it was decided from: tried again once a newer read lands.
+  // A busy attempt's id, with the listing it was decided from: tried again once a newer read lands.
   const busy = useRef(new Map<string, KanbanListing>());
+  // SHA-256 of each state text and waited review text, and the keyed session of each attempt id;
+  // each is derived once (`hashing` and `deriving` hold the ones in flight).
+  const [hashes, setHashes] = useState<ReadonlyMap<string, string>>(new Map());
+  const [derived, setDerived] = useState<ReadonlyMap<string, string>>(new Map());
+  const hashing = useRef(new Set<string>());
+  const deriving = useRef(new Set<string>());
   // The listing a `held` answer stopped the pass on; asked again on a newer read or the retry.
   const held = useRef<KanbanListing | null>(null);
   // The one pending retry of busy attempts, with the listing of the read it was armed on.
@@ -136,9 +170,70 @@ export function CardStartRunner({
     () => (ready && online ? kanbanLanes(ready.listing, ready.items, Date.now()) : null),
     [ready, online],
   );
+  // The texts to hash on this read: a todo card's state text when it carries the hand-off marker
+  // (with the ref its keyed session is for), and the Handoff text of each review card it waits on.
+  const { texts, sessionFor } = useMemo(() => {
+    const texts = new Set<string>();
+    const sessionFor: { ref: string; text: string }[] = [];
+    if (!ready || !lanes) return { texts, sessionFor };
+    const cards = new Map(
+      lanes.flatMap((lane) => lane.cards).map((card) => [nameOf(card.ref), card]),
+    );
+    for (const card of lanes.find((lane) => lane.id === "todo")?.cards ?? []) {
+      const read = ready.bodies.get(card.ref);
+      if (!read) continue;
+      if (handOffSeat(read.source) !== null) {
+        const text = stateText(card, read.source);
+        texts.add(text);
+        sessionFor.push({ ref: card.ref, text });
+      }
+      for (const name of cardWaits(read.source)) {
+        const waited = cards.get(name);
+        const waitedRead = waited?.status === "review" ? ready.bodies.get(waited.ref) : undefined;
+        const text = waitedRead && handoffKeyText(waitedRead.source);
+        if (text) texts.add(text);
+      }
+    }
+    return { texts, sessionFor };
+  }, [ready, lanes]);
 
-  // At most one launch in flight; the first card not tried yet. Cards that are dead or busy on this
-  // same read are passed over before the cap, so they do not hold one of its slots.
+  // One hash per text and one derived session per attempt not cached or pending yet.
+  useEffect(() => {
+    for (const text of texts) {
+      if (hashes.has(text) || hashing.current.has(text)) continue;
+      hashing.current.add(text);
+      void reviewKey(text).then(
+        (key) => {
+          hashing.current.delete(text);
+          if (signalRef.current?.aborted === false)
+            setHashes((prev) => (prev.has(text) ? prev : new Map(prev).set(text, key)));
+        },
+        () => {
+          hashing.current.delete(text);
+        },
+      );
+    }
+    for (const { ref, text } of sessionFor) {
+      const key = hashes.get(text);
+      if (key === undefined) continue;
+      const id = attemptId(workspaceId, ref, key);
+      if (derived.has(id) || deriving.current.has(id)) continue;
+      deriving.current.add(id);
+      void keyedSession(workspaceId, ref, key).then(
+        (session) => {
+          deriving.current.delete(id);
+          if (signalRef.current?.aborted === false)
+            setDerived((prev) => (prev.has(id) ? prev : new Map(prev).set(id, session)));
+        },
+        () => {
+          deriving.current.delete(id);
+        },
+      );
+    }
+  });
+
+  // At most one launch in flight; the first attempt not tried yet. Attempts that are dead or busy on
+  // this same read are passed over before the cap, so they do not hold one of its slots.
   useEffect(() => {
     // A new read tries busy attempts again by itself, so a retry armed on an older one goes.
     if (
@@ -157,29 +252,41 @@ export function CardStartRunner({
     // or its newest run is that live automatic claim; any other run (the claim window ended, an
     // owner's Start) drops it.
     const runs = cardRuns(bots, workspaceId);
-    const kept = new Set<string>();
-    for (const key of [...memory.sessions.keys()]) {
-      const [keptWorkspace, ref] = JSON.parse(key) as [string, string];
+    const kept = new Map<string, KeptStart>();
+    for (const [id, held] of [...memory.sessions]) {
+      const [keptWorkspace, ref, startKey] = JSON.parse(id) as [string, string, string | null];
       if (keptWorkspace !== workspaceId) continue;
       const newest = runs.get(ref)?.run;
-      if (newest && !isLiveAutoClaim(newest)) memory.sessions.delete(key);
-      else kept.add(ref);
+      if (newest && !isLiveAutoClaim(newest)) memory.sessions.delete(id);
+      else kept.set(ref, { startKey, message: held.message });
     }
-    const skip = new Set(memory.dead.get(workspaceId));
-    for (const [ref, decidedOn] of busy.current) if (decidedOn === listing) skip.add(ref);
+    const skip = new Set(memory.dead);
+    for (const [id, decidedOn] of busy.current) if (decidedOn === listing) skip.add(id);
     const action = startActions({
       workspaceId,
       bots,
       projects,
       lanes,
       listing,
+      bodies: ready.bodies,
+      archive: ready.archive,
+      hashes,
+      sessions: derived,
       autoIds,
+      autoVault,
       skip,
       kept,
-    }).find((candidate) => !memory.tried.has(attemptId(workspaceId, candidate)));
+    }).find(
+      (candidate) => !memory.tried.has(attemptId(workspaceId, candidate.ref, candidate.startKey)),
+    );
     if (!action) return;
-    const id = attemptId(workspaceId, action);
-    const sessionId = memory.sessions.get(id) ?? crypto.randomUUID();
+    const id = attemptId(workspaceId, action.ref, action.startKey);
+    // A keyed start's session was derived before the action was offered (row 6), a kept one is the
+    // earlier try's; an unkeyed first start has a fresh one.
+    const sessionId =
+      memory.sessions.get(id)?.sessionId ??
+      (action.startKey === null ? crypto.randomUUID() : derived.get(id));
+    if (sessionId === undefined) return;
     memory.tried.add(id);
     inFlight.current = true;
     void (async () => {
@@ -195,8 +302,8 @@ export function CardStartRunner({
       if (signal.aborted && result !== "started") result = "busy";
       if (result === "busy" || result === "held") {
         memory.tried.delete(id);
-        memory.sessions.set(id, sessionId);
-        busy.current.set(action.ref, listing);
+        memory.sessions.set(id, { sessionId, message: action.message });
+        busy.current.set(id, listing);
         if (result === "held") held.current = listing;
         if (!signal.aborted && !retry.current) {
           const timer = setTimeout(() => {
@@ -208,13 +315,9 @@ export function CardStartRunner({
           retry.current = { timer, listing };
         }
       } else {
-        busy.current.delete(action.ref);
-        memory.sessions.delete(id);
-        if (result !== "started") {
-          const refs = memory.dead.get(workspaceId) ?? new Set<string>();
-          refs.add(action.ref);
-          memory.dead.set(workspaceId, refs);
-        }
+        busy.current.delete(id);
+        dropSessions(memory, workspaceId, action.ref);
+        if (result !== "started") memory.dead.add(id);
       }
       if (!signal.aborted) setSettled((count) => count + 1);
     })();

@@ -19,7 +19,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import httpx
 import pytest
@@ -34,10 +34,12 @@ from viki_agent import server
 from viki_agent.app.settings import SettingsService
 from viki_agent.automation.routines import stamp
 from viki_agent.catalog import Catalog, HistoryPage
+from viki_agent.code.pulls import PullReader
 from viki_agent.config import Config
 from viki_agent.conversations.limits_api import PlanLimits
 from viki_agent.decision_loop import templates
 from viki_agent.decision_loop.changes import ChangeProposals
+from viki_agent.decision_loop.chat_watch import ChatWatch
 from viki_agent.decision_loop.contracts import (
     COALESCE_S,
     CheckFolder,
@@ -52,10 +54,13 @@ from viki_agent.decision_loop.contracts import (
 from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.decision_loop.key_store import DecisionKeyStore
 from viki_agent.decision_loop.missions import MissionService
+from viki_agent.decision_loop.picture import UNOPENED_LIMIT_S
 from viki_agent.decision_loop.proposals import QuestionProposals
+from viki_agent.decision_loop.sight import Sight
 from viki_agent.domain import PolicyKind
 from viki_agent.drivers.claude.driver import DriverConfig
-from viki_agent.session import SessionManager
+from viki_agent.events import TurnDone, TurnStarted, Usage
+from viki_agent.session import SessionActor, SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.vaults.capture_suggest import SuggestionRun
 from viki_agent.vaults.vault_mutation import OrdinaryMutationRoot
@@ -240,6 +245,7 @@ class Rig:
         policy: PolicyKind = "ordinary",
     ) -> None:
         self.events: list[str] = []
+        self.engine: DecisionLoopEngine | None = None
         self.polls = 0
         self.polled = asyncio.Event()
         rig = self
@@ -260,6 +266,10 @@ class Rig:
                 return ended
 
         class Engine(DecisionLoopEngine):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                rig.engine = self
+
             def start(self) -> None:
                 rig.events.append("start")
                 super().start()
@@ -973,6 +983,214 @@ async def test_the_seat_host_reaches_the_engine_the_page_and_the_card_watch(
         assert wakes == ["change"]
 
 
+# ---- the chat watch -----------------------------------------------------------------
+
+WATCHED = "00000000-0000-4000-8000-0000000000c5"
+UNWATCHED = "00000000-0000-4000-8000-0000000000c6"
+
+
+def bound_managers(monkeypatch: pytest.MonkeyPatch) -> list[SessionManager]:
+    """The managers an observer is bound to from here on: create_app's, once it has run."""
+    managers: list[SessionManager] = []
+    original = SessionManager.bind_observer
+
+    def bind(self: SessionManager, observer: Callable[[SessionActor, Any], None]) -> None:
+        managers.append(self)
+        original(self, observer)
+
+    monkeypatch.setattr(SessionManager, "bind_observer", bind)
+    return managers
+
+
+def finish_turn(actor: SessionActor, status: Literal["success", "error"] = "success") -> None:
+    """One turn of `actor`, started and ended, through the actor's own emit path."""
+    actor._emit(TurnStarted(turn_id=str(uuid.uuid4())))
+    actor._emit(TurnDone(status=status, usage=Usage()))
+
+
+async def test_a_chat_watch_that_raises_leaves_the_other_observers_observing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The watch observes first; when it raises, the card-run watch and the Bot usage capture
+    still see every envelope, and one fixed line is logged once per launch, with nothing of the
+    envelope or the exception."""
+    caplog.set_level(logging.WARNING)
+    carded: list[tuple[str, str]] = []
+    captured: list[str] = []
+
+    def broken(_self: ChatWatch, *_args: Any) -> None:
+        raise RuntimeError("chat-watch-boom")
+
+    def card_observe(_self: Any, session_id: str, envelope: dict[str, Any]) -> None:
+        carded.append((session_id, envelope["type"]))
+
+    monkeypatch.setattr(ChatWatch, "observe", broken)
+    monkeypatch.setattr(server.CardRunWatch, "observe", card_observe)
+    monkeypatch.setattr(server, "turn_end_capture", lambda *_args: captured.append)
+    managers = bound_managers(monkeypatch)
+    Rig(tmp_path, monkeypatch)
+    (manager,) = managers
+    actor = manager.create(WATCHED)
+    finish_turn(actor)
+    finish_turn(actor)
+    turn = [(WATCHED, "turn.started"), (WATCHED, "turn.done")]
+    assert carded == turn * 2
+    assert captured == [WATCHED, WATCHED]
+    assert caplog.text.count("decision chat watch failed") == 1
+    assert "chat-watch-boom" not in caplog.text
+    assert "a session observer failed" not in caplog.text
+
+
+async def test_a_read_only_session_reaches_the_watch_and_is_left_out_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one watch create_app builds hears each chat's envelopes with the session's own
+    read-only flag: the inbox suggestion run's session as read-only, a plain chat as not. It
+    keeps no entry for the read-only one, and its failed turn wakes nothing."""
+    watches: list[ChatWatch] = []
+    heard: list[tuple[str, bool]] = []
+
+    class Recording(ChatWatch):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            watches.append(self)
+
+        def observe(self, session_id: str, read_only: bool, envelope: Any) -> None:
+            heard.append((session_id, read_only))
+            super().observe(session_id, read_only, envelope)
+
+    monkeypatch.setattr(server, "ChatWatch", Recording)
+    managers = bound_managers(monkeypatch)
+    rig = Rig(tmp_path, monkeypatch)
+    (manager,), (watch,) = managers, watches
+    rig.settings.patch(str(uuid.uuid4()), 0, {"decision.enabled": True})
+    async with serving(rig.app):
+        await rig.cycles(1)
+        assert watch.waking is True
+        assert rig.engine is not None and rig.engine._wake_due is None
+        read_only = manager.create(UNWATCHED, read_only_tools=True)
+        assert read_only.read_only_tools is True
+        plain = manager.create(WATCHED)
+        assert plain.read_only_tools is False
+        finish_turn(read_only, "error")
+        assert rig.engine._wake_due is None  # a failed run of VIKI's own wakes nothing
+        finish_turn(plain)
+        assert {session for session, flag in heard if flag} == {UNWATCHED}
+        assert {session for session, flag in heard if not flag} == {WATCHED}
+        assert [facts.session_id for facts in watch.snapshot()] == [WATCHED]
+
+
+async def test_a_chats_failed_turn_wakes_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With Decision on and a cycle run (which sets the watch's `waking`), a plain chat's turn
+    ending in error asks the engine for a cycle, which runs `COALESCE_S` later: the wake the app
+    binds from the watch to the engine."""
+    watches: list[ChatWatch] = []
+
+    class Recording(ChatWatch):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            watches.append(self)
+
+    monkeypatch.setattr(server, "ChatWatch", Recording)
+    managers = bound_managers(monkeypatch)
+    rig = Rig(tmp_path, monkeypatch)
+    (manager,), (watch,) = managers, watches
+    rig.settings.patch(str(uuid.uuid4()), 0, {"decision.enabled": True})
+    async with serving(rig.app):
+        await rig.cycles(1)
+        assert watch.waking is True
+        assert rig.engine is not None and rig.engine._wake_due is None
+        finish_turn(manager.create(WATCHED), "error")
+        assert rig.engine._wake_due is not None
+        assert rig.engine._wake_reason == "change"
+        rig.clock.advance(COALESCE_S)
+        await rig.cycles(2)  # the cycle the wake asked for
+
+
+async def test_a_chats_events_reach_the_picture_after_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chat whose turn failed is a `failed` chat line on the engine's picture after the next
+    pass; a read-only chat's failure is left off it."""
+    managers = bound_managers(monkeypatch)
+    rig = Rig(tmp_path, monkeypatch)
+    (manager,) = managers
+    rig.settings.patch(str(uuid.uuid4()), 0, {"decision.enabled": True})
+    async with serving(rig.app) as client:
+        await rig.cycles(1)
+        finish_turn(manager.create(WATCHED), "error")
+        finish_turn(manager.create(UNWATCHED, read_only_tools=True), "error")
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        assert opened.status_code == 200
+    assert rig.engine is not None and rig.engine.picture is not None
+    chats = [line for line in rig.engine.picture.lines if line.kind == "chat"]
+    assert [(line.key, line.flag, line.state) for line in chats] == [(WATCHED, "failed", "failed")]
+    assert rig.engine.picture.counts["chats"] == 1
+
+
+async def test_a_chat_focused_since_its_turn_ended_is_not_unopened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watch and the presence tracker read one clock: two chats finish a turn, the owner
+    then focuses one of them, and once `UNOPENED_LIMIT_S` has passed only the other is flagged
+    `unopened` on the picture."""
+    managers = bound_managers(monkeypatch)
+    rig = Rig(tmp_path, monkeypatch)
+    (manager,) = managers
+    rig.settings.patch(str(uuid.uuid4()), 0, {"decision.enabled": True})
+    async with serving(rig.app) as client:
+        await rig.cycles(1)
+        finish_turn(manager.create(WATCHED))
+        finish_turn(manager.create(UNWATCHED))
+        rig.clock.advance(1)  # the focus comes after the turns ended
+        reported = await client.post(
+            f"{PREFIX}presence", headers=WRITE, json={**PRESENCE, "chat": WATCHED}
+        )
+        assert reported.status_code == 204
+        rig.clock.advance(UNOPENED_LIMIT_S)
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        assert opened.status_code == 200
+    assert rig.engine is not None and rig.engine.picture is not None
+    flags = {line.key: line.flag for line in rig.engine.picture.lines if line.kind == "chat"}
+    assert flags == {UNWATCHED: "unopened"}
+
+
+@pytest.mark.parametrize("status", ["success", "error"])
+async def test_a_chat_watched_finishing_then_left_is_neither_failed_nor_unopened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: Literal["success", "error"]
+) -> None:
+    """The owner has a chat in focus, its turn ends while they look at it, and they switch to
+    another chat before the window's next heartbeat: the first was in view until that switch, so
+    after a pass (`UNOPENED_LIMIT_S` later) it is not on the picture as `failed` or `unopened`."""
+    managers = bound_managers(monkeypatch)
+    rig = Rig(tmp_path, monkeypatch)
+    (manager,) = managers
+    rig.settings.patch(str(uuid.uuid4()), 0, {"decision.enabled": True})
+    async with serving(rig.app) as client:
+        await rig.cycles(1)
+
+        async def look_at(chat: str) -> None:
+            reported = await client.post(
+                f"{PREFIX}presence", headers=WRITE, json={**PRESENCE, "chat": chat}
+            )
+            assert reported.status_code == 204
+
+        actor = manager.create(WATCHED)
+        await look_at(WATCHED)
+        rig.clock.advance(5)
+        finish_turn(actor, status)  # ends while the owner still looks at it
+        rig.clock.advance(5)
+        await look_at(UNWATCHED)  # the switch is the window's next report
+        rig.clock.advance(UNOPENED_LIMIT_S)
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        assert opened.status_code == 200
+    assert rig.engine is not None and rig.engine.picture is not None
+    chats = [line for line in rig.engine.picture.lines if line.kind == "chat"]
+    assert [(line.key, line.flag) for line in chats] == []
+
+
 # ---- the Look readers --------------------------------------------------------------------
 
 
@@ -1358,3 +1576,38 @@ async def test_shutdown_closes_the_suggestion_host_after_the_engine_stops(
     with pytest.raises(DecisionLoopError) as refused:
         await host.start(active_scope(tmp_path, rig.state), KEY)
     assert refused.value.code == "unavailable"
+
+
+# ---- the sight ---------------------------------------------------------------------------
+
+
+async def test_the_sight_reaches_the_engine_and_never_waits_for_a_gh_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one sight create_app builds is the engine's. Its pull reader is the app's
+    `PullReader.project` asked with `wait=0.0`, so a busy `gh` is skipped and never waited for;
+    it also has the health reader, the terminal rows and a card reader over the active vault."""
+    sights: list[Sight] = []
+    asked: list[tuple[str, float | None]] = []
+
+    class Recording(Sight):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            sights.append(self)
+
+    def project(_self: PullReader, workspace_id: str, *, wait: float | None = None) -> tuple[()]:
+        asked.append((workspace_id, wait))
+        return ()
+
+    monkeypatch.setattr(server, "Sight", Recording)
+    monkeypatch.setattr(PullReader, "project", project)
+    rig = Rig(tmp_path, monkeypatch)
+    (sight,) = sights
+    assert rig.engine is not None and rig.engine._sight is sight
+    folder = str(uuid.uuid4())
+    assert sight._read_pulls is not None and sight._read_pulls(folder) == ()
+    assert asked == [(folder, 0.0)]
+    assert sight._read_health is not None and sight._terminals is not None
+    assert sight._cards is not None
+    tasks = sight._cards._note_source(active_scope(tmp_path, rig.state), PLAN_TASKS)
+    assert tasks == (tmp_path / "notes" / PLAN_TASKS).read_bytes().decode("utf-8")

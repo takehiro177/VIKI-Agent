@@ -97,7 +97,10 @@ import {
 } from "./clients/profiles/profileLaunchApi";
 import type { CapturesApi } from "./clients/vaults/capturesApi";
 import { type CommandId, commandFor, type Navigation, type View } from "./commands";
+import { AgentIcon, ChatMark } from "./components/AgentMark/AgentMark";
+import { connectionName, isConnectionModel, runsOn } from "./components/AgentMark/chatModel";
 import { createAvatarUrls } from "./components/Avatar/avatarUrls";
+import { boundIdentity, createBoundIdentityCache } from "./components/Avatar/boundIdentity";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
 import { botErrorText } from "./components/Bots/BotChatActivity";
 import { BotChatBar } from "./components/Bots/BotChatBar";
@@ -200,7 +203,7 @@ import {
 import { CardStartRunner, type StartLaunchResult } from "./components/Kanban/CardStartRunner";
 import type { CheckAction } from "./components/Kanban/cardChecks";
 import type { CardCopyState, PublishAction } from "./components/Kanban/cardPublishes";
-import type { StartAction } from "./components/Kanban/cardStarts";
+import type { StartAction, StartMessage } from "./components/Kanban/cardStarts";
 import { KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
 import {
   type CardPublishValues,
@@ -212,8 +215,11 @@ import type { KanbanCard } from "./components/Kanban/kanbanCards";
 import {
   checkThreadMessage,
   fixThreadMessage,
+  handoffThreadMessage,
   resumeThreadMessage,
+  startPlainThreadMessage,
   startThreadMessage,
+  waitOverThreadMessage,
 } from "./components/Kanban/kanbanMessage";
 import type { WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
@@ -315,6 +321,7 @@ import { PolicyPanel } from "./components/Settings/PolicyPanel";
 import { ProvidersPage } from "./components/Settings/ProvidersPage";
 import { ReviewPanel } from "./components/Settings/ReviewPanel";
 import { SettingsView } from "./components/Settings/SettingsView";
+import { vaultAutoOn } from "./components/Settings/VaultAutoSwitch";
 import { VaultPage } from "./components/Settings/VaultPage";
 import { AgentChanges } from "./components/Shell/AgentChanges";
 import { ChatOnlyBanner } from "./components/Shell/ChatOnlyBanner";
@@ -416,6 +423,7 @@ import {
   type LiveNowLookups,
   type LiveNowRow,
   type LiveNowState,
+  type LiveNowWho,
   liveNowAttention,
   liveNowOf,
   orderLiveNow,
@@ -734,28 +742,6 @@ function storedBot(): string | null {
   } catch {
     return null;
   }
-}
-
-/** `identity` as a profile session shows it: the profile's name for the assistant, and its chip.
- * `botProfileId`, when given, is a Bot's chat: `profile.botProfileId` then carries the Bot's
- * assigned or drawn hue (botHues.ts) to Face/BotAvatar. */
-function boundIdentity(
-  identity: Identity,
-  binding: ProfileSessionIdentity,
-  botProfileId?: string,
-): Identity {
-  return {
-    ...identity,
-    assistantName: binding.name,
-    profile: {
-      name: binding.name,
-      avatarId: binding.avatar_asset_id,
-      accent: binding.accent,
-      shape: binding.shape,
-      revision: binding.profile_revision,
-      ...(botProfileId !== undefined ? { botProfileId } : {}),
-    },
-  };
 }
 
 export interface AppProps {
@@ -3085,6 +3071,30 @@ export function App({
   const selectedId =
     selectedIdState !== null && appSnapshot.sessions[selectedIdState] ? selectedIdState : null;
   const selectedView = selectedId ? appSnapshot.sessions[selectedId] : undefined;
+  // One list of saved connections for the marks and tooltips of every open chat; the Composer
+  // keeps its own call for the chat in front. Read only while some chat runs on a connection.
+  const customChatOpen = Object.values(appSnapshot.sessions).some(
+    (view) => view.info !== null && isConnectionModel(view.info.model),
+  );
+  const connectionLabels = useConnectionLabels(
+    customChatOpen,
+    shellSnapshot.settings?.revision ?? null,
+  );
+  /** What chat `id` runs on: its model, the saved connection's name when it has one, and the
+   * words for a tooltip or Home line (null while its `info` has not arrived). */
+  const chatRunsOn = (id: string) => {
+    const info = appSnapshot.sessions[id]?.info ?? null;
+    const model = info?.model ?? null;
+    return {
+      model,
+      connection: model ? connectionName(model, connectionLabels.labels) : null,
+      runsOn: info ? runsOn(info.model, info.effort, info.models, connectionLabels.labels) : null,
+    };
+  };
+  const chatWho = (id: string): LiveNowWho => {
+    const { model, connection } = chatRunsOn(id);
+    return { kind: "chat", model, connection };
+  };
   const [cardTarget, setCardTarget] = useState<{
     sessionId: string;
     toolUseId: string;
@@ -3826,23 +3836,27 @@ export function App({
       const held = appSnapshot.sessions[id];
       const state = held && !held.closed ? chatState(held, lookups) : null;
       const node = botNodeOf(id);
+      // A file tab shares this branch (it has no chat); it keeps the plain row it always had.
+      if (fileOf(panes.layout.files, id)) {
+        return { ...row, title, ...(state ? { mark: <StateMark state={state} size={14} /> } : {}) };
+      }
+      const chat = chatRunsOn(id);
       return {
         ...row,
         title,
-        ...(node
-          ? {
-              lead: (
-                <BotFace
-                  profileId={node.bot.profile_id}
-                  identity={node.bot.profile?.identity ?? null}
-                  name={node.name}
-                  size={18}
-                  frontDoor={node.seat === "chief"}
-                  decorative
-                />
-              ),
-            }
-          : {}),
+        lead: node ? (
+          <BotFace
+            profileId={node.bot.profile_id}
+            identity={node.bot.profile?.identity ?? null}
+            name={node.name}
+            size={18}
+            frontDoor={node.seat === "chief"}
+            decorative
+          />
+        ) : (
+          <ChatMark model={chat.model} connection={chat.connection} size={14} />
+        ),
+        ...(chat.runsOn ? { hint: `${node?.name ?? "VIKI"} · ${chat.runsOn}` } : {}),
         ...(state ? { mark: <StateMark state={state} size={14} /> } : {}),
       };
     }
@@ -3856,7 +3870,11 @@ export function App({
       pinnable: false as const,
       lead: (
         <span className="terminal-tab-lead">
-          <Icon name="terminal" size={14} />
+          <AgentIcon
+            agent={terminal?.agent ?? "shell"}
+            {...(terminal ? { label: terminal.label } : {})}
+            size={14}
+          />
         </span>
       ),
       ...(mark ? { mark: <StateMark state={mark.state} word={mark.word} /> } : {}),
@@ -5009,6 +5027,7 @@ export function App({
       title: session.title,
       caption: session.caption,
       line: session.line,
+      ...(session.kind === "chat" ? { who: chatWho(session.sessionId) } : {}),
       ...(session.since ? { since: session.since } : {}),
       color: organization ? colorOf(session.sessionId) : null,
       selected: session.sessionId === selectedId,
@@ -5128,12 +5147,13 @@ export function App({
       : null;
   // The vault whose code cards the window starts, checks and publishes by itself: an ordinary or a
   // protected one, whose Bots edit the cards. The app saves to an ordinary vault only (`writeScope`);
-  // a read-only vault starts no card.
+  // a read-only vault starts no card. A vault opened from an existing folder counts; only one still
+  // being set up (`bootstrap` pending) doesn't.
   const lineScope =
     shellSnapshot.workspaces?.chat_only === false &&
     activeVault?.persistent &&
     (activeVault.policy === "ordinary" || activeVault.policy === "protected") &&
-    activeVault.bootstrap === "complete" &&
+    activeVault.bootstrap !== "pending" &&
     activeVault.root_available
       ? { workspaceId: activeVault.workspace_id }
       : null;
@@ -5277,12 +5297,14 @@ export function App({
         (botChat?.sessionId === chatKey ? botChat.bot.profile_id : undefined),
     );
   }, [identity, profileLaunchApi, chatKey, chatBinding, botSessions, botChat]);
+  const [boundIdentities] = useState(createBoundIdentityCache);
   /** A chat's identity in a pane other than the focused one: its profile once this window knows
    * the chat is bound, else the app's, since a binding is inspected only for the selected chat. */
   function identityFor(id: string): Identity {
     const binding = bindings.get(id);
     return typeof binding === "object" && binding !== null
-      ? boundIdentity(
+      ? boundIdentities.get(
+          id,
           identity,
           binding,
           botSessions.get(id) ?? (botChat?.sessionId === id ? botChat.bot.profile_id : undefined),
@@ -5887,6 +5909,7 @@ export function App({
           title: row.title,
           caption: row.caption,
           line: row.line,
+          who: { kind: "agent", agent: row.agent, label: row.label },
           color: null,
           selected: row.terminalId === shownTerminal,
           onOpen: () => openTerminalInChat(row.terminalId),
@@ -6374,7 +6397,7 @@ export function App({
   function renderBack(onBack: () => void): ReactNode {
     const unavailable = backTarget.context === null;
     return (
-      <div key="page-back">
+      <div key="page-back" className="page-back">
         <button
           type="button"
           className="btn txt sm"
@@ -6388,7 +6411,7 @@ export function App({
           Back
         </button>
         {unavailable ? (
-          <span id={backReasonId}>
+          <span id={backReasonId} className="section-hint">
             {backTarget.reason === "recovery_root"
               ? "Back is unavailable in Recovery mode."
               : "No earlier page in this window."}
@@ -7669,12 +7692,20 @@ export function App({
           <div className="history-note jp" role="status">
             {historyErrorCopy(view.historyError)}
             {view.historyError === "busy" ? (
-              <button type="button" onClick={() => viki.actions.reloadHistory(sid)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => viki.actions.reloadHistory(sid)}
+              >
                 Reload
               </button>
             ) : null}
             {view.historyError !== "transcript_missing" ? (
-              <button type="button" onClick={() => viki.actions.openTranscript(sid)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => viki.actions.openTranscript(sid)}
+              >
                 Open conversation record
               </button>
             ) : null}
@@ -7683,7 +7714,11 @@ export function App({
         {view.truncated ? (
           <div className="history-note jp" role="status">
             This window leaves out some of the older run content.
-            <button type="button" onClick={() => viki.actions.openTranscript(sid)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => viki.actions.openTranscript(sid)}
+            >
               Open conversation record
             </button>
           </div>
@@ -7698,7 +7733,11 @@ export function App({
         view.turns.some((turn) => turn.history && promptCut(turn)) ? (
           <div className="history-note jp" role="status">
             This window cuts off part of a long sent message partway through.
-            <button type="button" onClick={() => viki.actions.openTranscript(sid)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => viki.actions.openTranscript(sid)}
+            >
               Open conversation record
             </button>
           </div>
@@ -7869,7 +7908,10 @@ export function App({
             vaultId={activeVault?.kind === "vault" ? activeVault.workspace_id : null}
             folders={shellSnapshot.workspaces?.workspaces ?? []}
             autoIds={autoIds}
+            vaultAuto={autoVault}
+            onOpenVault={() => navigate({ view: "settings", page: "workspaces" })}
             onOpenProject={openProjectSettings}
+            onOpenProfile={openBotSettings}
           />
         );
       case "persona":
@@ -8053,21 +8095,17 @@ export function App({
     );
   }
 
-  /** Binds each session `startTaskThreads` started to `ref` as a task run (the
-   * `card-run` action, `kind: "task"`): best effort, so a failure (including the server route
-   * not existing yet) is ignored either way. */
-  async function bindTaskRuns(bot: BotRow, ref: string, started: readonly string[]): Promise<void> {
-    for (const sessionId of started) {
-      try {
-        await botsApi?.cardRun?.(bot.bot_id, {
-          session_id: sessionId,
-          ref,
-          kind: "task",
-          thread_id: null,
-          review_key: null,
-        });
-      } catch {}
-    }
+  /** Binds a task thread's session to `ref` as a task run (the `card-run` action,
+   * `kind: "task"`) before its first message: a failure throws, so `startTaskThreads` sends
+   * nothing. */
+  async function bindTaskRun(bot: BotRow, ref: string, sessionId: string): Promise<void> {
+    await botsApi?.cardRun?.(bot.bot_id, {
+      session_id: sessionId,
+      ref,
+      kind: "task",
+      thread_id: null,
+      review_key: null,
+    });
   }
 
   /** `wakeBot`'s busy branch: answers `failed` for a Bot outside the active workspace, read
@@ -8075,11 +8113,11 @@ export function App({
    * Kanban view a workspace switch unmounted. With no thread text, or while `botTaskRoom` cannot
    * read `bots.max_tasks`, answers `busy` exactly as before task threads existed. With room,
    * starts one task thread carrying `threadText` (`startTaskThreads`), binds it to `ref`
-   * (`bindTaskRuns`) and answers `thread` once it is sent, else `failed`; with no room, answers
+   * (`bindTaskRun`, before the message) and answers `thread` once it is sent, else `failed`; with no room, answers
    * `full`. Every Bot first asks the card line's Start for that thread
    * (`claimCodeCard`): a code card's task run is then claimed before the thread starts, under the
-   * thread's own id, so it runs in the card's worktree and is never bound late; a card the server
-   * says is not a code card of this Bot goes the old way. Never selects or shows the thread. */
+   * thread's own id, so it runs in the card's worktree and is never bound late; a card with a Bot
+   * worktree link, or in another status, goes the old way. Never selects or shows the thread. */
   async function wakeBusy(
     bot: BotRow,
     threadText: string | null,
@@ -8103,15 +8141,15 @@ export function App({
           handleProfileSession(preview.session_id, preview.identity ?? null);
           markBotSession(preview.session_id, preview.profile_id);
         },
+        ...(claim === null ? { beforeSend: (id: string) => bindTaskRun(bot, ref, id) } : {}),
       },
       bot,
       [threadText],
       new AbortController().signal,
       claim === null ? undefined : [claim],
     );
-    // A claimed code card's run is bound already; the old late bind is only for other cards.
-    if (claim === null) await bindTaskRuns(bot, ref, result.started);
-    else if (result.started.length === 0) {
+    // A claimed code card's run is bound already; other cards bind before their first message.
+    if (claim !== null && result.started.length === 0) {
       // The thread never opened, so the claim is given back as `startCardLine` does: no signal,
       // a lost call leaves it to end on its own.
       try {
@@ -8121,10 +8159,11 @@ export function App({
     return result.started.length > 0 ? "thread" : "failed";
   }
 
-  /** A busy wake's code card: claims its task run through the card line's Start for a fresh
-   * session id, which makes or reuses the card's worktree, and answers that id. Null when the
+  /** A busy wake's or a Resume's card, plain cards too: claims its task run through the card
+   * line's Start for a fresh session id, which makes or reuses the card's worktree (a plain card
+   * has none), and answers that id. Null when the
    * wake goes the old way: no card-line client, or a Start the server refuses with
-   * `not_code_card`, `several_projects`, `unknown_project`, `untrusted`, `not_found`,
+   * `several_projects`, `unknown_project`, `untrusted`, `not_found`,
    * `card_changed` or `vault_not_ordinary` (it refuses those before any write). `held` while another Bot works the card; `failed` for any other
    * refusal or a lost request. */
   async function claimCodeCard(
@@ -8215,7 +8254,9 @@ export function App({
    * resolved that), carrying `resumeThreadMessage(ref)` unread and bound to `ref` the same
    * way `wakeBusy` binds a busy wake's task thread. Never `sent` or `busy`: with no task-thread
    * room it answers `full`; anything else that stops it short of a started thread answers
-   * `failed`. Never selects or shows the thread. */
+   * `failed`. Claims the card first (`claimCodeCard`) as `wakeBusy` does: a claimed run is
+   * bound already and gets no late bind; `held` and `failed` answer `failed`, and a claim whose
+   * thread never opened is given back. Never selects or shows the thread. */
   async function resumeCard(bot: BotRow, ref: string): Promise<WakeResult> {
     if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
     const text = resumeThreadMessage(ref, checksHere(bot.workspace_id));
@@ -8224,6 +8265,8 @@ export function App({
     if (room === null) return "failed";
     if (room === 0) return "full";
     if (!profileLaunchApi) return "failed";
+    const claim = await claimCodeCard(bot, ref);
+    if (claim === "held" || claim === "failed") return "failed";
     const result = await startTaskThreads(
       {
         launch: profileLaunchApi,
@@ -8233,12 +8276,19 @@ export function App({
           handleProfileSession(preview.session_id, preview.identity ?? null);
           markBotSession(preview.session_id, preview.profile_id);
         },
+        ...(claim === null ? { beforeSend: (id: string) => bindTaskRun(bot, ref, id) } : {}),
       },
       bot,
       [text],
       new AbortController().signal,
+      claim === null ? undefined : [claim],
     );
-    await bindTaskRuns(bot, ref, result.started);
+    if (claim !== null && result.started.length === 0) {
+      // The thread never opened: give the claim back, as `wakeBusy` does.
+      try {
+        await cardLineApi?.unclaim(bot.workspace_id, { ref, session_id: claim });
+      } catch {}
+    }
     return result.started.length > 0 ? "thread" : "failed";
   }
 
@@ -8358,14 +8408,21 @@ export function App({
    * is the run's binding, so nothing binds it again. Rejects with the client's refusal for
    * KanbanView to word; a thread that does not start gives the claim back (`unclaim`) and rejects
    * with `launch_blocked` when the Bot's profile preview was not launchable, else `unavailable`.
-   * Never selects or shows the thread. With `auto` (the start runner's automatic first start),
-   * the claim carries `auto: true` under the given session id, and a thread that does not start
-   * rejects with `no_thread`. */
+   * Never selects or shows the thread. With `auto` (the start runner's automatic start), the
+   * claim carries `auto: true` under the given session id, plus `start_key` when the action has
+   * one (a hand-off, where the session id is the keyed one); a todo card's first message follows
+   * `auto.message` (`first`, `handoff` or `wait_over`). A thread that does not start rejects
+   * with `no_thread`. */
   async function startCardLine(
     vaultId: string,
     card: KanbanCard,
     botId: string,
-    auto?: { sessionId: string; signal: AbortSignal },
+    auto?: {
+      sessionId: string;
+      signal: AbortSignal;
+      startKey: string | null;
+      message: StartMessage;
+    },
   ): Promise<void> {
     if (!cardLineApi || !botsApi || !profileLaunchApi) throw new CardLineApiError("unavailable");
     const { bot } = await botsApi.get(botId);
@@ -8377,9 +8434,14 @@ export function App({
       throw new CardLineApiError("unavailable");
     // A todo card is picked up fresh; a working one was stopped mid-run and continues.
     const seated = checksHere(vaultId);
+    const plain = card.project === undefined;
     const text =
       card.status === "todo"
-        ? startThreadMessage(card.ref, seated)
+        ? auto?.message === "handoff"
+          ? handoffThreadMessage(card.ref, seated, plain)
+          : auto?.message === "wait_over"
+            ? waitOverThreadMessage(card.ref, seated, plain)
+            : (plain ? startPlainThreadMessage : startThreadMessage)(card.ref, seated)
         : resumeThreadMessage(card.ref, seated);
     const room = botTaskRoom(bot);
     if (text === null || sessionsBlocked || room === null)
@@ -8388,7 +8450,13 @@ export function App({
     const sessionId = auto?.sessionId ?? crypto.randomUUID();
     await cardLineApi.start(
       vaultId,
-      { ref: card.ref, bot_id: botId, session_id: sessionId, ...(auto ? { auto: true } : {}) },
+      {
+        ref: card.ref,
+        bot_id: botId,
+        session_id: sessionId,
+        ...(auto ? { auto: true } : {}),
+        ...(auto?.startKey ? { start_key: auto.startKey } : {}),
+      },
       auto?.signal,
     );
     const result = await startTaskThreads(
@@ -8427,8 +8495,10 @@ export function App({
    * the Bot's profile can't start a chat now, and fixing it lets the card start by itself), blocked
    * sessions or no task-thread room (`unavailable` from the shared body) and a lost request (any
    * error that is not the client's own); `held` for `auto_held` and `auto_full`, which every card
-   * would get, so the runner stops that pass; `refused` for every other refusal code; `failed`
-   * when the claim landed but no thread started; else `started`. */
+   * would get, so the runner stops that pass; `refused` for every other refusal code (`card_seat`
+   * and `auto_budget` among them: the card then waits for the owner's Start); `failed` when the
+   * claim landed but no thread started; else `started`. The action's `startKey` and `message` go
+   * to `startCardLine`, so a hand-off start is sent under its start key and its hand-off text. */
   async function launchCardStart(
     action: StartAction,
     signal: AbortSignal,
@@ -8438,6 +8508,8 @@ export function App({
       await startCardLine(action.bot.workspace_id, action.card, action.bot.bot_id, {
         sessionId,
         signal,
+        startKey: action.startKey,
+        message: action.message,
       });
       return "started";
     } catch (error) {
@@ -8620,6 +8692,7 @@ export function App({
       | "onStartCard"
       | "onCheckStarts"
       | "autoIds"
+      | "autoVault"
       | "cardCopy"
       | "readPublish"
       | "onPublishCard"
@@ -8632,6 +8705,7 @@ export function App({
       // `async`, so a client without `check` rejects (KanbanView shows nothing) instead of throwing.
       onCheckStarts: async (cards) => api.check(vaultId, cards),
       autoIds,
+      autoVault: vaultAutoOn(shellSnapshot, vaultId),
       cardCopy: (ref) => {
         const row = cardCopyRow(vaultId, ref);
         if (row === null) return null;
@@ -9495,6 +9569,8 @@ export function App({
               if (navigate({ view: "chat" })) openSession(sessionId, true);
             }}
             {...(decisionRow ? { openRow: decisionRow } : {})}
+            chatTitle={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
+            onOpenAction={openFromLauncher}
           />
         </>
       );
@@ -9503,7 +9579,7 @@ export function App({
       return (
         <>
           {renderBack(goBack)}
-          <h1 ref={focusOnMount} tabIndex={-1}>
+          <h1 ref={focusOnMount} tabIndex={-1} className="sr-only">
             Capabilities
           </h1>
           <CapabilitiesView
@@ -10164,6 +10240,7 @@ export function App({
               id: row.terminal_id,
               title: row.title,
               program: row.label,
+              agent: row.agent,
               caption: terminalWhere(row),
             })),
             onOpenTerminal: (terminalId: string) => openTerminalInChat(terminalId, true),
@@ -10738,7 +10815,7 @@ export function App({
           {metadata.error ? (
             <p role="status">
               Session settings could not be loaded or saved.{" "}
-              <button type="button" onClick={() => void metadata.reload()}>
+              <button type="button" className="btn txt sm" onClick={() => void metadata.reload()}>
                 Reload
               </button>
             </p>
@@ -11310,12 +11387,13 @@ export function App({
             <p>{tf("shell.needs_you.notice_footer", {})}</p>
             <button
               type="button"
+              className="btn alt sm"
               disabled={noticePending}
               onClick={() => void requestDesktopNotices()}
             >
               {tf("shell.needs_you.notice_on", {})}
             </button>
-            <button type="button" onClick={() => setNoticeDismissed(true)}>
+            <button type="button" className="btn txt sm" onClick={() => setNoticeDismissed(true)}>
               {tf("shell.needs_you.notice_later", {})}
             </button>
             {noticeError ? <p role="alert">{t(noticeError)}</p> : null}
@@ -11691,6 +11769,7 @@ export function App({
                   chat: (
                     <ChatHome
                       view={selectedView}
+                      runsOn={selectedId ? chatRunsOn(selectedId).runsOn : null}
                       nowMs={now}
                       outlineOpen={foldOpen(folds, OUTLINE_FOLD, true)}
                       onToggleOutline={() =>
@@ -11989,6 +12068,9 @@ export function App({
   const autoSetting = shellSnapshot.settings?.effective["bots.auto_projects"];
   // Stable while the setting is, so the runners' props do not change on every render.
   const autoIds = useMemo(() => new Set(sharedIds(autoSetting)), [autoSetting]);
+  // This vault's Bots work on their own: on unless Settings › Vault switched it off, and off
+  // while the vault, the settings or the list can't say (`vaultAutoOn`, as the switch shows it).
+  const autoVault = vaultAutoOn(shellSnapshot, activeVault?.workspace_id);
   // The store reads pull requests only on Projects start or refresh and after a window pull request
   // action, so a switched-on project's card copy could stay unread, and its card unpublished, for
   // good: while one is unread, ask for that project's pull requests, once a minute at most.
@@ -12034,9 +12116,9 @@ export function App({
     ) : null;
 
   // The window-side card starter, mounted like the Checker launcher without the seat, and
-  // only while some project is switched to Bots work on their own.
+  // only while some project, or this vault, is switched to Bots work on their own.
   const cardStartRunner =
-    autoIds.size > 0 &&
+    (autoIds.size > 0 || autoVault) &&
     lineScope &&
     vaultApi &&
     activeVault?.kind === "vault" &&
@@ -12054,6 +12136,7 @@ export function App({
         changes={appSnapshot.kanban?.[lineScope.workspaceId] ?? 0}
         online={online}
         autoIds={autoIds}
+        autoVault={autoVault}
         launch={launchCardStart}
       />
     ) : null;
@@ -12671,6 +12754,7 @@ export function App({
             This conversation is closed.
             <button
               type="button"
+              className="btn txt sm"
               onClick={() => restoreText(editor?.text ?? "", editor?.attachments)}
             >
               Open in a new message box
@@ -12872,22 +12956,38 @@ export function App({
           {editor?.status === "unavailable" &&
           !editor.pendingCommand &&
           editor.conflictRevision === null ? (
-            <button type="button" onClick={() => void editors.flush(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.flush(editorKey)}
+            >
               Retry save
             </button>
           ) : null}
           {editor?.pendingCommand ? (
-            <button type="button" onClick={() => void editors.recoverPending(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.recoverPending(editorKey)}
+            >
               Check send result
             </button>
           ) : null}
           {editor?.pendingCommand && !editor.submitting && !editor.lastReceipt ? (
-            <button type="button" onClick={() => void editors.retryPending(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.retryPending(editorKey)}
+            >
               Recheck the same send's receipt
             </button>
           ) : null}
           {editor?.conflictRevision != null ? (
-            <button type="button" onClick={() => void editors.reviewConflict(editorKey)}>
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => void editors.reviewConflict(editorKey)}
+            >
               Review the saved draft
             </button>
           ) : null}
@@ -12898,7 +12998,11 @@ export function App({
                 Check the send history, then tidy up the message box. The text also remains in the
                 send history.
               </p>
-              <button type="button" onClick={() => editors.releaseAccepted(editorKey)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => editors.releaseAccepted(editorKey)}
+              >
                 Checked the record · Continue editing
               </button>
             </>
@@ -12908,11 +13012,16 @@ export function App({
           <div className="draft-conflict jp">
             <p>Saved draft</p>
             <pre>{editor.conflictDraft.text || "(empty draft)"}</pre>
-            <button type="button" onClick={() => void editors.reconcile(editorKey, "keep-local")}>
+            <button
+              type="button"
+              className="btn alt sm"
+              onClick={() => void editors.reconcile(editorKey, "keep-local")}
+            >
               Save what you typed
             </button>
             <button
               type="button"
+              className="btn txt sm"
               onClick={() => {
                 restoreText(editor.conflictDraft?.text ?? "", editor.conflictDraft?.attachments);
               }}
@@ -12945,6 +13054,7 @@ export function App({
                   <li key={entry.key}>
                     <button
                       type="button"
+                      className="btn txt sm"
                       onClick={() => {
                         setForkArmedFrom(null);
                         if (appSnapshot.sessions[entry.key]) select(entry.key);
@@ -13088,7 +13198,7 @@ export function App({
             {archiveOpen ? (
               <>
                 <ConversationHeader title={archiveOpen.session.title} />
-                <button type="button" onClick={() => setArchiveOpen(null)}>
+                <button type="button" className="btn txt sm" onClick={() => setArchiveOpen(null)}>
                   Back to chat
                 </button>
                 <HeaderTrail {...(toolsToggle ? { tools: toolsToggle } : {})} />

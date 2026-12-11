@@ -290,7 +290,7 @@ function BotHomeRead({
   const runs = cardRuns(bots, workspaceId);
   const fresh = bots.find((row) => row.bot_id === bot.bot_id) ?? bot;
   const set: NeedsYouSet = ready
-    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking)
+    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies)
     : { cards: [], held: [], stopped: [], asking: [] };
   const seat = botSeat(fresh, bots.length > 0 ? bots : [bot], workspaceId);
   const groups = botCardGroups({ lanes, set, runs, botId: bot.bot_id, seat });

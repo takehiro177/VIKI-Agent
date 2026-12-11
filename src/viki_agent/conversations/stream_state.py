@@ -227,6 +227,8 @@ class StreamState:
             return
         else:
             self._conversation(item)
+            if kind in {"text.delta", "thinking.delta"}:
+                return  # a delta never touches `state`, so there is nothing to re-measure
         if encoded_size(self.state) > MAX_STATE_BYTES:
             self.state = _bounded(self.state, 512)
             info = self.state["info"]

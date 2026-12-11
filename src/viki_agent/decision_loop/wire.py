@@ -37,7 +37,7 @@ from typing import Any, NoReturn, Protocol, cast
 
 from viki_agent.api_json import failure
 from viki_agent.automation.routines import parse_stamp, stamp
-from viki_agent.decision_loop import arbiter, playbook
+from viki_agent.decision_loop import action_registry, arbiter, playbook
 from viki_agent.decision_loop.contracts import (
     AUDIT_SIZE,
     CALL_OUTCOMES,
@@ -99,6 +99,8 @@ from viki_agent.decision_loop.contracts import (
     canonical_json,
     item_key,
 )
+from viki_agent.decision_loop.picture import COUNTS as PICTURE_COUNTS
+from viki_agent.decision_loop.picture import Picture, PictureLine
 from viki_agent.decision_loop.plan_brake import Hold
 from viki_agent.profiles.native_assets import SKILL_NAME
 
@@ -785,6 +787,60 @@ def learning_view(
     }
 
 
+def _picture_line(line: PictureLine) -> dict[str, Any] | None:
+    """One picture line in the client's shape, or None when its action is dropped (`_action`).
+    Only a `limit` line has no action to drop: it shows with `action` null. `title` and `detail`
+    (a card's question, untrusted text) are cut to `MAX_TEXT` (`_client_safe`); `until` is a stamp
+    or ""."""
+    action = None if line.action is None else _action(line.action)
+    if action is None and line.kind != "limit":
+        return None
+    return {
+        "kind": line.kind,
+        "key": line.key,
+        "flag": line.flag,
+        "state": line.state,
+        "title": _client_safe(line.title, MAX_TEXT),
+        "detail": _client_safe(line.detail, MAX_TEXT),
+        "since": "" if line.since is None else stamp(line.since),
+        "until": "" if line.until is None else stamp(line.until),
+        "source": line.source,
+        "percent": line.percent,
+        "count": line.count,
+        "total": line.total,
+        "number": line.number,
+        "worktree": None if line.worktree is None else _client_safe(line.worktree, MAX_LABEL),
+        "action": action,
+    }
+
+
+def picture_view(picture: Picture | None, settings: DecisionSettings, scope: str) -> dict[str, Any]:
+    """What VIKI sees of the owner's chats, cards, checks and tasks, as the page shows it.
+
+    `state` is "off" while Decision is off, "none" with no picture or one built for another
+    scope than `scope`, else "seen". Every state has the same keys: `at` is "" and `lines` empty
+    unless seen, `counts` has each of `picture.COUNTS` (0 unless seen), and `chats` is the picture's
+    own, or the watch_chats setting when there is none to show. A line keeps the page's cut on its
+    title and detail and drops with its action when `_action` does (`_picture_line`)."""
+    if not settings.enabled:
+        state = "off"
+    elif picture is None or picture.scope != scope:
+        state = "none"
+    else:
+        state = "seen"
+    seen = picture if state == "seen" else None
+    views = () if seen is None else (_picture_line(line) for line in seen.lines)
+    return {
+        "state": state,
+        "at": "" if seen is None else stamp(seen.at),
+        "chats": settings.watch_chats if seen is None else seen.chats,
+        "counts": {
+            name: 0 if seen is None else seen.counts.get(name, 0) for name in PICTURE_COUNTS
+        },
+        "lines": [view for view in views if view is not None],
+    }
+
+
 def page_view(
     settings: DecisionSettings,
     *,
@@ -823,6 +879,8 @@ def page_view(
     check_today: int | None = None,
     check_running: int = 0,
     workers: Sequence[WorkerChat] = (),
+    picture: Picture | None = None,
+    picture_scope: str = "",
 ) -> dict[str, Any]:
     """The Decision page at `now`.
 
@@ -832,16 +890,18 @@ def page_view(
     `today.cost_usd` is `spent_micro_usd` in dollars, `today.shadow_calls` is
     `shadow_calls_today`, and `today.capped` is true exactly when `model_state` is "capped".
     `last_call` is the newest call, with `_tokens`'s count. `muted` is listed in `CANDIDATES`
-    order; `held_back` and `recent` rows keep only the page's members, the first `MAX_HELD_BACK`
-    and `MAX_RECENT` of them; a count `counts` lacks is 0. `learning` is `learning_view`'s own
-    output, embedded as given. `changes` is the vault-change proposals' own daily count
-    (`changes_today`) and the setting's own limit (`settings.limit_changes`). `missions.hold` and
-    `missions.team`, `missions.look`, `missions.second_look`, `missions.project_plan` and
-    `missions.inbox` are `hold`, `team`, `look_today`, `second_look_today`, `project_plan_today`
-    and `inbox_today`, as `missions_view` shows them. `message_drafts` is `message_draft_today`
-    against `settings.limit_message_draft`. `missions.checks` is `check_today` and
-    `check_running`, as `missions_view` shows them: null without a `check_today`.
-    `missions.workers` is `workers`, as `missions_view` shows them.
+    order, then its registered action names (retired included) in registry order, and leaves
+    out any other name; `held_back` and `recent` rows keep only the page's members, the first
+    `MAX_HELD_BACK` and `MAX_RECENT` of them; a count `counts` lacks is 0. `learning` is
+    `learning_view`'s own output, embedded as given. `changes` is the vault-change proposals'
+    own daily count (`changes_today`) and the setting's own limit (`settings.limit_changes`).
+    `missions.hold` and `missions.team`, `missions.look`, `missions.second_look`,
+    `missions.project_plan` and `missions.inbox` are `hold`, `team`, `look_today`,
+    `second_look_today`, `project_plan_today` and `inbox_today`, as `missions_view` shows them.
+    `message_drafts` is `message_draft_today` against `settings.limit_message_draft`.
+    `missions.checks` is `check_today` and `check_running`, as `missions_view` shows them:
+    null without a `check_today`. `missions.workers` is `workers`, as `missions_view` shows
+    them. `picture` is `picture_view`'s `picture` for the scope `picture_scope`.
     """
     return {
         "enabled": settings.enabled,
@@ -879,7 +939,7 @@ def page_view(
             },
             "held_back_today": held_back_today,
         },
-        "muted": [candidate for candidate in CANDIDATES if candidate in muted],
+        "muted": [name for name in (*CANDIDATES, *action_registry.REGISTRY) if name in muted],
         "held_back": [_held_back_row(row) for row in held_back[:MAX_HELD_BACK]],
         "recent": [_recent_row(row) for row in recent[:MAX_RECENT]],
         "counts": {name: counts.get(name, 0) for name in _COUNTS},
@@ -907,6 +967,7 @@ def page_view(
             "retention_days": RETENTION_DAYS,
         },
         "learning": dict(learning),
+        "picture": picture_view(picture, settings, picture_scope),
     }
 
 
@@ -938,14 +999,15 @@ def calls_view(
 def data_summary_view(
     parts: Mapping[str, Any], *, now: datetime, key_saved: bool, key_changed_at: str | None
 ) -> dict[str, Any]:
-    """Stored data counts and bounded activity, with the key's saved state from settings."""
+    """Stored data counts and bounded activity, with the key's saved state from settings. The
+    topic rows are cut to `TOPICS` plus `action_registry.MAX_NAMES`, the window's own bound."""
     return {
         **parts,
         "as_of": stamp(now),
         "today": now.date().isoformat(),
         "key": {"saved": key_saved, "updated": key_changed_at},
         "days": list(parts["days"][:MAX_DATA_DAYS]),
-        "topics": list(parts["topics"][: len(TOPICS)]),
+        "topics": list(parts["topics"][: len(TOPICS) + action_registry.MAX_NAMES]),
     }
 
 
@@ -1162,6 +1224,13 @@ def _choice(value: object, allowed: tuple[str, ...]) -> str:
     return value
 
 
+def _known_choice(value: object, allowed: tuple[str, ...]) -> str:
+    """`value` as one of `allowed` or a registered action name, retired included."""
+    if isinstance(value, str) and action_registry.record(value) is not None:
+        return value
+    return _choice(value, allowed)
+
+
 def _uuid(value: object) -> str:
     """`value` as a canonical UUID: lower-case hex in the hyphenated 8-4-4-4-12 form."""
     if isinstance(value, str) and len(value) == 36:
@@ -1216,7 +1285,8 @@ _DATA_KEYS = frozenset(
 
 
 def parse_data_query(raw: object, *, delete: bool) -> DataQuery:
-    """Parse an exact data list or delete body before it reaches any store query."""
+    """Parse an exact data list or delete body before it reaches any store query. A `topic` is
+    one of `TOPICS` (decisions) or `CANDIDATES` (suggestions), or a registered action name."""
     body = _object(raw, _DATA_KEYS)
     kind = _choice(body["kind"], DATA_KINDS)
     allowed = {
@@ -1232,7 +1302,7 @@ def parse_data_query(raw: object, *, delete: bool) -> DataQuery:
         _refuse()
 
     topic_vocab = TOPICS if kind == "decisions" else CANDIDATES
-    topic = None if body["topic"] is None else _choice(body["topic"], topic_vocab)
+    topic = None if body["topic"] is None else _known_choice(body["topic"], topic_vocab)
     shown = None if body["shown"] is None else _choice(body["shown"], DATA_SHOWN)
     answer = None if body["answer"] is None else _choice(body["answer"], DATA_ANSWERS)
     state = None if body["state"] is None else _choice(body["state"], ITEM_STATES)
@@ -1466,13 +1536,14 @@ _NAME_ONLY_PREFERENCES = ("review_seen", "reset_learning")
 
 def parse_preference(raw: object) -> tuple[str, str | None]:
     """A preference body: ("unmute", candidate) from `{name: "unmute", candidate}` with one of
-    `CANDIDATES`; ("try_again", candidate) from `{name: "try_again", candidate}` with one of
-    `SECOND_LOOKS`, `PROJECT_PLANS`, `MESSAGE_DRAFTS`, `SAVED_CHECKS` or `INBOX_TRIAGE`;
+    `CANDIDATES` or a registered action name; ("try_again", candidate) from
+    `{name: "try_again", candidate}` with one of `SECOND_LOOKS`, `PROJECT_PLANS`,
+    `MESSAGE_DRAFTS`, `SAVED_CHECKS` or `INBOX_TRIAGE`;
     ("raise_again", kind) from `{name: "raise_again", kind}` with one of `FINDING_KINDS`;
     or (name, None) from `{name}` alone, name being "review_seen" or "reset_learning"."""
     if isinstance(raw, dict) and raw.get("name") == "unmute":
         body = _object(raw, _UNMUTE_KEYS)
-        return "unmute", _choice(body["candidate"], CANDIDATES)
+        return "unmute", _known_choice(body["candidate"], CANDIDATES)
     if isinstance(raw, dict) and raw.get("name") == "try_again":
         body = _object(raw, _UNMUTE_KEYS)
         return "try_again", _choice(
@@ -2782,6 +2853,96 @@ def example_views() -> dict[str, dict[str, Any]]:
         EvidenceLabel("A linked note", _EXAMPLE_SCOPE, "30-knowledge/seedlings.md"),
         EvidenceLabel("A chat", session_id=running.session_id),
     )
+    chat_id = "23a50b40-2561-439f-bb6f-ff20189487ba"
+    card_ref = "kanban/Book the trip.md"
+    question_ref = "kanban/Plan the garden.md"
+    picture = Picture(
+        _EXAMPLE_SCOPE,
+        datetime(2026, 12, 9, 12, 0, tzinfo=UTC),
+        True,
+        {
+            "chats": 4,
+            "terminals": 1,
+            "worktrees": 2,
+            "pulls": 1,
+            "cards": 7,
+            "checks": 1,
+            "approvals": 2,
+            "tasks": 9,
+        },
+        (
+            PictureLine(
+                "chat",
+                chat_id,
+                "waiting",
+                "",
+                datetime(2026, 12, 9, 11, 40, tzinfo=UTC),
+                "chat watch",
+                ActionSpec("open_chat", "Open chat", True, session_id=chat_id),
+                state="needs",
+                worktree="garden-plan",
+            ),
+            PictureLine(
+                "card",
+                card_ref,
+                "needs_you",
+                "Book the trip",
+                datetime(2026, 12, 8, 9, 30, tzinfo=UTC),
+                "kanban",
+                ActionSpec(
+                    "open_note", "Open note", False, workspace_id=_EXAMPLE_SCOPE, ref=card_ref
+                ),
+            ),
+            PictureLine(
+                "card",
+                question_ref,
+                "question",
+                "Plan the garden",
+                datetime(2026, 12, 9, 8, 15, tzinfo=UTC),
+                "kanban",
+                ActionSpec(
+                    "open_note", "Open note", False, workspace_id=_EXAMPLE_SCOPE, ref=question_ref
+                ),
+                detail="Which bed gets the tomatoes?",
+                count=2,
+                total=5,
+            ),
+            PictureLine(
+                "pull",
+                "6f1d2c3b-4a59-4e87-8d0c-1b2a3c4d5e6f",
+                "checks_failed",
+                "Water the beds on a timer",
+                datetime(2026, 12, 9, 10, 5, tzinfo=UTC),
+                "github",
+                ActionSpec("open_code", "Open in Code", False, workspace_id=_EXAMPLE_SCOPE),
+                worktree="garden-plan",
+                count=1,
+                total=4,
+                number=12,
+            ),
+            PictureLine(
+                "worktree",
+                "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                "uncommitted",
+                "seed-order",
+                datetime(2026, 12, 9, 7, 0, tzinfo=UTC),
+                "git",
+                ActionSpec("open_code", "Open in Code", False, workspace_id=_EXAMPLE_SCOPE),
+                count=3,
+            ),
+            PictureLine(
+                "limit",
+                "five_hour",
+                "nearly_full",
+                "",
+                None,
+                "plan limits",
+                None,
+                percent=85,
+                until=datetime(2026, 12, 9, 15, 0, tzinfo=UTC),
+            ),
+        ),
+    )
     return {
         "launcher": launcher_view(
             settings,
@@ -2842,6 +3003,8 @@ def example_views() -> dict[str, dict[str, Any]]:
             message_draft_today=1,
             check_today=1,
             check_running=0,
+            picture=picture,
+            picture_scope=_EXAMPLE_SCOPE,
         ),
         "calls": calls_view(settings, calls, latest="model"),
         "call_detail": call_detail_view(calls[0], questions=questions, largest_question=2870),

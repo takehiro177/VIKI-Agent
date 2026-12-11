@@ -3,6 +3,7 @@ import { folderListing } from "../../state/folderListing";
 import { metadataRef, type VaultMetadataItem } from "../../state/vaultApi";
 import { fallbackTitle } from "../../state/vaultOverviewStats";
 import { botName, teamRoster } from "../Bots/team";
+import { type CardRead, handOffSeat, waitsLine } from "./kanbanBody";
 
 export const KANBAN_FOLDER = "kanban";
 export const KANBAN_BATCH = 32;
@@ -239,13 +240,23 @@ export function cardRuns(bots: readonly BotRow[], workspaceId: string): Map<stri
  * read of the card (`modifiedS`, seconds) is no newer than that end — so the read that found
  * "todo"/"working" is not stale against the run's own end, and the Bot really did stop before
  * moving the card on. A card with no known modified time (`modifiedS === undefined`) never
- * qualifies: there is nothing to show it wasn't touched after the run ended. */
+ * qualifies: there is nothing to show it wasn't touched after the run ended. A todo card whose
+ * `read` carries a hand-off marker or a `waits:` line is passed on or waiting, not stopped. */
 export function runStopped(
   card: KanbanCard,
   view: CardRunView,
   modifiedS: number | undefined,
+  read?: CardRead | null,
 ): boolean {
   const { run } = view;
+  if (
+    card.status === "todo" &&
+    read &&
+    (handOffSeat(read.source) !== null ||
+      ((waits) => waits.names.length > 0 || waits.unreadable)(waitsLine(read.source)))
+  ) {
+    return false;
+  }
   return (
     run.state === "ended" &&
     run.ended_at !== null &&
@@ -265,12 +276,13 @@ export function kanbanStopped(
   lanes: readonly KanbanLane[],
   listing: KanbanListing,
   runs: ReadonlyMap<string, CardRunView>,
+  bodies?: ReadonlyMap<string, CardRead>,
 ): KanbanCard[] {
   const laneCards = (id: KanbanLaneId) => lanes.find((lane) => lane.id === id)?.cards ?? [];
   const stopped: { card: KanbanCard; view: CardRunView }[] = [];
   for (const card of [...laneCards("todo"), ...laneCards("working")]) {
     const view = runs.get(card.ref);
-    if (view && runStopped(card, view, listing.modified.get(card.ref)))
+    if (view && runStopped(card, view, listing.modified.get(card.ref), bodies?.get(card.ref)))
       stopped.push({ card, view });
   }
   return stopped.sort((a, b) => endedAtMs(a.view) - endedAtMs(b.view)).map((entry) => entry.card);
@@ -298,6 +310,7 @@ export function needsYouSet(
   runs: ReadonlyMap<string, CardRunView>,
   waitingSince?: ReadonlyMap<string, number>,
   asking?: ReadonlySet<string>,
+  bodies?: ReadonlyMap<string, CardRead>,
 ): NeedsYouSet {
   const waiting = kanbanNeedsYou(lanes, {
     ...listing,
@@ -330,7 +343,7 @@ export function needsYouSet(
   return {
     cards,
     held,
-    stopped: kanbanStopped(lanes, listing, runs),
+    stopped: kanbanStopped(lanes, listing, runs, bodies),
     asking: askingCards,
   };
 }
@@ -352,26 +365,22 @@ export function wakeTarget(
   return first === undefined ? null : { seat: first };
 }
 
-export type StartRefusal = "no_project" | "several_projects" | "no_owner";
+export type StartRefusal = "several_projects" | "no_owner";
 
 export type StartTarget =
   | { kind: "start"; botId: string; bot: BotRow }
   | { kind: "refused"; reason: StartRefusal };
 
-/** Where Start on a todo or working card goes: the card's owner Bot (`wakeTarget`'s pick) when the
- * card has one project tag, else why not. Null for a card in any other status: it has no Start. */
+/** Where Start on a todo or working card goes: the card's owner Bot (`wakeTarget`'s pick) unless
+ * the card has several project tags, else why not. A card with no project tag is worked in the
+ * vault. Null for a card in any other status: it has no Start. */
 export function startTarget(
   card: KanbanCard,
   bots: readonly BotRow[],
   workspaceId: string,
 ): StartTarget | null {
   if (card.status !== "todo" && card.status !== "working") return null;
-  if (card.project === undefined) {
-    return {
-      kind: "refused",
-      reason: card.severalProjects ? "several_projects" : "no_project",
-    };
-  }
+  if (card.severalProjects) return { kind: "refused", reason: "several_projects" };
   const owner = wakeTarget(card.owners, bots, workspaceId);
   if (owner === null || !("bot" in owner)) return { kind: "refused", reason: "no_owner" };
   const { bot } = owner;

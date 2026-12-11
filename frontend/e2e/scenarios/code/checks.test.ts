@@ -12,7 +12,7 @@
  *
  * Every label asserted here is the `en` catalog row: the harness's Edge asks for English.
  *
- * Run from frontend/ (binds 8765; check it is free first, and build first):
+ * Run from frontend/ (starts its own server on a free port; build first):
  *   npm run e2e -- e2e/scenarios/code/checks.test.ts
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
@@ -23,8 +23,6 @@ import { execFileSync } from "node:child_process";
 // @ts-expect-error see above
 import { mkdirSync, writeFileSync } from "node:fs";
 // @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
-// @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
@@ -33,10 +31,9 @@ import { type Server, startServer } from "../../server";
 import { newWorktree, openProjectsPage } from "../../sidebar-navigation";
 import { addProject } from "./addProject";
 
-/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/projects.test.ts` does. */
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
-const CODE = join(SCRATCH, "code");
+/** The scratch folder of the server this test starts, set right after the start. */
+let SCRATCH = "";
+let CODE = "";
 /** A replay for the chat that opens in the new worktree: the CLI must stay up. */
 const FIXTURE = "tests/fixtures/claude/text-two-turns.jsonl";
 const WINDOWS = process.platform === "win32";
@@ -44,6 +41,11 @@ const STATE = "no uncommitted changes";
 
 let browser: Browser | undefined;
 let server: Server | undefined;
+/** The running server; a test that reads it before the start fails here. */
+function running(): Server {
+  if (!server) throw new Error("the e2e server is not running");
+  return server;
+}
 
 beforeAll(async () => {
   browser = await launchEdge();
@@ -91,7 +93,7 @@ async function openApp(width: number): Promise<Page> {
       new URL(response.url()).pathname === "/api/v2/settings" &&
       response.request().method() === "GET",
   );
-  await page.goto(appUrl());
+  await page.goto(appUrl(running().port));
   await page.waitForSelector('[data-region="shell"]');
   await settings;
   return page;
@@ -123,10 +125,12 @@ test.runIf(["win32", "darwin", "linux"].includes(process.platform))(
   "checks are added, run, shown on the Changes tab, cancelled and fit at 700 px",
   async () => {
     server = await startServer({ git: true, fixture: FIXTURE });
+    SCRATCH = server.scratch;
+    CODE = join(SCRATCH, "code");
     makeRepository();
     const oid12 = git("rev-parse", "HEAD").trim().slice(0, 12);
     const page = await openApp(1440);
-    await addProject(page, CODE);
+    await addProject(page, server.origin, CODE);
     const worktree = await openChecks(page);
 
     // A failing check: its output, its run line, and the run line on the list after Back.

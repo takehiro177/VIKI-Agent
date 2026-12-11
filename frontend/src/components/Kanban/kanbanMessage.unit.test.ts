@@ -6,8 +6,11 @@ import {
   cardMessage,
   checkThreadMessage,
   fixThreadMessage,
+  handoffThreadMessage,
   resumeThreadMessage,
+  startPlainThreadMessage,
   startThreadMessage,
+  waitOverThreadMessage,
   wakeMessage,
   wakeThreadMessage,
 } from "./kanbanMessage";
@@ -312,6 +315,58 @@ describe("startThreadMessage", () => {
     expect((startThreadMessage(ref, true) ?? "").split("\n")[1]).toBe(JSON.stringify(ref));
     expect(startThreadMessage("kanban/b\u{202E}.md", true)).toBeNull();
     expect(startThreadMessage(`kanban/${"x".repeat(191)}.md`, false)).toBeNull();
+  });
+});
+
+describe("startPlainThreadMessage", () => {
+  it("builds the plain start message for kanban/b.md as the one literal text, two lines", () => {
+    const expected = (
+      check: string,
+    ) => `Kanban: you start a card. Load /kanban, then work the card named on the next line, a JSON string. It has no project: work in this vault. ${check}
+"kanban/b.md"`;
+    const text = startPlainThreadMessage("kanban/b.md", true);
+    expect(text).toBe(expected(SEATED));
+    expect((text ?? "").split("\n")).toHaveLength(2);
+    expect(startPlainThreadMessage("kanban/b.md", false)).toBe(expected(UNSEATED));
+  });
+
+  it("refuses a hidden character or a ref over 200 code points", () => {
+    expect(startPlainThreadMessage("kanban/b\u{202E}.md", true)).toBeNull();
+    expect(startPlainThreadMessage(`kanban/${"\u{1F600}".repeat(191)}.md`, false)).toBeNull();
+  });
+});
+
+describe("handoffThreadMessage and waitOverThreadMessage", () => {
+  const WORKTREE =
+    "Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card.";
+  const PLAIN = "It has no project: work in this vault.";
+  const handoff = (rule: string, check: string) =>
+    `Kanban: another seat handed you a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. ${rule} ${check}\n"kanban/b.md"`;
+  const waitOver = (rule: string, check: string) =>
+    `Kanban: the cards your card waited for are ready. Load /kanban, read each card its waits line names, then continue the card named on the next line, a JSON string. ${rule} ${check}\n"kanban/b.md"`;
+
+  it("builds the hand-off text, seated, unseated and plain, as the one literal text", () => {
+    expect(handoffThreadMessage("kanban/b.md", true, false)).toBe(handoff(WORKTREE, SEATED));
+    expect(handoffThreadMessage("kanban/b.md", false, false)).toBe(handoff(WORKTREE, UNSEATED));
+    expect(handoffThreadMessage("kanban/b.md", true, true)).toBe(handoff(PLAIN, SEATED));
+    expect(handoffThreadMessage("kanban/b.md", false, true)).toBe(handoff(PLAIN, UNSEATED));
+  });
+
+  it("builds the wait-over text, seated, unseated and plain, as the one literal text", () => {
+    expect(waitOverThreadMessage("kanban/b.md", true, false)).toBe(waitOver(WORKTREE, SEATED));
+    expect(waitOverThreadMessage("kanban/b.md", false, false)).toBe(waitOver(WORKTREE, UNSEATED));
+    expect(waitOverThreadMessage("kanban/b.md", true, true)).toBe(waitOver(PLAIN, SEATED));
+    expect(waitOverThreadMessage("kanban/b.md", false, true)).toBe(waitOver(PLAIN, UNSEATED));
+  });
+
+  it("refuses a hidden character or a ref over 200 code points", () => {
+    for (const plain of [false, true]) {
+      expect(handoffThreadMessage("kanban/b\u{202E}.md", true, plain)).toBeNull();
+      expect(waitOverThreadMessage("kanban/b\u{202E}.md", true, plain)).toBeNull();
+      const long = `kanban/${"\u{1F600}".repeat(191)}.md`;
+      expect(handoffThreadMessage(long, false, plain)).toBeNull();
+      expect(waitOverThreadMessage(long, false, plain)).toBeNull();
+    }
   });
 });
 

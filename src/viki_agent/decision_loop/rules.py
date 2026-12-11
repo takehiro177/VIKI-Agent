@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from viki_agent.decision_loop import contracts
+from viki_agent.decision_loop import action_registry, contracts
 
 ATTENTION = ELIGIBLE = ("silent", "defer", "notify")
 
@@ -87,7 +87,8 @@ class Prefs:
 @dataclass(frozen=True)
 class Verdict:
     """One candidate's rules outcome: `attention` is one of `ELIGIBLE`, `reason` one of
-    `REASONS`, and `defer_until` set only when `attention` is "defer"."""
+    `REASONS` or, for a registered action, the action's name, and `defer_until` set only when
+    `attention` is "defer"."""
 
     candidate: str
     evidence: Mapping[str, object]
@@ -154,8 +155,9 @@ def present(candidate: str, evidence: Mapping[str, Any]) -> bool:
 
 def decide(candidate: str, evidence: Mapping[str, Any], now: datetime, prefs: Prefs) -> Verdict:
     """The rule chain: a mute silences, then a pending later defers, then the rules decide.
-    A mission report always notifies once neither holds it back."""
-    if candidate not in contracts.CANDIDATES:
+    A mission report always notifies once neither holds it back, and so does a registered
+    action, whose reason is its own name."""
+    if not action_registry.known(candidate):
         raise ValueError(f"unknown candidate: {candidate!r}")
     if candidate in prefs.muted:
         return Verdict(candidate, evidence, "silent", "muted_by_owner", None)
@@ -164,6 +166,8 @@ def decide(candidate: str, evidence: Mapping[str, Any], now: datetime, prefs: Pr
         return Verdict(candidate, evidence, "defer", "later_by_owner", later_until)
     if candidate == "mission_report":
         return Verdict(candidate, evidence, "notify", "mission_ended", None)
+    if action_registry.record(candidate) is not None:
+        return Verdict(candidate, evidence, "notify", candidate, None)
     return _decide(candidate, evidence, now)
 
 

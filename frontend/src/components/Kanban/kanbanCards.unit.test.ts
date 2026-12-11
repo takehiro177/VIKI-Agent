@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import type { DisplayMetadata } from "../../state/noteMetadata";
 import type { VaultMetadataItem } from "../../state/vaultApi";
+import type { CardRead } from "./kanbanBody";
 import {
   type CardRunView,
   cardRuns,
@@ -664,12 +665,15 @@ describe("startTarget", () => {
     }
   });
 
-  it("refuses no_project and several_projects before looking at an owner", () => {
+  it("starts a card with no project tag with its owner Bot, any seat", () => {
     const { project: _drop, ...bare } = todo();
-    expect(startTarget(bare, [], "w1")).toEqual({
-      kind: "refused",
-      reason: "no_project",
-    });
+    const owner = engineer(undefined);
+    expect(startTarget(bare, [owner], "w1")).toEqual({ kind: "start", botId: "e1", bot: owner });
+    expect(startTarget(bare, [], "w1")).toEqual({ kind: "refused", reason: "no_owner" });
+  });
+
+  it("refuses several_projects before looking at an owner", () => {
+    const { project: _drop, ...bare } = todo();
     expect(startTarget({ ...bare, severalProjects: true }, [], "w1")).toEqual({
       kind: "refused",
       reason: "several_projects",
@@ -770,6 +774,36 @@ describe("runStopped", () => {
     for (const status of ["blocked", "review", "done", "cancelled", "Todo", null]) {
       expect(runStopped(bareCard(status), endedView(), ENDED_S - 60)).toBe(false);
     }
+  });
+
+  describe("with the card's read", () => {
+    const read = (source: string): CardRead => ({
+      source,
+      sha256: "a".repeat(64),
+      body: { what: null, now: null, needs: null, done: null, verdict: null },
+    });
+    const HANDED = "## Handoff\n- 2026-12-10 · writer · todo · this card · next part · none\n";
+    const WAITING = '---\nwaits: "[[Write the brief]]"\n---\n';
+    const PLAIN = "## Handoff\n- 2026-12-10 · engineer · working · this card · stuck · none\n";
+
+    it("is false for a todo card handed on or waiting", () => {
+      expect(runStopped(bareCard("todo"), endedView(), ENDED_S - 60, read(HANDED))).toBe(false);
+      expect(runStopped(bareCard("todo"), endedView(), ENDED_S - 60, read(WAITING))).toBe(false);
+    });
+
+    it("is false for a todo card whose waits line can't be read", () => {
+      const UNREADABLE = "---\nwaits: Part A and Part B\n---\n";
+      expect(runStopped(bareCard("todo"), endedView(), ENDED_S - 60, read(UNREADABLE))).toBe(false);
+    });
+
+    it("stays true for a todo card with neither, or with no read", () => {
+      expect(runStopped(bareCard("todo"), endedView(), ENDED_S - 60, read(PLAIN))).toBe(true);
+      expect(runStopped(bareCard("todo"), endedView(), ENDED_S - 60, null)).toBe(true);
+    });
+
+    it("leaves a working card with a marker stopped", () => {
+      expect(runStopped(bareCard("working"), endedView(), ENDED_S - 60, read(HANDED))).toBe(true);
+    });
   });
 });
 
@@ -916,6 +950,34 @@ describe("needsYouSet", () => {
     expect(refs(set.stopped)).toEqual(["kanban/s.md"]);
     expect(refs(set.cards)).toEqual(["kanban/r.md"]);
     expect(set.cards.length + set.stopped.length).toBe(2);
+  });
+
+  it("leaves a handed todo card out of stopped when the bodies are passed", () => {
+    const endedAt = new Date(NOW - 2 * H).toISOString();
+    const { listing, lanes } = lanesOf(
+      { "kanban/h.md": "todo", "kanban/t.md": "todo" },
+      {
+        modified: new Map([
+          ["kanban/h.md", (NOW - 2 * H) / 1000 - 60],
+          ["kanban/t.md", (NOW - 2 * H) / 1000 - 60],
+        ]),
+      },
+    );
+    const runs = new Map<string, CardRunView>(
+      ["kanban/h.md", "kanban/t.md"].map((ref) => [
+        ref,
+        { bot: checker, run: run(ref, { ended_at: endedAt }) },
+      ]),
+    );
+    const handed: CardRead = {
+      source: "## Handoff\n- 2026-12-10 · writer · todo · this card · next · none\n",
+      sha256: "a".repeat(64),
+      body: { what: null, now: null, needs: null, done: null, verdict: null },
+    };
+    expect(refs(needsYouSet(lanes, listing, runs).stopped)).toEqual(["kanban/h.md", "kanban/t.md"]);
+    const bodies = new Map([["kanban/h.md", handed]]);
+    const set = needsYouSet(lanes, listing, runs, undefined, undefined, bodies);
+    expect(refs(set.stopped)).toEqual(["kanban/t.md"]);
   });
 
   describe("asking", () => {

@@ -35,6 +35,7 @@ const DECISION_KEYS = [
   "decision.watch.kanban",
   "decision.watch.vault_health",
   "decision.watch.messaging",
+  "decision.watch.pulls",
   "decision.cadence",
   "decision.daily_cap_usd",
   "decision.nudges_per_hour",
@@ -122,6 +123,15 @@ describe("keysOnPage", () => {
     for (const page of SETTINGS_PAGES) {
       const { known, other } = keysOnPage(page, keys);
       expect([...known, ...other]).not.toContain("bots.auto_projects");
+    }
+  });
+
+  it("keeps bots.manual_vaults hidden from every settings page and out of Other", () => {
+    const keys: Record<string, KeySpec> = { "bots.manual_vaults": {} as KeySpec };
+    expect(HIDDEN_KEYS.has("bots.manual_vaults")).toBe(true);
+    for (const page of SETTINGS_PAGES) {
+      const { known, other } = keysOnPage(page, keys);
+      expect([...known, ...other]).not.toContain("bots.manual_vaults");
     }
   });
 

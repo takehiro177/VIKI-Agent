@@ -6,7 +6,7 @@
  *
  *   npx vitest run --config vitest.shots.config.ts e2e/bot-memory.shots.ts
  *
- * Run from frontend/ after a fresh build with port 8765 free. Never part of scripts/check.py.
+ * Run from frontend/ after a fresh build (the server takes a free port). Never part of scripts/check.py.
  * PNGs land in `test-results/bot-memory/` at 1440×1000 and 400×700 in light and dark themes.
  */
 // @ts-expect-error the shots harness declares only the Node types needed by server.ts
@@ -14,7 +14,7 @@ import { mkdirSync } from "node:fs";
 import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN } from "./harness";
-import { ORIGIN, type Server, startServer } from "./server";
+import { type Server, startServer } from "./server";
 import { navigateSidebar } from "./sidebar-navigation";
 
 const OUT = "test-results/bot-memory";
@@ -65,12 +65,14 @@ afterAll(async () => {
  * The Bot row exists only once the Bots page has opened the Chief seat, so call this after that.
  */
 async function chiefBotId(): Promise<string> {
+  if (!server) throw new Error("the server did not start");
+  const origin = server.origin;
   let id = "";
   await expect
     .poll(
       async () => {
-        const response = await fetch(`${ORIGIN}/api/v2/bots`, {
-          headers: { authorization: `Bearer ${TEST_TOKEN}`, origin: ORIGIN },
+        const response = await fetch(`${origin}/api/v2/bots`, {
+          headers: { authorization: `Bearer ${TEST_TOKEN}`, origin },
         });
         if (!response.ok) return "";
         const body = (await response.json()) as {
@@ -178,7 +180,8 @@ async function mockMemory(page: Page): Promise<void> {
 
 /** Open the app on Bots and select Chief, which is a seat until its conversation is opened. */
 async function goToChief(page: Page): Promise<Locator> {
-  await page.goto(appUrl());
+  if (!server) throw new Error("the server did not start");
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await navigateSidebar(page, "Bots");
   await page.locator(".bots-view").waitFor();

@@ -6,7 +6,7 @@
 import type { Browser, JSHandle, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, waitForText } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 /**
  * The real Node `Buffer` global, reached without the ambient `Buffer` type this project omits
@@ -33,7 +33,7 @@ const PNG_BASE64 =
 const READY = "Ready";
 const DECODE_FAILED_COPY = "This is not a PNG, JPEG or WebP still image of up to 40 megapixels.";
 
-let server: Server | undefined;
+let server: Server;
 let browser: Browser | undefined;
 
 beforeAll(async () => {
@@ -63,7 +63,7 @@ async function openComposer(): Promise<Page> {
   const capabilities = page.waitForResponse((response) =>
     response.url().endsWith("/api/v2/attachment-capabilities"),
   );
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await settings;
   await capabilities;

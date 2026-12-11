@@ -245,7 +245,6 @@ function NeedsYouArticle({
   item,
   disabled,
   canWrite,
-  embedded,
   reading,
   message,
   onAnswer,
@@ -256,7 +255,6 @@ function NeedsYouArticle({
   item: NeedsYouItem;
   disabled: boolean;
   canWrite: boolean;
-  embedded: boolean;
   reading: boolean;
   message: CardMessageView | undefined;
   onAnswer(item: NeedsYouItem, answer: CardAnswer): void;
@@ -431,8 +429,8 @@ function NeedsYouArticle({
   /** A stopped card's own choices (section 4): Resume first, recommended, bound as a task thread
    * of the run's Bot; Review as is and Cancel card only in write mode (the owner's own save, with
    * Undo, waking nobody); Open card stays in the meta row above regardless. Offered the same way
-   * in message mode too, minus the two write-only choices — Resume never previews or saves, it
-   * sends unread like a busy wake (kanbanMessage.ts's doc). */
+   * in message mode and in a Bot's Home without write too, minus the two write-only choices —
+   * Resume never previews or saves, it sends unread like a busy wake (kanbanMessage.ts's doc). */
   function stoppedActionsBlock(): ReactNode {
     return (
       <div className="kanban-needs-actions">
@@ -546,9 +544,7 @@ function NeedsYouArticle({
           {read.body.now ? <p>{read.body.now}</p> : null}
           {question ? <p className="kanban-needs-question">{question}</p> : null}
           {stopped
-            ? embedded && !canWrite
-              ? null
-              : stoppedActionsBlock()
+            ? stoppedActionsBlock()
             : canWrite
               ? actionsBlock(hint)
               : message !== undefined
@@ -604,7 +600,6 @@ export function KanbanNeedsYou({
       item={item}
       disabled={saving || item.card.ref === lockedRef}
       canWrite={canWrite}
-      embedded={embedded}
       reading={reading}
       message={message}
       onAnswer={onAnswer}

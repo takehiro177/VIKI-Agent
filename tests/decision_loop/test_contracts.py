@@ -397,6 +397,7 @@ def test_every_key_is_read() -> None:
     values["decision.watch.kanban"] = False
     values["decision.watch.vault_health"] = False
     values["decision.watch.messaging"] = False
+    values["decision.watch.pulls"] = True
     parsed = parse_settings(values)
     assert parsed == DecisionSettings(
         enabled=True,
@@ -414,6 +415,7 @@ def test_every_key_is_read() -> None:
         watch_kanban=False,
         watch_vault_health=False,
         watch_messaging=False,
+        watch_pulls=True,
         cadence="15m",
         daily_cap_usd=2.0,
         nudges_per_hour=0,
@@ -542,6 +544,17 @@ def test_plan_brake_defaults_to_80_and_reads_each_choice() -> None:
 )
 def test_wrong_typed_or_unlisted_values_read_as_defaults(key: str, value: object) -> None:
     assert parse_settings(settings_values(**{key: value})) == DecisionSettings()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(None, False), (True, True), (False, False), ("yes", False), (1, False)]
+)
+def test_the_pull_switch_reads_off_unless_true(value: object, expected: bool) -> None:
+    values = settings_values()
+    if value is not None:
+        values["decision.watch.pulls"] = value
+    assert parse_settings(values).watch_pulls is expected
+    assert DecisionSettings().watch_pulls is False
 
 
 @pytest.mark.parametrize(

@@ -228,3 +228,62 @@ test("a colour-labelled row draws the list's colour label; none without a colour
   rerender(<LiveNow rows={[row()]} nowMs={NOW} />);
   expect(container.querySelector(".live-now-color")).toBeNull();
 });
+
+test("a terminal row with an agent draws its icon in the kind slot and keeps the kind word", () => {
+  const { container } = render(
+    <LiveNow
+      rows={[row({ key: "terminal:t", kind: "terminal", who: { kind: "agent", agent: "codex" } })]}
+      nowMs={NOW}
+    />,
+  );
+  const slot = container.querySelector(".live-now-kind") as HTMLElement;
+  expect(slot.querySelector('img[src="/logos/agents/codex.svg"]')).not.toBeNull();
+  expect(slot.querySelector('[data-icon="terminal"]')).toBeNull();
+  expect(slot.querySelector(".sr-only")?.textContent).toBe("Terminal");
+});
+
+test("a shell row keeps the terminal glyph; an agent without an icon gets a letter tile", () => {
+  const { container } = render(
+    <LiveNow
+      rows={[
+        row({ key: "terminal:a", kind: "terminal", who: { kind: "agent", agent: "shell" } }),
+        row({
+          key: "terminal:b",
+          kind: "terminal",
+          who: { kind: "agent", agent: "newcomer", label: "Newcomer" },
+        }),
+      ]}
+      nowMs={NOW}
+    />,
+  );
+  expect(
+    container.querySelector('[data-live-key="terminal:a"] .live-now-kind [data-icon="terminal"]'),
+  ).not.toBeNull();
+  expect(container.querySelector('[data-live-key="terminal:b"] .mark-tile')?.textContent).toBe("N");
+});
+
+test("a chat row with who draws the chat's mark and has no kind word", () => {
+  const { container } = render(
+    <LiveNow
+      rows={[
+        row({ key: "chat:a", who: { kind: "chat", model: "sonnet" } }),
+        row({
+          key: "chat:b",
+          who: { kind: "chat", model: "viki-llm/c1/qwen", connection: "Local qwen" },
+        }),
+        row({ key: "chat:c" }),
+      ]}
+      nowMs={NOW}
+    />,
+  );
+  const slot = (key: string) => container.querySelector(`[data-live-key="${key}"] .live-now-kind`);
+  expect(slot("chat:a")?.querySelector(".viki-mark")).not.toBeNull();
+  expect(slot("chat:a")?.querySelector(".sr-only")).toBeNull();
+  expect(slot("chat:b")?.querySelector(".mark-tile")?.textContent).toBe("L");
+  expect(slot("chat:c")).toBeNull();
+});
+
+test("a row without who keeps its kind icon", () => {
+  const { container } = render(<LiveNow rows={[row({ kind: "bot" })]} nowMs={NOW} />);
+  expect(container.querySelector('.live-now-kind [data-icon="bots"]')).not.toBeNull();
+});

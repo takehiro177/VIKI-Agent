@@ -112,7 +112,7 @@ export const catalog = defineCatalog({
       "Available capabilities changed. Reload the profile and try again.",
     "profiles.chat.launch_changed": "The launch details changed. Reload the profile and try again.",
     "profiles.chat.auto_off":
-      "Bots work on their own is off for this card's project, so this auto-mode chat can't continue. Turn it back on in the project's Settings, or start the card again.",
+      "Bots work on their own is off for this card's project or vault, so this auto-mode chat can't continue. Turn it back on in the project's Settings or in Settings › Vault, or start the card again.",
     "profiles.chat.unavailable": "The Bot chat is unavailable. Refresh Bots and try again.",
     "profiles.chat.app_closing": "VIKI Agent is closing. Try again after it restarts.",
     "profiles.chat.provider_unavailable":

@@ -34,6 +34,7 @@ from viki_agent.automation.brief import Goal, VaultFacts, read_goals, read_vault
 from viki_agent.automation.kanban import Card, KanbanRead, read_kanban
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.decision_loop import (
+    action_registry,
     contracts,
     improve,
     inbox_triage,
@@ -56,6 +57,7 @@ from viki_agent.workspaces import WorkspaceService
 if TYPE_CHECKING:
     # Only for the type hint, as `vault_watch` holds it.
     from viki_agent.decision_loop.changes import Held
+    from viki_agent.decision_loop.picture import Picture
 
 _ROUTINE_SOON_WORD = "soon"
 _ROUTINE_LATER_WORD = "later"
@@ -119,7 +121,9 @@ class Observation:
     it None. `inbox_listed` is the vault's `00-inbox` captures as (ref, modified stamp) pairs, the
     population and stamps `CaptureService.list` shows: `gather` takes them from the shared scan
     (no further read) once it succeeded, and leaves them empty otherwise. `inbox` is the engine's
-    inbox-host read (`InboxHost.read`); `gather` leaves it None."""
+    inbox-host read (`InboxHost.read`); `gather` leaves it None. `picture` is the engine's picture
+    of the pass (`picture.build_picture`), set just before `detect`; `gather` leaves it None, and so
+    does a picture that failed."""
 
     scope: str
     kind: str
@@ -144,6 +148,7 @@ class Observation:
     checks: contracts.CheckLook | None = None
     inbox_listed: tuple[tuple[str, str], ...] = ()
     inbox: contracts.InboxLook | None = None
+    picture: Picture | None = None
 
 
 def gather(
@@ -333,7 +338,9 @@ def detect(
     under `watch_improve`, and only while `settings.limit_changes > 0` (no point asking
     when nothing could be filed) and only in an ordinary vault (`detects_changes`),
     `improve.note_link` and `improve.note_superseded` run under
-    `watch_vault_changes` and `improve.tasks_ticked` under `watch_tasks`. Every candidate's
+    `watch_vault_changes` and `improve.tasks_ticked` under `watch_tasks`. Last come the
+    registered actions the picture raises (`action_registry.candidates`; none without a picture or
+    for another scope). Every candidate's
     `work_allowed` is then cut to what `obs.policy` allows (`POLICY_WORK`; none for another
     policy or None), in the same order with every other field kept. Pure: no I/O, no clock
     read; `improve.skill_suggest` only tokenizes the chat's title, intersecting it with the
@@ -406,6 +413,7 @@ def detect(
                 candidates.extend(improve.note_superseded(obs))
             if settings.watch_tasks:
                 candidates.extend(improve.tasks_ticked(obs))
+    candidates.extend(action_registry.candidates(obs.picture, obs.scope, now))
     allowed = POLICY_WORK.get(obs.policy, ()) if obs.policy is not None else ()
     return [
         replace(c, work_allowed=tuple(w for w in c.work_allowed if w in allowed))

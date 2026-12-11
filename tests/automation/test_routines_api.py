@@ -56,6 +56,7 @@ from viki_agent.conversations.drafts import DraftService, draft_scope
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.events import TurnDone, Usage
 from viki_agent.messaging.bot_memory_rule import bot_system_prompt
+from viki_agent.messaging.bot_team import TEAM_HEADER
 from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.server import create_app
 from viki_agent.session import SessionManager
@@ -753,6 +754,39 @@ def test_resolved_bot_profile_previews_the_kanban_rule_once_the_vault_has_the_sk
     instructions = profile_document()["instructions"]
     assert before == ("Line one.", bot_system_prompt(instructions))
     assert after == ("Line one.", bot_system_prompt(instructions, kanban=True))
+
+
+def test_the_routine_preview_shows_the_team_block(launched: tuple[Rig, LaunchRig]) -> None:
+    rig, launch = launched
+    document = _document_raw(
+        prompt="Line one.", profile_id=launch.profile_id, workspace_id=launch.workspace_id
+    )
+    seat = profile_document()
+    seat["identity"] = {**seat["identity"], "name": "Writer", "purpose": "Drafts text."}
+    other = str(uuid4())
+    ProfileService(launch.state.store).create(other, str(uuid4()), seat)
+    with launch.state.store._connection(write=True) as connection:
+        for profile_id in (launch.profile_id, other):
+            connection.execute(
+                "INSERT INTO bots VALUES (?,?,?,?,?,1,?,?)",
+                (
+                    str(uuid4()),
+                    profile_id,
+                    launch.workspace_id,
+                    str(uuid4()),
+                    "a" * 64,
+                    "2026-11-05T00:00:00.000Z",
+                    "2026-11-05T00:00:00.000Z",
+                ),
+            )
+    with rig.api as api:
+        _first, system = _resolved_turns(_preview(api, document).json()["resolved"])
+    instructions = profile_document()["instructions"]
+    assert system is not None
+    assert system.startswith(bot_system_prompt(instructions))
+    assert system.endswith(
+        f"\n\n{TEAM_HEADER}\n<team>\n- owner/writer: Writer. Drafts text.\n</team>"
+    )
 
 
 def test_resolved_mode_and_model_fall_back_to_settings(

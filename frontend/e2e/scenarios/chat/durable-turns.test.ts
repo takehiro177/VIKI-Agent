@@ -11,7 +11,7 @@
 import type { Browser, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 /**
  * The real Node `Buffer` global, reached without the ambient `Buffer` type this project omits
@@ -59,7 +59,7 @@ afterEach(async () => {
  * response arrives and the attachment-capability fetch has
  * resolved: every case here types into the composer, so both races e2e/scenarios/chat/attachments.test.ts
  * guards against apply here too. */
-async function openComposer(): Promise<Page> {
+async function openComposer(started: Server): Promise<Page> {
   if (!browser) throw new Error("missing browser");
   const page = await browser.newPage({ locale: "ja-JP" });
   const settings = page.waitForResponse(
@@ -70,7 +70,7 @@ async function openComposer(): Promise<Page> {
   const capabilities = page.waitForResponse((response) =>
     response.url().endsWith("/api/v2/attachment-capabilities"),
   );
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(started.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await settings;
   await capabilities;
@@ -97,8 +97,8 @@ function commandPosts(page: Page): string[] {
   return posts;
 }
 
-async function commandCount(page: Page): Promise<number> {
-  const response = await page.request.get(`http://127.0.0.1:${PORT}/api/v2/commands`, {
+async function commandCount(page: Page, started: Server): Promise<number> {
+  const response = await page.request.get(`${started.origin}/api/v2/commands`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` },
   });
   return ((await response.json()) as { commands: unknown[] }).commands.length;
@@ -106,7 +106,7 @@ async function commandCount(page: Page): Promise<number> {
 
 test("a lost command POST response leaves exactly one command and one turn after a reload", async () => {
   server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
-  const page = await openComposer();
+  const page = await openComposer(server);
   const posts = commandPosts(page);
   await page.route("**/api/v2/commands", async (route) => {
     if (route.request().method() !== "POST") {
@@ -128,14 +128,14 @@ test("a lost command POST response leaves exactly one command and one turn after
   await reloadSettled(page);
   await waitForText(page, ".user-turn", "a lost response prompt");
   expect(await page.locator(".user-turn").count()).toBe(1);
-  expect(await commandCount(page)).toBe(1);
+  expect(await commandCount(page, server)).toBe(1);
   expect(posts).toHaveLength(1);
   await page.close();
 });
 
 test("a double Enter gives exactly one command POST", async () => {
   server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
-  const page = await openComposer();
+  const page = await openComposer(server);
   const posts = commandPosts(page);
   const accepted = page.waitForResponse(
     (response) =>
@@ -152,14 +152,14 @@ test("a double Enter gives exactly one command POST", async () => {
   await waitForText(page, ".reply .md", FIRST_REPLY);
 
   expect(await page.locator(".user-turn").count()).toBe(1);
-  expect(await commandCount(page)).toBe(1);
+  expect(await commandCount(page, server)).toBe(1);
   expect(posts).toHaveLength(1);
   await page.close();
 });
 
 test("a reload while an attachment upload is held shows no Ready chip and no command", async () => {
   server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
-  const page = await openComposer();
+  const page = await openComposer(server);
   const box = page.getByLabel("Message", { exact: true });
   const saved = page.waitForResponse(
     (response) =>
@@ -190,7 +190,7 @@ test("a reload while an attachment upload is held shows no Ready chip and no com
 
   await reloadSettled(page);
   expect(await page.locator(".attachment-item").count()).toBe(0);
-  expect(await commandCount(page)).toBe(0);
+  expect(await commandCount(page, server)).toBe(0);
 
   // The text half of the same draft is still there: a stalled upload never blocked the autosave.
   await page.getByText("Drafts and send history", { exact: true }).click();

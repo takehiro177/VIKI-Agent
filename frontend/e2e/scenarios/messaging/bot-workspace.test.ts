@@ -9,6 +9,10 @@ type SavedRow = { member_key: string | null; session_id: string };
 
 let server: Server | undefined;
 let browser: Browser | undefined;
+function running(): Server {
+  if (!server) throw new Error("Server did not start");
+  return server;
+}
 beforeAll(async () => {
   server = await startServer({ bots: true, fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
   browser = await launchEdge();
@@ -22,7 +26,7 @@ test("Bots search keeps its size beside Chief, and Kanban has status lanes", asy
   if (!browser) throw new Error("Browser did not launch");
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   try {
-    await page.goto(appUrl());
+    await page.goto(appUrl(running().port));
     const rail = page.getByRole("navigation", { name: "Navigation and sessions" });
     await navigateSidebar(page, "Bots");
     const search = page.getByRole("searchbox", { name: "Find a Bot" });
@@ -87,7 +91,7 @@ test("a standalone thread starts a core Bot without settings and shows the real 
       );
   });
   try {
-    await page.goto(appUrl());
+    await page.goto(appUrl(running().port));
     const rail = page.getByRole("navigation", { name: "Navigation and sessions" });
     // The thread is made from the Bots section's + menu with the default members, Chief and
     // Checker, and opens as a tab; Research joins from the Participants block of the right sidebar.

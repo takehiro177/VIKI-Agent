@@ -45,6 +45,9 @@ def _synthetic_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(harness, "SCRATCH", tmp_path / "viki-e2e")
     monkeypatch.setattr(harness.winproc, "run", _forbid)
     monkeypatch.setattr(harness.winproc, "spawn", _forbid)
+    # A run off config.PORT replaces these two on the server module; put the product's back.
+    monkeypatch.setattr(harness.server, "ALLOWED_HOSTS", harness.server.ALLOWED_HOSTS)
+    monkeypatch.setattr(harness.server, "ORIGINS", harness.server.ORIGINS)
 
 
 @pytest.mark.parametrize(
@@ -287,6 +290,39 @@ def test_bot_mode_taken_port_preserves_scratch(
 
     assert harness.main(["--bots", "--scratch", "--fixture", FIXTURE]) == 3
     assert "port 8765 is taken" in capsys.readouterr().err
+
+
+def test_bot_scratch_guard_admits_only_a_port_folder_directly_under_the_root() -> None:
+    root = harness.SCRATCH
+    safe = harness._bot_scratch_is_safe  # pyright: ignore[reportPrivateUsage]
+
+    assert safe() and safe(root) and safe(root / "50123")
+    assert not safe(root / "workspaces")
+    assert not safe(root / "50123" / "50124")
+    assert not safe(root.parent / "50123")
+
+
+def test_bot_mode_on_a_free_port_bootstraps_inside_its_own_port_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _assembly(monkeypatch)
+    served: dict[str, Any] = {}
+    monkeypatch.setattr(
+        harness, "_listen", lambda *_args: SimpleNamespace(getsockname=lambda: ("", 50123))
+    )
+    monkeypatch.setattr(harness, "_serve", lambda *_args, **kwargs: served.update(kwargs) or 0)
+    monkeypatch.setenv("VIKI_CLAUDE_CLI", sys.executable)
+    monkeypatch.setenv("VIKI_TEST_CLI_SCRIPT", str(REPO / "tests" / "fake_claude.py"))
+
+    assert harness.main(["--port", "0", "--scratch", "--fixture", FIXTURE, "--bots"]) == 0
+
+    root = harness.SCRATCH / "50123"
+    assert served == {"port": 50123, "scratch": root}
+    assert calls["active"].cwd == root / "workspaces" / "vault"
+    assert calls["app"]["config"].data_dir == root / "data"
+    assert calls["app"]["config"].claude_home == root / "home" / ".claude"
+    assert (root / "workspaces" / "vault" / "Welcome.md").is_file()
+    assert {"127.0.0.1:50123", "localhost:50123"} == harness.server.ALLOWED_HOSTS
 
 
 def test_bots_team_bootstraps_the_team_kanban_pack(monkeypatch: pytest.MonkeyPatch) -> None:

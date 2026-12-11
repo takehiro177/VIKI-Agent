@@ -13,7 +13,7 @@
  *
  * Every label asserted here is the `en` catalog row: the harness's Edge asks for English.
  *
- * Run from frontend/ (binds 8765; check it is free first, and build first):
+ * Run from frontend/ (starts its own server on a free port; build first):
  *   npm run e2e -- e2e/scenarios/code/previews.test.ts
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
@@ -26,8 +26,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 // @ts-expect-error see above
 import { createServer } from "node:net";
 // @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
-// @ts-expect-error see above
 import { join, resolve } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
@@ -36,14 +34,13 @@ import { type Server, startServer } from "../../server";
 import { newWorktree, openProjectsPage } from "../../sidebar-navigation";
 import { addProject } from "./addProject";
 
-/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/checks.test.ts` does. */
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
-const CODE = join(SCRATCH, "code");
+/** The scratch folder of the server this test starts, set right after the start. */
+let SCRATCH = "";
+let CODE = "";
 /** A replay for the chat that opens in the new worktree: the CLI must stay up. */
 const FIXTURE = "tests/fixtures/claude/text-two-turns.jsonl";
 /** The worktree the test makes, `<work home>/<slug>/<name>`. */
-const WORKTREE = join(SCRATCH, "home", "viki-work", "code", "previews");
+let WORKTREE = "";
 const WINDOWS = process.platform === "win32";
 const OFF_WINDOWS = "Previews work on Windows in this version.";
 /** The repository's Python, from vitest's cwd (frontend/), as `server.ts` gives it. */
@@ -51,6 +48,11 @@ const PYTHON = resolve("..", ".venv", "Scripts", "python.exe");
 
 let browser: Browser | undefined;
 let server: Server | undefined;
+/** The running server; a test that reads it before the start fails here. */
+function running(): Server {
+  if (!server) throw new Error("the e2e server is not running");
+  return server;
+}
 
 beforeAll(async () => {
   browser = await launchEdge();
@@ -111,7 +113,7 @@ async function openApp(width: number): Promise<Page> {
       new URL(response.url()).pathname === "/api/v2/settings" &&
       response.request().method() === "GET",
   );
-  await page.goto(appUrl());
+  await page.goto(appUrl(running().port));
   await page.waitForSelector('[data-region="shell"]');
   await settings;
   return page;
@@ -126,8 +128,8 @@ async function openPreviews(page: Page): Promise<Locator> {
 }
 
 /** The argv of every preview window the harness was asked for, oldest first. */
-async function windowArgvs(): Promise<string[][]> {
-  const response = await fetch("http://127.0.0.1:8765/api/e2e/previews", {
+async function windowArgvs(origin: string): Promise<string[][]> {
+  const response = await fetch(`${origin}/api/e2e/previews`, {
     headers: { Authorization: `Bearer ${TEST_TOKEN}` },
   });
   if (!response.ok) throw new Error(`GET /api/e2e/previews answered ${response.status}, not 200`);
@@ -138,10 +140,11 @@ test.runIf(WINDOWS)(
   "a preview is started, opened, stopped and removed; a patch downloads; it fits at 700 px",
   async () => {
     server = await startServer({ git: true, fixture: FIXTURE });
+    pathsOf(server.scratch);
     makeRepository();
     const port = await freePort();
     const page = await openApp(1440);
-    await addProject(page, CODE);
+    await addProject(page, server.origin, CODE);
     const worktree = await openPreviews(page);
 
     // Start: the row reads the listener, which can take a few seconds to come up.
@@ -158,7 +161,7 @@ test.runIf(WINDOWS)(
     // bypass list, and holds no token.
     await row.getByRole("button", { name: "Open preview", exact: true }).click();
     await waitForText(page, ".previews [role=status]", "Opened a preview window.");
-    const argv = (await windowArgvs()).at(-1) ?? [];
+    const argv = (await windowArgvs(server.origin)).at(-1) ?? [];
     expect(argv.at(-1)).toBe(`--app=http://localhost:${port}/`);
     expect(argv.some((item) => item.startsWith("--proxy-server=127.0.0.1:"))).toBe(true);
     expect(argv.some((item) => item.startsWith("--proxy-bypass-list=<-loopback>;"))).toBe(true);
@@ -208,10 +211,18 @@ test.runIf(WINDOWS)(
 
 test.runIf(!WINDOWS)("off Windows the Previews tab says so", async () => {
   server = await startServer({ git: true, fixture: FIXTURE });
+  pathsOf(server.scratch);
   makeRepository();
   const page = await openApp(1440);
-  await addProject(page, CODE);
+  await addProject(page, server.origin, CODE);
   await openPreviews(page);
   await page.getByText(OFF_WINDOWS, { exact: true }).waitFor();
   await page.close();
 });
+
+/** Point the paths at the scratch folder of the server just started. */
+function pathsOf(scratch: string): void {
+  SCRATCH = scratch;
+  CODE = join(SCRATCH, "code");
+  WORKTREE = join(SCRATCH, "home", "viki-work", "code", "previews");
+}

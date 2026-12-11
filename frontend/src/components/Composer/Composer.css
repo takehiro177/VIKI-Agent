@@ -102,8 +102,8 @@
 }
 
 .composer-activity-caption {
-  color: var(--t2);
-  font: 10px var(--font-mono);
+  color: var(--t3);
+  font: 11px var(--font-mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -234,7 +234,7 @@
 }
 
 .composer-submit:hover:not(:disabled) {
-  background: var(--or-hi);
+  background: color-mix(in srgb, var(--or) 86%, var(--g0));
 }
 
 .composer-submit:focus-visible,
@@ -297,7 +297,7 @@
 }
 
 .composer-steer:hover:not(:disabled) {
-  background: var(--or-hi);
+  background: color-mix(in srgb, var(--or) 86%, var(--g0));
 }
 
 /* .composer-refusal: a refusal the server never saw, so nothing else on screen says it happened

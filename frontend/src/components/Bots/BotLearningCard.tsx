@@ -10,6 +10,7 @@ import {
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
+import { visibleTimeout } from "../../state/visibility";
 import { Loading } from "../Loading/Loading";
 import "./BotLearningCard.css";
 
@@ -84,8 +85,7 @@ export function BotLearningCard({ api, bot, disabled, auto, pollMs = 3000 }: Bot
   const running = overview?.bot_id === botId ? overview.running : null;
   useEffect(() => {
     if (!running) return;
-    const timer = setTimeout(() => setAttempt((value) => value + 1), pollMs);
-    return () => clearTimeout(timer);
+    return visibleTimeout(() => setAttempt((value) => value + 1), pollMs);
   }, [running, pollMs]);
 
   async function act(action: () => Promise<unknown>): Promise<void> {

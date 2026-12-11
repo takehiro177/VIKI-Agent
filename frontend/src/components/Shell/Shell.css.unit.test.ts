@@ -54,6 +54,19 @@ test("message gutters use 24px by default and come down to 16px below 800px", ()
   expect(ruleIn(css, ".conversation-messages")).toMatch(/padding:\s*24px 24px 0/);
 });
 
+test("the chat's Back row keeps the header title's inline edge at both widths", () => {
+  // renderBack's row sits in main.conversation, outside the header, so it repeats the header's
+  // 28px (16px below 800px) inline padding; the two must move together.
+  const inline = (rule: string) => rule.match(/padding:\s*6px (\d+)px 0/)?.[1];
+  const header = (rule: string) => rule.match(/padding:\s*0 (\d+)px/)?.[1];
+  const wide = inline(ruleIn(css, ".conversation > .page-back"));
+  const narrow = inline(ruleIn(narrowBlock(css), ".conversation > .page-back"));
+  expect(wide).toBe("28");
+  expect(narrow).toBe("16");
+  expect(wide).toBe(header(ruleIn(css, ".conversation-header")));
+  expect(narrow).toBe(header(ruleIn(narrowBlock(css), ".conversation-header")));
+});
+
 test("the scroll container is the containing block for absolutely positioned content", () => {
   // Screen-reader-only labels such as the voice chip are absolutely positioned children
   // of transcript elements inside .conversation-scroll. Without position: relative they

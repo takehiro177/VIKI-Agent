@@ -13,12 +13,12 @@
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, send } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 const LINE1 = `${"- ".repeat(1000)}a`;
 const LINE2 = `${"> ".repeat(1800)}a`;
 
-let server: Server | undefined;
+let server: Server;
 let browser: Browser | undefined;
 
 beforeAll(async () => {
@@ -44,7 +44,7 @@ test("markdown past the depth bound renders plain, in a real Edge window, withou
   page.on("worker", (worker) => {
     workerUrls.push(worker.url());
   });
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
 
   // Turn 1: one delta already past the bound. The wait keys on the settled reason so it is

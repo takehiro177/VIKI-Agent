@@ -32,6 +32,7 @@ from viki_agent.voice.voicebox_http import DEFAULT_URL, MODEL_SIZES, loopback
 MAX_DOCUMENT_BYTES = 65536  # matches storage._SETTINGS_SCHEMA's `document` CHECK upper bound
 MAX_CHAT_WORKSPACES = 3  # chat.workspace_ids: ADR-050's cap on projects shared with vault chats
 MAX_AUTO_PROJECTS = 32  # bots.auto_projects: code folders whose Bots may work on their own
+MAX_MANUAL_VAULTS = 32  # bots.manual_vaults: vaults whose Bots don't work on their own
 MAX_CLAUDE_ACCOUNTS = 8  # chat.claude_accounts: the Claude homes the user adds besides the default
 MAX_ACCOUNT_PICKS = 128  # chat.claude_account_picks: folder and Bot picks kept at once
 MAX_ACCOUNT_LABEL = 40
@@ -84,6 +85,10 @@ _NEVER_SEND_CHARS = 128
 # `contracts.parse_settings` reports `never_send_invalid` and the engine sends nothing (fails
 # closed, never open); checked in `_stored_value`.
 _NEVER_SEND_UNREADABLE = "!unreadable"
+# bots.manual_vaults likewise: an unusable stored off-list reads as this sentinel, never the
+# default "[]" (no vault off), so `manual_vault_ids` reads it as unreadable and every vault's
+# Bots stay off; checked in `_stored_value`.
+_MANUAL_VAULTS_UNREADABLE = "!unreadable"
 # bots.hues: the closed set of selectable Bot colours (`_bot_hues`); checked in `_validate_change`.
 _BOT_HUES = frozenset({"blue", "green", "orange", "purple", "red", "teal", "amber", "pink"})
 # bots.icons: the closed set of Bot emblems in botIconDesign.ts (`_bot_icons`).
@@ -330,6 +335,7 @@ KEYS: Mapping[str, SettingSpec] = {
         "decision.watch.vault_health", "bool", None, True, "now", False
     ),
     "decision.watch.messaging": _spec("decision.watch.messaging", "bool", None, True, "now", False),
+    "decision.watch.pulls": _spec("decision.watch.pulls", "bool", None, False, "now", False),
     "decision.cadence": _spec(
         "decision.cadence", "enum", ("change", "5m", "15m"), "change", "now", False
     ),
@@ -445,6 +451,12 @@ KEYS: Mapping[str, SettingSpec] = {
     # Outside agent_api.CHANGE_SETTINGS, so a chat's change waits for the owner's Apply.
     "bots.auto_projects": _spec(
         "bots.auto_projects", "string", None, "[]", "next_session", True, max_len=2048
+    ),
+    # Vault workspace ids whose Bots don't work on their own (Settings › Vault's switch is off);
+    # every other card vault's Bots do. Read with `manual_vault_ids`. Outside
+    # agent_api.CHANGE_SETTINGS, so a chat's change waits for the owner's Apply.
+    "bots.manual_vaults": _spec(
+        "bots.manual_vaults", "string", None, "[]", "next_session", True, max_len=2048
     ),
 }
 
@@ -693,6 +705,24 @@ def auto_project_ids(value: object) -> frozenset[str]:
         return frozenset(json.loads(_workspace_id_list(value, MAX_AUTO_PROJECTS)))
     except _FieldError:
         return frozenset()
+
+
+def manual_vault_ids(value: object) -> frozenset[str] | None:
+    """The workspace ids in a `bots.manual_vaults` value, or None when it cannot be read (the
+    unreadable sentinel, or anything unparsable): every vault switched off."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return frozenset(json.loads(_workspace_id_list(value, MAX_MANUAL_VAULTS)))
+    except _FieldError:
+        return None
+
+
+def vault_switched_off(value: object, vault_id: str) -> bool:
+    """Whether a `bots.manual_vaults` value keeps `vault_id`'s Bots from working on their own:
+    the vault is listed, or the value cannot be read."""
+    off = manual_vault_ids(value)
+    return off is None or vault_id in off
 
 
 def _canonical_id(value: object) -> bool:
@@ -967,6 +997,8 @@ def _validate_change(key: str, value: object) -> object | None:
             return _workspace_id_list(normalized)
         if key == "bots.auto_projects":
             return _workspace_id_list(normalized, MAX_AUTO_PROJECTS)
+        if key == "bots.manual_vaults":
+            return _workspace_id_list(normalized, MAX_MANUAL_VAULTS)
         if key == "chat.claude_accounts":
             return _claude_accounts(normalized)
         if key == "chat.claude_account_picks":
@@ -998,6 +1030,8 @@ def _stored_value(key: str, raw: object) -> object | None:
     except _FieldError:
         if key == "decision.never_send":
             return _NEVER_SEND_UNREADABLE
+        if key == "bots.manual_vaults":
+            return _MANUAL_VAULTS_UNREADABLE
         return None  # a value the current schema cannot use is treated as not set, never a crash
 
 

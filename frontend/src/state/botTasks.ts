@@ -16,6 +16,9 @@ export interface TaskThreadDeps {
   };
   editors: Pick<EditorStore, "ensure" | "edit" | "submit" | "getSnapshot">;
   onPrepared(preview: PreparedProfilePreview): void;
+  /** Awaited after the draft is set and before it is submitted; a throw ends that thread
+   * `unavailable` with nothing sent. */
+  beforeSend?(sessionId: string): Promise<void>;
 }
 
 export async function startTaskThreads(
@@ -64,6 +67,7 @@ export async function startTaskThreads(
         return { started, failed: "draft_exists" };
       const text = draft.text ? `${draft.text}\n\n${message}` : message;
       deps.editors.edit(sessionId, text);
+      await deps.beforeSend?.(sessionId);
       const receipt = await deps.editors.submit(sessionId, target.generation, text);
       if (
         receipt?.session_id !== sessionId ||

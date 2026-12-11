@@ -23,6 +23,8 @@ export interface ChatHomeProps {
   outlineOpen: boolean;
   onToggleOutline: () => void;
   onJump: (turnId: string) => void;
+  /** What the chat runs on, as `runsOn` words it; absent or empty while the model is unknown. */
+  runsOn?: string | null;
 }
 
 /** Stopped has no mark of its own: it draws the quiet ready one. */
@@ -40,6 +42,7 @@ export function ChatHome({
   outlineOpen,
   onToggleOutline,
   onJump,
+  runsOn,
 }: ChatHomeProps): ReactElement {
   const status = chatStatus(view);
   const outline = chatOutline(view);
@@ -81,6 +84,7 @@ export function ChatHome({
           <div className="chat-home-line">{status.line}</div>
         ) : null}
         {status.state !== "ready" && sub ? <div className="chat-home-sub">{sub}</div> : null}
+        {runsOn ? <div className="chat-home-runs">{runsOn}</div> : null}
       </section>
       {outline.rows.length > 0 ? (
         <WorkFold

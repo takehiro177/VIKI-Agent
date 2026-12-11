@@ -37,16 +37,12 @@ describe("kanban card-line words", () => {
   });
 
   it("word every reason Start can be refused", () => {
-    for (const reason of [
-      "no_project",
-      "several_projects",
-      "no_owner",
-      "no_project_no_seat_bot",
-      "open_bots",
-    ]) {
+    for (const reason of ["several_projects", "no_owner", "open_bots"]) {
       expect(words[`kanban.start.${reason}`], reason).toBeTruthy();
     }
     for (const gone of [
+      "kanban.start.no_project",
+      "kanban.start.no_project_no_seat_bot",
       "kanban.start.not_granted",
       "kanban.start.no_project_no_bot_project",
       "kanban.start.open_bot_settings",
@@ -101,6 +97,43 @@ describe("kanban card-line words", () => {
     expect(en["kanban.refusal.card_cleaning"]).toBe(
       "This card's earlier worktree is still being cleaned up.",
     );
+  });
+
+  it("word the vault switch refusal", () => {
+    expect(CARD_LINE_REFUSALS).toContain("auto_vault_off");
+    expect(en["kanban.refusal.auto_vault_off"]).toBe(
+      "This vault doesn't let its Bots work on their own.",
+    );
+  });
+
+  it("word the hand-off notes and the seat and budget refusals", () => {
+    expect(tf("kanban.card.waiting", { card: "Write the brief" })).toBe(
+      "Waiting for Write the brief",
+    );
+    expect(tf("kanban.card.handed", { bot: "Writer" })).toBe("Handed to Writer");
+    expect(CARD_LINE_REFUSALS).toContain("card_seat");
+    expect(CARD_LINE_REFUSALS).toContain("auto_budget");
+    expect(en["kanban.refusal.card_seat"]).toBe(
+      "This card's code stays with the Bot whose worktree it uses, so it waits for your Start.",
+    );
+    expect(en["kanban.refusal.auto_budget"]).toBe(
+      "This card has started 8 times, so it waits for your Start.",
+    );
+  });
+
+  it("word the hand-off and wait-over wake texts, with and without a project", () => {
+    const tail = "{check}\n{card}";
+    const handed =
+      "Kanban: another seat handed you a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line.";
+    const waited =
+      "Kanban: the cards your card waited for are ready. Load /kanban, read each card its waits line names, then continue the card named on the next line, a JSON string.";
+    const worktree =
+      "Work only in the worktree this chat names; commit on its branch. Never push or open a pull request; VIKI Agent publishes from the card.";
+    const plain = "It has no project: work in this vault.";
+    expect(en["kanban.wake.handoff_thread"]).toBe(`${handed} ${worktree} ${tail}`);
+    expect(en["kanban.wake.handoff_plain_thread"]).toBe(`${handed} ${plain} ${tail}`);
+    expect(en["kanban.wake.wait_over_thread"]).toBe(`${waited} ${worktree} ${tail}`);
+    expect(en["kanban.wake.wait_over_plain_thread"]).toBe(`${waited} ${plain} ${tail}`);
   });
 
   it("word a code only once, so the two catalogs never disagree", () => {

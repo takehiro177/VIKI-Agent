@@ -125,6 +125,11 @@
   max-width: 260px;
   min-width: min(190px, 100%);
 }
+/* A chat that leads with VIKI's sphere or a connection's tile (14px plus its 6px margin) keeps the
+   title a few letters at the floor, as a Bot's face does above. */
+.session-tab:has(.session-tab-lead > .viki-mark, .session-tab-lead > .mark-tile) {
+  min-width: min(170px, 100%);
+}
 /* A file tab's label: the stem and extension sit side by side so the extension never shrinks. */
 .session-tab-label:has(.session-tab-stem) {
   display: flex;

@@ -9,10 +9,11 @@ import contextlib
 import inspect
 import io
 import os
+import re
 import sys
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -144,10 +145,14 @@ def test_folder_stamp_refuses_a_linked_folder(tmp_path: Path, kind: str) -> None
 
 
 async def watch(
-    folder_stamp: Callable[[str, str], object], passes: int, workspace_id: str = "w"
+    folder_stamp: Callable[[str, str], object],
+    passes: int,
+    workspace_id: str = "w",
+    on_settled: Callable[[str], Awaitable[None]] | None = None,
 ) -> list[str]:
     """The workspace ids `_watch_kanban_loop` sent kanban.changed for over `passes` passes of
-    `folder_stamp`, with no wait between passes."""
+    `folder_stamp`, with no wait between passes, and `on_settled` as its hook (called on the
+    change's own pass: no settle wait)."""
     loop = asyncio.get_running_loop()
     asked: list[tuple[str, str]] = []
     changed: list[str] = []
@@ -161,7 +166,9 @@ async def watch(
 
     hub = cast(server._VaultHub, SimpleNamespace(kanban_changed=changed.append))
     reader = cast(VaultService, SimpleNamespace(folder_stamp=counted))
-    task = asyncio.create_task(server._watch_kanban_loop(hub, reader, workspace_id, 0))
+    task = asyncio.create_task(
+        server._watch_kanban_loop(hub, reader, workspace_id, 0, on_settled, settle_s=0)
+    )
     with contextlib.suppress(asyncio.CancelledError):
         await task
     assert set(asked) == {(workspace_id, KANBAN_FOLDER)}
@@ -197,6 +204,94 @@ async def test_watch_logs_once_per_failure_streak(caplog: pytest.LogCaptureFixtu
     assert await watch(scripted(*steps), len(steps)) == ["w"]
     logged = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == server.logger.name]
     assert logged == [("WARNING", "kanban watch failed")] * 2
+
+
+async def test_a_change_awaits_the_hook_after_the_notice_and_the_first_pass_does_not() -> None:
+    order: list[str] = []
+
+    async def hook(workspace_id: str) -> None:
+        order.append(f"hook {workspace_id}")
+
+    loop = asyncio.get_running_loop()
+
+    async def run(*steps: object) -> list[str]:
+        """The notices and hook calls, in order, over one pass per step."""
+        order.clear()
+        queue = list(steps)
+
+        def folder_stamp(_workspace_id: str, _folder: str) -> object:
+            if not queue:
+                loop.call_soon_threadsafe(task.cancel)
+                return None
+            return queue.pop(0)
+
+        hub = cast(
+            server._VaultHub, SimpleNamespace(kanban_changed=lambda w: order.append(f"sent {w}"))
+        )
+        reader = cast(VaultService, SimpleNamespace(folder_stamp=folder_stamp))
+        task = asyncio.create_task(server._watch_kanban_loop(hub, reader, "w", 0, hook, settle_s=0))
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        return list(order)
+
+    assert await run(ONE, ONE) == []  # the first pass only records the stamp
+    assert await run(ONE, TWO, TWO) == ["sent w", "hook w"]  # one change: the notice, then the hook
+
+
+async def test_a_change_waits_for_the_folder_to_settle_and_a_later_change_moves_it_on() -> None:
+    now = [0.0]
+    seen: list[tuple[float, str]] = []  # (clock, what happened), in order
+    # One (clock, stamp) per pass: the baseline, a change at t=0, quiet at t=10, a second change
+    # at t=12, quiet at t=26 and t=27, then later passes with no change.
+    steps = [(0, ONE), (0, TWO), (10, TWO), (12, ONE), (26, ONE), (27, ONE), (40, ONE), (60, ONE)]
+    loop = asyncio.get_running_loop()
+
+    def folder_stamp(_workspace_id: str, _folder: str) -> object:
+        if not steps:
+            loop.call_soon_threadsafe(task.cancel)
+            return None
+        at, stamp_ = steps.pop(0)
+        now[0] = at  # the pass reads the stamp, then the loop reads the clock
+        return stamp_
+
+    async def hook(workspace_id: str) -> None:
+        seen.append((now[0], f"hook {workspace_id}"))
+
+    hub = cast(
+        server._VaultHub,
+        SimpleNamespace(kanban_changed=lambda w: seen.append((now[0], f"sent {w}"))),
+    )
+    reader = cast(VaultService, SimpleNamespace(folder_stamp=folder_stamp))
+    task = asyncio.create_task(
+        server._watch_kanban_loop(hub, reader, "w", 0, hook, settle_s=15, clock=lambda: now[0])
+    )
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    # No hook at t=10 or t=26, one at t=27 (15 s after the change at t=12), none after.
+    assert seen == [(0, "sent w"), (12, "sent w"), (27, "hook w")]
+
+
+def test_kanban_settles_longer_than_the_undo_window() -> None:
+    hook_file = Path(__file__).parents[2] / "frontend/src/components/Kanban/useCardAnswer.ts"
+    found = re.search(r"export const UNDO_MS = ([\d_]+);", hook_file.read_text(encoding="utf-8"))
+    assert found is not None
+    undo_ms = int(found.group(1).replace("_", ""))
+    assert undo_ms + 5000 <= server.KANBAN_SETTLE_S * 1000
+
+
+async def test_a_failing_hook_keeps_the_watch_going(caplog: pytest.LogCaptureFixture) -> None:
+    called: list[str] = []
+
+    async def hook(workspace_id: str) -> None:
+        called.append(workspace_id)
+        raise RuntimeError("synthetic")
+
+    # Two changes in a row, each hook raising: both still send, and the streak logs once.
+    steps = (ONE, TWO, ONE, TWO)
+    assert await watch(scripted(*steps), len(steps), on_settled=hook) == ["w"] * 3
+    assert called == ["w"] * 3
+    logged = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == server.logger.name]
+    assert logged == [("WARNING", "kanban change hook failed")]
 
 
 async def test_a_missing_folder_stays_quiet(

@@ -5,7 +5,7 @@
  *
  *   npx vitest run --config vitest.shots.config.ts e2e/bot-chat.shots.ts
  *
- * Run from frontend/. It binds 8765 (check it is free first) and needs a fresh build. Never part
+ * Run from frontend/. It takes a free port and needs a fresh build. Never part
  * of scripts/check.py. PNGs land in `test-results/bot-chat/`.
  */
 import type { Browser, Page } from "playwright-core";
@@ -78,11 +78,12 @@ async function botReadiness(page: Page): Promise<string> {
 
 async function open(size: Size, theme: Theme): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
+  if (!server) throw new Error("the server did not start");
   const page = await browser.newPage({
     viewport: { width: size.width, height: size.height },
     colorScheme: theme,
   });
-  await page.goto(appUrl());
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
   await navigateSidebar(page, "Bots");
@@ -246,8 +247,9 @@ async function expectDrawerScroll(page: Page): Promise<void> {
 
 test("Chief's Bot, one manual routine and one waiting card", async () => {
   if (!browser) throw new Error("Edge did not launch");
+  if (!server) throw new Error("the server did not start");
   const staged = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  await staged.goto(appUrl());
+  await staged.goto(appUrl(server.port));
   await staged.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await send(staged, "Write a short note.");
   await staged.locator(".card").waitFor({ timeout: 30_000 });

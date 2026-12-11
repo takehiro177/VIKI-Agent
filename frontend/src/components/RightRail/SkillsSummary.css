@@ -10,6 +10,11 @@
   color: var(--t1);
 }
 
+/* "Open Skills" is the first button of the section and starts its line: its text sits on edge 0. */
+.skills-summary .rail-section-body > .btn:first-of-type {
+  padding-inline-start: 0;
+}
+
 .skills-preview {
   list-style: none;
   margin: 6px 0;

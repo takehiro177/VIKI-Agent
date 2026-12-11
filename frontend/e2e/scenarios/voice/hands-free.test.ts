@@ -10,7 +10,7 @@
  *
  * Every string asserted is the `en` catalog row (this harness's Edge asks for English).
  *
- * Run from frontend/ after a fresh build (binds 8765; check it is free first):
+ * Run from frontend/ after a fresh build (the server starts on a free port):
  *   npx vitest run -c vitest.e2e.config.ts e2e/scenarios/voice/hands-free.test.ts
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
@@ -24,7 +24,7 @@ import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { appUrl, launchEdgeWithFakeMic, waitForCount, waitForText } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 const RATE = 16_000;
 
@@ -129,11 +129,12 @@ afterAll(async () => {
   if (scratch) rmSync(scratch, { recursive: true, force: true });
 });
 
-async function open(): Promise<Page> {
+async function open(server: Server | undefined): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
+  if (!server) throw new Error("the server did not start");
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.addInitScript(FAKE_ENGINE);
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await page.locator(".voice-mic-ready").waitFor({ timeout: 15_000 });
   return page;
@@ -206,7 +207,7 @@ describe("a spoken reply", () => {
   });
 
   test("listens, sends the final itself, speaks the reply, listens again and leaves on Esc", async () => {
-    const page = await open();
+    const page = await open(server);
     try {
       await enterHandsFree(page);
       await waitForOpenMic(page);
@@ -258,7 +259,7 @@ describe("a permission card", () => {
   });
 
   test("pauses the loop: it waits, says so once and opens no capture", async () => {
-    const page = await open();
+    const page = await open(server);
     try {
       await enterHandsFree(page);
       await waitForOpenMic(page);

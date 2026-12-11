@@ -339,13 +339,16 @@ route or control only once it is implemented and tested. The read and wire contr
    `receive_messages()`; never import `claude_agent_sdk._internal`. Outbound, the transport adds
    to the SDK's `initialize` request only `perTaskStopAffordance` and, for a Bot-bound session,
    `appendSystemPrompt`: that Bot's pinned profile instructions, the memory rule and the Bot
-   rules (`messaging/bot_memory_rule.py`), then the approved memory records it recalls
-   (`messaging/bot_recall.py`, ADR-087), resolved before every spawn, resume included
+   rules (`messaging/bot_memory_rule.py`), then the team block (`messaging/bot_team.py`), then
+   the approved memory records it recalls (`messaging/bot_recall.py`, ADR-087), resolved before every spawn, resume included
    (`ProfileLaunchService.bot_system_prompt`, ADR-084, ADR-085). No other session gets a system
    prompt, and no argv element or file carries one. The SDK's own `initialize` names hook
    callbacks only for a Bot-bound session (routine runs included) and a worker chat (hard rule 4).
    A Bot-bound session's are the `PreToolUse` matchers of its
-   write fence, MCP gate and push guard (`messaging/bot_fence.py`, ADR-089, ADR-094). A worker's
+   write fence, MCP gate and push guard (`messaging/bot_fence.py`, ADR-089, ADR-094). The write
+   fence also refuses the tainted places to a session with a card run the app started (a task,
+   check, fix or routine row of `card_runs`, bound at any time) without marking it
+   (`card_runs.app_card_run`, `MSG_CARD_RUN`), for file-tool writes only. A worker's
    are three, from `WriteFence.for_worker(...).worker_hooks()`, rebuilt at every spawn: the write
    fence, which besides its every-session rules lets a Write, Edit, MultiEdit or NotebookEdit land
    only inside the worker's worktree or `<data>/session-tmp/`; the MCP gate with every server off,
@@ -380,9 +383,13 @@ route or control only once it is implemented and tested. The read and wire contr
    profile chat. A Bot's card session gets `auto` another way: `ProfileLaunchService.prepare`
    chooses it when the card's trusted project is switched on in `bots.auto_projects`, the Bot's
    profile pins no mode, and the session's own card run (or the copy bound to this session)
-   belongs to that Bot; it is neither a header pick nor a permission update. Every start and
-   resume rechecks the switch and the project's trust (`auto_off`) unless the default mode is
-   Auto. A worker chat's mode comes only from the owner's **Worker chats** setting
+   belongs to that Bot; a card run that reaches no copy, on a card with no `worktree_cards` link, gets
+   `auto` when its vault is not in `bots.manual_vaults` (Bots work on their own, on by default) and is a registered, persistent ordinary or
+   protected vault and the run belongs to that Bot; it is neither a header pick nor a permission
+   update. Every start and
+   resume rechecks the switch and the project's trust, or the vault's switch (`auto_off`) unless the default mode is
+   Auto; a vault card session whose card run is no longer on record (pruned) is not rechecked.
+   A worker chat's mode comes only from the owner's **Worker chats** setting
    (`chat.worker_mode`, outside `CHANGE_SETTINGS`): when `WorkerChats.start` admits the worker it
    stores Ask as `manual` and Auto as `auto`, and Off (the default) starts none; the calling chat
    names no mode. Every spawn of a worker, resume included, refuses `auto` unless Worker chats or

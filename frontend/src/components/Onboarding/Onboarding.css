@@ -8,6 +8,14 @@
   box-sizing: border-box;
 }
 
+/* Back's row sits outside the view, so it takes the view's own column and inline padding. */
+.page-back:has(+ .onboarding-view) {
+  max-width: 560px;
+  margin-inline: auto;
+  padding-inline: 24px;
+  box-sizing: border-box;
+}
+
 .onboarding-view h1 {
   font-size: 20px;
   margin: 0 0 24px;

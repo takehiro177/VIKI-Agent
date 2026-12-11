@@ -18,6 +18,11 @@ import {
   MODEL_ERROR_CODES,
   MODEL_STATES,
   OUTCOMES,
+  PICTURE_ACTIONS,
+  PICTURE_COUNTS,
+  PICTURE_FLAGS,
+  PICTURE_SOURCES,
+  type PictureCount,
   POLICIES,
   type PresenceBody,
   TOPICS,
@@ -364,6 +369,45 @@ const VIEWS: Record<string, Shape> = {
           bad_timing: "count",
         },
         paused: "boolean",
+      }),
+    },
+    picture: {
+      state: oneOf(["off", "none", "seen"]),
+      at: "stamp_or_empty",
+      chats: "boolean",
+      counts: {
+        chats: "count",
+        terminals: "count",
+        worktrees: "count",
+        pulls: "count",
+        cards: "count",
+        checks: "count",
+        approvals: "count",
+        tasks: "count",
+      },
+      lines: arrayOf({
+        kind: oneOf(Object.keys(PICTURE_FLAGS)),
+        key: "string",
+        flag: oneOf(Object.values(PICTURE_FLAGS).flat()),
+        state: orNull(oneOf(["needs", "working", "failed", "done", "ready"])),
+        title: "string",
+        detail: "string",
+        since: "stamp_or_empty",
+        until: "stamp_or_empty",
+        source: oneOf(PICTURE_SOURCES),
+        percent: orNull("number"),
+        count: orNull("count"),
+        total: orNull("count"),
+        number: orNull("count"),
+        worktree: orNull("string"),
+        action: orNull({
+          type: oneOf(PICTURE_ACTIONS),
+          label: "string",
+          primary: "boolean",
+          "session_id?": "uuid",
+          "workspace_id?": "uuid",
+          "ref?": "string",
+        }),
       }),
     },
   },
@@ -958,6 +1002,21 @@ describe("createFakeDecisionLoopApi", () => {
     });
   });
 
+  it("serves the example picture, and a seed's picture replaces it", async () => {
+    expect((await createFakeDecisionLoopApi().page()).picture).toEqual(EXAMPLES.page.picture);
+    const picture = {
+      state: "none" as const,
+      at: "",
+      chats: false,
+      counts: Object.fromEntries(PICTURE_COUNTS.map((name) => [name, 0])) as Record<
+        PictureCount,
+        number
+      >,
+      lines: [],
+    };
+    const api = createFakeDecisionLoopApi({ page: { ...EXAMPLES.page, picture } });
+    expect((await api.page()).picture).toEqual(picture);
+  });
   it("has no workers by default, and stopWorker removes one and answers the missions block", async () => {
     const api = createFakeDecisionLoopApi();
     expect((await api.missions()).workers).toEqual([]);

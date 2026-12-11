@@ -30,9 +30,9 @@ export const CARD_TEXT_CAP = 200;
  * what it says keeps that read-then-Send step a true check: the preview and the sent text are
  * always the same string.
  *
- * `wakeThreadMessage`, `resumeThreadMessage`, `startThreadMessage`, `checkThreadMessage` and
- * `fixThreadMessage` are the other such places: the owner never reads one of them before it is
- * sent. A busy Bot's new task thread, a stopped card's Resume and a code card's Start are sent
+ * `wakeThreadMessage`, `resumeThreadMessage`, `startThreadMessage`, `startPlainThreadMessage`,
+ * `handoffThreadMessage`, `waitOverThreadMessage`, `checkThreadMessage` and `fixThreadMessage` are
+ * the other such places: the owner never reads one of them before it is sent. A busy Bot's new task thread, a stopped card's Resume and a code card's Start are sent
  * unread by the owner's own choice (2026-11-28); the
  * window-side Checker launcher's claimed check and fix starts (section 4) are sent unread the
  * same way, bounded instead by its own per-key and per-card caps. Each keeps the same cap and
@@ -64,6 +64,11 @@ type RefThreadKey =
   | "kanban.wake.thread"
   | "kanban.wake.resume_thread"
   | "kanban.wake.start_thread"
+  | "kanban.wake.start_plain_thread"
+  | "kanban.wake.handoff_thread"
+  | "kanban.wake.handoff_plain_thread"
+  | "kanban.wake.wait_over_thread"
+  | "kanban.wake.wait_over_plain_thread"
   | "kanban.wake.check_thread"
   | "kanban.wake.fix_thread";
 
@@ -122,6 +127,33 @@ export function resumeThreadMessage(ref: string, seated: boolean): string | null
  * `wakeThreadMessage`. */
 export function startThreadMessage(ref: string, seated: boolean): string | null {
   return refThreadMessage("kanban.wake.start_thread", ref, seated);
+}
+
+/** The text Kanban sends, unread, to Start a todo card with no project: the owner Bot's task
+ * thread, told to work in the vault. Same F11 rule as `wakeThreadMessage`. */
+export function startPlainThreadMessage(ref: string, seated: boolean): string | null {
+  return refThreadMessage("kanban.wake.start_plain_thread", ref, seated);
+}
+
+/** The text Kanban sends, unread, to start a card another seat handed on: the owner Bot's task
+ * thread, continuing from the newest Handoff line (`plain`: a card with no project). Same F11
+ * rule as `wakeThreadMessage`. */
+export function handoffThreadMessage(ref: string, seated: boolean, plain: boolean): string | null {
+  return refThreadMessage(
+    plain ? "kanban.wake.handoff_plain_thread" : "kanban.wake.handoff_thread",
+    ref,
+    seated,
+  );
+}
+
+/** The text Kanban sends, unread, to start a card whose waited-for cards are ready (`plain`: a
+ * card with no project). Same F11 rule as `wakeThreadMessage`. */
+export function waitOverThreadMessage(ref: string, seated: boolean, plain: boolean): string | null {
+  return refThreadMessage(
+    plain ? "kanban.wake.wait_over_plain_thread" : "kanban.wake.wait_over_thread",
+    ref,
+    seated,
+  );
 }
 
 /** The text the window-side Checker launcher sends, unread, to start a claimed check task

@@ -322,6 +322,22 @@ def test_look_switches_sit_after_watch_kanban() -> None:
     ]
 
 
+def test_the_pull_switch_sits_right_after_messaging() -> None:
+    keys = list(settings_module.KEYS)
+    assert keys[keys.index("decision.watch.messaging") + 1] == "decision.watch.pulls"
+
+
+def test_the_pull_switch_defaults_off_and_round_trips(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    assert service.read().effective["decision.watch.pulls"] is False
+    assert parse_settings(service.read().effective).watch_pulls is False
+    saved, _replayed = service.patch(str(uuid.uuid4()), 0, {"decision.watch.pulls": True})
+    assert parse_settings(saved.effective).watch_pulls is True
+    with pytest.raises(settings_module.SettingsError) as failure:
+        service.patch(str(uuid.uuid4()), saved.document.revision, {"decision.watch.pulls": "yes"})
+    assert failure.value.fields == {"decision.watch.pulls": "invalid_type"}
+
+
 @pytest.mark.parametrize(
     "stored",
     [

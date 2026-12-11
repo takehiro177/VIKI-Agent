@@ -39,7 +39,8 @@ export function launchEdgeWithFakeMic(wav: string): Promise<Browser> {
   ]);
 }
 
-export function appUrl(port = 8765, token = TEST_TOKEN): string {
+/** The app's address with its token, on the port of the server the caller started. */
+export function appUrl(port: number, token = TEST_TOKEN): string {
   return `http://127.0.0.1:${port}/#token=${token}`;
 }
 
@@ -172,18 +173,18 @@ export function recordControlResponses(on: boolean): void {
  * call site: the fixtures only play on past a card once the answer has reached the CLI, so any
  * wait for what comes after the card has already waited for this.
  */
-export async function controlResponses(port = 8765): Promise<CardAnswer[]> {
+export async function controlResponses(port: number): Promise<CardAnswer[]> {
   const body = await testRoute<{ frames: RawControlResponse[] }>("control-responses", port);
   return body.frames.map((frame) => frame.response?.response ?? {});
 }
 
 /** Every URL an `open.url` handed the opener, oldest first. */
-export async function openedUrls(port = 8765): Promise<string[]> {
+export async function openedUrls(port: number): Promise<string[]> {
   return (await testRoute<{ urls: string[] }>("opened", port)).urls;
 }
 
 /** Wait until the server has opened `url`; on timeout, say what it opened instead. */
-export async function waitForOpenedUrl(url: string, port = 8765, timeout = 10_000): Promise<void> {
+export async function waitForOpenedUrl(url: string, port: number, timeout = 10_000): Promise<void> {
   const deadline = Date.now() + timeout;
   let urls: string[] = [];
   while (Date.now() < deadline) {

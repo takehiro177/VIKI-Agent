@@ -32,7 +32,7 @@
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, send, waitForOpenedUrl } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 const IMG = '<img src="https://evil.example/p.png" onerror="window.__pwned=1">';
 const SCRIPT = "<script>window.__pwned=1</script>";
@@ -42,7 +42,7 @@ const LINK = "https://example.com/changelog";
 /** The header's shared logo is an admitted image with a versioned same-origin URL. */
 const BRAND_MARK = /^\/brand\/mark\.png\?v=[0-9a-f]{8}$/;
 
-let server: Server | undefined;
+let server: Server;
 let browser: Browser | undefined;
 
 beforeAll(async () => {
@@ -60,9 +60,9 @@ test("a hostile streamed reply renders as text, and its one safe link opens away
   const page: Page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const offHost: string[] = [];
   page.on("request", (request) => {
-    if (!request.url().startsWith(`http://127.0.0.1:${PORT}`)) offHost.push(request.url());
+    if (!request.url().startsWith(server.origin)) offHost.push(request.url());
   });
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
 
   await send(page, "summarise that page");
@@ -106,14 +106,14 @@ test("a hostile streamed reply renders as text, and its one safe link opens away
 
   // Where it goes is the server's business — open.url → winproc.open_external, which this run
   // replaces with a recorder so a test never launches a browser on the machine it runs on.
-  await waitForOpenedUrl(LINK, PORT);
+  await waitForOpenedUrl(LINK, server.port);
   // And where it does NOT go is this window. Nothing in the CSP stops a top-level navigation
   // (no navigate-to, and form-action only covers forms), so without Markdown.tsx's
   // preventDefault the app is simply replaced by example.com. The order is deliberate: each
   // line below is another round-trip to the browser, and offHost — the one assertion that still
   // fires when the navigation FAILS, because the attempt is a request either way — goes last,
   // after the page has had those round-trips to commit anything it started.
-  expect(page.url().startsWith(`http://127.0.0.1:${PORT}/`)).toBe(true);
+  expect(page.url().startsWith(`${server.origin}/`)).toBe(true);
   expect(await page.locator('[data-region="shell"]').count()).toBe(1);
   expect(await page.locator(`.reply .md a[href="${LINK}"]`).count()).toBe(1);
   expect(offHost).toEqual([]);

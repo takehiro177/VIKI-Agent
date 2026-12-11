@@ -3,15 +3,13 @@
  * seat is written on disk, Approve is clicked inside the "Bot activity" region (not in Kanban), and
  * the card file itself says `status: done`.
  *
- * Run from frontend/ (binds 8765; check it is free first):
+ * Run from frontend/ (binds a free port):
  *   npm run e2e -- e2e/scenarios/messaging/bot-home.test.ts
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
 // this file's own business, so they are suppressed here (as `kanban-live.test.ts` does).
 // @ts-expect-error see above
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-// @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
 // @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser } from "playwright-core";
@@ -20,14 +18,15 @@ import { appUrl, launchEdge } from "../../harness";
 import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
-/** `scripts/e2e_server.py`'s own `--bots-team` SCRATCH root, mirrored from `kanban-live.test.ts`. */
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
-const CARD = join(SCRATCH, "workspaces", "vault", "kanban", "home-card.md");
+const CARD = () => join(running().scratch, "workspaces", "vault", "kanban", "home-card.md");
 const TEST_TIMEOUT_MS = 90_000;
 
 let server: Server | undefined;
 let browser: Browser | undefined;
+function running(): Server {
+  if (!server) throw new Error("Server did not start");
+  return server;
+}
 
 beforeAll(async () => {
   server = await startServer({
@@ -44,9 +43,9 @@ afterAll(async () => {
 });
 
 function writeCard(): void {
-  mkdirSync(join(SCRATCH, "workspaces", "vault", "kanban"), { recursive: true });
+  mkdirSync(join(running().scratch, "workspaces", "vault", "kanban"), { recursive: true });
   writeFileSync(
-    CARD,
+    CARD(),
     "---\ntype: card\nstatus: review\ntags: [owner/chief]\n---\n\n# Home card\n\n" +
       "## Summary\n\nWhat: Answer this card from the Bot's Home.\n\n" +
       "## Done when\n\n- [x] The card is answered in the right sidebar.\n",
@@ -56,7 +55,7 @@ function writeCard(): void {
 
 function cardStatus(): string | null {
   try {
-    return /^status: (\S+)$/m.exec(readFileSync(CARD, "utf-8") as string)?.[1] ?? null;
+    return /^status: (\S+)$/m.exec(readFileSync(CARD(), "utf-8") as string)?.[1] ?? null;
   } catch {
     return null;
   }
@@ -68,7 +67,7 @@ test(
     if (!browser) throw new Error("Browser did not launch");
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     try {
-      await page.goto(appUrl());
+      await page.goto(appUrl(running().port));
       await page.locator('[data-region="shell"]').waitFor();
       await navigateSidebar(page, "Bots");
       const roster = page.getByRole("group", { name: "Bot roster", exact: true });

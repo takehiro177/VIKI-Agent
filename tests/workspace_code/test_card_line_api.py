@@ -18,6 +18,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from tests.test_server import BASE, ORIGIN
+from tests.vaults.test_kanban_watch import put
 from tests.workspace_code.test_roots_server import _folders
 from tests.workspace_code.test_storage_server import (
     HANG_GUARD_S,
@@ -28,12 +29,15 @@ from tests.workspace_code.test_storage_server import (
     running,
 )
 from viki_agent import server
+from viki_agent.automation.kanban import KANBAN_FOLDER
 from viki_agent.code import card_line_api
 from viki_agent.code.card_line import CardLine
 from viki_agent.code.card_publish import Published
 from viki_agent.code.code_files import CodeError
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.session import SessionManager
+from viki_agent.state import AppState, Prefs
+from viki_agent.vaults.vault import VaultService
 
 REF = "kanban/Fix login.md"
 OID = "a" * 40
@@ -173,7 +177,15 @@ def test_check_answers_each_cards_first_refusal_in_order(
     codes = {"a.md": None, "b.md": "model_unlisted", "c.md": "not_a_status", "d.md": "auto_full"}
 
     class Recorded(CardLine):
-        async def check(self, vault_id: str, ref: str, bot_id: str, *, auto: bool = False) -> None:
+        async def check(
+            self,
+            vault_id: str,
+            ref: str,
+            bot_id: str,
+            *,
+            auto: bool = False,
+            start_key: str | None = None,
+        ) -> None:
             calls.append((vault_id, ref, bot_id, auto))
             if (code := codes[ref]) is not None:
                 raise CodeError(code)
@@ -228,7 +240,15 @@ def test_check_has_a_limiter_of_its_own_with_room_for_one(
     release = threading.Event()
 
     class Blocking(CardLine):
-        async def check(self, vault_id: str, ref: str, bot_id: str, *, auto: bool = False) -> None:
+        async def check(
+            self,
+            vault_id: str,
+            ref: str,
+            bot_id: str,
+            *,
+            auto: bool = False,
+            start_key: str | None = None,
+        ) -> None:
             entered.set()
             await asyncio.to_thread(release.wait, HANG_GUARD_S)
 
@@ -349,7 +369,14 @@ def test_start_takes_auto_only_as_exactly_true(
 
     class Recorded(CardLine):
         async def start(
-            self, vault_id: str, ref: str, bot_id: str, session_id: str, *, auto: bool = False
+            self,
+            vault_id: str,
+            ref: str,
+            bot_id: str,
+            session_id: str,
+            *,
+            auto: bool = False,
+            start_key: str | None = None,
         ) -> dict[str, Any]:
             calls.append((vault_id, ref, bot_id, session_id, auto))
             return {"run_id": "r", "worktree_id": "w", "branch": BRANCH, "made": True}
@@ -375,13 +402,74 @@ def test_start_takes_auto_only_as_exactly_true(
         _refused(reply, 400, "invalid_body")
 
 
+def test_start_and_check_take_an_optional_start_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `start_key` string reaches the service as sent, with `auto` as sent (the service refuses a
+    key without `auto`); a body or card without one reaches it as before; a key that is not a
+    string is `invalid_body`, and a check card still needs exactly its keys."""
+    starts: list[tuple[bool, str | None]] = []
+    checks: list[dict[str, Any]] = []
+
+    class Recorded(CardLine):
+        async def start(self, *args: Any, auto: bool = False, **kwargs: Any) -> dict[str, Any]:
+            starts.append((auto, kwargs.get("start_key")))
+            return {"run_id": "r", "worktree_id": "w", "branch": BRANCH, "made": True}
+
+        async def check(self, vault_id: str, ref: str, bot_id: str, **kwargs: Any) -> None:
+            checks.append(kwargs)
+
+    monkeypatch.setattr(server, "CardLine", Recorded)
+    built = _build(_folders(tmp_path))
+    body = _bodies()["start"]
+    key = "a" * 64
+    card = {"ref": REF, "bot_id": str(uuid.uuid4()), "auto": True}
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        url = _url(vault_id, "start")
+        keyed = client.post(url, headers=WINDOW, json={**body, "auto": True, "start_key": key})
+        bare = client.post(url, headers=WINDOW, json={**body, "start_key": key})
+        plain = client.post(url, headers=WINDOW, json={**body, "auto": True})
+        bad_start = [
+            client.post(url, headers=WINDOW, json={**body, "auto": True, "start_key": value})
+            for value in (7, None, ["a"])
+        ]
+        check = _url(vault_id, "check")
+        both = client.post(
+            check, headers=WINDOW, json={"cards": [{**card, "start_key": key}, card]}
+        )
+        bad_check = [
+            client.post(check, headers=WINDOW, json={"cards": [{**card, "start_key": value}]})
+            for value in (7, None)
+        ] + [
+            client.post(
+                check,
+                headers=WINDOW,
+                json={"cards": [{"ref": REF, "bot_id": card["bot_id"], "start_key": key}]},
+            )
+        ]
+    assert (keyed.status_code, bare.status_code, plain.status_code) == (201, 201, 201)
+    assert starts == [(True, key), (False, key), (True, None)]
+    assert both.status_code == 200, both.text
+    assert checks == [{"auto": True, "start_key": key}, {"auto": True}]
+    for reply in [*bad_start, *bad_check]:
+        _refused(reply, 400, "invalid_body")
+
+
 @pytest.mark.parametrize(
     ("code", "message"),
     [
         ("auto_off", "This project doesn't let its Bots work on their own."),
+        ("auto_vault_off", "This vault doesn't let its Bots work on their own."),
         ("auto_held", "Cards don't start by themselves right now. Try again later."),
         ("auto_full", "Enough cards started by themselves are running. This one waits."),
         ("card_started", "This card has started before, so it waits for your Start."),
+        (
+            "card_seat",
+            "This card's code stays with the Bot whose worktree it uses, so it waits for your "
+            "Start.",
+        ),
+        ("auto_budget", "This card has started 8 times, so it waits for your Start."),
     ],
 )
 def test_an_automatic_starts_refusals_answer_409_with_fixed_words(code: str, message: str) -> None:
@@ -453,7 +541,10 @@ def test_an_automatic_publishs_refusals_answer_409_with_fixed_words(
     assert json.loads(bytes(reply.body)) == {"error": {"code": code, "message": message}}
 
 
-def test_start_on_a_card_naming_no_project_is_refused_not_code_card(tmp_path: Path) -> None:
+def test_start_on_a_card_naming_no_project_reaches_the_bot_check(tmp_path: Path) -> None:
+    """A card with no project tag is a plain card: it is no longer refused `not_code_card`, and
+    the body's random Bot is `invalid_input` (the null-worktree 201 is proven in
+    `test_card_line_plain.py`)."""
     folders = _folders(tmp_path)
     built = _build(folders)
     vault_id = _vault_id(built)
@@ -467,7 +558,7 @@ def test_start_on_a_card_naming_no_project_is_refused_not_code_card(tmp_path: Pa
     card.write_text("---\nstatus: todo\ntags: [owner/engineer]\n---\n\n# Fix login\n", "utf-8")
     with running(built) as client:
         reply = client.post(_url(vault_id, "start"), headers=WINDOW, json=_bodies()["start"])
-    _refused(reply, 409, "not_code_card")
+    _refused(reply, 400, "invalid_input")
 
 
 def test_a_stuck_card_worktree_answers_409_with_words_pointing_to_projects() -> None:
@@ -561,19 +652,46 @@ def test_the_watch_hands_card_run_ends_to_the_card_line_and_launch_releases_fini
 
     ended: list[str] = []
     launched: list[bool] = []
+    asked: list[str | None] = []
     released = threading.Event()
+    changed = threading.Event()
+    baseline = threading.Event()
 
     class Recorded(CardLine):
         async def run_ended(self, run_id: str) -> None:
             ended.append(run_id)
 
-        async def release_finished(self) -> None:
+        async def release_finished(self, vault_id: str | None = None) -> None:
             launched.append(reconciled.is_set())  # after the launch's card runs are ended
+            asked.append(vault_id)
             released.set()
+            if len(asked) > 1:
+                changed.set()
 
+    # The watch polls fast and settles at once; the watched folder's baseline is its first stamp.
+    real_create_app = server.create_app
+    monkeypatch.setattr(
+        server,
+        "create_app",
+        lambda **kwargs: real_create_app(**kwargs, kanban_poll_s=0.05, kanban_settle_s=0),
+    )
+    real_stamp = VaultService.folder_stamp
+
+    def observed(self: VaultService, workspace_id: str, name: str) -> Any:
+        try:
+            return real_stamp(self, workspace_id, name)
+        finally:
+            baseline.set()
+
+    monkeypatch.setattr(VaultService, "folder_stamp", observed)
     monkeypatch.setattr(server, "CardRunWatch", Seen)
     monkeypatch.setattr(server, "CardLine", Recorded)
-    built = _build(_folders(tmp_path))
+    folders = _folders(tmp_path)
+    (folders.vault / KANBAN_FOLDER).mkdir()
+    spaces = folders.spaces(AppState(tmp_path / "data" / "state.json", Prefs()))
+    vault, _ = spaces.register_existing(str(uuid.uuid4()), str(folders.vault))  # the launch's own
+    spaces.select(str(uuid.uuid4()), vault.workspace_id)  # the active vault is the one watched
+    built = _build(folders)
     run_id = str(uuid.uuid4())
     with running(built) as client:
         assert released.wait(HANG_GUARD_S), "launch never released finished cards"
@@ -581,7 +699,13 @@ def test_the_watch_hands_card_run_ends_to_the_card_line_and_launch_releases_fini
         hook = watch._after_end
         assert hook is not None
         client.portal.call(hook, run_id)  # type: ignore[union-attr]
-    assert launched == [True]
+        # A card written into the watched vault's kanban/ folder reaches the card line once the
+        # folder has settled, for that vault only.
+        assert baseline.wait(HANG_GUARD_S)
+        put(folders.vault / KANBAN_FOLDER / "a.md", "---\nstatus: done\n---\n")
+        assert changed.wait(HANG_GUARD_S), "the watch never reached the card line"
+    assert launched == [True, True]
+    assert asked == [None, _vault_id(built)]
     assert ended == [run_id]
 
 

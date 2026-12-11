@@ -31,14 +31,14 @@
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, send, waitForCount } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 const CHUNK_LEN = 21_000;
 const COUNT = 100;
 const EXPECTED_LENGTH = CHUNK_LEN * COUNT;
 const TEST_TIMEOUT_MS = 180_000;
 
-let server: Server | undefined;
+let server: Server;
 let browser: Browser | undefined;
 
 beforeAll(async () => {
@@ -56,7 +56,7 @@ test(
   async () => {
     if (!browser) throw new Error("Edge did not launch");
     const page: Page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.goto(appUrl(PORT));
+    await page.goto(appUrl(server.port));
     await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
 
     await send(page, "please reply at length");

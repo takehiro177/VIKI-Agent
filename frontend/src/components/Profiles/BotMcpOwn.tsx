@@ -338,6 +338,7 @@ export function BotMcpOwn({
             }}
             className="btn txt sm bot-mcp-own-menu"
             aria-label={tf("mcp.bot.own.menu", { name: shown })}
+            title={tf("mcp.bot.own.menu", { name: shown })}
             disabled={locked}
           >
             ⋯

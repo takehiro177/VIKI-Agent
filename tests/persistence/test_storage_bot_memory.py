@@ -40,7 +40,7 @@ def test_v36_upgrade_keeps_existing_rows_and_verifies_its_backup(tmp_path: Path)
         before = _every_row(connection)
     state = AppState(tmp_path / "state.json", Prefs())
     with state.store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (50,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
         assert _every_row(connection) == _after_step_50(
             _after_step_49(_after_step_48(_after_step_46(before)))
         )

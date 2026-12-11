@@ -34,9 +34,9 @@ from viki_agent import protection
 from viki_agent.api_json import unique_object
 from viki_agent.automation.routines import RoutineError, _uuid, parse_stamp, stamp
 from viki_agent.conversations.drafts import require_private_store
+from viki_agent.decision_loop import action_registry
 from viki_agent.decision_loop.contracts import (
     CALL_OUTCOMES,
-    CANDIDATES,
     ITEM_STATES,
     KINDS,
     LEVELS,
@@ -207,7 +207,7 @@ def _item_filter(
 ) -> tuple[str, list[object]]:
     """Validated scope and optional predicates for item rows."""
     scope = _id(scope)
-    _require(topic is None or topic in CANDIDATES)
+    _require(topic is None or action_registry.known(topic))
     _require(state is None or state in ITEM_STATES)
     start = None if since is None else _stamp(since)
     end = None if until is None else _stamp(until)
@@ -452,7 +452,7 @@ class DecisionAgenda:
         _require(isinstance(write, ItemWrite) and isinstance(write.body, ItemBody))
         key = _key(write.item_key)
         _require(
-            write.candidate in CANDIDATES
+            action_registry.known(write.candidate)
             and (write.kind is None or write.kind in KINDS)
             and write.level in LEVELS
             and write.timing in TIMINGS
