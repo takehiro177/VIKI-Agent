@@ -3,27 +3,20 @@
  * found by data-region.
  */
 import type { Browser, Page } from "playwright-core";
-import { createServer, type ViteDevServer } from "vite";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { launchEdge } from "./harness";
 
-const PORT = 5199;
-const ORIGIN = `http://127.0.0.1:${PORT}`;
-let server: ViteDevServer | undefined;
+// The run's shared Vite server (e2e/layer/vite.ts): a free port, and no backend behind it, so
+// the page's own requests never reach a running VIKI Agent on port 8765.
+const ORIGIN = inject("viteOrigin");
 let browser: Browser | undefined;
 
 beforeAll(async () => {
-  server = await createServer({
-    server: { host: "127.0.0.1", port: PORT, strictPort: true },
-    logLevel: "silent",
-  });
-  await server.listen();
   browser = await launchEdge();
 });
 
 afterAll(async () => {
   await browser?.close();
-  await server?.close();
 });
 
 async function open(width: number, height = 900): Promise<{ page: Page; requests: string[] }> {
