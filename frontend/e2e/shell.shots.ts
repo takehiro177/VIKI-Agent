@@ -19,13 +19,11 @@
 // @ts-expect-error see above
 import { mkdirSync } from "node:fs";
 // @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
-// @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, TEST_TOKEN } from "./harness";
-import { ORIGIN, PORT, type Server, startServer } from "./server";
+import { type Server, startServer } from "./server";
 
 const OUT = "test-results/p1";
 
@@ -57,11 +55,16 @@ const MATRIX_TRUST_SENTENCES = [
   "Chats that start here load its CLAUDE.md and skills, run its hooks and connect its MCP servers without asking.",
   "Trust is not a sandbox: Claude Code's permissions decide what a chat reads, edits or runs.",
 ] as const;
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
-const CODE = join(SCRATCH, "code");
 
 let browser: Browser | undefined;
+/** The server of the running test; each test starts its own on a free port. */
+let current: Server | undefined;
+function running(): Server {
+  if (!current) throw new Error("the server did not start");
+  return current;
+}
+/** The code folder inside the running server's own scratch folder. */
+const codeFolder = () => join(running().scratch, "code");
 
 beforeAll(async () => {
   mkdirSync(OUT, { recursive: true });
@@ -85,7 +88,7 @@ async function open(size: Size, awaitPath?: string): Promise<Page> {
   const response = awaitPath
     ? page.waitForResponse((res) => res.url().includes(awaitPath))
     : undefined;
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(running().port));
   await response;
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await page.evaluate(() => document.fonts.ready);
@@ -115,6 +118,7 @@ async function openMenuRow(page: Page, row: RegExp): Promise<void> {
 
 test("chat, settings and data on an ordinary launch", async () => {
   const server: Server = await startServer({});
+  current = server;
   try {
     // The chat, with the chat-only banner (the scratch vault is registered but the launch still
     // runs where it started). The status bar has no readiness element to poll, so wait
@@ -166,6 +170,7 @@ test("chat, settings and data on an ordinary launch", async () => {
 
 test("onboarding on a launch with no vault", async () => {
   const server: Server = await startServer({ noVault: true });
+  current = server;
   try {
     await capture("onboarding", async (page) => {
       await page.locator(".onboarding-card").first().waitFor({ timeout: 15_000 });
@@ -182,6 +187,7 @@ test("onboarding on a launch with no vault", async () => {
 
 test("recovery on a launch whose store cannot be opened", async () => {
   const server: Server = await startServer({ damagedStore: true });
+  current = server;
   try {
     await capture("recovery", async (page) => {
       await page.locator(".recovery-view").waitFor({ timeout: 15_000 });
@@ -215,7 +221,7 @@ async function selectMatrixPage(page: Page, view: (typeof MATRIX_VIEWS)[number])
   } as const;
   await settings.getByRole("heading", { name: headings[view], level: 2 }).waitFor();
   if (view === "workspaces") {
-    const row = settings.locator(".workspace-row", { hasText: CODE });
+    const row = settings.locator(".workspace-row", { hasText: codeFolder() });
     await row.getByRole("button", { name: /More actions for/ }).click();
     await page.getByRole("menuitem", { name: "Details and trust" }).click();
     await settings.getByRole("heading", { name: "Files the Code editor won't save" }).waitFor();
@@ -367,7 +373,7 @@ async function captureMatrixDetail(
 }
 
 async function prepareMatrixCodeFolder(page: Page): Promise<void> {
-  const picker = await page.request.get(`${ORIGIN}/api/v2/folders/pick`, {
+  const picker = await page.request.get(`${running().origin}/api/v2/folders/pick`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` },
   });
   const { available } = (await picker.json()) as { available: boolean };
@@ -375,7 +381,7 @@ async function prepareMatrixCodeFolder(page: Page): Promise<void> {
   await page.getByRole("tab", { name: "Workspaces and Vault" }).click();
   const addFolders = page.locator(".ws-add");
   if (available) await addFolders.getByRole("button", { name: "Type a path instead" }).click();
-  await addFolders.getByLabel("Code folder path").fill(CODE);
+  await addFolders.getByLabel("Code folder path").fill(codeFolder());
   await addFolders.getByRole("button", { name: "Add", exact: true }).click();
   await page.locator(".workspace-row .chip", { hasText: /^Not trusted$/ }).waitFor();
   await page.getByRole("button", { name: "Trust…" }).first().click();
@@ -383,7 +389,7 @@ async function prepareMatrixCodeFolder(page: Page): Promise<void> {
   const acknowledgements = page.locator(".policy-acknowledgements input[type=checkbox]");
   for (const box of await acknowledgements.all()) await box.check();
   await page.locator(".policy-acknowledgements").getByRole("button", { name: "Apply" }).click();
-  const row = page.locator(".workspace-row", { hasText: CODE });
+  const row = page.locator(".workspace-row", { hasText: codeFolder() });
   await row.locator(".chip", { hasText: /^Trusted$/ }).waitFor();
   await page.getByRole("heading", { name: "Files the Code editor won't save" }).waitFor();
   for (const sentence of [
@@ -403,11 +409,12 @@ test("required settings matrix", async () => {
     team: true,
     fixture: "tests/fixtures/claude/text-two-turns.jsonl",
   });
+  current = server;
   try {
-    mkdirSync(CODE, { recursive: true });
+    mkdirSync(codeFolder(), { recursive: true });
     if (!browser) throw new Error("Edge did not launch");
     const setup = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-    await setup.goto(appUrl(PORT));
+    await setup.goto(appUrl(server.port));
     await setup.locator('[data-region="shell"]').waitFor();
     await prepareMatrixCodeFolder(setup);
     await setup.close();
@@ -418,7 +425,7 @@ test("required settings matrix", async () => {
           const page = await browser.newPage({
             viewport: { width: size.width, height: size.height },
           });
-          await page.goto(appUrl(PORT));
+          await page.goto(appUrl(server.port));
           await page.locator('[data-region="shell"]').waitFor();
           await openMatrixSettings(page);
           await page.getByRole("tab", { name: "Appearance" }).click();

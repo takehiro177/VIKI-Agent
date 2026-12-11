@@ -36,7 +36,7 @@ import {
   waitForCount,
   waitForText,
 } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { newSidebarSession } from "../../sidebar-navigation";
 
 beforeAll(() => {
@@ -74,8 +74,8 @@ function postedApproval(page: Page) {
  * as a 15-second timeout that names nothing. `scripts/check.py` runs `build` before `e2e`, so
  * the full check is safe; running this file alone is not. One line beats an hour.
  */
-async function assertServedBundleIsCurrent(): Promise<void> {
-  const origin = `http://127.0.0.1:${PORT}`;
+async function assertServedBundleIsCurrent(server: Server): Promise<void> {
+  const origin = server.origin;
   const index = await (await fetch(`${origin}/`)).text();
   const src = /src="([^"]+\.js)"/.exec(index)?.[1];
   const bundle = src ? await (await fetch(`${origin}${src}`)).text() : "";
@@ -88,28 +88,28 @@ async function assertServedBundleIsCurrent(): Promise<void> {
     );
 }
 
-async function approvals(page: Page): Promise<ApprovalReceiptBody[]> {
-  const response = await page.request.get(`http://127.0.0.1:${PORT}/api/v2/approvals`, {
+async function approvals(page: Page, server: Server): Promise<ApprovalReceiptBody[]> {
+  const response = await page.request.get(`${server.origin}/api/v2/approvals`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` },
   });
   expect(response.status()).toBe(200);
   return (await response.json()).approvals as ApprovalReceiptBody[];
 }
 
-async function open(browser: Browser): Promise<Page> {
+async function open(browser: Browser, server: Server): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   return page;
 }
 
 describe("a recorded allow (Bash)", () => {
-  let server: Server | undefined;
+  let server: Server;
   let browser: Browser | undefined;
 
   beforeAll(async () => {
     server = await startServer({ fixture: "tests/fixtures/claude/slow-tool-permission.jsonl" });
-    await assertServedBundleIsCurrent();
+    await assertServedBundleIsCurrent(server);
     browser = await launchEdge();
   }, 60_000);
 
@@ -120,7 +120,7 @@ describe("a recorded allow (Bash)", () => {
 
   test("a recorded allow survives reload with one record and one control_response", async () => {
     if (!browser) throw new Error("Edge did not launch");
-    const page = await open(browser);
+    const page = await open(browser, server);
     const posts: string[] = [];
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().endsWith("/api/v2/approvals"))
@@ -140,7 +140,7 @@ describe("a recorded allow (Bash)", () => {
     // The card still closes on the server's own request.answered.
     await waitForCount(page, ".card", 0, 15_000);
 
-    const recorded = await approvals(page);
+    const recorded = await approvals(page, server);
     expect(recorded).toHaveLength(1);
     expect(recorded[0]?.choice_id).toBe(receipt.choice_id);
     expect(recorded[0]?.state).toBe("delivered_locally");
@@ -148,7 +148,7 @@ describe("a recorded allow (Bash)", () => {
     // The answer itself is only behind /choice, never in the metadata page above.
     expect(JSON.stringify(recorded[0])).not.toContain("allow");
     const detail = await page.request.get(
-      `http://127.0.0.1:${PORT}/api/v2/approvals/${recorded[0]?.choice_id}/choice`,
+      `${server.origin}/api/v2/approvals/${recorded[0]?.choice_id}/choice`,
       { headers: { authorization: `Bearer ${TEST_TOKEN}` } },
     );
     const record = await detail.json();
@@ -165,11 +165,11 @@ describe("a recorded allow (Bash)", () => {
     await waitForText(page, ".user-turn", "count the notes", 20_000);
     expect(await page.locator(".composer-stop").count()).toBe(1);
     expect(await page.locator(".card").count()).toBe(0);
-    expect(await approvals(page)).toHaveLength(1);
+    expect(await approvals(page, server)).toHaveLength(1);
     expect(posts).toHaveLength(1);
 
     // And exactly one answer ever reached claude, carrying no permission rules with it.
-    const sent = await controlResponses(PORT);
+    const sent = await controlResponses(server.port);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.behavior).toBe("allow");
     expect(sent[0]?.updatedPermissions).toBeUndefined();
@@ -182,7 +182,7 @@ describe("a recorded allow (Bash)", () => {
 
   test("a second page's ledger lookup sees the request pending, then recorded", async () => {
     if (!browser) throw new Error("Edge did not launch");
-    const page1 = await open(browser);
+    const page1 = await open(browser, server);
     // A reopened window can restore the preceding test's selection; this case needs a fresh turn.
     await newSidebarSession(page1);
     await waitForCount(page1, ".reply", 0, 15_000);
@@ -201,7 +201,7 @@ describe("a recorded allow (Bash)", () => {
       (response) => response.request().method() === "GET" && response.url().includes("/approval?"),
       { timeout: 15_000 },
     );
-    await page2.goto(appUrl(PORT));
+    await page2.goto(appUrl(server.port));
     const pending = await firstLookup;
     expect(pending.status()).toBe(404);
     const lookupUrl = pending.url();
@@ -217,7 +217,9 @@ describe("a recorded allow (Bash)", () => {
 
     // The ledger outlives the previous test's session (one server per describe), so read this
     // session's rows, not the whole scope.
-    const recorded = (await approvals(page1)).filter((r) => r.session_id === recordedSessionId);
+    const recorded = (await approvals(page1, server)).filter(
+      (r) => r.session_id === recordedSessionId,
+    );
     expect(recorded).toHaveLength(1);
     expect(recorded[0]?.choice_id).toBe(receipt.choice_id);
 
@@ -236,12 +238,12 @@ describe("a recorded allow (Bash)", () => {
 });
 
 describe("a recorded denial (WebFetch)", () => {
-  let server: Server | undefined;
+  let server: Server;
   let browser: Browser | undefined;
 
   beforeAll(async () => {
     server = await startServer({ fixture: "tests/fixtures/claude/webfetch-denied.jsonl" });
-    await assertServedBundleIsCurrent();
+    await assertServedBundleIsCurrent(server);
     browser = await launchEdge();
   }, 60_000);
 
@@ -252,7 +254,7 @@ describe("a recorded denial (WebFetch)", () => {
 
   test("two rapid Deny clicks record once and deny once", async () => {
     if (!browser) throw new Error("Edge did not launch");
-    const page = await open(browser);
+    const page = await open(browser, server);
     const posts: string[] = [];
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().endsWith("/api/v2/approvals"))
@@ -268,17 +270,17 @@ describe("a recorded denial (WebFetch)", () => {
     await waitForText(page, ".tool-row--error", "WebFetch", 15_000);
 
     expect(posts).toHaveLength(1);
-    const recorded = await approvals(page);
+    const recorded = await approvals(page, server);
     expect(recorded).toHaveLength(1);
     expect(recorded[0]?.choice_id).toBe(receipt.choice_id);
     expect(recorded[0]?.state).toBe("delivered_locally");
     const detail = await page.request.get(
-      `http://127.0.0.1:${PORT}/api/v2/approvals/${recorded[0]?.choice_id}/choice`,
+      `${server.origin}/api/v2/approvals/${recorded[0]?.choice_id}/choice`,
       { headers: { authorization: `Bearer ${TEST_TOKEN}` } },
     );
     expect((await detail.json()).choice).toEqual({ kind: "permission", allow: false });
     // The body claude received: hard rule 6's deny, once, with no rule smuggled back.
-    expect(await controlResponses(PORT)).toEqual([
+    expect(await controlResponses(server.port)).toEqual([
       { behavior: "deny", message: "The owner denied this request." },
     ]);
     await page.close();

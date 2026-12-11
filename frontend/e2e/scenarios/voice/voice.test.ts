@@ -9,7 +9,7 @@
  * every 16,000 bytes and `final-<bytes>` at the end, so the draft proves the audio flowed through
  * the worklet and the socket, and the final's number is the audio's byte count.
  *
- * Run from frontend/ after a fresh build (binds 8765; check it is free first):
+ * Run from frontend/ after a fresh build (the server starts on a free port):
  *   npx vitest run -c vitest.e2e.config.ts e2e/scenarios/voice/voice.test.ts
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
@@ -25,7 +25,7 @@ import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdgeWithFakeMic, TEST_TOKEN, waitForText } from "../../harness";
-import { ORIGIN, PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 const RATE = 16_000;
 
@@ -81,6 +81,11 @@ afterAll(async () => {
   if (scratch) rmSync(scratch, { recursive: true, force: true });
 });
 
+function running(): Server {
+  if (!server) throw new Error("the server did not start");
+  return server;
+}
+
 async function open(size = { width: 1440, height: 900 }): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: size });
@@ -95,7 +100,7 @@ async function open(size = { width: 1440, height: 900 }): Promise<Page> {
       );
     });
   });
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(running().port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   // The status fetch answered "ready": an unready mic has another class and hides when narrow.
   await page.locator(".voice-mic-ready").waitFor({ timeout: 15_000 });
@@ -244,7 +249,7 @@ test("at 400 px the ready mic and Send lie inside the pill", async () => {
 
 /** `GET /api/v2/voice` with the harness token. */
 async function voiceStatus(): Promise<{ fallback: { code: string } | null }> {
-  const response = await fetch(`${ORIGIN}/api/v2/voice`, {
+  const response = await fetch(`${running().origin}/api/v2/voice`, {
     headers: { Authorization: `Bearer ${TEST_TOKEN}` },
   });
   expect(response.status).toBe(200);
@@ -263,12 +268,12 @@ test.skipIf(process.platform !== "win32")(
     const page = await open();
     const headers = {
       Authorization: `Bearer ${TEST_TOKEN}`,
-      Origin: ORIGIN,
+      Origin: running().origin,
       "Content-Type": "application/json",
     };
-    const current = await fetch(`${ORIGIN}/api/v2/settings`, { headers });
+    const current = await fetch(`${running().origin}/api/v2/settings`, { headers });
     const { revision } = (await current.json()) as { revision: number };
-    const patched = await fetch(`${ORIGIN}/api/v2/settings`, {
+    const patched = await fetch(`${running().origin}/api/v2/settings`, {
       method: "PATCH",
       headers,
       body: JSON.stringify({

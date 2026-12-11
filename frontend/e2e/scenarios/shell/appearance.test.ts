@@ -5,7 +5,7 @@
  * colour from everything unless a rule opts an element back in (an explicit outline, a border in
  * a system colour, or `forced-color-adjust: none`).
  *
- * Run from frontend/ (binds 8765; check it is free first):
+ * Run from frontend/ (the server starts on a free port):
  *   npx vitest run -c vitest.e2e.config.ts e2e/scenarios/shell/appearance.test.ts
  */
 import type { Browser, Page } from "playwright-core";
@@ -36,8 +36,9 @@ afterEach(async () => {
 
 async function openApp(options: PageOptions = {}): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
+  if (!server) throw new Error("the server did not start");
   const page = await browser.newPage({ viewport: VIEWPORT, ...options });
-  await page.goto(appUrl());
+  await page.goto(appUrl(server.port));
   await page.waitForSelector('[data-region="shell"]');
   return page;
 }

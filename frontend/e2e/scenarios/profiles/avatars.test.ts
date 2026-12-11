@@ -8,7 +8,7 @@
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, waitForText } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 /**
  * The real Node `Buffer` global, reached without the ambient `Buffer` type this project omits
@@ -47,7 +47,7 @@ const ORIENTED_QUADRANTS_JPEG_BASE64 =
  */
 const ZOOM_TO_EDGE_32 = ["+", "+", "+", "+", "+", "+", "-", "-", "+", "+", "+"];
 
-let server: Server | undefined;
+let server: Server;
 let browser: Browser | undefined;
 
 beforeAll(async () => {
@@ -63,7 +63,7 @@ afterAll(async () => {
 async function openApp(): Promise<Page> {
   if (!browser) throw new Error("missing browser");
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.waitForSelector('[data-region="shell"]');
   return page;
 }

@@ -12,7 +12,7 @@
  *
  * Every label asserted here is the `en` catalog row: the harness's Edge asks for English.
  *
- * Run from frontend/ (binds 8765; check it is free first, and build first):
+ * Run from frontend/ (starts its own server on a free port; build first):
  *   npm run e2e -- e2e/scenarios/code/edit.test.ts
  */
 // The harness owns `e2e/node.d.ts`, which declares only what `server.ts` needs; these modules are
@@ -25,8 +25,6 @@ import { execFileSync } from "node:child_process";
 // @ts-expect-error see above
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 // @ts-expect-error see above
-import { homedir, tmpdir } from "node:os";
-// @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
@@ -35,10 +33,9 @@ import { type Server, startServer } from "../../server";
 import { navigateSidebar, openProjectsPage } from "../../sidebar-navigation";
 import { addProject } from "./addProject";
 
-/** `scripts/e2e_server.py`'s own SCRATCH root, mirrored as `e2e/scenarios/code/projects.test.ts` does. */
-const SCRATCH =
-  process.platform === "win32" ? join(tmpdir(), "viki-e2e") : join(homedir(), ".cache", "viki-e2e");
-const CODE = join(SCRATCH, "code");
+/** The scratch folder of the server this test starts, set right after the start. */
+let SCRATCH = "";
+let CODE = "";
 
 let browser: Browser | undefined;
 let server: Server | undefined;
@@ -101,14 +98,16 @@ async function filesTab(page: Page): Promise<Locator> {
  * request URLs. */
 async function begin(width: number): Promise<{ page: Page; requests: string[] }> {
   server = await startServer({ git: true });
+  SCRATCH = server.scratch;
+  CODE = join(SCRATCH, "code");
   makeRepository();
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
-  await page.goto(appUrl());
+  await page.goto(appUrl(server.port));
   await page.waitForSelector('[data-region="shell"]');
-  await addProject(page, CODE);
+  await addProject(page, server.origin, CODE);
   const files = await filesTab(page);
   await files
     .locator(".workbench-tree")

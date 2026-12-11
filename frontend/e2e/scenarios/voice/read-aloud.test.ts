@@ -9,7 +9,7 @@
  *
  * Every string asserted is the `en` catalog row (this harness's Edge asks for English).
  *
- * Run from frontend/ (binds 8765; check it is free first):
+ * Run from frontend/ (the server starts on a free port):
  *   npx vitest run -c vitest.e2e.config.ts e2e/scenarios/voice/read-aloud.test.ts
  */
 import type { Browser, Page } from "playwright-core";
@@ -142,9 +142,10 @@ async function backToChat(page: Page): Promise<void> {
 
 test("read aloud speaks with the saved voice and speed, never an online voice, and stops on leaving", async () => {
   if (!browser) throw new Error("Edge did not launch");
+  if (!server) throw new Error("the server did not start");
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.addInitScript(FAKE_ENGINE);
-  await page.goto(appUrl());
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
 
   await send(page, "prime directive 1?");

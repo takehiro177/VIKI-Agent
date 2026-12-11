@@ -15,7 +15,7 @@ import type {
   CodeTree,
 } from "../../../src/clients/code/codeApi";
 import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { newSidebarSession, sidebarNavigation } from "../../sidebar-navigation";
 
 const ACTIVE = "55555555-5555-4555-8555-555555555555";
@@ -24,6 +24,11 @@ const NEXT_REF = "src/a-long-file-name-that-stays-readable-in-the-narrow-code-si
 const DRAFT = "Keep this draft exactly.";
 const AT = "2026-01-01T00:00:00Z";
 let server: Server | undefined;
+/** The running server; a test that reads it before the start fails here. */
+function running(): Server {
+  if (!server) throw new Error("the e2e server is not running");
+  return server;
+}
 let browser: Browser | undefined;
 
 beforeAll(async () => {
@@ -101,26 +106,26 @@ async function fixture(page: Page, fileText?: string, editable = false) {
     },
   };
   await page.route("**/*", async (route) => {
-    if (new URL(route.request().url()).origin === ORIGIN) await route.continue();
+    if (new URL(route.request().url()).origin === running().origin) await route.continue();
     else {
       escapes.push("http");
       await route.abort();
     }
   });
   page.on("websocket", (socket) => {
-    if (new URL(socket.url()).host !== new URL(ORIGIN).host) escapes.push("websocket");
+    if (new URL(socket.url()).host !== new URL(running().origin).host) escapes.push("websocket");
     socket.on("framesent", ({ payload }) => {
       const frame = JSON.parse(String(payload)) as { type?: string };
       if (frame.type === "turn.send") sends.push(frame.type);
       if (frame.type === "session.open") opens.push(frame.type);
     });
   });
-  await page.route(`${ORIGIN}/api/v2/workspaces`, async (route) => {
+  await page.route(`${running().origin}/api/v2/workspaces`, async (route) => {
     expect(route.request().headers().authorization).toBe(`Bearer ${TEST_TOKEN}`);
     expect(route.request().method()).toBe("GET");
     await route.fulfill({ json: listing });
   });
-  await page.route(`${ORIGIN}/api/v2/capabilities`, async (route) => {
+  await page.route(`${running().origin}/api/v2/capabilities`, async (route) => {
     expect(route.request().headers().authorization).toBe(`Bearer ${TEST_TOKEN}`);
     const response = await route.fetch();
     const capabilities = (await response.json()) as Capabilities;
@@ -143,7 +148,7 @@ async function fixture(page: Page, fileText?: string, editable = false) {
     };
     await route.fulfill({ response, json: capabilities });
   });
-  await page.route(`${ORIGIN}/api/v2/settings`, async (route) => {
+  await page.route(`${running().origin}/api/v2/settings`, async (route) => {
     if (route.request().method() !== "GET") {
       await route.continue();
       return;
@@ -165,12 +170,12 @@ async function fixture(page: Page, fileText?: string, editable = false) {
       } satisfies SettingsView,
     });
   });
-  await page.route(`${ORIGIN}/api/v2/vault-publications/recovery`, async (route) => {
+  await page.route(`${running().origin}/api/v2/vault-publications/recovery`, async (route) => {
     expect(route.request().headers().authorization).toBe(`Bearer ${TEST_TOKEN}`);
     expect(route.request().method()).toBe("GET");
     await route.fulfill({ json: { publications: [] } });
   });
-  await page.route(`${ORIGIN}/api/v2/code/**`, async (route) => {
+  await page.route(`${running().origin}/api/v2/code/**`, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     expect(request.headers().authorization).toBe(`Bearer ${TEST_TOKEN}`);
@@ -358,7 +363,7 @@ async function walk(width: number) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   try {
     const wire = await fixture(page);
-    await page.goto(appUrl());
+    await page.goto(appUrl(running().port));
     await startChat(page, wire);
     const conversation = await page.locator('[data-region="conversation"]').elementHandle();
     const composer = page.locator('textarea[aria-label="Message"]');
@@ -551,7 +556,7 @@ test("the wide explorer opens files as tabs of the chat's pane, adds one per fil
   const page = await browser.newPage({ viewport: { width: 1800, height: 900 } });
   try {
     const wire = await fixture(page, undefined, true);
-    await page.goto(appUrl());
+    await page.goto(appUrl(running().port));
     await startChat(page, wire);
     const composer = page.locator('textarea[aria-label="Message"]');
     await composer.fill(DRAFT);
@@ -643,7 +648,7 @@ test.each([1200, 700])(
     let held: { release: () => void } | undefined;
     try {
       const wire = await fixture(page);
-      await page.goto(appUrl());
+      await page.goto(appUrl(running().port));
       await startChat(page, wire);
       const composer = page.locator('textarea[aria-label="Message"]');
       const chat = await page.locator('[data-region="conversation"]').elementHandle();
@@ -729,7 +734,7 @@ test("a file tab shows exact TypeScript with distinct syntax colors and readable
   });
   try {
     const wire = await fixture(page, COLOR_SOURCE);
-    await page.goto(appUrl());
+    await page.goto(appUrl(running().port));
     await startChat(page, wire);
     const composer = page.locator('textarea[aria-label="Message"]');
     const chat = await page.locator('[data-region="conversation"]').elementHandle();
@@ -844,7 +849,7 @@ test.each([1200, 700])(
     const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: "dark" });
     try {
       const wire = await fixture(page, COLOR_SOURCE, true);
-      await page.goto(appUrl());
+      await page.goto(appUrl(running().port));
       await startChat(page, wire);
       const composer = page.locator('textarea[aria-label="Message"]');
       const chat = await page.locator('[data-region="conversation"]').elementHandle();
