@@ -17,9 +17,9 @@ pytest also writes `.check/pytest.xml` (JUnit). The unit stage (`npm run test`) 
 
 Reruns: a pytest, unit or browser stage reruns once only when its first run ended by itself with
 exit code 1 (a stage killed for a limit, or ended with another code, fails with a `[RERUN]` line).
-pytest then
-reruns with `--lf --lfnf=none` and no `-n`, reading the first failures from its `lastfailed` cache
-only if this stage wrote it (not older than the stage start; none when `PYTEST_ADDOPTS` has
+pytest then reruns
+with `--lf --lfnf=none` and no `-n`, reading the first failures from its `lastfailed` cache only if
+this stage wrote it (not older than the stage start; none when `PYTEST_ADDOPTS` has
 `-p no:cacheprovider`); the unit stage reruns only its failed files, with `--no-file-parallelism`
 (report `.check/unit-rerun.json`). A stage whose rerun exits 0 passes and prints `FLAKY: <ids>`
 (unit ids `<path> > <test>` or `<path>`, pytest node ids, as in `scripts/linux_results.py`). A
@@ -33,10 +33,11 @@ The browser stage reruns the files of its report (`.check/e2e.json`) that did no
 status is `passed` but holds a `pending` test (what a worker that died leaves). They run alone and
 one at a time (`--no-file-parallelism`, report `.check/e2e-rerun.json`), with `VIKI_E2E_EVIDENCE`
 set in the child's environment to the first run's evidence folder (that variable, or
-`frontend/test-results/e2e-evidence`) plus `-rerun`, so the first run's pictures stay. For a dead
-worker the banner is expected, so it refuses the rerun only when every e2e file finished: an
-unhandled error with every file finished is not a dead worker and stays failed. A file with only
-skipped tests is finished. The browser stage passes only when its rerun exits 0, the rerun's own
+`frontend/test-results/e2e-evidence`) plus `-rerun`, so the first run's pictures stay. With the
+banner in the first run's log, the browser stage reruns only when every unhandled error is a worker
+that died on a file that did not finish (the banner's count equals the "Worker exited unexpectedly"
+lines, each naming such a file); any other unhandled error stays failed. A file with only skipped
+tests is finished. The browser stage passes only when its rerun exits 0, the rerun's own
 log has no banner and its report holds, for every file it ran, a `passed` entry with at least one
 test and none pending; then `FLAKY: <ids>` names each failed test as `<path> > <test>`, or the
 file's `<path>` when it did not finish or failed without naming a test.
@@ -134,7 +135,10 @@ DISK_POLL_S = 10.0
 POLL_S = 1.0  # how often a waiting stage looks at its limits
 PUMP_JOIN_S = 5.0  # how long a finished stage waits for its output; a stray grandchild can hold it
 PYTEST_LASTFAILED = REPO / ".pytest_cache" / "v" / "cache" / "lastfailed"
-UNHANDLED_ERRORS = re.compile(r"Vitest caught \d+ unhandled errors? during the test run")
+UNHANDLED_ERRORS = re.compile(r"Vitest caught (\d+) unhandled errors? during the test run")
+DEAD_WORKER = re.compile(
+    r"Worker exited unexpectedly .* while running test file (\S.*?)\s*$", re.MULTILINE
+)
 _rerun = True  # main turns it off with --no-rerun
 _running: set[subprocess.Popen[bytes]] = set()
 _log_numbers = itertools.count(1)
@@ -321,17 +325,20 @@ def _read_json(path: Path) -> dict[str, object] | None:
     return data if isinstance(data, dict) else None
 
 
-def _unhandled_errors(cmd: list[str]) -> bool | None:
-    """Whether the newest log of `cmd` (`NN-<slug>.log`) holds Vitest's unhandled-errors banner.
-
-    None when there is no such log or it cannot be read.
-    """
+def _log_text(cmd: list[str]) -> str | None:
+    """The newest log of `cmd` (`NN-<slug>.log`); None when there is none or it cannot be read."""
     logs = sorted(CHECK_DIR.glob(f"??-{_log_slug(cmd)}.log"))
     try:
-        text = logs[-1].read_text(encoding="utf-8", errors="replace")
+        return logs[-1].read_text(encoding="utf-8", errors="replace")
     except IndexError, OSError:
         return None
-    return UNHANDLED_ERRORS.search(text) is not None
+
+
+def _unhandled_errors(cmd: list[str]) -> bool | None:
+    """Whether the newest log of `cmd` holds Vitest's unhandled-errors banner; None when it cannot
+    be read."""
+    text = _log_text(cmd)
+    return None if text is None else UNHANDLED_ERRORS.search(text) is not None
 
 
 def _failed_ids(result: dict[str, object], path: str) -> list[str]:
@@ -433,9 +440,10 @@ def _e2e_plan(cmd: list[str], report: Path) -> tuple[list[str], list[str]] | Non
     """The rerun of the browser files that did not pass or did not finish, and the ids that failed.
 
     A file did not finish when it is a `frontend/e2e/**/*.test.ts` on disk with no entry in the
-    report, or with an entry that holds a `pending` test: its worker died. The unhandled-errors
-    banner refuses the rerun unless such a file exists; an unhandled error with every file
-    finished is not a dead worker and stays failed.
+    report, or with an entry that holds a `pending` test: its worker died. With the
+    unhandled-errors banner in the log the rerun goes ahead only when every unhandled error is a
+    "Worker exited unexpectedly" line naming a file that did not finish: the rerun re-proves only
+    those files, so any other unhandled error would be lost and the stage stays failed.
     None for no report, no file to rerun, or a log that cannot be read.
     """
     reported = _reported(report)
@@ -453,14 +461,16 @@ def _e2e_plan(cmd: list[str], report: Path) -> tuple[list[str], list[str]] | Non
     files = sorted({*silent, *failed})
     if not files:
         return None
-    unhandled = _unhandled_errors(cmd)
-    if unhandled is None:
+    text = _log_text(cmd)
+    if text is None:
         _echo(f"[RERUN] {' '.join(cmd)} not rerun: the browser stage's log could not be read\n")
         return None
-    if unhandled and not silent:
+    errors = [int(count) for count in UNHANDLED_ERRORS.findall(text)]
+    dead = [_file_key(path) for path in DEAD_WORKER.findall(text)]
+    if errors and (len(dead) != max(errors) or not set(dead) <= set(silent)):
         _echo(
-            f"[RERUN] {' '.join(cmd)} not rerun: the first run reported unhandled errors"
-            " and every browser file finished\n"
+            f"[RERUN] {' '.join(cmd)} not rerun: an unhandled error is not explained by a dead"
+            " worker of a file that did not finish\n"
         )
         return None
     rerun = [

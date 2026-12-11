@@ -1072,6 +1072,27 @@ def _fake_e2e(
     return calls
 
 
+def _dead_log(root: Path, files: tuple[str, ...], errors: int | None = None) -> str:
+    """The log of a run whose workers died on `files`, as Vitest prints it. The banner counts one
+    unhandled error per file unless `errors` says otherwise."""
+    lines = [
+        "\n⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯\n",
+        f"Vitest caught {len(files) if errors is None else errors} unhandled errors during the"
+        " test run.",
+        "This might cause false positive tests. Resolve unhandled errors.\n",
+    ]
+    for name in files:
+        path = (root / name).as_posix()
+        lines += [
+            "⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯",
+            "Error: [vitest-pool]: Worker forks emitted error.",
+            " ❯ EventEmitter.onTaskError node_modules/vitest/dist/chunks/index.js:5915:21",
+            "Caused by: Error: Worker exited unexpectedly with exit code 3221226505 during"
+            f" started state while running test file {path}\n",
+        ]
+    return "\n".join(lines) + "\n"
+
+
 def _flaky(out: str) -> list[str]:
     return [line for line in out.splitlines() if line.startswith("FLAKY")]
 
@@ -1113,7 +1134,8 @@ def test_a_file_that_never_reported_passes_on_the_rerun_as_flaky(
     scroll, projects, tabs = E2E_FILES
     first = _e2e_report(frontend, missing=(projects,))
     rerun = _e2e_report(frontend, missing=(scroll, tabs))
-    calls = _fake_e2e(monkeypatch, (1, f"x\n{BANNER}", first), (0, "ok\n", rerun))
+    log = _dead_log(frontend, (projects,))
+    calls = _fake_e2e(monkeypatch, (1, log, first), (0, "ok\n", rerun))
     assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is True
     assert [cmd for cmd, _ in calls] == [FE_COMMANDS[5], _rerun_command(projects)]
     assert _flaky(capsys.readouterr().out) == [
@@ -1129,12 +1151,63 @@ def test_a_file_whose_tests_never_finished_is_rerun_though_its_entry_says_passed
     scroll, projects, tabs = E2E_FILES
     first = _e2e_report(frontend, shapes={projects: "pending"})
     rerun = _e2e_report(frontend, missing=(scroll, tabs))
-    calls = _fake_e2e(monkeypatch, (1, f"x\n{BANNER}", first), (0, "ok\n", rerun))
+    log = _dead_log(frontend, (projects,))
+    calls = _fake_e2e(monkeypatch, (1, log, first), (0, "ok\n", rerun))
     assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is True
     assert [cmd for cmd, _ in calls] == [FE_COMMANDS[5], _rerun_command(projects)]
     assert _flaky(capsys.readouterr().out) == [
         "FLAKY: frontend/e2e/scenarios/code/projects.test.ts"
     ]
+
+
+@pytest.mark.parametrize(
+    ("why", "named", "errors"),
+    [
+        ("a second unhandled error comes from elsewhere", (E2E_FILES[1],), 2),
+        ("an unhandled error names no dead worker", (), 1),
+        ("the dead worker's file is one the report shows finished", (E2E_FILES[0],), 1),
+        ("more dead-worker lines than errors", (E2E_FILES[1], E2E_FILES[1]), 1),
+    ],
+)
+def test_an_unhandled_error_that_a_dead_worker_does_not_explain_is_not_rerun(
+    why: str,
+    named: tuple[str, ...],
+    errors: int,
+    frontend: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    # File projects did not finish, so a rerun is possible; but a rerun only re-proves the files
+    # it runs. Another unhandled error (a finished file's, a teardown's) would be lost.
+    first = _e2e_report(frontend, shapes={E2E_FILES[1]: "pending"})
+    calls = _fake_e2e(monkeypatch, (1, _dead_log(frontend, named, errors), first))
+    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is False, why
+    assert len(calls) == 1
+    out = capsys.readouterr().out
+    assert "not rerun: an unhandled error is not explained by a dead worker" in out
+    assert _flaky(out) == []
+
+
+@pytest.mark.parametrize(
+    "name", ["c:/work/repo/frontend/e2e/a.test.ts", "C:\\work\\repo\\FRONTEND\\e2e\\a.test.ts"]
+)
+def test_a_report_path_is_matched_to_frontend_whatever_the_case_of_its_drive_or_folder(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(check, "FRONTEND", Path("C:/work/repo/frontend"))
+    assert check._file_key(name) == "e2e/a.test.ts"
+
+
+def test_a_browser_rerun_whose_own_log_is_missing_leaves_the_stage_failed(
+    frontend: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Without its log nobody can say the rerun had no unhandled-errors banner.
+    scroll = E2E_FILES[0]
+    first = _e2e_report(frontend, {scroll: ["Scroll sticks"]})
+    rerun = _e2e_report(frontend, missing=E2E_FILES[1:])
+    calls = _fake_e2e(monkeypatch, (1, "FAIL\n", first), (0, None, rerun))
+    assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is False
+    assert len(calls) == 2
 
 
 def test_a_file_with_only_skipped_tests_is_finished_and_not_rerun(
@@ -1195,7 +1268,7 @@ def test_an_unhandled_error_with_every_file_reported_is_not_rerun(
     assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is False
     assert len(calls) == 1
     out = capsys.readouterr().out
-    assert "not rerun: the first run reported unhandled errors" in out
+    assert "not rerun: an unhandled error is not explained by a dead worker" in out
     assert _flaky(out) == []
 
 
@@ -1240,6 +1313,8 @@ def test_no_rerun_leaves_a_failed_browser_stage_after_one_run(
         (None, "test-results/e2e-evidence-rerun"),  # evidenceDir.ts's default, plus -rerun
         ("C:/work/reports/e2e-evidence", "C:/work/reports/e2e-evidence-rerun"),
         ("", "test-results/e2e-evidence-rerun"),  # an empty value is the default there too
+        ("C:/work/reports/e2e-evidence/", "C:/work/reports/e2e-evidence-rerun"),
+        ("C:\\work\\reports\\e2e-evidence\\", "C:\\work\\reports\\e2e-evidence-rerun"),
     ],
 )
 def test_the_browser_rerun_runs_only_the_planned_files_in_its_own_evidence_folder(
@@ -1254,7 +1329,7 @@ def test_the_browser_rerun_runs_only_the_planned_files_in_its_own_evidence_folde
     scroll, projects, tabs = E2E_FILES
     first = _e2e_report(frontend, {scroll: ["Scroll sticks"]}, (projects,))
     rerun = _e2e_report(frontend, missing=(tabs,))
-    calls = _fake_e2e(monkeypatch, (1, BANNER, first), (0, "ok\n", rerun))
+    calls = _fake_e2e(monkeypatch, (1, _dead_log(frontend, (projects,)), first), (0, "ok\n", rerun))
     assert check._run_stage(FE_COMMANDS[5], check.FRONTEND) is True
     (first_cmd, first_env), (rerun_cmd, rerun_env) = calls
     assert first_cmd == FE_COMMANDS[5]
