@@ -74,7 +74,8 @@ last beat kept, but no question to tune while the scope's wording (below) has a 
 trial or whose cached wording no longer matches the question as it is worded now, drops each
 vault change no proposal could be filed for, by that same read of the rows, so that no request
 is spent on it: all of them at the limit, with no room or with rows not read, and any whose key
-a change row of the scope holds, or whose target an open row holds, keeps the first
+a change row of the scope holds, or whose target an open row holds, adds the kept ideas and
+drops the repeats the overlap rule names (Ideas and the overlap rule, below), keeps the first
 `MAX_OPEN_ITEMS` by deadline (soonest first, none last), topic and title, runs `cycle.run_cycle`
 with the failure memory the last cycle of that scope handed back, each item's showings in the
 last day (`DecisionLoopStore.exposures_since`), λ, the arbiter's weights, T and C
@@ -275,6 +276,19 @@ time then), so a state from an earlier launch is not started again on a relaunch
 Allowed such an item offers Suggest destinations, as under Ask first (`CycleContext.inbox_since`),
 so the user's own start reaches it.
 
+Ideas and the overlap rule. With an idea host (`ideas`), a cycle that built a picture adds, after
+the self-improvement candidates and on the event loop, an `act_idea` candidate for each idea the
+host keeps for the scope (`IdeaHost.kept`) whose line the picture still shows with the same kind,
+key, flag and `since` (`ideas.idea_candidates`); an idea whose line cleared or changed is not
+listed, so the cycle closes its item as it closes any candidate gone. An idea names no work, so
+VIKI starts nothing for it, and its record caps it at a badge. Then, with or without a host, the
+overlap rule (`overlap.drop_repeats`) drops each action or idea that another candidate names for
+the same chat and the same fact: a fixed type wins over a registered action, and an action over
+an idea, and a type the owner muted (`DecisionLoopStore.preferences`) wins over none. Last,
+after the starts and unless halted, the engine hands the host the picture, the candidates the
+cycle ran and the type of each item it left open (`IdeaHost.consider`); the host
+answers from memory and the engine awaits no run.
+
 The model. The cycle's `ask` answers None, leaving that item to the rules, while: no key is
 saved; a request was refused with 401 and the key has not been saved since; the day's measured
 spend over every scope plus this request's estimated cost reaches the daily cap; a 429 or 529
@@ -337,6 +351,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import PurePosixPath
+from typing import Protocol
 
 from viki_agent import protection
 from viki_agent.automation.card_body import CardFacts
@@ -418,8 +433,10 @@ from viki_agent.decision_loop.detectors import (
     kanban_keep,
     seat_candidates,
 )
+from viki_agent.decision_loop.ideas import Idea, idea_candidates
 from viki_agent.decision_loop.key_store import DecisionKeyStore, KeyStatus
 from viki_agent.decision_loop.missions import MissionError, MissionService
+from viki_agent.decision_loop.overlap import drop_repeats
 from viki_agent.decision_loop.picture import ChatSource, Picture, WorktreeLinks, build_picture
 from viki_agent.decision_loop.plan_brake import PlanReading, no_reading, plan_hold
 from viki_agent.decision_loop.presence import PresenceTracker
@@ -489,6 +506,31 @@ class _Run:
 
 
 @dataclass(frozen=True)
+class IdeaInputs:
+    """What a pass hands the idea host (`IdeaHost.consider`): its picture, the candidates the cycle
+    ran (kept ideas included, after the overlap rule and the `MAX_OPEN_ITEMS` cut), so that a line
+    one of them names for its flag is served (`overlap.serves`), and the type of each item it left
+    open."""
+
+    picture: Picture
+    served: tuple[Candidate, ...]
+    open_types: tuple[str, ...]
+
+
+class IdeaHost(Protocol):
+    """What the engine reaches of the idea runs. Both calls run on the event loop, answer from
+    memory and do no I/O; the engine awaits no run. `kept(scope, picture, now)` answers the
+    scope's kept ideas; the engine lists only those whose line `picture` still shows with the same
+    kind, key, flag and `since` (`ideas.idea_candidates`). `consider(scope, inputs, now)` takes a
+    pass's inputs, from which the host finds the lines nothing serves; a run it starts is a task of
+    its own."""
+
+    def kept(self, scope: str, picture: Picture, now: datetime) -> Sequence[Idea]: ...
+
+    def consider(self, scope: str, inputs: IdeaInputs, now: datetime) -> None: ...
+
+
+@dataclass(frozen=True)
 class _Gate:
     """What holds a start VIKI makes on its own, read just before it (`_gate`): the settings read
     again; whether, at that read's clock, quiet hours hold (`quiet`) and the plan brake holds
@@ -535,7 +577,8 @@ class DecisionLoopEngine:
     picture reads (None: a picture with no chats). `worktrees()` reads the worktree rows and the
     sessions tied to them, in a worker thread (None: no worktree). `sight` reads the cards'
     bodies, the worktrees' git health, their pull requests and the terminals for the picture
-    (None: a sight with no reader, which reads nothing).
+    (None: a sight with no reader, which reads nothing). `ideas` keeps the idea runs' ideas and
+    is told each pass's inputs (None: no idea is listed or considered).
     """
 
     def __init__(
@@ -567,6 +610,7 @@ class DecisionLoopEngine:
         chats: ChatSource | None = None,
         worktrees: Callable[[], WorktreeLinks] | None = None,
         sight: Sight | None = None,
+        ideas: IdeaHost | None = None,
     ) -> None:
         self._store = store
         self._stats = DecisionLoopStats(store.store)
@@ -594,6 +638,7 @@ class DecisionLoopEngine:
         self._chats = chats
         self._worktrees = worktrees
         self._sight = Sight() if sight is None else sight
+        self._ideas = ideas
         self._picture: Picture | None = None
         # an inbox host that forgets its started keys on a relaunch pre-runs only a state raised
         # since this instant, so a stored one is not sent again on every launch
@@ -1101,8 +1146,18 @@ class DecisionLoopEngine:
                 if found.type != "question_tune"
                 or (trial is None and _tune_current(found, wording))
             )
+        run.step = "ideas"
+        picture = obs.picture
+        if self._ideas is not None and picture is not None:  # memory only: no thread
+            kept_ideas = self._ideas.kept(scope, picture, now)
+            detected.extend(idea_candidates(kept_ideas, picture, scope, now))
+        run.step = "overlap"
+        prefs = await asyncio.to_thread(self._store.preferences, scope, wall)
         candidates = _first(
-            [found for found in detected if _fileable(found, held, settings.limit_changes)]
+            drop_repeats(
+                (found for found in detected if _fileable(found, held, settings.limit_changes)),
+                muted=prefs.muted,
+            )
         )
         cap = round(settings.daily_cap_usd * _MICRO)
         sticky: set[str] = set()  # the items whose request failed for good in this cycle
@@ -1184,6 +1239,12 @@ class DecisionLoopEngine:
         run.step = "start_triage"
         seen = None if obs.inbox is None else obs.inbox.run
         await self._start_triage(run, scope, settings, result, day, seen)
+        if self._ideas is not None and picture is not None and not run.halt.is_set():
+            run.step = "consider_ideas"
+            left = tuple(
+                done.candidate.type for done in result.committed if done.item.state == "open"
+            )
+            self._ideas.consider(scope, IdeaInputs(picture, tuple(candidates), left), now)
 
     async def _plan_seats(
         self,

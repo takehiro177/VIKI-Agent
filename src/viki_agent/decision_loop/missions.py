@@ -36,8 +36,19 @@ its chat runs in the launch's own folder, the vault. Its title is "Next steps" o
 then ": " and its first evidence label (the project's name) when that is not blank. Its brief is
 fixed text for its type around the vault notes its evidence names (`_notes`), as a second look's
 are; no other item text.
+An idea is an item of type `IDEA` (`act_idea`), started only for work `prepare` and only by the
+user, from a stored body that shows its plan button (`start_prepare`); VIKI's own start refuses
+it. Its grant is `grant_prepare` and it counts against `limit_drafts`, as other plans do. Its
+title is the item's title ("Idea: " and code words). Its brief is any item's: its "what" (the
+target line's code sentence) and its evidence labels (the cited fact sentences); its `why`, which
+quotes the idea run's note, never reaches it. Its chat runs in the code folder of its first
+`open_code` action, rooted as a look's is, when it has one, else in the vault.
 `owner_chat` says whether a chat is the user's own: no profile binding, session root, routine
 attempt, Bot or mission names it.
+
+Each start builds one `MissionSpec` (`mission_spec`): title, brief, plan mode or not, folder,
+grant and daily limit (each a `DecisionSettings` field name), and the family its limit counts
+within; one path then refuses or starts it.
 
 `start` refuses with a `MissionError` whose code says why: `no_folder` in the chat-only
 workspace; `off` while Decision is off or paused, or when the work's grant (a look's: the Look
@@ -45,10 +56,11 @@ grant; a second look's or a project plan's: its own grant) does not let this sta
 needs "allowed", the user's own start "ask" or "allowed"); `from_mission` for a mission report
 or an item naming a mission's chat; `no_work` for an item whose candidate type is not in
 `MISSION_TYPES`, unless it is a Look mission, a second look or a project plan asked for
-`prepare`, for a project plan whose evidence lists no note (`_notes` is empty, as for a ref over
+`prepare`, or an idea as above (`_admitted`), for a project plan whose evidence lists no note
+(`_notes` is empty, as for a ref over
 `MAX_SECOND_LOOK_REF_BYTES` bytes), and for a second look or a project plan once Never send
-holds back every note its evidence names; `no_folder` for a look with no canonical folder id or
-no `roots` port; `tried`, for
+holds back every note its evidence names; `no_folder` for a look, or an idea with an
+`open_code` action, with no canonical folder id or no `roots` port; `tried`, for
 VIKI's own start only, when a stored mission in any state already holds the same scope, item,
 work and item state hash (each row keeps the state hash its item had at the start), so VIKI
 starts an item's work once per state, across app launches too; when the user stopped a
@@ -199,6 +211,7 @@ from viki_agent.storage import SessionStore, StateError
 
 log = logging.getLogger(__name__)
 
+IDEA = "act_idea"  # an idea of VIKI's idea run: a plan the user alone starts
 PLAN_MODE = "plan"  # the one mode a mission stores, for prepare
 MISSION_ERROR_CODES = (
     "limit",
@@ -374,8 +387,9 @@ def brief(
 ) -> str:
     """The one message a mission's chat gets: the goal is the item's "what", the evidence its
     first `BRIEF_EVIDENCE` labels, each on its own line, and the deadline `deadline` in local
-    time, or "none". A Look mission's goal, how and done lines are fixed and it lists no
-    evidence, so none of its item's text reaches the brief. A second look's are fixed around its
+    time, or "none"; an idea's are its code sentence and cited sentences, never its `why`. A
+    Look mission's goal, how and done lines are fixed and it lists no evidence, so none of its
+    item's text reaches the brief. A second look's are fixed around its
     trigger and chat title, its evidence is its vault notes (`_notes`) less those under a Never
     send folder of `held`, and its how line names the kinds in `leave_out`. A project plan's are
     fixed for its type and its evidence is its vault notes, held ones left out too."""
@@ -405,26 +419,75 @@ def brief(
     )
 
 
-def _granted(
-    settings: DecisionSettings,
+@dataclass(frozen=True)
+class MissionSpec:
+    """What one start makes. `folder` None runs the chat in the launch's own folder, the vault;
+    a str is the code folder `roots` must record ("" when the item names none, which refuses).
+    `grant` and `limit` name `DecisionSettings` fields; `family` is what the limit counts within
+    (`_started_on`)."""
+
+    title: str
+    brief: str
+    plan_only: bool
+    folder: str | None
+    grant: str
+    family: tuple[str, ...] | None
+    limit: str
+
+
+def mission_spec(
+    item: ItemRecord,
     work: str,
-    by_owner: bool,
-    now: datetime,
+    deadline: datetime | None = None,
+    leave_out: Sequence[str] = (),
     *,
-    look: bool,
-    second: bool,
-    plan: bool,
-) -> bool:
-    """Decision is on and not paused at `now`, and the work's grant, a look's Look grant or a
-    second look's or a project plan's own grant, lets this start."""
-    if look:
-        grant = settings.grant_look
-    elif second:
-        grant = settings.grant_second_look
-    elif plan:
-        grant = settings.grant_project_plan
-    else:
-        grant = settings.grant_prepare if work == "prepare" else settings.grant_run
+    held: Sequence[tuple[str, ...]] = (),
+) -> MissionSpec:
+    """The spec of a start of `work` for `item`, by its family; `brief` gets the other
+    arguments."""
+    text = brief(item, work, deadline, leave_out, held=held)
+    prepare = work == "prepare"
+    if item.candidate in SECOND_LOOKS:
+        title = f"Second look: {_chat_title(item)}"
+        return MissionSpec(
+            title, text, prepare, None, "grant_second_look", SECOND_LOOKS, "limit_second_look"
+        )
+    if item.candidate in PROJECT_PLANS:
+        subject = _subject(item)
+        title = _PLAN_TITLES[item.candidate] + (f": {subject}" if subject else "")
+        return MissionSpec(
+            title, text, prepare, None, "grant_project_plan", PROJECT_PLANS, "limit_project_plan"
+        )
+    if item.candidate in LOOK_MISSIONS:
+        # A look's title is the type words, the same for every folder: its "what" names the folder.
+        title = _line(item.body.what) or _line(item.body.title)
+        return MissionSpec(
+            title, text, prepare, _folder(item), "grant_look", LOOK_MISSIONS, "limit_look"
+        )
+    if item.candidate == IDEA:
+        coded = any(action.type == "open_code" for action in item.body.actions)
+        folder = _folder(item) if coded else None
+        title = _line(item.body.title) or "Idea"
+        return MissionSpec(title, text, True, folder, "grant_prepare", None, "limit_drafts")
+    title = _line(item.body.title) or _line(item.body.what)
+    grant, limit = ("grant_prepare", "limit_drafts") if prepare else ("grant_run", "limit_chats")
+    return MissionSpec(title, text, prepare, None, grant, None, limit)
+
+
+def _admitted(item: ItemRecord, work: str, by_owner: bool) -> bool:
+    """The authority guard: an item of `MISSION_TYPES`; or, only to plan, a look, a second look
+    or a project plan, or an idea the user starts whose stored body shows `start_prepare`."""
+    if item.candidate in MISSION_TYPES:
+        return True
+    if work != "prepare":
+        return False
+    if item.candidate == IDEA:
+        return by_owner and any(action.type == "start_prepare" for action in item.body.actions)
+    return item.candidate in (*LOOK_MISSIONS, *SECOND_LOOKS, *PROJECT_PLANS)
+
+
+def _granted(settings: DecisionSettings, grant: str, by_owner: bool, now: datetime) -> bool:
+    """Decision is on and not paused at `now`, and the grant `grant` lets this start."""
     paused = settings.paused_until is not None and settings.paused_until > now
     allowed = ("ask", "allowed") if by_owner else ("allowed",)
     return settings.enabled and not paused and grant in allowed
@@ -1170,7 +1233,6 @@ class MissionService:
             and all(kind in FINDING_KINDS for kind in leave_out)
         )
         key, state_hash = _key(item.item_key), item.state_hash
-        look = item.candidate in LOOK_MISSIONS
         second = item.candidate in SECOND_LOOKS
         plan = item.candidate in PROJECT_PLANS
         if scope == SCRATCH_WORKSPACE_ID:
@@ -1180,41 +1242,19 @@ class MissionService:
         # A list that cannot be trusted holds every note back, as a Never send folder "/" would.
         # A tag rule is not judged here: the item carries no note's tags.
         held = ((),) if rules is None else rules.folders
-        text = brief(item, work, deadline, leave_out, held=held)
-        # A look's title is the type words, the same for every folder: its "what" names the folder.
-        if second:
-            title = f"Second look: {_chat_title(item)}"
-        elif plan:
-            subject = _subject(item)
-            title = _PLAN_TITLES[item.candidate] + (f": {subject}" if subject else "")
-        elif look:
-            title = _line(item.body.what) or _line(item.body.title)
-        else:
-            title = _line(item.body.title) or _line(item.body.what)
+        spec = mission_spec(item, work, deadline, leave_out, held=held)
+        title, text, folder = spec.title, spec.brief, spec.folder
         async with self._lock:
             now = self._wall()
-            if not _granted(settings, work, by_owner, now, look=look, second=second, plan=plan):
+            if not _granted(settings, getattr(settings, spec.grant), by_owner, now):
                 raise MissionError("off")
             if item.candidate == "mission_report":
                 raise MissionError("from_mission")
-            # The authority guard: only a look, a second look or a project plan, and only to
-            # plan, joins `MISSION_TYPES`.
-            if item.candidate not in MISSION_TYPES and not (
-                (look or second or plan) and work == "prepare"
-            ):
+            if not _admitted(item, work, by_owner):
                 raise MissionError("no_work")
-            folder = _folder(item) if look else ""
-            if look and (not folder or self._roots is None):
+            if folder is not None and (not folder or self._roots is None):
                 raise MissionError("no_folder")
-            if look:
-                family, limit = LOOK_MISSIONS, settings.limit_look
-            elif second:
-                family, limit = SECOND_LOOKS, settings.limit_second_look
-            elif plan:
-                family, limit = PROJECT_PLANS, settings.limit_project_plan
-            else:
-                family = None
-                limit = settings.limit_drafts if work == "prepare" else settings.limit_chats
+            limit = getattr(settings, spec.limit)
             sessions = _sessions(item)
             refusal = await run_sync(
                 self._refusal,
@@ -1226,7 +1266,7 @@ class MissionService:
                 sessions,
                 now,
                 limit,
-                family,
+                spec.family,
             )
             if refusal is not None:
                 raise MissionError(refusal)
@@ -1253,11 +1293,11 @@ class MissionService:
             sealed = _seal(_context(scope, mission.mission_id), body, MISSION_BODY_BYTES)
             # The root comes after every refusal and before the mode and the chat: `create`
             # resolves the folder from it, and a refused root leaves nothing to clean up.
-            if look and not await self._rooted(mission.session_id, folder):
+            if folder is not None and not await self._rooted(mission.session_id, folder):
                 raise MissionError("no_folder")
             recorder = _Recorder()
             try:
-                if work == "prepare":
+                if spec.plan_only:
                     state = self._host.app_state
                     await run_sync(
                         lambda: state.remember(mission.session_id, new_session=True, mode=PLAN_MODE)
