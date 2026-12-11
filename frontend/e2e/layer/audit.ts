@@ -26,9 +26,22 @@
  *     starts to scroll sideways when one wide child or one unbreakable word sticks out. The
  *     computed style cannot tell that from a strip meant to scroll sideways, so the rule reads the
  *     authored ones: the inline style and the style rules of the readable stylesheets, where
- *     `overflow-x` or the `overflow` shorthand gives `auto` or `scroll` on x. A cross-origin sheet
- *     cannot be read, so a strip that only it asks for is flagged. The detail names the child that
- *     sticks out furthest. The document's own scroll is rule 1's.
+ *     `overflow-x` or the `overflow` shorthand gives `auto` or `scroll` on x. The detail names the
+ *     child that sticks out furthest. The document's own scroll is rule 1's. Limits:
+ *       - A pane written with the shorthand `overflow: auto` (or `scroll`) counts as asking for x,
+ *         even when its author only meant up and down. The app has dozens of such rules (a grep of
+ *         frontend/src finds 38 lines of `overflow` or `overflow-x` set to `auto` or `scroll` in 33
+ *         css files, such as `.right-rail-panel` and `.draft-recovery-body`). So the rule protects
+ *         only panes written with `overflow-y` alone, such as `.conversation-scroll`.
+ *       - Only `@media` is evaluated. A rule inside `@container`, `@supports` or a sheet with its
+ *         own media condition is collected whether or not its condition holds, so the element
+ *         counts as asking. The same goes for a later rule that takes an ask back. Each of these
+ *         can only hide a fault, never flag one.
+ *       - An ask the walk cannot read makes it flag a harmless strip: `overflow-x: var(--x)`, a
+ *         scroller that scrolls from the browser's own stylesheet (`<textarea wrap="off">`,
+ *         `<select multiple>`), a cross-origin sheet, a shadow root. A grep of frontend/src finds
+ *         none of these in the app today. A nested selector that `matches` cannot take counts as
+ *         no match, which flags the element.
  *
  * Terms. Rendered: the browser's `checkVisibility({ visibilityProperty: true })` is true, so the
  * element has a box, is not `visibility: hidden` and has no `content-visibility: hidden` ancestor.
@@ -61,6 +74,8 @@ export interface Offender {
   check: CheckId;
   element: string;
   detail: string;
+  /** How big the fault is in viewport pixels, for the rules that have a measure (rule 6: how far it scrolls). */
+  size?: number;
 }
 
 export function auditLayout(page: Page): Promise<Offender[]> {
@@ -102,8 +117,12 @@ export function auditLayout(page: Page): Promise<Offender[]> {
         .join("");
       return `${region === undefined ? "" : `[data-region=${region}] `}${el.localName}${id}${classes}`;
     };
-    const add = (check: CheckId, el: Element, detail: string): void => {
-      found.push({ check, element: nameOf(el), detail });
+    const add = (check: CheckId, el: Element, detail: string, size?: number): void => {
+      found.push(
+        size === undefined
+          ? { check, element: nameOf(el), detail }
+          : { check, element: nameOf(el), detail, size },
+      );
     };
 
     const rendered = (el: Element): boolean => el.checkVisibility({ visibilityProperty: true });
@@ -286,10 +305,9 @@ export function auditLayout(page: Page): Promise<Offender[]> {
     // authored rules can: the inline style, and every style rule of every readable sheet whose
     // `overflowX` (the x half of the `overflow` shorthand too) is `auto` or `scroll`. Rules are
     // read through `@media` (only when it matches), `@layer`, `@supports`, `@import` and nested
-    // rules. Costs: a sheet that throws on `cssRules` (cross-origin) is skipped, so an x scroller
-    // it asks for is flagged; `@supports` and `@container` conditions are not tried and a nested
-    // selector that `matches` cannot take counts as no match; a later rule that takes the ask back
-    // is not seen. Styles inside shadow roots are not read.
+    // rules. The limits are in the header: a rule under any other condition, or one that a later
+    // rule takes back, counts as asking (a fault can hide, none is invented); what the walk cannot
+    // read (a cross-origin sheet, a shadow root, `var()`, the browser's own styles) is flagged.
     let askers: CSSStyleRule[] | null = null;
     const collectAskers = (rules: CSSRuleList, into: CSSStyleRule[]): void => {
       for (const rule of rules) {
@@ -347,10 +365,13 @@ export function auditLayout(page: Page): Promise<Offender[]> {
         }
       };
       furthest(el);
+      const own = el instanceof HTMLElement ? el.offsetWidth : 0;
+      const k = own === 0 ? 1 : el.getBoundingClientRect().width / own;
       add(
         "sideways-scroll",
         el,
         `scrolls ${el.scrollWidth - el.clientWidth} px sideways with no rule asking for it${widest ? `; ${nameOf(widest)} sticks out ${Math.round(over)} px` : ""}`,
+        (el.scrollWidth - el.clientWidth) * k,
       );
     }
 

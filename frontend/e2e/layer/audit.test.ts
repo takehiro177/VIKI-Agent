@@ -246,6 +246,7 @@ test("sideways-scroll names the deepest box that sticks out", () =>
     const found = await auditLayout(page);
     expect(found.map((o) => o.check)).toEqual(["sideways-scroll"]);
     expect(found[0]?.detail).toMatch(/^scrolls \d+ px sideways.*; div\.wide sticks out \d+ px$/);
+    expect(found[0]?.size).toBe(100);
   }));
 
 // The audit reads `rule.style.overflowX` to see whether a rule asks for scrolling on x: empty when
