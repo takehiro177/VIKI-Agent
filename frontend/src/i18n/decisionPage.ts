@@ -57,6 +57,8 @@ export const catalog = defineCatalog({
     "decision_page.sees.flag.failed_ago": "Failed {for} ago, not opened",
     "decision_page.sees.flag.stalled": "No activity for {for}",
     "decision_page.sees.flag.stalled_now": "No recent activity",
+    "decision_page.sees.flag.looping": "Rerunning a failing command for {for}",
+    "decision_page.sees.flag.looping_now": "Rerunning a failing command",
     "decision_page.sees.flag.context_full": "Context {percent}% full",
     "decision_page.sees.flag.context_full_now": "Context nearly full",
     "decision_page.sees.flag.needs_you": "Needs you",

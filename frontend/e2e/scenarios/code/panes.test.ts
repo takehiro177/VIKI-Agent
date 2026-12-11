@@ -19,14 +19,14 @@
  * Both fake sessions have no catalog row, so their tabs carry their own session id as the title;
  * tabs are therefore found and named by session id, never by title.
  *
- * Binds 8765, so it is part of the serialized end-to-end run, never of a parallel one:
+ * Starts its own server on a free port. Part of the end-to-end run:
  *   npx vitest run --config vitest.e2e.config.ts e2e/scenarios/code/panes.test.ts
  */
 import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { SettingsView } from "../../../src/clients/app/shellApi";
 import { appUrl, launchEdge, send, TEST_TOKEN, waitForCount, waitForText } from "../../harness";
-import { ORIGIN, PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { newSidebarSession } from "../../sidebar-navigation";
 
 const FIXTURE = "tests/fixtures/claude/text-two-turns.jsonl";
@@ -35,6 +35,11 @@ const REPLY = "Prime directive";
 const LIMIT_TOAST = "Up to 8 sessions can run at once";
 
 let server: Server | undefined;
+/** The running server; a test that reads it before the start fails here. */
+function running(): Server {
+  if (!server) throw new Error("the e2e server is not running");
+  return server;
+}
 let browser: Browser | undefined;
 
 beforeAll(async () => {
@@ -54,14 +59,14 @@ afterAll(async () => {
 async function persistSessionLimit(): Promise<void> {
   const headers = {
     authorization: `Bearer ${TEST_TOKEN}`,
-    origin: ORIGIN,
+    origin: running().origin,
     "content-type": "application/json",
   };
-  const currentResponse = await fetch(`${ORIGIN}/api/v2/settings`, { headers });
+  const currentResponse = await fetch(`${running().origin}/api/v2/settings`, { headers });
   if (!currentResponse.ok)
     throw new Error(`Synthetic settings read answered ${currentResponse.status}.`);
   const current = (await currentResponse.json()) as SettingsView;
-  const savedResponse = await fetch(`${ORIGIN}/api/v2/settings`, {
+  const savedResponse = await fetch(`${running().origin}/api/v2/settings`, {
     method: "PATCH",
     headers,
     body: JSON.stringify({
@@ -85,7 +90,7 @@ async function openApp(): Promise<Page> {
       new URL(response.url()).pathname === "/api/v2/settings" &&
       response.request().method() === "GET",
   );
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(running().port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   await settings;
   return page;

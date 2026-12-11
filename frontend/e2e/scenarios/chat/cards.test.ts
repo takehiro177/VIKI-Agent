@@ -39,7 +39,7 @@ import {
   waitForCount,
   waitForText,
 } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 // Before either describe's own beforeAll, which is where the servers start: the recorder is
 // chosen once, at server start-up. Off again at the end, because the e2e files share a worker.
@@ -51,15 +51,15 @@ afterAll(() => {
   recordControlResponses(false);
 });
 
-async function open(browser: Browser): Promise<Page> {
+async function open(browser: Browser, server: Server): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  await page.goto(appUrl(PORT));
+  await page.goto(appUrl(server.port));
   await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
   return page;
 }
 
 describe("a question card (AskUserQuestion)", () => {
-  let server: Server | undefined;
+  let server: Server;
   let browser: Browser | undefined;
 
   beforeAll(async () => {
@@ -74,7 +74,7 @@ describe("a question card (AskUserQuestion)", () => {
 
   test("shows the model's own question and options, and picking one unblocks the CLI's pending request so the turn finishes", async () => {
     if (!browser) throw new Error("Edge did not launch");
-    const page = await open(browser);
+    const page = await open(browser, server);
 
     await send(page, "tea or coffee?");
     // Cards.tsx: the chip is the question's own `header`, not a fixed label — this is the
@@ -100,7 +100,7 @@ describe("a question card (AskUserQuestion)", () => {
     // QUESTION — not by "Beverage", the chip's `header`, which is the shape cfe7c01 had to fix
     // and which the fixture's own recorded continuation would replay word for word regardless.
     // Clicking "Coffee" above changes the value here; nothing else in the run would notice.
-    const sent = await controlResponses(PORT);
+    const sent = await controlResponses(server.port);
     expect(sent.map((answer) => answer.behavior)).toEqual(["allow"]);
     expect(sent[0]?.updatedInput?.answers).toEqual({ "Do you prefer Tea or Coffee?": "Tea" });
     // Hard rule 6: an answer never carries permission rules back.
@@ -110,7 +110,7 @@ describe("a question card (AskUserQuestion)", () => {
 });
 
 describe("a permission card, denied (WebFetch)", () => {
-  let server: Server | undefined;
+  let server: Server;
   let browser: Browser | undefined;
 
   beforeAll(async () => {
@@ -125,7 +125,7 @@ describe("a permission card, denied (WebFetch)", () => {
 
   test("shows the tool's own question, and responding to it unblocks the CLI so the user sees the refusal", async () => {
     if (!browser) throw new Error("Edge did not launch");
-    const page = await open(browser);
+    const page = await open(browser, server);
 
     await send(page, "go fetch that page for me");
     // Cards.tsx: for a "tool" card the chip is fixed ("Waiting for approval"); the question is
@@ -152,7 +152,7 @@ describe("a permission card, denied (WebFetch)", () => {
     // distinguishable in this run: that continuation is an is_error tool_result either way. The
     // deny is hard rule 6's, the message is the one the user's refusal carries back, and there
     // is nothing else in the object — no updatedPermissions, so a denial cannot smuggle a rule.
-    const sent = await controlResponses(PORT);
+    const sent = await controlResponses(server.port);
     expect(sent).toEqual([{ behavior: "deny", message: "The owner denied this request." }]);
     await page.close();
   });

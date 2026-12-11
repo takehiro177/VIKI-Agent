@@ -1,7 +1,7 @@
 /** Bot profile settings shots from the synthetic scratch server and real app bundle.
  *
- * Run from frontend/ with the installed `vitest.shots.config.ts`, a fresh build, and port 8765
- * free. No provider request is made. PNGs land in `test-results/bot-settings/`.
+ * Run from frontend/ with the installed `vitest.shots.config.ts`, and a fresh build (the server
+ * takes a free port). No provider request is made. PNGs land in `test-results/bot-settings/`.
  */
 // @ts-expect-error this shots module owns its output directory
 import { mkdirSync } from "node:fs";
@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { SettingsView } from "../src/clients/app/shellApi";
 import { blankProfileDocument } from "../src/clients/profiles/profileApi";
 import { appUrl, launchEdge, TEST_TOKEN } from "./harness";
-import { ORIGIN, type Server, startServer } from "./server";
+import { type Server, startServer } from "./server";
 import { navigateSidebar } from "./sidebar-navigation";
 
 const OUT = "test-results/bot-settings";
@@ -33,6 +33,12 @@ type State = (typeof STATES)[number];
 type Theme = (typeof THEMES)[number];
 
 let browser: Browser | undefined;
+/** The server of the state being shot; each state starts its own on a free port. */
+let current: Server | undefined;
+function running(): Server {
+  if (!current) throw new Error("the server did not start");
+  return current;
+}
 const written = new Set<string>();
 
 beforeAll(async () => {
@@ -92,11 +98,12 @@ async function postProfile(profileId: string, cannotApply: boolean): Promise<voi
   document.runtime.model = "sonnet";
   document.runtime.permission_mode = "plan";
   if (cannotApply) document.tools.required = ["Bash"];
-  const response = await fetch(`${ORIGIN}/api/v2/profiles`, {
+  const { origin } = running();
+  const response = await fetch(`${origin}/api/v2/profiles`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${TEST_TOKEN}`,
-      origin: ORIGIN,
+      origin,
       "content-type": "application/json",
     },
     body: JSON.stringify({ profile_id: profileId, command_id: crypto.randomUUID(), document }),
@@ -105,17 +112,18 @@ async function postProfile(profileId: string, cannotApply: boolean): Promise<voi
 }
 
 async function persistAppearanceSettings(theme: Theme, scale: number): Promise<void> {
+  const { origin } = running();
   const headers = {
     authorization: `Bearer ${TEST_TOKEN}`,
-    origin: ORIGIN,
+    origin,
     "content-type": "application/json",
   };
-  const currentResponse = await fetch(`${ORIGIN}/api/v2/settings`, { headers });
+  const currentResponse = await fetch(`${origin}/api/v2/settings`, { headers });
   if (!currentResponse.ok)
     throw new Error(`Synthetic settings read answered ${currentResponse.status}.`);
   const current = (await currentResponse.json()) as SettingsView;
   const commandId = crypto.randomUUID();
-  const savedResponse = await fetch(`${ORIGIN}/api/v2/settings`, {
+  const savedResponse = await fetch(`${origin}/api/v2/settings`, {
     method: "PATCH",
     headers,
     body: JSON.stringify({
@@ -156,7 +164,7 @@ async function openSettings(
         new URL(response.url()).pathname === "/api/v2/settings" &&
         response.request().method() === "GET",
     );
-    await page.goto(appUrl());
+    await page.goto(appUrl(running().port));
     await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
     await settingsRead;
     await page.waitForFunction(
@@ -513,6 +521,7 @@ describe("Bot settings", { concurrent: false }, () => {
           bots: true,
           fixture: "tests/fixtures/claude/text-two-turns.jsonl",
         });
+        current = server;
       });
 
       afterAll(async () => {

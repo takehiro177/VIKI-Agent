@@ -8,14 +8,14 @@
  * (`appearance.ts`) and leaves `appearance.css`'s own rule to do the rest; that the settings
  * control really reaches it is proved end to end in `e2e/scenarios/shell/settings.test.ts`.
  *
- * Run from frontend/ (binds 8765; check it is free first):
+ * Run from frontend/ (the server starts on a free port):
  *   npx vitest run -c vitest.e2e.config.ts e2e/scenarios/shell/narrow-views.test.ts
  */
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { SettingsView } from "../../../src/clients/app/shellApi";
 import { appUrl, launchEdge } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 let browser: Browser | undefined;
 let server: Server | undefined;
@@ -37,9 +37,10 @@ async function openApp(
   fontScale = 1,
 ): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
+  if (!server) throw new Error("the server did not start");
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
   // Keep the initial setting and the measured scale equal; its delayed commit must not undo zoom.
-  await page.route(`${ORIGIN}/api/v2/settings`, async (route) => {
+  await page.route(`${server.origin}/api/v2/settings`, async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch();
     const settings = (await response.json()) as SettingsView;
@@ -61,7 +62,7 @@ async function openApp(
   const capabilities = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/v2/capabilities",
   );
-  await page.goto(appUrl());
+  await page.goto(appUrl(server.port));
   await page.waitForSelector('[data-region="shell"]');
   await capabilities;
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));

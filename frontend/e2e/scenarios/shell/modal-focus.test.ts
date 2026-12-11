@@ -2,7 +2,7 @@
 import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge } from "../../harness";
-import { PORT, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 
 let server: Server | undefined;
 let browser: Browser | undefined;
@@ -19,9 +19,10 @@ test.each([1440, 400])(
   "search contains focus and restores its opener at %i CSS pixels",
   async (width) => {
     if (!browser) throw new Error("missing browser");
+    if (!server) throw new Error("missing server");
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     try {
-      await page.goto(appUrl(PORT));
+      await page.goto(appUrl(server.port));
       const box = page.getByLabel("Message", { exact: true });
       await box.focus();
       await page.keyboard.press("Control+k");

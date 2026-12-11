@@ -6,11 +6,15 @@ import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { blankProfileDocument } from "../../../src/clients/profiles/profileApi";
 import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
 let server: Server | undefined;
 let browser: Browser | undefined;
+function running(): Server {
+  if (!server) throw new Error("Server did not start");
+  return server;
+}
 const INSTRUCTIONS = "You are the synthetic Bot.";
 const INDEX = "MEMORY.md";
 const TOPIC = "topics/decisions.md";
@@ -37,11 +41,13 @@ afterAll(async () => {
 });
 
 async function privateJson(path: string, payload?: object): Promise<Record<string, unknown>> {
-  const response = await fetch(`${ORIGIN}${path}`, {
+  const response = await fetch(`${running().origin}${path}`, {
     method: payload === undefined ? "GET" : "POST",
     headers: {
       authorization: `Bearer ${TEST_TOKEN}`,
-      ...(payload === undefined ? {} : { origin: ORIGIN, "content-type": "application/json" }),
+      ...(payload === undefined
+        ? {}
+        : { origin: running().origin, "content-type": "application/json" }),
     },
     ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   });
@@ -161,7 +167,7 @@ async function createBot(name: string): Promise<{
       known = resolve;
     }),
   );
-  await page.goto(appUrl());
+  await page.goto(appUrl(running().port));
   await page.locator('[data-region="shell"]').waitFor();
   await navigateSidebar(page, "Bots");
   await page.getByRole("button", { name: "New Bot", exact: true }).click();

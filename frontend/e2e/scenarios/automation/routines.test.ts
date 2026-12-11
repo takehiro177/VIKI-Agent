@@ -20,14 +20,14 @@
  * Nothing here is live: the CLI is the replay fake and the vault, home and data folder are the
  * scratch ones.
  *
- * Run from frontend/ (binds 8765; check it is free first):
+ * Run from frontend/ (binds a free port):
  *   npm run e2e -- e2e/scenarios/automation/routines.test.ts
  */
 import type { Browser, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import type { ProfileDocumentV1 } from "../../../src/clients/profiles/profileApi";
 import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
-import { ORIGIN, type Server, startServer } from "../../server";
+import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
 const NAME = "Morning check";
@@ -78,12 +78,12 @@ const PROFILE: ProfileDocumentV1 = {
 };
 
 /** `profileApi.create`'s request, sent from node: a non-GET carries the page's own Origin. */
-async function createProfile(): Promise<void> {
-  const response = await fetch(`${ORIGIN}/api/v2/profiles`, {
+async function createProfile(started: Server): Promise<void> {
+  const response = await fetch(`${started.origin}/api/v2/profiles`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${TEST_TOKEN}`,
-      Origin: ORIGIN,
+      Origin: started.origin,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
@@ -97,11 +97,11 @@ async function createProfile(): Promise<void> {
   }
 }
 
-async function openRoutines(): Promise<Page> {
+async function openRoutines(started: Server): Promise<Page> {
   if (!browser) throw new Error("Edge did not launch");
   // A ja-JP context, yet English copy: the UI is English only.
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "ja-JP" });
-  await page.goto(appUrl());
+  await page.goto(appUrl(started.port));
   await page.waitForSelector('[data-region="shell"]');
   await navigateSidebar(page, "Routines");
   await page.getByRole("heading", { level: 1, name: "Routines" }).waitFor();
@@ -110,8 +110,8 @@ async function openRoutines(): Promise<Page> {
 
 test("a manual routine is created with its rehearsal, listed in the rail with no planned row, and paused with the rest", async () => {
   server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
-  await createProfile();
-  const page = await openRoutines();
+  await createProfile(server);
+  const page = await openRoutines(server);
 
   // Create: a manual routine on the profile and the active workspace.
   await page.getByRole("button", { name: "New routine" }).click();

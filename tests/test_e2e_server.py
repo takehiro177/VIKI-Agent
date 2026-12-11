@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import json
+import os
+import socket
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from starlette.testclient import TestClient
 
-from viki_agent import config, protection
+from viki_agent import __main__ as launcher
+from viki_agent import config, protection, server
 from viki_agent.voice import voice_models
 
 REPO = Path(__file__).resolve().parents[1]
@@ -29,6 +36,9 @@ def _synthetic_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(harness.os, "environ", {"USERPROFILE": str(tmp_path / "home")})
     monkeypatch.setattr(harness.winproc, "run", _forbid_process)
     monkeypatch.setattr(harness.winproc, "spawn", _forbid_process)
+    # A run off config.PORT replaces these two on the server module; put the product's back.
+    monkeypatch.setattr(server, "ALLOWED_HOSTS", server.ALLOWED_HOSTS)
+    monkeypatch.setattr(server, "ORIGINS", server.ORIGINS)
 
 
 def _forbid_process(*_args: Any, **_kwargs: Any) -> Any:
@@ -572,3 +582,348 @@ def test_the_bound_socket_is_the_one_uvicorn_serves(
 
     assert calls["listen_args"] == (harness.config.HOST, harness.config.PORT)
     assert calls["run_kwargs"] == {"sockets": [calls["listen_socket"]]}
+
+
+# --- a free port, for the scratch server only ---------------------------------------------------
+
+PRODUCT_HOSTS = frozenset({"127.0.0.1:8765", "localhost:8765"})
+PRODUCT_ORIGINS = frozenset({"http://127.0.0.1:8765", "http://localhost:8765"})
+# The port the faked `_listen` reports for `--port 0`. Nothing binds it: no test here serves.
+FREE_PORT = 50123
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        (["--port", "0"], "--port 0 needs --scratch"),
+        (["--port", "8766"], "--port 8766 needs --scratch"),
+        (["--port", "70000", "--scratch"], "--port 70000 is outside 0-65535"),
+        (["--port", "-1", "--scratch"], "--port -1 is outside 0-65535"),
+    ],
+)
+def test_a_port_off_the_default_needs_scratch_and_binds_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    options: list[str],
+    error: str,
+) -> None:
+    """Without --scratch this script serves the owner's real data folder; the fixed port is what
+    stops it starting beside the owner's running app. A value no socket can bind is refused on
+    one line too, not with a traceback from bind()."""
+    monkeypatch.setattr(harness, "_listen", _forbid_process)
+    monkeypatch.setattr(harness, "_scratch", _forbid_process)
+    monkeypatch.setattr(harness.config, "load", _forbid_process)
+    monkeypatch.setenv("VIKI_TEST_TOKEN", "synthetic-token")
+
+    assert harness.main(options) == 2
+
+    captured = capsys.readouterr()
+    assert captured.err.strip() == error + "."
+    assert captured.out == ""
+    assert server.ALLOWED_HOSTS == PRODUCT_HOSTS
+    assert server.ORIGINS == PRODUCT_ORIGINS
+
+
+@pytest.mark.parametrize("options", [[], ["--port", "8765"]], ids=["implicit", "explicit"])
+def test_a_default_port_run_prints_bare_listening_and_uses_the_scratch_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    options: list[str],
+) -> None:
+    scratch = tmp_path / "scratch"
+    cfg = _config(scratch)
+    calls = _capture_assembly(monkeypatch, cfg, cast(Path, cfg.vault))
+    cleanup_targets: list[Path] = []
+    monkeypatch.setattr(harness, "SCRATCH", scratch)
+    monkeypatch.setattr(
+        harness.shutil, "rmtree", lambda path, **_kwargs: cleanup_targets.append(path)
+    )
+    monkeypatch.setenv("VIKI_TEST_TOKEN", "synthetic-token")
+
+    assert harness.main(["--scratch", *options]) == 0
+
+    assert capsys.readouterr().out == "listening\n"
+    assert cleanup_targets == [scratch]
+    assert calls["env"]["VIKI_DATA_DIR"] == str(scratch / "data")
+    assert calls["listen_args"] == (config.HOST, config.PORT)
+    assert calls["uvicorn"].port == config.PORT
+    assert server.ALLOWED_HOSTS == PRODUCT_HOSTS
+    assert server.ORIGINS == PRODUCT_ORIGINS
+
+
+def test_a_run_that_asked_for_a_free_port_is_never_a_default_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Per-port mode follows the request: even if the OS handed `--port 0` config.PORT, the run
+    keeps to its own port folder and never clears the whole scratch root."""
+    scratch = tmp_path / "scratch"
+    cfg = _config(scratch)
+    _capture_assembly(monkeypatch, cfg, cast(Path, cfg.vault))
+    cleanup_targets: list[Path] = []
+    monkeypatch.setattr(harness, "SCRATCH", scratch)
+    monkeypatch.setattr(
+        harness, "_listen", lambda *_args: SimpleNamespace(getsockname=lambda: ("", config.PORT))
+    )
+    monkeypatch.setattr(
+        harness.shutil, "rmtree", lambda path, **_kwargs: cleanup_targets.append(path)
+    )
+    monkeypatch.setenv("VIKI_TEST_TOKEN", "synthetic-token")
+
+    assert harness.main(["--port", "0", "--scratch"]) == 0
+
+    root = scratch / str(config.PORT)
+    assert cleanup_targets == [root]
+    line = capsys.readouterr().out.strip()
+    assert line == f"listening {json.dumps({'port': config.PORT, 'scratch': str(root)})}"
+
+
+def _free_port_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]
+) -> dict[str, Any]:
+    """`main --port 0 --scratch` through the real assembly, `create_app` and
+    `create_recovery_app`: only the socket, the version probes, the browser lookup and uvicorn's
+    serving are stand-ins."""
+    calls: dict[str, Any] = {}
+    sock = SimpleNamespace(getsockname=lambda: (config.HOST, FREE_PORT))
+    static = tmp_path / "static"
+    static.mkdir()
+
+    def uvicorn_server(uvi_config: Any) -> Any:
+        calls["uvicorn"] = uvi_config
+        return SimpleNamespace(run=lambda **kwargs: calls.update(run_kwargs=kwargs))
+
+    monkeypatch.setattr(harness, "SCRATCH", tmp_path / "viki-e2e")
+    monkeypatch.setattr(harness, "STATIC_DIR", static)
+    monkeypatch.setattr(harness, "_listen", lambda *_args: sock)
+    monkeypatch.setattr(harness.config, "_browser_for", lambda *_args: (None, ""))
+    monkeypatch.setattr(harness, "cli_version", lambda _argv: "2.1.259")
+    monkeypatch.setattr(launcher, "cli_version", lambda _argv: "2.1.259")
+    monkeypatch.setattr(harness.uvicorn, "Server", uvicorn_server)
+    monkeypatch.setenv("VIKI_TEST_TOKEN", "synthetic-token")
+
+    assert harness.main(["--port", "0", "--scratch", *options]) == 0
+
+    assert calls["run_kwargs"] == {"sockets": [sock]}
+    return calls
+
+
+@pytest.mark.parametrize("options", [[], ["--damaged-store"]], ids=["normal", "recovery"])
+def test_a_free_port_run_admits_its_own_port_and_refuses_the_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    options: list[str],
+) -> None:
+    calls = _free_port_run(tmp_path, monkeypatch, options)
+
+    app = calls["uvicorn"].app
+    paths = {getattr(route, "path", None) for route in app.routes}
+    # Which of the two apps was built: only the ordinary one carries the harness's own routes.
+    assert ("/api/e2e/opened" in paths) is (options == [])
+    assert calls["uvicorn"].port == FREE_PORT
+    client = TestClient(app, base_url=f"http://127.0.0.1:{FREE_PORT}")
+    for host in (f"127.0.0.1:{FREE_PORT}", f"localhost:{FREE_PORT}"):
+        response = client.get("/api/v2/capabilities", headers={"host": host})
+        assert response.status_code == 401, host  # past the Host check, stopped by the token
+    for host in ("127.0.0.1:8765", "localhost:8765", f"evil.example:{FREE_PORT}"):
+        response = client.get("/api/v2/capabilities", headers={"host": host})
+        assert (response.status_code, response.text) == (400, "Bad Host header"), host
+    assert {f"http://127.0.0.1:{FREE_PORT}", f"http://localhost:{FREE_PORT}"} == server.ORIGINS
+    root = tmp_path / "viki-e2e" / str(FREE_PORT)
+    line = capsys.readouterr().out.strip().splitlines()[-1]
+    word, _, ready = line.partition(" ")
+    assert word == "listening"
+    assert json.loads(ready) == {"port": FREE_PORT, "scratch": str(root)}
+    assert os.environ["VIKI_DATA_DIR"] == str(root / "data")
+
+
+def test_the_launcher_never_widens_the_product_hosts() -> None:
+    """Only this harness, in scratch mode, may replace the Host and Origin sets; the product's
+    own entry point must never assign them."""
+    names = {"ALLOWED_HOSTS", "ORIGINS"}
+
+    def widens(source: str) -> bool:
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Constant) and node.value in names:
+                return True  # setattr(server, "ORIGINS", ...) and the like
+            if isinstance(node, ast.Attribute | ast.Name) and isinstance(
+                node.ctx, ast.Store | ast.Del
+            ):
+                target = node.attr if isinstance(node, ast.Attribute) else node.id
+                if target in names:
+                    return True
+        return False
+
+    assert widens("server.ALLOWED_HOSTS = frozenset()")
+    assert widens("setattr(server, 'ORIGINS', frozenset())")
+    assert not widens("hosts = server.ALLOWED_HOSTS")
+    main_py = REPO / "src" / "viki_agent" / "__main__.py"
+    assert not widens(main_py.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("50123", True),
+        ("1", True),
+        ("65535", True),
+        ("0", False),
+        ("65536", False),
+        ("050123", False),
+        ("5012a", False),
+        ("notes", False),
+        ("١٢٣", False),  # Arabic-Indic digits: str.isdigit() says yes
+    ],
+)
+def test_only_a_port_number_directly_under_scratch_names_a_port_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, expected: bool
+) -> None:
+    scratch = tmp_path / "viki-e2e"
+    monkeypatch.setattr(harness, "SCRATCH", scratch)
+
+    assert harness._is_port_folder(scratch / name) is expected  # pyright: ignore[reportPrivateUsage]
+    assert not harness._is_port_folder(scratch / "data" / name)  # pyright: ignore[reportPrivateUsage]
+    assert not harness._is_port_folder(tmp_path / name)  # pyright: ignore[reportPrivateUsage]
+
+
+@contextmanager
+def _loopback(*, listening: bool) -> Iterator[int]:
+    """A loopback port this test holds, listening or only bound; either way nobody else can bind
+    it meanwhile."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind((config.HOST, 0))
+        if listening:
+            sock.listen()
+        yield sock.getsockname()[1]
+    finally:
+        sock.close()
+
+
+def _released_port() -> int:
+    """A loopback port that was bound and released, never listened on: free to bind again."""
+    with _loopback(listening=False) as port:
+        return port
+
+
+def test_a_second_run_keeps_the_folder_of_a_run_whose_port_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two scratch servers at once: the second one's reaping leaves the first one's folder, whose
+    port still answers, exactly as it was, and each run gets its own folder."""
+    scratch = tmp_path / "viki-e2e"
+    monkeypatch.setattr(harness, "SCRATCH", scratch)
+    scratch_of = harness._scratch  # pyright: ignore[reportPrivateUsage]
+    with _loopback(listening=True) as first, _loopback(listening=True) as second:
+        scratch_of(scratch / str(first), "")
+        marker = scratch / str(first) / "vault" / "marker.md"
+        marker.write_text("the first run's\n", encoding="utf-8")
+
+        scratch_of(scratch / str(second), "")
+
+        assert marker.read_text(encoding="utf-8") == "the first run's\n"
+        assert (scratch / str(second) / "vault" / "CLAUDE.md").is_file()
+        assert os.environ["VIKI_DATA_DIR"] == str(scratch / str(second) / "data")
+
+
+@pytest.mark.parametrize("listening", [True, False], ids=["listening", "bound"])
+def test_a_per_port_run_keeps_a_folder_whose_port_is_still_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listening: bool
+) -> None:
+    """A held port is a live run, whether or not it accepts yet: the probe binds, and a bind
+    that fails keeps the folder."""
+    scratch = tmp_path / "viki-e2e"
+    monkeypatch.setattr(harness, "SCRATCH", scratch)
+    with _loopback(listening=listening) as held, _loopback(listening=True) as own:
+        (scratch / str(held) / "data").mkdir(parents=True)
+
+        harness._scratch(scratch / str(own), "")  # pyright: ignore[reportPrivateUsage]
+
+        assert (scratch / str(held) / "data").is_dir()
+
+
+def test_a_per_port_run_removes_only_port_folders_whose_port_is_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scratch = tmp_path / "viki-e2e"
+    monkeypatch.setattr(harness, "SCRATCH", scratch)
+    gone = _released_port()
+    with _loopback(listening=True) as own:
+        (scratch / str(gone) / "data").mkdir(parents=True)
+        kept = [scratch / "notes", scratch / f"0{gone}", scratch / "99999"]
+        for folder in kept:
+            folder.mkdir()
+        loose = scratch / "4242"
+        loose.write_text("a file, not a folder\n", encoding="utf-8")
+
+        harness._scratch(scratch / str(own), "")  # pyright: ignore[reportPrivateUsage]
+
+        assert not (scratch / str(gone)).exists()
+        assert [folder for folder in kept if not folder.is_dir()] == []
+        assert loose.read_text(encoding="utf-8") == "a file, not a folder\n"
+        assert (scratch / str(own) / "vault" / "CLAUDE.md").is_file()
+
+
+def _link(link: Path, target: Path, kind: str) -> None:
+    if kind == "junction":
+        if sys.platform != "win32":
+            pytest.skip("junctions are Windows-only")
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+        return
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("this machine may not create directory symlinks")
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+def test_a_per_port_run_never_follows_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """A port-named link under SCRATCH is neither reaped through nor used as this run's folder:
+    what it points at is someone else's."""
+    scratch = tmp_path / "viki-e2e"
+    outside = tmp_path / "outside"
+    (outside / "data").mkdir(parents=True)
+    (outside / "keep.md").write_text("not the harness's\n", encoding="utf-8")
+    scratch.mkdir()
+    monkeypatch.setattr(harness, "SCRATCH", scratch)
+    scratch_of = harness._scratch  # pyright: ignore[reportPrivateUsage]
+    gone = _released_port()  # free, so only the link check keeps this folder
+    with _loopback(listening=True) as own:
+        _link(scratch / str(gone), outside, kind)
+        _link(scratch / str(own), outside, kind)
+
+        with pytest.raises(ValueError, match="unsafe per-port scratch folder"):
+            scratch_of(scratch / str(own), "")
+        (scratch / str(own)).unlink()  # the link only; Windows removes a directory link too
+        scratch_of(scratch / str(own), "")
+
+        assert (outside / "keep.md").read_text(encoding="utf-8") == "not the harness's\n"
+        assert sorted(path.name for path in outside.iterdir()) == ["data", "keep.md"]
+        assert os.path.lexists(scratch / str(gone))
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+def test_a_per_port_run_refuses_a_scratch_root_that_is_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """With SCRATCH itself a link, `SCRATCH/<port>` and its resolved form agree, so the direct-
+    child check alone would pass and clear `<target>/<port>`; the run refuses instead."""
+    scratch = tmp_path / "viki-e2e"
+    outside = tmp_path / "outside"
+    monkeypatch.setattr(harness, "SCRATCH", scratch)
+    with _loopback(listening=True) as own:
+        keep = outside / str(own) / "keep.md"
+        keep.parent.mkdir(parents=True)
+        keep.write_text("not the harness's\n", encoding="utf-8")
+        _link(scratch, outside, kind)
+
+        with pytest.raises(ValueError, match="unsafe per-port scratch folder"):
+            harness._scratch(scratch / str(own), "")  # pyright: ignore[reportPrivateUsage]
+
+        assert keep.read_text(encoding="utf-8") == "not the harness's\n"
+        assert sorted(path.name for path in outside.iterdir()) == [str(own)]

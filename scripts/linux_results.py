@@ -80,7 +80,7 @@ _VITEST_STEPS: dict[tuple[str, str], tuple[str, str]] = {
 
 # Mandatory steps in scripts/linux/run.sh order; reruns may immediately follow their own step.
 _SUITE_STEPS = {
-    "check": ("setup", "python", "lint", "typecheck", "unit", "build"),
+    "check": ("setup", "python", "lint", "docs", "typecheck", "unit", "build"),
     "e2e": ("setup", "e2e"),
     "desktop": ("setup", "lint", "test", "smoke", "e2e"),
     "package": ("setup", "dist", "packaged-test"),

@@ -11,6 +11,12 @@ is built with, the one the presence tracker's focus times use too, so the two co
 State follows the window's `derivedState` (`frontend/src/state/liveNow.ts`) without "unseen":
 an open card is `needs`; a running turn or a background agent is `working`; an error or a last
 turn that failed is `failed`; a last turn that succeeded is `done`; anything else is `ready`.
+
+The loop record counts, per top-level shell command, the results that failed (`is_error`) since
+the last reset: a turn's start or end, the chat's close, a steer that started, or the start of any
+edit tool. A command is known by `hash((tool, head, rest))` of its row, an int that stays in the
+record; its text is not kept. A success of that command drops its count. When a count reaches
+`LOOP_REPEATS`, `looping_since` and `looping_last` give the picture its `looping` flag.
 """
 
 from __future__ import annotations
@@ -20,7 +26,12 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
-from viki_agent.decision_loop.picture import CONTEXT_FULL_PERCENT, ChatFacts
+from viki_agent.decision_loop.picture import (
+    CONTEXT_FULL_PERCENT,
+    LOOP_FRESH_S,
+    LOOP_REPEATS,
+    ChatFacts,
+)
 
 # Far more chats than one person runs at once; the cap only bounds memory.
 MAX_CHATS = 64
@@ -28,9 +39,17 @@ MAX_CHATS = 64
 CLOSED_TTL_S = 1800
 # Decision wakes at most this often for a chat's flag change; its own cadence covers the rest.
 WAKE_GAP_S = 30
+# `mapper.ROW_REST_LIMIT` (a test pins it): a row field this long was cut, so it is not compared.
+ROW_LIMIT = 160
+# The most awaited shell calls, and the most failing commands, one chat's loop record keeps.
+MAX_LOOP_KEYS = 16
 
 _TURN_RESULTS = ("success", "cancelled", "error")
 _WAKE_TYPES = ("turn.done", "error", "session.closed")
+# The tools whose row holds the whole command (`mapper.tool_row`), so two calls compare.
+_SHELLS = ("Bash", "PowerShell")
+# `catalog.WRITE_TOOLS` (a test pins it): a start of one resets the loop record.
+_EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
 
 @dataclass(slots=True)
@@ -48,6 +67,12 @@ class _Chat:
     model: str | None = None
     closed_at: float | None = None
     error: str | None = None
+    # The loop record: block id → digest of a top-level shell call awaiting its result, and
+    # digest → failed results since the last reset.
+    pending: dict[str, int] = field(default_factory=dict)
+    fails: dict[int, int] = field(default_factory=dict)
+    looping_since: float | None = None
+    looping_last: float | None = None
 
 
 def _int(value: object) -> int | None:
@@ -76,6 +101,58 @@ def _flags(chat: _Chat) -> tuple[bool, bool]:
     return _state(chat) == "failed", percent is not None and percent >= CONTEXT_FULL_PERCENT
 
 
+def _reset_loop(chat: _Chat) -> None:
+    chat.pending.clear()
+    chat.fails.clear()
+    chat.looping_since = None
+    chat.looping_last = None
+
+
+def _make_room(record: dict[Any, int], key: object) -> None:
+    """Drop the oldest key when a new `key` would pass `MAX_LOOP_KEYS`."""
+    if key not in record and len(record) >= MAX_LOOP_KEYS:
+        del record[next(iter(record))]
+
+
+def _tool_started(chat: _Chat, data: Mapping[str, Any]) -> None:
+    tool = data.get("tool")
+    if tool in _EDITS:  # a subagent's edit changes files too
+        _reset_loop(chat)
+        return
+    block_id = _text(data.get("block_id"))
+    row = data.get("row")
+    if tool not in _SHELLS or data.get("parent_id") != "" or block_id is None:
+        return
+    if not isinstance(row, Mapping):
+        return
+    head, rest = _text(row.get("head")), _text(row.get("rest"))
+    if not head or rest is None or len(head) >= ROW_LIMIT or len(rest) >= ROW_LIMIT:
+        return
+    _make_room(chat.pending, block_id)
+    chat.pending[block_id] = hash((tool, head, rest))
+
+
+def _tool_done(chat: _Chat, data: Mapping[str, Any], mono: float) -> None:
+    block_id = _text(data.get("block_id"))
+    digest = None if block_id is None else chat.pending.pop(block_id, None)
+    if digest is None:
+        return
+    is_error = data.get("is_error")
+    if is_error is True:
+        _make_room(chat.fails, digest)
+        count = chat.fails[digest] = chat.fails.get(digest, 0) + 1
+        if count >= LOOP_REPEATS:
+            last = chat.looping_last
+            if chat.looping_since is None or last is None or mono - last >= LOOP_FRESH_S:
+                chat.looping_since = mono
+            chat.looping_last = mono
+    elif is_error is False:
+        chat.fails.pop(digest, None)
+        if all(count < LOOP_REPEATS for count in chat.fails.values()):
+            chat.looping_since = None
+            chat.looping_last = None
+
+
 def _fold(chat: _Chat, kind: str, data: Mapping[str, Any], mono: float) -> None:
     if kind == "session.started" or kind == "status":
         mode = _text(data.get("mode"))
@@ -88,7 +165,16 @@ def _fold(chat: _Chat, kind: str, data: Mapping[str, Any], mono: float) -> None:
     elif kind == "turn.started":
         chat.turn_since = mono
         chat.error = None
+        _reset_loop(chat)
+    elif kind == "tool.started":
+        _tool_started(chat, data)
+    elif kind == "tool.done":
+        _tool_done(chat, data, mono)
+    elif kind == "steer.ended":
+        if data.get("outcome") == "started":  # the owner stepped in
+            _reset_loop(chat)
     elif kind == "turn.done":
+        _reset_loop(chat)
         status = data.get("status")
         if status in _TURN_RESULTS:
             chat.turn_result = status
@@ -119,6 +205,7 @@ def _fold(chat: _Chat, kind: str, data: Mapping[str, Any], mono: float) -> None:
         if data.get("recoverable") is False and code is not None:
             chat.error = code
     elif kind == "session.closed":
+        _reset_loop(chat)
         chat.cards = {}
         chat.agents = 0
         chat.closed_at = mono
@@ -205,4 +292,6 @@ def _facts(session_id: str, chat: _Chat) -> ChatFacts:
         model=chat.model,
         closed=chat.closed_at is not None,
         error=chat.error,
+        looping_since=chat.looping_since,
+        looping_last=chat.looping_last,
     )

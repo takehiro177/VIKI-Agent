@@ -81,6 +81,11 @@ keep_report() {
   as_user cat "$REPORTS/$1" > "$OUT/$1" || rm -f "$OUT/$1"
 }
 
+# Copies the file $1 (any path) to /out/$2 the same way.
+keep_report_file() {
+  as_user cat "$1" > "$OUT/$2" || rm -f "$OUT/$2"
+}
+
 # pytest's lastfailed cache as /out/$1, read the same way; {} when pytest left none.
 keep_lastfailed() {
   as_user cat "$WORK/.pytest_cache/v/cache/lastfailed" > "$OUT/$1" 2>/dev/null || printf '{}' > "$OUT/$1"
@@ -102,7 +107,13 @@ check_setup() {
 }
 
 check_python() {
-  as_user uv run --locked python scripts/check.py --py
+  # Both sides run this file from the image. A base tree from before check.py reran failures
+  # rejects the flag, and reruns nothing, so it needs none.
+  if grep -q -- '--no-rerun' "$WORK/scripts/check.py"; then
+    as_user uv run --locked python scripts/check.py --py --no-rerun
+  else
+    as_user uv run --locked python scripts/check.py --py
+  fi
 }
 
 check_python_rerun() {
@@ -111,6 +122,10 @@ check_python_rerun() {
 
 check_lint() {
   cd "$WORK/frontend" && as_user npm run lint
+}
+
+check_docs() {
+  cd "$WORK/frontend" && as_user npm run test:docs
 }
 
 check_typecheck() {
@@ -136,7 +151,8 @@ e2e_setup() {
 }
 
 e2e_e2e() {
-  cd "$WORK/frontend" && as_user npm run e2e -- --reporter=dot --reporter=json --outputFile="$REPORTS/e2e.json"
+  # VIKI_E2E_ONLY (set by linux_check.py --only, a validated e2e/... path) narrows the run to one file.
+  cd "$WORK/frontend" && as_user npm run e2e -- ${VIKI_E2E_ONLY:+"$VIKI_E2E_ONLY"} --reporter=dot --reporter=json --outputFile="$REPORTS/e2e.json"
 }
 
 e2e_e2e_rerun() {
@@ -247,6 +263,7 @@ case "$SUITE" in
   check)
     run_step setup check_setup || exit 0
     run_step python check_python
+    keep_report_file "$WORK/.check/pytest.xml" pytest.xml
     keep_lastfailed pytest-first.json
     first="$(cat "$OUT/pytest-first.json" 2>/dev/null || echo '{}')"
     if [ "$first" != '{}' ]; then
@@ -254,6 +271,7 @@ case "$SUITE" in
       keep_lastfailed pytest-still.json
     fi
     run_step lint check_lint
+    run_step docs check_docs
     run_step typecheck check_typecheck
     run_step unit check_unit
     keep_report unit.json

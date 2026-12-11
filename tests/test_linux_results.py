@@ -44,7 +44,7 @@ def _step(name: str, exit_code: int, seconds: int = 1) -> dict[str, object]:
 
 
 SUITE_STEPS = {
-    "check": ("setup", "python", "lint", "typecheck", "unit", "build"),
+    "check": ("setup", "python", "lint", "docs", "typecheck", "unit", "build"),
     "e2e": ("setup", "e2e"),
     "desktop": ("setup", "lint", "test", "smoke", "e2e"),
     "package": ("setup", "dist", "packaged-test"),
