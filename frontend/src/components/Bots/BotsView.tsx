@@ -206,8 +206,6 @@ export function BotsView({
   const scope = `${selectedId ?? (shownSeat ? `seat:${shownSeat}` : "")}:${activeWorkspaceId}`;
   const current = useRef(scope);
   current.current = scope;
-  // An action is judged only against a Bot read in this selection; valid() refuses anything else.
-  const admitted = verifiedScope === scope;
   // The caller passes a new arrow each render; reading it through a ref keeps the effect keyed on
   // the list alone, so a caller that sets state in the callback cannot loop.
   const botsChanged = useRef(onBotsChanged);
@@ -229,6 +227,9 @@ export function BotsView({
     chatStatus: BotDetail["chat_status"];
   } | null>(null);
   if (currentBot.current?.scope !== scope) currentBot.current = null;
+  // An action is judged only against a Bot read since this selection began (currentBot is reset on
+  // a scope change); valid() refuses anything else.
+  const admitted = verifiedScope === scope && currentBot.current?.scope === scope;
   const routineKey = JSON.stringify(
     routines?.snapshot.items.map((item) => [
       item.routine_id,
@@ -792,7 +793,7 @@ export function BotsView({
           <button
             type="button"
             className="btn txt"
-            disabled={busy || adding || !activeWorkspaceId}
+            disabled={busy || adding || !activeWorkspaceId || (selected !== null && !admitted)}
             onClick={reset}
           >
             Reset Bots in this vault

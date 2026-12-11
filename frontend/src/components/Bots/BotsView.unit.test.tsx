@@ -968,6 +968,67 @@ describe("BotsView", () => {
     expect(screen.queryByText(/This Bot changed/)).toBeNull();
   });
 
+  it("keeps Reset Bots off while a selected Bot's read is held, and on with none selected", async () => {
+    const { api, all } = setup();
+    (api.list as Mock).mockResolvedValue({
+      bots: [],
+      scheduler: { state: "running", attended: true, paused: false },
+    });
+    await click("Refresh Bots");
+    await act(async () => {});
+    const reset = () => screen.getByRole("button", { name: "Reset Bots in this vault" });
+    expect(reset()).toHaveProperty("disabled", false);
+    let read!: (value: BotDetail) => void;
+    api.get.mockImplementation(
+      () =>
+        new Promise((ready) => {
+          read = ready;
+        }),
+    );
+    await click("New Bot");
+    await click("Create Bot");
+    const id = (all.onSelect as Mock).mock.calls[0]?.[0] as string;
+    expect(reset()).toHaveProperty("disabled", true);
+    await act(async () => read(detail({ ...bot, bot_id: id })));
+    expect(reset()).toHaveProperty("disabled", false);
+  });
+
+  it("keeps a returned-to Bot's actions disabled until it is read again", async () => {
+    const other = { ...bot, bot_id: "b2", profile_id: "p2", chat_session_id: "s2" };
+    const { api, all } = setup({ selectedId: "b1" });
+    (api.list as Mock).mockResolvedValue({
+      bots: [
+        bot,
+        {
+          ...other,
+          profile: { ...botProfile, identity: { ...botProfile.identity, name: "Researcher" } },
+        },
+      ],
+      scheduler: { state: "running", attended: true, paused: false },
+    });
+    await click("Refresh Bots");
+    await act(async () => {});
+    const reads: Array<(value: BotDetail) => void> = [];
+    api.get.mockImplementation(
+      () =>
+        new Promise((ready) => {
+          reads.push(ready);
+        }),
+    );
+    await click("Researcher");
+    await click("Planner");
+    const names = ["Open conversation", "New conversation", "Remove Bot"];
+    for (const name of names)
+      expect(screen.getByRole("button", { name })).toHaveProperty("disabled", true);
+    expect(api.chat).not.toHaveBeenCalled();
+    await act(async () => reads[reads.length - 1]?.(detail()));
+    for (const name of names)
+      expect(screen.getByRole("button", { name })).toHaveProperty("disabled", false);
+    await click("Open conversation");
+    expect(all.onOpenChat).toHaveBeenCalledWith(prepared, bot);
+    expect(screen.queryByText(/This Bot changed/)).toBeNull();
+  });
+
   it("opens the existing Bot for a profile and vault without creating a duplicate", async () => {
     const { api, all } = setup();
     await act(async () => {});
