@@ -3,8 +3,9 @@
 A record says when it applies (a line kind, a flag and a minimum age from the line's `since`), its
 steps (each one of `STEP_TYPES`, with parameters from the picture line), its wording slots (code
 fills them from the line's facts), its button labels, a level cap and a cooldown. No code runs per
-action: `candidates` matches every active record against the picture's chat lines. Four are built
-in: a chat left unopened, a stalled chat, a failed chat and a chat nearly out of context.
+action: `candidates` matches every active record against the picture's chat lines. Five are built
+in: a chat left unopened, a stalled chat, a failed chat, a chat nearly out of context and a chat
+that keeps rerunning a failing command.
 
 Names are kept for good. A record is never removed: a retired one keeps its place with status
 "retired", so a stored item, mute, Later mark, learning key or statistic that names it still
@@ -45,7 +46,7 @@ SLOTS = ("wait",)
 # The steps an action may take; any other `contracts.ACTIONS` type fails closed.
 STEP_TYPES = ("open_chat", "draft_chat")
 # Copy of `picture.CHAT_FLAGS`.
-CHAT_FLAGS = ("waiting", "failed", "stalled", "unopened", "context_full")
+CHAT_FLAGS = ("waiting", "failed", "stalled", "looping", "unopened", "context_full")
 # The chat rail marks a finished chat unopened after `picture.UNOPENED_LIMIT_S` (15 minutes) and
 # shows nothing more; two hours is long enough that the result is likely forgotten, not just waiting
 # for the owner's next glance.
@@ -58,6 +59,9 @@ FAILED_LONG = timedelta(hours=1)
 # A context line's `since` is the chat's last event, so an hour of quiet is a chat you left, which
 # the in-view handoff offer no longer covers.
 NEARLY_FULL_QUIET = timedelta(hours=1)
+# What VIKI sees lists a looping chat at once (the chat rail shows it as working); after ten
+# minutes of the same failure an item is worth a badge.
+LOOPING_LONG = timedelta(minutes=10)
 
 _MAX_STEPS = 3
 _MAX_LABEL = 120
@@ -80,6 +84,11 @@ _HANDOFF = (
     "decisions we made, the open questions and the next steps, each as a short list that names "
     "the files and notes it concerns. Reply with the handoff alone, and do not create or change "
     "any file."
+)
+_STEP_BACK = (
+    "You have run the same command several times and it failed each time, with nothing changed "
+    "in between. Stop retrying it. Tell me in a few lines what you tried, what the error says and "
+    "what you think the cause is, then wait for my reply."
 )
 
 
@@ -269,6 +278,23 @@ BUILT_IN: tuple[ActionRecord, ...] = (
         why="Carrying on in a nearly full chat risks losing detail. VIKI can put a message in its "
         "box that asks for a handoff you can take to a fresh chat; you send it.",
         kind="suggest",
+        level_cap="badge",
+        cooldown=timedelta(days=1),
+    ),
+    ActionRecord(
+        name="act_chat_looping",
+        when=When("chat", "looping", LOOPING_LONG),
+        steps=(
+            Step("open_chat", "Open the chat"),
+            Step("draft_chat", "Draft a message to step back", _STEP_BACK),
+        ),
+        title="chat that keeps rerunning a failing command",
+        what="A chat has run the same command again and again with no change, and it has kept "
+        "failing for {wait}.",
+        why="Retrying a failing command with nothing changed in between rarely helps. Open the "
+        "chat to check. VIKI can put a message in its box that asks it to stop and explain; you "
+        "send it.",
+        kind="report",
         level_cap="badge",
         cooldown=timedelta(days=1),
     ),

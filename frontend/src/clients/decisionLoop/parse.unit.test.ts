@@ -182,6 +182,11 @@ describe("parses every example", () => {
       };
       expect(withLines([full])).toEqual([full]);
     });
+    it("keeps a looping chat line and drops an unknown chat flag", () => {
+      const looping = { ...chat, flag: "looping" };
+      expect(withLines([looping])).toEqual([looping]);
+      expect(withLines([{ ...chat, flag: "spinning" }, card])).toEqual([card]);
+    });
     it("keeps each new kind and flag as the wire sends it", () => {
       const open = (type: string, extra: object) => ({
         type,

@@ -551,7 +551,7 @@ export const PICTURE_COUNTS = [
 ] as const;
 export type PictureCount = (typeof PICTURE_COUNTS)[number];
 export const PICTURE_FLAGS = {
-  chat: ["waiting", "failed", "stalled", "unopened", "context_full"],
+  chat: ["waiting", "failed", "stalled", "looping", "unopened", "context_full"],
   terminal: ["waiting", "failed"],
   limit: ["nearly_full"],
   card: ["question", "verdict_fail", "verdict_pass", "needs_you"],

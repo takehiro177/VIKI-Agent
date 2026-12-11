@@ -84,6 +84,10 @@ function flagText(line: PictureLineView, nowMs: number): string {
       return lasted
         ? tf("decision_page.sees.flag.stalled", { for: lasted })
         : t("decision_page.sees.flag.stalled_now");
+    case "looping":
+      return lasted
+        ? tf("decision_page.sees.flag.looping", { for: lasted })
+        : t("decision_page.sees.flag.looping_now");
     case "context_full":
       return line.percent !== null
         ? tf("decision_page.sees.flag.context_full", { percent: line.percent })

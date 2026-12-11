@@ -21,6 +21,7 @@ FIRST = "act_chat_left_unopened"
 STALLED = "act_chat_stalled"
 FAILED = "act_chat_failed"
 NEARLY_FULL = "act_chat_context_nearly_full"
+LOOPING = "act_chat_looping"
 SINCE = datetime(2026, 12, 9, 1, 0, tzinfo=UTC)
 TWO_HOURS = timedelta(hours=2)
 ONE_HOUR = timedelta(hours=1)
@@ -55,7 +56,7 @@ def swap(monkeypatch: pytest.MonkeyPatch, *records: ActionRecord) -> None:
 
 
 def test_the_built_in_records_pass_the_checks() -> None:
-    assert list(action_registry.REGISTRY) == [FIRST, STALLED, FAILED, NEARLY_FULL]
+    assert list(action_registry.REGISTRY) == [FIRST, STALLED, FAILED, NEARLY_FULL, LOOPING]
     first = action_registry.REGISTRY[FIRST]
     assert first.when == When("chat", "unopened", TWO_HOURS)
     assert first.steps == (Step("open_chat", "Open the chat"),)
@@ -102,10 +103,27 @@ def test_the_built_in_records_pass_the_checks() -> None:
     )
     assert (full.kind, full.level_cap, full.cooldown) == ("suggest", "badge", timedelta(days=1))
     assert (full.origin, full.status) == ("built_in", "active")
+    looping = action_registry.REGISTRY[LOOPING]
+    assert looping.when == When("chat", "looping", timedelta(minutes=10))
+    assert [(s.type, s.label) for s in looping.steps] == [
+        ("open_chat", "Open the chat"),
+        ("draft_chat", "Draft a message to step back"),
+    ]
+    assert looping.steps[1].text == (
+        "You have run the same command several times and it failed each time, with nothing "
+        "changed in between. Stop retrying it. Tell me in a few lines what you tried, what the "
+        "error says and what you think the cause is, then wait for my reply."
+    )
+    assert (looping.kind, looping.level_cap, looping.cooldown) == (
+        "report",
+        "badge",
+        timedelta(days=1),
+    )
+    assert (looping.origin, looping.status) == ("built_in", "active")
 
 
 def test_names_are_kept_for_good() -> None:
-    assert {FIRST, STALLED, FAILED, NEARLY_FULL} <= set(action_registry.REGISTRY)
+    assert {FIRST, STALLED, FAILED, NEARLY_FULL, LOOPING} <= set(action_registry.REGISTRY)
 
 
 def test_the_copied_chat_flags_equal_the_pictures() -> None:

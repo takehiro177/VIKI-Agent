@@ -42,6 +42,12 @@ WAIT_LIMIT_S = 600
 UNOPENED_LIMIT_S = 900
 # A running turn with no event for this long, and no card to explain it, has likely hung.
 STALL_LIMIT_S = 1800
+# A shell command that failed this often in a turn, no edit between, is retried without a change;
+# Claude often retries once or twice while it reads the output.
+LOOP_REPEATS = 4
+# `looping` holds while the newest counted failure is younger than this. It is below
+# `STALL_LIMIT_S`, so a chat is not both looping and stalled.
+LOOP_FRESH_S = 600
 # Above the message-draft offer's 70 (`contracts.CONTEXT_NEARLY_FULL`): time to act, not to hint.
 CONTEXT_FULL_PERCENT = 80
 # A terminal that has asked for input this long has outlived a normal quick look.
@@ -57,7 +63,7 @@ MAX_LINES_PER_KIND = 5
 # A page of lines stays short whatever the app holds.
 MAX_LINES = 20
 
-CHAT_FLAGS = ("waiting", "failed", "stalled", "unopened", "context_full")
+CHAT_FLAGS = ("waiting", "failed", "stalled", "looping", "unopened", "context_full")
 CARD_FLAG = "needs_you"
 CHECK_FLAG = "failed"
 TASK_FLAG = "overdue"
@@ -109,8 +115,10 @@ _LIMIT_WINDOWS = ("five_hour", "seven_day")
 class ChatFacts:
     """One chat as the watch holds it. `state` is a `LiveNowState` name (needs, working, failed,
     done, ready); the times are monotonic seconds, None when unknown: `card_since` the oldest open
-    card's, `turn_since` the running turn's start, `turn_ended` the last turn's end and
-    `last_event` the newest event of any kind."""
+    card's, `turn_since` the running turn's start, `turn_ended` the last turn's end,
+    `last_event` the newest event of any kind, `looping_since` when one shell command reached its
+    `LOOP_REPEATS`th failure in this spell and `looping_last` its newest counted failure (both None
+    while no command does)."""
 
     session_id: str
     read_only: bool
@@ -126,6 +134,8 @@ class ChatFacts:
     model: str | None
     closed: bool
     error: str | None
+    looping_since: float | None = None
+    looping_last: float | None = None
 
 
 class ChatSource(Protocol):
@@ -367,6 +377,16 @@ def _chat_flag(
         and mono - last >= STALL_LIMIT_S
     ):
         return "stalled", last
+    since, newest = chat.looping_since, chat.looping_last
+    if (
+        since is not None
+        and newest is not None
+        and chat.turn_since is not None
+        and chat.card_since is None
+        and not chat.closed
+        and mono - newest < LOOP_FRESH_S
+    ):
+        return "looping", since
     if chat.state == "done" and unseen and ended is not None and mono - ended >= UNOPENED_LIMIT_S:
         return "unopened", ended
     if _context_full(chat):

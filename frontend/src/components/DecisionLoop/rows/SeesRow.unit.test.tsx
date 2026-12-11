@@ -244,6 +244,11 @@ describe("SeesRow", () => {
       [{ flag: "failed", state: "failed", since: minutesAgo(25) }, "Failed 25 min ago, not opened"],
       [{ flag: "failed", state: "failed" }, "Failed, not opened"],
       [{ flag: "stalled", state: "working", since: minutesAgo(45) }, "No activity for 45 min"],
+      [
+        { flag: "looping", state: "working", since: minutesAgo(12) },
+        "Rerunning a failing command for 12 min",
+      ],
+      [{ flag: "looping", state: "working" }, "Rerunning a failing command"],
       [{ flag: "context_full", percent: 86 }, "Context 86% full"],
       [{ kind: "card", state: null, flag: "needs_you" }, "Needs you"],
       [{ kind: "check", state: null, flag: "failed" }, "Checks failed"],
