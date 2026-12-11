@@ -311,6 +311,37 @@ describe("shown again", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  test.each([true, false])("checks read once on return, read first: %s", async (listFirst) => {
+    const list = vi.fn().mockResolvedValue([]);
+    const later = deferred<ReviewJson>();
+    const api = stub({
+      review: vi
+        .fn()
+        .mockResolvedValueOnce(review({ entries: [] }))
+        .mockReturnValueOnce(listFirst ? later.promise : Promise.resolve(review({ entries: [] }))),
+    });
+    const el = (shown: boolean) => (
+      <Review
+        api={api}
+        folder={folder()}
+        initialWorktree={null}
+        onOpenUrl={vi.fn()}
+        shown={shown}
+        checks={{ list } as unknown as ChecksApi}
+      />
+    );
+    const { rerender } = render(el(true));
+    await settle();
+    expect(list).toHaveBeenCalledTimes(1);
+    rerender(el(false));
+    rerender(el(true));
+    await settle();
+    later.resolve(review({ entries: [] }));
+    await settle();
+    expect(reviewCalls(api)).toHaveLength(2);
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
   test("a file opened while the return read is in flight stays open", async () => {
     const later = deferred<ReviewJson>();
     const api = stub({

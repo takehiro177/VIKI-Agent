@@ -142,7 +142,8 @@ export function Review({
         if (controller.signal.aborted || (unlessBusy && busy())) return;
         setReview(next);
         setLoadError(null);
-        setAnswers((n) => n + 1);
+        // The panels below read on `shown` themselves; the return read must not make them read twice.
+        if (!unlessBusy) setAnswers((n) => n + 1);
         // A fresh review is reviewed again: nothing stays ticked from the old one.
         setSelected(new Set());
       },
