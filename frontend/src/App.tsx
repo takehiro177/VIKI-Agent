@@ -517,7 +517,7 @@ import {
   workTreeOf,
 } from "./state/sessionRoots";
 import { shareable, sharedIds } from "./state/sharedProjects";
-import { createShellStore, vaultSurfaces } from "./state/shell";
+import { createShellStore, type ReadStatus, vaultSurfaces } from "./state/shell";
 import type { SkillProposalsApi } from "./state/skillProposalsApi";
 import { chatDigest } from "./state/sources";
 import type { GitOperation } from "./state/stage";
@@ -2348,6 +2348,26 @@ export function App({
     refreshRoots(rootsApi, controller.signal).catch(() => {});
     return () => controller.abort();
   }, [rootsApi, sessionsSettled, normalMode]);
+  // e2e `openApp` waits on `data-app-ready`: a failed read and recovery count as settled, and
+  // the flag latches for the page load.
+  useEffect(() => {
+    if (document.documentElement.dataset.appReady) return;
+    const done = (status: ReadStatus) => status === "ready" || status === "error";
+    const shellSettled =
+      shell === undefined ||
+      Boolean(shellSnapshot.recovery) ||
+      shellSnapshot.capabilitiesStatus === "error" ||
+      (shellSnapshot.capabilitiesStatus === "ready" &&
+        done(shellSnapshot.settingsStatus) &&
+        done(shellSnapshot.workspacesStatus));
+    const settled =
+      shellSettled &&
+      (Boolean(shellSnapshot.recovery) ||
+        (sessionsSettled &&
+          appSnapshot.status !== "connecting" &&
+          appSnapshot.status !== "reconnecting"));
+    if (settled) document.documentElement.dataset.appReady = "true";
+  }, [shell, shellSnapshot, sessionsSettled, appSnapshot.status]);
   // `startSessionIn` reads this render's `liveIds`, `sessionsBlocked` and `view`, so the Projects
   // pages reach it through a ref assigned every render, as `newSessionRef` does.
   const startSessionInRef = useRef<
