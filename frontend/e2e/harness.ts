@@ -253,8 +253,9 @@ interface RawControlResponse {
  * Ask the NEXT `startServer` to record the control_response frames it writes to claude's stdin.
  *
  * The recorder sits in the byte path between the server and the CLI, so e2e_server.py only
- * installs it when this is set, and only the file that needs the evidence sets it. The e2e files
- * share one vitest worker (`fileParallelism: false`), so whoever turns it on turns it off again.
+ * installs it when this is set, and only the file that needs the evidence sets it. Each e2e file
+ * runs in its own vitest worker process, so the flag never reaches another file's servers; within
+ * a file, whoever turns it on turns it off again for the tests that follow.
  */
 export function recordControlResponses(on: boolean): void {
   if (on) {
