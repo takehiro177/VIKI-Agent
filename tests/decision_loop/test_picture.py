@@ -17,6 +17,7 @@ from viki_agent.automation.card_body import CardFacts
 from viki_agent.automation.kanban import Card, KanbanRead
 from viki_agent.code.worktrees import WorktreeView
 from viki_agent.decision_loop import contracts, picture
+from viki_agent.decision_loop.chat_watch import ChatWatch
 from viki_agent.decision_loop.detectors import Observation
 from viki_agent.decision_loop.picture import (
     COUNTS,
@@ -135,6 +136,18 @@ def full(percent: int) -> ChatFacts:
     return chat(context_percent=percent)
 
 
+def looping(since_ago: float, last_ago: float, **changes: Any) -> ChatFacts:
+    """A running turn whose shell command reached its fourth failure `since_ago` seconds ago."""
+    base = chat(
+        state="working",
+        turn_since=MONO - 4000,
+        last_event=MONO - last_ago,
+        looping_since=MONO - since_ago,
+        looping_last=MONO - last_ago,
+    )
+    return replace(base, **changes)
+
+
 # ---- chat flags -------------------------------------------------------------------------------
 
 
@@ -160,6 +173,7 @@ def test_chat_flags_at_their_limits(flag: str, below: ChatFacts, at: ChatFacts) 
         pytest.param(stalled(5000), "stalled", id="stalled"),
         pytest.param(unopened(5000), "unopened", id="unopened"),
         pytest.param(full(95), "context_full", id="context-full"),
+        pytest.param(looping(1000, 30), "looping", id="looping"),
     ],
 )
 def test_each_chat_flag_makes_one_line(facts: ChatFacts, flag: str) -> None:
@@ -202,10 +216,65 @@ def test_each_chat_flag_makes_one_line(facts: ChatFacts, flag: str) -> None:
             "unopened",
             id="unopened-over-context-full",
         ),
+        pytest.param(
+            looping(1000, 30, state="needs", card_since=MONO - 700),
+            "waiting",
+            id="waiting-over-looping",
+        ),
+        pytest.param(looping(1000, 30, context_percent=85), "looping", id="looping-over-full"),
     ],
 )
 def test_the_top_flag_follows_the_order(facts: ChatFacts, top: str) -> None:
     assert flags(pic((facts,))) == [("c1", top)]
+
+
+def test_a_looping_chat_gets_a_line_since_its_fourth_failure() -> None:
+    now = [MONO - 100]
+    watch = ChatWatch(monotonic=lambda: now[0])
+
+    def feed(t: float, event_type: str, **data: Any) -> None:
+        now[0] = t
+        envelope = {"v": 1, "type": event_type, "session_id": "c1", "seq": 1, "generation": ""}
+        watch.observe("c1", False, {**envelope, "data": data})
+
+    feed(MONO - 100, "turn.started", turn_id="t1")
+    row = {"head": "uv", "rest": "run pytest tests -q", "tail": ""}
+    for n, ago in enumerate((90, 80, 70, 60, 50)):
+        feed(MONO - ago - 1, "tool.started", block_id=f"t{n}", tool="Bash", row=row, parent_id="")
+        feed(
+            MONO - ago,
+            "tool.done",
+            block_id=f"t{n}",
+            is_error=True,
+            summary="",
+            preview="",
+            tail="",
+        )
+    (facts,) = watch.snapshot()
+    assert (facts.looping_since, facts.looping_last) == (MONO - 60, MONO - 50)
+    (line,) = pic((facts,)).lines
+    assert (line.kind, line.flag, line.state, line.percent) == ("chat", "looping", "working", None)
+    assert line.since == WALL - timedelta(seconds=60)
+    assert line.action == contracts.ActionSpec("open_chat", "Open chat", False, session_id="c1")
+
+
+def test_a_looping_chat_clears_600s_after_its_last_failure() -> None:
+    assert flags(pic((looping(1000, 599),))) == [("c1", "looping")]
+    assert pic((looping(1000, 600),)).lines == ()
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        pytest.param(looping(1000, 30, turn_since=None), id="no-turn"),
+        pytest.param(looping(1000, 30, state="needs", card_since=MONO - 10), id="young-card"),
+        pytest.param(looping(1000, 30, closed=True), id="closed"),
+        pytest.param(looping(1000, 30, looping_since=None), id="no-since"),
+        pytest.param(looping(1000, 30, looping_last=None), id="no-last"),
+    ],
+)
+def test_a_chat_that_cannot_be_looping_is_not(facts: ChatFacts) -> None:
+    assert pic((facts,)).lines == ()
 
 
 def test_context_full_is_the_last_flag_and_carries_its_percent() -> None:
@@ -320,6 +389,7 @@ def test_a_chat_line_carries_its_time_action_and_worktree() -> None:
         pytest.param(stalled(2000), 2000, id="stalled-since-the-last-event"),
         pytest.param(unopened(1000), 1000, id="unopened-since-the-end"),
         pytest.param(chat(context_percent=90, last_event=MONO - 40), 40, id="full-since-event"),
+        pytest.param(looping(1000, 30), 1000, id="looping-since-the-fourth-failure"),
     ],
 )
 def test_since_is_the_wall_time_the_fact_began(facts: ChatFacts, since_ago: int) -> None:
@@ -528,7 +598,14 @@ def test_the_default_caps() -> None:
         "approvals",
         "tasks",
     )
-    assert picture.CHAT_FLAGS == ("waiting", "failed", "stalled", "unopened", "context_full")
+    assert picture.CHAT_FLAGS == (
+        "waiting",
+        "failed",
+        "stalled",
+        "looping",
+        "unopened",
+        "context_full",
+    )
     assert picture.CONTEXT_FULL_PERCENT > contracts.CONTEXT_NEARLY_FULL
 
 
@@ -790,7 +867,7 @@ def test_card_bodies_do_not_change_the_card_count_or_the_kanban_switch() -> None
 def test_the_vocabulary_names_every_kind_with_its_flags_and_sources() -> None:
     assert tuple(picture.FLAGS) == picture.KINDS
     assert dict(picture.FLAGS) == {
-        "chat": ("waiting", "failed", "stalled", "unopened", "context_full"),
+        "chat": ("waiting", "failed", "stalled", "looping", "unopened", "context_full"),
         "terminal": ("waiting", "failed"),
         "limit": ("nearly_full",),
         "card": ("question", "verdict_fail", "verdict_pass", "needs_you"),
@@ -818,3 +895,6 @@ def test_the_new_limits_have_their_starting_values() -> None:
         picture.UNCOMMITTED_LIMIT_S,
         picture.BEHIND_LIMIT,
     ) == (600, 80, 7200, 10)
+    assert (picture.LOOP_REPEATS, picture.LOOP_FRESH_S) == (4, 600)
+    # A looping chat's newest event is at most 600 s old, a stalled one's at least 1800 s.
+    assert picture.LOOP_FRESH_S < picture.STALL_LIMIT_S

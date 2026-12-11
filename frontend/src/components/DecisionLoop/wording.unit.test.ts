@@ -135,6 +135,7 @@ test("candidateLabel words an action from its name and keeps Other for a name of
   expect(candidateLabel("act_chat_stalled")).toBe("Chat stalled");
   expect(candidateLabel("act_chat_failed")).toBe("Chat failed");
   expect(candidateLabel("act_chat_context_nearly_full")).toBe("Chat context nearly full");
+  expect(candidateLabel("act_chat_looping")).toBe("Chat looping");
   expect(candidateLabel("act_a")).toBe("A");
   expect(candidateLabel("act_Bad")).toBe("Other");
   expect(candidateLabel("act_x1")).toBe("Other");

@@ -313,7 +313,10 @@ pull requests, cards, checks, approvals and tasks) and only the lines that need 
 - has waited on you for 10 minutes,
 - finished 15 minutes ago and you have not opened it since,
 - failed and you have not opened it since,
-- shows no activity for 30 minutes during a turn, or
+- shows no activity for 30 minutes during a turn,
+- has run the same command and seen it fail 4 times in a turn with no edit between (a subagent's
+  commands and commands longer than a row do not count; a success, an edit, a new turn, the end of
+  the turn, you stepping in or 10 minutes with no new counted failure clear it), or
 - has its context 80% full.
 
 The other lines, in the order the row lists them:
@@ -373,7 +376,7 @@ item it has its own **Stop these**, **Not now** and learned offset, so muting on
 that action. The window shows an action by its name without `act_`, so `act_chat_left_unopened`
 reads **Chat left unopened**.
 
-Four actions are built in:
+Five actions are built in:
 
 | Action | When | Shows as | Buttons |
 |---|---|---|---|
@@ -381,6 +384,7 @@ Four actions are built in:
 | **Chat stalled** | a turn has shown no activity for 1 hour | **Report** | **Open the chat** |
 | **Chat failed** | a turn failed 1 hour ago or more and you have not opened the chat since | **Report** | **Open the chat**, **Draft a message to carry on** |
 | **Chat context nearly full** | the context is 80 % full or more and the chat has had no activity for 1 hour | **Suggestion** | **Draft a handoff**, **Open the chat** |
+| **Chat looping** | the same command failed 4 times with no edit between, for 10 minutes | **Report** | **Open the chat**, **Draft a message to step back** |
 
 **Chat left unopened** is the first. The chat rail marks a finished chat unopened after 15
 minutes and says nothing more; this item says the chat has waited a long time. **Chat stalled**
@@ -390,11 +394,16 @@ because a long command can be quiet that long; the chat rail still shows the cha
 carry on** puts a message in the chat's box that asks it to say what is done and what is left, and
 carry on; you send it. **Chat context nearly full** puts the same handoff message as in
 [Message drafts](#message-drafts) in the chat's box; you send it and take the handoff to a fresh
-chat.
+chat. **Chat looping** shows once the chat has kept failing the same command for 10 minutes;
+**Draft a message to step back** puts a message in the chat's box that asks it to stop retrying
+and say what it tried, what the error says and what it thinks the cause is. When you send it
+while the turn runs, Claude reads it after its current step; a profile chat on a Claude Code
+version that cannot steer keeps it in the box with a note. A poll that fails every round, such as
+waiting on pending checks, also shows.
 
 Each action is no louder than a badge. Each makes one item per chat for the UTC day its fact began,
 so an item you dismiss does not come back for the same fact that day. A chat has one flag at a
-time, so at most one of the four applies to it: a finished chat you have not opened shows as
+time, so at most one of the five applies to it: a finished chat you have not opened shows as
 **Chat left unopened**, not as **Chat context nearly full**. VIKI knows only the chats it has seen
 since the app started, because it keeps chats in memory and not in storage. It reads the first five
 flagged chats at each check. An item does not name the chat yet; **Open the chat** opens it.

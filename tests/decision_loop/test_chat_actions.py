@@ -1,19 +1,23 @@
-"""The three chat actions after the first (stalled, failed, context nearly full) through the
-registry's matcher, the picture that builds their lines and the wording that renders them. Each is
-raised at its one-hour limit and not one second before; it reads only its own flag, kind, scope and
-known `since`; and its body holds no digit and no banned word. The limit is written as a number
-here on purpose: a changed constant must break a test. Every time is a parameter or fixed."""
+"""The four chat actions after the first (stalled, failed, context nearly full, looping) through
+the registry's matcher, the picture that builds their lines and the wording that renders them. Each
+is raised at its limit (an hour, ten minutes for looping) and not one second before; it reads only
+its own flag, kind, scope and known `since`; and its body holds no digit and no banned word. The
+limits are written as numbers here on purpose: a changed constant must break a test. Every time is
+a parameter, fixed or injected."""
 
 from __future__ import annotations
 
-from dataclasses import replace
+import json
+from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
+from tests.decision_loop.test_chat_watch import TURN, Clock, _strings, fail, fails
 from tests.decision_loop.test_picture import MONO, WALL, chat, pic
-from viki_agent.decision_loop import action_registry, contracts, templates
+from viki_agent.decision_loop import action_registry, contracts, templates, wire
+from viki_agent.decision_loop.chat_watch import ChatWatch
 from viki_agent.decision_loop.contracts import Outcome
 from viki_agent.decision_loop.picture import Picture, PictureLine
 
@@ -24,6 +28,7 @@ ONE_SECOND = timedelta(seconds=1)
 STALLED = "act_chat_stalled"
 FAILED = "act_chat_failed"
 NEARLY_FULL = "act_chat_context_nearly_full"
+LOOPING = "act_chat_looping"
 # The former Kanban name is assembled: the legacy-name guard bans the literal in every file.
 BANNED = ("jev", "decision engine", "bo" + "ard")
 
@@ -31,7 +36,14 @@ ACTIONS = [
     pytest.param(STALLED, "stalled", id="stalled"),
     pytest.param(FAILED, "failed", id="failed"),
     pytest.param(NEARLY_FULL, "context_full", id="nearly-full"),
+    pytest.param(LOOPING, "looping", id="looping"),
 ]
+LIMITS = {
+    STALLED: ONE_HOUR,
+    FAILED: ONE_HOUR,
+    NEARLY_FULL: ONE_HOUR,
+    LOOPING: timedelta(minutes=10),
+}
 
 
 def line(key: str = "c1", flag: str = "stalled", **changes: Any) -> PictureLine:
@@ -63,9 +75,10 @@ def raised(name: str, picture: Picture | None, now: datetime) -> list[str]:
 @pytest.mark.parametrize(("name", "flag"), ACTIONS)
 def test_an_action_is_raised_at_its_limit_and_not_one_second_before(name: str, flag: str) -> None:
     p = view(line(flag=flag))
+    limit = LIMITS[name]
     assert raised(name, p, SINCE) == []
-    assert raised(name, p, SINCE + ONE_HOUR - ONE_SECOND) == []
-    assert raised(name, p, SINCE + ONE_HOUR) == ["c1"]
+    assert raised(name, p, SINCE + limit - ONE_SECOND) == []
+    assert raised(name, p, SINCE + limit) == ["c1"]
     assert raised(name, p, SINCE + ONE_HOUR * 5) == ["c1"]
     assert raised(name, p, SINCE + timedelta(days=3)) == ["c1"]
 
@@ -75,6 +88,23 @@ def test_an_action_is_raised_at_its_limit_and_not_one_second_before(name: str, f
 _STALLED_QUIET = 2000.0
 _FAILED_AGO = 60.0
 _FULL_QUIET = 100.0
+
+
+_LOOPING_AGO = 111.0
+
+
+def _looping_chat() -> Any:
+    """A chat the real watch folded: four failures of one command, the fourth `_LOOPING_AGO`
+    seconds before `MONO`."""
+    clock = Clock(MONO - _LOOPING_AGO - 9)
+    watch = ChatWatch(monotonic=clock)
+    for event in (TURN, *fails(4)):
+        clock.now += 1
+        watch.observe("c1", False, event)
+    clock.now = MONO
+    (facts,) = watch.snapshot()
+    assert facts.looping_since == MONO - _LOOPING_AGO
+    return facts
 
 
 def _stalled_chat() -> Any:
@@ -104,6 +134,7 @@ def _full_chat() -> Any:
         pytest.param(
             NEARLY_FULL, _full_chat(), {"c1": MONO - 400}, _FULL_QUIET, id="nearly-full-last-event"
         ),
+        pytest.param(LOOPING, _looping_chat(), {}, _LOOPING_AGO, id="looping-fourth-failure"),
     ],
 )
 def test_the_action_follows_the_since_the_picture_builds(
@@ -113,8 +144,9 @@ def test_the_action_follows_the_since_the_picture_builds(
     (made,) = p.lines
     since = WALL - timedelta(seconds=ago)
     assert made.since == since
-    assert raised(name, p, since + ONE_HOUR - ONE_SECOND) == []
-    assert raised(name, p, since + ONE_HOUR) == ["c1"]
+    assert made.flag == action_registry.REGISTRY[name].when.flag
+    assert raised(name, p, since + LIMITS[name] - ONE_SECOND) == []
+    assert raised(name, p, since + LIMITS[name]) == ["c1"]
 
 
 def test_a_failed_chat_opened_since_its_end_gives_no_action() -> None:
@@ -229,3 +261,44 @@ def test_the_context_action_offers_the_handoff_draft_first_and_it_is_the_one_in_
 def test_the_stalled_action_only_opens_the_chat() -> None:
     body = _render(STALLED, "stalled", ONE_HOUR)
     assert [(a.type, a.label) for a in body.actions] == [("open_chat", "Open the chat")]
+
+
+def test_the_looping_action_offers_open_then_the_step_back_draft() -> None:
+    body = _render(LOOPING, "looping", LIMITS[LOOPING])
+    assert [(a.type, a.label, a.text) for a in body.actions] == [
+        ("open_chat", "Open the chat", None),
+        ("draft_chat", "Draft a message to step back", action_registry._STEP_BACK),
+    ]
+    assert body.title == "chat that keeps rerunning a failing command"
+
+
+def test_no_command_text_reaches_the_picture_the_wire_or_the_item() -> None:
+    marker = "marker-q7z"
+    row: dict[str, Any] = {"head": marker, "rest": f"--{marker} x"}
+    clock = Clock(MONO - _LOOPING_AGO - 9)
+    watch = ChatWatch(monotonic=clock)
+    for event in (TURN, *fails(4, **row), fail(9, **row)[0]):  # the last awaits its result
+        clock.now += 1
+        watch.observe("c1", False, event)
+    clock.now = MONO
+    record = watch._chats["c1"]
+    held = [s for f in fields(record) for s in _strings(getattr(record, f.name))]
+    assert held  # the walk reaches the record's text, such as an awaited call's id
+    assert not [s for s in held if marker in s]
+    facts = watch.snapshot()
+    assert marker not in repr(facts)
+    p = pic(facts)
+    (made,) = p.lines
+    assert made.flag == "looping"
+    assert marker not in repr(p.lines)
+    sent = wire._picture_line(made)
+    assert sent is not None
+    assert marker not in json.dumps(sent)
+    now = WALL + LIMITS[LOOPING]
+    found = [one for one in action_registry.candidates(p, SCOPE, now) if one.type == LOOPING]
+    assert [one.facts["session"] for one in found] == ["c1"]
+    assert marker not in repr(found)
+    body = templates.render(
+        found[0], _outcome(LOOPING), {}, mission=None, grants={"prepare": "allowed"}, call_id=None
+    )
+    assert marker not in repr(body)
