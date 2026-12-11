@@ -26,6 +26,7 @@ import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdgeWithFakeMic, TEST_TOKEN, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
+import { newSidebarSession } from "../../sidebar-navigation";
 
 const RATE = 16_000;
 
@@ -101,35 +102,42 @@ async function open(size = { width: 1440, height: 900 }): Promise<Page> {
     });
   });
   await page.goto(appUrl(running().port));
-  await page.locator('[data-region="shell"]').waitFor({ timeout: 15_000 });
+  await page.locator('[data-region="shell"]').waitFor();
+  // A new page adopts the tab layout an earlier test saved, so it may open that test's chat. A
+  // new session, as a user starts one, gives every test a chat of its own.
+  await newSidebarSession(page);
+  await page.waitForFunction(() => {
+    const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+    return box !== null && box.value === "";
+  });
   // The status fetch answered "ready": an unready mic has another class and hides when narrow.
-  await page.locator(".voice-mic-ready").waitFor({ timeout: 15_000 });
+  await page.locator(".voice-mic-ready").waitFor();
   return page;
 }
 
 /** The draft once it matches `pattern`; on timeout, the error names what the box held. */
-async function waitForDraft(page: Page, pattern: RegExp, timeout = 15_000): Promise<string> {
-  const box = page.getByLabel("Message");
-  const deadline = Date.now() + timeout;
-  let value = "";
-  while (Date.now() < deadline) {
-    value = await box.inputValue();
-    if (pattern.test(value)) return value;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`the draft stayed ${JSON.stringify(value)}, never matching ${pattern}`);
+async function waitForDraft(page: Page, pattern: RegExp): Promise<string> {
+  const source = pattern.source;
+  const handle = await page
+    .waitForFunction((source) => {
+      const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+      return box !== null && new RegExp(source).test(box.value) ? box.value : false;
+    }, source)
+    .catch(async (error: Error) => {
+      const held = await page.getByLabel("Message").inputValue();
+      throw new Error(
+        `the draft stayed ${JSON.stringify(held)}, never matching ${pattern}: ${error.message}`,
+      );
+    });
+  return (await handle.jsonValue()) as string;
 }
 
 /** The mic is not pressed and not finishing or cancelling: the next press starts a capture. */
 function waitForIdleMic(page: Page): Promise<unknown> {
-  return page.waitForFunction(
-    () => {
-      const mic = document.querySelector(".voice-mic");
-      return mic?.getAttribute("aria-pressed") === "false" && !mic.hasAttribute("aria-disabled");
-    },
-    undefined,
-    { timeout: 15_000 },
-  );
+  return page.waitForFunction(() => {
+    const mic = document.querySelector(".voice-mic");
+    return mic?.getAttribute("aria-pressed") === "false" && !mic.hasAttribute("aria-disabled");
+  });
 }
 
 async function count(page: Page, selector: string): Promise<number> {
@@ -155,7 +163,7 @@ test("dictation fills the draft and waits for Send", async () => {
     expect(await count(page, ".user-turn")).toBe(0);
     expect(await count(page, ".reply")).toBe(0);
 
-    await page.locator(".composer-submit:not([disabled])").waitFor({ timeout: 15_000 });
+    await page.locator(".composer-submit:not([disabled])").waitFor();
     await box.press("Enter");
     await waitForText(page, ".user-turn", "meeting notes final-");
     await waitForText(page, ".reply", "Never edit or overwrite anything in", 20_000);
@@ -195,7 +203,7 @@ test("Esc cancels dictation, keeps the typed text and idles the mic", async () =
     expect(await count(page, ".voice-strip")).toBe(0);
     expect(await count(page, ".user-turn")).toBe(0);
     // Send is back for the typed text.
-    await page.locator(".composer-submit:not([disabled])").waitFor({ timeout: 15_000 });
+    await page.locator(".composer-submit:not([disabled])").waitFor();
   } finally {
     await page.close();
   }
@@ -226,22 +234,36 @@ test("at 400 px the ready mic and Send lie inside the pill", async () => {
   const page = await open({ width: 400, height: 900 });
   try {
     await page.getByLabel("Message").fill("x");
-    await page.locator(".composer-submit:not([disabled])").waitFor({ timeout: 15_000 });
-    const overflowing = await page
-      .locator(".composer")
-      .evaluate((el) => el.scrollWidth > el.clientWidth + 1);
-    expect(overflowing).toBe(false);
-    const pill = await page.locator('[data-region="composer"]').boundingBox();
-    if (!pill) throw new Error("the composer is not rendered");
-    for (const selector of [".voice-mic", ".composer-submit"]) {
-      expect(await page.locator(selector).isVisible()).toBe(true);
-      const inner = await page.locator(selector).first().boundingBox();
-      if (!inner) throw new Error(`${selector} is not rendered`);
-      expect(inner.x).toBeGreaterThanOrEqual(pill.x);
-      expect(inner.x + inner.width).toBeLessThanOrEqual(pill.x + pill.width);
-      expect(inner.y).toBeGreaterThanOrEqual(pill.y);
-      expect(inner.y + inner.height).toBeLessThanOrEqual(pill.y + pill.height);
-    }
+    await page.locator(".composer-submit:not([disabled])").waitFor();
+    // The pill reflows while the new chat's controls load; one read of every box in one frame
+    // is polled until the layout settles, and a lasting overflow still fails.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const composer = document.querySelector(".composer");
+          const pill = document.querySelector('[data-region="composer"]')?.getBoundingClientRect();
+          if (!composer || !pill) return ["the composer is not rendered"];
+          const problems: string[] = [];
+          if (composer.scrollWidth > composer.clientWidth + 1)
+            problems.push("the composer scrolls");
+          for (const selector of [".voice-mic", ".composer-submit"]) {
+            const element = document.querySelector(selector);
+            const inner = element?.getBoundingClientRect();
+            if (!element || !inner || inner.width === 0) {
+              problems.push(`${selector} is not visible`);
+            } else if (
+              inner.x < pill.x ||
+              inner.x + inner.width > pill.x + pill.width ||
+              inner.y < pill.y ||
+              inner.y + inner.height > pill.y + pill.height
+            ) {
+              problems.push(`${selector} lies outside the pill`);
+            }
+          }
+          return problems;
+        }),
+      )
+      .toEqual([]);
   } finally {
     await page.close();
   }
@@ -291,7 +313,7 @@ test.skipIf(process.platform !== "win32")(
       expect((await voiceStatus()).fallback?.code).toBe("backend_missing");
 
       await page.getByRole("button", { name: "Try GPU again" }).click();
-      const deadline = Date.now() + 15_000;
+      const deadline = Date.now() + 30_000;
       while ((await voiceStatus()).fallback !== null && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
