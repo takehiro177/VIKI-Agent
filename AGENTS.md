@@ -593,10 +593,11 @@ For every change:
   them. Never use `--no-verify`.
 - Only the complexity the task needs: no speculative options, layers or helpers used once.
   Small functions, names that say what things are, comments that say why.
-- Tests inject timers and use ≤50 ms timeouts; they never sleep, except to poll real OS state
-  in process tests. A seconds-long guard on an event that normally fires in milliseconds is the
-  one allowed exception (`HANG_GUARD_S`, as in `tests/profiles/test_profile_launch_api.py`); a bound on
-  real work is not.
+- Tests inject timers and never sleep, except to poll real OS state in process tests. A wait for
+  something that must happen uses a hang guard of at least 30 s (`HANG_GUARD_S = 30` in Python,
+  `HANG_GUARD_MS` in `frontend/src/testing/hangGuard.ts`) and no shorter timeout of its own; a
+  check that something does not happen advances injected time or waits for a sibling event. A
+  bound on real work is not a hang guard.
 - A behaviour change updates the one doc page that owns the fact (grep the symbol) in the same
   pull request.
 
