@@ -1079,9 +1079,7 @@ async def test_due_tail_commits_within_five_seconds_ahead_of_other_misfires(
     at_slot = time.monotonic()  # fake wall time is the due instant
     passing = asyncio.create_task(scheduler.pass_once())
     try:
-        assert await asyncio.wait_for(
-            asyncio.to_thread(committed.wait, HANG_GUARD_S * 4), HANG_GUARD_S * 4
-        )
+        assert await asyncio.wait_for(asyncio.to_thread(committed.wait, HANG_GUARD_S), HANG_GUARD_S)
     finally:
         passing.cancel()  # the due claim is measured; no need to drain every old misfire
         with contextlib.suppress(asyncio.CancelledError):

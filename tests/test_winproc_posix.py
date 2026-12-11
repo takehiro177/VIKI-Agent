@@ -145,12 +145,12 @@ async def test_release_ends_a_grandchild_orphaned_by_the_launched_pid() -> None:
 
 def test_run_timeout_kills_a_grandchild_that_holds_stdout() -> None:
     # The grandchild inherits the stdout pipe; killing only the launched pid would leave
-    # communicate() waiting for its 30 s sleep. The timeout also bounds this child's own
-    # Python start-up, so it is well above that, and still far below the grandchild's 30 s
+    # communicate() waiting for its 120 s sleep. The timeout also bounds this child's own
+    # Python start-up, so it is well above that, and still far below the grandchild's 120 s
     # sleep and the RUN_RETURNS_BY_S below.
     code = (
         "import subprocess, sys;"
-        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']);"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']);"
         "print(p.pid, flush=True); p.wait()"
     )
     started = time.monotonic()
