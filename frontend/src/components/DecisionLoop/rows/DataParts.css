@@ -1,6 +1,6 @@
 .dloop-data {
   display: grid;
-  gap: 18px;
+  gap: 16px;
   min-width: 0;
   color: var(--t1);
 }
@@ -8,7 +8,7 @@
 .dloop-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -33,7 +33,7 @@
 .dloop-answer-group h4 {
   color: var(--t0);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .dloop-card-meaning,
@@ -47,7 +47,7 @@
 .dloop-card-count {
   color: var(--t0);
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .dloop-card-meters,
@@ -62,7 +62,7 @@
 .dloop-meter {
   display: inline-flex;
   min-width: 0;
-  padding: 3px 7px;
+  padding: 2px 6px;
   border: 1px solid var(--line);
   border-radius: 4px;
   color: var(--t1);
@@ -73,7 +73,7 @@
 .dloop-answer-bars,
 .dloop-topics {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -151,7 +151,7 @@
   display: inline-block;
   width: 10px;
   height: 10px;
-  border-radius: 2px;
+  border-radius: 4px;
 }
 
 .dloop-data-summary,
@@ -176,7 +176,7 @@
   width: 100%;
   min-height: 12px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--track);
 }
 
@@ -206,7 +206,7 @@
   padding-bottom: 6px;
   color: var(--t0);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
 }
 
@@ -309,6 +309,6 @@
   }
 
   .dloop-card {
-    padding: 10px;
+    padding: 8px;
   }
 }

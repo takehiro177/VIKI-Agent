@@ -25,14 +25,14 @@
   flex-basis: 100%;
   margin: 0;
   color: var(--t2);
-  font-size: 0.85rem;
+  font-size: 14px;
 }
 
 .bot-look-status {
   grid-column: 2;
   min-height: 1.25em;
   color: var(--t2);
-  font-size: 0.85rem;
+  font-size: 14px;
 }
 
 .bot-look-compact .bot-look-status {

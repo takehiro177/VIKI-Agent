@@ -13,10 +13,10 @@
   /* auto, not 1fr: equal quarters of the 207px container cut "This chat" to "This …". */
   grid-template-columns: repeat(4, minmax(0, auto));
   gap: 2px;
-  margin-top: 14px;
+  margin-top: 16px;
   padding: 1px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--g1);
 }
 
@@ -94,7 +94,7 @@
   outline: none;
   background: transparent;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t0);
 }
 
@@ -123,11 +123,11 @@
 }
 
 .explorer-caption {
-  margin-top: 10px;
+  margin-top: 12px;
   padding: 0;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--t3);
   /* Two lines, then an ellipsis: "name · main checkout, 3 worktrees" is too long for one at 240px. */
   display: -webkit-box;
@@ -145,7 +145,7 @@
 
 /* Five columns: icon, name, note, dot or ring, letter. A column with nothing in it is 0px wide, and
    each filled one brings its own left margin, so a plain file row has no gaps to spare. The
-   indent is 6px plus 14px a level, five levels at most (the depth arrives clamped). */
+   indent is 6px plus 12px a level, five levels at most (the depth arrives clamped). */
 .explorer-row {
   display: grid;
   grid-template-columns: 13px minmax(0, 1fr) auto auto auto;
@@ -153,7 +153,7 @@
   width: 100%;
   min-width: 0;
   min-height: 26px;
-  padding: 3px 6px 3px calc(6px + 14px * var(--explorer-depth, 0));
+  padding: 2px 6px 2px calc(6px + 12px * var(--explorer-depth, 0));
   border: 1px solid transparent;
   border-radius: 6px;
   background: none;
@@ -207,7 +207,7 @@ button.explorer-row:disabled {
   max-width: 96px;
   margin-left: 6px;
   overflow: hidden;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--t3);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -251,7 +251,8 @@ button.explorer-row:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 8px;
-  padding: 3px 6px 3px calc(7px + 14px * var(--explorer-depth, 0));
+  /* The right panel's text edge for rows that paint a fill: a 1px border plus 6px padding (detail pass #94). */
+  padding: 2px 6px 2px calc(1px + 6px + 12px * var(--explorer-depth, 0));
   font-size: 12px;
   color: var(--t3);
   overflow-wrap: anywhere;
@@ -262,7 +263,7 @@ button.explorer-row:disabled {
 .explorer-hint {
   margin: 4px 0 0;
   padding: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--t3);
   overflow-wrap: anywhere;
 }
@@ -296,14 +297,14 @@ button.explorer-row:disabled {
   margin-top: 8px;
   padding: 6px 0 0;
   border-top: 1px solid var(--hair);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--t3);
 }
 
 .explorer-legend-item {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .explorer-seg:focus-visible,

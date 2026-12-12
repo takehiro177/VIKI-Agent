@@ -10,7 +10,7 @@
   margin: 0;
   color: var(--t0);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .dloop-how-steps {
@@ -40,7 +40,7 @@
   background: var(--fill-pill);
   color: var(--t1);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .dloop-how-text {

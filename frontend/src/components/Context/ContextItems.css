@@ -22,7 +22,7 @@
 
 .context-items th,
 .context-items td {
-  padding: 7px 8px 7px 0;
+  padding: 6px 8px 6px 0;
   border-bottom: 1px solid var(--hair);
   text-align: left;
 }
@@ -46,7 +46,7 @@
   height: 9px;
   box-sizing: border-box;
   border: 1px solid transparent;
-  border-radius: 2px;
+  border-radius: 4px;
 }
 
 .context-items [data-kind="buffer"] .context-category-swatch {

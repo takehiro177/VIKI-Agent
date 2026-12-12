@@ -206,8 +206,9 @@ test("a session written to while the vault is dirty still reads live · idle: th
   const { container } = mount({ rowContext: context({ s1: wrote }) });
   const meta = container.querySelector(".m") as HTMLElement;
   expect(meta.querySelector(".chip")).toBeNull();
-  expect(meta.textContent).toBe("live · idle");
-  expect(container.querySelector(".sess-dot")?.className).toBe("sess-dot sess-dot-live");
+  expect(meta.textContent).toContain("live · idle");
+  expect(meta.querySelector(".state-mark")?.getAttribute("data-state")).toBe("done");
+  expect(container.querySelector(".sess-dot")).toBeNull();
 });
 
 test("a session held by another process is dim-chipped and never claimed as ours", () => {

@@ -21,6 +21,7 @@ import type {
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { Key } from "../../i18n/index";
 import { errorText, t, tf } from "../../i18n/t";
+import { Icon } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
 import "./Pages.css";
 import "./Settings.css";
@@ -273,7 +274,7 @@ export function PolicyPanel({
           return (
             <li key={key} data-present={present}>
               <span className="policy-marker-mark" aria-hidden="true">
-                {present ? "✓" : ""}
+                {present ? <Icon name="check" size={12} /> : null}
               </span>{" "}
               {t(`workspaces.marker.${key}`)}{" "}
               <span className="sr-only">

@@ -28,6 +28,7 @@ import {
 import { noteWorktree, refreshRoots, useRoots } from "../../state/sessionRoots";
 import { formatBytes } from "../Data/formatBytes";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
+import { CheckGlyph, type CheckState } from "../RightRail/CheckGlyph";
 import { OutsideList, refusalWords } from "../Workbench/OutsideList";
 import { PendingSteps } from "./PendingSteps";
 import { StageMark } from "./StageMark";
@@ -162,23 +163,40 @@ export function gitWords(row: ProjectRow): string {
   return parts.filter(Boolean).join(" ");
 }
 
-/** A row's pull request words: "PR #41 ✓", "PR #41 ✗", "PR #41 ○" for its checks, "PR #41 draft",
- * or "" when no open pull request is known. A closed or merged one is just its number. */
-export function prWords(row: ProjectRow): string {
+/** A row's pull request: the words ("PR #41", "PR #41 draft") and, for an open pull request with
+ * checks, their state for `CheckGlyph`. The words are "" when no open pull request is known; a
+ * closed or merged one is just its number. */
+export function prWords(row: ProjectRow): { words: string; check: CheckState | null } {
   const pr = row.facts.pr;
-  if (pr?.read !== "ok" || pr.pull === null) return "";
+  if (pr?.read !== "ok" || pr.pull === null) return { words: "", check: null };
   const { number, state, draft, checks } = pr.pull;
-  const key =
-    state !== "open"
-      ? "projects.pr.row_plain"
-      : draft
-        ? "projects.pr.row_draft"
-        : checks === "failed"
-          ? "projects.pr.row_failed"
-          : checks === "pending"
-            ? "projects.pr.row_pending"
-            : "projects.pr.row_passed";
-  return tf(key, { number });
+  if (state !== "open") return { words: tf("projects.pr.row_plain", { number }), check: null };
+  if (draft) return { words: tf("projects.pr.row_draft", { number }), check: null };
+  const check = checks === "failed" ? "failed" : checks === "pending" ? "running" : "passed";
+  return { words: tf("projects.pr.row_plain", { number }), check };
+}
+
+const CHECK_WORD = {
+  failed: "work_tab.tree.checks_failed",
+  passed: "work_tab.tree.checks_passed",
+  running: "work_tab.tree.checks_running",
+} as const;
+
+/** The pull request words with their check mark; null when there is no open pull request. */
+export function PrWords({ row }: { row: ProjectRow }): ReactElement | null {
+  const { words, check } = prWords(row);
+  if (!words) return null;
+  return (
+    <>
+      {words}
+      {check ? (
+        <>
+          {" "}
+          <CheckGlyph state={check} label={t(CHECK_WORD[check])} />
+        </>
+      ) : null}
+    </>
+  );
 }
 
 /** A pending row that shows its steps: reading the base or a fetched base while the worktree is
@@ -604,7 +622,7 @@ export function WorktreeTable({
               : ""}
           </td>
           <td>{gitWords(row)}</td>
-          <td>{prWords(row) || t("projects.table.no_pr")}</td>
+          <td>{prWords(row).words ? <PrWords row={row} /> : t("projects.table.no_pr")}</td>
           <td className="wtable-size">
             {(row.worktreeId === null ? null : sizes.get(row.worktreeId)) == null
               ? "—"

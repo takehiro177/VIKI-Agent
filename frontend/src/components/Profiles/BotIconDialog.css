@@ -20,7 +20,7 @@
   max-height: calc(100dvh / var(--font-scale, 1) - 24px);
   padding: 16px;
   border: 1px solid var(--b-strong);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--fill-raised);
   color: var(--t1);
   box-shadow: 0 12px 40px var(--shadow);
@@ -52,9 +52,9 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  padding: 3px;
+  padding: 4px;
   border: 1px solid var(--b2);
-  border-radius: 7px;
+  border-radius: 6px;
   color: var(--t1);
   cursor: pointer;
   font-size: 11px;

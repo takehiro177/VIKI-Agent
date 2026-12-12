@@ -16,8 +16,8 @@
 /* The header's pills' height and rounding; the trigger is a <button>, so it takes the app font. */
 .chip.chat-place-chip {
   height: 22px;
-  border-radius: 11px;
-  padding: 0 10px;
+  border-radius: 12px;
+  padding: 0 12px;
 }
 
 .chip.chat-place-trigger {

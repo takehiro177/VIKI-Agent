@@ -19,6 +19,7 @@ import {
 } from "../../help/helpTopics";
 import { Markdown } from "../Conversation/Markdown";
 import { useModalFocus } from "../Dialog/useModalFocus";
+import { Icon } from "../Icon/Icon";
 import {
   closeHelp,
   type HelpTarget,
@@ -296,7 +297,9 @@ export function HelpCenter({
                 aria-label="Close help"
                 onClick={closeHelp}
               >
-                <span aria-hidden="true">{"✕"}</span>
+                <span aria-hidden="true">
+                  <Icon name="close" size={14} />
+                </span>
               </button>
             </div>
             <input

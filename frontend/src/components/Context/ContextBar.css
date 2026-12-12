@@ -11,7 +11,7 @@
 }
 
 /* The segmented context-usage meter. `.context-bar` is itself the track (var(--track),
-   border-radius 2px), sized small (64x3) or large (12px tall at full
+   border-radius 4px), sized small (64x3) or large (12px tall at full
    width, for the Context page and the Decision tab). The used segments, the reserved block and the mark
    are children laid on top of that track; their widths and the mark's offset are percentages of
    `max` set inline by ContextBar.tsx, since only it knows the live token counts. */
@@ -20,7 +20,7 @@
   display: flex;
   overflow: hidden;
   background: var(--track);
-  border-radius: 2px;
+  border-radius: 4px;
 }
 
 .context-bar-small {
@@ -36,7 +36,6 @@
 .context-bar-segment {
   flex: none;
   height: 100%;
-  transition: width 400ms;
 }
 
 /* The buffer VIKI reserves ahead of the hard limit: a diagonal hatch of the track colour against
@@ -50,7 +49,6 @@
   right: 0;
   bottom: 0;
   background-image: repeating-linear-gradient(45deg, var(--track) 0 3px, var(--b1) 3px 6px);
-  transition: width 400ms;
 }
 
 /* The auto-compact threshold: a 2px line positioned over the segments rather than a flex child
@@ -62,21 +60,6 @@
   bottom: 0;
   width: 2px;
   background: var(--t0);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .context-bar-segment {
-    transition: none;
-  }
-
-  .context-bar-reserved {
-    transition: none;
-  }
-}
-
-html[data-motion="reduce"] .context-bar-segment,
-html[data-motion="reduce"] .context-bar-reserved {
-  transition: none;
 }
 
 @media (forced-colors: active) {

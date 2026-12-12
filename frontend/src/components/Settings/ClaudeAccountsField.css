@@ -46,7 +46,7 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 6px 8px;
 }
 
 .claude-accounts-add {
@@ -58,7 +58,7 @@
 .claude-accounts-add-title {
   margin: 0;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t1);
 }
 
@@ -71,6 +71,6 @@
 
 .claude-account-picks {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }

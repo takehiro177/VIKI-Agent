@@ -175,7 +175,7 @@ html[data-density="compact"] .conversation-messages {
 .composer-slot {
   position: relative;
   flex: none;
-  padding: 10px 16px 14px;
+  padding: 8px 16px 12px;
   box-sizing: border-box;
   min-height: var(--composer-min-height, 0px);
   max-height: var(--composer-max-height, none);

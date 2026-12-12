@@ -11,7 +11,6 @@
 .tile-wordmark-small {
   height: 14px;
   width: auto;
-  filter: drop-shadow(0 0 2px rgb(var(--or-rgb) / 0.35));
 }
 
 /* Sized by the surrounding font size; 7.95em is the width the earlier lettering took. */

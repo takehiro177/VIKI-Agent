@@ -20,7 +20,7 @@
   height: 40px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--g1);
   color: var(--t0);
   font: inherit;
@@ -34,7 +34,7 @@
 }
 
 .context-decision-questions dt {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
 }
 
@@ -63,7 +63,7 @@
   word-break: break-word;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--g1);
   font-size: 12px;
 }

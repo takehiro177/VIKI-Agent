@@ -122,7 +122,7 @@
   position: absolute;
   inset: 0;
   width: 100%;
-  border-radius: 14px;
+  border-radius: 12px;
   isolation: isolate;
   pointer-events: none;
   animation: composer-beam-in 0.6s ease forwards;
@@ -141,9 +141,9 @@
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 1px;
-  clip-path: inset(0 round 14px);
+  clip-path: inset(0 round 12px);
   background:
     radial-gradient(
       ellipse calc(70px * var(--beam-w1)) calc(40px * var(--beam-h1) * var(--beam-gh)) at
@@ -218,8 +218,8 @@
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 14px;
-  clip-path: inset(0 round 14px);
+  border-radius: 12px;
+  clip-path: inset(0 round 12px);
   background:
     radial-gradient(
       ellipse calc(65px * var(--beam-w1)) calc(35px * var(--beam-h1) * var(--beam-gh)) at
@@ -313,8 +313,8 @@
 .composer-beam-bloom {
   position: absolute;
   inset: 0;
-  border-radius: 14px;
-  clip-path: inset(0 round 14px);
+  border-radius: 12px;
+  clip-path: inset(0 round 12px);
   background:
     radial-gradient(
       ellipse 84px 48px at 33% -7.4%,

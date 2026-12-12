@@ -24,7 +24,7 @@ test("a row is one grid: elbow, mark, name, here, facts, who", () => {
   expect(rule).toMatch(/grid-template-areas:\s*"elbow mark name here facts who"/);
   expect(rule).toMatch(/column-gap:\s*6px/);
   expect(rule).toMatch(/min-height:\s*26px/);
-  expect(ruleIn(css, '.work-tree-row[data-depth="1"]')).toMatch(/padding-left:\s*22px/);
+  expect(ruleIn(css, '.work-tree-row[data-depth="1"]')).toMatch(/padding-left:\s*24px/);
 });
 
 test("the name and the facts truncate; the face and the chat glyph never shrink", () => {
@@ -70,12 +70,12 @@ test("the mark cell is 14px wide and centred; the facts contain their screen-rea
   expect(ruleIn(css, ".work-tree-chat")).toMatch(/display:\s*inline-flex/);
 });
 
-test("the here pill takes the accent and its own ink at 10.5px and 600", () => {
+test("the here pill takes the accent and its own ink at 11px and 500", () => {
   const rule = ruleIn(css, ".work-tree-here");
   expect(rule).toMatch(/background:\s*var\(--or\)/);
   expect(rule).toMatch(/color:\s*var\(--on-or\)/);
-  expect(rule).toMatch(/font-size:\s*10\.5px/);
-  expect(rule).toMatch(/font-weight:\s*600/);
+  expect(rule).toMatch(/font-size:\s*11px/);
+  expect(rule).toMatch(/font-weight:\s*500/);
 });
 
 test("the mark and the elbow never shrink or wrap", () => {

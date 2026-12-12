@@ -38,11 +38,11 @@ test("the caption wraps to two lines and cuts there, not mid-word on one line", 
   expect(caption).not.toMatch(/white-space:\s*nowrap/);
 });
 
-test("a row is a five-column grid with a 26px floor and an indent of 6px plus 14px a level", () => {
+test("a row is a five-column grid with a 26px floor and an indent of 6px plus 12px a level", () => {
   const row = ruleIn(css, ".explorer-row");
   expect(row).toMatch(/grid-template-columns:\s*13px minmax\(0,\s*1fr\) auto auto auto/);
   expect(row).toMatch(/min-height:\s*26px/);
-  expect(row).toMatch(/padding:[^;]*calc\(6px \+ 14px \* var\(--explorer-depth,\s*0\)\)/);
+  expect(row).toMatch(/padding:[^;]*calc\(6px \+ 12px \* var\(--explorer-depth,\s*0\)\)/);
 });
 
 test("the name truncates; the note, mark and letter never wrap or shrink under it", () => {

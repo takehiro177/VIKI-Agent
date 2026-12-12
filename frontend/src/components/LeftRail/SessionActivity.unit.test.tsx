@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { SessionRow } from "../../protocol";
 import { emptyView, type SessionView, type Turn } from "../../state/view";
@@ -25,6 +25,21 @@ const turn = (over: Partial<Turn> = {}): Turn => ({
   history: false,
   ...over,
 });
+/** The state the row's mark shows, read from the shared StateMark's `data-state`. */
+const markState = (container: HTMLElement) =>
+  container.querySelector(".sess .m .state-mark")?.getAttribute("data-state") ?? null;
+/** The row's words with the mark's own sr-only word left out. */
+const metaWords = (container: HTMLElement) =>
+  [...(container.querySelector(".m")?.childNodes ?? [])]
+    .filter((node) => !(node instanceof HTMLElement && node.querySelector(".state-mark")))
+    .map((node) => node.textContent)
+    .join("");
+/** No old edge, no old class, no old dot: only the mark marks the state. */
+function expectNoEdge(container: HTMLElement) {
+  expect(container.querySelector(".sess-activity")).toBeNull();
+  expect(container.querySelector(".sess-has-activity")).toBeNull();
+  expect(container.querySelector(".sess-dot")).toBeNull();
+}
 function mount(view: SessionView | null, over: Partial<RowContext> = {}) {
   return render(
     <SessionList
@@ -43,7 +58,7 @@ function mount(view: SessionView | null, over: Partial<RowContext> = {}) {
   );
 }
 test.each([false, true])(
-  "running and thinking share the running perimeter (thinking %s)",
+  "running and thinking both show the working mark (thinking %s)",
   (thinking) => {
     const blocks: Turn["blocks"] = thinking
       ? [{ kind: "thinking", id: "b1", text: "", done: false, durationMs: null }]
@@ -52,15 +67,21 @@ test.each([false, true])(
       ...emptyView("s1"),
       turns: [turn({ status: "running", blocks })],
     });
-    expect(container.querySelector(".sess-activity")?.getAttribute("data-activity")).toBe(
-      "running",
+    expect(markState(container)).toBe("working");
+    expect(container.querySelector(".state-mark-dot.breathe")).not.toBeNull();
+    expect(metaWords(container)).toBe("writing…");
+    expect(container.querySelector(".state-mark")?.parentElement?.getAttribute("aria-hidden")).toBe(
+      "true",
     );
-    expect(container.querySelector(".m")?.textContent).toBe("writing…");
-    expect(container.querySelector(".sess-activity")?.getAttribute("aria-hidden")).toBe("true");
     expect(container.querySelector(".sess-selected")).not.toBeNull();
+    expectNoEdge(container);
   },
 );
-test("an open decision gets the attention perimeter rather than running or done", () => {
+test("the mark is hidden from assistive tech, so the row's name stays its title and meta", () => {
+  mount({ ...emptyView("s1"), turns: [turn({ status: "running" })] });
+  expect(screen.getByRole("button", { name: "Activitywriting…" })).toBeTruthy();
+});
+test("an open decision gets the needs mark rather than working or done", () => {
   const { container } = mount({
     ...emptyView("s1"),
     turns: [turn()],
@@ -81,15 +102,16 @@ test("an open decision gets the attention perimeter rather than running or done"
       },
     ],
   });
-  expect(container.querySelector(".sess-activity")?.getAttribute("data-activity")).toBe(
-    "needs-you",
-  );
+  expect(markState(container)).toBe("needs");
   expect(container.querySelector(".chip")?.textContent).toBe("Needs review");
+  expectNoEdge(container);
 });
-test("only an observed successful latest turn gets a done perimeter", () => {
+test("only an observed successful latest turn gets a done mark, a static check", () => {
   const { container } = mount({ ...emptyView("s1"), turns: [turn()] });
-  expect(container.querySelector(".sess-activity")?.getAttribute("data-activity")).toBe("done");
-  expect(container.querySelector(".m")?.textContent).toBe("live · idle");
+  expect(markState(container)).toBe("done");
+  expect(container.querySelector(".state-mark-dot")).toBeNull();
+  expect(metaWords(container)).toBe("live · idle");
+  expectNoEdge(container);
 });
 test.each([
   ["idle", {}],
@@ -111,21 +133,21 @@ test.each([
   ["rate limit", { turns: [turn()], rateLimit: { status: "rejected", kind: "", resets_at: 0 } }],
   ["compacting", { turns: [turn()], compacting: true }],
 ] satisfies [string, Partial<SessionView>][])("%s does not claim completion", (_label, over) => {
-  expect(
-    mount({ ...emptyView("s1"), ...over }).container.querySelector(".sess-activity"),
-  ).toBeNull();
+  const { container } = mount({ ...emptyView("s1"), ...over });
+  expect(container.querySelector(".state-mark")).toBeNull();
+  expect(container.querySelector(".sess-activity")).toBeNull();
 });
 test("an unheld or externally held session does not claim completion", () => {
-  expect(mount(null).container.querySelector(".sess-activity")).toBeNull();
+  expect(mount(null).container.querySelector(".state-mark")).toBeNull();
   cleanup();
   expect(
     mount(
       { ...emptyView("s1"), turns: [turn()] },
       { elsewhere: new Map([["s1", "cli"]]) },
-    ).container.querySelector(".sess-activity"),
+    ).container.querySelector(".state-mark"),
   ).toBeNull();
 });
-test("a write tool's session still gets the done perimeter once idle, with no chip", () => {
+test("a write tool's session still gets the done mark once idle, with no chip", () => {
   const blocks: Turn["blocks"] = [
     {
       kind: "tools",
@@ -144,11 +166,11 @@ test("a write tool's session still gets the done perimeter once idle, with no ch
     },
   ];
   const { container } = mount({ ...emptyView("s1"), turns: [turn({ blocks })] });
-  expect(container.querySelector(".sess-activity")?.getAttribute("data-activity")).toBe("done");
+  expect(markState(container)).toBe("done");
   expect(container.querySelector(".chip")).toBeNull();
-  expect(container.querySelector(".m")?.textContent).toBe("live · idle");
+  expect(metaWords(container)).toBe("live · idle");
 });
-test("legacy callers retain their breathing dot without a perimeter", () => {
+test("legacy callers retain their breathing dot without a mark", () => {
   const { container } = render(
     <SessionList
       groups={[{ label: "Today", rows: [row] }]}
@@ -159,6 +181,6 @@ test("legacy callers retain their breathing dot without a perimeter", () => {
       onOpen={vi.fn()}
     />,
   );
-  expect(container.querySelector(".sess-activity")).toBeNull();
+  expect(container.querySelector(".state-mark")).toBeNull();
   expect(container.querySelector(".sess-dot.breathe")).not.toBeNull();
 });

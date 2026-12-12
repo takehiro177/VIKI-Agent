@@ -674,6 +674,10 @@ test("markers render as a data-present checklist, the identity list as settings-
   expect(items.length).toBe(7);
   const present = items.find((li) => li.getAttribute("data-present") === "true");
   expect(present?.textContent).toContain("CLAUDE.md");
+  expect(present?.querySelector("svg")?.getAttribute("data-icon")).toBe("check");
+  for (const absent of items.filter((li) => li.getAttribute("data-present") === "false")) {
+    expect(absent.querySelector("svg")).toBeNull();
+  }
   expect(items.filter((li) => li.getAttribute("data-present") === "false").length).toBe(6);
   expect(container.querySelector("dl.settings-facts")).toBeTruthy();
 });

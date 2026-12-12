@@ -13,6 +13,7 @@ import { ShellApiError } from "../../clients/app/shellApi";
 import type { CommandState } from "../../commands";
 import { errorText, t, tf } from "../../i18n/t";
 import { EXAMPLE_PATH_KEY, platformKind } from "../../platform";
+import { Icon } from "../Icon/Icon";
 import { pickerReasonText, useFolderPicker } from "../Onboarding/FolderPicker";
 import { PathForm } from "../Onboarding/PathForm";
 import { ambiguousFailure, fieldMessage } from "../Onboarding/useVaultAction";
@@ -89,7 +90,9 @@ function resultRow(
   if (row.kind === "refused") {
     return (
       <li key={index}>
-        <span aria-hidden="true">✕</span>
+        <span aria-hidden="true">
+          <Icon name="close" size={14} />
+        </span>
         <span className="ws-add-row-text">
           {lastSegment(row.path)} {tf("workspaces.add.refused", { reason: row.reason })}
         </span>
@@ -98,7 +101,9 @@ function resultRow(
   }
   return (
     <li key={index}>
-      <span aria-hidden="true">✓</span>
+      <span aria-hidden="true">
+        <Icon name="check" size={12} />
+      </span>
       <span className="ws-add-row-text">
         {row.name} {tf("workspaces.add.added", { state: row.chip })}
       </span>

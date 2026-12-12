@@ -207,16 +207,17 @@ function prGroups(pr: PrFacts | undefined, action: ProjectGroup["rows"][number][
 }
 
 test("a row shows PR #41 with a mark for its checks, or draft", () => {
-  const cases: [string, PrFacts][] = [
-    ["PR #41 ✓", prPull()],
-    ["PR #41 ✗", prPull({ checks: "failed" })],
-    ["PR #41 ○", prPull({ checks: "pending" })],
-    ["PR #41 draft", prPull({ draft: true })],
+  const cases: [string, string | null, PrFacts][] = [
+    ["PR #41", "check", prPull()],
+    ["PR #41", "close", prPull({ checks: "failed" })],
+    ["PR #41", "statusTodo", prPull({ checks: "pending" })],
+    ["PR #41 draft", null, prPull({ draft: true })],
   ];
-  for (const [words, pr] of cases) {
+  for (const [words, icon, pr] of cases) {
     cleanup();
     show(prGroups(pr, { kind: "none" }));
-    expect(screen.getByText(words), words).toBeTruthy();
+    const line = screen.getByText(words);
+    expect(line.querySelector(".ico")?.getAttribute("data-icon") ?? null, words).toBe(icon);
   }
   cleanup();
   show(prGroups(undefined, { kind: "none" }));

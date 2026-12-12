@@ -262,7 +262,9 @@ describe("the tree", () => {
     });
     await screen.findByText("1 ready to merge");
     const row = rowOf("dark-mode");
-    expect(within(row).getByText("PR #41 ✓")).toBeTruthy();
+    expect(within(row).getByText("PR #41").querySelector(".ico")?.getAttribute("data-icon")).toBe(
+      "check",
+    );
     fireEvent.click(within(row).getByRole("button", { name: "Merge #41" }));
     expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: "merge", number: 41 }), {
       workspaceId: APP,

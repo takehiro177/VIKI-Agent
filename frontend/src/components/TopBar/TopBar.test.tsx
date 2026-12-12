@@ -321,7 +321,7 @@ test("the shared 800 local px cutoff keeps compact navigation and wrapping align
   expect(ruleIn(container, ".compact-navigation")).toMatch(/max-width:\s*64px/);
   expect(ruleIn(container, ".topbar-right")).toMatch(/flex-wrap:\s*wrap/);
   expect(ruleIn(container, ".topbar-right")).toMatch(/gap:\s*6px/);
-  expect(ruleIn(containerBand(), ".new-session")).toMatch(/padding:\s*0 10px/);
+  expect(ruleIn(containerBand(), ".new-session")).toMatch(/padding:\s*0 8px/);
 });
 
 test("the 700px local-width band is declared before the S band and the 455px one, so 400px follows cascade order and 480px keeps only the 700px block's trims", () => {

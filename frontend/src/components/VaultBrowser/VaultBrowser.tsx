@@ -36,6 +36,7 @@ import { otherFolders, sectionOf } from "../../state/vaultOverviewStats";
 import { clearBlockedWrite, setBlockedWrite, useBlockedWrites } from "../../state/vaultWriteLocks";
 import { MAX_MARKDOWN_BYTES, Markdown } from "../Conversation/Markdown";
 import { useModalFocus } from "../Dialog/useModalFocus";
+import { Icon } from "../Icon/Icon";
 import { CardReader, isKanbanCard } from "../Kanban/CardReader";
 import { BusyLabel, Loading, useHeld } from "../Loading/Loading";
 import { ResizeHandle } from "../Shell/ResizeHandle";
@@ -2353,7 +2354,7 @@ export function VaultBrowser({
                           disabled={marking}
                           onClick={() => void toggleMark(row.ref, marked)}
                         >
-                          {marked ? "★" : "☆"}
+                          <Icon name="star" size={14} />
                         </button>
                       )}
                     </div>
@@ -2436,7 +2437,7 @@ export function VaultBrowser({
                       disabled={marking || markedRefs === null}
                       onClick={() => void toggleMark(note.ref, markedRefs?.has(note.ref) ?? false)}
                     >
-                      {markedRefs?.has(note.ref) ? "★" : "☆"}{" "}
+                      <Icon name="star" size={14} />{" "}
                       {t(
                         markedRefs?.has(note.ref)
                           ? "vault.reader.remove_bookmark"

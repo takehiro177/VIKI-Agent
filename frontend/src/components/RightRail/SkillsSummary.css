@@ -26,7 +26,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 3px 0;
+  padding: 2px 0;
   color: var(--t1);
   font-size: 12px;
 }
@@ -80,5 +80,5 @@
 }
 
 .skills-browser-row p {
-  margin: 3px 0;
+  margin: 2px 0;
 }

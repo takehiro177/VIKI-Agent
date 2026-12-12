@@ -5,14 +5,15 @@ import { CheckGlyph } from "./CheckGlyph";
 afterEach(cleanup);
 
 test.each([
-  ["passed", "✓"],
-  ["failed", "✗"],
-  ["running", "○"],
-] as const)("%s draws its character in a hidden span", (state, char) => {
+  ["passed", "check"],
+  ["failed", "close"],
+  ["running", "statusTodo"],
+] as const)("%s draws its icon in a hidden span", (state, icon) => {
   const { container } = render(<CheckGlyph state={state} />);
   const glyph = container.querySelector(".work-pr-glyph");
   expect(glyph?.className).toBe(`work-pr-glyph is-${state}`);
-  expect(glyph?.textContent).toBe(char);
+  expect(glyph?.textContent).toBe("");
+  expect(glyph?.querySelector(".ico")?.getAttribute("data-icon")).toBe(icon);
   expect(glyph?.getAttribute("aria-hidden")).toBe("true");
   expect(container.querySelector(".sr-only")).toBeNull();
 });

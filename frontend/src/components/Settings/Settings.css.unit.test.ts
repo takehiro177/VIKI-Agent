@@ -115,7 +115,7 @@ test("the settings-page-subtitle class is gone; a bare h3 or .settings-card-titl
   expect(css).toContain(".settings-page h3,");
   const title = ruleIn(css, ".settings-card-title");
   expect(title).toMatch(/font-size:\s*14px/);
-  expect(title).toMatch(/font-weight:\s*600/);
+  expect(title).toMatch(/font-weight:\s*500/);
   expect(title).toMatch(/color:\s*var\(--t0\)/);
   expect(title).toMatch(/margin:\s*0/);
 });

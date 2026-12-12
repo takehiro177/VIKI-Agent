@@ -673,21 +673,25 @@ const withPr =
   });
 
 test("the PR column reads PR #41 with a mark for its checks, or draft, or a dash", async () => {
-  const cases: [string, PrFacts | undefined][] = [
-    ["PR #41 ✓", prPull()],
-    ["PR #41 ✗", prPull({ checks: "failed" })],
-    ["PR #41 ○", prPull({ checks: "pending" })],
-    ["PR #41 draft", prPull({ draft: true })],
-    ["—", undefined],
-    ["—", { read: "unread" }],
+  const cases: [string, string | null, PrFacts | undefined][] = [
+    ["PR #41", "check", prPull()],
+    ["PR #41", "close", prPull({ checks: "failed" })],
+    ["PR #41", "statusTodo", prPull({ checks: "pending" })],
+    ["PR #41 draft", null, prPull({ draft: true })],
+    ["—", null, undefined],
+    ["—", null, { read: "unread" }],
   ];
-  for (const [words, pr] of cases) {
+  for (const [words, icon, pr] of cases) {
     cleanup();
     resetRoots();
     await setup(stub([worktree({ branch: "viki/pr" })]), { extra: { patch: withPr(pr) } });
     expect(screen.getByRole("columnheader", { name: "PR" })).toBeTruthy();
     // The Size column also shows a dash here, so a dash is found once for each column.
-    expect(rowOf("viki/pr").getAllByText(words).length, words).toBeGreaterThan(0);
+    const found = rowOf("viki/pr").getAllByText(words);
+    expect(found.length, words).toBeGreaterThan(0);
+    if (words.startsWith("PR")) {
+      expect(found[0]?.querySelector(".ico")?.getAttribute("data-icon") ?? null, words).toBe(icon);
+    }
   }
 });
 

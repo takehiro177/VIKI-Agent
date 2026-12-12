@@ -15,9 +15,9 @@
   flex-direction: column;
   gap: 12px;
   overflow: hidden;
-  padding: 18px;
+  padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--g1);
   color: var(--t1);
   box-shadow: 0 16px 50px var(--shadow);
@@ -96,7 +96,7 @@
 }
 
 .bot-memory-reader article > h3 {
-  margin: 8px 0 14px;
+  margin: 8px 0 12px;
 }
 
 .bot-memory-reader p[role="status"],
@@ -107,17 +107,17 @@
 .bot-memory-selected-ref {
   display: block;
   margin-bottom: 8px;
-  font-size: 0.8em;
+  font-size: 11px;
 }
 
 /* The file's own leading --- block, kept as written. */
 .bot-memory-frontmatter {
   margin: 0 0 12px;
-  padding: 8px 10px;
+  padding: 8px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
-  font-size: 0.85em;
+  font-size: 12px;
   border: 1px solid var(--line);
   border-radius: 6px;
 }
@@ -131,10 +131,10 @@
   box-sizing: border-box;
   width: 100%;
   min-height: 16em;
-  padding: 8px 10px;
+  padding: 8px;
   resize: vertical;
   font-family: var(--font-mono);
-  font-size: 0.85em;
+  font-size: 12px;
   color: var(--t1);
   background: var(--g0);
   border: 1px solid var(--line);

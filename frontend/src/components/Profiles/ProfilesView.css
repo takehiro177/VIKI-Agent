@@ -84,7 +84,7 @@
 .profile-summary-content {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -92,7 +92,7 @@
 .profile-summary-name {
   color: var(--t0);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .profile-summary-purpose {
@@ -327,9 +327,9 @@
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  padding: 7px 9px;
+  padding: 8px;
   border: 1px solid var(--b-alt);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--s0);
   color: var(--t0);
   font: inherit;
@@ -346,9 +346,9 @@
 
 .profile-detail
   button:not(.btn):not(.btn *):not(.bot-look *):not(.bot-hue-row *):not(.bot-icon-dialog *) {
-  padding: 7px 12px;
+  padding: 8px 12px;
   border: 1px solid var(--b-alt);
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--t1);
   font: inherit;
@@ -381,7 +381,7 @@
   border-color: var(--or);
   background: var(--or);
   color: var(--on-or);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .profile-detail pre {

@@ -16,7 +16,7 @@ test("the line holds at 240px: label and bar keep their size rules, the text tru
 });
 
 test("the section lines up with the Needs you card's left edge", () => {
-  expect(ruleIn(css, ".bot-home-usage")).toMatch(/margin:\s*0 0 10px/);
+  expect(ruleIn(css, ".bot-home-usage")).toMatch(/margin:\s*0 0 12px/);
 });
 
 test("the section draws no colour literal and no chip class", () => {

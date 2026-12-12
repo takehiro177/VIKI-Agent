@@ -9,7 +9,7 @@
 .artifact-inspector header,
 .artifact-inspector dl div {
   display: flex;
-  gap: 0.7rem;
+  gap: 12px;
   align-items: baseline;
 }
 .artifact-inspector header {
@@ -25,7 +25,7 @@
 }
 .artifact-status {
   flex: none;
-  font-size: 0.75rem;
+  font-size: 12px;
   line-height: 18px;
   padding: 2px 6px;
   border: 1px solid var(--line);
@@ -60,7 +60,7 @@
   overflow-wrap: anywhere;
 }
 .artifact-inspector .artifact-target {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t1);
 }
 .artifact-facts {
@@ -84,7 +84,7 @@
   padding: 12px;
   background: var(--fill-tool);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 20px;
   user-select: text;
 }
@@ -94,7 +94,7 @@
 .artifact-inspector > button {
   margin-top: 12px;
   min-height: 32px;
-  padding: 6px 10px;
+  padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--g2);

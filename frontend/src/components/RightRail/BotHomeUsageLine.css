@@ -4,7 +4,7 @@
 .bot-home-usage {
   --bot-home-use: var(--accent-orange);
   min-width: 0;
-  margin: 0 0 10px;
+  margin: 0 0 12px;
 }
 
 .bot-home-usage-line {

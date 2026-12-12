@@ -46,7 +46,7 @@
 
 .decision-inbox-note {
   margin: 8px 0 16px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t3);
 }
 
@@ -63,7 +63,7 @@
 .decision-inbox-status {
   flex: none;
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t2);
 }
 
@@ -85,7 +85,7 @@
 .decision-inbox-row {
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   background: var(--g2);
   display: flex;
   flex-direction: column;
@@ -109,7 +109,7 @@
 }
 
 .decision-row-resource {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t2);
   overflow-wrap: break-word;
 }
@@ -151,7 +151,7 @@
 
 .decisions-notice {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t2);
 }
 
@@ -251,7 +251,7 @@
 }
 
 .decision-inbox-details > .decision-inbox-section-title {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   font-size: 14px;
   color: var(--t1);
 }
@@ -262,7 +262,7 @@
 
 .decision-inbox-row[data-approval-row] > .decision-row-kind {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t2);
 }
 

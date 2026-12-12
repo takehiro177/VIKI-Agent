@@ -65,7 +65,7 @@ const RULES: [string, RegExp[]][] = [
       /color:\s*var\(--on-or\)/,
       /min-width:\s*20px/,
       /height:\s*20px/,
-      /border-radius:\s*10px/,
+      /border-radius:\s*999px/,
       /font-variant-numeric:\s*tabular-nums/,
     ],
   ],
@@ -94,11 +94,11 @@ test("the forced-colors block keeps the fold chevron, the fold ring and the acce
 test("the fold chevron and the button colours ease only when motion is allowed", () => {
   const motionSafe = "@media (prefers-reduced-motion: no-preference) {";
   expect(css).toMatch(
-    /@media \(prefers-reduced-motion: no-preference\) \{\s*summary::before \{\s*transition:\s*transform 0\.12s ease;\s*\}\s*\}/,
+    /@media \(prefers-reduced-motion: no-preference\) \{\s*summary::before \{\s*transition:\s*transform 0\.12s var\(--motion-ease-out\);\s*\}\s*\}/,
   );
   expect(css).toMatch(/html\[data-motion="reduce"\] summary::before \{\s*transition:\s*none;\s*\}/);
   expect(ruleIn(narrowBlock(css, motionSafe), ".btn")).toMatch(
-    /transition:\s*background-color var\(--motion-fast\) var\(--motion-ease\),\s*color var\(--motion-fast\) var\(--motion-ease\)/,
+    /transition:\s*background-color var\(--motion-fast\) var\(--motion-ease-out\),\s*color var\(--motion-fast\) var\(--motion-ease-out\)/,
   );
   expect(css).toMatch(/html\[data-motion="reduce"\] \.btn \{\s*transition:\s*none;\s*\}/);
 });
@@ -112,4 +112,10 @@ test("the Back row's padding and the button states follow the sizes they must be
 // ruleIn does not escape `*`, so this selector is matched by hand.
 test("base.css .page-head > * spans the grid and may shrink", () => {
   expect(css).toMatch(/\.page-head > \*\s*\{[^}]*grid-column:\s*1 \/ -1[^}]*min-width:\s*0/);
+});
+
+test("base.css fills a pressed star", () => {
+  expect(css).toMatch(
+    /\[aria-pressed="true"\] > \.ico\[data-icon="star"\]\s*\{\s*fill:\s*currentColor;\s*\}/,
+  );
 });

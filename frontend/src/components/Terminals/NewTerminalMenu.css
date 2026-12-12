@@ -1,7 +1,7 @@
 .new-terminal-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   /* As tall as New session beside it, with the rail's own outline and radius. */
   align-self: stretch;
   min-height: 28px;
@@ -21,7 +21,7 @@
 }
 
 .new-terminal-caret {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--t3);
 }
 
@@ -65,7 +65,7 @@
 .new-terminal-note {
   margin: 0;
   padding: 6px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t3);
 }
 

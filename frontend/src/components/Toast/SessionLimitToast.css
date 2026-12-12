@@ -20,9 +20,9 @@
   box-sizing: border-box;
   background: var(--fill-toast);
   border: 1px solid var(--b-strong);
-  border-radius: 10px;
+  border-radius: 12px;
   box-shadow: 0 14px 36px var(--shadow-toast);
-  padding: 14px 16px;
+  padding: 12px 16px;
   z-index: 40;
 }
 
@@ -47,14 +47,14 @@
 }
 
 .toast-title {
-  padding-right: 22px; /* clears .toast-dismiss */
-  font-size: 14.5px;
+  padding-right: 24px; /* clears .toast-dismiss */
+  font-size: 14px;
   font-weight: 500;
   color: var(--t0);
 }
 
 .toast-sub {
-  margin-top: 3px;
+  margin-top: 2px;
   font-size: 13px;
   color: var(--t2);
 }
@@ -63,17 +63,17 @@
    flex-wrap lets "Change limit" sit beside the sentence when there is room and drop to its own
    line when there is not, with no extra breakpoint needed. */
 .toast-raise {
-  margin-top: 10px;
+  margin-top: 8px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: 8px;
   font-size: 13px;
   color: var(--t2);
 }
 
 .toast-rows {
-  margin-top: 10px;
+  margin-top: 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;

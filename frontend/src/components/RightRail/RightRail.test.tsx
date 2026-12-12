@@ -99,7 +99,7 @@ test("the About line holds one line and truncates its title", () => {
   const rule = css.match(/\.file-tab-about\s*\{[^}]*\}/)?.[0];
   const titleRule = css.match(/\.file-tab-about-title\s*\{[^}]*\}/)?.[0];
   expect(rule).toMatch(/flex:\s*none/);
-  expect(rule).toMatch(/margin-top:\s*10px/);
+  expect(rule).toMatch(/margin-top:\s*12px/);
   expect(rule).toMatch(/white-space:\s*nowrap/);
   expect(titleRule).toMatch(/min-width:\s*0/);
   expect(titleRule).toMatch(/overflow:\s*hidden/);

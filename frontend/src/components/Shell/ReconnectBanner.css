@@ -4,8 +4,8 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 28px;
+  gap: 8px;
+  padding: 8px 28px;
   background: var(--fill-popover);
   border-bottom: 1px solid var(--line);
   font-size: 13px;

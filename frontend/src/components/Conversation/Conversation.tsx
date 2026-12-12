@@ -22,6 +22,7 @@ import { withoutSpokenAnswerRequest } from "../../voice/spokenAnswer";
 import { Avatar } from "../Avatar/Avatar";
 import { useIdentity } from "../Avatar/identity";
 import { Face } from "../Face/Face";
+import { Icon } from "../Icon/Icon";
 import { SourcesStrip } from "../Sources/SourcesStrip";
 import { AttachmentImages } from "./AttachmentImages";
 import { CopyButton } from "./Copy";
@@ -446,7 +447,7 @@ function TurnMenu({
             >
               Select for export
               <Dropdown.ItemIndicator className="turn-menu-check" aria-hidden="true">
-                ✓
+                <Icon name="check" size={12} />
               </Dropdown.ItemIndicator>
             </Dropdown.CheckboxItem>
           ) : null}

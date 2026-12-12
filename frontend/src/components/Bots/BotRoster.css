@@ -8,7 +8,7 @@
   margin: 0 0 8px;
   color: var(--t1);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .bots-group-action {
   margin: 0 0 8px;
@@ -21,7 +21,7 @@
 .bots-group .bots-row {
   display: grid;
   gap: 2px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   margin-bottom: 6px;
 }
 .bots-row-text {

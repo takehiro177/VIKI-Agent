@@ -25,7 +25,7 @@
 .agents-view-tabs > [aria-selected="true"] {
   border-bottom-color: var(--or);
   color: var(--t0);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .agents-view-tabs > [role="tab"]:focus-visible {
@@ -46,7 +46,7 @@
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--s0);
-  padding: 10px 12px;
+  padding: 8px 12px;
 }
 
 .tools-status {
@@ -68,7 +68,7 @@
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--s1);
-  padding: 8px 10px;
+  padding: 8px;
 }
 
 .mcp-preview pre {

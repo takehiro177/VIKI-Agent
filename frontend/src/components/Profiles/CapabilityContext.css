@@ -3,7 +3,7 @@
   border-inline-start: 2px solid var(--or);
   border-radius: 6px;
   background: var(--s0);
-  padding: 12px 14px;
+  padding: 12px;
   color: var(--t2);
   overflow-wrap: anywhere;
 }
@@ -13,7 +13,7 @@
   margin: 0 0 6px;
   color: var(--t0);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .capability-context > p {
