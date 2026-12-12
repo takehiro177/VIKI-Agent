@@ -1455,12 +1455,22 @@ class WorkspaceService:
         return result["row"]
 
     def inspect_policy(self, workspace_id: str) -> PolicyInspection:
+        return self._inspect(workspace_id, trusting=False)
+
+    def _inspect(self, workspace_id: str, *, trusting: bool) -> PolicyInspection:
         workspace = self.get(workspace_id, kind=None)
         root = self.current_root(workspace)
         available = root is not None
-        if root is not None:
+        # `trusting` is `set_policy` moving a code row from `existing_readonly` to `ordinary`:
+        # it re-probes trusted right after the commit, so the untrusted probe here would only
+        # be replaced.
+        skip_probe = (
+            trusting and workspace.kind == "code" and workspace.policy == "existing_readonly"
+        )
+        if root is not None and not skip_probe:
             # The identity is recorded at registration AND at every inspection, so a vault
-            # whose instructions or Git history changed still binds its own copies.
+            # whose instructions or Git history changed still binds its own copies. `set_policy`
+            # trusting a code folder is the one inspection that does not record it.
             workspace = self._refresh_identity(workspace, root)
         display = Path(workspace.root.display)
         markers = {
@@ -1528,10 +1538,10 @@ class WorkspaceService:
 
         Probes trusted only for a code row already admitted `ordinary`: a vault stays untrusted
         at every policy, and so does a code row at any other policy. This runs from every
-        `inspect_policy` call, `set_policy`'s own precondition check included, where `workspace`
-        still carries the policy the row has *before* that transition; `set_policy` re-probes
-        again right after committing the row `ordinary`, so this method never has to guess a
-        policy that has not landed yet.
+        `inspect_policy` call, and from `set_policy`'s precondition check unless that moves a
+        code row to `ordinary`, where `workspace` still carries the policy the row has *before*
+        that transition; `set_policy` re-probes right after committing a code row `ordinary`,
+        so this method never has to guess a policy that has not landed yet.
 
         The row `revision` is not touched: observing the same directory again is not a
         change to the registration, and the caller of `set_policy` compares that number.
@@ -1626,7 +1636,7 @@ class WorkspaceService:
         policy: PolicyKind,
         acknowledged: Sequence[str],
     ) -> Workspace:
-        inspection = self.inspect_policy(workspace_id)
+        inspection = self._inspect(workspace_id, trusting=policy == "ordinary")
         _refuse_transition(inspection.policy, policy)
         if not inspection.root_available:
             raise WorkspaceError("root_unavailable")

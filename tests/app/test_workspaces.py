@@ -1185,6 +1185,36 @@ def test_a_trusted_folder_with_a_local_include_gets_its_identity_too(
     assert trusted.identity.git_root_oids
 
 
+def test_trust_probes_a_code_folder_once_trusted_after_the_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Trust skips the untrusted precondition probe of a code row: one trusted probe, after the
+    commit. A vault moving to ordinary and a code row moving to protected still probe once,
+    untrusted, before it."""
+    seen: list[bool] = []
+    real = workspaces.probe_identity
+
+    def recorder(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("trusted", False))
+        return real(*args, **kwargs)
+
+    service = service_at(tmp_path)
+    cases: list[tuple[workspaces.RowKind, workspaces.PolicyKind, list[bool]]] = [
+        ("code", "ordinary", [True]),
+        ("vault", "ordinary", [False]),
+        ("code", "protected", [False]),
+    ]
+    for index, (kind, policy, expected) in enumerate(cases):
+        folder = tmp_path / f"folder{index}"
+        folder.mkdir()
+        workspace, _ = service.register_existing(COMMAND, str(folder), kind=kind)
+        monkeypatch.setattr(workspaces, "probe_identity", recorder)
+        seen.clear()
+        service.set_policy(COMMAND, workspace.workspace_id, 1, policy, ())
+        monkeypatch.setattr(workspaces, "probe_identity", real)
+        assert seen == expected, (kind, policy)
+
+
 def test_a_vault_with_alternates_stays_without_a_common_dir_at_any_policy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
