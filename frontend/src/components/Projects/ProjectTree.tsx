@@ -16,7 +16,7 @@ import {
 } from "../../state/projects";
 import { PendingSteps } from "./PendingSteps";
 import { StageMark } from "./StageMark";
-import { gitWords, prWords, showsSteps } from "./WorktreeTable";
+import { gitWords, PrWords, prWords, showsSteps } from "./WorktreeTable";
 import "./Projects.css";
 
 export type ProjectsSelection =
@@ -71,7 +71,7 @@ function RowLine({
   const worktreeId = row.worktreeId;
   const steps = showsSteps(row) && row.pendingId !== null ? row.pendingId : null;
   const git = gitWords(row);
-  const pr = prWords(row);
+  const pr = prWords(row).words;
   // Nothing to press while GitHub is the one to act: the words stand in for the button.
   const waiting = action.kind === "waiting_checks" || action.kind === "waiting_review";
   return (
@@ -108,7 +108,11 @@ function RowLine({
           <p className="projects-row-why">{whyText(row)}</p>
         )}
         {git ? <p className="projects-row-git">{git}</p> : null}
-        {pr ? <p className="projects-row-git">{pr}</p> : null}
+        {pr ? (
+          <p className="projects-row-git">
+            <PrWords row={row} />
+          </p>
+        ) : null}
       </div>
       <div className="projects-row-actions">
         {waiting ? <span className="projects-row-wait">{label}</span> : null}

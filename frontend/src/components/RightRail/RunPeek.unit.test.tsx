@@ -254,6 +254,30 @@ test("once the run is no longer running, shows Result with the last text line", 
   expect(screen.getAllByText("Final answer")).toHaveLength(2);
 });
 
+test("a failed tool row says Failed and draws the close mark", async () => {
+  const { api, pending } = fakeApi();
+  const { container } = render(
+    <RunPeek
+      row={makeRow({ status: "completed" })}
+      chat="Research session"
+      api={api}
+      nowMs={0}
+      onBack={vi.fn()}
+      onJump={vi.fn()}
+    />,
+  );
+  await settle();
+  const lines: PeekLine[] = [
+    { kind: "tool", id: "x1", head: "Read", rest: "a.md", tail: "", done: true, error: true },
+  ];
+  pending[0]?.resolve(transcript({ lines }));
+  await settle();
+
+  const mark = container.querySelector(".run-peek-tool-error");
+  expect(mark?.textContent).toContain("Failed");
+  expect(mark?.querySelector('svg[data-icon="close"]')).not.toBeNull();
+});
+
 test("a not_found read while running reads differently than once finished", async () => {
   const { api: runningApi, pending: runningPending } = fakeApi();
   render(

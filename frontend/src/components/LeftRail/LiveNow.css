@@ -11,10 +11,9 @@
   margin: 0;
   padding: 2px 8px 4px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0;
   color: var(--t3);
 }
 
@@ -69,7 +68,7 @@
   min-width: 0;
   display: grid;
   gap: 1px;
-  padding: 5px 4px 5px 8px;
+  padding: 4px 4px 4px 8px;
   border: none;
   background: none;
   font: inherit;
@@ -81,9 +80,9 @@
 .live-now-top {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 20px;
 }
 
@@ -114,7 +113,7 @@
 .live-now-sub {
   display: flex;
   min-width: 0;
-  padding-left: 21px;
+  padding-left: 20px;
   font-size: 12px;
   line-height: 18px;
   color: var(--t3);

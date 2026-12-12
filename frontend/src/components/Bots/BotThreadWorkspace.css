@@ -16,7 +16,7 @@
   white-space: pre-line;
 }
 .bot-thread-remove-dialog > p:first-child::first-line {
-  font-weight: 600;
+  font-weight: 500;
 }
 .bot-thread-log {
   padding: 0;
@@ -36,7 +36,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--t3);
@@ -102,7 +102,7 @@
 .bot-thread-result dt,
 .bot-thread-notes dt {
   margin-top: 8px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .bot-thread-result dd,
 .bot-thread-notes dd {

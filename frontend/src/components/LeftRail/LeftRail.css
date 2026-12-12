@@ -2,17 +2,11 @@
   flex: none;
   width: 272px;
   border-right: 1px solid var(--hair);
-  padding: 14px 12px 10px;
+  padding: 16px 12px 12px;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  background: color-mix(in srgb, var(--g1) 45%, transparent);
-  background-image: radial-gradient(
-    ellipse at top left,
-    color-mix(in srgb, var(--or) 8%, transparent),
-    transparent 70%
-  );
-  backdrop-filter: blur(22px);
+  background: var(--g1);
 }
 
 .shell-rail-content > .left-rail {
@@ -23,7 +17,7 @@
 .rail-navigation {
   flex: none;
   display: grid;
-  gap: 3px;
+  gap: 4px;
   margin-bottom: 8px;
 }
 
@@ -36,16 +30,16 @@
   grid-template-columns: repeat(auto-fill, minmax(28px, 1fr));
   justify-items: center;
   row-gap: 6px;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .rail-nav-button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 34px;
   width: 100%;
-  padding: 6px 10px;
+  padding: 6px 8px;
   border: 1px solid transparent;
   border-radius: 8px;
   font: inherit;
@@ -66,7 +60,7 @@
   border-color: var(--line);
   box-shadow: inset 2px 0 var(--or);
   color: var(--t0);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .rail-nav-button > span {
@@ -125,12 +119,12 @@
   right: -4px;
   min-width: 13px;
   height: 13px;
-  padding: 0 3px;
-  border-radius: 7px;
+  padding: 0 4px;
+  border-radius: 6px;
   background: var(--or);
   color: var(--on-or);
-  font-size: 9.5px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 13px;
   text-align: center;
 }
@@ -145,17 +139,17 @@
   flex: none;
   display: grid;
   gap: 8px;
-  padding-top: 10px;
-  margin-top: 10px;
+  padding-top: 12px;
+  margin-top: 12px;
   border-top: 1px solid var(--hair);
 }
 
 .rail-workspace {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   width: 100%;
-  padding: 10px;
+  padding: 8px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: color-mix(in srgb, var(--g2) 60%, transparent);
@@ -212,7 +206,7 @@ button.rail-workspace {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 10px;
+  padding: 0 8px;
   font-size: 13px;
   color: var(--t3);
   font-family: inherit;
@@ -241,8 +235,8 @@ button.rail-workspace {
   font-size: 11px;
   color: var(--t3);
   border: 1px solid var(--b-strong);
-  border-radius: 3px;
-  padding: 0 5px;
+  border-radius: 4px;
+  padding: 0 4px;
   line-height: 16px;
 }
 
@@ -308,7 +302,7 @@ button.rail-workspace {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 4px;
+  padding: 4px;
   border: none;
   border-radius: 4px;
   background: none;
@@ -332,23 +326,23 @@ button.rail-workspace {
 
 .rail-fold-label {
   font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
   color: inherit;
 }
 
 .rail-fold-count {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 400;
   letter-spacing: 0;
-  text-transform: uppercase;
   color: inherit;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .rail-fold .ico {
-    transition: transform 0.12s ease;
+    transition: transform 0.12s var(--motion-ease-out);
   }
 }
 
@@ -369,7 +363,7 @@ html[data-motion="reduce"] .rail-fold .ico {
 /* The listing note. Dim and quiet like a group label, but never one: it says what
    the last read of the list observed, not what the rows below it are. */
 .sess-note {
-  margin: 18px 12px 6px;
+  margin: 16px 12px 6px;
   font-size: 12px;
   line-height: 18px;
   color: var(--t3);
@@ -389,15 +383,16 @@ html[data-motion="reduce"] .rail-fold .ico {
 
 .sess-group .lbl {
   display: block;
-  margin: 14px 12px 4px; /* the design: 14px 12px 4px above every group but the first */
+  margin: 16px 12px 4px; /* 16px 12px 4px above every group but the first */
 }
 
 .sess-group:first-child .lbl {
-  margin: 18px 12px 6px;
+  margin: 16px 12px 6px;
 }
 
 .sess-other {
   width: 100%;
+  padding: 0;
   text-align: left;
   background: none;
   border: none;
@@ -419,7 +414,7 @@ html[data-motion="reduce"] .rail-fold .ico {
 
 .sess .t {
   display: block;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--t1);
   overflow: hidden;
@@ -461,7 +456,7 @@ html[data-motion="reduce"] .rail-fold .ico {
 .sess-selected {
   background: var(--g3);
   border-color: var(--line);
-  padding: 7px 11px;
+  padding: 8px 12px;
 }
 
 .sess-selected::before {
@@ -480,13 +475,6 @@ html[data-motion="reduce"] .rail-fold .ico {
   height: 6px;
   border-radius: 50%;
   background: var(--or);
-}
-
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .left-rail {
-    background: var(--g1);
-    backdrop-filter: none;
-  }
 }
 
 @media (forced-colors: active) {
@@ -508,10 +496,5 @@ html[data-motion="reduce"] .rail-fold .ico {
 
   .rail-fold:focus-visible {
     outline: 2px solid Highlight;
-  }
-
-  .left-rail {
-    background: var(--g1);
-    backdrop-filter: none;
   }
 }

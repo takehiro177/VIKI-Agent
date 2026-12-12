@@ -110,7 +110,7 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   padding: 4px 8px 4px 2px;
   border: none;
   border-radius: 6px;
@@ -130,7 +130,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 20px;
   color: var(--t0);
@@ -147,10 +147,10 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   min-height: 28px;
-  padding: 3px 8px 3px 30px;
+  padding: 4px 8px 4px 32px;
   border: none;
   border-radius: 6px;
   background: none;
@@ -270,7 +270,7 @@
 .rail-bot-older {
   display: block;
   width: 100%;
-  padding: 3px 8px 3px 52px;
+  padding: 4px 8px 4px 52px;
   border: none;
   border-radius: 6px;
   background: none;
@@ -337,7 +337,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .rail-bot-chevron .ico {
-    transition: transform 0.12s ease;
+    transition: transform 0.12s var(--motion-ease-out);
   }
 }
 

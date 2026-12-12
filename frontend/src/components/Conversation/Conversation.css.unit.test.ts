@@ -34,7 +34,7 @@ test("a wide table scrolls inside its own box", () => {
   expect(ruleIn(css, ".md-table")).toMatch(/overflow-x:\s*auto/);
   // The margin sits on the box, so it still merges with its neighbours' margins and
   // `.md > :first-child` zeroes it.
-  expect(ruleIn(css, ".md-table")).toMatch(/margin:\s*10px 0;/);
+  expect(ruleIn(css, ".md-table")).toMatch(/margin:\s*12px 0;/);
   expect(ruleIn(css, ".md table")).not.toMatch(/margin/);
 });
 
@@ -42,7 +42,7 @@ test("a block-level jump outlines the row and flashes it once, but not under red
   const target = ruleIn(css, ".routing-target");
   expect(target).toMatch(/outline:\s*2px solid var\(--or\)/);
   expect(target).toMatch(/outline-offset:\s*4px/);
-  expect(target).toMatch(/border-radius:\s*5px/);
+  expect(target).toMatch(/border-radius:\s*6px/);
   expect(target).toMatch(/animation:\s*routing-flash 1\.6s ease-out 1/);
   expect(css).toMatch(/@keyframes routing-flash\s*\{/);
   expect(css).toMatch(/rgb\(var\(--or-rgb\)\s*\/\s*0\.18\)/);

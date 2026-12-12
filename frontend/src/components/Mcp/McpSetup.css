@@ -34,7 +34,7 @@
 
 .mcp-setup pre {
   overflow-x: auto;
-  padding: 10px;
+  padding: 8px;
   background: var(--g2);
   border: 1px solid var(--line);
   border-radius: 6px;

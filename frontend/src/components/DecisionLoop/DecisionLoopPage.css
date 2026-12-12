@@ -29,7 +29,7 @@
 
 .dloop-group {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   margin-top: 16px;
 }
@@ -40,7 +40,7 @@
   gap: 8px;
   margin: 0 0 2px;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
 }
 
@@ -58,7 +58,7 @@
   background: var(--fill-pill);
   color: var(--t1);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* A titled block inside a row's body (What VIKI watches' three switch groups, What VIKI may do's
@@ -73,7 +73,7 @@
 .dloop-row-body h4 {
   margin: 0;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
 }
 
@@ -88,7 +88,7 @@
 
 .dloop-legend dt {
   margin: 0;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
 }
 
@@ -118,13 +118,13 @@
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 500;
   color: var(--t0);
 }
 
 .dloop-row-description {
-  margin: 4px 0 0 26px;
+  margin: 4px 0 0 20px;
   max-width: 65ch;
   color: var(--t2);
   font-size: 12px;
@@ -133,7 +133,7 @@
 .dloop-disclosure {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
   width: 100%;
   padding: 4px 0;
   border: none;
@@ -155,7 +155,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .dloop-disclosure .ico {
-    transition: transform 0.15s ease;
+    transition: transform 0.15s var(--motion-ease-out);
   }
 }
 
@@ -228,7 +228,7 @@
   flex: 0 0 32px;
   width: 32px;
   height: 18px;
-  border-radius: 9px;
+  border-radius: 999px;
   background: var(--g2);
   border: 1px solid var(--line);
 }
@@ -252,9 +252,9 @@
   .dloop-switch-track,
   .dloop-switch-track::after {
     transition:
-      background-color 0.15s ease,
-      border-color 0.15s ease,
-      transform 0.15s ease;
+      background-color 0.15s var(--motion-ease-out),
+      border-color 0.15s var(--motion-ease-out),
+      transform 0.15s var(--motion-ease-out);
   }
 }
 
@@ -308,14 +308,14 @@ html[data-motion="reduce"] .dloop-switch-track::after {
   margin-bottom: 4px;
   color: var(--t0);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .dloop-choice-option {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
   cursor: pointer;
@@ -368,7 +368,7 @@ html[data-motion="reduce"] .dloop-switch-track::after {
 .dloop-field label {
   color: var(--t0);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .dloop-field input,
@@ -378,7 +378,7 @@ html[data-motion="reduce"] .dloop-switch-track::after {
   height: 40px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--g1);
   color: var(--t0);
   font: inherit;
@@ -427,7 +427,7 @@ html[data-motion="reduce"] .dloop-switch-track::after {
 
 .dloop-numbers th,
 .dloop-numbers td {
-  padding: 6px 10px 6px 0;
+  padding: 6px 8px 6px 0;
   border-bottom: 1px solid var(--hair);
   text-align: left;
   vertical-align: top;
@@ -462,7 +462,7 @@ html[data-motion="reduce"] .dloop-switch-track::after {
 }
 
 .dloop-feedback-guide {
-  padding: 14px 16px;
+  padding: 12px 16px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--g1);
@@ -479,7 +479,7 @@ html[data-motion="reduce"] .dloop-switch-track::after {
 }
 
 .dloop-feedback-guide dt {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
 }
 
@@ -546,9 +546,10 @@ html[data-motion="reduce"] .dloop-switch-track::after {
   gap: 6px;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 11px;
-  text-transform: uppercase;
-  color: var(--t2);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--t3);
 }
 
 .dloop-sees-text {

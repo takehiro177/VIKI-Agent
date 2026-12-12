@@ -12,7 +12,7 @@
 
 .bot-tag-name {
   color: var(--bot-hue);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .bot-thread-strip {
@@ -25,27 +25,16 @@
   display: inline-flex;
 }
 
-/* Running: the avatar glows in the Bot's hue and pulses. Idle: it dims to grayscale. Either way
-   BotFace's own needs-you dot sits outside `.avatar` (a sibling span), so it is never filtered or
-   dimmed by either rule. */
+/* Running: the avatar wears a solid 2px ring in the Bot's hue. Idle: it dims to grayscale. Either
+   way BotFace's own needs-you dot sits outside `.avatar` (a sibling span), so it is never filtered
+   or dimmed by either rule. */
 .bot-thread-strip-face[data-lit="true"] .avatar {
-  animation: bot-thread-strip-pulse 2.4s ease-in-out infinite;
-  box-shadow:
-    0 0 0 2px var(--bot-hue),
-    0 0 14px color-mix(in srgb, var(--bot-hue) 55%, transparent);
+  box-shadow: 0 0 0 2px var(--bot-hue);
 }
 
 .bot-thread-strip-face[data-lit="false"] .avatar {
   filter: grayscale(1) brightness(0.62);
   opacity: 0.8;
-}
-
-@keyframes bot-thread-strip-pulse {
-  50% {
-    box-shadow:
-      0 0 0 2px var(--bot-hue),
-      0 0 20px color-mix(in srgb, var(--bot-hue) 75%, transparent);
-  }
 }
 
 .bot-recipient {
@@ -62,7 +51,7 @@
   height: 24px;
   padding: 0 4px;
   border: 1px solid var(--b1);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--s0);
   color: var(--t0);
   font: inherit;
@@ -71,16 +60,6 @@
 
 .bot-recipient select:disabled {
   opacity: 0.5;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bot-thread-strip-face[data-lit="true"] .avatar {
-    animation: none;
-  }
-}
-
-html[data-motion="reduce"] .bot-thread-strip-face[data-lit="true"] .avatar {
-  animation: none;
 }
 
 @media (forced-colors: active) {

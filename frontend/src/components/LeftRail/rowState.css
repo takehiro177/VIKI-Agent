@@ -59,12 +59,12 @@
 }
 
 .sess-unread .t {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .sess .m .sess-unread-label {
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--t1);
 }
 
@@ -139,132 +139,6 @@
   outline: none;
 }
 
-/* Separate decoration preserves the selected row's left bar and menu hit targets. */
-@property --viki-edge-turn {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
-}
-
-.sess-activity {
-  --sess-edge-color: var(--or);
-  --sess-edge-lap: 3.2s;
-  position: absolute;
-  inset: -1px;
-  border: 1px solid color-mix(in srgb, var(--sess-edge-color) 23%, transparent);
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-.sess-activity[data-activity="done"] {
-  --sess-edge-color: color-mix(in srgb, var(--or) 78%, var(--t0));
-  --sess-edge-lap: 11s;
-  opacity: 0.65;
-}
-
-.sess-activity[data-activity="needs-you"] {
-  --sess-edge-color: var(--or-hi);
-  --sess-edge-lap: 6.8s;
-}
-
-.sess-has-activity .sess-dot {
-  display: none;
-}
-
-.sess-has-activity:focus-visible {
-  outline: 2px solid var(--or-hi);
-  outline-offset: 2px;
-}
-
-@supports (mask-composite: exclude) {
-  .sess-activity::before,
-  .sess-activity::after {
-    content: "";
-    position: absolute;
-    inset: -1px;
-    border-radius: inherit;
-    padding: 1px;
-    background: conic-gradient(
-      from var(--viki-edge-turn),
-      transparent 205deg,
-      color-mix(in srgb, var(--sess-edge-color) 22%, transparent) 270deg,
-      var(--sess-edge-color) 338deg,
-      transparent 360deg
-    );
-    mask:
-      linear-gradient(var(--t0) 0 0) content-box,
-      linear-gradient(var(--t0) 0 0);
-    mask-composite: exclude;
-    animation: sess-edge-trace var(--sess-edge-lap) linear infinite;
-  }
-
-  .sess-activity::after {
-    filter: blur(3px);
-    opacity: 0.45;
-  }
-
-  .sess-activity[data-activity="needs-you"]::before,
-  .sess-activity[data-activity="needs-you"]::after {
-    background: conic-gradient(
-      from var(--viki-edge-turn),
-      transparent 30deg,
-      color-mix(in srgb, var(--sess-edge-color) 30%, transparent) 90deg,
-      var(--sess-edge-color) 140deg,
-      transparent 180deg 210deg,
-      color-mix(in srgb, var(--sess-edge-color) 30%, transparent) 270deg,
-      var(--sess-edge-color) 320deg,
-      transparent 360deg
-    );
-    animation:
-      sess-edge-attention var(--sess-edge-lap) ease-in-out infinite,
-      sess-edge-breathe 4.5s ease-in-out infinite;
-  }
-}
-
-@keyframes sess-edge-trace {
-  to {
-    --viki-edge-turn: 360deg;
-  }
-}
-
-@keyframes sess-edge-attention {
-  0%,
-  15% {
-    --viki-edge-turn: 0deg;
-  }
-  45%,
-  65% {
-    --viki-edge-turn: 180deg;
-  }
-  100% {
-    --viki-edge-turn: 360deg;
-  }
-}
-
-@keyframes sess-edge-breathe {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sess-activity[data-activity]::before,
-  .sess-activity[data-activity]::after {
-    animation: none;
-    background: var(--sess-edge-color);
-  }
-}
-
-html[data-motion="reduce"] .sess-activity[data-activity]::before,
-html[data-motion="reduce"] .sess-activity[data-activity]::after {
-  animation: none;
-  background: var(--sess-edge-color);
-}
-
 @media (forced-colors: active) {
   .sess .m .sess-menu:focus-visible {
     outline: 2px solid Highlight;
@@ -272,17 +146,5 @@ html[data-motion="reduce"] .sess-activity[data-activity]::after {
 
   .sess-archivable .sess-archive:focus-visible {
     outline: 2px solid Highlight;
-  }
-
-  .sess-has-activity {
-    border-color: CanvasText;
-  }
-
-  .sess-has-activity:focus-visible {
-    outline: 2px solid Highlight;
-  }
-
-  .sess-activity {
-    display: none;
   }
 }

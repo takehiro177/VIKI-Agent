@@ -4,6 +4,10 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Sentence-case labels.** Section labels such as **Live now**, **Today** and **Bots** read in sentence case in the same small mono style.
+- **Chat rows show their state with the Live now marks.** A chat that is working, needs you or has finished shows the same glyphs as Live now, in place of a moving edge.
+- **Flatter surfaces.** The left sidebar is one solid surface, Bot faces in a thread, a running skill call and the small wordmark show without a glow, and Kanban lanes keep their colour on the state icon and count.
+- **One set of sizes.** Spacing, text sizes, weights and corners follow one set of steps, and check, close and bookmark marks are drawn as icons.
 - **Ideas.** When something flagged waits and nothing else covers it, VIKI runs a Claude chat with no tools on a short digest and offers its suggestions as idea cards; nothing starts until you press a button, and **Last idea run** shows the digest.
 - **No extra windows from a mistyped command.** A chat's `viki-agent` command with a word it doesn't know, such as `projects` for `project`, prints its usage instead of opening another VIKI Agent window.
 - **Chats that need a push.** Decision lists a chat left unopened for two hours, a turn with no activity for an hour, a failed chat you haven't opened for an hour, a nearly full chat left quiet for an hour, and a chat that keeps rerunning a command that fails, with a button that opens it or drafts the next message. A chat does not get a second card for a fact another card already shows.
@@ -26,6 +30,8 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 tab, **Live now** and search show each coding agent's own icon, and a chat's tab leads with VIKI's
 mark; hover the tab, or open its **Home**, to see the model it runs on. README lists the 19
 supported agents.
+- **A new chat keeps its tab through a reload.** A chat you opened a moment before reloading the
+window, before its first message, keeps its tab; it used to drop out and leave an empty **New conversation**.
 - **Why a Bot can't start.** A card says why it won't start, from the server's own check; a Bot whose profile pins a model Claude Code no longer lists is flagged, and **Settings › Bots** switches it to the closest listed model in one click. A start whose chat can't open no longer counts as the card's start.
 - **Bots start cards in a protected vault.** **Start**, **Resume** and a card starting by itself work in a protected vault as in an ordinary one, and a card one Bot hands to another in a Bot thread still starts by itself. A refused **Resume** says why.
 - **Bots work in every project.** A code card starts with its owner seat's Bot in the project its `project/<slug>` tag names, and **Bot settings** no longer has a **Project** control.

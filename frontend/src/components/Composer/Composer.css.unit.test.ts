@@ -55,7 +55,7 @@ test("a message box of 300px or less caps the model chip at 80px, so the context
 test("the design's own pill metrics are untouched above 800px", () => {
   expect(ruleIn(composer, ".composer")).toMatch(/max-width:\s*760px/);
   expect(ruleIn(composer, ".composer")).toMatch(/min-height:\s*56px/);
-  expect(ruleIn(composer, ".composer")).toMatch(/padding:\s*0 10px 0 14px/);
+  expect(ruleIn(composer, ".composer")).toMatch(/padding:\s*0 8px 0 12px/);
   expect(ruleIn(chip, ".model-chip")).toMatch(/white-space:\s*nowrap/);
 });
 

@@ -79,7 +79,7 @@ test.each([
   ["red", "Red"],
   ["slate", "Teal"],
 ] as const)(
-  "%s announces %s alongside unread without replacing running status or selection",
+  "%s announces %s alongside unread without replacing the working mark or selection",
   (color, label) => {
     const view = { ...emptyView(A), turns: [turn("running")] };
     const { container } = render(
@@ -89,7 +89,7 @@ test.each([
     );
     const item = session(container, A);
     expect(item.classList.contains("sess-selected")).toBe(true);
-    expect(item.querySelector(".sess-activity")?.getAttribute("data-activity")).toBe("running");
+    expect(item.querySelector(".state-mark")?.getAttribute("data-state")).toBe("working");
     expect(item.querySelector(".t")?.textContent).toBe("Synthetic session");
     expect(within(item).getByText("Unread")).toBeTruthy();
     const name = `${label} color label`;
@@ -99,10 +99,10 @@ test.each([
   },
 );
 
-test("color labels preserve both observed completion and attention activity", () => {
+test("color labels preserve both the done and the needs marks", () => {
   const values = props({ colorOf: () => "blue" }, { ...emptyView(A), turns: [turn("success")] });
   const { container, rerender } = render(<SessionList {...values} />);
-  expect(session(container, A).querySelector(".sess-activity")?.getAttribute("data-activity")).toBe(
+  expect(session(container, A).querySelector(".state-mark")?.getAttribute("data-state")).toBe(
     "done",
   );
   const waiting: SessionView = {
@@ -125,8 +125,8 @@ test("color labels preserve both observed completion and attention activity", ()
     ],
   };
   rerender(<SessionList {...props({ colorOf: () => "blue" }, waiting)} />);
-  expect(session(container, A).querySelector(".sess-activity")?.getAttribute("data-activity")).toBe(
-    "needs-you",
+  expect(session(container, A).querySelector(".state-mark")?.getAttribute("data-state")).toBe(
+    "needs",
   );
   expect(within(session(container, A)).getByRole("img", { name: "Blue color label" })).toBeTruthy();
 });

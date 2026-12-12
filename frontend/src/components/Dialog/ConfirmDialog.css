@@ -26,7 +26,7 @@
 }
 
 .confirm-dialog-heading {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .confirm-dialog-list {
@@ -36,7 +36,7 @@
 
 .confirm-dialog-irreversible {
   color: var(--t0);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* The error also carries the shared settings-error class; this rule sets its size so it looks

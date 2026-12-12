@@ -17,7 +17,7 @@
   border-left: 2px solid var(--or);
   border-radius: 8px;
   background: var(--fill-error);
-  padding: 12px 14px 14px;
+  padding: 12px 16px 16px;
 }
 
 /* A rate-limit WARNING wears the same shell without the alarm: the turn it sits under
@@ -29,7 +29,7 @@
 
 .error-title {
   margin-top: 8px;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 23px;
   font-weight: 500;
   color: var(--t0);
@@ -50,7 +50,7 @@
 .error-line,
 .blocked-line {
   margin-top: 4px;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 21px;
   color: var(--t2);
 }

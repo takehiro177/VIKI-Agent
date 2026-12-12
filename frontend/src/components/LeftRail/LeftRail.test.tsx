@@ -428,7 +428,12 @@ test("the Chats heading holds a 12 px chevron, then its text in a label span", (
   expect(label?.textContent).toBe("Chats");
   expect(label?.classList.contains("lbl")).toBe(false);
   expect(ruleIn(css, '.rail-fold[aria-expanded="true"] .ico')).toMatch(/rotate\(90deg\)/);
-  expect(ruleIn(css, ".rail-fold-label")).toMatch(/text-transform:\s*uppercase/);
+  const labelRule = ruleIn(css, ".rail-fold-label");
+  expect(labelRule).toMatch(/font-family:\s*var\(--font-mono\)/);
+  expect(labelRule).toMatch(/font-size:\s*12px/);
+  expect(labelRule).toMatch(/font-weight:\s*400/);
+  expect(labelRule).toMatch(/letter-spacing:\s*0;/);
+  expect(labelRule).not.toMatch(/text-transform/);
 });
 
 test("the Chats fold hides the children, keeps the Bots slot, and reports each click", () => {

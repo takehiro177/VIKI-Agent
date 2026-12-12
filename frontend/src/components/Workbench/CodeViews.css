@@ -48,7 +48,7 @@
 .code-gutter {
   flex: none;
   min-width: 4ch;
-  padding: 0 10px 0 8px;
+  padding: 0 8px;
   text-align: right;
   color: var(--t3);
   user-select: none;

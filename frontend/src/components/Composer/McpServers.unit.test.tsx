@@ -175,7 +175,9 @@ test("the close button closes the dialog", async () => {
   );
   openDialog();
   const dialog = await screen.findByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  const close = within(dialog).getByRole("button", { name: "Close" });
+  expect(close.querySelector("svg")?.getAttribute("data-icon")).toBe("close");
+  fireEvent.click(close);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 

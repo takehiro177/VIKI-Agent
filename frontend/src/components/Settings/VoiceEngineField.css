@@ -5,7 +5,7 @@
 .voice-engine-options {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .voice-engine-option label {
@@ -34,7 +34,7 @@
   flex-direction: column;
   gap: 8px;
   max-width: 560px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border: 1px solid var(--b1);
   border-radius: 8px;
   background: var(--s1);
@@ -69,7 +69,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .voice-pack-pct {

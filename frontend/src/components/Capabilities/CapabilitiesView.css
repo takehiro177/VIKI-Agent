@@ -9,9 +9,10 @@
   display: block;
   margin: 0 0 8px;
   color: var(--t3);
-  font: 11px var(--font-mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 .page-back:has(~ .capabilities-view) {
   padding-inline: clamp(16px, 3vw, 40px);
@@ -43,7 +44,7 @@
   outline-offset: -3px;
 }
 .capabilities-view :is(select, input[type="search"]) {
-  padding: 8px 10px;
+  padding: 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--s0);

@@ -74,7 +74,7 @@
   border-radius: 6px;
   background: var(--t0);
   color: var(--g0);
-  font-size: 12.5px;
+  font-size: 13px;
   white-space: nowrap;
 }
 
@@ -90,7 +90,7 @@
   gap: 6px 8px;
   max-width: 640px;
   margin-bottom: 6px;
-  padding: 8px 10px;
+  padding: 8px;
   border: 1px solid rgb(var(--or-rgb) / 0.45);
   border-radius: 6px;
   background: rgb(var(--or-rgb) / 0.08);
@@ -105,17 +105,17 @@
 .hands-free-notice-confirm {
   background: var(--or);
   color: var(--on-or);
-  font-weight: 600;
+  font-weight: 500;
   border-radius: 4px;
   border: none;
-  padding: 4px 10px;
+  padding: 4px 8px;
   cursor: pointer;
 }
 
 .hands-free-strip {
   max-width: 760px;
   margin: 0 auto 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t2);
   display: flex;
   flex-wrap: wrap;

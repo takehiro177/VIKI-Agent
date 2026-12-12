@@ -72,7 +72,7 @@
 
 .setup-step-head h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   color: var(--t0);
 }
 
@@ -95,6 +95,13 @@
   margin-top: 8px;
 }
 
+/* The sign-in strip's error line is Errors.css's 14px; inside a step it shares the step's body size. */
+.setup-step .signin-strip .error-line {
+  font-size: 13px;
+  line-height: inherit;
+  color: var(--t1);
+}
+
 .setup-optional {
   margin-top: 24px;
   overflow-wrap: anywhere;
@@ -102,7 +109,7 @@
 
 .setup-optional h2 {
   margin: 0 0 8px;
-  font-size: 15px;
+  font-size: 16px;
 }
 
 .setup-optional ul {
@@ -168,8 +175,8 @@
 }
 
 .onboarding-card-label {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 500;
 }
 
 .onboarding-card-desc {
@@ -202,9 +209,9 @@
 .path-form-field input,
 .path-form-field select {
   height: 36px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--g1);
   color: var(--t0);
   font: inherit;
@@ -231,7 +238,7 @@
 .starter-choice {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   border: none;
   margin: 0;
   padding: 0;
@@ -267,7 +274,7 @@
 .starter-choice-preview h3 {
   margin: 0 0 8px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
 }
 
@@ -302,7 +309,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 12px;
   border: 1px solid var(--err);
   border-radius: 6px;

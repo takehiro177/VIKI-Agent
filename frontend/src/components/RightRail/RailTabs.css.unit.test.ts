@@ -34,16 +34,16 @@ test("a marked tab adds at most the 9.5px the 240px row has to spare", () => {
       /width:\s*(\d+(?:\.\d+)?)px/,
     )?.[1],
   );
-  expect(margin).toBe(3);
+  expect(margin).toBe(2);
   expect(margin + drawing).toBeLessThanOrEqual(9.5);
 });
 
 test("at the narrowest sidebar the note tiles narrow so their labels stay whole", () => {
   // Three tiles share the 207px row of a 240px sidebar, about 64px each. With the default 10px of
-  // side padding "knowledge" was cut; in a browser it shows whole at 4px and 10.5px type.
+  // side padding "knowledge" was cut; in a browser it shows whole at 4px and 11px type.
   const block = railCss.slice(railCss.indexOf("@container (max-width: 238px)"));
   expect(block).toMatch(/\.tile\s*\{[^}]*padding:\s*8px 4px/);
-  expect(block).toMatch(/\.tile-l\s*\{[^}]*font-size:\s*10\.5px/);
+  expect(block).toMatch(/\.tile-l\s*\{[^}]*font-size:\s*11px/);
   expect(ruleIn(railCss, ".tile-l")).toMatch(/text-overflow:\s*ellipsis/);
 });
 
@@ -94,7 +94,7 @@ test("the Work and Bot Home fold carets turn as the left rail's chevron: 0.12s, 
   ] as const) {
     const css = readCss(import.meta.url, file);
     expect(css).toContain(
-      `@media (prefers-reduced-motion: no-preference) {\n  ${selector} {\n    transition: transform 0.12s ease;`,
+      `@media (prefers-reduced-motion: no-preference) {\n  ${selector} {\n    transition: transform 0.12s var(--motion-ease-out);`,
     );
     expect(css).toContain(`html[data-motion="reduce"] ${selector} {\n  transition: none;`);
   }

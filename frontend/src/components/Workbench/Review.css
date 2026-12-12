@@ -190,7 +190,7 @@
   background: none;
   color: var(--t0);
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -236,6 +236,11 @@
 
 .review-pull-result {
   color: var(--t2);
+}
+
+.review-pull-mark {
+  display: inline-flex;
+  flex: none;
 }
 
 .review-pull-check.is-failed .review-pull-mark,

@@ -7,7 +7,7 @@
    the switches above end. */
 .bot-mcp-own-menu {
   flex: none;
-  margin-inline-end: -14px;
+  margin-inline-end: -12px;
 }
 
 .bot-mcp-own-add,
@@ -77,7 +77,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: 4px 8px;
 }
 
 .bot-mcp-own-add .btn {

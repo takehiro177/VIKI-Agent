@@ -43,7 +43,7 @@
 
 .palette-note {
   margin: 8px 4px 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t3);
 }
 
@@ -62,7 +62,7 @@
   min-height: 44px;
   display: grid;
   gap: 4px;
-  padding: 10px;
+  padding: 8px;
   border: none;
   border-radius: 8px;
   background: none;
@@ -113,7 +113,7 @@
 .hit-badge {
   flex: none;
   padding: 2px 6px;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--g3);
   color: var(--t1);
   font-size: 11px;
@@ -126,7 +126,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--t3);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 

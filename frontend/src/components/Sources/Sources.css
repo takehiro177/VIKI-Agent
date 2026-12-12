@@ -11,7 +11,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  margin-top: 10px;
+  margin-top: 12px;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -29,7 +29,7 @@
 .sources-label {
   flex: none;
   color: var(--t1);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .sources-count {
@@ -212,7 +212,7 @@
 .source-chip-tooltip {
   flex: 1 0 100%;
   margin-top: 4px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border: 1px solid var(--b-pop);
   border-radius: 8px;
   background: var(--fill-popover);
@@ -238,7 +238,7 @@
 
 .source-chip-title {
   color: var(--t1);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .source-chip-summary {

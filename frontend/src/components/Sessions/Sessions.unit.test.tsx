@@ -1024,7 +1024,7 @@ test("a file tab's stem sizes to its text so the extension sits right against it
 
 test("an italic preview title keeps its last letter inside the clipped extension", () => {
   expect(ruleIn(sessionsCss, ".session-tab[data-preview] .session-tab-ext")).toMatch(
-    /padding-right:\s*0\.15em/,
+    /padding-right:\s*2px/,
   );
 });
 

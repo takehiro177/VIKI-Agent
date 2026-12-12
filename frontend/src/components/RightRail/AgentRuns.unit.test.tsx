@@ -918,5 +918,5 @@ test("CSS: a group's count is dim, the Needs you count takes the accent, rows si
   expect(css).toMatch(/--run-count-needs:\s*var\(--or\)/);
   // Heads and the fold sit on edge 0; a row paints a hover fill, so its text keeps edge 7.
   expect(ruleIn(css, ".run-group-head")).toMatch(/margin:\s*0 0 4px/);
-  expect(ruleIn(css, ".run")).toMatch(/padding:\s*10px 7px/);
+  expect(ruleIn(css, ".run")).toMatch(/padding:\s*8px calc\(1px \+ 6px\)/);
 });

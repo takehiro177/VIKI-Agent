@@ -1,17 +1,17 @@
 /* Up next sits between Agents and Files in this chat in the rail's attention order; 18px matches
    .rail-section's own rhythm (RightRail.css) even though this wrapper isn't a RailSection. */
 .rail-up-next {
-  margin-top: 18px;
+  margin-top: 20px;
 }
 
 .rail-uncommitted {
-  margin-top: 10px;
-  font-size: 11.5px;
+  margin-top: 12px;
+  font-size: 12px;
   color: var(--t3);
 }
 
 .rail-worktree {
-  margin-top: 10px;
+  margin-top: 12px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -33,14 +33,14 @@
 
 .rail-worktree-branch {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--t3);
   overflow-wrap: anywhere;
 }
 
 .rail-main-checkout {
-  margin: 10px 0 0;
-  font-size: 11.5px;
+  margin: 12px 0 0;
+  font-size: 12px;
   color: var(--t3);
   overflow-wrap: anywhere;
 }

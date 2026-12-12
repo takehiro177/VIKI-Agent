@@ -44,7 +44,7 @@
   align-items: center;
   gap: 6px 8px;
   max-width: 640px;
-  padding: 8px 10px;
+  padding: 8px;
   border: 1px solid rgb(var(--or-rgb) / 0.45);
   border-radius: 6px;
   background: rgb(var(--or-rgb) / 0.08);
@@ -59,7 +59,7 @@
 .read-aloud-confirm {
   background: var(--or);
   color: var(--on-or);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .read-aloud-confirm:hover,

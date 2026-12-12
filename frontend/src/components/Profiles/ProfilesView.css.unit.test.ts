@@ -23,7 +23,7 @@ test("profile button rules exclude shared and Bot controls while retaining style
     expect(buttonRule).toContain(":not(.bot-hue-row *)");
     expect(buttonRule).toMatch(/:not\(\s*\.bot-icon-dialog\s+\*\s*\)/);
   }
-  expect(buttonRules[0]).toMatch(/padding:\s*7px 12px/);
+  expect(buttonRules[0]).toMatch(/padding:\s*8px 12px/);
   expect(buttonRules[1]).toMatch(/opacity:\s*0\.5/);
   expect(buttonRules[2]).toMatch(/outline:\s*2px solid var\(--or\)/);
 });

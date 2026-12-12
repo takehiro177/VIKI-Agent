@@ -78,7 +78,7 @@
 .help-group-title {
   margin: 12px 8px 4px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t3);
 }
 
@@ -145,7 +145,7 @@
 
 /* A related card's two spans: the topic title, then its lead sentence. */
 .help-related .help-hit > span:first-child {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
 }
 
@@ -191,8 +191,8 @@
 
 .tour h2 {
   margin: 0 0 8px;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 500;
   color: var(--t0);
 }
 

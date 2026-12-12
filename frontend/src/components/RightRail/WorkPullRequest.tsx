@@ -96,7 +96,8 @@ export function WorkPullRequest({
             // A repeated check name is possible (one per matrix cell), so the position keys it.
             // biome-ignore lint/suspicious/noArrayIndexKey: names repeat; the list never reorders
             <li key={i} className="work-pr-failed">
-              ✗ {name}
+              <CheckGlyph state="failed" />
+              {name}
             </li>
           ))}
           {s.failed > shown.length && (

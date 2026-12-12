@@ -55,6 +55,9 @@ test("an open drawer is a labelled modal dialog holding the rail, focused on Clo
   expect(dialog.className).toContain("rail-drawer--left");
   expect(dialog.textContent).toContain("Weekly review draft");
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
+  expect(
+    screen.getByRole("button", { name: "Close" }).querySelector("svg")?.getAttribute("data-icon"),
+  ).toBe("close");
 });
 
 test("the background is inert while the drawer is open and live again after it closes", () => {

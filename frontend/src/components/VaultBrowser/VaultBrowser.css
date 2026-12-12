@@ -5,7 +5,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   color: var(--t1);
 }
@@ -27,7 +27,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 14px;
+  gap: 2px 12px;
   min-width: 0;
 }
 
@@ -58,7 +58,7 @@
 .vault-filters select {
   min-width: 0;
   max-width: 100%;
-  padding: 7px 9px;
+  padding: 8px 8px;
   border: 1px solid var(--b-alt);
   border-radius: 6px;
   background: var(--s0);
@@ -100,9 +100,9 @@
 .vault-tab {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   margin-bottom: -1px;
-  padding: 8px 12px 9px;
+  padding: 8px 12px 8px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
@@ -119,7 +119,7 @@
 .vault-views > button[aria-pressed="true"] {
   border-bottom-color: var(--or);
   color: var(--t0);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .vault-tab-count {
@@ -218,7 +218,7 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: 6px;
 }
 
@@ -238,7 +238,7 @@
   height: 34px;
   padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   color: var(--t2);
   background: var(--fill-pill);
 }
@@ -261,7 +261,7 @@
   background: none;
   color: var(--t0);
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.45;
   overflow-wrap: anywhere;
   text-align: left;
@@ -320,10 +320,11 @@
 }
 
 .vault-reader-kicker {
-  color: var(--label-slate);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--t3);
 }
 
 .vault-chip-status {
@@ -396,6 +397,9 @@
 }
 
 .vault-reader-bookmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--t1);
 }
 
@@ -405,7 +409,7 @@
 
 .vault-bookmark {
   flex-shrink: 0;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border: 0;
   border-radius: 4px;
   background: none;
@@ -437,7 +441,7 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--s0);
-  padding: 18px 24px 24px;
+  padding: 16px 24px 24px;
 }
 
 .vault-back {
@@ -449,7 +453,7 @@
   flex-direction: column;
   gap: 6px;
   max-width: 68ch;
-  padding-bottom: 14px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -468,7 +472,7 @@
 
 .vault-note-content {
   min-width: 0;
-  margin: 18px 0 8px;
+  margin: 16px 0 8px;
 }
 
 .vault-note-content > .md {
@@ -511,19 +515,19 @@
 .vault-related {
   min-width: 0;
   max-width: 68ch;
-  margin-top: 18px;
-  padding-top: 14px;
+  margin-top: 16px;
+  padding-top: 16px;
   border-top: 1px solid var(--line);
   container: vault-related / inline-size;
 }
 
 .vault-related > h3 {
   margin: 0 0 8px;
-  color: var(--t2);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--t3);
 }
 
 .vault-related h4 {
@@ -585,7 +589,7 @@
 
 .vault-history {
   max-width: 68ch;
-  margin-top: 14px;
+  margin-top: 16px;
   color: var(--t2);
   font-size: 13px;
 }
@@ -648,7 +652,7 @@
 
   .vsp-insight {
     max-width: none;
-    padding: 22px 26px;
+    padding: 24px 24px;
     border: 1px solid var(--line);
     border-radius: 8px;
     background: var(--s0);
@@ -701,7 +705,7 @@
   bottom: 10px;
   left: 0;
   z-index: 2;
-  padding: 2px 10px;
+  padding: 2px 8px;
   border: 1px solid var(--b-pop);
   border-radius: 999px;
   background: var(--fill-popover);

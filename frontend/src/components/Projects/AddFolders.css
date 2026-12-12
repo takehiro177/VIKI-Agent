@@ -17,7 +17,7 @@
      nowrap (the default) keeps them side by side, and `.ws-add-row-text`'s own `min-width: 0`
      below is what then lets its own long text wrap inside its own box instead. */
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
 }
 
@@ -33,7 +33,7 @@
    more specific than a bare `.lbl`, so font-size/weight/color must be restated here. */
 .ws-add > h3.lbl {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--t3);
 }

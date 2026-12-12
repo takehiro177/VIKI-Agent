@@ -63,7 +63,8 @@ describe("the backdrop dialog", () => {
     const heading = document.getElementById(labelledBy as string);
     expect(heading?.tagName).toBe("H2");
     expect(heading?.textContent).toBe("Help");
-    screen.getByRole("button", { name: "Close help" });
+    const close = screen.getByRole("button", { name: "Close help" });
+    expect(close.querySelector("svg")?.getAttribute("data-icon")).toBe("close");
   });
 
   test(".help-head wraps both the Help heading and Close help", () => {

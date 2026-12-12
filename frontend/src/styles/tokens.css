@@ -370,11 +370,19 @@
   --progress-height: 6px;
 }
 
-/* Type, space and radius ladders: the sizes the stylesheets use, written down once (a comment for
-   the same reason as the stacking order below). Type: 11 mono labels · 12 hints and meta · 13
-   dense controls · 14 body and buttons · 16 and 18 section headings · 20 Settings page titles ·
-   24 page titles (.page-title). Space: 4 · 6 · 8 · 12 · 16 · 24. Radius: 3 chips · 4 · 5 small
-   buttons · 6 buttons and cards · 8 menus and panels · 12 large cards · 999px pills. */
+/* The ladders the stylesheets keep to, written down once (a comment for the same reason as the
+   stacking order below); styles/ladders.unit.test.ts fails a value off them.
+   Space (padding, margin, gap, inset): 0 · 1 · 2 · 6 and multiples of 4, also inside calc().
+   Type (font-size): 11 · 12 · 13 · 14 · 16 · 18 · 20 · 24, then multiples of 4; no rem. 11 is the
+   smallest, 12 hints and meta, 13 dense controls, 14 body and buttons, 16 and 18 headings, 20
+   Settings page titles, 24 page titles (.page-title). A size between two steps goes to the larger.
+   Weight: 400 and 500; 600 only for page titles and the chat's markdown headings and bold; 700
+   only for syntax highlighting.
+   Radius: 0 · 4 chips and keycaps · 6 controls and cards · 8 menus and panels · 12 large cards ·
+   50% and 999px for circles and pills; 1px and 2px only on a mark of 8px or less.
+   Label style (a small heading over a group; .lbl is the model): font-family var(--font-mono);
+   font-size 12px; font-weight 400; letter-spacing 0; color var(--t3). No uppercase, no tracking.
+   Motion: one transition curve, --motion-ease-out; a transition names no other easing. */
 
 /* The stacking order, written down once because the z-index declarations this app has are spread
    over the stylesheets of the components that own them and the next one added has nowhere else to

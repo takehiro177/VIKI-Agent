@@ -36,12 +36,14 @@ import type {
   RunTranscript,
   SubagentsApi,
 } from "../../clients/conversations/subagentsApi";
+import { t } from "../../i18n/t";
 import type { PermissionRequestedData } from "../../protocol";
 import { timeLabel } from "../../state/rows";
 import { type RunRow, runCounts } from "../../state/runGroups";
 import { visibleTimeout } from "../../state/visibility";
 import { AgentFace } from "../Face/AgentFace";
 import { Loading } from "../Loading/Loading";
+import { CheckGlyph } from "./CheckGlyph";
 import { type AnswerOutcome, RequestActions } from "./RequestActions";
 import { RunStop, type StopPhase } from "./RunStop";
 import "./RunPeek.css";
@@ -133,7 +135,8 @@ function renderLine(line: PeekLine): ReactElement {
       if (line.error) {
         parts.push(
           <span key="error" className="run-peek-tool-error">
-            {" ✗"}
+            {" "}
+            <CheckGlyph state="failed" label={t("live_now.state.failed")} />
           </span>,
         );
       }

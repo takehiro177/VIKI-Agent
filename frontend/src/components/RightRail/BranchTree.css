@@ -8,7 +8,8 @@
   min-width: 0;
   min-height: 24px;
   margin-top: 4px;
-  padding: 0 7px;
+  /* The right panel's text edge for rows that paint a fill: a 1px border plus 6px padding (detail pass #94). */
+  padding: 0 calc(1px + 6px);
   font-size: 12px;
   color: var(--t3);
 }
@@ -28,7 +29,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t0);
 }
 
@@ -48,7 +49,7 @@
   width: 100%;
   min-width: 0;
   min-height: 26px;
-  padding: 3px 6px;
+  padding: 2px 6px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: none;
@@ -79,7 +80,7 @@ button.work-tree-row:focus-visible {
 }
 
 .work-tree-row[data-depth="1"] {
-  padding-left: 22px;
+  padding-left: 24px;
 }
 
 .work-tree-elbow {
@@ -107,18 +108,18 @@ button.work-tree-row:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t0);
 }
 
 .work-tree-here {
   grid-area: here;
-  padding: 0 5px;
-  border-radius: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
   background: var(--or);
   color: var(--on-or);
-  font-size: 10.5px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 15px;
 }
 

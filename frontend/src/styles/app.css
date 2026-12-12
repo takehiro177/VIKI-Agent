@@ -10,7 +10,7 @@
    block invites the next time someone tunes the pill in the file that actually owns it and
    sees no effect. */
 .conversation-title {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 500;
   color: var(--t0);
 }
@@ -24,15 +24,15 @@
 .fork-note {
   max-width: 760px;
   margin: 0 auto 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t3);
 }
 
 /* Where a card sits: inside the reply body, past VIKI's 36px face and the
-   14px gap beside it. App renders the cards as siblings of the conversation (they can be open
+   12px gap beside it. App renders the cards as siblings of the conversation (they can be open
    when there is no turn to nest them in), so the indent is a rule rather than a parent. */
 .card-column {
-  margin-left: 50px;
+  margin-left: calc(36px + 12px);
 }
 /* Draft status stays beside the editor; long recovered text cannot widen the shell. */
 .draft-status,

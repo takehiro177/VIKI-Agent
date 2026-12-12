@@ -10,10 +10,10 @@ test("the lanes are a wrapping grid with no horizontal scroll", () => {
   expect(lanes).not.toMatch(/overflow-x|grid-auto-flow/);
 });
 
-test("a lane has a 3px top rule in its own colour, neutral by default", () => {
+test("a lane keeps its colour as a variable, neutral by default, with no coloured top border", () => {
   const lane = ruleIn(css, ".kanban-lane");
   expect(lane).toMatch(/--kanban-lane:\s*var\(--t3\)/);
-  expect(lane).toMatch(/border-top:\s*3px solid var\(--kanban-lane\)/);
+  expect(lane).not.toMatch(/border-top/);
 });
 
 test.each(["todo", "working", "blocked", "review", "done"])(
@@ -39,9 +39,8 @@ test("narrow windows stack the lanes in one column", () => {
   expect(ruleIn(narrow, ".kanban-lane")).toMatch(/min-height:\s*0/);
 });
 
-test("forced colours use system colours for the rule, glyph, chip and focus", () => {
+test("forced colours use system colours for the glyph, chip and focus", () => {
   const forced = narrowBlock(css, "@media (forced-colors: active) {");
-  expect(ruleIn(forced, ".kanban-lane")).toMatch(/border-top-color:\s*CanvasText/);
   expect(ruleIn(forced, ".kanban-lane-glyph")).toMatch(/color:\s*CanvasText/);
   expect(ruleIn(forced, ".kanban-count")).toMatch(/border-color:\s*CanvasText/);
   expect(ruleIn(forced, ".kanban-card:focus-within")).toMatch(/outline:\s*2px solid Highlight/);
@@ -67,6 +66,9 @@ test("the needs-you options are a wrapping grid with a 210px minimum", () => {
 test("a recommended option gets a 2px border in the owner-recommended colour", () => {
   expect(ruleIn(css, ".kanban-needs-option[data-recommended]")).toMatch(
     /border:\s*2px solid var\(--or\)/,
+  );
+  expect(ruleIn(css, ".kanban-needs-option[data-recommended]")).toContain(
+    "padding: calc(8px - 1px) calc(12px - 1px)",
   );
 });
 
@@ -133,15 +135,15 @@ test("embedded needs-you fits any rail width: one column, no fixed minimum, 12px
   );
 });
 
-test("a text button in a card's meta line keeps its inline padding and may wrap", () => {
+test("a text button in a card's meta line keeps its 12px inline padding and may wrap", () => {
   const rule = ruleIn(css, ".kanban-card-meta .btn.alt:not(:has(> .ico))");
-  expect(rule).toMatch(/padding-inline:\s*14px/);
+  expect(rule).toMatch(/padding-inline:\s*12px/);
   expect(rule).toMatch(/width:\s*auto/);
   expect(rule).toMatch(/max-width:\s*100%/);
 });
 
-test("a full-width card button with an icon gets a 14px inset, and Back's row takes the page's padding", () => {
-  expect(ruleIn(css, ".kanban-card .btn:has(> .ico)")).toMatch(/padding-inline:\s*14px/);
+test("a full-width card button with an icon gets a 12px inset, and Back's row takes the page's padding", () => {
+  expect(ruleIn(css, ".kanban-card .btn:has(> .ico)")).toMatch(/padding-inline:\s*12px/);
   // ruleIn does not escape `+`, so match this selector by its text.
   expect(css).toMatch(
     /\.page-back:has\(\+ \.kanban-page\)\s*\{[^}]*padding-inline:\s*clamp\(16px, 3vw, 32px\)/,

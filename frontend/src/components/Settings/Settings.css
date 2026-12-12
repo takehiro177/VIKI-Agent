@@ -53,7 +53,7 @@
   height: 38px;
   padding: 0 12px;
   border: 1px solid var(--b1);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--s0);
   color: var(--t0);
   font: inherit;
@@ -85,13 +85,13 @@
 .settings-search-group-title {
   margin: 0 0 4px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t1);
 }
 
 .settings-search-group ul {
   margin: 0 0 8px;
-  padding-left: 18px;
+  padding-left: 16px;
   font-size: 13px;
   color: var(--t2);
 }
@@ -115,7 +115,7 @@
 .settings-tab {
   display: block;
   width: 100%;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border: none;
   border-radius: 6px;
   background: none;
@@ -133,7 +133,7 @@
 
 .settings-tab-hint {
   display: block;
-  margin-top: 3px;
+  margin-top: 4px;
   font-size: 11px;
   line-height: 1.4;
   color: var(--t3);
@@ -220,7 +220,7 @@
 .settings-card-title {
   margin: 0;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
 }
 
@@ -349,7 +349,7 @@
   max-width: 420px;
   padding: 0 8px;
   border: 1px solid var(--b1);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--s0);
   color: var(--t0);
   font: inherit;
@@ -517,7 +517,7 @@ button.settings-pill {
 
 .settings-readonly {
   margin-bottom: 16px;
-  padding: 12px 14px;
+  padding: 12px;
   border: 1px solid var(--b2);
   border-radius: 8px;
   background: var(--s1);
@@ -561,7 +561,7 @@ button.settings-pill {
 .settings-review h2 {
   margin: 0 0 8px;
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--t0);
 }
 

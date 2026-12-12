@@ -6,14 +6,14 @@
 
 .decision-section p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
 .decision-section .decision-filters {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   margin: 0;
   padding: 12px;
@@ -59,7 +59,7 @@
 .decision-section .decision-group-rows {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .decision-section .decision-history-toggle {
@@ -68,7 +68,7 @@
   gap: 8px;
   max-width: 100%;
   min-height: 36px;
-  padding: 6px 10px;
+  padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--g2);
@@ -89,7 +89,7 @@
 .decision-section .decision-row {
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   padding: 12px;
 }
@@ -98,7 +98,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 6px 8px;
 }
 
 .decision-section .decision-row-kind {
@@ -119,13 +119,13 @@
 
 .decision-section .decision-row-title {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.5;
 }
 
 .decision-section .decision-row-next {
   color: var(--t1);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -152,7 +152,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--line);
 }
 

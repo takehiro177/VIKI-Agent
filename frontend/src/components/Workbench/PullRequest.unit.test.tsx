@@ -230,6 +230,7 @@ describe("the pull request", () => {
       check({ name: "e2e", status: "IN_PROGRESS", conclusion: null, link: null }),
       check({ name: "deploy", status: "QUEUED", conclusion: null }),
       check({ name: "docs", conclusion: "TIMED_OUT" }),
+      check({ name: "skip", conclusion: "SKIPPED" }),
     ];
     const api = pullsApi({ status: vi.fn(async () => status({ pull: pull({ checks }) })) });
     const { onOpenUrl } = await mount(reviewPulls(api));
@@ -237,12 +238,16 @@ describe("the pull request", () => {
       .getAllByRole("listitem")
       .filter((row) => row.classList.contains("review-pull-check"));
     expect(rows.map((row) => row.textContent)).toEqual([
-      "✓lintPassedDetails",
-      "✗testFailedDetails",
-      "○e2eRunning",
-      "○deployWaitingDetails",
-      "✗docsTimed outDetails",
+      "lintPassedDetails",
+      "testFailedDetails",
+      "e2eRunning",
+      "deployWaitingDetails",
+      "docsTimed outDetails",
+      "skipSkippedDetails",
     ]);
+    expect(
+      rows.map((row) => row.querySelector(".review-pull-mark .ico")?.getAttribute("data-icon")),
+    ).toEqual(["check", "close", "statusTodo", "statusTodo", "close", "dash"]);
     expect(rows[1]?.className).toContain("is-failed");
     fireEvent.click(block().getByRole("button", { name: "Open test on GitHub" }));
     expect(onOpenUrl).toHaveBeenCalledWith(RUN);
@@ -259,7 +264,9 @@ describe("the pull request", () => {
       .getAllByRole("listitem")
       .find((li) => li.classList.contains("review-pull-check"));
     expect(row?.className).toContain("is-pending");
-    expect(row?.textContent?.startsWith("○")).toBe(true);
+    expect(row?.querySelector(".review-pull-mark .ico")?.getAttribute("data-icon")).toBe(
+      "statusTodo",
+    );
   });
 
   test("a branch with no pull request says so and offers no Send to chat", async () => {

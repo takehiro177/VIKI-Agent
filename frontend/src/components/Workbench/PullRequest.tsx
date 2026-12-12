@@ -10,6 +10,7 @@ import {
 import { t, tf } from "../../i18n/t";
 import { draftFits, trimTrailingNewlines } from "../../state/editors";
 import { FAILED, PENDING } from "../../state/pullFacts";
+import { Icon, type IconName } from "../Icon/Icon";
 import { GH_INSTALL_URL, issueRefusal } from "./Issues";
 import { rootRefusal } from "./rootRefusal";
 
@@ -25,7 +26,12 @@ export interface ReviewPulls {
 }
 
 // The mark beside a check's result, so the result does not rest on its colour alone.
-const MARKS = { passed: "✓", failed: "✗", pending: "○", neutral: "–" } as const;
+const MARKS = {
+  passed: "check",
+  failed: "close",
+  pending: "statusTodo",
+  neutral: "dash",
+} as const satisfies Record<string, IconName>;
 
 const failed = (check: PullCheckJson) => check.conclusion !== null && FAILED.has(check.conclusion);
 
@@ -316,7 +322,7 @@ export function PullRequest({
                   // biome-ignore lint/suspicious/noArrayIndexKey: the list is replaced, never reordered.
                   <li key={index} className={`review-pull-check is-${tone}`}>
                     <span className="review-pull-mark" aria-hidden="true">
-                      {MARKS[tone]}
+                      <Icon name={MARKS[tone]} size={12} />
                     </span>
                     <span className="review-pull-check-name">{check.name}</span>
                     <span className="review-pull-result">{checkWords(check)}</span>

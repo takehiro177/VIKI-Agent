@@ -10,7 +10,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 3px 0;
+  padding: 2px 0;
 }
 
 .work-pr-label {
@@ -20,7 +20,7 @@
 
 .work-pr-age {
   flex: none;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--t3);
   white-space: nowrap;
 }
@@ -28,7 +28,7 @@
 .work-pr-card {
   min-width: 0;
   margin-top: 4px;
-  padding: 10px;
+  padding: 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
 }
@@ -43,7 +43,7 @@
 .work-pr-number {
   flex: none;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t2);
 }
 
@@ -59,7 +59,7 @@
 
 .work-pr-state {
   margin-top: 2px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t2);
   overflow-wrap: anywhere;
 }
@@ -69,7 +69,7 @@
   flex-wrap: wrap;
   gap: 4px 12px;
   margin-top: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .work-pr-count {
@@ -90,8 +90,9 @@
      declaration as a literal, and the accent tokens are named after their hue. */
   --work-pass: var(--accent-green);
   --work-fail: var(--accent-red);
+  display: inline-flex;
   flex: none;
-  font-family: var(--font-mono);
+  vertical-align: middle;
 }
 
 .work-pr-glyph.is-passed {
@@ -122,6 +123,10 @@
   color: var(--t1);
 }
 
+.work-pr-failed .work-pr-glyph {
+  margin-inline-end: 4px;
+}
+
 .work-pr-failed {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -146,7 +151,7 @@
   border: none;
   background: none;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--or);
   text-align: left;
   cursor: pointer;

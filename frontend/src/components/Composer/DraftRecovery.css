@@ -16,7 +16,7 @@
   max-height: min(42vh, 360px);
   overflow: auto;
   margin-top: 6px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--g2);
@@ -33,7 +33,7 @@
 
 .draft-recovery-body section + section {
   margin-top: 12px;
-  padding-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--line);
 }
 
@@ -41,14 +41,14 @@
 .draft-recovery-pages {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .draft-recovery-heading h3 {
   margin: 0;
   color: var(--t0);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .draft-recovery-list {
@@ -63,7 +63,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 6px 8px;
   min-width: 0;
 }
 
@@ -84,7 +84,7 @@
 .draft-recovery button {
   padding: 2px 4px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 4px;
   background: transparent;
   color: var(--or-hi);
   font: inherit;

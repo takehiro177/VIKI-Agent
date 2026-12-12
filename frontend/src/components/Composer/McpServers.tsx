@@ -24,6 +24,7 @@ import {
 } from "../../clients/conversations/mcpServersApi";
 import { t } from "../../i18n/t";
 import { useModalFocus } from "../Dialog/useModalFocus";
+import { Icon } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
 import { McpSetup, type McpStart } from "../Mcp/McpSetup";
 import { type BotMcpRowState, botMcpStateText } from "../Profiles/botMcpRows";
@@ -379,7 +380,9 @@ function McpServersDialog({
           aria-label="Close"
           onClick={onClose}
         >
-          <span aria-hidden="true">✕</span>
+          <span aria-hidden="true">
+            <Icon name="close" size={14} />
+          </span>
         </button>
       </div>
       {!setup ? (

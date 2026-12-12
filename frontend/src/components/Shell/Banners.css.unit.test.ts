@@ -21,7 +21,7 @@ describe("Banners.css", () => {
     expect(block).toContain(".chat-only-banner");
     expect(block).toContain(".readiness-banner");
     expect(block).toContain("flex-wrap: wrap");
-    expect(block).toContain("padding: 9px 16px");
+    expect(block).toContain("padding: 8px 16px");
     expect(block).toContain(".chat-only-banner-actions");
     expect(block).toContain("margin-left: 0");
     expect(block).toContain("width: 100%");

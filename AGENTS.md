@@ -537,9 +537,15 @@ route or control only once it is implemented and tested. The read and wire contr
   `uv run --directory <repo> python scripts/linux_check.py`, which runs the Linux suites in
   Docker on the working tree and, for a suite where a test still fails when rerun alone, on its
   merge base with `origin/main`; only failures main does not share count (exit 1; 2 when it cannot
-  run). Add `--suite package` or `--suite compile` for an installer or compile change. No suite
-  runs on macOS. For a code change under `desktop/`, a maintainer also runs
-  `npm --prefix desktop run e2e` on Windows by hand, with VIKI Agent closed, before merging.
+  run). For a change whose every path lies under `frontend/` or `docs/` or is a `.md` file in the
+  repo root, the Windows check may be `scripts/check.py --since origin/main`, which skips ruff and
+  pyright and runs only the Python tests that can see window files; the Linux check never takes
+  `--since` and runs everything. A test that fails and then passes when rerun alone is reported
+  as flaky and does not fail the check: the Linux check reruns every suite's failures, and
+  `scripts/check.py` reruns the stages its docstring names and prints `FLAKY: <ids>`. Add
+  `--suite package` or `--suite compile` for an installer or compile change. No suite runs on
+  macOS. For a code change under `desktop/`, a maintainer also runs `npm --prefix desktop run e2e`
+  on Windows by hand, with VIKI Agent closed, before merging.
   Never push a `*-ci` branch.
 
 ## Where things are
@@ -576,8 +582,9 @@ and `test`.
 `-p pyright-posix.json --pythonplatform Linux`, then `-p pyright-posix.json --pythonplatform
 Darwin`, so every `sys.platform` branch is type-checked from any one host. No CI service runs this gate
 (ADR-056): run it on Windows locally and on Linux in Docker.
-Run e2e only after a fresh build, with port 8765 free. The local e2e can hit a native vitest crash
-(exit 3221226505, Node 24.15.0); an unchanged rerun settles it.
+Run the browser e2e (`npm --prefix <repo>\frontend run e2e`) only after a fresh build; its scratch
+test server takes a free loopback port. The local e2e can hit a native vitest crash (exit
+3221226505, Node 24.15.0); an unchanged rerun settles it.
 
 `scripts/compile.py` builds a standalone folder app (ADR-054); it refuses to run against an
 editable install (exit 2) and prints the non-editable command to use instead.

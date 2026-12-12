@@ -8,7 +8,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { FakeSocket, fakeRest, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { Rest } from "../../api";
-import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
+import type {
+  SessionMetadata,
+  SessionMetadataApi,
+} from "../../clients/conversations/sessionMetadataApi";
+import type { Envelope } from "../../protocol";
 import type { SessionHandoff } from "../../sessionHandoff";
 import { parseLayout, serializeLayout } from "../../state/paneFormat";
 import { groups, moveTab, openTab, type PaneLayout, singlePane } from "../../state/panes";
@@ -71,6 +75,20 @@ interface MountOptions {
   /** false: every server frame is delivered by the test itself. */
   automatic?: boolean;
   sessionHandoff?: SessionHandoff;
+  organization?: SessionMetadataApi;
+}
+
+/** The server's live report: the chats it runs now. The first one lands after the listing. */
+function vaultSessions(seq: number, live: string[]): Envelope {
+  return {
+    v: 2,
+    generation: GENERATION,
+    request_id: "",
+    type: "vault.sessions",
+    session_id: "",
+    seq,
+    data: { others: [], live },
+  } as Envelope;
 }
 
 function mount(options: MountOptions = {}) {
@@ -86,7 +104,7 @@ function mount(options: MountOptions = {}) {
       viki={viki}
       rest={options.rest ?? listing()}
       durable={fakeDurable()}
-      organization={organization()}
+      organization={options.organization ?? organization()}
       {...(options.sessionHandoff ? { sessionHandoff: options.sessionHandoff } : {})}
     />,
   );
@@ -290,15 +308,54 @@ test("a restored chat the server refuses drops its tab without an unavailable vi
 test("a tab whose chat a complete listing lacks drops, and a partial listing drops none", async () => {
   // Gamma is a dormant tab: only the pane's active chat, Alpha, is opened.
   storeLayout(openTab(openTab(singlePane(), C), A));
-  mount({ rest: listing([A, B], true) });
+  const first = mount({ rest: listing([A, B], true) });
+  act(() => first.socket.receive(vaultSessions(1, [])));
   await settled();
   expect(tabIdsShown()).toEqual([C, A]);
 
   cleanup();
-  mount({ rest: listing([A, B]) });
+  const second = mount({ rest: listing([A, B]) });
+  act(() => second.socket.receive(vaultSessions(1, [])));
   await settled();
 
   expect(tabIdsShown()).toEqual([A]);
+});
+
+test("a restored chat no listing or live report names keeps its tab until the labels load, then the window opens it", async () => {
+  // D is a chat opened a moment before the reload: no transcript and no process yet, so the
+  // listing and the live report both lack it, and the restore waits for the labels.
+  storeLayout(openTab(openTab(singlePane(), A), D));
+  let release: (rows: readonly SessionMetadata[]) => void = () => {};
+  const labels = new Promise<readonly SessionMetadata[]>((resolve) => {
+    release = resolve;
+  });
+  const { socket } = mount({
+    rest: listing([]),
+    organization: { ...organization(), list: () => labels },
+  });
+  act(() => socket.receive(vaultSessions(1, [A])));
+  await settled();
+  expect(tabIdsShown()).toEqual([A, D]);
+
+  release([]);
+  await settled();
+
+  expect(opens(socket)).toContainEqual([D, true]);
+  expect(tabIdsShown()).toEqual([A, D]);
+  expect(selectedTab()).toBe(D);
+});
+
+test("a complete listing before the first live report drops no tab; once the report lands, a chat nothing names drops", async () => {
+  storeLayout(openTab(openTab(singlePane(), A), D));
+  // Manual frames: a session.snapshot would also make the store's live report appear.
+  const { socket } = mount({ rest: listing([]), automatic: false });
+  await settled();
+  expect(tabIdsShown()).toEqual([A, D]);
+
+  act(() => socket.receive(vaultSessions(1, [])));
+  await settled();
+
+  expect(tabIdsShown()).toEqual([D]);
 });
 
 test("a handoff window ignores a stored layout and adds its target tab only after sync", async () => {

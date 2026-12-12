@@ -10,7 +10,7 @@
 }
 
 .run-group {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .run-group:first-child {
@@ -67,7 +67,7 @@
 }
 
 .run-done {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .run-done > summary {
@@ -78,7 +78,7 @@
 
 .runs-empty {
   margin: 8px 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t3);
 }
 
@@ -87,7 +87,8 @@
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 10px 7px;
+  /* The right panel's text edge for rows that paint a fill: a 1px border plus 6px padding (detail pass #94). */
+  padding: 8px calc(1px + 6px);
   border-radius: 8px;
   border-bottom: 1px solid var(--hair);
 }
@@ -106,7 +107,7 @@
 .run-open {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
   flex: 1 1 160px;
   min-width: 0;
   text-align: left;
@@ -136,7 +137,7 @@ button.run-open:focus-visible {
 
 /* Keep the task readable on narrow rails; the two-line cap leaves room for its actions. */
 .run-line {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   color: var(--t2);
   overflow: hidden;
@@ -157,7 +158,7 @@ button.run-open:focus-visible {
 .run-line:nth-child(2) {
   white-space: normal;
   overflow-wrap: anywhere;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .run-line:last-child {
@@ -240,7 +241,7 @@ button.run-open:focus-visible {
 .chat-home-shell-meta {
   display: flex;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 18px;
   color: var(--t3);
   white-space: nowrap;

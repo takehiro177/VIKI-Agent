@@ -44,7 +44,7 @@
   position: absolute;
   right: -4px;
   bottom: -2px;
-  font-size: 9px;
+  font-size: 11px;
   line-height: 12px;
   color: var(--t2);
 }
@@ -54,14 +54,14 @@
   display: inline-flex;
   width: 10px;
   height: 10px;
-  border-radius: 2px;
+  border-radius: 4px;
   background: currentColor;
 }
 
 .voice-strip {
   max-width: 760px;
   margin: 0 auto 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--t2);
   display: flex;
   flex-wrap: wrap;

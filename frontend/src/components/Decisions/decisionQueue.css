@@ -33,9 +33,9 @@
   gap: 12px;
   background: var(--fill-toast);
   border: 1px solid var(--b-strong);
-  border-radius: 10px;
+  border-radius: 8px;
   box-shadow: 0 14px 36px var(--shadow-toast);
-  padding: 10px 10px 10px 14px;
+  padding: 8px 8px 8px 12px;
 }
 
 .decision-undo-label {
@@ -56,9 +56,9 @@
   margin: 0;
   background: var(--fill-error);
   border: 1px solid var(--err);
-  border-radius: 10px;
+  border-radius: 8px;
   box-shadow: 0 14px 36px var(--shadow-toast);
-  padding: 10px 14px;
+  padding: 8px 12px;
   font-size: 13px;
   color: var(--t0);
 }

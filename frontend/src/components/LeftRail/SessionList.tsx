@@ -11,6 +11,7 @@ import {
 import type { SessionColor } from "../../clients/conversations/sessionMetadataApi";
 import type { SessionRow } from "../../protocol";
 import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
+import type { LiveNowState } from "../../state/liveNow";
 import type { SessionGroup } from "../../state/rows";
 import { rowTitle, timeLabel } from "../../state/rows";
 import { CHAT_DRAG_TYPE } from "../Panes/paneDrop";
@@ -19,6 +20,7 @@ import { OrganizedSessionMenu } from "./OrganizedSessionMenu";
 import { RowMenu } from "./RowMenu";
 import { type RowContext, rowMetaParts, rowState } from "./rowState";
 import "./rowState.css";
+import { StateMark } from "./StateMark";
 
 export interface SessionRowMenu {
   onFork: (sessionId: string) => void;
@@ -162,12 +164,22 @@ export function SessionList({
   type Meta = { className: string; children: ReactNode };
 
   /** Metadata for a row whose state rowContext knows. Null for "plain": the plain row's rule
-   * decides whether a plain row shows its time, and this must not second-guess it. */
-  function stateMeta(session: SessionRow, context: RowContext): Meta | null {
+   * decides whether a plain row shows its time, and this must not second-guess it. A row with
+   * a `mark` shows that state's StateMark in the dot slot, in place of the dot; aria-hidden
+   * keeps the row's name as it was. */
+  function stateMeta(session: SessionRow, context: RowContext, mark: LiveNowState | null) {
     const state = rowState(session, context);
     if (state === "plain") return null;
     const parts = rowMetaParts(session, state, context, nowMs);
     const dotClass = parts.dot === "ring" ? "sess-dot sess-dot-live" : "sess-dot breathe";
+    let dot: ReactNode = null;
+    if (mark)
+      dot = (
+        <span aria-hidden="true" key="dot">
+          <StateMark state={mark} />
+        </span>
+      );
+    else if (parts.dot !== "none") dot = <span className={dotClass} aria-hidden="true" key="dot" />;
     return {
       className: state === "writing" ? "m sess-meta-writing" : "m",
       children: [
@@ -176,10 +188,10 @@ export function SessionList({
             {parts.chip}
           </span>
         ) : null,
-        parts.dot === "none" ? null : <span className={dotClass} aria-hidden="true" key="dot" />,
+        dot,
         parts.text,
       ],
-    };
+    } satisfies Meta;
   }
 
   /** The row metadata: the live row's breathing dot and "· live", the Today row's time,
@@ -214,19 +226,12 @@ export function SessionList({
       !view.compacting &&
       latestTurn?.status === "success" &&
       latestTurn.history === false;
-    const activity =
-      state === "writing"
-        ? "running"
-        : state === "waiting"
-          ? "needs-you"
-          : completed
-            ? "done"
-            : null;
+    const mark: LiveNowState | null =
+      state === "writing" ? "working" : state === "waiting" ? "needs" : completed ? "done" : null;
     const classes = ["sess"];
     if (id === selectedId) classes.push("sess-selected");
     if (live) classes.push("sess-live");
     if (archive) classes.push("sess-archivable");
-    if (activity) classes.push("sess-has-activity");
     const unread = organization?.unreadOf?.(id) ?? false;
     const color = organization?.colorOf?.(id) ?? null;
     const newChatHere = organization?.newChatHere?.(id) ?? null;
@@ -240,7 +245,7 @@ export function SessionList({
     const hasMenu = !organized && menu !== undefined && live;
     const folder = folderOf?.(id) ?? null;
     const meta =
-      (rowContext ? stateMeta(session, rowContext) : null) ??
+      (rowContext ? stateMeta(session, rowContext, mark) : null) ??
       plainMeta(session, live, showTime) ??
       (folder || organization ? { className: "m", children: null } : null);
     return (
@@ -269,9 +274,6 @@ export function SessionList({
           }
         }}
       >
-        {activity ? (
-          <span className="sess-activity" data-activity={activity} aria-hidden="true" />
-        ) : null}
         {color ? (
           <span
             className="sess-color-label"

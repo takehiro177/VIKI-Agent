@@ -18,7 +18,7 @@
 .attachment-picker-button,
 .attachment-item-action {
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--g2);
   color: var(--t1);
   cursor: pointer;
@@ -36,7 +36,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 0 0 7px;
+  margin: 0 0 8px;
 }
 
 .attachment-item {
@@ -45,8 +45,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
-  padding: 5px 7px;
+  gap: 8px;
+  padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--g2);
@@ -79,7 +79,7 @@
   width: 24px;
   height: 24px;
   flex: none;
-  border-radius: 3px;
+  border-radius: 4px;
   object-fit: cover;
   background: var(--g3);
 }
@@ -90,7 +90,7 @@
   color: var(--or-hi);
 }
 .attachment-item-action {
-  padding: 1px 5px;
+  padding: 1px 4px;
   font-size: 11px;
 }
 .attachment-drop-active {

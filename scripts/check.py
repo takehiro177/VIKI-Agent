@@ -12,26 +12,46 @@ and `test` npm scripts. Exit code 0 only when everything passed.
 Python lane: `ruff check`, then `ruff format --check`, then the three pyright commands and pytest
 at once (four stages). A failure is reported in the order of `PY_CHECKS`, not the order of finish.
 pytest also writes `.check/pytest.xml` (JUnit). The unit stage (`npm run test`) also writes
-`.check/unit.json`, Vitest's JSON report, beside its console output.
+`.check/unit.json`, Vitest's JSON report, beside its console output; the browser stage
+(`npm run e2e`) writes `.check/e2e.json` the same way.
 
-Reruns: a pytest or unit stage reruns once only when its first run ended by itself with exit code 1
-(a stage killed for a limit, or ended with another code, fails with a `[RERUN]` line). pytest then
-reruns with `--lf --lfnf=none` and no `-n`, reading the first failures from its `lastfailed` cache
-only if this stage wrote it (not older than the stage start; none when `PYTEST_ADDOPTS` has
+Reruns: a pytest, unit or browser stage reruns once only when its first run ended by itself with
+exit code 1 (a stage killed for a limit, or ended with another code, fails with a `[RERUN]` line).
+pytest then reruns
+with `--lf --lfnf=none` and no `-n`, reading the first failures from its `lastfailed` cache only if
+this stage wrote it (not older than the stage start; none when `PYTEST_ADDOPTS` has
 `-p no:cacheprovider`); the unit stage reruns only its failed files, with `--no-file-parallelism`
 (report `.check/unit-rerun.json`). A stage whose rerun exits 0 passes and prints `FLAKY: <ids>`
 (unit ids `<path> > <test>` or `<path>`, pytest node ids, as in `scripts/linux_results.py`). A
-missing or unreadable report means no rerun. `--no-rerun` turns both reruns off, and none starts
+missing or unreadable report means no rerun. `--no-rerun` turns every rerun off, and none starts
 once the check is stopping. When `PYTEST_ADDOPTS` names `--basetemp=<X>` the pytest rerun uses
 `--basetemp=<X>-rerun`, because pytest clears a named basetemp at start and the first run's kept
 folders would go. A unit stage whose own log shows Vitest's "unhandled errors" banner, or cannot
 be read, is not rerun and stays failed, since Vitest's JSON report does not record those errors.
+The browser stage reruns the files of its report (`.check/e2e.json`) that did not pass, and every
+`frontend/e2e/**/*.test.ts` on disk that did not finish: no entry in the report, or an entry whose
+status is `passed` but holds a `pending` test (what a worker that died leaves). They run alone and
+one at a time (`--no-file-parallelism`, report `.check/e2e-rerun.json`), with `VIKI_E2E_EVIDENCE`
+set in the child's environment to the first run's evidence folder (that variable, or
+`frontend/test-results/e2e-evidence`) plus `-rerun`, so the first run's pictures stay. With the
+banner in the first run's log, the browser stage reruns only when every unhandled error is a worker
+that died on a file that did not finish (the banner's count equals the "Worker exited unexpectedly"
+lines, each naming such a file); any other unhandled error stays failed. A file with only skipped
+tests is finished. The browser stage passes only when its rerun exits 0, the rerun's own
+log has no banner and its report holds, for every file it ran, a `passed` entry with at least one
+test and none pending; then `FLAKY: <ids>` names each failed test as `<path> > <test>`, or the
+file's `<path>` when it did not finish or failed without naming a test.
 Before a pytest run that may be rerun (reruns on, cache on) the `lastfailed` file is deleted, so it
 holds only this run's failures and not ids of older runs or renamed tests; `--no-rerun` leaves it.
 
 Disk: pytest does not start with under `DISK_START_MIN` free on the drive of its temp root (the
 `--basetemp` in `PYTEST_ADDOPTS`, else the system temp folder), and a running pytest is killed
 under `DISK_KILL_MIN`, each with a `[DISK]` line. The guard deletes nothing.
+
+Git: on Windows, when the first `git.exe` on PATH is Git's `cmd/git.exe` launcher and the
+`mingw64/bin/git.exe` beside it exists, the pytest stage (and its rerun) gets that folder first on
+its PATH, in the child's environment only, after a `[GIT] pytest runs <path>` line; otherwise PATH
+is untouched. An environment a stage is given (the browser rerun's) is never replaced.
 
 Logs: `.check/` under the repo root is emptied of files at start. Every stage tees its output
 (stdout and stderr together) to the console and to `.check/NN-<slug>.log`, NN in launch order; its
@@ -120,7 +140,10 @@ DISK_POLL_S = 10.0
 POLL_S = 1.0  # how often a waiting stage looks at its limits
 PUMP_JOIN_S = 5.0  # how long a finished stage waits for its output; a stray grandchild can hold it
 PYTEST_LASTFAILED = REPO / ".pytest_cache" / "v" / "cache" / "lastfailed"
-UNHANDLED_ERRORS = re.compile(r"Vitest caught \d+ unhandled errors? during the test run")
+UNHANDLED_ERRORS = re.compile(r"Vitest caught (\d+) unhandled errors? during the test run")
+DEAD_WORKER = re.compile(
+    r"Worker exited unexpectedly .* while running test file (\S.*?)\s*$", re.MULTILINE
+)
 _rerun = True  # main turns it off with --no-rerun
 _running: set[subprocess.Popen[bytes]] = set()
 _log_numbers = itertools.count(1)
@@ -246,24 +269,55 @@ def _wait(
             return None
 
 
+def _native_git_dir() -> Path | None:
+    """`<G>\\mingw64\\bin` when the first `git.exe` in an absolute PATH entry is `<G>\\cmd\\git.exe`
+    and `<G>\\mingw64\\bin\\git.exe` is a file; None otherwise and off Windows. The search is
+    `winproc._git_exe`'s: absolute entries only, quotes stripped, the first `git.exe` file wins."""
+    if sys.platform != "win32":
+        return None
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        directory = Path(entry.strip('"'))
+        if not entry or not directory.is_absolute() or not (directory / "git.exe").is_file():
+            continue
+        native = directory.parent / "mingw64" / "bin"
+        if directory.name.lower() == "cmd" and (native / "git.exe").is_file():
+            return native
+        return None
+    return None
+
+
 def _run(cmd: list[str], cwd: Path, watch_disk: bool | None = None) -> bool:
     return _run_code(cmd, cwd, watch_disk) == 0
 
 
-def _run_code(cmd: list[str], cwd: Path, watch_disk: bool | None = None) -> int | None:
-    """The stage's exit code; None when a limit stopped it or it did not start."""
+def _run_code(
+    cmd: list[str],
+    cwd: Path,
+    watch_disk: bool | None = None,
+    env: dict[str, str] | None = None,
+) -> int | None:
+    """The stage's exit code; None when a limit stopped it or it did not start.
+
+    `env` is the child's whole environment; None leaves it this process's own.
+    """
     if watch_disk is None:
         watch_disk = cmd[0] == "pytest"
     disk_root = _pytest_temp_root() if watch_disk else None
     if disk_root is not None and (low := _low_disk(disk_root, DISK_START_MIN)):
         _echo(f"\n[DISK] {' '.join(cmd)} not started: {low}\n")
         return None
+    if env is None and cmd[0] == "pytest" and (native := _native_git_dir()) is not None:
+        # Git's `cmd\git.exe` launcher starts the real git as one more process each call; the
+        # pytest stage starts git hundreds of thousands of times.
+        env = {**os.environ, "PATH": os.pathsep.join([str(native), os.environ["PATH"]])}
+        _echo(f"\n[GIT] pytest runs {native / 'git.exe'}\n")
     log = _log_path(cmd)
     _echo(f"\n$ {' '.join(cmd)}\n")
     started = perf_counter()
     process = subprocess.Popen(
         cmd,
         cwd=cwd,
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         bufsize=0,
@@ -298,17 +352,33 @@ def _read_json(path: Path) -> dict[str, object] | None:
     return data if isinstance(data, dict) else None
 
 
-def _unhandled_errors(cmd: list[str]) -> bool | None:
-    """Whether the newest log of `cmd` (`NN-<slug>.log`) holds Vitest's unhandled-errors banner.
-
-    None when there is no such log or it cannot be read.
-    """
+def _log_text(cmd: list[str]) -> str | None:
+    """The newest log of `cmd` (`NN-<slug>.log`); None when there is none or it cannot be read."""
     logs = sorted(CHECK_DIR.glob(f"??-{_log_slug(cmd)}.log"))
     try:
-        text = logs[-1].read_text(encoding="utf-8", errors="replace")
+        return logs[-1].read_text(encoding="utf-8", errors="replace")
     except IndexError, OSError:
         return None
-    return UNHANDLED_ERRORS.search(text) is not None
+
+
+def _unhandled_errors(cmd: list[str]) -> bool | None:
+    """Whether the newest log of `cmd` holds Vitest's unhandled-errors banner; None when it cannot
+    be read."""
+    text = _log_text(cmd)
+    return None if text is None else UNHANDLED_ERRORS.search(text) is not None
+
+
+def _failed_ids(result: dict[str, object], path: str) -> list[str]:
+    """`<path> > <test>` for each failed test of a file in Vitest's report; `<path>` if none."""
+    assertions = result.get("assertionResults")
+    failed = [
+        f"{path} > {item['fullName']}"
+        for item in (assertions if isinstance(assertions, list) else [])
+        if isinstance(item, dict)
+        and item.get("status") == "failed"
+        and isinstance(item.get("fullName"), str)
+    ]
+    return failed or [path]
 
 
 def _unit_plan(cmd: list[str], report: Path) -> tuple[list[str], list[str]] | None:
@@ -335,15 +405,7 @@ def _unit_plan(cmd: list[str], report: Path) -> tuple[list[str], list[str]] | No
             path = Path(name).relative_to(REPO).as_posix()
         except ValueError:
             path = name
-        assertions = result.get("assertionResults")
-        failed = [
-            f"{path} > {item['fullName']}"
-            for item in (assertions if isinstance(assertions, list) else [])
-            if isinstance(item, dict)
-            and item.get("status") == "failed"
-            and isinstance(item.get("fullName"), str)
-        ]
-        ids += failed or [path]
+        ids += _failed_ids(result, path)
     if not files:
         return None
     unhandled = _unhandled_errors(cmd)
@@ -363,6 +425,119 @@ def _unit_plan(cmd: list[str], report: Path) -> tuple[list[str], list[str]] | No
         f"--outputFile={report.with_name('unit-rerun.json')}",
     ]
     return rerun, ids
+
+
+def _is_e2e(cmd: list[str]) -> bool:
+    return cmd[1:3] == ["run", "e2e"]
+
+
+def _file_key(name: str) -> str:
+    """A report's file path in one form: forward slashes, relative to `frontend/` when under it.
+
+    The report holds absolute paths with either slash, and a drive letter of either case.
+    """
+    path = name.replace("\\", "/")
+    root = FRONTEND.as_posix() + "/"
+    return path[len(root) :] if path.casefold().startswith(root.casefold()) else path
+
+
+def _reported(report: Path) -> dict[str, dict[str, object]] | None:
+    """The entries of Vitest's JSON report by `_file_key`; None when it cannot be read."""
+    data = _read_json(report)
+    results = data.get("testResults") if data else None
+    if not isinstance(results, list):
+        return None
+    return {
+        _file_key(result["name"]): result
+        for result in results
+        if isinstance(result, dict) and isinstance(result.get("name"), str)
+    }
+
+
+def _pending(result: dict[str, object]) -> bool:
+    """Whether a file's entry holds a test that never finished: Vitest's JSON report calls such a
+    test `pending` and still gives its file the status `passed`."""
+    assertions = result.get("assertionResults")
+    return isinstance(assertions, list) and any(
+        isinstance(item, dict) and item.get("status") == "pending" for item in assertions
+    )
+
+
+def _e2e_plan(cmd: list[str], report: Path) -> tuple[list[str], list[str]] | None:
+    """The rerun of the browser files that did not pass or did not finish, and the ids that failed.
+
+    A file did not finish when it is a `frontend/e2e/**/*.test.ts` on disk with no entry in the
+    report, or with an entry that holds a `pending` test: its worker died. With the
+    unhandled-errors banner in the log the rerun goes ahead only when every unhandled error is a
+    "Worker exited unexpectedly" line naming a file that did not finish: the rerun re-proves only
+    those files, so any other unhandled error would be lost and the stage stays failed.
+    None for no report, no file to rerun, or a log that cannot be read.
+    """
+    reported = _reported(report)
+    if reported is None:
+        return None
+    silent = sorted(
+        {
+            key
+            for path in FRONTEND.glob("e2e/**/*.test.ts")
+            if (key := path.relative_to(FRONTEND).as_posix()) not in reported
+        }
+        | {key for key, result in reported.items() if _pending(result)}
+    )
+    failed = [key for key, result in reported.items() if result.get("status") != "passed"]
+    files = sorted({*silent, *failed})
+    if not files:
+        return None
+    text = _log_text(cmd)
+    if text is None:
+        _echo(f"[RERUN] {' '.join(cmd)} not rerun: the browser stage's log could not be read\n")
+        return None
+    errors = [int(count) for count in UNHANDLED_ERRORS.findall(text)]
+    dead = [_file_key(path) for path in DEAD_WORKER.findall(text)]
+    if errors and (len(dead) != max(errors) or not set(dead) <= set(silent)):
+        _echo(
+            f"[RERUN] {' '.join(cmd)} not rerun: an unhandled error is not explained by a dead"
+            " worker of a file that did not finish\n"
+        )
+        return None
+    rerun = [
+        *cmd[:3],
+        "--",
+        *files,
+        "--no-file-parallelism",
+        "--reporter=default",
+        "--reporter=json",
+        f"--outputFile={report.with_name('e2e-rerun.json')}",
+    ]
+    ids = [
+        item for key in files for item in _failed_ids(reported.get(key, {}), _show(FRONTEND / key))
+    ]
+    return rerun, ids
+
+
+def _rerun_env() -> dict[str, str]:
+    """The environment of the browser rerun: the first run's evidence folder (the default of
+    `frontend/e2e/evidenceDir.ts`, or `VIKI_E2E_EVIDENCE`) plus `-rerun`, so its pictures stay."""
+    first = os.environ.get("VIKI_E2E_EVIDENCE") or "test-results/e2e-evidence"
+    return {**os.environ, "VIKI_E2E_EVIDENCE": first.rstrip("/\\") + "-rerun"}
+
+
+def _e2e_rerun_passed(rerun: list[str]) -> bool:
+    """Whether the browser rerun's own log has no unhandled-errors banner and its report holds a
+    passed, finished entry (at least one test, none pending) for every file it was given."""
+    planned = rerun[rerun.index("--") + 1 : rerun.index("--no-file-parallelism")]
+    report = next(arg for arg in rerun if arg.startswith("--outputFile=")).partition("=")[2]
+    reported = _reported(Path(report))
+    return (
+        _unhandled_errors(rerun) is False
+        and reported is not None
+        and all(
+            (result := reported.get(key, {})).get("status") == "passed"
+            and bool(result.get("assertionResults"))
+            and not _pending(result)
+            for key in planned
+        )
+    )
 
 
 def _pytest_plan(cmd: list[str], began: float) -> tuple[list[str], list[str]] | None:
@@ -403,7 +578,8 @@ def _rerun_plan(cmd: list[str], began: float) -> tuple[list[str], list[str]] | N
         return _pytest_plan(cmd, began)
     for arg in cmd:
         if arg.startswith("--outputFile="):
-            return _unit_plan(cmd, Path(arg.partition("=")[2]))
+            report = Path(arg.partition("=")[2])
+            return _e2e_plan(cmd, report) if _is_e2e(cmd) else _unit_plan(cmd, report)
     return None
 
 
@@ -438,7 +614,10 @@ def _run_stage(cmd: list[str], cwd: Path, stopped: Event | None = None) -> bool:
     if plan is None:
         return False
     rerun, ids = plan
-    if _run_code(rerun, cwd) != 0:
+    browser = _is_e2e(cmd)
+    if _run_code(rerun, cwd, env=_rerun_env() if browser else None) != 0:
+        return False
+    if browser and not _e2e_rerun_passed(rerun):
         return False
     _echo("FLAKY: " + ", ".join(ids) + "\n")
     return True
@@ -669,13 +848,10 @@ def _frontend_checks(
 ) -> list[str]:
     if npm is None:
         return ["npm not found"]
-    report = [
-        "--",
-        "--reporter=default",
-        "--reporter=json",
-        f"--outputFile={CHECK_DIR / 'unit.json'}",
-    ]
-    extra = {"test": report, "e2e": ["--", "--reporter=default"]}
+    extra = {
+        stage: ["--", "--reporter=default", "--reporter=json", f"--outputFile={CHECK_DIR / report}"]
+        for stage, report in {"test": "unit.json", "e2e": "e2e.json"}.items()
+    }
     commands = [
         ([npm, "run", stage, *extra.get(stage, [])], f"npm run {stage}") for stage in scripts
     ]
@@ -712,7 +888,7 @@ def main() -> int:
         "--parallel", action="store_true", help="overlap Python and frontend checks; e2e runs last"
     )
     parser.add_argument(
-        "--no-rerun", action="store_true", help="do not rerun a failed unit or pytest stage"
+        "--no-rerun", action="store_true", help="do not rerun a failed pytest, unit or e2e stage"
     )
     parser.add_argument(
         "--since",
