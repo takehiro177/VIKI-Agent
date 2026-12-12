@@ -16,8 +16,8 @@ and `stop_missions` the Page's missions block;
 `start_mission` and `stop_mission` a Mission; `start_seat` and `stop_seat` the missions block, as
 `stop_missions` does (which also stops every seat run, check run and worker chat), and so do
 `run_checks`, `stop_checks`, `suggest_inbox` and `stop_worker`; `create_proposal` and
-`act_proposal` answer `{proposal}`, a question proposal's Approvals inbox item, and `proposal`
-its inspector's view;
+`act_proposal` answer `{proposal}`, a question proposal's Approvals inbox item (or, for
+`act_proposal` on an offer to save an action, the offer's), and `proposal` its inspector's view;
 `act_change` answers `{change, draft}` (`wire.change_act_view`), a vault-change proposal's
 Approvals inbox item as the act left it and the draft an approval answers; `presence` and
 `observe` answer nothing.
@@ -131,7 +131,12 @@ on a question or change proposal run through `engine.between_cycles`, which halt
 and runs them
 under the engine's cycle lock while no cycle runs, so none commits in the middle of one, leaves
 an item on a deleted episode or asks with a wording an act has just replaced, and no cycle files
-a change beside an act. Delete all, decision deletion and Reset also drop the
+a change beside an act. The owner's acts on a saved action and on an offer to save one run
+through `engine.saved_act` instead, which also installs the saved records afresh before any
+cycle runs again. The page's `saved_actions` (`wire.saved_actions_view`) reads the scope's rows,
+the names learning pauses (`engine.saved_paused`) and each shadow row's silent matches since it
+was saved (`SavedActions.shadow_tally`, each item's `what` from the agenda) in its worker
+thread. Delete all, decision deletion and Reset also drop the
 scope's self-improvement candidates the engine's beat kept (`engine.forget_improve`), there under
 the lock, so no candidate counted from rows read before them reaches a cycle. Each write but
 `observe` wakes the engine: a presence change with "context", a mission start or stop with
@@ -147,13 +152,14 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.decision_loop import (
+    action_registry,
     arbiter,
     calibration,
     detectors,
@@ -201,6 +207,7 @@ from viki_agent.decision_loop.missions import MissionService
 from viki_agent.decision_loop.plan_brake import Hold, PlanReading, no_reading, plan_hold
 from viki_agent.decision_loop.presence import Opened, PresenceTracker
 from viki_agent.decision_loop.proposals import ProposalRecord
+from viki_agent.decision_loop.saved_offers import OfferRecord
 from viki_agent.decision_loop.seats import startable
 from viki_agent.decision_loop.stats import DecisionLoopStats
 from viki_agent.decision_loop.store import DecisionLoopStore, Usage
@@ -268,6 +275,7 @@ class _PageReads:
     hold: Hold | None
     team: SeatTeam | None
     workers: list[WorkerChat]
+    saved_actions: list[dict[str, Any]]
 
 
 class DecisionLoopService:
@@ -357,11 +365,20 @@ class DecisionLoopService:
         """Unmute `candidate` ("unmute"), note the review as seen ("review_seen", no candidate)
         or Reset ("reset_learning", no candidate): between the engine's cycles, forget the
         scope's learned snapshot and λ and restart learning now. "try_again" (a second look's or
-        a project plan's type) and "raise_again" (a kind of finding) restart that count. Answer
-        the page."""
+        a project plan's type) and "raise_again" (a kind of finding) restart that count. The
+        owner's acts on a saved action (`wire.SAVED_PREFERENCES`, and "unmute" and "try_again"
+        of a saved name) run through `engine.saved_act` (`_saved_preference`). Answer the
+        page."""
         local = self._local()
         if name == "reset_learning" and candidate is None:
             await self._engine.between_cycles(lambda: self._reset_learning(local))
+        elif (
+            name in (*wire.SAVED_PREFERENCES, "unmute", "try_again")
+            and candidate is not None
+            and action_registry.is_saved_name(candidate)
+        ):
+            saved = candidate
+            await self._engine.saved_act(lambda: self._saved_preference(name, saved, local))
         else:
             await asyncio.to_thread(self._preference, name, candidate, local)
         self._engine.wake("change")
@@ -659,8 +676,16 @@ class DecisionLoopService:
     ) -> dict[str, Any]:
         """Approve or reject one question proposal at the `revision` the user saw, between the
         engine's cycles; answer `{proposal}` as the act left it. Refusals are
-        `QuestionProposals.act`'s: a revision that moved is not_applicable."""
+        `QuestionProposals.act`'s: a revision that moved is not_applicable. An id the scope holds
+        as an offer to save an action (`SavedOffers.holds`) goes to `SavedOffers.act` through
+        `engine.saved_act` instead, answering the offer's Approvals item."""
         local = self._local()
+        if await asyncio.to_thread(self._holds_offer, proposal_id):
+            offer = await self._engine.saved_act(
+                lambda: self._act_offer(proposal_id, action, revision, reason, local)
+            )
+            self._engine.wake("change")
+            return {"proposal": self._engine.saved_offers.item(offer)}
         record = await self._engine.between_cycles(
             lambda: self._act_proposal(proposal_id, action, revision, reason, local)
         )
@@ -742,6 +767,7 @@ class DecisionLoopService:
             workers=reads.workers,
             picture=self._engine.picture,  # read on the loop, where the engine sets it
             picture_scope=reads.scope,
+            saved_actions=reads.saved_actions,
         )
 
     def _visible(self, items: Sequence[ItemRecord], now: datetime) -> list[ItemRecord]:
@@ -843,12 +869,13 @@ class DecisionLoopService:
         day = local.date().isoformat()
         settings = self._read_settings()
         check_today, check_running = self._check_counts(scope, day)
+        parts = self._stats.page_parts(scope, local, agenda=self._agenda)
         return _PageReads(
             scope=scope,
             settings=settings,
             items=self._open_items(scope, chat_only),
             key_saved=self._keys.saved(),
-            parts=self._stats.page_parts(scope, local, agenda=self._agenda),
+            parts=parts,
             calls=self._agenda.calls(scope),
             spent_micro_usd=self._store.spent_on(day),
             usage=self._store.usage_on(day),
@@ -867,7 +894,34 @@ class DecisionLoopService:
             hold=self._hold(settings, local),
             team=self._team(local),
             workers=self._running_workers(),
+            saved_actions=self._saved_actions(scope, settings, local, parts["muted"]),
         )
+
+    def _saved_actions(
+        self, scope: str, settings: DecisionSettings, local: datetime, muted: Collection[str]
+    ) -> list[dict[str, Any]]:
+        """The page's saved actions (`wire.saved_actions_view`): the scope's rows, the names
+        learning pauses (`engine.saved_paused`) and, for each shadow row, what it matched
+        silently since it was saved (`SavedActions.shadow_tally`), each item's own `what` and
+        stamp read from the agenda, an item it no longer holds skipped."""
+        saved = self._engine.saved
+        rows = saved.rows(scope)
+        paused = self._engine.saved_paused(scope, [row.name for row in rows], settings)
+        shadow: dict[str, tuple[int, list[tuple[str, str]]]] = {}
+        for row in rows:
+            if row.state != "shadow":
+                continue
+            try:
+                since = parse_stamp(row.created_at)
+            except ValueError:
+                continue
+            count, keys = saved.shadow_tally(scope, row.name, since)
+            items = [self._agenda.item(scope, key) for key in keys]
+            shadow[row.name] = (
+                count,
+                [(item.body.what, item.created_at) for item in items if item is not None],
+            )
+        return wire.saved_actions_view(rows, now=local, muted=muted, paused=paused, shadow=shadow)
 
     def _hold(self, settings: DecisionSettings, local: datetime) -> Hold | None:
         """The plan brake's hold on VIKI's own starts: with no reading yet this launch, one with
@@ -1276,6 +1330,35 @@ class DecisionLoopService:
     ) -> ProposalRecord:
         scope, _chat_only = self._scope()
         return self._engine.proposals.act(scope, proposal_id, action, revision, reason, now)
+
+    def _holds_offer(self, proposal_id: str) -> bool:
+        scope, _chat_only = self._scope()
+        return self._engine.saved_offers.holds(scope, proposal_id)
+
+    def _act_offer(
+        self, proposal_id: str, action: str, revision: str, reason: str | None, now: datetime
+    ) -> OfferRecord:
+        scope, _chat_only = self._scope()
+        return self._engine.saved_offers.act(scope, proposal_id, action, revision, reason, now)
+
+    def _saved_preference(self, name: str, candidate: str, now: datetime) -> None:
+        """One of the owner's acts on the saved action `candidate`: Turn on, By itself on or off
+        and Retire change its row (`SavedActions`), Mute and Unmute its mark, Try again its
+        restart stamp (`DecisionLoopStore.restart_saved`). Refusals are theirs."""
+        scope, _chat_only = self._scope()
+        saved = self._engine.saved
+        if name == "turn_on":
+            saved.turn_on(scope, candidate, now)
+        elif name in ("by_itself_on", "by_itself_off"):
+            saved.set_by_itself(scope, candidate, name == "by_itself_on", now)
+        elif name == "retire":
+            saved.retire(scope, candidate, now)
+        elif name == "mute":
+            self._store.mute(scope, candidate, now)
+        elif name == "unmute":
+            self._store.unmute(scope, candidate, now)
+        else:  # try_again
+            self._store.restart_saved(scope, candidate, now)
 
     def _act_change(
         self, proposal_id: str, action: str, revision: str, reason: str | None, now: datetime

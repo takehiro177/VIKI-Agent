@@ -1065,13 +1065,13 @@ _INSTALL_CALL = re.compile(
 )
 
 
-def test_nothing_in_src_installs_a_saved_record_yet() -> None:
-    """6a lands dark: no module under `src/` calls `action_registry.install` (6b's saved store
-    will), so `candidates` gives nothing in the app."""
+def test_only_the_engine_installs_saved_records() -> None:
+    """Only the engine calls `action_registry.install` under `src/` (`saved_act` and its loop's
+    start, between cycles), so nothing else moves the registry."""
     package = pathlib.Path(saved_actions.__file__).resolve().parents[1]
     callers = sorted(
         path.relative_to(package).as_posix()
         for path in package.rglob("*.py")
         if _INSTALL_CALL.search(path.read_text(encoding="utf-8"))
     )
-    assert callers == []
+    assert callers == ["decision_loop/engine.py"]

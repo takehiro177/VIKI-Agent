@@ -24,6 +24,7 @@ import {
   PICTURE_SOURCES,
   type PictureCount,
   POLICIES,
+  type PreferenceBody,
   type PresenceBody,
   TOPICS,
   VERSION_SETTINGS,
@@ -199,6 +200,19 @@ const VIEWS: Record<string, Shape> = {
       held_back_today: "count",
     },
     muted: arrayOf(oneOf(CANDIDATES)),
+    saved_actions: arrayOf({
+      name: "string",
+      title: "string",
+      state: oneOf(["shadow", "ready", "on", "retired"]),
+      shadow_until: "stamp",
+      by_itself: orNull("boolean"),
+      muted: "boolean",
+      paused: "boolean",
+      shadow: orNull({
+        count: "count",
+        examples: arrayOf({ what: "string", at: "stamp" }),
+      }),
+    }),
     held_back: arrayOf({
       episode_id: "uuid",
       created_at: "stamp",
@@ -1083,6 +1097,43 @@ describe("createFakeDecisionLoopApi", () => {
     expect(EXAMPLES.page.missions.inbox).toBeDefined();
     expect(EXAMPLES.page.learning.inbox_triage).toBeDefined();
     expect(api.requests).toEqual([{ method: "suggestInbox", args: [key] }]);
+  });
+
+  it("answers the saved actions in the page, as the examples hold them", async () => {
+    const api = createFakeDecisionLoopApi();
+    expect((await api.page()).saved_actions).toEqual(EXAMPLES.page.saved_actions);
+    expect(EXAMPLES.page.saved_actions.length).toBeGreaterThan(0);
+  });
+
+  it("changes a saved row the way each saved preference says, leaving the others alone", async () => {
+    const api = createFakeDecisionLoopApi();
+    const row = some(EXAMPLES.page.saved_actions[0]);
+    const act = (name: string) =>
+      api.preference({ name, candidate: row.name } as unknown as PreferenceBody);
+    const now = async (name: string) =>
+      some((await act(name)).saved_actions.find((found) => found.name === row.name));
+    expect((await now("by_itself_off")).by_itself).toBe(false);
+    expect((await now("by_itself_on")).by_itself).toBe(true);
+    expect((await now("mute")).muted).toBe(true);
+    expect((await now("unmute")).muted).toBe(false);
+    expect((await now("try_again")).paused).toBe(false);
+    expect((await now("turn_on")).state).toBe("on");
+    const retired = await now("retire");
+    expect(retired.state).toBe("retired");
+    expect(retired.title).toBe(row.title);
+    expect((await api.page()).muted).toEqual(EXAMPLES.page.muted);
+  });
+
+  it("starts try_again from a paused saved row", async () => {
+    const seed = decisionLoopExamples();
+    const first = some(seed.page.saved_actions[0]);
+    first.paused = true;
+    const api = createFakeDecisionLoopApi({ page: seed.page });
+    const page = await api.preference({
+      name: "try_again",
+      candidate: first.name,
+    } as unknown as PreferenceBody);
+    expect(some(page.saved_actions[0]).paused).toBe(false);
   });
 
   it("unmutes a topic", async () => {

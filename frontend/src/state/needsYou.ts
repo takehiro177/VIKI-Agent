@@ -25,7 +25,12 @@
 
 import type { TeamThread } from "./botThreads";
 import { collectDecisions, type NativeDecision } from "./decisions";
-import type { ChangeProposalItem, QuestionProposalItem, VaultProposalItem } from "./decisionsApi";
+import type {
+  ActionProposalItem,
+  ChangeProposalItem,
+  QuestionProposalItem,
+  VaultProposalItem,
+} from "./decisionsApi";
 import { groupRuns, type RunRequests } from "./runGroups";
 import type { SkillProposalItem } from "./skillProposalsApi";
 import type { SessionView } from "./view";
@@ -34,7 +39,8 @@ export type ProposalNeed =
   | VaultProposalItem
   | SkillProposalItem
   | QuestionProposalItem
-  | ChangeProposalItem;
+  | ChangeProposalItem
+  | ActionProposalItem;
 
 export type NeedRow =
   | {

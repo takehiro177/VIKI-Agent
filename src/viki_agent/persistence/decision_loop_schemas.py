@@ -1,5 +1,5 @@
 """App-owned decision-loop state: episodes, preferences, items, model calls, missions and the key,
-and from step 25 the wordings proposed for Decision's questions.
+from step 25 the wordings proposed for Decision's questions, and from step 52 the saved actions.
 
 Stamps are 24 characters, ids 36 and hashes 64 lower-case hex. Every vocabulary is spelled out
 as a literal, so the DDL a store validates against changes only with a schema step. A candidate
@@ -167,5 +167,46 @@ DECISION_PROPOSAL_SCHEMAS = {
     reason TEXT CHECK(reason IS NULL OR length(reason) BETWEEN 1 AND 200),
     UNIQUE(scope, created_at, proposal_id),
     CHECK(reason IS NULL OR rejected_at IS NOT NULL)
+) STRICT""",
+}
+
+DECISION_SAVED_SCHEMA_STEP = 52
+
+# Step 52: one row per saved action, an idea the owner saved, in `saved_actions.SavedRow`'s
+# column order. Codes and stamps only, unsealed. A name is `action_registry.is_saved_name`, a scope
+# and a proposal id a lower-case UUID; one shape per scope, one row per offer. Rows are never
+# deleted: Retire sets `retired`.
+DECISION_SAVED_SCHEMAS = {
+    "decision_saved_actions": """CREATE TABLE decision_saved_actions (
+    name TEXT PRIMARY KEY NOT NULL CHECK(length(name) BETWEEN 8 AND 32 AND name GLOB 'act_my_*'
+        AND name NOT GLOB '*[^a-z_]*' AND name NOT GLOB '*__*' AND name NOT GLOB '*_'),
+    scope TEXT NOT NULL CHECK(length(scope) = 36 AND scope NOT GLOB '*[^0-9a-f-]*'
+        AND length(replace(scope,'-','')) = 32 AND substr(scope,9,1) = '-'
+        AND substr(scope,14,1) = '-' AND substr(scope,19,1) = '-' AND substr(scope,24,1) = '-'),
+    proposal_id TEXT NOT NULL UNIQUE CHECK(length(proposal_id) = 36
+        AND proposal_id NOT GLOB '*[^0-9a-f-]*' AND length(replace(proposal_id,'-','')) = 32
+        AND substr(proposal_id,9,1) = '-' AND substr(proposal_id,14,1) = '-'
+        AND substr(proposal_id,19,1) = '-' AND substr(proposal_id,24,1) = '-'),
+    shape TEXT NOT NULL CHECK(length(shape) = 64 AND shape NOT GLOB '*[^0-9a-f]*'),
+    line_kind TEXT NOT NULL CHECK(line_kind IN
+        ('chat','terminal','limit','card','pull','worktree','check','task')),
+    flag TEXT NOT NULL CHECK(length(flag) BETWEEN 1 AND 24 AND flag NOT GLOB '*[^a-z_]*'),
+    steps TEXT NOT NULL CHECK(steps IN
+        ('open','draft','plan','open draft','open plan','draft plan','open draft plan')),
+    draft TEXT CHECK(draft IS NULL OR draft IN ('carry_on','handoff','step_back','status')),
+    state TEXT NOT NULL CHECK(state IN ('shadow','on','retired')),
+    by_itself INTEGER NOT NULL CHECK(by_itself IN (0,1)),
+    created_at TEXT NOT NULL CHECK(length(created_at) = 24),
+    shadow_until TEXT NOT NULL CHECK(length(shadow_until) = 24),
+    updated_at TEXT NOT NULL CHECK(length(updated_at) = 24),
+    turned_on_at TEXT CHECK(turned_on_at IS NULL OR length(turned_on_at) = 24),
+    retired_at TEXT CHECK(retired_at IS NULL OR length(retired_at) = 24),
+    revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 1000000),
+    UNIQUE(scope, shape),
+    CHECK((draft IS NULL) = (instr(steps,'draft') = 0)),
+    CHECK(draft IS NULL OR line_kind = 'chat'),
+    CHECK(by_itself = 0 OR instr(steps,'plan') > 0),
+    CHECK(state <> 'on' OR turned_on_at IS NOT NULL),
+    CHECK((state = 'retired') = (retired_at IS NOT NULL))
 ) STRICT""",
 }

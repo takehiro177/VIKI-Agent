@@ -19,6 +19,7 @@ from tests.persistence.test_storage import (
     _after_step_48,
     _after_step_49,
     _after_step_50,
+    _after_step_52,
     _downgrade_work_home,
     _workspace,
 )
@@ -83,11 +84,11 @@ def _v44_store(tmp_path: Path, *, populated: bool = False) -> Path:
 
 
 def test_fresh_store_has_the_card_run_table(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 51 and storage.BOT_CARD_RUN_SCHEMA_STEP == 45
+    assert storage.SCHEMA_VERSION == 52 and storage.BOT_CARD_RUN_SCHEMA_STEP == 45
     assert storage.WORKTREE_ROOTS_SCHEMA_STEP == 44
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
         assert (
             dict(
                 connection.execute(
@@ -118,7 +119,7 @@ def test_v44_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
         assert (
             dict(
                 connection.execute(
@@ -128,7 +129,9 @@ def test_v44_store_upgrades_with_backup(tmp_path: Path) -> None:
             == storage.CARD_RUN_SCHEMAS
         )
         assert _every_row(connection) == {
-            **_after_step_50(_after_step_49(_after_step_48(_after_step_46(before)))),
+            **_after_step_52(
+                _after_step_50(_after_step_49(_after_step_48(_after_step_46(before))))
+            ),
             "card_runs": [],
         }
     (backup,) = tmp_path.glob("app.sqlite3.v44-backup-*.sqlite3")

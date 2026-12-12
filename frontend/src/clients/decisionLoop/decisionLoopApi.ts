@@ -1,5 +1,6 @@
 import { boundedJson } from "../boundedResponse";
 import {
+  parseActProposalResult,
   parseCallDetail,
   parseCalls,
   parseChangeActResult,
@@ -282,7 +283,7 @@ export function createDecisionLoopApi(
         "POST",
         undefined,
         { action, revision, reason: reason ?? null },
-        parseProposalResult,
+        parseActProposalResult,
       );
     },
     async actChange(id, action, revision, reason) {

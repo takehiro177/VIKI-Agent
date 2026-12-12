@@ -4,6 +4,7 @@
 import { expect, test } from "vitest";
 import type { NativeDecision } from "../../state/decisions";
 import type {
+  ActionProposalItem,
   ChangeProposalItem,
   ChangeProposalState,
   QuestionProposalItem,
@@ -528,4 +529,59 @@ test("a change proposal offers approve and reject only, in every state", () => {
       "reject",
     ]);
   }
+});
+
+function actionItem(over: Partial<ActionProposalItem> = {}): ActionProposalItem {
+  return {
+    kind: "action_proposal",
+    id: "11111111-1111-4111-8111-111111111111",
+    origin: { workspace_id: "ws-1", session_id: null },
+    revision: HASH,
+    state: "open",
+    attention: true,
+    title: "Save: open the weekly line",
+    record: {
+      title: "Open the weekly line",
+      when: "Every Monday",
+      what: "Opens the weekly line",
+      why: "You accepted this kind of idea twice",
+      buttons: [{ type: "open_line", label: "Open line", text: null }],
+      cap: "badge",
+      cooldown: "At most once a day",
+      shadow: "Runs silently for a week",
+      by_itself: null,
+    },
+    accepts: [
+      { day: "2026-12-01", count: 2 },
+      { day: "2026-12-03", count: 1 },
+    ],
+    created_at: "2026-12-04T03:04:05.678Z",
+    updated_at: "2026-12-04T03:04:05.678Z",
+    approved_at: null,
+    rejected_at: null,
+    ...over,
+  };
+}
+
+test("an open action offer offers Approve and Reject with no note", () => {
+  const actions = approvalActions(actionItem(), { activeWorkspaceId: "ws-1" });
+  expect(actions.map((spec) => [spec.action, spec.label, spec.note, spec.enabled])).toEqual([
+    ["approve", "Approve", null, true],
+    ["reject", "Reject", null, true],
+  ]);
+});
+
+test("an approved or rejected action offer offers nothing", () => {
+  const active = { activeWorkspaceId: "ws-1" };
+  for (const state of ["approved", "rejected"] as const) {
+    expect(approvalActions(actionItem({ state }), active)).toEqual([]);
+  }
+});
+
+test("an open action offer of another vault shows both actions disabled", () => {
+  const actions = approvalActions(actionItem(), NONE);
+  expect(actions).toHaveLength(2);
+  expect(
+    actions.every((spec) => !spec.enabled && spec.hint === "This proposal is for another vault."),
+  ).toBe(true);
 });

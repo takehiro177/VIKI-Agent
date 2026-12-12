@@ -183,3 +183,13 @@
     outline-color: Highlight;
   }
 }
+
+.decision-section .decision-row-draft {
+  margin: 4px 0 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+  color: var(--t1);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

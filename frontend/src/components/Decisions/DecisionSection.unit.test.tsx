@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { type ReactElement, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  type ActionProposalItem,
   type ChangeProposalItem,
   type DecisionsApi,
   DecisionsApiError,
@@ -97,9 +98,49 @@ function change(over: Partial<ChangeProposalItem> & { id: string }): ChangePropo
   };
 }
 
+function action(over: Partial<ActionProposalItem> & { id: string }): ActionProposalItem {
+  return {
+    kind: "action_proposal",
+    origin: { workspace_id: "w1", session_id: null },
+    revision: HASH,
+    state: "open",
+    attention: over.state === undefined || over.state === "open",
+    title: "Save as an action: Chat failed",
+    record: {
+      title: "My chat failed",
+      when: "A chat failed, after about half an hour or longer.",
+      what: "A chat failed and was not opened.",
+      why: "You kept opening this kind of idea.",
+      buttons: [
+        { type: "open_line", label: "Open chat", text: null },
+        { type: "draft_chat", label: "Ask why", text: "Why did this chat fail?\nPlease look." },
+      ],
+      cap: "badge",
+      cooldown: "One item a day for each thing it matches.",
+      shadow: "It runs silently for a week first.",
+      by_itself: null,
+    },
+    accepts: [
+      { day: "2026-12-01", count: 2 },
+      { day: "2026-12-03", count: 1 },
+    ],
+    created_at: "2026-12-04T00:00:00.000Z",
+    updated_at: "2026-12-04T00:00:00.000Z",
+    approved_at: null,
+    rejected_at: null,
+    ...over,
+  };
+}
+
 /** An api whose successive `decisions()` calls answer with each list in turn. */
 function fakeApi(
-  ...lists: (VaultProposalItem | SkillProposalItem | QuestionProposalItem | ChangeProposalItem)[][]
+  ...lists: (
+    | VaultProposalItem
+    | SkillProposalItem
+    | QuestionProposalItem
+    | ChangeProposalItem
+    | ActionProposalItem
+  )[][]
 ) {
   const decisions = vi.fn<DecisionsApi["decisions"]>();
   for (const items of lists) {
@@ -1002,4 +1043,84 @@ test("an approved change proposal relabels Approve as Draft again and disables R
   const rejectedRow = document.querySelector('[data-id="c3"]') as HTMLElement;
   for (const button of rejectedRow.querySelectorAll<HTMLButtonElement>("[data-approval-action]"))
     expect(button.disabled).toBe(true);
+});
+
+test("an open action proposal shows the exact record as pairs, the draft in full, and the accepts line", async () => {
+  mount(fakeApi([action({ id: "a1" })]));
+  await settled();
+  const row = document.querySelector('[data-id="a1"]') as HTMLElement;
+  expect(within(row).getByText("Action proposal")).toBeTruthy();
+  expect(row.querySelector(".state-chip")?.textContent).toBe("Proposed");
+  expect(within(row).getByText("Save as an action: Chat failed")).toBeTruthy();
+  expect(within(row).getByText("A chat failed, after about half an hour or longer.")).toBeTruthy();
+  expect(within(row).getByText("A chat failed and was not opened.")).toBeTruthy();
+  expect(within(row).getByText("You kept opening this kind of idea.")).toBeTruthy();
+  expect(within(row).getByText("Open chat")).toBeTruthy();
+  expect(within(row).getByText("Ask why")).toBeTruthy();
+  const quotes = row.querySelectorAll("blockquote");
+  expect(quotes).toHaveLength(1);
+  expect(quotes[0]?.textContent).toBe("Why did this chat fail?\nPlease look.");
+  expect(within(row).getByText("At most a badge")).toBeTruthy();
+  expect(within(row).getByText("One item a day for each thing it matches.")).toBeTruthy();
+  expect(within(row).getByText("It runs silently for a week first.")).toBeTruthy();
+  expect(within(row).getByText("Accepted: 2 on Dec 1, 1 on Dec 3")).toBeTruthy();
+  expect(within(row).getByText("Decision")).toBeTruthy();
+  expect(within(row).queryByText("Its plan chat starts by itself")).toBeNull();
+  expect(row.querySelector("[data-approval-open]")).toBeNull();
+  expect(
+    [...row.querySelectorAll("[data-approval-action]")].map((b) =>
+      b.getAttribute("data-approval-action"),
+    ),
+  ).toEqual(["approve", "reject"]);
+  expect(row.querySelector(".decision-row-next")?.textContent).toBe(
+    "Approve saves it as your own action. It runs silently for a week; then turn it on in Decision › Saved actions.",
+  );
+});
+
+test("an action proposal says its plan chat starts by itself only when by_itself is set", async () => {
+  const on = action({ id: "on" });
+  on.record.by_itself = true;
+  mount(fakeApi([on, action({ id: "off" })]));
+  await settled();
+  const row = (id: string) => document.querySelector(`[data-id="${id}"]`) as HTMLElement;
+  expect(within(row("on")).getByText("Its plan chat starts by itself")).toBeTruthy();
+  expect(within(row("off")).queryByText("Its plan chat starts by itself")).toBeNull();
+});
+
+test("approved and rejected action proposals read Saved and Rejected with their next-step words", async () => {
+  mount(
+    fakeApi([action({ id: "ok", state: "approved" }), action({ id: "no", state: "rejected" })]),
+  );
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: /^History/ }));
+  const row = (id: string) => document.querySelector(`[data-id="${id}"]`) as HTMLElement;
+  expect(row("ok").querySelector(".state-chip")?.textContent).toBe("Saved");
+  expect(row("ok").querySelector(".decision-row-next")?.textContent).toBe(
+    "Saved. Find it in Decision › Saved actions.",
+  );
+  expect(row("no").querySelector(".state-chip")?.textContent).toBe("Rejected");
+  expect(row("no").querySelector(".decision-row-next")?.textContent).toBe(
+    "Your rejection is recorded. VIKI won't offer this one again.",
+  );
+});
+
+test("an open action proposal's Approve enqueues directly with the row", async () => {
+  const item = action({ id: "a2" });
+  const onAct = vi.fn().mockResolvedValue(undefined);
+  mount(fakeApi([item]), { onAct, activeWorkspaceId: "w1" });
+  await settled();
+  const approve = within(document.querySelector('[data-id="a2"]') as HTMLElement).getByRole(
+    "button",
+    { name: "Approve" },
+  );
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(approve);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(onAct).toHaveBeenCalledExactlyOnceWith(item, "approve", "");
 });

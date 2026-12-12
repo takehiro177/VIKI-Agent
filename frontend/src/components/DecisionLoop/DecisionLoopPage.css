@@ -576,3 +576,62 @@ html[data-motion="reduce"] .dloop-switch-track::after {
     justify-self: start;
   }
 }
+
+/* Saved actions: one block per action (state mark, title, words, what it would have raised) with
+   its controls under it. */
+.dloop-saved-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dloop-saved-item {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.dloop-saved-item:first-child {
+  border-top: none;
+}
+
+.dloop-saved-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.dloop-saved-title {
+  min-width: 0;
+  color: var(--t0);
+  overflow-wrap: anywhere;
+}
+
+.dloop-saved-words {
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.dloop-saved-shadow {
+  display: grid;
+  gap: 4px;
+}
+
+.dloop-saved-examples {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.dloop-saved-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

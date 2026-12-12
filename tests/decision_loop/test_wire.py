@@ -1163,6 +1163,7 @@ def test_vocabularies_match_the_client_types() -> None:
         "PICTURE_SOURCES": picture.SOURCES,
         "PICTURE_FLAGS": dict(picture.FLAGS),
         "PICTURE_ACTIONS": ("open_chat", "open_note", "open_code"),
+        "SAVED_ACTION_STATES": wire.SAVED_ACTION_STATES,
     }
 
 

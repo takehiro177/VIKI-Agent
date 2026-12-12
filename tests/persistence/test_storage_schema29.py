@@ -20,6 +20,7 @@ from tests.persistence.test_storage import (
     _after_step_48,
     _after_step_49,
     _after_step_50,
+    _after_step_52,
     _downgrade_routine_occurrences,
 )
 from tests.persistence.test_storage_schema_proposals import _every_row
@@ -120,13 +121,13 @@ def test_upgrade_from_28_rebuilds_routine_occurrences_behind_one_backup(tmp_path
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v28-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
         assert _occurrence_ddl(connection) == storage.ROUTINE_SCHEMAS["routine_occurrences"]
-        assert _every_row(connection) == _after_step_50(
-            _after_step_49(_after_step_48(_after_step_46(before)))
+        assert _every_row(connection) == _after_step_52(
+            _after_step_50(_after_step_49(_after_step_48(_after_step_46(before))))
         )
     (backup,) = tmp_path.glob("app.sqlite3.v28-backup-*.sqlite3")
-    assert len(list(tmp_path.glob("*backup*"))) == 23  # Backups at v28 through v50.
+    assert len(list(tmp_path.glob("*backup*"))) == 24  # Backups at v28 through v51.
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         state.store._validate(saved, (28,))  # the store's own check, at the version it names
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]

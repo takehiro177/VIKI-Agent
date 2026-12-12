@@ -268,7 +268,7 @@ def candidates(picture: Picture | None, scope: str, now: datetime) -> list[Candi
     record's shape; `work_allowed` is "prepare" when the record has a plan step.
 
     `detectors.detect` calls it on every pass. It gives nothing until a saved record is
-    installed, and nothing in the app installs one yet (6b's saved store will)."""
+    installed; the engine installs the saved store's records between cycles."""
     if picture is None or picture.scope != scope:
         return []
     found: list[Candidate] = []

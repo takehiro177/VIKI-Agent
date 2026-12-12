@@ -110,7 +110,7 @@ function threadText(row: ThreadRow): string {
  * kind; a question proposal always comes from Decision itself. */
 function sourceOf(item: ProposalNeed): string {
   if (item.kind === "skill_proposal") return item.relative_id;
-  if (item.kind === "question_proposal") return "Decision";
+  if (item.kind === "question_proposal" || item.kind === "action_proposal") return "Decision";
   return item.ref;
 }
 
@@ -118,11 +118,13 @@ function sourceOf(item: ProposalNeed): string {
  * `QUESTION_STATUS_LABELS` (its "open" reads "Being tried", the same word DecisionSection shows,
  * not the generic "Proposed" the i18n chip catalog gives every other kind's "open"); a change
  * proposal always reads "Vault change" here regardless of state (Approvals' own
- * `CHANGE_STATUS_LABELS` carries the state word there instead); a vault or skill proposal keeps
+ * `CHANGE_STATUS_LABELS` carries the state word there instead), and an action proposal
+ * "Save as an action"; a vault or skill proposal keeps
  * that unchanged i18n chip word. */
 function chipWord(item: ProposalNeed): string {
   if (item.kind === "question_proposal") return QUESTION_STATUS_LABELS[item.state];
   if (item.kind === "change_proposal") return "Vault change";
+  if (item.kind === "action_proposal") return "Save as an action";
   return t(`decisions.chip.${item.state}` as Key);
 }
 

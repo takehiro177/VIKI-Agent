@@ -358,7 +358,22 @@ export function createFakeDecisionLoopApi(
     },
     async preference(body) {
       record("preference", body);
-      if (body.name === "unmute") {
+      // Not every `PreferenceBody` has a candidate (`review_seen`, `raise_again`): read it loosely.
+      const { name, candidate: target } = body as { name: string; candidate?: string };
+      const saved = data.page.saved_actions.find((row) => row.name === target);
+      if (saved !== undefined && name === "turn_on") {
+        saved.state = "on";
+      } else if (saved !== undefined && (name === "by_itself_on" || name === "by_itself_off")) {
+        saved.by_itself = name === "by_itself_on";
+      } else if (saved !== undefined && name === "retire") {
+        saved.state = "retired";
+      } else if (saved !== undefined && name === "try_again") {
+        saved.paused = false;
+      } else if (name === "mute" && saved !== undefined) {
+        saved.muted = true;
+      } else if (name === "unmute" && saved !== undefined) {
+        saved.muted = false;
+      } else if (body.name === "unmute") {
         data.page.muted = data.page.muted.filter((candidate) => candidate !== body.candidate);
       } else if (body.name === "reset_learning") {
         resetLearning();

@@ -8,6 +8,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { NativeDecision } from "../../state/decisions";
 import type {
+  ActionProposalItem,
   ChangeProposalItem,
   QuestionProposalItem,
   VaultProposalItem,
@@ -163,6 +164,38 @@ function questionProposal(overrides: Partial<QuestionProposalItem> = {}): Questi
     approved_at: null,
     rejected_at: null,
     reason: null,
+    ...overrides,
+  };
+}
+
+function actionProposal(overrides: Partial<ActionProposalItem> = {}): ActionProposalItem {
+  return {
+    kind: "action_proposal",
+    id: "ap-1",
+    origin: { workspace_id: "ws-1", session_id: null },
+    revision: "a".repeat(64),
+    state: "open",
+    attention: true,
+    title: "Save as an action: Chat failed",
+    record: {
+      title: "My chat failed",
+      when: "A chat failed.",
+      what: "A chat failed.",
+      why: "You kept opening it.",
+      buttons: [{ type: "open_line", label: "Open chat", text: null }],
+      cap: "badge",
+      cooldown: "One item a day.",
+      shadow: "Silent for a week.",
+      by_itself: null,
+    },
+    accepts: [
+      { day: "2026-12-01", count: 2 },
+      { day: "2026-12-03", count: 1 },
+    ],
+    created_at: "2026-10-02T03:04:05.678Z",
+    updated_at: "2026-10-02T03:04:05.678Z",
+    approved_at: null,
+    rejected_at: null,
     ...overrides,
   };
 }
@@ -483,6 +516,25 @@ test("shows a change proposal row's title and '<ref> · Vault change', and opens
   const button = container.querySelector('[data-need="proposal"]') as HTMLElement;
   expect(button.querySelector(".need-title")?.textContent).toBe("Link proposal");
   expect(button.querySelector(".need-meta")?.textContent).toBe("30-knowledge/a.md · Vault change");
+  fireEvent.click(button);
+  expect(onOpenProposal).toHaveBeenCalledExactlyOnceWith(item);
+});
+
+test("shows an action proposal row's title and 'Decision · Save as an action', and opens on click", () => {
+  const item = actionProposal();
+  const onOpenProposal = vi.fn();
+  const { container } = render(
+    <NeedsYou
+      needs={needsOf([proposalRow(item)])}
+      selectedId={null}
+      labelOf={() => ""}
+      onOpenNative={vi.fn()}
+      onOpenProposal={onOpenProposal}
+    />,
+  );
+  const button = container.querySelector('[data-need="proposal"]') as HTMLElement;
+  expect(button.querySelector(".need-title")?.textContent).toBe("Save as an action: Chat failed");
+  expect(button.querySelector(".need-meta")?.textContent).toBe("Decision · Save as an action");
   fireEvent.click(button);
   expect(onOpenProposal).toHaveBeenCalledExactlyOnceWith(item);
 });

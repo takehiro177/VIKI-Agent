@@ -8,7 +8,11 @@
  * A member typed `X | null` may be null; examples.json lists those members in `_nullable`.
  */
 
-import type { ChangeProposalItem, QuestionProposalItem } from "../../state/decisionsApi";
+import type {
+  ActionProposalItem,
+  ChangeProposalItem,
+  QuestionProposalItem,
+} from "../../state/decisionsApi";
 import type { LiveNowState } from "../../state/liveNow";
 
 export const CANDIDATES = [
@@ -55,6 +59,8 @@ export const CANDIDATES = [
 export const ACTION_NAME_SHAPE = "act_[a-z]+(?:_[a-z]+)*";
 export const MAX_ACTION_NAME = 32;
 export const MAX_ACTION_NAMES = 64;
+/** How many saved actions a scope keeps (the server's `MAX_SAVED`). */
+export const MAX_SAVED_ACTIONS = 24;
 export type ActionName = `act_${string}`;
 const ACTION_NAME = new RegExp(`^${ACTION_NAME_SHAPE}$`);
 export function isActionName(value: unknown): value is ActionName {
@@ -280,6 +286,9 @@ export type FeedbackBody = {
   source: DecisionSource;
 } & ({ item_key: string; episode_id: null } | { item_key: null; episode_id: string });
 
+/** A saved action's name (`action_registry.SAVED_PREFIX`); the server checks its full shape. */
+export type SavedActionName = `act_my_${string}`;
+
 export type PreferenceBody =
   | { name: "unmute"; candidate: DecisionCandidate }
   | {
@@ -292,7 +301,12 @@ export type PreferenceBody =
         | "context_handoff"
         | "source_note"
         | "commit_checks"
-        | "inbox_triage";
+        | "inbox_triage"
+        | SavedActionName;
+    }
+  | {
+      name: "turn_on" | "by_itself_on" | "by_itself_off" | "mute" | "retire";
+      candidate: SavedActionName;
     }
   | { name: "raise_again"; kind: FindingKind }
   | { name: "review_seen" }
@@ -616,6 +630,23 @@ export interface PictureView {
   lines: PictureLineView[];
 }
 
+export const SAVED_ACTION_STATES = ["shadow", "ready", "on", "retired"] as const;
+export type SavedActionState = (typeof SAVED_ACTION_STATES)[number];
+
+/** One action the owner saved. `ready` is a shadow row past `shadow_until`. */
+export interface SavedActionView {
+  name: ActionName;
+  title: string;
+  state: SavedActionState;
+  shadow_until: string;
+  /** Null when the action has no plan step. */
+  by_itself: boolean | null;
+  muted: boolean;
+  paused: boolean;
+  /** For `shadow` and `ready` rows: what it would have raised since it was saved. */
+  shadow: { count: number; examples: { what: string; at: string }[] } | null;
+}
+
 export interface PageView {
   enabled: boolean;
   /** The stored setting: a stamp, or "" when not paused. */
@@ -662,6 +693,8 @@ export interface PageView {
     retention_days: number;
   };
   learning: LearningView;
+  /** The scope's saved actions, at most `MAX_SAVED_ACTIONS`. */
+  saved_actions: SavedActionView[];
   /** Null when an older server sends none, or sends one this client cannot read. */
   picture: PictureView | null;
 }
@@ -1069,13 +1102,14 @@ export interface DecisionLoopApi {
   /** GET proposals/{id}: that proposal's own inspector view. */
   proposal(id: string, signal?: AbortSignal): Promise<QuestionProposalView>;
   /** POST proposals/{id}: approve or reject an open proposal, or undo (reject) an approved one;
-   * `reason` only with reject. */
+   * `reason` only with reject (a "Save as an action" offer takes none). The answer is the
+   * question-wording item or the offer's action item. */
   actProposal(
     id: string,
     action: "approve" | "reject",
     revision: string,
     reason?: string,
-  ): Promise<QuestionProposalItem>;
+  ): Promise<QuestionProposalItem | ActionProposalItem>;
   /** POST changes/{id}: approve (opens a draft) or reject (optional reason) an open vault-change
    * proposal, or draft an approved one again; `reason` only with reject. */
   actChange(

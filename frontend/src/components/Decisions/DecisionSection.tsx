@@ -5,7 +5,7 @@
  * approve/edit/reject/later action (a question or change proposal offers only approve and
  * reject; a question's reject relabels Undo once its wording is in use, a change's approve
  * relabels Draft again once it is approved), routed through the decision queue's undo window. A
- * change proposal never offers Review details: the app composes no note text to inspect, only
+ * change or action proposal never offers Review details: the app composes no note text to inspect, only
  * the fixed draft its own Approve/Draft again opens.
  */
 import {
@@ -20,6 +20,8 @@ import {
 import type { Key } from "../../i18n";
 import { t } from "../../i18n/t";
 import {
+  ACTION_STATUS_LABELS,
+  type ActionProposalItem,
   CHANGE_STATUS_LABELS,
   type ChangeProposalItem,
   type DecisionsApi,
@@ -42,7 +44,8 @@ export type ProposalRow =
   | VaultProposalItem
   | SkillProposalItem
   | QuestionProposalItem
-  | ChangeProposalItem;
+  | ChangeProposalItem
+  | ActionProposalItem;
 
 /** The open `ReasonDialog`'s own context: which row and action spec it is for, and the row
  * element `focusNextRow` moves on from once confirm closes it. */
@@ -92,6 +95,7 @@ const STATUS_LABELS: Readonly<Record<string, string>> = {
 function optionLabel(item: ProposalRow): string {
   if (item.kind === "question_proposal") return QUESTION_STATUS_LABELS[item.state];
   if (item.kind === "change_proposal") return CHANGE_STATUS_LABELS[item.state];
+  if (item.kind === "action_proposal") return ACTION_STATUS_LABELS[item.state];
   return STATUS_LABELS[item.state] ?? item.state;
 }
 
@@ -111,6 +115,12 @@ function nextStep(item: ProposalRow): string {
     if (item.state === "approved")
       return "A draft was made. Draft again opens it once more. The app never changes the vault itself; only a chat you send can.";
     return "Your rejection is recorded. The vault was not changed by that decision.";
+  }
+  if (item.kind === "action_proposal") {
+    if (item.state === "open")
+      return "Approve saves it as your own action. It runs silently for a week; then turn it on in Decision › Saved actions.";
+    if (item.state === "approved") return "Saved. Find it in Decision › Saved actions.";
+    return "Your rejection is recorded. VIKI won't offer this one again.";
   }
   if (item.state === "stale") return "This item changed. Review details before deciding again.";
   if (item.state === "source_missing")
@@ -133,9 +143,20 @@ function nextStep(item: ProposalRow): string {
 const sourceOf = (item: ProposalRow) =>
   item.kind === "skill_proposal"
     ? item.relative_id
-    : item.kind === "question_proposal"
+    : item.kind === "question_proposal" || item.kind === "action_proposal"
       ? "Decision"
       : item.ref;
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** `2026-12-01` as `Dec 1`, read off the string so no time zone can move the day. */
+function dayWords(day: string): string {
+  return `${MONTHS[Number(day.slice(5, 7)) - 1]} ${Number(day.slice(8, 10))}`;
+}
+
+function acceptsLine(item: ActionProposalItem): string {
+  return `Accepted: ${item.accepts.map(({ day, count }) => `${count} on ${dayWords(day)}`).join(", ")}`;
+}
 
 export function DecisionSection({
   api,
@@ -386,22 +407,26 @@ export function DecisionSection({
                             ? "Skill proposal"
                             : item.kind === "question_proposal"
                               ? "Question proposal"
-                              : item.kind === "change_proposal"
-                                ? item.change === "note_link"
-                                  ? "Link proposal"
-                                  : "Upkeep proposal"
-                                : "Note proposal"}
+                              : item.kind === "action_proposal"
+                                ? "Action proposal"
+                                : item.kind === "change_proposal"
+                                  ? item.change === "note_link"
+                                    ? "Link proposal"
+                                    : "Upkeep proposal"
+                                  : "Note proposal"}
                         </span>
                         <span className="state-chip jp" data-state={item.state}>
                           {item.kind === "skill_proposal"
                             ? SKILL_STATE_WORDS[item.state]
                             : item.kind === "question_proposal"
                               ? QUESTION_STATUS_LABELS[item.state]
-                              : item.kind === "change_proposal"
-                                ? CHANGE_STATUS_LABELS[item.state]
-                                : item.state === "handed"
-                                  ? "Handoff recorded"
-                                  : t(`decisions.chip.${item.state}` as Key)}
+                              : item.kind === "action_proposal"
+                                ? ACTION_STATUS_LABELS[item.state]
+                                : item.kind === "change_proposal"
+                                  ? CHANGE_STATUS_LABELS[item.state]
+                                  : item.state === "handed"
+                                    ? "Handoff recorded"
+                                    : t(`decisions.chip.${item.state}` as Key)}
                         </span>
                       </div>
                       <div className="decision-row-text">
@@ -412,6 +437,54 @@ export function DecisionSection({
                             This proposal is for another vault. Switch to its vault to use these
                             actions.
                           </p>
+                        ) : null}
+                        {item.kind === "action_proposal" ? (
+                          <>
+                            <div className="decision-row-context">
+                              <span>When</span>
+                              <span>{item.record.when}</span>
+                            </div>
+                            <div className="decision-row-context">
+                              <span>What</span>
+                              <span>{item.record.what}</span>
+                            </div>
+                            <div className="decision-row-context">
+                              <span>Why</span>
+                              <span>{item.record.why}</span>
+                            </div>
+                            {item.record.buttons.map((button) => (
+                              <div key={button.type} className="decision-row-context">
+                                <span>Button</span>
+                                <span>
+                                  {button.label}
+                                  {button.text === null ? null : (
+                                    <blockquote className="decision-row-draft">
+                                      {button.text}
+                                    </blockquote>
+                                  )}
+                                </span>
+                              </div>
+                            ))}
+                            <div className="decision-row-context">
+                              <span>Shows</span>
+                              <span>At most a badge</span>
+                            </div>
+                            <div className="decision-row-context">
+                              <span>Limit</span>
+                              <span>{item.record.cooldown}</span>
+                            </div>
+                            <div className="decision-row-context">
+                              <span>First</span>
+                              <span>{item.record.shadow}</span>
+                            </div>
+                            {item.record.by_itself ? (
+                              <div className="decision-row-context">
+                                <span>Plan</span>
+                                <span>Its plan chat starts by itself</span>
+                              </div>
+                            ) : null}
+                            <p className="decision-row-next">{acceptsLine(item)}</p>
+                          </>
                         ) : null}
                         <div className="decision-row-context">
                           <span>Source</span>
@@ -443,7 +516,8 @@ export function DecisionSection({
                             {spec.label}
                           </button>
                         ))}
-                        {item.kind === "change_proposal" ? null : (
+                        {item.kind === "change_proposal" ||
+                        item.kind === "action_proposal" ? null : (
                           <button
                             type="button"
                             className="btn alt sm"

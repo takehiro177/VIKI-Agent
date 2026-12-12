@@ -1006,6 +1006,59 @@ under **Context & loadout** › **Decision**, shows the start time of the last r
 kept, how many it dropped by reason and the exact digest, with a **Copy** button; before any run it
 reads "No idea run since VIKI Agent started".
 
+### Saved actions
+
+When you keep accepting the same kind of idea, VIKI offers to save it as an action of your own. The
+offer comes in **Approvals**; nothing is saved until you approve it. [What a saved action
+stores](security.md#saved-actions) is in the security page.
+
+**When VIKI offers.** An idea counts as accepted when you opened its item, pressed one of its buttons
+or marked it **Useful**. VIKI offers once 3 different items with the same shape were accepted on at
+least 2 different days in the last 30. An item you marked **Not useful** or **Stop these** does not
+count. VIKI makes one offer at a time for each vault. It never offers
+a shape you rejected or retired again, and it stops offering at 24 saved actions, counting retired
+ones and open offers in every vault.
+
+**What a shape is.** Two ideas have the same shape when they are about the same kind of line (a
+chat, a terminal, a pull request and so on) and the same flag, have the same buttons (any of open
+the item, put a message in the chat's box and start a plan chat), and, for a chat, put the same one
+of the four fixed messages in the box. The note an idea run wrote never takes part: the saved
+action's words, buttons and messages are fixed text.
+
+**What you see.** The offer lists exactly what you would save: when it applies (for example, "A chat
+failed and not opened, after about half an hour or longer."), what it says, why, each button with
+the full text of any message, that it shows at most a badge, that it raises one item a day for each
+thing it matches, that it runs silently for a week first, whether its plan chat starts by itself,
+and how many accepted items fell on each day. **Approve** saves it. **Reject** records your answer,
+takes no reason, and VIKI won't offer that shape again.
+
+Delete all in Decision's Data removes its history but keeps your saved actions; retire one to stop it
+for good.
+
+**The silent week.** A new saved action only watches for a week. It matches items as it will once
+it is on, but VIKI makes no model call for them, shows you nothing, and leaves them out of the
+[weekly check](#weekly-check). Under **Decision** › **Work VIKI can start** › **Saved actions**
+the row reads "In shadow", with how many items it would have raised since you saved it and up to
+five examples. After the week it reads "Ready to turn on", and it keeps matching silently until you
+press **Turn on**. Then it raises its items, each at most a badge, with its buttons.
+
+**By itself.** An action with a plan button has a **By itself** switch, on when you save it. Once the
+action is on, with the switch on and **Prepare drafts** set to **Allowed**, VIKI starts the plan chat
+without a press: a chat in plan mode that only plans, started from fixed sentences and not from
+anything a model wrote. It counts toward **Daily limit: drafts** and is held
+by **Stop all**, by **Pause automatic starts at Claude plan usage**, by **Never send** and in your
+quiet hours; a held start happens at the first check after the hold ends. With the switch off, or
+**Prepare drafts** on **Ask first**, the plan button stays and starts only when you press it.
+
+**Pause.** If you keep turning down the plans an action starts by itself, VIKI stops starting them.
+Once 10 of its plans were answered or found nothing, counted over the last 30 days and since your
+last **Try again**, and fewer than 1 in 4 was approved, the action shows **Paused** while **Learning**
+is on. It still raises its items; only the automatic plan starts stop, until you press **Try again**.
+
+**Mute and Retire.** **Mute** stops raising the action's items until you press **Unmute**.
+**Retire** asks "Retire for good?" and then stops the action for good. Its row stays on the page
+as **Retired**, with no controls, and VIKI never offers that shape again.
+
 ### Plan next steps for my projects
 
 **Plan next steps for my projects** picks **Off**, **Ask first** or **Allowed** (the default). When

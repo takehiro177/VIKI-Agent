@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _STAMP
+from tests.persistence.test_storage import _STAMP, _after_step_52, _downgrade_saved_actions
 from tests.persistence.test_storage_schema46 import _id
 from tests.persistence.test_storage_schema50 import _every_row, _read
 from viki_agent import storage
@@ -30,9 +30,11 @@ _ITEM = (
 
 def _v50_store(tmp_path: Path) -> Path:
     """A populated v50 store as that build left it: step 51 changes no table, so a current store
-    with an action's item row and its version set back to 50 is that store."""
+    without step 52's table, with an action's item row and its version set back to 50, is that
+    store."""
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
+        _downgrade_saved_actions(connection)
         connection.execute(
             _ITEM,
             (
@@ -50,25 +52,27 @@ def _v50_store(tmp_path: Path) -> Path:
     return state.database_path
 
 
-def test_fresh_store_is_51(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == storage.DECISION_ACTIONS_SCHEMA_STEP == 51
+def test_step_51_is_recognised(tmp_path: Path) -> None:
+    assert storage.DECISION_ACTIONS_SCHEMA_STEP == 51 and storage.SCHEMA_VERSION == 52
     assert storage.BOT_LESSON_SCORE_SCHEMA_STEP == 50
     assert storage.BOT_LESSON_SCORE_SCHEMA_STEP in storage._RECOGNISED_VERSIONS
+    assert storage.DECISION_ACTIONS_SCHEMA_STEP in storage._RECOGNISED_VERSIONS
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
 
 
 def test_v50_store_upgrades_with_backup(tmp_path: Path) -> None:
-    """Step 51 moves no row and adds no table, beside a v50 backup that validates."""
+    """Step 51 moves no row and adds no table, beside a v50 backup that validates; step 52 then
+    adds only its empty table."""
     database = _v50_store(tmp_path)
     before = _read(database)
     assert [row[2] for row in before["decision_items"]] == ["act_chat_left_unopened"]
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
-        assert _every_row(connection) == before
+        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
+        assert _every_row(connection) == _after_step_52(before)
     (backup,) = tmp_path.glob("app.sqlite3.v50-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         store._validate(saved, (50,))  # the store's own check, at the version it names
@@ -77,10 +81,10 @@ def test_v50_store_upgrades_with_backup(tmp_path: Path) -> None:
         assert _every_row(saved) == before
 
 
-def test_a_v50_build_refuses_v51_and_restores_from_backup(
+def test_a_v50_build_refuses_the_upgraded_store_and_restores_from_backup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rollback is the v50 build and the v50 backup: that build refuses the v51 store by its
+    """Rollback is the v50 build and the v50 backup: that build refuses the upgraded store by its
     header, before SQLite opens it, and leaves it unchanged; the backup opens under it."""
     database = _v50_store(tmp_path)
     before = _read(database)

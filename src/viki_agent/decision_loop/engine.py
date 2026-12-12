@@ -89,7 +89,10 @@ it committed open, neither silent nor held to a later time (timed "at"), in cand
 an open change proposal (`ChangeProposals.file`, which counts the day's rows against the limit
 in its own write transaction; one a cycle for each note marked replaced and each file of ticked
 tasks), and sets its item done; a refusal leaves the item as it is. The filing runs under the
-cycle lock, so no `between_cycles` work runs beside it. `run_cycle` records each
+cycle lock, so no `between_cycles` work runs beside it. It then files the scope's next offer to
+save an idea the owner keeps accepting as an action (`SavedOffers.offer`, `saved_offers`, at the
+cycle's moment in the user's zone, in a worker thread); a refusal is logged by its code and the
+cycle goes on. `run_cycle` records each
 call and adds each reply's measured spend. The engine then starts a mission for each committed
 item that is open, shown now and has no mission, whose work's grant (`cycle.work_grants`) is
 "allowed": once per item, state hash and work, so neither a refusal nor an ended mission starts
@@ -339,6 +342,14 @@ running and runs `work` in a worker thread under the cycle lock, so no cycle wri
 runs: the service's Delete all, Reset and proposal acts go through it, and Delete all and Reset
 drop the scope's self-improvement candidates there (`forget_improve`).
 
+Saved actions. The registry's saved records (`action_registry.install`) move only between
+cycles: once when the clock starts, before its first cycle, and after each `saved_act(work)`,
+which runs `work` as `between_cycles` does and then, still under the cycle lock and held there
+even when its caller is cancelled, loads the table (`SavedActions.load`, `saved`) in a worker
+thread and installs it on the loop; a `work` that raises installs nothing. A failed load installs
+no saved record (their names then read as unknown), logged by its code. `saved_paused` answers
+which saved names learning pauses, by the rule their by-itself starts follow (`_yields`).
+
 The picture. Just before it detects, a cycle sets the chat watch's `waking` (`chats`) to Chats
 and runs (`decision.watch.chats`) and reads its snapshot on the event loop; a cycle that does not
 run, Decision off, paused, unattended or its settings unread, sets `waking` false. The sight
@@ -373,7 +384,7 @@ import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import PurePosixPath
 from typing import Protocol
 
@@ -474,6 +485,8 @@ from viki_agent.decision_loop.plan_brake import PlanReading, no_reading, plan_ho
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.proposals import QuestionProposals
 from viki_agent.decision_loop.saved_actions import MAX_SHADOW
+from viki_agent.decision_loop.saved_offers import SavedOffers
+from viki_agent.decision_loop.saved_store import SavedActions
 from viki_agent.decision_loop.sight import Sight
 from viki_agent.decision_loop.state import History, Mention, Owner, _held, _rules
 from viki_agent.decision_loop.stats import DecisionLoopStats, LearningRow
@@ -508,6 +521,7 @@ _ONCE_A_KEY = LOOK_MISSIONS + SECOND_LOOKS + PROJECT_PLANS
 _UNREAD = Held(frozenset(), frozenset(), room=False)
 _DAY = timedelta(hours=24)  # the window of an item's showings the arbiter counts
 _MICRO = 1_000_000
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MAX_TOKENS = 1_000_000  # the most input tokens a stored cost counts, as the cycle bounds them
 
 
@@ -658,6 +672,8 @@ class DecisionLoopEngine:
         self._stats = DecisionLoopStats(store.store)
         self._proposals = QuestionProposals(store.store)
         self._changes = ChangeProposals(store.store)
+        self._saved = SavedActions(store.store, wall=self._wall_ns)
+        self._saved_offers = SavedOffers(store.store, self._saved, wall=self._wall_ns)
         self._agenda = agenda
         self._keys = keys
         self._model = model
@@ -748,6 +764,16 @@ class DecisionLoopEngine:
         """The vault-change proposals each cycle files the vault changes it shows into."""
         return self._changes
 
+    @property
+    def saved(self) -> SavedActions:
+        """The owner's saved actions, whose records `saved_act` and the clock's start install."""
+        return self._saved
+
+    @property
+    def saved_offers(self) -> SavedOffers:
+        """The offers to save an idea as an action, which each pass files (`save_offers`)."""
+        return self._saved_offers
+
     def start(self) -> None:
         """Start the clock; its first cycle runs at once. A stopped engine stays stopped."""
         if self._task is None and not self._closing:
@@ -802,6 +828,27 @@ class DecisionLoopEngine:
             self._halt(run)
         return await self._exclusive(work)
 
+    async def saved_act[T](self, work: Callable[[], T]) -> T:
+        """`between_cycles(work)`, then the saved records loaded again and installed, still
+        under the cycle lock, so the registry moves only between cycles. A `work` that raises
+        installs nothing. The lock is held until the install ends, even when the caller is
+        cancelled first."""
+        for run in list(self._runs):
+            self._halt(run)
+        return await self._exclusive(work, install=True)
+
+    def saved_paused(
+        self, scope: str, names: Sequence[str], settings: DecisionSettings
+    ) -> frozenset[str]:
+        """Which of the saved action `names` learning pauses in `scope` now: those whose plans
+        the owner kept turning down since their Try again stamp (`_yields` under
+        `SAVED_RESTARTS`). Reads the store: call it in a worker thread."""
+        if not names:
+            return frozenset()
+        family = tuple(names)
+        yields = self._yields(scope, self._clock.wall(), settings, family, SAVED_RESTARTS)
+        return frozenset(second_looks.paused_looks(yields))
+
     def note_stop_all(self) -> None:
         """The user pressed Stop all: VIKI starts no mission or seat run on its own in a cycle
         already going, nor in one that reaches its starts within a cadence of it (`_gate`).
@@ -837,18 +884,42 @@ class DecisionLoopEngine:
         come back."""
         self._improve.pop(scope, None)
 
-    async def _exclusive[T](self, work: Callable[[], T]) -> T:
-        """Run `work` in a worker thread under the cycle lock, and answer what it answers. The
-        lock is held until `work` ends, even when the caller is cancelled first."""
+    async def _exclusive[T](self, work: Callable[[], T], *, install: bool = False) -> T:
+        """Run `work` in a worker thread under the cycle lock, and answer what it answers; with
+        `install`, then load and install the saved records (`_install_saved`). The lock is held
+        until both end, even when the caller is cancelled first."""
+
+        async def both() -> T:
+            answer = await asyncio.to_thread(work)
+            if install:
+                await self._install_saved()
+            return answer
+
         async with self._lock:
-            done = asyncio.ensure_future(asyncio.to_thread(work))
+            done = asyncio.ensure_future(both())
             try:
                 return await asyncio.shield(done)
             finally:
-                if not done.done():  # the caller was cancelled: hold the lock until `work` ends
+                if not done.done():  # the caller was cancelled: hold the lock until both end
                     await asyncio.wait((done,))
 
+    async def _install_saved(self) -> None:
+        """Load the saved records in a worker thread and install them on the loop. The caller
+        holds the cycle lock, so no pass sees the registry move. A failed load installs no saved
+        record, logged by its code."""
+        try:
+            action_registry.install(await asyncio.to_thread(self._saved.load))
+        except Exception as exc:
+            log.warning("decision saved actions not loaded: %s", _code(exc))
+            action_registry.install(())
+
+    def _wall_ns(self) -> int:
+        """The clock's wall time in nanoseconds since the epoch, as `time.time_ns` counts."""
+        return (self._clock.wall() - _EPOCH) // timedelta(microseconds=1) * 1000
+
     async def _loop(self) -> None:
+        async with self._lock:  # the saved records, before the first cycle
+            await self._install_saved()
         clock = self._clock
         trigger: str | None = "app_open"
         last_wall, last_mono = clock.wall(), clock.monotonic()
@@ -1278,6 +1349,8 @@ class DecisionLoopEngine:
         await asyncio.to_thread(
             self._file_changes, scope, obs, result, settings.limit_changes, now, day
         )
+        run.step = "save_offers"
+        await asyncio.to_thread(self._save_offer, scope, now)
         run.step = "start_missions"
         await self._start_missions(run, scope, settings, result, leave_out, stop_alls)
         if planned is not None:
@@ -1827,6 +1900,14 @@ class DecisionLoopEngine:
                 targets.add((kind, ref))
             with contextlib.suppress(DecisionLoopError):
                 self._agenda.set_state(scope, item.item_key, "done", now)
+
+    def _save_offer(self, scope: str, now: datetime) -> None:
+        """File the scope's next offer to save an idea as an action, if one is ready
+        (`SavedOffers.offer`, at `now` in the user's zone); a refusal is logged by its code."""
+        try:
+            self._saved_offers.offer(scope, now)
+        except DecisionLoopError as exc:
+            log.warning("decision saved offer not filed: %s", exc.code)
 
     def _wording(self, scope: str) -> tuple[Mapping[str, object], str, Trial | None]:
         """A cycle's wording: the scope's wording in use, its version and the proposal on trial

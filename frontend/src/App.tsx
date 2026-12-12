@@ -398,6 +398,7 @@ import { useDecisionLauncher } from "./state/decisionLoop";
 import { collectDecisions, type NativeDecision } from "./state/decisions";
 import {
   type DecisionsApi,
+  isActionProposalItem,
   isChangeProposalItem,
   isQuestionProposalItem,
 } from "./state/decisionsApi";
@@ -11380,7 +11381,12 @@ export function App({
       }}
       onOpenProposal={(item) => {
         showDecisions(true);
-        if (!isQuestionProposalItem(item) && !isChangeProposalItem(item)) setInspecting(item);
+        if (
+          !isQuestionProposalItem(item) &&
+          !isChangeProposalItem(item) &&
+          !isActionProposalItem(item)
+        )
+          setInspecting(item);
       }}
       onOpenThread={(threadId) => {
         if (!commandFor("bots.open", shellSnapshot, view).enabled) return;

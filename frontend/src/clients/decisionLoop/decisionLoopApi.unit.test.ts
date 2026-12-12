@@ -513,6 +513,41 @@ describe("Decision API routes: method, path, body and parser", () => {
     });
   });
 
+  it("returns an action item from actProposal, and still refuses one from createProposal", async () => {
+    const item = {
+      kind: "action_proposal",
+      id: "99999999-9999-4999-8999-999999999999",
+      origin: { workspace_id: PROPOSAL.origin.workspace_id, session_id: null },
+      revision: PROPOSAL.revision,
+      state: "approved",
+      attention: false,
+      title: "Save as an action: My chat failed and not opened",
+      record: {
+        title: "My chat failed and not opened",
+        when: "A chat failed, after about half an hour or longer.",
+        what: "Chat failed and not opened, for about an hour.",
+        why: "You accepted this kind of idea three times.",
+        buttons: [{ type: "open_line", label: "Open chat", text: null }],
+        cap: "badge",
+        cooldown: "One item a day for each thing it matches.",
+        shadow: "It runs silently for a week first.",
+        by_itself: null,
+      },
+      accepts: [
+        { day: "2026-10-01", count: 1 },
+        { day: "2026-10-02", count: 2 },
+      ],
+      created_at: PROPOSAL.created_at,
+      updated_at: PROPOSAL.updated_at,
+      approved_at: PROPOSAL.updated_at,
+      rejected_at: null,
+    };
+    const acted = setup(reply({ proposal: item }));
+    expect(await acted.api.actProposal(item.id, "approve", item.revision)).toEqual(item);
+    const created = setup(reply({ proposal: item }));
+    expect((await asError(created.api.createProposal("news", {}))).code).toBe("invalid_response");
+  });
+
   it("actChange posts action, revision and reason to changes/{id}, returning the change act result", async () => {
     const { api, fetchImpl } = setup(reply(EXAMPLES.change_act));
     const result = await api.actChange(CHANGE.id, "reject", CHANGE.revision, "no longer needed");

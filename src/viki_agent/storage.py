@@ -55,6 +55,8 @@ from viki_agent.persistence.decision_loop_schemas import (
     DECISION_LOOP_SCHEMAS,
     DECISION_PROPOSAL_SCHEMAS,
     DECISION_PROPOSALS_SCHEMA_STEP,
+    DECISION_SAVED_SCHEMA_STEP,
+    DECISION_SAVED_SCHEMAS,
 )
 from viki_agent.persistence.feature_schemas import (
     BOOKMARK_SCHEMAS,
@@ -679,7 +681,7 @@ WORKER_INDEXES = {
 # action (`act_...`), which a build through 50 reads as corrupt and so refuses the whole launcher.
 DECISION_ACTIONS_SCHEMA_STEP = 51
 # Qualified model refs must be fenced from subscription-only readers through version 37.
-SCHEMA_VERSION = DECISION_ACTIONS_SCHEMA_STEP
+SCHEMA_VERSION = DECISION_SAVED_SCHEMA_STEP
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -755,6 +757,7 @@ _RECOGNISED_VERSIONS = (
     CARD_LINK_SCHEMA_STEP,
     WORKER_SCHEMA_STEP,
     BOT_LESSON_SCORE_SCHEMA_STEP,
+    DECISION_ACTIONS_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1429,6 +1432,11 @@ class SessionStore:
                 ("table", name, name, sql) for name, sql in DECISION_PROPOSAL_SCHEMAS.items()
             )
             expected.sort(key=lambda value: value[1])
+        if version >= DECISION_SAVED_SCHEMA_STEP:
+            expected.extend(
+                ("table", name, name, sql) for name, sql in DECISION_SAVED_SCHEMAS.items()
+            )
+            expected.sort(key=lambda value: value[1])
         if (
             identity != APPLICATION_ID
             or version not in versions
@@ -1610,6 +1618,8 @@ class SessionStore:
             for sql in DECISION_LOOP_SCHEMAS.values():
                 connection.execute(sql)
             for sql in DECISION_PROPOSAL_SCHEMAS.values():
+                connection.execute(sql)
+            for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
             connection.executemany(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
@@ -2129,6 +2139,14 @@ class SessionStore:
             # (app.sqlite3.v50-backup-<id>.sqlite3), which loses every change made since the
             # upgrade.
             target, added = DECISION_ACTIONS_SCHEMA_STEP, ()
+        elif version == DECISION_ACTIONS_SCHEMA_STEP:
+            # Step 52 adds decision_saved_actions, empty; no row moves. A build through 51 refuses
+            # the store by its header: rollback means reverting to that build and restoring this
+            # step's verified backup (app.sqlite3.v51-backup-<id>.sqlite3), which loses every
+            # change made since the upgrade.
+            for sql in DECISION_SAVED_SCHEMAS.values():
+                connection.execute(sql)
+            target, added = DECISION_SAVED_SCHEMA_STEP, tuple(DECISION_SAVED_SCHEMAS)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN

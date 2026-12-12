@@ -12,6 +12,7 @@ import pytest
 from tests.persistence.test_storage import (
     _DROPPED_AT_46,
     _downgrade_decision_loop,
+    _downgrade_saved_actions,
     _downgrade_work_home,
 )
 from viki_agent import storage
@@ -37,6 +38,7 @@ LEGACY_SCHEMA = """CREATE TABLE session_metadata (
 def _version_twenty(tmp_path: Path, count: int = 1) -> Path:
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
+        _downgrade_saved_actions(connection)
         _downgrade_work_home(connection)
         _downgrade_decision_loop(connection)
         for table in (*storage.MESSAGING_SCHEMAS, *storage.BOT_SCHEMAS):
@@ -69,11 +71,11 @@ def _row(session_id: str = SID, **changes: Any) -> dict[str, Any]:
 
 
 def test_fresh_store_has_exact_version_twenty_one_session_labels(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 51
+    assert storage.SCHEMA_VERSION == 52
     assert storage._SESSION_METADATA_SCHEMA_V20 == LEGACY_SCHEMA
     state = AppState(tmp_path / "state.json", Prefs())
     with state.store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='session_metadata'"
         ).fetchone() == (storage._SESSION_METADATA_SCHEMA,)
@@ -137,7 +139,7 @@ def test_schema_twenty_labels_migrate_at_cap_with_valid_source_backup(tmp_path: 
                 "'session_bot_memory',"
                 "'bot_threads','bot_thread_sessions',"
                 "'card_runs','card_runs_live','card_runs_review','card_runs_bot',"
-                f"'messaging_config',{reshaped}) "
+                f"'messaging_config','decision_saved_actions',{reshaped}) "
                 "ORDER BY name"
             ).fetchall()
             == other_schema

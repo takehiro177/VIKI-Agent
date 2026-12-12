@@ -16,6 +16,7 @@ from tests.persistence.test_storage import (
     _after_step_48,
     _after_step_49,
     _after_step_50,
+    _after_step_52,
     _downgrade_bot_code,
     _workspace,
 )
@@ -179,7 +180,7 @@ def _schema(connection: sqlite3.Connection) -> list[Any]:
 
 
 def test_fresh_and_migrated_v40_have_identical_sql_and_keep_old_rows(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 51
+    assert storage.SCHEMA_VERSION == 52
     assert MAX_BINDINGS == 4096
     path = version_39(tmp_path)
     with contextlib.closing(sqlite3.connect(path)) as connection:
@@ -188,10 +189,10 @@ def test_fresh_and_migrated_v40_have_identical_sql_and_keep_old_rows(tmp_path: P
     state = AppState(tmp_path / "state.json", Prefs())
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs())
     with state.store._connection() as connection, fresh.store._connection() as created:
-        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
         assert _schema(connection) == _schema(created)
-        assert _legacy_rows(connection) == _after_step_50(
-            _after_step_49(_after_step_48(_after_step_46(before)))
+        assert _legacy_rows(connection) == _after_step_52(
+            _after_step_50(_after_step_49(_after_step_48(_after_step_46(before))))
         )
         assert (
             dict(
@@ -244,8 +245,8 @@ def test_cap_sized_legacy_binding_set_stays_bounded_and_unknown(tmp_path: Path) 
         before = _legacy_rows(connection)
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert _legacy_rows(connection) == _after_step_50(
-            _after_step_49(_after_step_48(_after_step_46(before)))
+        assert _legacy_rows(connection) == _after_step_52(
+            _after_step_50(_after_step_49(_after_step_48(_after_step_46(before))))
         )
         assert connection.execute(
             "SELECT count(*),count(DISTINCT session_id) FROM session_profile_bindings "
@@ -574,8 +575,8 @@ def test_v39_reader_refuses40_then_restores_matching_backup_and_reupgrades(
         ]
     reopened = AppState(tmp_path / "state.json", Prefs())
     with reopened.store._connection() as connection:
-        assert _legacy_rows(connection) == _after_step_50(
-            _after_step_49(_after_step_48(_after_step_46(before)))
+        assert _legacy_rows(connection) == _after_step_52(
+            _after_step_50(_after_step_49(_after_step_48(_after_step_46(before))))
         )
         assert connection.execute("SELECT * FROM bot_code_copies").fetchall() == []
         assert connection.execute("SELECT * FROM bot_code_baselines").fetchall() == []

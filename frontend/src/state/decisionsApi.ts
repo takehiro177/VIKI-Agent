@@ -73,8 +73,56 @@ export const CHANGE_STATUS_LABELS: Readonly<Record<ChangeProposalState, string>>
   approved: "Draft made",
   rejected: "Rejected",
 };
+export type ActionProposalState = "open" | "approved" | "rejected";
+export type ActionButtonType = "open_line" | "draft_chat" | "start_prepare";
+
+/** One button of a saved action; `text` is a draft button's full text, null on the others. */
+export interface ActionProposalButton {
+  type: ActionButtonType;
+  label: string;
+  text: string | null;
+}
+/** The action approving would save, as the server's `record_of` words it. */
+export interface ActionProposalRecord {
+  title: string;
+  when: string;
+  what: string;
+  why: string;
+  buttons: ActionProposalButton[];
+  cap: "badge";
+  cooldown: string;
+  shadow: string;
+  by_itself: true | null;
+}
+export interface ActionProposalItem {
+  kind: "action_proposal";
+  id: string;
+  origin: { workspace_id: string; session_id: null };
+  revision: string;
+  state: ActionProposalState;
+  attention: boolean;
+  title: string;
+  record: ActionProposalRecord;
+  /** The days the owner accepted this kind of idea: 2 to 31 days, a count each. */
+  accepts: { day: string; count: number }[];
+  created_at: string;
+  updated_at: string;
+  approved_at: string | null;
+  rejected_at: string | null;
+}
+export const ACTION_STATUS_LABELS: Readonly<Record<ActionProposalState, string>> = {
+  open: "Proposed",
+  approved: "Saved",
+  rejected: "Rejected",
+};
 export interface DecisionInbox {
-  items: (VaultProposalItem | SkillProposalItem | QuestionProposalItem | ChangeProposalItem)[];
+  items: (
+    | VaultProposalItem
+    | SkillProposalItem
+    | QuestionProposalItem
+    | ChangeProposalItem
+    | ActionProposalItem
+  )[];
 }
 export interface ProposalDetail extends VaultProposalItem {
   current_revision: string | null;
@@ -137,6 +185,71 @@ const CHANGE_PROPOSAL_KEYS = [
   "rejected_at",
   "reason",
 ] as const;
+
+const ACTION_STATES: readonly string[] = Object.keys(ACTION_STATUS_LABELS);
+const ACTION_BUTTON_TYPES = ["open_line", "draft_chat", "start_prepare"];
+const ACTION_PROPOSAL_KEYS = [
+  "kind",
+  "id",
+  "origin",
+  "revision",
+  "state",
+  "attention",
+  "title",
+  "record",
+  "accepts",
+  "created_at",
+  "updated_at",
+  "approved_at",
+  "rejected_at",
+] as const;
+const ACTION_RECORD_KEYS = [
+  "title",
+  "when",
+  "what",
+  "why",
+  "buttons",
+  "cap",
+  "cooldown",
+  "shadow",
+  "by_itself",
+] as const;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** `value` is an object with exactly `keys` as its own keys. */
+const exactKeys = (value: unknown, keys: readonly string[]): value is Record<string, unknown> => {
+  const found = record(value);
+  return !!found && Object.keys(found).length === keys.length && keys.every((key) => key in found);
+};
+/** A string of `min` to `max` characters. */
+const sized = (value: unknown, min: number, max: number): boolean =>
+  isString(value) && value.length >= min && value.length <= max;
+const actionButton = (value: unknown): boolean =>
+  exactKeys(value, ["type", "label", "text"]) &&
+  oneOf(value.type, ACTION_BUTTON_TYPES) &&
+  sized(value.label, 1, 120) &&
+  (value.text === null || sized(value.text, 1, 4000));
+const actionRecord = (value: unknown): boolean =>
+  exactKeys(value, ACTION_RECORD_KEYS) &&
+  sized(value.title, 1, 300) &&
+  sized(value.when, 1, 400) &&
+  sized(value.what, 1, 300) &&
+  sized(value.why, 1, 400) &&
+  Array.isArray(value.buttons) &&
+  value.buttons.length >= 1 &&
+  value.buttons.length <= 3 &&
+  value.buttons.every(actionButton) &&
+  value.cap === "badge" &&
+  sized(value.cooldown, 1, 400) &&
+  sized(value.shadow, 1, 400) &&
+  (value.by_itself === null || value.by_itself === true);
+const actionAccept = (value: unknown): boolean =>
+  exactKeys(value, ["day", "count"]) &&
+  isString(value.day) &&
+  DAY.test(value.day) &&
+  Number.isInteger(value.count) &&
+  (value.count as number) >= 1 &&
+  (value.count as number) <= 2000;
 
 function proposalItem(value: unknown): value is VaultProposalItem {
   const item = record(value);
@@ -204,6 +317,29 @@ export function isChangeProposalItem(value: unknown): value is ChangeProposalIte
     nullableStamp(item.approved_at) &&
     nullableStamp(item.rejected_at) &&
     nullableString(item.reason)
+  );
+}
+
+/** Exactly `ACTION_PROPOSAL_KEYS`, and the record, buttons and accepts held to §4's limits. */
+export function isActionProposalItem(value: unknown): value is ActionProposalItem {
+  return (
+    exactKeys(value, ACTION_PROPOSAL_KEYS) &&
+    value.kind === "action_proposal" &&
+    uuid(value.id) &&
+    origin(value.origin) &&
+    hex(value.revision, 64) &&
+    oneOf(value.state, ACTION_STATES) &&
+    typeof value.attention === "boolean" &&
+    sized(value.title, 1, 120) &&
+    actionRecord(value.record) &&
+    Array.isArray(value.accepts) &&
+    value.accepts.length >= 2 &&
+    value.accepts.length <= 31 &&
+    value.accepts.every(actionAccept) &&
+    stamp(value.created_at) &&
+    stamp(value.updated_at) &&
+    nullableStamp(value.approved_at) &&
+    nullableStamp(value.rejected_at)
   );
 }
 
@@ -277,7 +413,8 @@ export function createDecisionsApi(token: string, fetchImpl: typeof fetch = fetc
             proposalItem(item) ||
             isSkillProposalItem(item) ||
             isQuestionProposalItem(item) ||
-            isChangeProposalItem(item),
+            isChangeProposalItem(item) ||
+            isActionProposalItem(item),
         )
       )
         return invalid();
