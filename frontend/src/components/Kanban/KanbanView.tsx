@@ -17,7 +17,15 @@ import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { Icon, type IconName } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
 import "./Kanban.css";
-import { type CardCheckEntry, checkNote, checkPassed, reviewKey } from "./cardChecks";
+import {
+  type CardCheckEntry,
+  checkNote,
+  checkPassed,
+  reviewKey,
+  runsForRef,
+  workerRun,
+} from "./cardChecks";
+import type { HealChip, HealView } from "./cardHeals";
 import { handOffNote, stateText, waitContext, waitState } from "./cardStarts";
 import { KanbanNeedsYou, type NeedsYouItem, updatedText } from "./KanbanNeedsYou";
 import {
@@ -120,6 +128,9 @@ export interface KanbanViewProps {
   /** Lets a code card's worktree go once Approve or Cancel card passed its undo window;
    * best effort, its failure is ignored. */
   onReleaseCard?: (card: KanbanCard) => Promise<void>;
+  /** The heal runner's view: its chips show on the tiles, and a stopped card it is healing leaves
+   * Needs you. Without it (or from another workspace) the tiles and Needs you keep today's rule. */
+  heal?: HealView | null;
 }
 
 /** Message mode's one open draft (P3): composed from a tile, previewed, and sent only by the
@@ -168,6 +179,11 @@ const UNREAD_TEXT: Record<UnreadCode, Key> = {
 };
 /** `cardChecks.ts`'s `CheckNote` isn't exported; its three non-null values are read off `decide`'s
  * own return type instead, same technique `LANE_NAME`/`UNREAD_TEXT` use for a literal-key table. */
+const HEAL_CHIP_KEY: Record<HealChip, Key> = {
+  ops_live: "kanban.heal.ops_live",
+  ops_failed: "kanban.heal.ops_failed",
+  retry_soon: "kanban.heal.retry_soon",
+};
 const CHECK_NOTE_KEY: Record<Exclude<ReturnType<typeof checkNote>, null>, Key> = {
   capped: "kanban.needs.check_capped",
   missing: "kanban.needs.check_missing",
@@ -334,6 +350,7 @@ export function KanbanView({
   onPublishCard,
   onPublishRefresh,
   onReleaseCard,
+  heal,
 }: KanbanViewProps) {
   const id = useId();
   const { state, bots, projects, botsRead, request } = useKanbanRead({
@@ -417,6 +434,16 @@ export function KanbanView({
   // This workspace's Bots' newest run per card ref; used for the lane tile's run
   // label, for leaving a Checker-held review card out of Needs you, and for Resume's target Bot.
   const runs = cardRuns(bots, workspaceId);
+  const rule = heal?.workspaceId === workspaceId ? heal : undefined;
+  // With a heal view a stopped card's run is its worker run: an ended Ops run is not the one that
+  // stopped it. Everything else keeps `runs` (the dry run below skips a card with any live run).
+  const opsBotId = rule
+    ? (teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === "ops")?.bot?.bot_id ?? null)
+    : null;
+  const stoppedRun = (card: KanbanCard): CardRunView | undefined =>
+    rule
+      ? (workerRun(card, runsForRef(bots, workspaceId, card.ref), opsBotId) ?? undefined)
+      : runs.get(card.ref);
 
   // The dry run asks about the first cards (lane order) that show a Start button.
   const checkItems: CardCheckItem[] = [];
@@ -630,14 +657,14 @@ export function KanbanView({
   // `needsYouSet` leaves a review card whose newest run is a live check or fix out of
   // Needs you (the Checker's or its worker's to finish) until it needs the owner again.
   const set: NeedsYouSet = ready
-    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies)
+    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies, rule)
     : { cards: [], held: [], stopped: [], asking: [] };
   const needsYouBase = set.cards;
   const stoppedCards = set.stopped;
   const askingCards = set.asking;
   const needsYouItems: NeedsYouItem[] = [
     ...needsYouBase.map((card) => buildNeedsYouItem(card)),
-    ...stoppedCards.map((card) => buildNeedsYouItem(card, runs.get(card.ref)?.bot)),
+    ...stoppedCards.map((card) => buildNeedsYouItem(card, stoppedRun(card)?.bot)),
     ...askingCards.map((card) => buildNeedsYouItem(card, undefined, runs.get(card.ref))),
   ];
   // `counts.stopped` is passed only with at least one stopped card (0 included, omitted
@@ -697,7 +724,7 @@ export function KanbanView({
    * disabling the whole panel the same way message mode's `sending` already does. */
   async function resumeItem(item: NeedsYouItem): Promise<void> {
     if (resumingRef.current) return;
-    const view = runs.get(item.card.ref);
+    const view = stoppedRun(item.card);
     if (!view) return;
     // A card that is a Start target resumes through Start, so its worktree is reused;
     // any other card keeps `onResume`, with the run's own Bot.
@@ -785,7 +812,10 @@ export function KanbanView({
     const asking = publishAsk?.card.ref === card.ref ? publishAsk : null;
     const lineNote = lineNotes.get(card.ref);
     // The server's dry run, under Start; a click's own refusal replaces it.
-    const startWords = target?.kind === "start" && !lineNote ? startNotes.get(card.ref) : undefined;
+    const startWords =
+      target?.kind === "start" && !lineNote && !rule?.chips.has(card.ref)
+        ? startNotes.get(card.ref)
+        : undefined;
     const hasControl = target?.kind === "start" || publishable;
     return (
       <>
@@ -1101,13 +1131,23 @@ export function KanbanView({
                         const body = ready.bodies.get(card.ref) ?? null;
                         const done = body?.body.done ?? null;
                         const runView = runs.get(card.ref);
-                        const runLabel = runNote(
-                          card,
-                          runView,
-                          ready.listing.modified.get(card.ref),
-                          body,
-                          handNoteOf(card, body),
-                        );
+                        const chip = rule?.chips.get(card.ref);
+                        const stoppedView = rule?.stopped.has(card.ref)
+                          ? stoppedRun(card)
+                          : undefined;
+                        // A chip replaces the run note; a stopped card of the heal view says who
+                        // stopped it in place of the hand-off note.
+                        const runLabel = chip
+                          ? null
+                          : stoppedView
+                            ? tf("kanban.card.run_stopped", { bot: botName(stoppedView.bot) })
+                            : runNote(
+                                card,
+                                runView,
+                                ready.listing.modified.get(card.ref),
+                                body,
+                                handNoteOf(card, body),
+                              );
                         const chatId = runView?.run.session_id;
                         return (
                           <li key={card.ref} className="kanban-card">
@@ -1131,7 +1171,7 @@ export function KanbanView({
                                 {ownerTags(card, bots, workspaceId)}
                               </p>
                             )}
-                            {card.ageDays === null && !done && !runLabel ? null : (
+                            {card.ageDays === null && !done && !runLabel && !chip ? null : (
                               <p className="kanban-card-meta">
                                 {card.ageDays === null ? null : (
                                   <span>{updatedText(card.ageDays)}</span>
@@ -1141,7 +1181,7 @@ export function KanbanView({
                                 ) : card.stale ? (
                                   <span className="kanban-stale">{t("kanban.card.stale")}</span>
                                 ) : null}
-                                {runLabel &&
+                                {(runLabel || chip) &&
                                 runView &&
                                 chatId &&
                                 onOpenChat &&
@@ -1167,7 +1207,11 @@ export function KanbanView({
                                 ) : null}
                               </p>
                             )}
-                            {(runView?.run.auto || runView?.run.auto_published) &&
+                            {chip ? (
+                              <p className="kanban-card-note">{t(HEAL_CHIP_KEY[chip])}</p>
+                            ) : null}
+                            {!chip &&
+                            (runView?.run.auto || runView?.run.auto_published) &&
                             lane.id !== "done" &&
                             lane.id !== "cancelled" ? (
                               <p className="kanban-card-note">

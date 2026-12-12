@@ -121,6 +121,78 @@ test("check sends start_key only when present and refuses one that is not 64 low
   expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
 
+test("start sends retry only when true, and refuses it without auto and a start key", async () => {
+  const fetchImpl = reply(started, 201);
+  const api = createCardLineApi("tok", fetchImpl);
+  await api.start(V, { ...start, auto: true, start_key: KEY, retry: true });
+  expect(JSON.parse(String(call(fetchImpl)[1].body))).toEqual({
+    ...start,
+    auto: true,
+    start_key: KEY,
+    retry: true,
+  });
+  const plain = reply(started, 201);
+  await createCardLineApi("tok", plain).start(V, {
+    ...start,
+    auto: true,
+    start_key: KEY,
+    retry: false,
+  } as unknown as CardStartBody);
+  expect(JSON.parse(String(call(plain)[1].body))).not.toHaveProperty("retry");
+  const refused = reply(started, 201);
+  const strict = createCardLineApi("tok", refused);
+  expect(await code(strict.start(V, { ...start, retry: true, start_key: KEY }))).toBe(
+    "invalid_body",
+  );
+  expect(await code(strict.start(V, { ...start, auto: true, retry: true }))).toBe("invalid_body");
+  expect(refused).not.toHaveBeenCalled();
+});
+
+test("the retry and Ops refusal codes map as refusals", async () => {
+  for (const refusal of [
+    "retry_early",
+    "retry_used",
+    "ops_busy",
+    "ops_capped",
+    "ops_given",
+    "owner_stopped",
+  ]) {
+    expect(CARD_LINE_REFUSALS).toContain(refusal);
+    const api = createCardLineApi("tok", reply({ error: { code: refusal, message: "m" } }, 409));
+    expect(await code(api.start(V, start))).toBe(refusal);
+    expect(await code(api.ops(V, handed))).toBe(refusal);
+  }
+});
+
+const OPS_KEY = "cd".repeat(32);
+const handed = { ref: "kanban/Fix login.md", bot_id: BOT, session_id: SESSION, ops_key: OPS_KEY };
+
+test("ops posts the exact body to the vault's route and parses exactly {run_id}", async () => {
+  const fetchImpl = reply({ run_id: RUN }, 201);
+  expect(await createCardLineApi("tok", fetchImpl).ops(V, handed)).toEqual({ run_id: RUN });
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe(`/api/v2/kanban/${V}/ops`);
+  expect(init.method).toBe("POST");
+  expect(init.headers).toEqual(JSON_HEADERS);
+  expect(JSON.parse(String(init.body))).toEqual(handed);
+  for (const body of [{}, { run_id: "x" }, { run_id: 1 }, { run_id: RUN, extra: 1 }])
+    expect(await code(createCardLineApi("tok", reply(body, 201)).ops(V, handed))).toBe(
+      "unavailable",
+    );
+});
+
+test("a bad ops is refused before any request", async () => {
+  const fetchImpl = reply({ run_id: RUN }, 201);
+  const api = createCardLineApi("tok", fetchImpl);
+  expect(await code(api.ops("", handed))).toBe("invalid_vault");
+  expect(await code(api.ops(V, { ...handed, ref: "" }))).toBe("invalid_body");
+  expect(await code(api.ops(V, { ...handed, bot_id: "x" }))).toBe("invalid_body");
+  expect(await code(api.ops(V, { ...handed, session_id: "x" }))).toBe("invalid_body");
+  for (const bad of ["", "CD".repeat(32), "cd".repeat(31), "g".repeat(64)])
+    expect(await code(api.ops(V, { ...handed, ops_key: bad }))).toBe("invalid_body");
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
 test("the seat and budget refusal codes map as refusals", async () => {
   for (const refusal of ["card_seat", "auto_budget"]) {
     expect(CARD_LINE_REFUSALS).toContain(refusal);
@@ -418,6 +490,7 @@ test("start waits 150 seconds, publish 200, release, check and unclaim 15", asyn
       [15_000, (api) => api.release(V, { ref: start.ref })],
       [15_000, (api) => api.check(V, [checked])],
       [15_000, (api) => api.unclaim(V, given)],
+      [15_000, (api) => api.ops(V, handed)],
     ];
     for (const [limit, run] of runs) {
       const fetchImpl = hang();

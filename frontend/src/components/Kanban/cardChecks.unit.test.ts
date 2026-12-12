@@ -3,7 +3,15 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
-import { type CardCheckEntry, checkActions, checkNote, checkPassed, reviewKey } from "./cardChecks";
+import {
+  type CardCheckEntry,
+  checkActions,
+  checkNote,
+  checkPassed,
+  reviewKey,
+  runsForRef,
+  workerRun,
+} from "./cardChecks";
 import type { CardBody, CardRead } from "./kanbanBody";
 import type { KanbanCard } from "./kanbanCards";
 
@@ -11,6 +19,7 @@ import type { KanbanCard } from "./kanbanCards";
 // a fixture Bot the same way it would seat a real one.
 const CHECKER_PROFILE = "9b0e32bf-2d57-46d8-86ce-799a81ecb248";
 const ENGINEER_PROFILE = "3f1c9a6e-5b2d-4e8f-9a07-c41d2b6e8f53";
+const OPS_PROFILE = "e7b63f13-9eb1-4b0d-8df6-cc08d3be33a1";
 
 const WORKSPACE = "11111111-0000-4000-8000-000000000001";
 const OTHER_WORKSPACE = "22222222-0000-4000-8000-000000000002";
@@ -370,6 +379,25 @@ describe("checkActions and checkNote: after a check ends", () => {
     expect(checkNote(e, [checker], WORKSPACE)).toBe("no_worker");
   });
 
+  it("FAIL after an Ops Handoff line goes to the owner's Bot, never the Ops seat's", () => {
+    const checker = checkerWithRun();
+    const opsBot = bot({ bot_id: "ops-bot", profile_id: OPS_PROFILE });
+    const e = entry({
+      read: read({
+        verdict: "FAIL",
+        handoffLines: ["- 2026-11-20 · ops · review · this card · ready for review · none"],
+      }),
+      modifiedS: FRESH_MODIFIED_S,
+    });
+    const bots = [checker, opsBot, ENGINEER_BOT];
+    expect(checkActions({ workspaceId: WORKSPACE, bots, cards: [e] })).toEqual([
+      { kind: "fix", ref: REF, reviewKey: "key-current", bot: ENGINEER_BOT },
+    ]);
+    const lone = [checker, opsBot];
+    expect(checkActions({ workspaceId: WORKSPACE, bots: lone, cards: [e] })).toEqual([]);
+    expect(checkNote(e, lone, WORKSPACE)).toBe("no_worker");
+  });
+
   it("a re-review after a FAIL checks again", () => {
     const checker = bot({
       bot_id: "checker-bot",
@@ -531,5 +559,50 @@ describe("checkPassed", () => {
     expect(checkActions({ workspaceId: WORKSPACE, bots: [checker], cards: [e] })).toEqual([]);
     expect(checkNote(e, [checker], WORKSPACE)).toBeNull();
     expect(passed(e, [checker])).toBe(true);
+  });
+});
+
+describe("workerRun", () => {
+  const engineer = bot({
+    bot_id: "engineer-bot",
+    profile_id: ENGINEER_PROFILE,
+    card_runs: [run({ started_at: "2026-11-19T09:00:00.000Z" })],
+  });
+  const opsWith = (over: Partial<BotCardRun> = {}) =>
+    bot({
+      bot_id: "ops-bot",
+      profile_id: OPS_PROFILE,
+      card_runs: [run({ started_at: "2026-11-19T10:00:00.000Z", ...over })],
+    });
+  const worker = (bots: BotRow[], c: KanbanCard = card({ status: "working" })) =>
+    workerRun(c, runsForRef(bots, WORKSPACE, c.ref), "ops-bot");
+
+  it("is the newest run by started_at, with its Bot", () => {
+    const ops = opsWith();
+    expect(worker([engineer])?.bot).toBe(engineer);
+    expect(worker([engineer])?.run.started_at).toBe("2026-11-19T09:00:00.000Z");
+    expect(worker([engineer, ops], card({ owners: ["ops"] }))?.bot).toBe(ops);
+  });
+
+  it("leaves out the Ops Bot's run unless the card is owned by ops", () => {
+    expect(worker([engineer, opsWith()])?.bot).toBe(engineer);
+    expect(worker([opsWith()])).toBeNull();
+  });
+
+  it("never picks a thread run", () => {
+    const thread = bot({
+      bot_id: "thread-bot",
+      profile_id: ENGINEER_PROFILE,
+      card_runs: [run({ kind: "thread", started_at: "2026-11-19T11:00:00.000Z" })],
+    });
+    expect(worker([engineer, thread])?.bot).toBe(engineer);
+    expect(worker([thread])).toBeNull();
+  });
+
+  it("is null with no run, or with a null Ops Bot id keeps every run", () => {
+    expect(worker([])).toBeNull();
+    expect(workerRun(card(), runsForRef([opsWith()], WORKSPACE, REF), null)?.bot.bot_id).toBe(
+      "ops-bot",
+    );
   });
 });

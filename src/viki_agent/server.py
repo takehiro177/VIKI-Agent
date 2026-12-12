@@ -1238,10 +1238,12 @@ def create_app(
         card, or claim a fresh session for a check or fix run on one before its thread starts,
         and watch the live run. A replayed bind first reopens its row, which app start or the
         chat's last turn may have ended, unless another live run now holds the card
-        (`card_held`); a replayed claim is not watched again. A check or fix claim, the window
-        Checker launcher's automatic start, waits out Stop all and the plan pause (`auto_held`
-        while Decision's `starts_held` holds), as a card's automatic Start does; a bind attaches a
-        run that already started."""
+        (`card_held`); a replayed claim is not watched again. A fresh task bind (the window binds
+        before its first message) ends unless its session starts a turn within `CLAIM_START_S`,
+        as a claim does; a thread bind and a replayed bind are not timed. A check or fix claim,
+        the window Checker launcher's automatic start, waits out Stop all and the plan pause
+        (`auto_held` while Decision's `starts_held` holds), as a card's automatic Start does; a
+        thread bind attaches a run that already started."""
         if card_watch is None:
             raise BotError("not_found")
         watch, kind, now = card_watch, raw["kind"], stamp(clock.wall())
@@ -1295,7 +1297,9 @@ def create_app(
                     run_id=run_id,
                     workspace_id=workspace_id,
                     kind=kind,
-                    claimed=claimed,
+                    # The window binds a task run before its first message, so a fresh one
+                    # is on the claim-start timer too; a replayed bind is not re-armed.
+                    claimed=claimed or (kind == "task" and not replayed),
                 )
 
         # The watch takes the run once it is committed, even if this call's waiter is cancelled.

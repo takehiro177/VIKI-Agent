@@ -3,7 +3,8 @@
 Pure functions over an already-open connection, in `automation.routines`'s style: the caller
 owns the transaction (`storage.SessionStore._connection(write=True)`) and commits it; nothing
 here calls `commit()`. No prompt or reply text is kept, only identifiers, kinds, review keys and
-timestamps. The schema (step 45,
+timestamps. `rows_for_bot` also reads `bot_episodes` (`owner_stopped`) to mark a run its owner
+stopped. The schema (step 45,
 `persistence.bot_schemas.CARD_RUN_SCHEMAS`) carries the hard invariants as two partial unique
 indexes: one live run per card, one check and one fix per review key. `bind_run` and
 `bind_routine` pre-check both before writing, so neither ever surfaces to a caller as a raw
@@ -21,6 +22,7 @@ from typing import Any
 
 from viki_agent.automation.kanban import KANBAN_FOLDER, card_key
 from viki_agent.automation.routines import card_nameable
+from viki_agent.messaging.bot_episodes import owner_stopped
 from viki_agent.profiles.service import ProfileError
 from viki_agent.profiles.service import _id as profile_id
 
@@ -210,8 +212,9 @@ def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
     # workspace past the cap, and they become prunable once that copy settles `former`.
     # A vault card has no `worktree_cards` link, so its newest task row is the only record that it
     # ever started (`CardLine._require_first_start`): deleting it would let a stopped card start by
-    # itself again. Newest is the later `started_at`, then the larger `run_id`; older task rows
-    # and the card's other kinds stay prunable.
+    # itself again. Newest is the later `started_at`, then the larger `run_id`, among the ended
+    # rows only: a newer live claim can be deleted by `unclaim`, so it does not free the older
+    # row. Older ended task rows and the card's other kinds stay prunable.
     doomed = connection.execute(
         "SELECT r.run_id FROM card_runs r WHERE r.workspace_id=? AND r.state='ended' "
         "AND NOT (r.kind IN ('task','check','fix') AND r.card_key IN (SELECT l.card_key "
@@ -220,7 +223,8 @@ def prune(connection: sqlite3.Connection, workspace_id: str) -> None:
         "AND NOT (r.kind='task' AND NOT EXISTS (SELECT 1 FROM worktree_cards k "
         "WHERE k.vault_id=r.workspace_id AND k.card_key=r.card_key) "
         "AND NOT EXISTS (SELECT 1 FROM card_runs n WHERE n.workspace_id=r.workspace_id "
-        "AND n.card_key=r.card_key AND n.kind='task' AND (n.started_at>r.started_at "
+        "AND n.card_key=r.card_key AND n.kind='task' AND n.state='ended' "
+        "AND (n.started_at>r.started_at "
         "OR (n.started_at=r.started_at AND n.run_id>r.run_id)))) "
         "ORDER BY r.kind IN ('check','fix'),r.ended_at,r.run_id LIMIT ?",
         (workspace_id, workspace_id, excess),
@@ -363,11 +367,15 @@ def rows_for_bot(
     """This Bot's newest run per card, newest first, at most `MAX_BOT_ROWS`: `ref`, `kind`,
     `review_key`, `fixes` (the card's own fix-row count, any Bot), `state`, `started_at`,
     `ended_at`, `session_id` (the run's own chat, never the Bot's main chat, so the window can
-    open it), `auto: True` only when the row's `(workspace_id, card_key)` is in `auto`, and
-    `auto_published: True` only when it is in `published`."""
+    open it), `starts` (this Bot's task rows of the card, at most `MAX_CARD_RUNS`, only when
+    above 0), `stopped: True` only on an ended entry that is not a Bot-thread run and whose
+    session's newest turn the owner cut (`bot_episodes.owner_stopped`, one call; a pruned Bot
+    history reads as stopped), `auto: True` only when the row's `(workspace_id, card_key)` is in
+    `auto`, and `auto_published: True` only when it is in `published`."""
     connection.row_factory = sqlite3.Row
     newest: dict[str, sqlite3.Row] = {}
     order: list[str] = []
+    starts: dict[str, int] = {}
     for row in connection.execute(
         "SELECT ref,workspace_id,card_key,kind,review_key,state,started_at,ended_at,session_id "
         "FROM card_runs "
@@ -375,6 +383,8 @@ def rows_for_bot(
         (bot_id,),
     ):
         key = row["card_key"]
+        if row["kind"] == "task":
+            starts[key] = starts.get(key, 0) + 1
         if key not in newest:
             newest[key] = row
             order.append(key)
@@ -399,9 +409,23 @@ def rows_for_bot(
             "ended_at": row["ended_at"],
             "session_id": row["session_id"],
         }
+        if starts.get(key):
+            entry["starts"] = min(starts[key], MAX_CARD_RUNS)
         if (row["workspace_id"], key) in auto:
             entry["auto"] = True
         if (row["workspace_id"], key) in published:
             entry["auto_published"] = True
         result.append(entry)
+    stopped = owner_stopped(
+        connection,
+        bot_id,
+        {
+            entry["session_id"]: entry["started_at"]
+            for entry in result
+            if entry["state"] == "ended" and entry["kind"] != "thread"
+        },
+    )
+    for entry in result:
+        if entry["session_id"] in stopped:
+            entry["stopped"] = True
     return result

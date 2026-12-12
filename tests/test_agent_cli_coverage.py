@@ -20,7 +20,7 @@ from viki_agent.code import card_line_api, pr_actions_api, storage_api
 
 # The owner gates: the routes only the window's own token opens, never a grant's. The pull
 # request writes (create, ready, merge), the storage reclaim (preview, confirm) and the Kanban
-# code-card routes (start, publish, release, check, unclaim).
+# code-card routes (start, publish, release, check, unclaim, ops).
 OWNER_GATES = pr_actions_api.OWNER_GATES | storage_api.OWNER_GATES | card_line_api.OWNER_GATES
 
 # (method, route path ending in `{action}`) -> the actions that method serves there (routines_api
@@ -281,7 +281,7 @@ def _window_routes(app: Starlette) -> set[tuple[str, str]]:
             if method == "HEAD":  # Starlette's own mirror of GET, not a distinct operation
                 continue
             # The owner's own clicks (open a draft, mark ready, merge; preview and confirm a
-            # reclaim; start, publish, release, check and unclaim a code card): these answer
+            # reclaim; start, publish, release, check, unclaim and ops a code card): these answer
             # only the window's own token, never a grant's, so no command may ever cover them.
             if (method, route.path) in OWNER_GATES:
                 continue
@@ -342,7 +342,7 @@ def test_covers_never_reaches_the_apply_routes() -> None:
 
 
 def test_covers_never_reaches_the_owner_gates() -> None:
-    assert len(OWNER_GATES) == 10
+    assert len(OWNER_GATES) == 11
     for pairs in COVERS.values():
         assert not pairs & OWNER_GATES
         assert not [path for _method, path in pairs if "/pull-request/" in path]

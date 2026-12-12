@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { VaultApi } from "../../state/vaultApi";
+import type { HealView } from "./cardHeals";
 import { cardRuns, kanbanLanes, needsYouSet } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 
@@ -13,6 +14,8 @@ export interface KanbanNeedsCountProps {
   asking?: ReadonlySet<string>;
   changes: UseKanbanReadOptions["changes"];
   online: UseKanbanReadOptions["online"];
+  /** The heal runner's view: a stopped card it is healing is not counted; without it, today's rule. */
+  heal?: HealView | null;
   /** `null` until the read is ready for this workspace and again on unmount. */
   onCount(count: number | null): void;
 }
@@ -28,6 +31,7 @@ export function KanbanNeedsCount({
   asking,
   changes,
   online,
+  heal,
   onCount,
 }: KanbanNeedsCountProps): null {
   const { entries, metadata, note } = api;
@@ -53,9 +57,10 @@ export function KanbanNeedsCount({
       state.waitingSince,
       asking,
       state.bodies,
+      heal?.workspaceId === workspaceId ? heal : undefined,
     );
     return set.cards.length + set.stopped.length + set.asking.length;
-  }, [state, bots, workspaceId, asking]);
+  }, [state, bots, workspaceId, asking, heal]);
 
   const onCountRef = useRef(onCount);
   onCountRef.current = onCount;

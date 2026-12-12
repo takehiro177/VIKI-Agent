@@ -200,8 +200,10 @@ import {
   type CheckLaunchResult,
   type PublishLaunchResult,
 } from "./components/Kanban/CardCheckRunner";
+import { CardHealRunner, type HealLaunchResult } from "./components/Kanban/CardHealRunner";
 import { CardStartRunner, type StartLaunchResult } from "./components/Kanban/CardStartRunner";
 import type { CheckAction } from "./components/Kanban/cardChecks";
+import type { HealView, OpsAction, RetryAction } from "./components/Kanban/cardHeals";
 import type { CardCopyState, PublishAction } from "./components/Kanban/cardPublishes";
 import type { StartAction, StartMessage } from "./components/Kanban/cardStarts";
 import { KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
@@ -216,6 +218,8 @@ import {
   checkThreadMessage,
   fixThreadMessage,
   handoffThreadMessage,
+  opsThreadMessage,
+  resumePlainThreadMessage,
   resumeThreadMessage,
   startPlainThreadMessage,
   startThreadMessage,
@@ -656,6 +660,42 @@ const DONE_KEEP_CODES: Record<string, DecisionJson["reason"]> = {
 };
 /** A keep decision with no dates, for wording a kept reason `done` refused with. */
 const KEEP_SHELL = { action: "keep", idle_since: null, eligible_at: null, bytes: null } as const;
+
+/** The card-line refusals an automatic start (and a heal) waits out: they clear by themselves or
+ * once the owner frees worktrees, the Bot's profile can't start a chat yet, or a card read failed
+ * (`vault_unavailable`). */
+const CARD_START_WAITS = [
+  "card_held",
+  "card_busy",
+  "tasks_full",
+  "unavailable",
+  "overloaded",
+  "card_cleaning",
+  "limit",
+  "folder_busy",
+  "provider_unavailable",
+  "models_unread",
+  "model_unlisted",
+  "launch_blocked",
+  "vault_unavailable",
+];
+
+/** What the heal runner reads from a refused or lost retry or Ops delivery:
+ * `held` for `auto_held`, `auto_full`, `ops_busy` and `ops_capped`, which every card of that kind
+ * would get; `busy` (the session is kept) for `retry_early`, `CARD_START_WAITS` and a lost answer,
+ * any error that is not the client's own; `used` for `retry_used` and `ops_given`; `spent` for
+ * `auto_budget`; `stopped` for `owner_stopped`; `failed` for `no_thread` (the claim landed but no
+ * thread started); `refused` for every other code. */
+function healAnswer(error: unknown): HealLaunchResult {
+  if (!(error instanceof CardLineApiError)) return "busy";
+  const { code } = error;
+  if (code === "no_thread") return "failed";
+  if (["auto_held", "auto_full", "ops_busy", "ops_capped"].includes(code)) return "held";
+  if (code === "retry_used" || code === "ops_given") return "used";
+  if (code === "auto_budget") return "spent";
+  if (code === "owner_stopped") return "stopped";
+  return code === "retry_early" || CARD_START_WAITS.includes(code) ? "busy" : "refused";
+}
 
 /** What Clean up or Remove from list did: removed, or archived with its branch kept. */
 function doneText(decision: DecisionJson): string {
@@ -2417,6 +2457,12 @@ export function App({
   // ref, shown under that card until a later check of it is claimed.
   const [kanbanBump, setKanbanBump] = useState(0);
   const [checkNotes, setCheckNotes] = useState<ReadonlyMap<string, string>>(new Map());
+  // The heal runner's view of the stopped cards: which are healing, and their chips. Null while
+  // the runner is unmounted (scope off, offline), so Kanban, the badge and Home keep today's
+  // rule; each takes it only for its own vault (`healFor`).
+  const [heal, setHeal] = useState<HealView | null>(null);
+  const healFor = (workspaceId: string): HealView | null =>
+    heal?.workspaceId === workspaceId ? heal : null;
   // A "Trust this project" or project Remove request: the project page remounts (its `key` takes
   // the serial) on its Settings tab, and `focus` holds until the trust button has focus.
   const [projectLanding, setProjectLanding] = useState<{
@@ -8441,8 +8487,10 @@ export function App({
    * Never selects or shows the thread. With `auto` (the start runner's automatic start), the
    * claim carries `auto: true` under the given session id, plus `start_key` when the action has
    * one (a hand-off, where the session id is the keyed one); a todo card's first message follows
-   * `auto.message` (`first`, `handoff` or `wait_over`). A thread that does not start rejects
-   * with `no_thread`. */
+   * `auto.message` (`first`, `handoff` or `wait_over`). With `auto.retry` (the heal runner's one
+   * retry of a stopped card) the claim adds `retry: true` and the message is the resume text
+   * whatever the card's status (`resumePlainThreadMessage` for a plain card). A thread that does
+   * not start rejects with `no_thread`. */
   async function startCardLine(
     vaultId: string,
     card: KanbanCard,
@@ -8452,6 +8500,7 @@ export function App({
       signal: AbortSignal;
       startKey: string | null;
       message: StartMessage;
+      retry?: true;
     },
   ): Promise<void> {
     if (!cardLineApi || !botsApi || !profileLaunchApi) throw new CardLineApiError("unavailable");
@@ -8465,8 +8514,9 @@ export function App({
     // A todo card is picked up fresh; a working one was stopped mid-run and continues.
     const seated = checksHere(vaultId);
     const plain = card.project === undefined;
-    const text =
-      card.status === "todo"
+    const text = auto?.retry
+      ? (plain ? resumePlainThreadMessage : resumeThreadMessage)(card.ref, seated)
+      : card.status === "todo"
         ? auto?.message === "handoff"
           ? handoffThreadMessage(card.ref, seated, plain)
           : auto?.message === "wait_over"
@@ -8486,6 +8536,7 @@ export function App({
         session_id: sessionId,
         ...(auto ? { auto: true } : {}),
         ...(auto?.startKey ? { start_key: auto.startKey } : {}),
+        ...(auto?.retry ? { retry: true as const } : {}),
       },
       auto?.signal,
     );
@@ -8520,7 +8571,7 @@ export function App({
   /** The start runner's one start (`CardStartRunner`): `startCardLine` with `auto: true`
    * under the runner's session id, so a retry after `busy` replays the same claim. `busy` for the
    * refusals that clear by themselves or once the owner frees worktrees (`card_held`,
-   * `card_busy`, `tasks_full`, `overloaded`, `card_cleaning`, `limit`, `folder_busy`), the four
+   * `card_busy`, `tasks_full`, `overloaded`, `card_cleaning`, `vault_unavailable`, `limit`, `folder_busy`), the four
    * launch codes (`provider_unavailable`, `models_unread`, `model_unlisted`, `launch_blocked`:
    * the Bot's profile can't start a chat now, and fixing it lets the card start by itself), blocked
    * sessions or no task-thread room (`unavailable` from the shared body) and a lost request (any
@@ -8546,21 +8597,89 @@ export function App({
       if (!(error instanceof CardLineApiError)) return "busy";
       if (error.code === "no_thread") return "failed";
       if (error.code === "auto_held" || error.code === "auto_full") return "held";
-      const waits = [
-        "card_held",
-        "card_busy",
-        "tasks_full",
-        "unavailable",
-        "overloaded",
-        "card_cleaning",
-        "limit",
-        "folder_busy",
-        "provider_unavailable",
-        "models_unread",
-        "model_unlisted",
-        "launch_blocked",
-      ];
-      return waits.includes(error.code) ? "busy" : "refused";
+      return CARD_START_WAITS.includes(error.code) ? "busy" : "refused";
+    }
+  }
+
+  /** The heal runner's one retry (`CardHealRunner`): `startCardLine` with `auto: true`, the retry
+   * key as the start key and `retry: true`, under the key's own session id, so a retry after
+   * `busy` replays the same claim. The answers are `healAnswer`'s. */
+  async function launchCardRetry(
+    action: RetryAction,
+    signal: AbortSignal,
+    sessionId: string,
+  ): Promise<HealLaunchResult> {
+    try {
+      await startCardLine(action.bot.workspace_id, action.card, action.bot.bot_id, {
+        sessionId,
+        signal,
+        startKey: action.key,
+        message: "first",
+        retry: true,
+      });
+      return "started";
+    } catch (error) {
+      return healAnswer(error);
+    }
+  }
+
+  /** The heal runner's one Ops delivery (`CardHealRunner`): claims the Ops Bot's keyed task run
+   * through the card line's Ops route (`cardLineApi.ops`, under the key's own session id), then
+   * starts that Bot's task thread under the same id with the trouble's message
+   * (`opsThreadMessage`). Everything the thread needs is checked before the claim, as
+   * `startCardLine` does; a thread that does not start gives the claim back (`unclaim`, no
+   * signal) and answers `failed`. The answers are `healAnswer`'s. */
+  async function launchCardOps(
+    action: OpsAction,
+    signal: AbortSignal,
+    sessionId: string,
+  ): Promise<HealLaunchResult> {
+    try {
+      if (!cardLineApi || !botsApi || !profileLaunchApi) throw new CardLineApiError("unavailable");
+      const vaultId = action.bot.workspace_id;
+      const { bot } = await botsApi.get(action.bot.bot_id);
+      if (
+        bot.bot_id !== action.bot.bot_id ||
+        bot.workspace_id !== vaultId ||
+        bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id
+      )
+        throw new CardLineApiError("unavailable");
+      const text = opsThreadMessage(action.ref, action.trouble);
+      const room = botTaskRoom(bot);
+      if (text === null || sessionsBlocked || room === null)
+        throw new CardLineApiError("unavailable");
+      if (room === 0) throw new CardLineApiError("tasks_full");
+      await cardLineApi.ops(
+        vaultId,
+        { ref: action.ref, bot_id: bot.bot_id, session_id: sessionId, ops_key: action.key },
+        signal,
+      );
+      const result = await startTaskThreads(
+        {
+          launch: profileLaunchApi,
+          actions: viki.actions,
+          editors,
+          onPrepared: (preview) => {
+            handleProfileSession(preview.session_id, preview.identity ?? null);
+            markBotSession(preview.session_id, preview.profile_id);
+          },
+        },
+        bot,
+        [text],
+        signal,
+        [sessionId],
+      );
+      if (result.started.length === 0) {
+        // The thread never opened: the claim goes back at once, with no signal (a cancelled runner
+        // still gives it back); a lost call leaves it to end on its own.
+        try {
+          await cardLineApi.unclaim(vaultId, { ref: action.ref, session_id: sessionId });
+        } catch {}
+        throw new CardLineApiError("no_thread");
+      }
+      return "started";
+    } catch (error) {
+      return healAnswer(error);
     }
   }
 
@@ -9216,6 +9335,7 @@ export function App({
               }}
               asking={askingSessions}
               cardChip={(ref: string) => cardExtras(activeVault.workspace_id, ref)}
+              heal={healFor(activeVault.workspace_id)}
               {...(cardLineApi ? cardLineProps(activeVault.workspace_id, cardLineApi) : {})}
             />
           ) : (
@@ -11316,6 +11436,7 @@ export function App({
         asking={askingSessions}
         changes={appSnapshot.kanban?.[homeVault.workspace_id] ?? 0}
         online={online}
+        heal={healFor(homeVault.workspace_id)}
         onCount={(n) => setKanbanNeeds(n ?? 0)}
       />
     ) : null;
@@ -11715,6 +11836,7 @@ export function App({
                   {...(botsApi ? { botsApi } : {})}
                   changes={appSnapshot.kanban?.[homeVault?.workspace_id ?? ""] ?? 0}
                   online={online}
+                  heal={homeVault ? healFor(homeVault.workspace_id) : null}
                   refreshKey={botRoutineRefreshKey}
                   write={writeScope && vaultApi ? { api: vaultApi, ...writeScope } : null}
                   onWake={wakeBot}
@@ -12171,6 +12293,34 @@ export function App({
       />
     ) : null;
 
+  // The window-side card healer, beside the starter on the same condition: a stopped card's one
+  // retry, then its delivery to the Ops Bot; it hands its heal view to Kanban, the badge and Home.
+  const cardHealRunner =
+    (autoIds.size > 0 || autoVault) &&
+    lineScope &&
+    vaultApi &&
+    activeVault?.kind === "vault" &&
+    !codeActive &&
+    botsApi &&
+    botsAvailable &&
+    profileLaunchApi &&
+    cardLineApi &&
+    online ? (
+      <CardHealRunner
+        key={`heal-${lineScope.workspaceId}`}
+        api={vaultApi}
+        workspaceId={lineScope.workspaceId}
+        botsApi={botsApi}
+        changes={appSnapshot.kanban?.[lineScope.workspaceId] ?? 0}
+        online={online}
+        autoIds={autoIds}
+        autoVault={autoVault}
+        retry={launchCardRetry}
+        ops={launchCardOps}
+        onHeal={setHeal}
+      />
+    ) : null;
+
   if (view !== "chat")
     return withFolderPicker(
       <IdentityContext.Provider value={identity}>
@@ -12217,6 +12367,7 @@ export function App({
         {decisionLauncher}
         {cardCheckRunner}
         {cardStartRunner}
+        {cardHealRunner}
       </IdentityContext.Provider>,
     );
 
@@ -13474,6 +13625,7 @@ export function App({
       {decisionLauncher}
       {cardCheckRunner}
       {cardStartRunner}
+      {cardHealRunner}
     </IdentityContext.Provider>
   );
 

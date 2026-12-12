@@ -7,9 +7,12 @@ import {
   checkThreadMessage,
   fixThreadMessage,
   handoffThreadMessage,
+  opsThreadMessage,
+  resumePlainThreadMessage,
   resumeThreadMessage,
   startPlainThreadMessage,
   startThreadMessage,
+  type Trouble,
   waitOverThreadMessage,
   wakeMessage,
   wakeThreadMessage,
@@ -367,6 +370,78 @@ describe("handoffThreadMessage and waitOverThreadMessage", () => {
       expect(handoffThreadMessage(long, false, plain)).toBeNull();
       expect(waitOverThreadMessage(long, false, plain)).toBeNull();
     }
+  });
+});
+
+describe("resumePlainThreadMessage", () => {
+  it("builds the plain resume text for kanban/b.md as the one literal text, two lines", () => {
+    const expected = (
+      check: string,
+    ) => `Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. It has no project: work in this vault. ${check}
+"kanban/b.md"`;
+    expect(resumePlainThreadMessage("kanban/b.md", true)).toBe(expected(SEATED));
+    expect(resumePlainThreadMessage("kanban/b.md", false)).toBe(expected(UNSEATED));
+  });
+
+  it("refuses a hidden character or a ref over 200 code points", () => {
+    expect(resumePlainThreadMessage("kanban/b\u{202E}.md", true)).toBeNull();
+    expect(resumePlainThreadMessage(`kanban/${"\u{1F600}".repeat(191)}.md`, false)).toBeNull();
+  });
+});
+
+describe("opsThreadMessage", () => {
+  const TROUBLES: Trouble[] = [
+    "stalled",
+    "no_bot",
+    "waits_dead",
+    "spent",
+    "seat_locked",
+    "check_capped",
+    "check_missing",
+    "unread",
+  ];
+  const TROUBLE_TEXT: Record<Trouble, string> = {
+    stalled:
+      "Its Bot stopped twice without finishing it or handing it on. Read why in its Handoff lines, then restart it with a note on what to do differently, give it to another seat, or block it with one question for me.",
+    no_bot:
+      "No Bot works the seat its owner tag names. Give it to a seat that has a Bot and say why, or block it with one question for me.",
+    waits_dead:
+      "It waits for a card that is cancelled or missing. Take that wait away if the work can go on without it, or block it with one question for me.",
+    spent:
+      "It was started 8 times without reaching review, so VIKI Agent won't start it again. Block it with one question for me, or cancel it if another card covers it.",
+    seat_locked:
+      "Its code stays with the Bot whose worktree it uses, but it was handed to another seat. Give it back to that seat and open a card for the other seat's part, or block it with one question for me.",
+    check_capped:
+      "Checker failed it three times. Don't set it to review again: block it with one question for me, or give it to another seat if a different craft should redo it.",
+    check_missing:
+      "Checker ended without a verdict. Set it to review again with a Handoff line, so the Checker runs once more.",
+    unread:
+      "VIKI Agent cannot read its front matter. Repair the front matter as /kanban describes it, changing no word of the body.",
+  };
+
+  it("builds the Ops text for kanban/b.md as the one literal text, two lines, stalled", () => {
+    const expected = `Kanban: a card is stuck, and VIKI Agent gives it to you as Ops. Trouble: ${TROUBLE_TEXT.stalled} Load /kanban, read the card named on the next line, a JSON string, and make one move. Change nothing else on it: not its Request, Done when items, evidence or Check.
+"kanban/b.md"`;
+    expect(opsThreadMessage("kanban/b.md", "stalled")).toBe(expected);
+  });
+
+  it("fills in each of the eight troubles and leaves no {trouble}, {check} or {card} placeholder", () => {
+    for (const trouble of TROUBLES) {
+      const text = opsThreadMessage("kanban/b.md", trouble) ?? "";
+      expect(text, trouble).toContain(TROUBLE_TEXT[trouble]);
+      expect(text, trouble).not.toMatch(/\{(trouble|check|card)\}/);
+      expect(text.split("\n").length, trouble).toBe(2);
+    }
+  });
+
+  it("keeps a quoted ref alone on the last line", () => {
+    const ref = 'kanban/a "b".md';
+    expect((opsThreadMessage(ref, "no_bot") ?? "").split("\n")[1]).toBe(JSON.stringify(ref));
+  });
+
+  it("refuses a hidden character or a ref over 200 code points", () => {
+    expect(opsThreadMessage("kanban/b\u{202E}.md", "spent")).toBeNull();
+    expect(opsThreadMessage(`kanban/${"\u{1F600}".repeat(191)}.md`, "unread")).toBeNull();
   });
 });
 

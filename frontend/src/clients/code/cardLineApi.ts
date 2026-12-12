@@ -1,7 +1,7 @@
 import { boundedJson } from "../boundedResponse";
 
 // The wire format is the server's card-line routes
-// (`POST /api/v2/kanban/{vault_id}/start|publish|release|check|unclaim`). They answer only the
+// (`POST /api/v2/kanban/{vault_id}/start|publish|release|check|unclaim|ops`). They answer only the
 // window's own token. `start`, `publish` and `release` are the owner's click (or the start runner's
 // own); `check` is a read that writes nothing, and `unclaim` takes back a claim whose chat never
 // opened. Every field is checked before it is shown.
@@ -19,6 +19,7 @@ const PUBLISH_TIMEOUT = 200_000;
 const RELEASE_TIMEOUT = 15_000;
 const CHECK_TIMEOUT = 15_000;
 const UNCLAIM_TIMEOUT = 15_000;
+const OPS_TIMEOUT = 15_000;
 /** The most cards one `check` carries (the server refuses more). */
 export const MAX_CHECK_CARDS = 16;
 
@@ -101,6 +102,12 @@ export const CARD_LINE_REFUSALS = [
   "auto_done",
   "auto_ci",
   "auto_foreign",
+  "retry_early",
+  "retry_used",
+  "ops_busy",
+  "ops_capped",
+  "ops_given",
+  "owner_stopped",
 ] as const;
 
 export interface CardStartBody {
@@ -111,6 +118,8 @@ export interface CardStartBody {
   auto?: true;
   /** SHA-256 hex of the card's state text; sent only with `auto`, and `session_id` is derived from it. */
   start_key?: string;
+  /** Sent only when true, and only with `auto` and a `start_key`: the card's one automatic retry. */
+  retry?: true;
 }
 /** Every value the confirm showed, plus the policy revision and root the window saw. The server
  * pins each one. */
@@ -161,6 +170,16 @@ export interface CardUnclaimBody {
   ref: string;
   session_id: string;
 }
+/** Hands a troubled card to the Ops Bot; `session_id` is derived from `ops_key`. */
+export interface CardOpsBody {
+  ref: string;
+  bot_id: string;
+  session_id: string;
+  ops_key: string;
+}
+export interface CardOpsJson {
+  run_id: string;
+}
 
 /** The server's typed code, "not_found" for a 404 or 405 that carries none (an older server),
  * "invalid_vault" or "invalid_body" for a request refused before sending, or "unavailable". */
@@ -181,6 +200,8 @@ export interface CardLineApi {
   ): Promise<(string | null)[]>;
   /** Takes back a claim whose chat never opened; true when the server deleted it. */
   unclaim(vaultId: string, body: CardUnclaimBody, signal?: AbortSignal): Promise<boolean>;
+  /** Claims a keyed task run of the Ops Bot for a troubled card. */
+  ops(vaultId: string, body: CardOpsBody, signal?: AbortSignal): Promise<CardOpsJson>;
 }
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -262,10 +283,15 @@ function parseUnclaim(answer: Record<string, unknown>): boolean {
   return answer.unclaimed;
 }
 
+function parseOps(answer: Record<string, unknown>): CardOpsJson {
+  if (!exact(answer, ["run_id"]) || !uuid(answer.run_id)) throw unavailable();
+  return { run_id: answer.run_id };
+}
+
 export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch): CardLineApi {
   async function post(
     vaultId: string,
-    action: "start" | "publish" | "release" | "check" | "unclaim",
+    action: "start" | "publish" | "release" | "check" | "unclaim" | "ops",
     body: unknown,
     timeout: number,
     signal?: AbortSignal,
@@ -305,12 +331,18 @@ export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch
         !startKey(body.start_key)
       )
         throw invalidBody();
-      const { auto, start_key, ...rest } = body;
+      const { auto, start_key, retry, ...rest } = body;
+      if (retry === true && !(auto === true && start_key)) throw invalidBody();
       return parseStart(
         await post(
           vaultId,
           "start",
-          { ...rest, ...(auto === true ? { auto } : {}), ...(start_key ? { start_key } : {}) },
+          {
+            ...rest,
+            ...(auto === true ? { auto } : {}),
+            ...(start_key ? { start_key } : {}),
+            ...(retry === true ? { retry } : {}),
+          },
           START_TIMEOUT,
           signal,
         ),
@@ -366,6 +398,20 @@ export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch
       const { ref, session_id } = body;
       return parseUnclaim(
         await post(vaultId, "unclaim", { ref, session_id }, UNCLAIM_TIMEOUT, signal),
+      );
+    },
+    async ops(vaultId, body, signal) {
+      if (
+        !text(body.ref) ||
+        !uuid(body.bot_id) ||
+        !uuid(body.session_id) ||
+        !str(body.ops_key) ||
+        !START_KEY.test(body.ops_key)
+      )
+        throw invalidBody();
+      const { ref, bot_id, session_id, ops_key } = body;
+      return parseOps(
+        await post(vaultId, "ops", { ref, bot_id, session_id, ops_key }, OPS_TIMEOUT, signal),
       );
     },
   };

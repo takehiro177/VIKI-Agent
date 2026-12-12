@@ -142,6 +142,29 @@ export const catalog = defineCatalog({
       "Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
     "kanban.wake.fix_thread":
       "Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again. If a failed item is already met, leave the work as it is: put the proof under that item, then block the card with one question for me. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
+    "kanban.wake.resume_plain_thread":
+      "Kanban: your earlier run stopped before it finished a card. Load /kanban, then continue the card named on the next line, a JSON string, from its newest Handoff line. It has no project: work in this vault. {check}\n{card}",
+    "kanban.wake.ops_thread":
+      "Kanban: a card is stuck, and VIKI Agent gives it to you as Ops. Trouble: {trouble} Load /kanban, read the card named on the next line, a JSON string, and make one move. Change nothing else on it: not its Request, Done when items, evidence or Check.\n{card}",
+    "kanban.ops.stalled":
+      "Its Bot stopped twice without finishing it or handing it on. Read why in its Handoff lines, then restart it with a note on what to do differently, give it to another seat, or block it with one question for me.",
+    "kanban.ops.no_bot":
+      "No Bot works the seat its owner tag names. Give it to a seat that has a Bot and say why, or block it with one question for me.",
+    "kanban.ops.waits_dead":
+      "It waits for a card that is cancelled or missing. Take that wait away if the work can go on without it, or block it with one question for me.",
+    "kanban.ops.spent":
+      "It was started 8 times without reaching review, so VIKI Agent won't start it again. Block it with one question for me, or cancel it if another card covers it.",
+    "kanban.ops.seat_locked":
+      "Its code stays with the Bot whose worktree it uses, but it was handed to another seat. Give it back to that seat and open a card for the other seat's part, or block it with one question for me.",
+    "kanban.ops.check_capped":
+      "Checker failed it three times. Don't set it to review again: block it with one question for me, or give it to another seat if a different craft should redo it.",
+    "kanban.ops.check_missing":
+      "Checker ended without a verdict. Set it to review again with a Handoff line, so the Checker runs once more.",
+    "kanban.ops.unread":
+      "VIKI Agent cannot read its front matter. Repair the front matter as /kanban describes it, changing no word of the body.",
+    "kanban.heal.retry_soon": "Stopped · trying again in a minute",
+    "kanban.heal.ops_live": "Ops is unsticking it",
+    "kanban.heal.ops_failed": "Ops couldn't unstick it",
     "kanban.needs.message_mode":
       "This vault doesn't take saves from VIKI Agent, so Kanban sends your answer to the card's Bot and shows you the message first.",
     "kanban.needs.message_hint": "{bot} gets your answer in a message you see before it goes.",
@@ -208,6 +231,12 @@ export const catalog = defineCatalog({
     "kanban.refusal.card_seat":
       "This card's code stays with the Bot whose worktree it uses, so it waits for your Start.",
     "kanban.refusal.auto_budget": "This card has started 8 times, so it waits for your Start.",
+    "kanban.refusal.retry_early": "This card's run ended less than a minute ago.",
+    "kanban.refusal.retry_used": "This card was already tried again once.",
+    "kanban.refusal.ops_busy": "Ops is already working on a card.",
+    "kanban.refusal.ops_capped": "Ops has had 6 cards in the last day.",
+    "kanban.refusal.ops_given": "Ops already had this card in this state.",
+    "kanban.refusal.owner_stopped": "You stopped this card's run, so it waits for you.",
     "kanban.refusal.provider_unavailable":
       "Claude Code isn't ready to start chats. Check it in Settings › Providers.",
     "kanban.refusal.models_unread":

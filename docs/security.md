@@ -1133,9 +1133,11 @@ window says:
   claimed chat doesn't start, the window takes the claim back at once, but only while its session
   never prepared. The worktree stays, so the card counts as never started. A prepared session's
   run is kept and still counts, so your **Stop** stays sticky.
+- **Delivering to Ops:** `POST /api/v2/kanban/{vault_id}/ops` takes the window token only and
+  claims a task run for the Ops Bot on a stuck card (see [The card healer](#the-card-healer)).
 - **What the window asks again:** it asks again, with the same session id, after `auto_held`,
   `auto_full`, `card_held`, `card_busy`, `tasks_full`, `overloaded` (other card requests in
-  flight), the four profile-check codes above (so a fixed Bot's card starts by itself), `card_cleaning` (the card's earlier worktree is still being cleaned up), `limit` (VIKI
+  flight), the four profile-check codes above (so a fixed Bot's card starts by itself), `card_cleaning` (the card's earlier worktree is still being cleaned up), `vault_unavailable` (the server could not read the card just then), `limit` (VIKI
   Agent keeps at most 32 worktrees, until you remove one), `folder_busy` (VIKI Agent is busy
   with the project for another task), a Bot with no room for another task chat or blocked sessions, and an
   answer that did not arrive. It tries those cards again on each new Kanban read, and about a
@@ -1165,6 +1167,50 @@ window says:
   or vault switch does.
 - **Label:** "Started by itself" on the card comes from server memory only, so it ends with an app
   restart.
+
+#### The card healer
+
+While a VIKI Agent window is open, the window can retry a stopped card once and hand a stuck card
+to the Ops Bot. The scope is the card starter's: a plain card needs its vault out of
+`bots.manual_vaults` (on by default), and a code card needs its project in `bots.auto_projects`.
+Both are fresh card starts in a new session, as an automatic first start is, and not a respawn or a
+resent turn. Like Start, both take the window token only, and the server decides every time.
+
+- **The retry:** `CardLine.start(retry=True)` is a keyed automatic Start (`auto` and the retry
+  key, else `invalid_body`) of a `todo` or `working` card. `_require_retry` reads the card's newest
+  run that is not a Bot-thread run: none is `card_changed`; a live one is `card_held`; one that
+  ended after a turn its owner stopped is `owner_stopped`; one that ended less than `RETRY_WAIT_S`
+  (60 seconds) before now is `retry_early`. A retry key whose session a `card_runs` row or a
+  prepared session already holds is `retry_used`, unless it replays its own live, never-prepared
+  claim. Then the keyed Start's `auto_budget` applies. The dry run takes no `retry`.
+- **The Ops route:** `POST /api/v2/kanban/{vault_id}/ops` takes the window token only and the body
+  `{ref, bot_id, session_id, ops_key}`. It claims a task run for the Ops Bot under
+  `keyed_session(vault id, ref, ops key)` (any other session id is `invalid_body`), on a card in
+  any status: it makes no status check. Its scope is `kanban.work_card`'s read of the card: a code
+  card's project must be in `bots.auto_projects`, and a plain card, or one that cannot be read, needs its vault
+  out of `bots.manual_vaults`. It adds `ops_busy` (the Bot has a live task run), `ops_capped`
+  (`MAX_OPS_RUNS_DAY`, 6 task runs started in the last 24 hours), `ops_given` (a run or prepared
+  session already holds the key's session), `auto_full` (the cap of 2) and `auto_held` to the
+  refusals. It has no start budget, so a card that spent its 8 starts is still Ops's to unstick.
+  The card is remembered as started by itself, so **Stop all** interrupts the Ops run
+  (`stop_auto`). Its claimed task row is what lets the Ops session open the card's Bot worktree
+  when the card has one; a code card that never started has no copy, so the run is in the vault and
+  no worktree is made. When the hold or the Stop-all count moved since the admission, the delivery
+  gives its claim back as `unclaim` does.
+- **The window decides:** which trouble a card has, and so which key and text, is the window's
+  reading of the card. The server doesn't read the card's trouble, only its scope.
+- **The owner's stop is final:** a retry (`owner_stopped`, 409) and an Ops delivery refuse a card
+  whose newest non-thread run, for Ops of a Bot other than Ops, ended after its owner stopped it.
+  The server reads that from the run's session's newest `bot_episodes` row
+  (`bot_episodes.owner_stopped`): `cancelled` is a stop, and a Bot whose history was pruned past
+  the run counts as stopped. The recorder writes a turn cut by a `requested` close as `cancelled`.
+  `rows_for_bot` sends the same fact as `stopped`, so the window agrees. Nothing is written to the
+  card, so the rule holds after a restart.
+- **The claim timer:** a task run bound to a session that starts no turn within `CLAIM_START_S`
+  ends, as a claim does (`card_run`, a fresh task bind that is not a replay), so a window that
+  claimed a card and never opened its chat leaves a stopped card the retry can take.
+- **Not the card's text:** the healer writes no card. Ops's one move is its own, in the vault, under
+  the vault's permission rules and the card-run fence.
 
 #### Worker chats
 

@@ -8,7 +8,9 @@ learning run reads, bounded, only while it runs (`bot_excerpts`).
 
 `EpisodeRecorder` folds the session envelopes of the sessions it watches (each Bot session is
 watched from its spawn, `BotLearning.fence`) and writes a row when a turn ends, in a worker thread.
-`EpisodeStore` is the SQL; its methods block.
+A turn the owner cuts by closing its session (`session.closed` with reason `requested`) is written
+as `cancelled`, since its `turn.done` may never arrive. `EpisodeStore` is the SQL; its methods
+block. `owner_stopped` reads from those rows which card-run sessions the owner stopped.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ import logging
 import sqlite3
 import threading
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -248,6 +250,36 @@ class EpisodeStore:
             )
 
 
+def owner_stopped(
+    connection: sqlite3.Connection, bot_id: str, runs: Mapping[str, str]
+) -> frozenset[str]:
+    """The sessions of `runs` (session id to the `started_at` of its card run) whose last turn the
+    owner cut: a session whose newest episode under `bot_id` (by `finished_at`, then
+    `episode_id`) is `cancelled`. A session with no episode counts only when the Bot's history may
+    have been pruned past its run: the Bot holds `MAX_EPISODES_PER_BOT` rows and the oldest
+    finished after that run started (unknown reads as stopped, the safe side). At most two
+    statements, each on `bot_id` so the Bot's index serves it; a `sqlite3.Error` propagates."""
+    if not runs:
+        return frozenset()
+    newest: dict[str, str] = {}
+    marks = ",".join("?" * len(runs))
+    for session_id, status in connection.execute(
+        f"SELECT session_id,status FROM bot_episodes WHERE bot_id=? AND session_id IN ({marks}) "
+        "ORDER BY finished_at DESC,episode_id DESC",
+        (bot_id, *runs),
+    ):
+        newest.setdefault(session_id, status)
+    stopped = {session_id for session_id, status in newest.items() if status == "cancelled"}
+    unknown = runs.keys() - newest.keys()
+    if unknown:
+        count, oldest = connection.execute(
+            "SELECT count(*),min(finished_at) FROM bot_episodes WHERE bot_id=?", (bot_id,)
+        ).fetchone()
+        if count >= MAX_EPISODES_PER_BOT:
+            stopped |= {session_id for session_id in unknown if oldest > runs[session_id]}
+    return frozenset(stopped)
+
+
 @dataclass
 class _Live:
     info: SessionInfo
@@ -301,25 +333,31 @@ class EpisodeRecorder:
             live = self._live.get(session_id)
             if live is None:
                 return
+            data = envelope.get("data") or {}
             if kind == "session.closed":
                 del self._live[session_id]
-                return
-            data = envelope.get("data") or {}
-            if kind == "turn.started":
-                live.started_at, live.tools, live.sources = stamp(self._now()), 0, set()
-                return
-            if kind == "tool.started" and live.started_at is not None:
-                live.tools += 1
-                source = taint_source(data.get("tool"))
-                if source is not None:
-                    live.sources.add(source)
-                    live.tainted = True
-                return
-            if kind != "turn.done" or live.started_at is None:
-                return
-            status = data.get("status")
-            if status not in ("success", "cancelled", "error"):
-                status = "error"
+                # A close the owner asked for cuts the turn that was running: its `turn.done` may
+                # never arrive (the driver is dropped first), so write it here as `cancelled`.
+                # Any other close, or one with no turn running, writes nothing.
+                if data.get("reason") != "requested" or live.started_at is None:
+                    return
+                status = "cancelled"
+            else:
+                if kind == "turn.started":
+                    live.started_at, live.tools, live.sources = stamp(self._now()), 0, set()
+                    return
+                if kind == "tool.started" and live.started_at is not None:
+                    live.tools += 1
+                    source = taint_source(data.get("tool"))
+                    if source is not None:
+                        live.sources.add(source)
+                        live.tainted = True
+                    return
+                if kind != "turn.done" or live.started_at is None:
+                    return
+                status = data.get("status")
+                if status not in ("success", "cancelled", "error"):
+                    status = "error"
             finished = self._now()
             started = parse_stamp(live.started_at)
             episode = Episode(

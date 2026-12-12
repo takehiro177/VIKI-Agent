@@ -266,24 +266,70 @@ export function runStopped(
   );
 }
 
-function endedAtMs(view: CardRunView): number {
-  return view.run.ended_at === null ? Number.POSITIVE_INFINITY : Date.parse(view.run.ended_at);
+function endedAtMs(view: CardRunView | undefined): number {
+  return view?.run.ended_at ? Date.parse(view.run.ended_at) : Number.POSITIVE_INFINITY;
 }
 
-/** Stopped cards (todo/working lanes only, `runStopped` each against its newest run in `runs`),
- * oldest `ended_at` first. */
+/** The keyed session ids (`cardStarts.keyedSession`) of a card's current start key and retry key;
+ * null while a key is not hashed yet. */
+export interface StartKeys {
+  start: string | null;
+  retry: string | null;
+}
+
+/** Whether a card is stopped: no run on it is live, and its worker run has ended. `w` is the card's worker run
+ * (`cardChecks.workerRun`), `live` says some run on the card is live, `keys` the start and retry
+ * keyed sessions (null while unknown, which counts as stopped). A todo card with a hand-off marker
+ * is stopped only when `w` ran under one of the keys; otherwise T2 starts it. A todo card with a
+ * `waits:` line is never stopped: a retry is a start, and starts need their waits met. */
+export function cardStopped(
+  card: KanbanCard,
+  w: CardRunView | null,
+  live: boolean,
+  modifiedS: number | undefined,
+  read: CardRead | null | undefined,
+  keys: StartKeys | null,
+): boolean {
+  if (live || w === null || w.run.state !== "ended" || w.run.ended_at === null) return false;
+  if (card.status !== "todo" && card.status !== "working") return false;
+  if (modifiedS === undefined || modifiedS > Date.parse(w.run.ended_at) / 1000) return false;
+  if (card.status === "working") return true;
+  if (read) {
+    const waits = waitsLine(read.source);
+    if (waits.names.length > 0 || waits.unreadable) return false;
+  }
+  if (!read || handOffSeat(read.source) === null) return true;
+  if (keys === null || keys.start === null || keys.retry === null) return true;
+  const session = w.run.session_id;
+  return session !== undefined && (session === keys.start || session === keys.retry);
+}
+
+/** Which todo and working cards the heal view calls stopped (`stopped`), and which of those are
+ * `away`: waiting on a retry or Ops, so out of Needs you. */
+export interface StopRule {
+  stopped: ReadonlySet<string>;
+  away: ReadonlySet<string>;
+}
+
+/** Stopped cards (todo/working lanes only), oldest `ended_at` first. With `rule`: those in
+ * `rule.stopped`, not in `rule.away`, whose newest run in `runs` is not live. Without it:
+ * `runStopped` each against its newest run in `runs`. */
 export function kanbanStopped(
   lanes: readonly KanbanLane[],
   listing: KanbanListing,
   runs: ReadonlyMap<string, CardRunView>,
   bodies?: ReadonlyMap<string, CardRead>,
+  rule?: StopRule,
 ): KanbanCard[] {
   const laneCards = (id: KanbanLaneId) => lanes.find((lane) => lane.id === id)?.cards ?? [];
-  const stopped: { card: KanbanCard; view: CardRunView }[] = [];
+  const stopped: { card: KanbanCard; view: CardRunView | undefined }[] = [];
   for (const card of [...laneCards("todo"), ...laneCards("working")]) {
     const view = runs.get(card.ref);
-    if (view && runStopped(card, view, listing.modified.get(card.ref), bodies?.get(card.ref)))
-      stopped.push({ card, view });
+    const is = rule
+      ? rule.stopped.has(card.ref) && !rule.away.has(card.ref) && view?.run.state !== "live"
+      : view !== undefined &&
+        runStopped(card, view, listing.modified.get(card.ref), bodies?.get(card.ref));
+    if (is) stopped.push({ card, view });
   }
   return stopped.sort((a, b) => endedAtMs(a.view) - endedAtMs(b.view)).map((entry) => entry.card);
 }
@@ -303,7 +349,8 @@ export interface NeedsYouSet {
  * times for ordering, so an edited card keeps its place. A review card whose newest run is a live
  * check or fix is the Checker's or its worker's to finish right now, not the owner's: it goes to
  * `held`, out of `cards`, until it needs the owner again (a kept PASS/FAIL verdict, or no run at
- * all, still counts as usual). */
+ * all, still counts as usual). `rule` (the heal view's `StopRule`) replaces `runStopped` for the
+ * `stopped` list. */
 export function needsYouSet(
   lanes: readonly KanbanLane[],
   listing: KanbanListing,
@@ -311,6 +358,7 @@ export function needsYouSet(
   waitingSince?: ReadonlyMap<string, number>,
   asking?: ReadonlySet<string>,
   bodies?: ReadonlyMap<string, CardRead>,
+  rule?: StopRule,
 ): NeedsYouSet {
   const waiting = kanbanNeedsYou(lanes, {
     ...listing,
@@ -343,7 +391,7 @@ export function needsYouSet(
   return {
     cards,
     held,
-    stopped: kanbanStopped(lanes, listing, runs, bodies),
+    stopped: kanbanStopped(lanes, listing, runs, bodies, rule),
     asking: askingCards,
   };
 }
