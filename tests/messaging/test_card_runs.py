@@ -12,6 +12,7 @@ import pytest
 
 from viki_agent.automation.routines import stamp
 from viki_agent.messaging import card_runs
+from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
 
@@ -686,11 +687,11 @@ def test_prune_deletes_ended_check_and_fix_rows_once_no_others_remain(
 ) -> None:
     workspace_id = _id()
     with store._connection(write=True) as connection:
-        old_task = _seed(  # an older task run of the card whose newest task run is `live`
+        old_task = _seed(  # an older routine run of the card whose newest task run is `live`
             connection,
             workspace_id=workspace_id,
             card_key="f" * 64,
-            kind="task",
+            kind="routine",
             state="ended",
             ended_at=_at(0),
         )
@@ -941,6 +942,72 @@ def test_prune_keeps_the_newest_task_row_of_a_card_with_no_link(store: SessionSt
     for gone in (old_first, old_second, thread, linked_first, linked_second, tied_low):
         assert gone["run_id"] not in remaining
     assert all(item["run_id"] in remaining for item in filler)
+
+
+def test_prune_keeps_a_vault_cards_newest_ended_task_row_while_a_newer_claim_is_live(
+    store: SessionStore,
+) -> None:
+    """A newer live task row (a claim `unclaim` can delete) does not free the older ended one:
+    only a newer ended task row does, so the card keeps a record that it started."""
+    workspace_id = _id()
+    card, freed = "a" * 64, "b" * 64
+    with store._connection(write=True) as connection:
+        kept = _seed(
+            connection,
+            workspace_id=workspace_id,
+            card_key=card,
+            kind="task",
+            state="ended",
+            started_at=_at(-1),
+            ended_at=_at(0),  # earlier than `old`, so prune reaches it first
+        )
+        live = _seed(
+            connection,
+            workspace_id=workspace_id,
+            card_key=card,
+            kind="task",
+            state="live",
+            started_at=_at(2),
+            ended_at=None,
+        )
+        old = _seed(
+            connection,
+            workspace_id=workspace_id,
+            card_key=freed,
+            kind="task",
+            state="ended",
+            started_at=_at(0),
+            ended_at=_at(1),
+        )
+        newer = _seed(
+            connection,
+            workspace_id=workspace_id,
+            card_key=freed,
+            kind="task",
+            state="ended",
+            started_at=_at(2),
+            ended_at=_at(3),
+        )
+        for i in range(card_runs.MAX_CARD_RUNS - 3):
+            _seed(
+                connection,
+                workspace_id=workspace_id,
+                card_key=f"{i + 16:064x}",
+                kind="routine",
+                state="ended",
+                ended_at=_at(1000 + i),
+            )
+        card_runs.prune(connection, workspace_id)
+        remaining = {
+            item["run_id"]
+            for item in connection.execute(
+                "SELECT run_id FROM card_runs WHERE workspace_id=?", (workspace_id,)
+            ).fetchall()
+        }
+    assert kept["run_id"] in remaining
+    assert live["run_id"] in remaining
+    assert newer["run_id"] in remaining
+    assert old["run_id"] not in remaining
 
 
 # --- bind_routine ---
@@ -1413,10 +1480,39 @@ def test_rows_for_bot_is_scoped_to_the_bot(store: SessionStore) -> None:
     assert rows == []
 
 
+def _turn_ended(store: SessionStore, bot: dict[str, Any], session_id: str, status: str) -> None:
+    """One recorded turn of `session_id` under `bot`, as the Bot learning recorder writes it."""
+    EpisodeStore(store).record(
+        Episode(
+            _id(),
+            bot["workspace_id"],
+            bot["bot_id"],
+            session_id,
+            "task",
+            _at(1),
+            _at(2),
+            cast(Any, status),
+            False,
+            0,
+            (),
+            False,
+        )
+    )
+
+
 def test_rows_for_bot_keys_match_exactly(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
-        seeded = _seed(connection, bot_id=bot["bot_id"], card_key="a" * 64)
+        seeded = _seed(
+            connection,
+            bot_id=bot["bot_id"],
+            card_key="a" * 64,
+            state="ended",
+            started_at=_at(0),
+            ended_at=_at(3),
+        )
+    _turn_ended(store, bot, seeded["session_id"], "cancelled")
+    with store._connection() as connection:
         rows = card_runs.rows_for_bot(connection, bot["bot_id"])
     assert set(rows[0]) == {
         "ref",
@@ -1427,8 +1523,136 @@ def test_rows_for_bot_keys_match_exactly(store: SessionStore) -> None:
         "started_at",
         "ended_at",
         "session_id",
+        "starts",
+        "stopped",
     }
     assert rows[0]["session_id"] == seeded["session_id"]
+
+
+def test_rows_for_bot_marks_a_run_its_owner_stopped(store: SessionStore) -> None:
+    seeded: dict[str, dict[str, Any]] = {}
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        for letter, kind, state in (
+            ("a", "task", "ended"),
+            ("b", "task", "ended"),
+            ("c", "task", "live"),
+            ("d", "thread", "ended"),
+            ("e", "task", "ended"),
+            ("f", "check", "ended"),
+        ):
+            seeded[letter] = _seed(
+                connection,
+                workspace_id=bot["workspace_id"],
+                bot_id=bot["bot_id"],
+                card_key=letter * 64,
+                ref=f"kanban/{letter}.md",
+                kind=kind,
+                review_key="d" * 64 if kind == "check" else None,
+                thread_id=_id() if kind == "thread" else None,
+                state=state,
+                started_at=_at(0),
+                ended_at=_at(3) if state == "ended" else None,
+            )
+    for letter, status in (
+        ("a", "cancelled"),
+        ("b", "success"),
+        ("c", "cancelled"),
+        ("d", "cancelled"),
+        ("f", "cancelled"),
+    ):
+        _turn_ended(store, bot, seeded[letter]["session_id"], status)
+    with store._connection() as connection:
+        rows = card_runs.rows_for_bot(connection, bot["bot_id"])
+    by_ref = {row["ref"]: row for row in rows}
+    assert by_ref["kanban/a.md"]["stopped"] is True
+    assert by_ref["kanban/f.md"]["stopped"] is True  # any ended run but a thread, not only a task
+    for letter in "bcde":  # a success, a live run, a thread, no episode (history is whole)
+        assert "stopped" not in by_ref[f"kanban/{letter}.md"], letter
+
+
+def test_rows_for_bot_caps_starts_at_max_card_runs(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        for i in range(card_runs.MAX_CARD_RUNS + 1):
+            _seed(
+                connection,
+                workspace_id=bot["workspace_id"],
+                bot_id=bot["bot_id"],
+                card_key="a" * 64,
+                kind="task",
+                state="ended",
+                started_at=_at(i),
+                ended_at=_at(i + 1),
+            )
+        rows = card_runs.rows_for_bot(connection, bot["bot_id"])
+    assert rows[0]["starts"] == card_runs.MAX_CARD_RUNS
+
+
+def test_rows_for_bot_counts_each_cards_task_rows_as_starts(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        other = _bot(connection, workspace_id=bot["workspace_id"])
+        for i in range(3):
+            _seed(
+                connection,
+                workspace_id=bot["workspace_id"],
+                bot_id=bot["bot_id"],
+                card_key="a" * 64,
+                ref="kanban/a.md",
+                kind="task",
+                state="ended",
+                started_at=_at(i),
+                ended_at=_at(i + 1),
+            )
+        # A thread row hides the newest run's kind but not the card's start count.
+        _seed(
+            connection,
+            workspace_id=bot["workspace_id"],
+            bot_id=bot["bot_id"],
+            card_key="a" * 64,
+            ref="kanban/a.md",
+            kind="thread",
+            thread_id=_id(),
+            state="ended",
+            started_at=_at(5),
+            ended_at=_at(6),
+        )
+        _seed(
+            connection,
+            workspace_id=bot["workspace_id"],
+            bot_id=other["bot_id"],
+            card_key="a" * 64,
+            ref="kanban/a.md",
+            kind="task",
+            state="ended",
+            started_at=_at(7),
+            ended_at=_at(8),
+        )
+        _seed(
+            connection,
+            workspace_id=bot["workspace_id"],
+            bot_id=bot["bot_id"],
+            card_key="b" * 64,
+            ref="kanban/b.md",
+            kind="task",
+            started_at=_at(9),
+        )
+        _seed(
+            connection,
+            workspace_id=bot["workspace_id"],
+            bot_id=bot["bot_id"],
+            card_key="c" * 64,
+            ref="kanban/c.md",
+            kind="thread",
+            thread_id=_id(),
+            started_at=_at(10),
+        )
+        rows = card_runs.rows_for_bot(connection, bot["bot_id"])
+    by_ref = {row["ref"]: row for row in rows}
+    assert by_ref["kanban/a.md"]["starts"] == 3  # this Bot's task rows only
+    assert by_ref["kanban/b.md"]["starts"] == 1
+    assert "starts" not in by_ref["kanban/c.md"]
 
 
 def test_rows_for_bot_per_bot_read_searches_the_bot_index(store: SessionStore) -> None:

@@ -24,8 +24,8 @@
  * only keeps one window from asking twice.
  *
  * A card with the hand-off marker starts under `keyedSession` of the SHA-256 of its state text
- * (`stateText`); the runner hashes each state text and each waited review card's Handoff text once
- * (one cache for both) and derives each keyed session once, and renders again when one lands. A
+ * (`stateText`); `useStartKeys` hashes each state text and each waited review card's Handoff text once
+ * (one cache for both) and derives each keyed session once, and the runner renders again when one lands. A
  * card starts only once its key and session are derived.
  *
  * The session id an attempt used is kept with that memory, with its message, and passed again on a
@@ -38,12 +38,10 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BotsApi } from "../../clients/messaging/botsApi";
-import { reviewKey } from "./cardChecks";
 import {
   attemptId,
   isLiveAutoClaim,
   type KeptStart,
-  keyedSession,
   nameOf,
   type StartAction,
   type StartMessage,
@@ -53,6 +51,7 @@ import {
 import { cardWaits, handOffSeat, handoffKeyText } from "./kanbanBody";
 import { cardRuns, type KanbanListing, kanbanLanes } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
+import { useStartKeys } from "./useStartKeys";
 
 /** `held` is a busy answer that holds for every card (`auto_held`, `auto_full`): it keeps the
  * session id like `busy` and also stops the pass for that listing. */
@@ -133,12 +132,6 @@ export function CardStartRunner({
   const inFlight = useRef(false);
   // A busy attempt's id, with the listing it was decided from: tried again once a newer read lands.
   const busy = useRef(new Map<string, KanbanListing>());
-  // SHA-256 of each state text and waited review text, and the keyed session of each attempt id;
-  // each is derived once (`hashing` and `deriving` hold the ones in flight).
-  const [hashes, setHashes] = useState<ReadonlyMap<string, string>>(new Map());
-  const [derived, setDerived] = useState<ReadonlyMap<string, string>>(new Map());
-  const hashing = useRef(new Set<string>());
-  const deriving = useRef(new Set<string>());
   // The listing a `held` answer stopped the pass on; asked again on a newer read or the retry.
   const held = useRef<KanbanListing | null>(null);
   // The one pending retry of busy attempts, with the listing of the read it was armed on.
@@ -197,40 +190,8 @@ export function CardStartRunner({
     return { texts, sessionFor };
   }, [ready, lanes]);
 
-  // One hash per text and one derived session per attempt not cached or pending yet.
-  useEffect(() => {
-    for (const text of texts) {
-      if (hashes.has(text) || hashing.current.has(text)) continue;
-      hashing.current.add(text);
-      void reviewKey(text).then(
-        (key) => {
-          hashing.current.delete(text);
-          if (signalRef.current?.aborted === false)
-            setHashes((prev) => (prev.has(text) ? prev : new Map(prev).set(text, key)));
-        },
-        () => {
-          hashing.current.delete(text);
-        },
-      );
-    }
-    for (const { ref, text } of sessionFor) {
-      const key = hashes.get(text);
-      if (key === undefined) continue;
-      const id = attemptId(workspaceId, ref, key);
-      if (derived.has(id) || deriving.current.has(id)) continue;
-      deriving.current.add(id);
-      void keyedSession(workspaceId, ref, key).then(
-        (session) => {
-          deriving.current.delete(id);
-          if (signalRef.current?.aborted === false)
-            setDerived((prev) => (prev.has(id) ? prev : new Map(prev).set(id, session)));
-        },
-        () => {
-          deriving.current.delete(id);
-        },
-      );
-    }
-  });
+  // SHA-256 of each state text and waited review text, and the keyed session of each attempt id.
+  const { hashes, derived } = useStartKeys(workspaceId, texts, sessionFor);
 
   // At most one launch in flight; the first attempt not tried yet. Attempts that are dead or busy on
   // this same read are passed over before the cap, so they do not hold one of its slots.

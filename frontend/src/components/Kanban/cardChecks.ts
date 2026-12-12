@@ -12,7 +12,7 @@
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import { teamRoster } from "../Bots/team";
 import { type CardBody, type CardRead, newestHandoff } from "./kanbanBody";
-import { type KanbanCard, wakeTarget } from "./kanbanCards";
+import { type CardRunView, type KanbanCard, wakeTarget } from "./kanbanCards";
 
 /**
  * SHA-256 hex of `text`'s UTF-8 bytes: the review key, hashed from the
@@ -45,14 +45,14 @@ export interface CardCheckEntry {
 
 type CheckNote = "capped" | "missing" | "no_worker" | null;
 
-interface RunEntry {
+export interface RunEntry {
   bot: BotRow;
   run: BotCardRun;
 }
 
 /** Every Bot's own run for `ref`, this workspace only (a Bot carries at most one per card, so
  * this is at most one entry per Bot). */
-function runsForRef(bots: readonly BotRow[], workspaceId: string, ref: string): RunEntry[] {
+export function runsForRef(bots: readonly BotRow[], workspaceId: string, ref: string): RunEntry[] {
   const out: RunEntry[] = [];
   for (const bot of bots) {
     if (bot.workspace_id !== workspaceId) continue;
@@ -61,6 +61,20 @@ function runsForRef(bots: readonly BotRow[], workspaceId: string, ref: string): 
     }
   }
   return out;
+}
+
+/** W, the card's worker run: the newest entry by `started_at` that is not a thread run, leaving
+ * out the Ops Bot's runs unless the card is owned by `ops` (card protocol "Stopped"). It lives here
+ * because `kanbanCards.ts` importing this file would close a cycle through `wakeTarget`. */
+export function workerRun(
+  card: KanbanCard,
+  entries: readonly RunEntry[],
+  opsBotId: string | null,
+): CardRunView | null {
+  const ownsOps = card.owners.includes("ops");
+  return newestOf(
+    entries.filter(({ bot, run }) => run.kind !== "thread" && (ownsOps || bot.bot_id !== opsBotId)),
+  );
 }
 
 /** The single newest entry by `started_at`, across every kind and Bot, or null when none. */
@@ -142,9 +156,11 @@ function decide(entry: CardCheckEntry, bots: readonly BotRow[], workspaceId: str
   if (fixEntry) return NOTHING;
   if (checkEntry.run.fixes >= 2) return { action: null, note: "capped" };
 
-  const seatBot = teamRoster(bots, workspaceId).seats.find(
-    (s) => s.seat.seat === handoff.seat,
-  )?.bot;
+  // An Ops hand-off is a repair, not the worker's: the fix goes to the card's owner Bot.
+  const seatBot =
+    handoff.seat === "ops"
+      ? undefined
+      : teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === handoff.seat)?.bot;
   const bot = seatBot ?? botOf(wakeTarget(card.owners, bots, workspaceId));
   if (!bot) return { action: null, note: "no_worker" };
   return { action: { kind: "fix", ref: card.ref, reviewKey: key, bot }, note: null };

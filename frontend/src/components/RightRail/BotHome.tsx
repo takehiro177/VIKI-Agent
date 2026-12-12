@@ -11,7 +11,9 @@ import type { HealthRead, ProjectGroup, ProjectsTimers, PullRead } from "../../s
 import type { VaultApi } from "../../state/vaultApi";
 import { RECEIPT_LABELS } from "../Bots/BotChatActivity";
 import type { BotStatus } from "../Bots/botStatus";
-import { botName } from "../Bots/team";
+import { botName, teamRoster } from "../Bots/team";
+import { runsForRef, workerRun } from "../Kanban/cardChecks";
+import type { HealView } from "../Kanban/cardHeals";
 import { KanbanNeedsYou, type NeedsYouItem } from "../Kanban/KanbanNeedsYou";
 import type { KanbanViewProps } from "../Kanban/KanbanView";
 import {
@@ -117,6 +119,8 @@ export interface BotHomeProps {
   labelOf?: (sessionId: string) => string | null;
   /** The pull-request poll's timers; a test passes its own. */
   timers?: ProjectsTimers;
+  /** The heal runner's view: a stopped card it is healing leaves Needs you; without it, today's rule. */
+  heal?: HealView | null;
 }
 
 interface FrameProps {
@@ -237,6 +241,7 @@ function BotHomeRead({
   nextRuns = [],
   labelOf,
   timers,
+  heal,
 }: BotHomeProps & { api: NonNullable<BotHomeProps["api"]> }): ReactElement {
   const { state, bots, request } = useKanbanRead({
     api,
@@ -289,8 +294,17 @@ function BotHomeRead({
   const lanes = ready ? kanbanLanes(ready.listing, ready.items, nowMs ?? Date.now()) : [];
   const runs = cardRuns(bots, workspaceId);
   const fresh = bots.find((row) => row.bot_id === bot.bot_id) ?? bot;
+  const rule = heal?.workspaceId === workspaceId ? heal : undefined;
+  // With a heal view a stopped card's run is its worker run (an Ops run is not the one that stopped).
+  const opsBotId = rule
+    ? (teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === "ops")?.bot?.bot_id ?? null)
+    : null;
+  const stoppedRun = (card: KanbanCard) =>
+    rule
+      ? (workerRun(card, runsForRef(bots, workspaceId, card.ref), opsBotId) ?? undefined)
+      : runs.get(card.ref);
   const set: NeedsYouSet = ready
-    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies)
+    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies, rule)
     : { cards: [], held: [], stopped: [], asking: [] };
   const seat = botSeat(fresh, bots.length > 0 ? bots : [bot], workspaceId);
   const groups = botCardGroups({ lanes, set, runs, botId: bot.bot_id, seat });
@@ -379,7 +393,7 @@ function BotHomeRead({
 
   function needsItem(card: KanbanCard): NeedsYouItem {
     const target = wakeTarget(card.owners, bots, workspaceId);
-    const stoppedBot = stoppedRefs.has(card.ref) ? runs.get(card.ref)?.bot : undefined;
+    const stoppedBot = stoppedRefs.has(card.ref) ? stoppedRun(card)?.bot : undefined;
     const askingRun = askingRefs.has(card.ref) ? runs.get(card.ref) : undefined;
     const worktree = work ? worktrees.get(card.ref) : undefined;
     const auto = autoWords(card.ref);
@@ -413,7 +427,7 @@ function BotHomeRead({
    * carries the refusal's words in the `resume_failed` notice. */
   async function resumeItem(item: NeedsYouItem): Promise<void> {
     if (resumingRef.current) return;
-    const view = runs.get(item.card.ref);
+    const view = stoppedRun(item.card);
     if (!view) return;
     const target = onStartCard ? startTarget(item.card, bots, workspaceId) : null;
     const starting = target?.kind === "start" ? target : null;

@@ -1129,18 +1129,17 @@ async def test_a_bound_launch_check_refuses_start_before_any_write(
     assert (await line.start(auto=auto))["made"] is True
 
 
-@pytest.mark.parametrize("case", ["given_back", "given_back_auto", "given_back_ended"])
+@pytest.mark.parametrize("case", ["given_back", "given_back_auto"])
 async def test_a_given_back_claim_is_not_a_start(copies: Copies, line: Line, case: str) -> None:
-    """The window gives back a claim whose chat didn't open, in a protected vault: its task run
-    goes, in any state, its copy and link stay and the card is forgotten as started by itself,
-    so the card reads never started and the next automatic Start of a fresh session is admitted
-    and reuses the copy, which that session reaches (AC-4)."""
+    """The window gives back a live claim whose chat didn't open, in a protected vault: its task
+    run goes, its copy and link stay and the card is forgotten as started by itself, so the card
+    reads never started and the next automatic Start of a fresh session is admitted and reuses
+    the copy, which that session reaches (AC-4). A claim the watch already ended is no longer
+    given back: `test_unclaim_keeps_an_ended_claim_as_the_cards_start_record`."""
     line.switch()
     copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.wid)
     first = ident()
     started = await line.start(first, auto=case == "given_back_auto")
-    if case == "given_back_ended":  # the claim already ended, as the watch ends it
-        line.end_runs()
     kept = (copies.rows(), copies.bindings(), line.links())
     assert await line.unclaim(first) is True
     assert line.runs() == []

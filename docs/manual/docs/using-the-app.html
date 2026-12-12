@@ -729,7 +729,7 @@ start from now on; open chats keep theirs. A shared project shows <strong>Shared
 its page header. Untrusting or removing a project stops sharing it.</li>
 <li><strong>Bots work on their own:</strong> off by default. When it is on, a todo code card with this project&#x27;s
 tag starts by itself while a VIKI Agent window is open on the vault, at most 2 at once; a
-stopped card waits for your Start. A card whose owner seat no Bot works says so, with <strong>Open Bots</strong>. The Engineer, Checker and fix
+a stopped card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn&#x27;t unstick, or any once Ops has had 6 cards that day, waits for you. A card whose owner seat no Bot works says so, with <strong>Open Bots</strong>. The Engineer, Checker and fix
 sessions of this project&#x27;s code cards run in auto mode, so Claude Code&#x27;s auto mode decides most
 of their commands instead of you (see <a href="#kanban">Kanban</a>). The push guard refuses pushes and
 GitHub changes in the spellings it recognises; it is a guard rail, so protect important branches
@@ -1699,7 +1699,7 @@ project or vault, so this auto-mode chat can&#x27;t continue&quot;, unless your 
 <p>In that project a card can also start by itself. While a VIKI Agent window is open on the vault, a
 todo code card with exactly one <code>project/&lt;slug&gt;</code> tag of that project, starts
 within about a minute. At most 2 such cards run at once; your own <strong>Start</strong> clicks don&#x27;t count.
-Only a card that has never started does this: a stopped or failed card waits for your <strong>Start</strong>, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A
+Only a card that has never started does this: a stopped or failed card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn&#x27;t unstick, or any once Ops has had 6 cards that day, waits for you, and besides that that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A
 Bot-thread turn that names the card is not a start, so a card one Bot hands to another in a Bot
 thread still starts by itself. Decision&#x27;s <strong>Stop all</strong> stops the cards that started by themselves
 and holds new automatic starts for one check interval, and the plan-usage pause holds them too.

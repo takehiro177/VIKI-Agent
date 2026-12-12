@@ -30,7 +30,8 @@ export const CARD_TEXT_CAP = 200;
  * what it says keeps that read-then-Send step a true check: the preview and the sent text are
  * always the same string.
  *
- * `wakeThreadMessage`, `resumeThreadMessage`, `startThreadMessage`, `startPlainThreadMessage`,
+ * `wakeThreadMessage`, `resumeThreadMessage`, `resumePlainThreadMessage`, `opsThreadMessage`,
+ * `startThreadMessage`, `startPlainThreadMessage`,
  * `handoffThreadMessage`, `waitOverThreadMessage`, `checkThreadMessage` and `fixThreadMessage` are
  * the other such places: the owner never reads one of them before it is sent. A busy Bot's new task thread, a stopped card's Resume and a code card's Start are sent
  * unread by the owner's own choice (2026-11-28); the
@@ -57,12 +58,25 @@ export function cardMessage(ref: string, answer: CardAnswer, date: string): stri
   return visibleText(text).hidden ? null : text;
 }
 
+/** The eight troubles a stopped or stalled card can have; each has a `kanban.ops.<trouble>`
+ * sentence that `opsThreadMessage` puts in the Ops Bot's instruction line. */
+export type Trouble =
+  | "stalled"
+  | "no_bot"
+  | "waits_dead"
+  | "spent"
+  | "seat_locked"
+  | "check_capped"
+  | "check_missing"
+  | "unread";
+
 /** The catalog keys `refThreadMessage` may format: each puts the ref alone on its own JSON-string
  * line under a fixed instruction line, so a literal union (not the full `Key`) documents exactly
  * which rows share that one shape. */
 type RefThreadKey =
   | "kanban.wake.thread"
   | "kanban.wake.resume_thread"
+  | "kanban.wake.resume_plain_thread"
   | "kanban.wake.start_thread"
   | "kanban.wake.start_plain_thread"
   | "kanban.wake.handoff_thread"
@@ -120,6 +134,24 @@ export function wakeThreadMessage(ref: string, seated: boolean): string | null {
  * Bot, naming the card from its newest Handoff line. Same F11 rule as `wakeThreadMessage`. */
 export function resumeThreadMessage(ref: string, seated: boolean): string | null {
   return refThreadMessage("kanban.wake.resume_thread", ref, seated);
+}
+
+/** The text Kanban sends, unread, to Resume a stopped card with no project: as
+ * `resumeThreadMessage`, but told to work in the vault. Same F11 rule as `wakeThreadMessage`. */
+export function resumePlainThreadMessage(ref: string, seated: boolean): string | null {
+  return refThreadMessage("kanban.wake.resume_plain_thread", ref, seated);
+}
+
+/** The text Kanban sends, unread, to hand a troubled card to the Ops Bot: the trouble's
+ * `kanban.ops.<trouble>` sentence on the instruction line, the ref alone on its own line. Same
+ * cap and hidden-character refusals as `refThreadMessage` (F11). */
+export function opsThreadMessage(ref: string, trouble: Trouble): string | null {
+  if ([...ref].length > CARD_TEXT_CAP) return null;
+  const text = tf("kanban.wake.ops_thread", {
+    trouble: t(`kanban.ops.${trouble}`),
+    card: JSON.stringify(ref),
+  });
+  return visibleText(text).hidden ? null : text;
 }
 
 /** The text Kanban sends, unread, to Start a todo code card: the owner Bot's task thread in the

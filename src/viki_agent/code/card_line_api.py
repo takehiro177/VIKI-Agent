@@ -4,7 +4,11 @@ automatic start: `POST /api/v2/kanban/{vault_id}/start` (`CardLine.start`, 201),
 body takes an optional `auto`, exactly `true` when sent (else `invalid_body`): sent only for the
 window's automatic start, which `CardLine.start(auto=True)` admits by its own rules, and an
 optional `start_key` (a string; the service refuses any but a 64-digit lowercase hex key sent with
-`auto` whose derived session id is the body's `session_id`): a hand-off's keyed start.
+`auto` whose derived session id is the body's `session_id`): a hand-off's keyed start. A third
+optional key, `retry`, is exactly `true` when sent (else `invalid_body`): the window's automatic
+retry of a stopped card, whose `start_key` is the retry key (`CardLine.start(retry=True)` refuses
+a retry sent without `auto` and a key, `retry_early`, `retry_used` and `owner_stopped` (the
+card's last run ended after a turn its owner stopped) among its refusals).
 Publish's body takes the same optional `auto`, sent only for the window's automatic publish
 after a passed check, which `CardPublish.publish(auto=True)` pins by its own rules.
 
@@ -14,6 +18,10 @@ string, as Start's), and answers `{"codes": [...]}`
 in the cards' order: per card `CardLine.check`'s refusal code, or null when Start would claim (a
 code with no status here reads `unavailable`). It writes nothing. The give-back, `POST .../unclaim`
 (200), takes `{"ref", "session_id"}` and answers `{"unclaimed": bool}` (`CardLine.unclaim`).
+The delivery of a troubled card to the Ops Bot, `POST .../ops` (201, on the limiter Start shares),
+takes `{"ref", "bot_id", "session_id", "ops_key"}`, each a string, and answers `{"run_id"}`
+(`CardLine.hand_to_ops`, which refuses a session id other than the Ops key's, and adds `ops_busy`,
+`ops_capped`, `ops_given` and `owner_stopped` to the refusals).
 
 These are owner gates (`OWNER_GATES`): they answer only the window's own token and a request
 from a listed Origin, no `viki-agent` operation reaches them, and the coverage ratchet leaves
@@ -55,6 +63,7 @@ PUBLISH = "/api/v2/kanban/{vault_id}/publish"
 RELEASE = "/api/v2/kanban/{vault_id}/release"
 CHECK = "/api/v2/kanban/{vault_id}/check"
 UNCLAIM = "/api/v2/kanban/{vault_id}/unclaim"
+OPS = "/api/v2/kanban/{vault_id}/ops"
 # The routes only the window's own token opens, never a chat's `viki-agent` grant
 # (`tests/test_agent_cli_coverage.py` subtracts exactly these, beside the other owner gates).
 OWNER_GATES: frozenset[tuple[str, str]] = frozenset(
@@ -64,6 +73,7 @@ OWNER_GATES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/v2/kanban/{vault_id}/release"),
         ("POST", "/api/v2/kanban/{vault_id}/check"),
         ("POST", "/api/v2/kanban/{vault_id}/unclaim"),
+        ("POST", "/api/v2/kanban/{vault_id}/ops"),
     }
 )
 MAX_CARD_LINE_REQUESTS = 2
@@ -108,6 +118,12 @@ STATUS = {
             "card_started",
             "card_seat",
             "auto_budget",
+            "retry_early",
+            "retry_used",
+            "ops_busy",
+            "ops_capped",
+            "ops_given",
+            "owner_stopped",
             "auto_unchecked",
             "auto_moved",
             "auto_done",
@@ -167,6 +183,12 @@ MESSAGES = {
         "This card's code stays with the Bot whose worktree it uses, so it waits for your Start."
     ),
     "auto_budget": "This card has started 8 times, so it waits for your Start.",
+    "retry_early": "This card's run ended less than a minute ago.",
+    "retry_used": "This card was already tried again once.",
+    "ops_busy": "Ops is already working on a card.",
+    "ops_capped": "Ops has had 6 cards in the last day.",
+    "ops_given": "Ops already had this card in this state.",
+    "owner_stopped": "You stopped this card's run, so it waits for you.",
     "auto_unchecked": "This card waits for your Publish.",
     "auto_moved": "The card's branch moved after its check. It waits for your Publish.",
     "auto_done": "This check's work was published before.",
@@ -210,8 +232,9 @@ _START_BODY: dict[str, Callable[[Any], bool]] = {
     "session_id": _text,
     "auto": lambda value: value is True,
     "start_key": _text,
+    "retry": lambda value: value is True,
 }
-_START_OPTIONAL = frozenset({"auto", "start_key"})
+_START_OPTIONAL = frozenset({"auto", "start_key", "retry"})
 _PUBLISH_BODY: dict[str, Callable[[Any], bool]] = {
     "ref": _text,
     "worktree_id": _text,
@@ -248,6 +271,12 @@ def _cards(value: object) -> bool:
 
 _CHECK_BODY: dict[str, Callable[[Any], bool]] = {"cards": _cards}
 _UNCLAIM_BODY: dict[str, Callable[[Any], bool]] = {"ref": _text, "session_id": _text}
+_OPS_BODY: dict[str, Callable[[Any], bool]] = {
+    "ref": _text,
+    "bot_id": _text,
+    "session_id": _text,
+    "ops_key": _text,
+}
 
 
 def card_line_routes(
@@ -262,17 +291,21 @@ def card_line_routes(
 
     async def start(request: Request, vault_id: str) -> Response:
         body = await _body(request, _START_BODY, limit=MAX_BODY_BYTES, optional=_START_OPTIONAL)
+        # A retry reaches the service as sent: it refuses one without `auto` and a key.
+        extra: dict[str, Any] = {"retry": True} if "retry" in body else {}
         if "start_key" in body:  # a hand-off's keyed start: the service refuses it without auto
             started = await line.start(
                 vault_id, body["ref"], body["bot_id"], body["session_id"],
-                auto="auto" in body, start_key=body["start_key"],
+                auto="auto" in body, start_key=body["start_key"], **extra,
             )  # fmt: skip
         elif "auto" in body:  # the window's automatic start
             started = await line.start(
-                vault_id, body["ref"], body["bot_id"], body["session_id"], auto=True
+                vault_id, body["ref"], body["bot_id"], body["session_id"], auto=True, **extra
             )
         else:
-            started = await line.start(vault_id, body["ref"], body["bot_id"], body["session_id"])
+            started = await line.start(
+                vault_id, body["ref"], body["bot_id"], body["session_id"], **extra
+            )
         return json_response(started, 201)
 
     async def publish(request: Request, vault_id: str) -> Response:
@@ -316,6 +349,13 @@ def card_line_routes(
         return json_response(
             {"unclaimed": await line.unclaim(vault_id, body["ref"], body["session_id"])}
         )
+
+    async def ops(request: Request, vault_id: str) -> Response:
+        body = await _body(request, _OPS_BODY, limit=MAX_BODY_BYTES)
+        delivered = await line.hand_to_ops(
+            vault_id, body["ref"], body["bot_id"], body["session_id"], body["ops_key"]
+        )
+        return json_response(delivered, 201)
 
     def endpoint(
         perform: Callable[[Request, str], Coroutine[Any, Any, Response]],
@@ -375,4 +415,5 @@ def card_line_routes(
             endpoint(unclaim, anyio.CapacityLimiter(MAX_UNCLAIM_REQUESTS)),
             methods=["POST"],
         ),
+        Route(OPS, endpoint(ops), methods=["POST"]),
     ]

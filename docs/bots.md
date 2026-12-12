@@ -111,7 +111,9 @@ The core team has seven seats. Each starts from a job you can edit in its profil
   Kanban cards for the right seat, and routes rather than doing the work.
 - ![Ops icon](assets/bots/ops.svg) **Ops:** The flow manager. Restarts, re-routes or escalates a
   stuck card, and writes the standup and the weekly review from its own routine. It never does a
-  card's work and never judges it.
+  card's work and never judges it. VIKI Agent also hands it a card that is stuck in one of eight
+  ways (see [Kanban](#kanban)), with one move to make on it. It works one card at a time and takes
+  at most 6 cards a day.
 - ![Research icon](assets/bots/research.svg) **Research:** A specialist for sources, literature
   notes and research briefs.
 - ![Writer icon](assets/bots/writer.svg) **Writer:** A specialist for drafts you send or publish
@@ -1433,6 +1435,43 @@ run's card shows as stopped here even though nothing else changed; continuing th
 afterward, or reopening one you had closed, picks the run back up unless another run already holds
 the card.
 
+A stopped card first heals by itself where VIKI Agent starts cards by itself: a plain card needs
+its vault out of `bots.manual_vaults` (on by default, **Settings › Vault**), and a code card needs
+its project in `bots.auto_projects` (**Bots work on their own** in the project's **Settings**).
+While a VIKI Agent window is open on the vault, a stopped card tries once more in a new task chat
+of the Bot whose run stopped, about a minute after that run ended, unless you stopped it yourself.
+Each card gets one such retry, and the tile reads "Stopped · trying again in a minute" meanwhile.
+A card still stuck after that, or one that was stuck from the start, goes to the Ops Bot when a Bot
+holds the Ops seat, in one of eight ways, each with one move for Ops to make:
+
+- **Stopped twice:** its Bot stopped twice without finishing the card or handing it on.
+- **No Bot:** a To do card's `owner/<seat>` tag names a seat that no Bot works. A card with no owner
+  tag, or only `owner/owner`, is not stuck this way.
+- **Waiting on a dead card:** it waits for a card that is cancelled or missing.
+- **Started 8 times:** it was started 8 times without reaching review.
+- **Seat locked:** its code stays with the Bot whose worktree it uses, but it was handed to another
+  seat.
+- **Checker failed it three times.**
+- **Checker ended without a verdict.**
+- **Not readable:** Kanban cannot read its front matter.
+
+Ops takes one card at a time, at most 6 cards in 24 hours, and not a card owned by `owner/ops`. A card Ops
+already ran on, with no change to the card since, stays with you. The tile reads "Ops is
+unsticking it" while Ops works the card and "Ops couldn't unstick it" when Ops ran and the card is
+still stuck, or when an Ops delivery was refused or failed; **Open chat** stays on the tile under
+these notes. Ops's run on a code card that never started has no Bot worktree and runs in the vault.
+A stopped card whose retry is still ahead, or that Ops can take, leaves **Needs you**, and the
+heading's count, the tile badge and a Bot's **Home** count the same cards. It returns when the
+retry is used up, Ops couldn't unstick it, Ops has had 6 cards that day, or **Stop all** or the
+pause at Claude plan usage holds the start.
+
+A run you end yourself is final: **Stop** or closing the chat during a turn in the card's chat, or
+**Stop all**. The card stays stopped in **Needs you** with **Resume**, **Review as is** and
+**Cancel card**, with no retry and no Ops delivery, also after VIKI Agent restarts. Closing the
+chat after its turn ended isn't a stop. VIKI Agent tells by how the run's last turn ended, so a
+turn the app itself cuts, such as a routine closed mid-turn, can read as yours and wait for you. A
+**Stop all** while the Bot runs no turn stops nothing.
+
 In a vault that takes saves from VIKI Agent, choosing an option, or **Send answer** after a typed
 reply, **Approve**, or **Send back** after a note, saves the card at once, with the same checks as a
 note save: when the card changed since Kanban read it, the click saves nothing, Kanban says so and
@@ -1490,7 +1529,7 @@ In a project switched to **Bots work on their own** (project **Settings**), a ca
 itself. While a VIKI Agent window is open on the vault, a To do code card with exactly one
 `project/<slug>` tag of that project, starts within about a minute. At most 2 such
 cards run at once; **Start** clicks of your own don't count toward the 2. Only a card that has never
-started does this: a stopped or failed card waits for your **Start**, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A Bot-thread turn that names
+started does this, apart from the retry and the hand to Ops described above: a stopped or failed card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for your **Start**, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A Bot-thread turn that names
 the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In a vault switched to **Bots
 work on their own** (**Settings › Vault**, on by default), a To do vault card starts by itself the
 same way, and its task, check and fix chats run in auto mode. Code and vault cards share the limit
@@ -1650,6 +1689,10 @@ key made from the card's state (its newest Handoff lines, owners and waits), and
 each key start the card once, with at most 8 task runs per card. The server does not read the
 card to check the hand-off; the window decides, and those limits and the cap of 2 bind it (see
 [The card starter](security.md#the-card-starter)).
+
+One case stays out of reach of the retry and of Ops: VIKI Agent reads only each Bot's newest
+run per card, so when a newer Bot-thread run on a card hides that Bot's task run, VIKI Agent
+doesn't see the stopped run and the card gets no retry and no Ops delivery. Answer it yourself.
 
 Asking for a check means different things depending on where the work happens. In a Bot thread,
 the worker hands the card to Checker as a thread participant (see

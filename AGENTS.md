@@ -53,7 +53,7 @@ implemented one.
   governed by the bundled Magpie scope below.
 - Keep the process, authentication, Claude Code permission and privacy invariants below. Nothing
   allows a provider flag, a dependency, a dynamic driver loader or an automatic retry by
-  implication. A new integration needs its own compatibility evidence.
+  implication; the one retry it allows is a Kanban card's fresh start (see Product scope). A new integration needs its own compatibility evidence.
 - Model connections are capped at 8 and sealed with `protection` in the existing app settings
   document (`chat.llm_connections`). Only keys entered by the user in Providers are unsealed;
   no provider credential store is read or copied. Settings and diagnostics exports omit this
@@ -500,7 +500,9 @@ route or control only once it is implemented and tested. The read and wire contr
   check runs only through `desktop/updates.mjs`, asked by the server while `updates.check` is on
   or on **Check now**, which shows a notice and opens the releases page; self-install waits for
   signed builds per OS (ADR-055). No automatic respawn of `claude` or of a terminal and no
-  automatic turn retries (the browser WebSocket's reconnect backoff is the one exception). No
+  automatic turn retries (a Kanban card's one retry and an Ops delivery are fresh card starts, as
+  an automatic first start is, and neither follows a run its owner stopped; the browser
+  WebSocket's reconnect backoff is the one exception). No
   driver registry or plugin loader; the terminal agent list (`code/terminal_roster.py` `AGENTS`)
   is static data in the source, not read from disk or settings. A control that is not
   implemented must not claim a completed operation. Voice is optional.

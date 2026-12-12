@@ -26,8 +26,10 @@ import type {
   VaultMetadataItem,
   VaultSaveOutcome,
 } from "../../state/vaultApi";
+import { HANG_GUARD_MS } from "../../testing/hangGuard";
 import type { BotStatus } from "../Bots/botStatus";
 import { TEAM } from "../Bots/team";
+import type { HealView } from "../Kanban/cardHeals";
 import { KanbanView } from "../Kanban/KanbanView";
 import { wakeMessage, wakeThreadMessage } from "../Kanban/kanbanMessage";
 import type { KanbanWrite, WakeResult } from "../Kanban/useCardAnswer";
@@ -1332,5 +1334,75 @@ describe("BotHome lessons", () => {
     setup(closedApi(cards).api, { bot: ready(), botsApi: botsOf([ready()]), learningApi: l.api });
     await screen.findByText("<i>never</i>");
     expect(region().querySelector("i")).toBeNull();
+  });
+});
+
+describe("BotHome heal view", () => {
+  const REF = "kanban/w.md";
+  const guard = { timeout: HANG_GUARD_MS };
+  const worker = botNamed("Engineer", "engineer", {
+    card_runs: [
+      runOf({
+        ref: REF,
+        state: "ended",
+        started_at: new Date(2026, 10, 9, 23).toISOString(),
+        ended_at: new Date(2026, 10, 10, 0, 5).toISOString(),
+      }),
+    ],
+  });
+  // Ops ran on the card after the worker stopped: its ended run is the card's newest run.
+  const ops = botNamed("Ops", "ops", {
+    card_runs: [
+      runOf({
+        ref: REF,
+        state: "ended",
+        started_at: new Date(2026, 10, 10, 0, 10).toISOString(),
+        ended_at: new Date(2026, 10, 10, 0, 20).toISOString(),
+      }),
+    ],
+  });
+  const api: Api = {
+    entries: async () => ({
+      entries: [{ ref: REF, modified: new Date(2026, 10, 10, 0).getTime() / 1000 }],
+      partial: false,
+      partial_reasons: [],
+    }),
+    metadata: async () => batchOf([item(REF, { status: "working", tags: OWN })]),
+    note: async () => rawNote(cardSource("working")),
+  };
+  const view = (away: string[]): HealView => ({
+    workspaceId: "w1",
+    stopped: new Set([REF]),
+    away: new Set(away),
+    chips: new Map(),
+  });
+  const props = (heal: HealView | null | undefined, over: Partial<BotHomeProps> = {}) => ({
+    bot: worker,
+    botsApi: botsOf([worker, ops]),
+    write: null,
+    nowMs: new Date(2026, 10, 10, 1).getTime(),
+    ...(heal === undefined ? {} : { heal }),
+    ...over,
+  });
+
+  it("leaves a card in away out of Needs you and lists it again once it leaves away", async () => {
+    const onResume = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>();
+    const base = homeProps(api, props(view([REF]), { onResume }));
+    const home = render(<BotHome {...base} />);
+    await waitFor(() => expect(within(region()).queryByText(/Needs you/)).toBeNull(), guard);
+    await screen.findByText("w", undefined, guard);
+    expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull();
+    home.rerender(<BotHome {...base} heal={view([])} />);
+    expect(await screen.findByRole("button", { name: /Resume/ }, guard)).toBeTruthy();
+  });
+
+  it("resumes through the worker run's Bot, not an ended Ops run", async () => {
+    const onResume = vi
+      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .mockResolvedValue("thread");
+    setup(api, props(view([]), { onResume }));
+    fireEvent.click(await screen.findByRole("button", { name: /Resume/ }, guard));
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1), guard);
+    expect(onResume).toHaveBeenCalledWith(worker, REF);
   });
 });

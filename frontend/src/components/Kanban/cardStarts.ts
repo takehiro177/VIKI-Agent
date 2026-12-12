@@ -229,7 +229,7 @@ export function isLiveAutoClaim(run: BotCardRun): boolean {
 }
 
 /** Cards of this workspace with a live run that began as an automatic start, not counting `kept`. */
-function liveAutoCards(
+export function liveAutoCards(
   bots: readonly BotRow[],
   workspaceId: string,
   kept: ReadonlySet<string> | undefined,
