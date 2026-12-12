@@ -59,7 +59,7 @@ BAD_NOTE = "bad_note"
 
 _IDEA_KEYS = ("target", "steps", "draft", "facts", "note")
 _COUNT_NAMES = {"pulls": "pull requests"}
-_KIND_WORDS = {
+KIND_WORDS = {
     "chat": "chat",
     "terminal": "terminal",
     "limit": "plan window",
@@ -70,7 +70,7 @@ _KIND_WORDS = {
     "task": "task",
 }
 # Each (kind, flag) of `picture.FLAGS` in words; a line with any other pair is left out.
-_FLAG_WORDS = {
+FLAG_WORDS = {
     ("chat", "waiting"): "waiting for your answer",
     ("chat", "failed"): "failed and not opened",
     ("chat", "stalled"): "with no recent activity",
@@ -173,7 +173,7 @@ def build_digest(
     each open item; only registered names are counted. Deterministic; a digest that would pass
     `MAX_DIGEST` characters is built again with no line and no open type, so it has no target."""
     cands = list(served)
-    lines = [line for line in picture.lines if (line.kind, line.flag) in _FLAG_WORDS][:MAX_LINES]
+    lines = [line for line in picture.lines if (line.kind, line.flag) in FLAG_WORDS][:MAX_LINES]
     numbered = [(f"L{index}", line) for index, line in enumerate(lines, 1)]
     unserved = [
         (line_id, line)
@@ -208,7 +208,7 @@ def _digest(
     excerpts: list[str] = []
     for line_id, line in unserved:
         number = f" #{line.number}" if _is_int(line.number) else ""
-        parts.append(f"{line_id} {_KIND_WORDS[line.kind]}{number}, {_flag(line)}")
+        parts.append(f"{line_id} {KIND_WORDS[line.kind]}{number}, {_flag(line)}")
         ids[line_id] = line
         facts[line_id] = {}
         for index, sentence in enumerate(_fact_sentences(line, now), 1):
@@ -254,7 +254,7 @@ def _type_label(name: str) -> str:
 
 
 def _flag(line: PictureLine) -> str:
-    return _FLAG_WORDS[(line.kind, line.flag)]
+    return FLAG_WORDS[(line.kind, line.flag)]
 
 
 def _wait(line: PictureLine, now: datetime) -> str:
@@ -266,19 +266,19 @@ def _sees(line: PictureLine, now: datetime) -> str:
     count = ""
     if _is_int(line.count):
         count = f" ({line.count} of {line.total})" if _is_int(line.total) else f" ({line.count})"
-    return f"{_KIND_WORDS[line.kind]} {_flag(line)}{count}, for {_wait(line, now)}"
+    return f"{KIND_WORDS[line.kind]} {_flag(line)}{count}, for {_wait(line, now)}"
 
 
-def _sentence(line: PictureLine, now: datetime) -> str:
+def sentence(line: PictureLine, now: datetime) -> str:
     """The line's code sentence: its kind and flag words and how long it has waited."""
-    kind = _KIND_WORDS[line.kind]
+    kind = KIND_WORDS[line.kind]
     return f"{kind[:1].upper()}{kind[1:]} {_flag(line)}, for {_wait(line, now)}."
 
 
 def _fact_sentences(line: PictureLine, now: datetime) -> list[str]:
     """The line's facts in a fixed order: flag and wait; count of total; state; percent; and "has
     a chat" on a chat line. Never more than five."""
-    found = [_sentence(line, now)]
+    found = [sentence(line, now)]
     if _is_int(line.count):
         label = _COUNT_LABELS.get(line.kind) or _COUNT_LABELS.get(line.flag, "Count")
         total = f" of {line.total}" if _is_int(line.total) else ""
@@ -429,7 +429,8 @@ def idea_candidates(
     `words` are "kind" and "flag"; `facts` are "workspace_id" (the scope), "flag", "session" (the
     line's key), "line_kind" (a line that is not a chat), "sentence" (the line's code sentence at
     `now`), "cited", "note", "steps", "draft" and "open" (the line's own open action as a plain
-    mapping, None when it has none)."""
+    mapping, None when it has none). `rules_evidence` is the idea's shape (`_shape_evidence`), built
+    from code facts only: never the note or any other text the idea run wrote."""
     if picture is None or picture.scope != scope:
         return []
     record = action_registry.REGISTRY[overlap.IDEA]
@@ -437,19 +438,19 @@ def idea_candidates(
     found: list[Candidate] = []
     for idea in ideas:
         line = shown.get((idea.kind, idea.key, idea.flag, idea.since))
-        if line is None or line.since is None or (line.kind, line.flag) not in _FLAG_WORDS:
+        if line is None or line.since is None or (line.kind, line.flag) not in FLAG_WORDS:
             continue
         window = str(int(line.since.timestamp() // record.cooldown.total_seconds()))
         facts: dict[str, object] = {
             "workspace_id": scope,
             "flag": line.flag,
             "session": line.key,
-            "sentence": _sentence(line, now),
+            "sentence": sentence(line, now),
             "cited": list(idea.cited),
             "note": idea.note,
             "steps": list(idea.steps),
             "draft": idea.draft,
-            "open": _open_of(line),
+            "open": open_of(line),
         }
         if line.kind != "chat":
             facts["line_kind"] = line.kind
@@ -459,13 +460,13 @@ def idea_candidates(
                 type=overlap.IDEA,
                 title=record.title,
                 facts=facts,
-                words={"kind": _KIND_WORDS[line.kind], "flag": _flag(line)},
+                words={"kind": KIND_WORDS[line.kind], "flag": _flag(line)},
                 evidence=(),
                 related_chat=None,
                 related_ref=None,
                 deadline=None,
                 shown_elsewhere=(),
-                rules_evidence={},
+                rules_evidence=_shape_evidence(line, idea),
                 origin_session=None,
                 work_allowed=(),
             )
@@ -473,7 +474,26 @@ def idea_candidates(
     return found
 
 
-def _open_of(line: PictureLine) -> dict[str, str] | None:
+def _shape_evidence(line: PictureLine, idea: Idea) -> dict[str, object]:
+    """The idea's shape as `{"kind", "flag", "steps", "draft"}`: the line's kind and flag, the
+    idea's steps of `STEPS` as words in the fixed order open, draft, plan joined by a space, and
+    its draft id when it has a draft step on a chat line (a `DRAFTS` id), else None."""
+    draft = idea.draft
+    keeps = (
+        "draft" in idea.steps
+        and line.kind == "chat"
+        and isinstance(draft, str)
+        and draft in action_registry.DRAFTS
+    )
+    return {
+        "kind": line.kind,
+        "flag": line.flag,
+        "steps": " ".join(step for step in STEPS if step in idea.steps),
+        "draft": draft if keeps else None,
+    }
+
+
+def open_of(line: PictureLine) -> dict[str, str] | None:
     """The line's own open action as `{"type": ..., <ids>}`, or None when it has no `open_`
     action (`open_context` is not one: it needs a model call)."""
     action = line.action

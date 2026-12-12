@@ -29,6 +29,7 @@ from typing import Any, Protocol
 
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.conversations.drafts import require_private_store
+from viki_agent.decision_loop import rules
 from viki_agent.decision_loop.agenda import CLOSED_KEEP_DAYS
 from viki_agent.decision_loop.changes import MAX_CHANGES
 from viki_agent.decision_loop.contracts import (
@@ -62,6 +63,8 @@ _FEEDBACK_VALUES = (*FEEDBACK_SHOWN, *FEEDBACK_HELD)
 _COLUMNS = "episode_id,entry,created_at,day,candidate,item_key,policy,level,timing,reason,feedback"
 _HELD_BACK_FIELDS = ("episode_id", "created_at", "candidate", "level", "reason", "feedback")
 _MUTED_REASON = "rules:muted_by_owner"  # `audit` leaves these out; the user already said so
+# `audit` leaves out a saved action the rules hold silent too: no judgment held it back.
+_SAVED_REASONS = tuple(f"rules:{reason}" for reason in rules.SAVED_HOLDS)
 _SHADOWED = "answers LIKE '%\"shadow\"%'"  # `shadow_rows`: answers naming `cycle.SHADOW`
 _TRIALED = "answers LIKE '%\"trial\"%'"  # `trial_rows`: answers naming `cycle.TRIAL`
 
@@ -704,9 +707,10 @@ class DecisionLoopStats:
     def audit(
         self, scope: str, now: datetime, *, agenda: ItemLookup | None = None
     ) -> list[dict[str, Any]]:
-        """Up to `AUDIT_SIZE` silent, unmuted "now" decisions from the week before *now*'s week
-        (`week_start`), the same set and order all week: ordered by the `sha256_hex` of the
-        scope, that week and each episode_id, so the sample does not drift as feedback comes in.
+        """Up to `AUDIT_SIZE` silent "now" decisions, neither muted nor a saved action held silent
+        (`rules.SAVED_HOLDS`), from the week before *now*'s week (`week_start`), the same set and
+        order all week: ordered by the `sha256_hex` of the scope, that week and each episode_id,
+        so the sample does not drift as feedback comes in.
 
         `agenda`, when given, fills each row's `why` as `page_parts` does.
         """
@@ -716,9 +720,9 @@ class DecisionLoopStats:
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
                 f"SELECT {','.join(_HELD_BACK_FIELDS)},item_key FROM decision_episodes "
-                "WHERE scope=? AND level='silent' AND timing='now' AND reason!=? "
+                "WHERE scope=? AND level='silent' AND timing='now' AND reason NOT IN (?,?,?) "
                 "AND created_at>=? AND created_at<?",
-                (scope, _MUTED_REASON, stamp(lower), stamp(start)),
+                (scope, _MUTED_REASON, *_SAVED_REASONS, stamp(lower), stamp(start)),
             ).fetchall()
         ordered = sorted(
             rows, key=lambda row: sha256_hex(f"{scope}|{start.date()}|{row['episode_id']}")
