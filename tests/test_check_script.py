@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import itertools
 import json
 import os
@@ -1837,3 +1838,82 @@ def test_stop_signals_raise_keyboard_interrupt() -> None:
         signal.signal(signal.SIGTERM, saved_sigterm)
         if sys.platform != "win32":
             signal.signal(signal.SIGHUP, saved_sighup)
+
+
+def _git_folder(root: Path, *files: str) -> Path:
+    for name in files:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("", encoding="utf-8")
+    return root
+
+
+def _started_with(
+    monkeypatch: pytest.MonkeyPatch,
+    path: list[Path],
+    cmd: list[str] = PYTEST_COMMAND,
+    platform: str = "win32",
+) -> dict[str, str] | None:
+    """The `env=` the stage's process gets on a PATH of `path`; None when it gets none."""
+    monkeypatch.setenv("PATH", os.pathsep.join(str(entry) for entry in path))
+    monkeypatch.setattr(check.sys, "platform", platform)
+    monkeypatch.setattr(check.shutil, "disk_usage", _free(100))
+    process = Mock(stdout=io.BytesIO(b""), returncode=0)
+    popen = Mock(return_value=process)
+    monkeypatch.setattr(check.subprocess, "Popen", popen)
+    assert check._run_code(cmd, check.REPO) == 0
+    return popen.call_args.kwargs.get("env")
+
+
+def test_pytest_runs_against_gits_own_git_exe_when_the_launcher_comes_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    git = _git_folder(tmp_path / "G", "cmd/git.exe", "mingw64/bin/git.exe")
+    path = [git / "cmd", tmp_path / "other"]
+    monkeypatch.setenv("PATH", os.pathsep.join(str(entry) for entry in path))
+    before = dict(os.environ)
+    env = _started_with(monkeypatch, path)
+    native = git / "mingw64" / "bin"
+    assert env == {**before, "PATH": os.pathsep.join(str(entry) for entry in [native, *path])}
+    assert dict(os.environ) == before  # the child's environment only; never os.environ
+    line = f"[GIT] pytest runs {native / 'git.exe'}"
+    lines = capsys.readouterr().out.splitlines()
+    assert lines.count(line) == 1
+    assert lines.index(line) < lines.index(f"$ {' '.join(PYTEST_COMMAND)}")
+    for cmd in PY_COMMANDS[:-1]:
+        assert _started_with(monkeypatch, path, cmd) is None
+
+
+def test_the_launcher_without_a_native_sibling_leaves_path_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    git = _git_folder(tmp_path / "G", "cmd/git.exe")
+    assert _started_with(monkeypatch, [git / "cmd"]) is None
+    assert "[GIT]" not in capsys.readouterr().out
+
+
+def test_git_found_elsewhere_first_leaves_path_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    git = _git_folder(tmp_path / "G", "cmd/git.exe", "mingw64/bin/git.exe")
+    elsewhere = _git_folder(tmp_path / "elsewhere", "git.exe")
+    native = git / "mingw64" / "bin"
+    for path in ([native, git / "cmd"], [elsewhere, git / "cmd"], [tmp_path / "none"]):
+        assert _started_with(monkeypatch, path) is None
+    assert "[GIT]" not in capsys.readouterr().out
+
+
+def test_a_relative_path_entry_is_not_searched_for_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    git = _git_folder(tmp_path / "G", "cmd/git.exe", "mingw64/bin/git.exe")
+    monkeypatch.chdir(git / "cmd")
+    assert _started_with(monkeypatch, [Path(".")]) is None
+    assert "[GIT]" not in capsys.readouterr().out
+
+
+def test_off_windows_path_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    git = _git_folder(tmp_path / "G", "cmd/git.exe", "mingw64/bin/git.exe")
+    assert _started_with(monkeypatch, [git / "cmd"], platform="linux") is None
+    assert "[GIT]" not in capsys.readouterr().out
