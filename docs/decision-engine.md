@@ -1032,8 +1032,8 @@ thing it matches, that it runs silently for a week first, whether its plan chat 
 and how many accepted items fell on each day. **Approve** saves it. **Reject** records your answer,
 takes no reason, and VIKI won't offer that shape again.
 
-Delete all in Decision's Data removes its history but keeps your saved actions; retire one to stop it
-for good.
+**Delete all decision history** keeps your saved actions (retire one to stop it for good), but it also
+removes the history behind a shadow week's count and the offer tally, so both start again from zero.
 
 **The silent week.** A new saved action only watches for a week. It matches items as it will once
 it is on, but VIKI makes no model call for them, shows you nothing, and leaves them out of the
