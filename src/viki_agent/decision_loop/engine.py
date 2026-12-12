@@ -114,10 +114,17 @@ mission starts only for work prepare under Look on my behalf, a second look only
 under Take a second look at my work (`decision.grant.second_look`), its brief leaving out the
 finding kinds learning pauses, a project plan only for work prepare under Plan next steps for my
 projects (`decision.grant.project_plan`), and none of them while quiet hours hold at that clock
-read in the user's zone. A held start is not remembered, so it starts at the first cycle after
-the hold ends. A Stop all (`note_stop_all`, which the service calls before it stops anything)
-holds the missions and seat runs VIKI starts on its own in the cycle in flight, by the count that
-cycle read before its first await, and in every cycle that reaches its starts within a cadence
+read in the user's zone. A saved action's plan (`action_registry.is_saved_name`; the cycle gives
+it work prepare only while its record is set to start by itself) starts under Prepare drafts,
+within `decision.limit.drafts` as `MissionService.start` counts it, not while quiet hours hold,
+and not for a name learning pauses: what its plans yielded since that name's Try again stamp, the
+owner's answers its plan missions store, by the second looks' rule (`_yields` over
+`MissionService.second_look_rows` and `DecisionLoopStore.saved_restarts`), read in a worker
+thread at most once a cycle and only once such a start is left; a failed read fails the cycle.
+A held start is not remembered, so it starts at the first cycle after the hold ends. A
+Stop all (`note_stop_all`, which the service calls before it stops anything) holds the missions
+and seat runs VIKI starts on its own in the cycle in flight, by the count that cycle read before
+its first await, and in every cycle that reaches its starts within a cadence
 (`decision.cadence`) of it, so the cycle its own wake brings does not refill the slots it freed
 with the offers still waiting; the clock's next cycle on its cadence starts them as usual. A
 start past the refusals stores its mission, which keeps that rule across
@@ -284,9 +291,12 @@ listed, so the cycle closes its item as it closes any candidate gone. An idea na
 VIKI starts nothing for it, and its record caps it at a badge. Then, with or without a host, the
 overlap rule (`overlap.drop_repeats`) drops each action or idea that another candidate names for
 the same chat and the same fact: a fixed type wins over a registered action, and an action over
-an idea, and a type the owner muted (`DecisionLoopStore.preferences`) wins over none. Last,
-after the starts and unless halted, the engine hands the host the picture, the candidates the
-cycle ran, the type of each item it left open (`IdeaHost.consider`), the cycle's day and what
+an idea, and a type the owner muted (`DecisionLoopStore.preferences`) wins over none. A saved
+action in shadow (its record's status "shadow") enters neither the rule nor the `MAX_OPEN_ITEMS`
+cut: at most `saved_actions.MAX_SHADOW` of them a pass are added after the cut, so their items are
+stored, silent, and hide, drop or displace no other candidate. Last, after the starts and unless
+halted, the engine hands the host the picture, the candidates the cycle ran, the type of each
+item it left open (`IdeaHost.consider`; shadow items left out of both), the cycle's day and what
 holds each line (`held`); the host answers from memory and the engine awaits no run: a run is a
 task of its own, and its end wakes the engine through the host, except a run that could not start
 for want of its folder or record ("unavailable"), which holds further runs for a while instead
@@ -373,6 +383,7 @@ from viki_agent.automation.kanban import KanbanRead
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.automation.scheduler import Clock
 from viki_agent.decision_loop import (
+    action_registry,
     arbiter,
     idea_runs,
     improve,
@@ -462,10 +473,11 @@ from viki_agent.decision_loop.picture import (
 from viki_agent.decision_loop.plan_brake import PlanReading, no_reading, plan_hold
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.proposals import QuestionProposals
+from viki_agent.decision_loop.saved_actions import MAX_SHADOW
 from viki_agent.decision_loop.sight import Sight
 from viki_agent.decision_loop.state import History, Mention, Owner, _held, _rules
 from viki_agent.decision_loop.stats import DecisionLoopStats, LearningRow
-from viki_agent.decision_loop.store import DecisionLoopStore
+from viki_agent.decision_loop.store import SAVED_RESTARTS, DecisionLoopStore
 from viki_agent.storage import StateError
 
 log = logging.getLogger(__name__)
@@ -531,7 +543,7 @@ class IdeaInputs:
     """What a pass hands the idea host (`IdeaHost.consider`): its picture, the candidates the cycle
     ran (kept ideas included, after the overlap rule and the `MAX_OPEN_ITEMS` cut), so that a line
     one of them names for its flag is served (`overlap.serves`), and the type of each item it left
-    open."""
+    open; a saved action in shadow is in neither."""
 
     picture: Picture
     served: tuple[Candidate, ...]
@@ -1183,12 +1195,19 @@ class DecisionLoopEngine:
             detected.extend(idea_candidates(kept_ideas, picture, scope, now))
         run.step = "overlap"
         prefs = await asyncio.to_thread(self._store.preferences, scope, wall)
-        candidates = _first(
+        # A saved action in shadow only logs silent items: it hides, drops and displaces nothing.
+        shadow = [found for found in detected if _in_shadow(found)][:MAX_SHADOW]
+        served = _first(
             drop_repeats(
-                (found for found in detected if _fileable(found, held, settings.limit_changes)),
+                (
+                    found
+                    for found in detected
+                    if not _in_shadow(found) and _fileable(found, held, settings.limit_changes)
+                ),
                 muted=prefs.muted,
             )
         )
+        candidates = [*served, *shadow]
         cap = round(settings.daily_cap_usd * _MICRO)
         sticky: set[str] = set()  # the items whose request failed for good in this cycle
 
@@ -1271,10 +1290,13 @@ class DecisionLoopEngine:
         await self._start_triage(run, scope, settings, result, day, seen)
         if self._ideas is not None and picture is not None and not run.halt.is_set():
             run.step = "consider_ideas"
+            silent = {found.item_key for found in shadow}
             left = tuple(
-                done.candidate.type for done in result.committed if done.item.state == "open"
+                done.candidate.type
+                for done in result.committed
+                if done.item.state == "open" and done.item.item_key not in silent
             )
-            inputs = IdeaInputs(picture, tuple(candidates), left)
+            inputs = IdeaInputs(picture, tuple(served), left)
             await self._consider_ideas(run, self._ideas, settings, inputs, now, day, stop_alls)
 
     async def _plan_seats(
@@ -1592,11 +1614,25 @@ class DecisionLoopEngine:
         suggestion have no mission, so their rows come from `DecisionLoopStats.draft_rows`, where
         a saved check or an inbox suggestion that closed unanswered counts as neither used nor
         turned down, and an inbox suggestion whose run found nothing (its item done) reads
-        "nothing". No Not useful reasons are read: they pause nothing."""
+        "nothing". The saved plans set to start by themselves (`name` `SAVED_RESTARTS`, `family`
+        their names) read their plan missions' rows (`MissionService.second_look_rows` of those
+        names), which store the owner's answer to each plan as a project plan's do, and each
+        name counts from the later of the window's start and its own Try again stamp
+        (`DecisionLoopStore.saved_restarts`); their items' Not useful and Stop these count for
+        nothing here. No Not useful reasons are read: they pause nothing."""
         since = wall - SECOND_LOOK_WINDOW
         reset = self._store.learn_since(scope)
         if reset is not None and reset > since:
             since = reset
+        if name == SAVED_RESTARTS:
+            return second_looks.yields(
+                self._missions.second_look_rows(scope, since, types=family),
+                second_looks.Restarts(looks=self._store.saved_restarts(scope)),
+                {},
+                learning=settings.learning,
+                looks=family,
+                kinds=(),
+            )
         kinds = FINDING_KINDS if family == SECOND_LOOKS else ()
         if family == MESSAGE_DRAFTS:
             rows = self._stats.draft_rows(scope, since)
@@ -1894,10 +1930,12 @@ class DecisionLoopEngine:
         settings are read again just before each start (`_gate`): none starts once they are off
         or paused, no window is open, the plan brake holds, Never send differs from the cycle's
         `settings`, a Stop all holds (`_stopped`) or the work's grant is no longer Allowed, and
-        no look, second look or project plan starts while quiet hours hold. See the module
-        docstring. A refused start is remembered like a started one, but a look's, a second
-        look's or a project plan's is not, nor is one refused while busy or a held one."""
+        no look, second look, project plan or saved plan starts while quiet hours hold, nor a
+        saved plan of a name learning pauses (`_yields`). See the module docstring. A refused
+        start is remembered like a started one, but a look's, a second look's or a project plan's
+        is not, nor is one refused while busy or a held one."""
         started = False
+        paused: tuple[str, ...] | None = None  # the saved plan names learning pauses, read once
         for done in result.committed:
             item, work, kind = done.item, done.outcome.work, done.candidate.type
             if work_grants(kind, settings).get(work) != "allowed":
@@ -1911,9 +1949,26 @@ class DecisionLoopEngine:
             if item.state != "open" or item.timing != "now" or item.mission_id is not None:
                 continue
             look = kind in _ONCE_A_KEY  # a look's key is held by `taken`: a refused one asks again
+            saved = action_registry.is_saved_name(kind)  # a saved plan set to start by itself
             attempt, tried = (scope, item.item_key), (item.state_hash, work)
             if not look and self._attempts.get(attempt) == tried:
                 continue
+            if saved:
+                if paused is None:
+                    yields = await _until_halted(
+                        run,
+                        asyncio.to_thread(
+                            self._yields,
+                            scope,
+                            self._clock.wall(),
+                            settings,
+                            _saved_plans(result),
+                            SAVED_RESTARTS,
+                        ),
+                    )
+                    paused = second_looks.paused_looks(yields)
+                if kind in paused:  # its plan button stays the user's
+                    continue
             # A held start stores nothing and is not remembered, so it starts at the first cycle
             # after the hold ends. The item is read before the settings, so the settings read is
             # the last await before the start.
@@ -1924,7 +1979,8 @@ class DecisionLoopEngine:
                 break
             if gate is None or gate.brake or gate.never_send or self._stopped(stop_alls):
                 break
-            if (look and gate.quiet) or work_grants(kind, gate.settings).get(work) != "allowed":
+            quiet = (look or saved) and gate.quiet
+            if quiet or work_grants(kind, gate.settings).get(work) != "allowed":
                 continue
             if not look:
                 self._attempts.pop(attempt, None)
@@ -2486,6 +2542,23 @@ def _reads_inbox(obs: Observation, settings: DecisionSettings) -> bool:
     if settings.grant_inbox_triage == "off":
         return False
     return "prepare" in POLICY_WORK.get(obs.policy, ())
+
+
+def _saved_plans(result: CycleResult) -> tuple[str, ...]:
+    """The saved names of `result`'s items that want work "prepare", each once, in order."""
+    return tuple(
+        dict.fromkeys(
+            done.candidate.type
+            for done in result.committed
+            if done.outcome.work == "prepare" and action_registry.is_saved_name(done.candidate.type)
+        )
+    )
+
+
+def _in_shadow(candidate: Candidate) -> bool:
+    """Whether `candidate` is a saved action in shadow, by its record read now."""
+    found = action_registry.record(candidate.type)
+    return found is not None and found.origin == "saved" and found.status == "shadow"
 
 
 def _first(candidates: Sequence[Candidate]) -> list[Candidate]:

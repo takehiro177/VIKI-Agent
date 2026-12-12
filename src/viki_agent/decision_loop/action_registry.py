@@ -10,15 +10,22 @@ of an idea that VIKI's idea run suggests. It has no `when` and no steps, so `can
 raises it: the idea run makes its items, and `templates` words each from the item's own facts.
 `DRAFTS` is the fixed catalog of messages an idea may offer to put in a chat's box.
 
+Saved records have the origin "saved": an idea the owner saved as an action, named with
+`SAVED_PREFIX`, for one workspace (`scope`). Each has a `when` on any picture line kind and flag
+(`LINE_FLAGS`), one to three of `SAVED_STEPS` in their fixed order (a draft only on a chat line and
+only with a `DRAFTS` text), `by_itself` only with a plan step, and a cap of list or badge. Status
+"shadow" belongs to saved records only. `install` rebinds `REGISTRY` to the built-in and look
+records plus the saved ones; `candidates` skips saved records, which are matched elsewhere.
+
 Names are kept for good. A record is never removed: a retired one keeps its place with status
 "retired", so a stored item, mute, Later mark, learning key or statistic that names it still
-reads. `known` is the one test every keyed place asks: one of `contracts.CANDIDATES` or a
-registered name, retired included. Callers import this module and read `REGISTRY` at call time, so
-a test swaps it with `monkeypatch.setattr`.
+reads. `known` is the one test every keyed place asks: one of `contracts.CANDIDATES`, a
+registered name, retired included, or a saved name. Callers import this module and read
+`REGISTRY` at call time, so a test swaps it with `monkeypatch.setattr`.
 
 Imports only `contracts` and `words`, so no cycle: `picture` imports `rules`, which imports this
-module, so `Picture` is named for the type checker only and `CHAT_FLAGS` is copied here (a test
-pins the copy to `picture.CHAT_FLAGS`).
+module, so `Picture` is named for the type checker only and `CHAT_FLAGS` and `LINE_FLAGS` are
+copied here (tests pin the copies to `picture.CHAT_FLAGS` and `picture.FLAGS`).
 """
 
 from __future__ import annotations
@@ -48,10 +55,37 @@ MAX_ACTION_TOPICS = 32
 SLOTS = ("wait",)
 # The steps an action may take; any other `contracts.ACTIONS` type fails closed.
 STEP_TYPES = ("open_chat", "draft_chat")
-# Where a record comes from: "built_in" has a `when` and steps; "look" (an idea) has neither.
-ORIGINS = ("built_in", "look")
+# Where a record comes from: "built_in" has a `when` and steps; "look" (an idea) has neither;
+# "saved" (an idea the owner saved as an action) has a `when`, `SAVED_STEPS` and a scope.
+ORIGINS = ("built_in", "look", "saved")
+# A record's status: "shadow" is a saved record matched and logged silently until the owner's click.
+STATUSES = ("active", "shadow", "retired")
 # Copy of `picture.CHAT_FLAGS`.
 CHAT_FLAGS = ("waiting", "failed", "stalled", "looping", "unopened", "context_full")
+# Copy of `picture.FLAGS`: each picture line kind and its flags.
+LINE_FLAGS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "chat": CHAT_FLAGS,
+        "terminal": ("waiting", "failed"),
+        "limit": ("nearly_full",),
+        "card": ("question", "verdict_fail", "verdict_pass", "needs_you"),
+        "pull": ("checks_failed", "changes_requested"),
+        "worktree": ("conflict", "merged", "uncommitted", "behind"),
+        "check": ("failed",),
+        "task": ("overdue",),
+    }
+)
+# Every saved name starts with this, and no built-in or look name does.
+SAVED_PREFIX = "act_my_"
+# The steps a saved record may hold, in the order it holds them: open the line's own open action,
+# put a `DRAFTS` text in a chat's box, start a plan-only chat.
+SAVED_STEPS = ("open_line", "draft_chat", "start_prepare")
+# The levels a saved record may be capped at.
+_SAVED_CAPS = ("list", "badge")
+# Saved records `install` takes: six fixed records plus these stay under `MAX_NAMES`.
+MAX_SAVED = 24
+# A saved record's scope: a workspace id.
+_SCOPE_LENGTH = 36
 # The chat rail marks a finished chat unopened after `picture.UNOPENED_LIMIT_S` (15 minutes) and
 # shows nothing more; two hours is long enough that the result is likely forgotten, not just waiting
 # for the owner's next glance.
@@ -127,8 +161,10 @@ class ActionRecord:
     """One action. `title`, `what` and `why` are fixed English sentences: `what` and `why` may hold
     the slots in `SLOTS`, and none holds a digit. `kind` is a `contracts.KINDS` member, `level_cap`
     the highest level the action may reach, `cooldown` the span in which one chat's facts share one
-    item, `origin` is one of `ORIGINS` and `status` "active" or "retired". A "look" record has
-    `when` None and no steps."""
+    item, `origin` is one of `ORIGINS` and `status` one of `STATUSES` ("shadow" for a saved record
+    only). A "look" record has `when` None and no steps. `scope` (the workspace id a saved record
+    belongs to) and `by_itself` (a saved record may start its plan-only chat itself) stay None and
+    False on a built-in or look record."""
 
     name: str
     when: When | None
@@ -141,11 +177,18 @@ class ActionRecord:
     cooldown: timedelta
     origin: str = "built_in"
     status: str = "active"
+    scope: str | None = None
+    by_itself: bool = False
 
 
 def is_name(value: object) -> bool:
     """Whether `value` has the shape of an action name and fits the item columns."""
     return isinstance(value, str) and len(value) <= MAX_NAME and _NAME.fullmatch(value) is not None
+
+
+def is_saved_name(value: object) -> bool:
+    """Whether `value` is an action name that starts with `SAVED_PREFIX`."""
+    return is_name(value) and isinstance(value, str) and value.startswith(SAVED_PREFIX)
 
 
 def registry(records: Iterable[ActionRecord]) -> Mapping[str, ActionRecord]:
@@ -175,7 +218,7 @@ def _problem(one: ActionRecord, seen: Mapping[str, ActionRecord]) -> str | None:
     if one.name in seen:
         return "the name is repeated"
     if one.origin not in ORIGINS:
-        return "origin is not built_in or look"
+        return "origin is not built_in, look or saved"
     problem = _origin_problem(one)
     if problem is not None:
         return problem
@@ -196,13 +239,23 @@ def _problem(one: ActionRecord, seen: Mapping[str, ActionRecord]) -> str | None:
         return "level_cap is not a level above silent"
     if one.cooldown <= timedelta(0):
         return "cooldown is not positive"
-    if one.status not in ("active", "retired"):
-        return "status is not active or retired"
+    if one.status not in STATUSES:
+        return "status is not active, shadow or retired"
     return None
 
 
 def _origin_problem(one: ActionRecord) -> str | None:
     """What is wrong with `one`'s `when` and steps for its origin, or None."""
+    if one.origin == "saved":
+        return _saved_problem(one)
+    if is_saved_name(one.name):
+        return f"a {one.origin} name may not start with {SAVED_PREFIX}"
+    if one.scope is not None:
+        return f"a {one.origin} record has a scope"
+    if one.by_itself:
+        return f"a {one.origin} record has by_itself"
+    if one.status == "shadow":
+        return f"a {one.origin} record is never shadow"
     if one.origin == "look":
         if one.when is not None:
             return "a look record has a when"
@@ -233,11 +286,60 @@ def _step_problem(step: Step) -> str | None:
             return f"a draft_chat step needs text of 1 to {_MAX_DRAFT} characters"
     elif step.text is not None:
         return "an open_chat step takes no text"
-    if not 1 <= len(step.label) <= _MAX_LABEL:
+    return _label_problem(step.label)
+
+
+def _saved_problem(one: ActionRecord) -> str | None:
+    """What is wrong with saved `one`'s name, scope, `when`, steps, `by_itself` and cap, or None."""
+    if not is_saved_name(one.name):
+        return f"a saved name does not start with {SAVED_PREFIX}"
+    if not isinstance(one.scope, str) or len(one.scope) != _SCOPE_LENGTH:
+        return f"a saved record's scope is not {_SCOPE_LENGTH} characters"
+    when = one.when
+    if when is None:
+        return "a saved record has no when"
+    flags = LINE_FLAGS.get(when.kind)
+    if flags is None:
+        return "when.kind is not a picture line kind"
+    if when.flag not in flags:
+        return f"when.flag is not a {when.kind} flag"
+    if when.min_age < timedelta(0):
+        return "when.min_age is negative"
+    if not 1 <= len(one.steps) <= _MAX_STEPS:
+        return f"steps are not 1 to {_MAX_STEPS}"
+    for step in one.steps:
+        problem = _saved_step_problem(step, when.kind)
+        if problem is not None:
+            return problem
+    types = tuple(step.type for step in one.steps)
+    if types != tuple(kind for kind in SAVED_STEPS if kind in types):
+        return "steps are repeated or out of the order " + ", ".join(SAVED_STEPS)
+    if one.by_itself and "start_prepare" not in types:
+        return "by_itself needs a start_prepare step"
+    if one.level_cap not in _SAVED_CAPS:
+        return "a saved record's level_cap is not list or badge"
+    return None
+
+
+def _saved_step_problem(step: Step, kind: str) -> str | None:
+    if step.type not in SAVED_STEPS:
+        return f"step type {step.type} is not allowed in a saved record"
+    if step.type == "draft_chat":
+        if kind != "chat":
+            return "a draft_chat step needs a chat line"
+        if step.text not in DRAFTS.values():
+            return "a draft_chat step's text is not one of the drafts"
+    elif step.text is not None:
+        return f"a {step.type} step takes no text"
+    return _label_problem(step.label)
+
+
+def _label_problem(label: str) -> str | None:
+    if not 1 <= len(label) <= _MAX_LABEL:
         return f"a step label is not 1 to {_MAX_LABEL} characters"
-    if any(ch.isdigit() for ch in step.label):
+    if any(ch.isdigit() for ch in label):
         return "a step label holds a digit"
-    if _BANNED.search(step.label):
+    if _BANNED.search(label):
         return "a step label holds a banned word"
     return None
 
@@ -343,21 +445,41 @@ LOOK_ORIGIN: tuple[ActionRecord, ...] = (
 REGISTRY: Mapping[str, ActionRecord] = registry((*BUILT_IN, *LOOK_ORIGIN))
 
 
+def install(saved: Iterable[ActionRecord]) -> None:
+    """Rebind `REGISTRY` to the built-in and look records followed by `saved`, in one assignment;
+    `install(())` restores the built-in and look records alone.
+
+    Raises `ValueError` before rebinding when there are more than `MAX_SAVED` records, one is not
+    origin "saved", or `registry` refuses one. The old mapping is never changed, so a reader that
+    took it keeps a whole one. Call it on the event loop only; nothing in the app calls it yet.
+    """
+    global REGISTRY
+    listed = tuple(saved)
+    if len(listed) > MAX_SAVED:
+        raise ValueError(f"action registry: more than {MAX_SAVED} saved records")
+    for one in listed:
+        if one.origin != "saved":
+            raise ValueError(f"action {one.name}: install takes saved records only")
+    REGISTRY = registry((*BUILT_IN, *LOOK_ORIGIN, *listed))
+
+
 def record(name: str) -> ActionRecord | None:
     """The registered record named `name`, retired included, or None."""
     return REGISTRY.get(name)
 
 
 def known(name: object) -> bool:
-    """Whether `name` is one of `contracts.CANDIDATES` or a registered action name, retired
-    included."""
-    return isinstance(name, str) and (name in CANDIDATES or name in REGISTRY)
+    """Whether `name` is one of `contracts.CANDIDATES`, a registered action name, retired
+    included, or a saved name (`is_saved_name`), so a stored item, mute or Later mark of a saved
+    action still reads when no saved record is installed."""
+    return isinstance(name, str) and (name in CANDIDATES or name in REGISTRY or is_saved_name(name))
 
 
 def candidates(picture: Picture | None, scope: str, now: datetime) -> list[Candidate]:
     """The actions that apply to `picture`: none for None or another `scope`. For each active
-    record in registry order, each line in picture order whose kind and flag match and whose
-    `since` is known and at least `min_age` old at `now` gives one candidate.
+    built-in record in registry order (saved records are matched elsewhere), each line in picture
+    order whose kind and flag match and whose `since` is known and at least `min_age` old at `now`
+    gives one candidate.
 
     The item key holds `since` bucketed by the record's cooldown, so one chat's facts in one
     cooldown window share one item and a dismissed one stays dismissed. `facts` are
@@ -367,7 +489,7 @@ def candidates(picture: Picture | None, scope: str, now: datetime) -> list[Candi
         return []
     found: list[Candidate] = []
     for one in REGISTRY.values():
-        if one.status != "active":
+        if one.status != "active" or one.origin == "saved":
             continue
         when = one.when
         if when is None:

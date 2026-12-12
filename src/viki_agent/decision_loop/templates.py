@@ -138,6 +138,13 @@ work, so `grants`, `mission` and `hold` do not touch it.
 An idea (a record whose origin is "look", `act_idea`) is worded by `_idea_item` from the item's own
 facts instead: code words for the title and `what`, its note only inside the quotation marks of
 `why`, and one button per validated step.
+
+A saved action (a record whose origin is "saved") is worded by `_saved_item` from its record:
+its title, `what` and `why`, no evidence, and exactly the record's steps as buttons, built as an
+idea's from the record's steps and draft text, never the candidate's, and no "See why". A saved
+name with no
+installed record gets the candidate's title, fixed sentences and no button
+(`_unknown_saved_item`).
 """
 
 from __future__ import annotations
@@ -301,7 +308,11 @@ def render(
     if action is not None:
         if action.origin == "look":
             return _idea_item(candidate, action, call_id)
+        if action.origin == "saved":
+            return _saved_item(candidate, action)
         return _action_item(candidate, action, call_id)
+    if action_registry.is_saved_name(candidate.type):
+        return _unknown_saved_item(candidate)
     why = _why(candidate, outcome, answers)
     if hold is not None:
         why = f"{why} {HOLD_WHY[hold]}"
@@ -384,6 +395,71 @@ def _idea_item(
             for one in sentences[:_IDEA_EVIDENCE_LIMIT]
         ),
         actions=tuple(built),
+    )
+
+
+# A saved record's step type and the idea step word `_idea_actions` builds its button from.
+_SAVED_STEP_WORDS: Mapping[str, str] = {
+    "open_line": "open",
+    "draft_chat": "draft",
+    "start_prepare": "plan",
+}
+_SAVED_UNKNOWN_WHAT = "One of your saved actions matched this, but it is not loaded now."
+_SAVED_UNKNOWN_WHY = "Its buttons come back once the saved action loads again."
+
+
+def _saved_item(
+    candidate: contracts.Candidate, action: action_registry.ActionRecord
+) -> contracts.ItemBody:
+    """A saved action's body: the record's title, `what` and `why` with `{wait}` filled from
+    `words["wait"]` ("a while" when missing), no evidence, and exactly the record's steps as
+    buttons, in order, built by `_idea_actions` from facts whose steps and draft come from the
+    record: open is the line's own action in `facts["open"]` (none on a line without one),
+    draft is the record's own `DRAFTS` text into the chat `facts["session"]`, plan is
+    `start_prepare`. No other button, not even "See why" when `call_id` is set: a saved record
+    may produce no button outside its three step types. The candidate's own steps and draft are
+    not read."""
+    wait = candidate.words.get("wait") or "a while"
+    draft_id = next(
+        (
+            one
+            for step in action.steps
+            if step.type == "draft_chat"
+            for one, text in action_registry.DRAFTS.items()
+            if text == step.text
+        ),
+        None,
+    )
+    built = _idea_actions(
+        {
+            "steps": [
+                _SAVED_STEP_WORDS[s.type] for s in action.steps if s.type in _SAVED_STEP_WORDS
+            ],
+            "draft": draft_id,
+            "session": candidate.facts.get("session"),
+            "open": candidate.facts.get("open"),
+        }
+    )
+    if built:
+        built[0] = replace(built[0], primary=True)
+    return contracts.ItemBody(
+        title=_field(action.title),
+        what=_field(action.what.replace("{wait}", wait)),
+        why=_field(action.why.replace("{wait}", wait)),
+        evidence=(),
+        actions=tuple(built),
+    )
+
+
+def _unknown_saved_item(candidate: contracts.Candidate) -> contracts.ItemBody:
+    """A saved name with no installed record (an install race, a row the table could not read):
+    the candidate's title, fixed sentences, no evidence and no button."""
+    return contracts.ItemBody(
+        title=_field(candidate.title),
+        what=_SAVED_UNKNOWN_WHAT,
+        why=_SAVED_UNKNOWN_WHY,
+        evidence=(),
+        actions=(),
     )
 
 

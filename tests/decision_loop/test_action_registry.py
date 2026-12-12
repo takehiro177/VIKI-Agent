@@ -1,5 +1,6 @@
 """Tests for the action registry: the built-in record, the checks that refuse a bad record, the
-shape of a name, `known` and `record`, and the matcher over the picture's chat lines. Every time
+shape of a name, `known` and `record`, the matcher over the picture's chat lines, and saved records
+with `install`. Every time
 is a parameter, so nothing reads a clock. The limit is written as a number here on purpose: a
 changed `UNOPENED_LONG` must break a test."""
 
@@ -8,6 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from itertools import combinations
 from typing import Any
 
 import pytest
@@ -230,7 +232,7 @@ _KANBAN = "bo" + "ard"
         pytest.param({"level_cap": "loud"}, "level_cap", id="level-unknown"),
         pytest.param({"cooldown": timedelta(0)}, "cooldown", id="cooldown-zero"),
         pytest.param({"cooldown": -ONE_SECOND}, "cooldown", id="cooldown-negative"),
-        pytest.param({"origin": "saved"}, "origin", id="origin-other"),
+        pytest.param({"origin": "learned"}, "origin", id="origin-other"),
         pytest.param({"status": "paused"}, "status", id="status-other"),
     ],
 )
@@ -250,7 +252,9 @@ _IDEA = action_registry.REGISTRY[IDEA]
             {"when": When("chat", "unopened", TWO_HOURS)}, "a look record has a when", id="when"
         ),
         pytest.param({"steps": (Step("open_chat", "Open"),)}, "has steps", id="steps"),
-        pytest.param({"origin": "saved"}, "origin is not built_in or look", id="origin-other"),
+        pytest.param(
+            {"origin": "learned"}, "origin is not built_in, look or saved", id="origin-other"
+        ),
         pytest.param({"name": "idea"}, "the name is not", id="name-without-prefix"),
         pytest.param({"title": "idea 2"}, "title holds a digit", id="title-digit"),
         pytest.param({"what": ""}, "what is not", id="what-empty"),
@@ -449,3 +453,309 @@ def test_a_retired_action_is_known_and_never_raised(monkeypatch: pytest.MonkeyPa
     assert action_registry.record(FIRST) is retired
     late = SINCE + timedelta(days=3)
     assert action_registry.candidates(pic(line()), SCOPE, late) == []
+
+
+# ---- saved records ------------------------------------------------------------------------------
+
+SAVED_SCOPE = "00000000-0000-4000-8000-000000000001"
+SAVED = "act_my_chat_failed"
+OPEN = Step("open_line", "Open the chat")
+DRAFT = Step("draft_chat", "Draft a message to carry on", action_registry.DRAFTS["carry_on"])
+PLAN = Step("start_prepare", "Plan the next step")
+_STEP_OF = {"open_line": OPEN, "draft_chat": DRAFT, "start_prepare": PLAN}
+
+
+def saved(name: str = SAVED, **changes: Any) -> ActionRecord:
+    """A saved record that passes the checks: a failed chat, all three steps, by itself."""
+    base = ActionRecord(
+        name=name,
+        when=When("chat", "failed", timedelta(minutes=30)),
+        steps=(OPEN, DRAFT, PLAN),
+        title="my chat whose turn failed",
+        what="A chat's turn failed {wait} ago.",
+        why="You saved this action from ideas you kept accepting.",
+        kind="suggest",
+        level_cap="badge",
+        cooldown=timedelta(days=1),
+        origin="saved",
+        scope=SAVED_SCOPE,
+        by_itself=True,
+    )
+    return replace(base, **changes)
+
+
+def keep_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Restore `REGISTRY` after the test, whatever `install` rebinds it to."""
+    monkeypatch.setattr(action_registry, "REGISTRY", action_registry.REGISTRY)
+
+
+def test_the_saved_vocabulary() -> None:
+    assert action_registry.ORIGINS == ("built_in", "look", "saved")
+    assert action_registry.SAVED_PREFIX == "act_my_"
+    assert action_registry.SAVED_STEPS == ("open_line", "draft_chat", "start_prepare")
+    assert action_registry.MAX_SAVED == 24
+    assert (
+        len(action_registry.BUILT_IN) + 1 + action_registry.MAX_SAVED <= action_registry.MAX_NAMES
+    )
+
+
+def test_the_copied_line_flags_equal_the_pictures() -> None:
+    assert dict(action_registry.LINE_FLAGS) == dict(picture.FLAGS)
+    assert list(action_registry.LINE_FLAGS) == list(picture.FLAGS)
+    with pytest.raises(TypeError):
+        action_registry.LINE_FLAGS["desk"] = ("open",)  # type: ignore[index]
+
+
+def test_existing_records_take_the_new_fields_defaults() -> None:
+    for one in action_registry.REGISTRY.values():
+        assert (one.scope, one.by_itself) == (None, False)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(SAVED, True, id="saved-name"),
+        pytest.param("act_my_a", True, id="one-letter"),
+        pytest.param("act_my_" + "a" * 25, True, id="32-characters"),
+        pytest.param("act_my_" + "a" * 26, False, id="33-characters"),
+        pytest.param("act_my_", False, id="prefix-only"),
+        pytest.param("act_my", False, id="no-trailing-underscore"),
+        pytest.param("act_myx_a", False, id="longer-first-word"),
+        pytest.param("act_my_x1", False, id="digit"),
+        pytest.param("act_my_Chat", False, id="upper-case"),
+        pytest.param("act_my__a", False, id="double-underscore"),
+        pytest.param(FIRST, False, id="built-in-action"),
+        pytest.param(None, False, id="none"),
+        pytest.param(5, False, id="number"),
+    ],
+)
+def test_is_saved_name_checks_the_prefix_the_shape_and_the_bound(
+    value: object, expected: bool
+) -> None:
+    assert action_registry.is_saved_name(value) is expected
+
+
+def test_a_good_saved_record_passes_in_every_status() -> None:
+    for status in ("active", "shadow", "retired"):
+        one = saved(status=status)
+        assert action_registry.registry((one,))[SAVED] is one
+
+
+@pytest.mark.parametrize(
+    "types",
+    [
+        pytest.param(types, id="-".join(types))
+        for size in (1, 2, 3)
+        for types in combinations(action_registry.SAVED_STEPS, size)
+    ],
+)
+def test_every_ordered_step_set_passes(types: tuple[str, ...]) -> None:
+    one = saved(steps=tuple(_STEP_OF[t] for t in types), by_itself="start_prepare" in types)
+    assert action_registry.registry((one,))[SAVED] is one
+
+
+def test_every_line_kind_and_flag_passes_without_a_draft() -> None:
+    for kind, flags in picture.FLAGS.items():
+        for flag in flags:
+            one = saved(when=When(kind, flag, timedelta(minutes=30)), steps=(OPEN, PLAN))
+            assert action_registry.registry((one,))[SAVED] is one
+
+
+def test_the_level_cap_may_be_list_or_badge() -> None:
+    for level in ("list", "badge"):
+        assert action_registry.registry((saved(level_cap=level),))[SAVED].level_cap == level
+
+
+@pytest.mark.parametrize(
+    ("changes", "problem"),
+    [
+        pytest.param({"name": "act_chat_failed_again"}, "not start with act_my_", id="no-prefix"),
+        pytest.param({"scope": None}, "scope is not", id="scope-none"),
+        pytest.param({"scope": SAVED_SCOPE[:-1]}, "scope is not", id="scope-35"),
+        pytest.param({"scope": SAVED_SCOPE + "1"}, "scope is not", id="scope-37"),
+        pytest.param({"when": None}, "a saved record has no when", id="when-none"),
+        pytest.param({"when": When("desk", "failed", ONE_HOUR)}, "when.kind", id="kind-other"),
+        pytest.param(
+            {"when": When("chat", "nearly_full", ONE_HOUR)}, "when.flag", id="flag-of-other-kind"
+        ),
+        pytest.param({"when": When("chat", "failed", -ONE_SECOND)}, "min_age", id="age-negative"),
+        pytest.param({"steps": (), "by_itself": False}, "steps are not", id="steps-empty"),
+        pytest.param({"steps": (OPEN, DRAFT, PLAN, OPEN)}, "steps are not", id="steps-four"),
+        pytest.param(
+            {"steps": (Step("open_chat", "Open the chat"),), "by_itself": False},
+            "step type open_chat",
+            id="type-open-chat",
+        ),
+        pytest.param(
+            {"steps": (Step("start_run", "Run it"),), "by_itself": False},
+            "step type start_run",
+            id="type-start-run",
+        ),
+        pytest.param(
+            {"steps": (OPEN, Step("open_note", "Open the note"))},
+            "step type open_note",
+            id="type-open-note",
+        ),
+        pytest.param({"steps": (OPEN, OPEN), "by_itself": False}, "order", id="repeated"),
+        pytest.param({"steps": (PLAN, PLAN)}, "order", id="repeated-plan"),
+        pytest.param({"steps": (PLAN, OPEN)}, "order", id="plan-before-open"),
+        pytest.param({"steps": (DRAFT, OPEN), "by_itself": False}, "order", id="draft-first"),
+        pytest.param({"steps": (OPEN, PLAN, DRAFT)}, "order", id="draft-last"),
+        pytest.param(
+            {"when": When("terminal", "failed", ONE_HOUR)}, "needs a chat line", id="draft-terminal"
+        ),
+        pytest.param(
+            {"steps": (Step("draft_chat", "Draft"),), "by_itself": False},
+            "not one of the drafts",
+            id="draft-no-text",
+        ),
+        pytest.param(
+            {"steps": (Step("draft_chat", "Draft", "Send this now."),), "by_itself": False},
+            "not one of the drafts",
+            id="draft-own-text",
+        ),
+        pytest.param(
+            {
+                "steps": (Step("draft_chat", "Draft", action_registry.DRAFTS["status"] + " "),),
+                "by_itself": False,
+            },
+            "not one of the drafts",
+            id="draft-near-text",
+        ),
+        pytest.param(
+            {"steps": (Step("open_line", "Open", "hello"),), "by_itself": False},
+            "takes no text",
+            id="open-with-text",
+        ),
+        pytest.param(
+            {"steps": (Step("start_prepare", "Plan", "hello"),)},
+            "takes no text",
+            id="plan-with-text",
+        ),
+        pytest.param({"steps": (Step("open_line", ""),)}, "label is not", id="label-empty"),
+        pytest.param({"steps": (Step("open_line", "Open 2"),)}, "label holds", id="label-digit"),
+        pytest.param(
+            {"steps": (Step("open_line", "Ask jev"),)}, "label holds a banned", id="label-jev"
+        ),
+        pytest.param({"steps": (OPEN, DRAFT)}, "by_itself needs", id="by-itself-without-plan"),
+        pytest.param({"level_cap": "nudge"}, "level_cap", id="cap-nudge"),
+        pytest.param({"level_cap": "alert"}, "level_cap", id="cap-alert"),
+        pytest.param({"level_cap": "silent"}, "level_cap", id="cap-silent"),
+        pytest.param({"status": "paused"}, "status", id="status-other"),
+        pytest.param({"what": "Failed 3 times."}, "what holds a digit", id="what-digit"),
+        pytest.param({"kind": "alarm"}, "kind is not", id="kind-unknown"),
+        pytest.param({"cooldown": timedelta(0)}, "cooldown", id="cooldown-zero"),
+    ],
+)
+def test_a_bad_saved_record_is_refused(changes: dict[str, Any], problem: str) -> None:
+    bad = saved(**changes)
+    with pytest.raises(ValueError, match=f"^action {re.escape(bad.name)}: .*{re.escape(problem)}"):
+        action_registry.registry((bad,))
+
+
+@pytest.mark.parametrize(
+    ("base", "changes", "problem"),
+    [
+        pytest.param(_FIRST, {"name": "act_my_chat"}, "may not start with act_my_", id="built-in"),
+        pytest.param(_IDEA, {"name": "act_my_idea"}, "may not start with act_my_", id="look"),
+        pytest.param(_FIRST, {"scope": SAVED_SCOPE}, "has a scope", id="built-in-scope"),
+        pytest.param(_IDEA, {"scope": SAVED_SCOPE}, "has a scope", id="look-scope"),
+        pytest.param(_FIRST, {"by_itself": True}, "has by_itself", id="built-in-by-itself"),
+        pytest.param(_IDEA, {"by_itself": True}, "has by_itself", id="look-by-itself"),
+        pytest.param(_FIRST, {"status": "shadow"}, "is never shadow", id="built-in-shadow"),
+        pytest.param(_IDEA, {"status": "shadow"}, "is never shadow", id="look-shadow"),
+        pytest.param(_FIRST, {"origin": "saved"}, "act_my_", id="built-in-as-saved"),
+    ],
+)
+def test_built_in_and_look_records_keep_out_of_the_saved_fields(
+    base: ActionRecord, changes: dict[str, Any], problem: str
+) -> None:
+    bad = replace(base, **changes)
+    with pytest.raises(ValueError, match=f"^action {re.escape(bad.name)}: .*{re.escape(problem)}"):
+        action_registry.registry((bad,))
+
+
+def test_candidates_never_raise_a_saved_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    unopened = When("chat", "unopened", timedelta(0))
+    active = saved(when=unopened, steps=(OPEN,), by_itself=False)
+    shadow = saved("act_my_chat_shadow", when=unopened, steps=(OPEN,), by_itself=False)
+    swap(monkeypatch, active, replace(shadow, status="shadow"), _FIRST)
+    p = Picture(scope=SAVED_SCOPE, at=SINCE, chats=True, counts={}, lines=(line(),))
+    found = action_registry.candidates(p, SAVED_SCOPE, SINCE + timedelta(days=3))
+    assert [c.type for c in found] == [FIRST]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(SAVED, True, id="unregistered-saved-name"),
+        pytest.param("act_my_a", True, id="short-saved-name"),
+        pytest.param("act_my_", False, id="prefix-only"),
+        pytest.param("act_myx_a", False, id="other-prefix"),
+        pytest.param("act_my_" + "a" * 26, False, id="too-long"),
+    ],
+)
+def test_known_answers_for_a_saved_name_without_a_record(value: object, expected: bool) -> None:
+    assert action_registry.record(SAVED) is None
+    assert action_registry.known(value) is expected
+
+
+def test_install_rebinds_the_registry_to_the_built_ins_the_look_and_the_saved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keep_registry(monkeypatch)
+    before = action_registry.REGISTRY
+    one = saved()
+    action_registry.install((one,))
+    after = action_registry.REGISTRY
+    assert after is not before
+    assert list(after) == [FIRST, STALLED, FAILED, NEARLY_FULL, LOOPING, IDEA, SAVED]
+    assert list(before) == [FIRST, STALLED, FAILED, NEARLY_FULL, LOOPING, IDEA]
+    assert action_registry.record(SAVED) is one
+    assert action_registry.known(SAVED)
+    with pytest.raises(TypeError):
+        after["act_my_other"] = one  # type: ignore[index]
+    action_registry.install(())
+    assert list(action_registry.REGISTRY) == list(before)
+    assert before == action_registry.REGISTRY
+    assert action_registry.record(SAVED) is None
+
+
+def test_install_takes_any_iterable_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    keep_registry(monkeypatch)
+    action_registry.install(one for one in (saved(), saved("act_my_other", status="shadow")))
+    assert list(action_registry.REGISTRY)[-2:] == [SAVED, "act_my_other"]
+
+
+def test_install_takes_up_to_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    keep_registry(monkeypatch)
+    letters = "abcdefghij"
+    names = [f"act_my_{a}{b}" for a in letters for b in letters]
+    action_registry.install(saved(n) for n in names[: action_registry.MAX_SAVED])
+    assert len(action_registry.REGISTRY) == 6 + action_registry.MAX_SAVED
+    before = action_registry.REGISTRY
+    with pytest.raises(ValueError, match="more than 24 saved"):
+        action_registry.install(saved(n) for n in names[: action_registry.MAX_SAVED + 1])
+    assert action_registry.REGISTRY is before
+
+
+@pytest.mark.parametrize(
+    ("records", "problem"),
+    [
+        pytest.param((replace(_FIRST, name="act_other"),), "install takes saved", id="built-in"),
+        pytest.param((replace(_IDEA, name="act_other_idea"),), "install takes saved", id="look"),
+        pytest.param((saved(), _FIRST), "install takes saved", id="built-in-after-saved"),
+        pytest.param((saved(scope=None),), "scope is not", id="bad-scope"),
+        pytest.param((saved(steps=(OPEN, DRAFT)),), "by_itself needs", id="bad-by-itself"),
+        pytest.param((saved(), saved()), "the name is repeated", id="repeated"),
+        pytest.param((saved(title="a chat 2"),), "title holds a digit", id="bad-title"),
+    ],
+)
+def test_install_raises_before_rebinding(
+    monkeypatch: pytest.MonkeyPatch, records: tuple[ActionRecord, ...], problem: str
+) -> None:
+    keep_registry(monkeypatch)
+    before = action_registry.REGISTRY
+    with pytest.raises(ValueError, match=re.escape(problem)):
+        action_registry.install(records)
+    assert action_registry.REGISTRY is before

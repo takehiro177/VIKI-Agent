@@ -42,6 +42,7 @@ from viki_agent.decision_loop import (
     message_drafts,
     project_plans,
     rules,
+    saved_actions,
     saved_checks,
     words,
 )
@@ -339,8 +340,9 @@ def detect(
     when nothing could be filed) and only in an ordinary vault (`detects_changes`),
     `improve.note_link` and `improve.note_superseded` run under
     `watch_vault_changes` and `improve.tasks_ticked` under `watch_tasks`. Last come the
-    registered actions the picture raises (`action_registry.candidates`; none without a picture or
-    for another scope). Every candidate's
+    registered actions the picture raises (`action_registry.candidates`), then the installed saved
+    actions it raises (`saved_actions.candidates`; both none without a picture or for another
+    scope). Every candidate's
     `work_allowed` is then cut to what `obs.policy` allows (`POLICY_WORK`; none for another
     policy or None), in the same order with every other field kept. Pure: no I/O, no clock
     read; `improve.skill_suggest` only tokenizes the chat's title, intersecting it with the
@@ -414,6 +416,7 @@ def detect(
             if settings.watch_tasks:
                 candidates.extend(improve.tasks_ticked(obs))
     candidates.extend(action_registry.candidates(obs.picture, obs.scope, now))
+    candidates.extend(saved_actions.candidates(obs.picture, obs.scope, now))
     allowed = POLICY_WORK.get(obs.policy, ()) if obs.policy is not None else ()
     return [
         replace(c, work_allowed=tuple(w for w in c.work_allowed if w in allowed))

@@ -67,6 +67,13 @@ REASONS = (
     "inbox_unsorted",
 )
 
+# Why a saved action (`action_registry.is_saved_name`) answers silent ahead of the owner's mute and
+# Later: its record is in shadow, or no record is installed or it is retired. Not in `REASONS`,
+# whose every member `templates` words: such an item never shows.
+SAVED_SHADOW = "saved_shadow"
+SAVED_UNKNOWN = "saved_unknown"
+SAVED_HOLDS = (SAVED_SHADOW, SAVED_UNKNOWN)
+
 POLICY_VERSION = "rules-1"
 
 INBOX_ITEMS = 3  # matches /daily's own nudge threshold
@@ -87,8 +94,8 @@ class Prefs:
 @dataclass(frozen=True)
 class Verdict:
     """One candidate's rules outcome: `attention` is one of `ELIGIBLE`, `reason` one of
-    `REASONS` or, for a registered action, the action's name, and `defer_until` set only when
-    `attention` is "defer"."""
+    `REASONS`, one of `SAVED_HOLDS` or, for a registered action, the action's name, and
+    `defer_until` set only when `attention` is "defer"."""
 
     candidate: str
     evidence: Mapping[str, object]
@@ -154,11 +161,19 @@ def present(candidate: str, evidence: Mapping[str, Any]) -> bool:
 
 
 def decide(candidate: str, evidence: Mapping[str, Any], now: datetime, prefs: Prefs) -> Verdict:
-    """The rule chain: a mute silences, then a pending later defers, then the rules decide.
-    A mission report always notifies once neither holds it back, and so does a registered
-    action, whose reason is its own name."""
+    """The rule chain: a saved action held silent (`SAVED_HOLDS`), then a mute silences, then a
+    pending later defers, then the rules decide. A saved name answers "saved_unknown" with no
+    installed record or a retired one, and "saved_shadow" with a record in shadow. A mission
+    report always notifies once nothing holds it back, and so does a registered action, whose
+    reason is its own name."""
     if not action_registry.known(candidate):
         raise ValueError(f"unknown candidate: {candidate!r}")
+    if action_registry.is_saved_name(candidate):
+        action = action_registry.record(candidate)
+        if action is None or action.status == "retired":
+            return Verdict(candidate, evidence, "silent", SAVED_UNKNOWN, None)
+        if action.status == "shadow":
+            return Verdict(candidate, evidence, "silent", SAVED_SHADOW, None)
     if candidate in prefs.muted:
         return Verdict(candidate, evidence, "silent", "muted_by_owner", None)
     later_until = prefs.later.get(candidate)
