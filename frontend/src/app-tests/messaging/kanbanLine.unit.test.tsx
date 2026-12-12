@@ -266,6 +266,7 @@ test.each([
   "models_unread",
   "model_unlisted",
   "launch_blocked",
+  "vault_unavailable",
 ])(
   "%s is a wait: the card is asked again later with the same session id",
   async (code) => {

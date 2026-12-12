@@ -214,6 +214,44 @@ test(
 );
 
 test(
+  "a retry the server answers vault_unavailable is a wait: asked again later with the same session, not delivered to Ops",
+  async () => {
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    const mounted = mount({
+      bots: [stoppedEngineer(), checker(), opsBot],
+      todoStatus: "working",
+      tags: PLAIN,
+    });
+    const { line } = mounted;
+    // The second try's thread opens, so it is a start, not a refused one.
+    openThreads(mounted);
+    // A card read that failed under load: nothing is used up, so the retry must come back.
+    line.start.mockRejectedValueOnce(new CardLineApiError("vault_unavailable"));
+    await until(() => expect(line.start).toHaveBeenCalledTimes(1));
+    const wake = await waitFor(
+      () => {
+        const call = timeouts.mock.calls.find(
+          (args) => typeof args[1] === "number" && args[1] > 50_000 && args[1] <= 60_000,
+        );
+        expect(call).toBeTruthy();
+        return call;
+      },
+      { timeout: HANG_GUARD_MS },
+    );
+    expect(line.ops).not.toHaveBeenCalled();
+    const fire = wake?.[0] as () => void;
+    await act(async () => fire());
+    await until(() => expect(line.start).toHaveBeenCalledTimes(2));
+
+    const [first, second] = line.start.mock.calls.map((call) => call[1]);
+    expect(second?.session_id).toBe(first?.session_id);
+    expect(second?.retry).toBe(true);
+    expect(line.ops).not.toHaveBeenCalled();
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
   "an Ops delivery with no task room claims nothing and is asked again later",
   async () => {
     const timeouts = vi.spyOn(globalThis, "setTimeout");

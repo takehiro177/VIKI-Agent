@@ -662,7 +662,8 @@ const DONE_KEEP_CODES: Record<string, DecisionJson["reason"]> = {
 const KEEP_SHELL = { action: "keep", idle_since: null, eligible_at: null, bytes: null } as const;
 
 /** The card-line refusals an automatic start (and a heal) waits out: they clear by themselves or
- * once the owner frees worktrees, or the Bot's profile can't start a chat yet. */
+ * once the owner frees worktrees, the Bot's profile can't start a chat yet, or a card read failed
+ * (`vault_unavailable`). */
 const CARD_START_WAITS = [
   "card_held",
   "card_busy",
@@ -676,6 +677,7 @@ const CARD_START_WAITS = [
   "models_unread",
   "model_unlisted",
   "launch_blocked",
+  "vault_unavailable",
 ];
 
 /** What the heal runner reads from a refused or lost retry or Ops delivery (plan 810-818):
