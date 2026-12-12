@@ -48,6 +48,11 @@ Disk: pytest does not start with under `DISK_START_MIN` free on the drive of its
 `--basetemp` in `PYTEST_ADDOPTS`, else the system temp folder), and a running pytest is killed
 under `DISK_KILL_MIN`, each with a `[DISK]` line. The guard deletes nothing.
 
+Git: on Windows, when the first `git.exe` on PATH is Git's `cmd/git.exe` launcher and the
+`mingw64/bin/git.exe` beside it exists, the pytest stage (and its rerun) gets that folder first on
+its PATH, in the child's environment only, after a `[GIT] pytest runs <path>` line; otherwise PATH
+is untouched. An environment a stage is given (the browser rerun's) is never replaced.
+
 Logs: `.check/` under the repo root is emptied of files at start. Every stage tees its output
 (stdout and stderr together) to the console and to `.check/NN-<slug>.log`, NN in launch order; its
 result line is `[PASS]` or `[FAIL] <cmd> (<s>s) <log path>`. The console gets whole lines, so
@@ -264,6 +269,23 @@ def _wait(
             return None
 
 
+def _native_git_dir() -> Path | None:
+    """`<G>\\mingw64\\bin` when the first `git.exe` in an absolute PATH entry is `<G>\\cmd\\git.exe`
+    and `<G>\\mingw64\\bin\\git.exe` is a file; None otherwise and off Windows. The search is
+    `winproc._git_exe`'s: absolute entries only, quotes stripped, the first `git.exe` file wins."""
+    if sys.platform != "win32":
+        return None
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        directory = Path(entry.strip('"'))
+        if not entry or not directory.is_absolute() or not (directory / "git.exe").is_file():
+            continue
+        native = directory.parent / "mingw64" / "bin"
+        if directory.name.lower() == "cmd" and (native / "git.exe").is_file():
+            return native
+        return None
+    return None
+
+
 def _run(cmd: list[str], cwd: Path, watch_disk: bool | None = None) -> bool:
     return _run_code(cmd, cwd, watch_disk) == 0
 
@@ -284,6 +306,11 @@ def _run_code(
     if disk_root is not None and (low := _low_disk(disk_root, DISK_START_MIN)):
         _echo(f"\n[DISK] {' '.join(cmd)} not started: {low}\n")
         return None
+    if env is None and cmd[0] == "pytest" and (native := _native_git_dir()) is not None:
+        # Git's `cmd\git.exe` launcher starts the real git as one more process each call; the
+        # pytest stage starts git hundreds of thousands of times.
+        env = {**os.environ, "PATH": os.pathsep.join([str(native), os.environ["PATH"]])}
+        _echo(f"\n[GIT] pytest runs {native / 'git.exe'}\n")
     log = _log_path(cmd)
     _echo(f"\n$ {' '.join(cmd)}\n")
     started = perf_counter()
