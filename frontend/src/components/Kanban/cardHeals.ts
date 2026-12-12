@@ -18,7 +18,7 @@
  * nothing below acts on a card out of scope, and a card whose body is not read is left alone (its
  * key text would change when the body arrives).
  *
- * The retry (rows 5-9 of the card protocol), for a stopped card with no trouble: not due until
+ * The retry, for a stopped card with no trouble: not due until
  * `RETRY_WAIT_S` after W ended (`nextAtMs` is the earliest such time), then one `RetryAction` for
  * W's Bot under the retry key, at most the room left under `MAX_AUTO_CARDS`. A retry whose key
  * session is W's own, or the runner saw used, refused or fail, or whose W Bot is archived, or that
@@ -26,7 +26,7 @@
  * `stalled`. `starts` (the sum of every Bot's `starts` for the card) at `MAX_CARD_STARTS`, or a
  * `spent` answer in memory, makes it `spent`.
  *
- * Row 4a, before row 5: a card whose ended W its owner stopped (`run.stopped`, or W's session in
+ * A run its owner stopped stays in Needs you, checked before any retry: a card whose ended W its owner stopped (`run.stopped`, or W's session in
  * `memory.stopped`), whatever `cardStopped` says, has no trouble, retry, chip or `away`: it stays in
  * Needs you. A stopped card stays in `HealView.stopped`.
  *
@@ -124,7 +124,7 @@ export interface HealMemory {
   dead: ReadonlySet<string>;
   /** Cards the server's start budget answered spent. */
   spent: ReadonlySet<string>;
-  /** Sessions of runs an attempt's answer called stopped by their owner (row 4a). */
+  /** Sessions of runs an attempt's answer called stopped by their owner. */
   stopped?: ReadonlySet<string> | undefined;
   /** Attempts the server answered started, with when (epoch ms) they were asked. */
   started?: ReadonlyMap<string, number> | undefined;

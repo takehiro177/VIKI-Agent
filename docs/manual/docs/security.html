@@ -1094,7 +1094,7 @@ run is kept and still counts, so your <strong>Stop</strong> stays sticky.</div><
 claims a task run for the Ops Bot on a stuck card (see <a href="#the-card-healer">The card healer</a>).</div></li>
 <li><strong class="label-term">What the window asks again</strong><div class="label-body">it asks again, with the same session id, after <code>auto_held</code>,
 <code>auto_full</code>, <code>card_held</code>, <code>card_busy</code>, <code>tasks_full</code>, <code>overloaded</code> (other card requests in
-flight), the four profile-check codes above (so a fixed Bot&#x27;s card starts by itself), <code>card_cleaning</code> (the card&#x27;s earlier worktree is still being cleaned up), <code>limit</code> (VIKI
+flight), the four profile-check codes above (so a fixed Bot&#x27;s card starts by itself), <code>card_cleaning</code> (the card&#x27;s earlier worktree is still being cleaned up), <code>vault_unavailable</code> (the server could not read the card just then), <code>limit</code> (VIKI
 Agent keeps at most 32 worktrees, until you remove one), <code>folder_busy</code> (VIKI Agent is busy
 with the project for another task), a Bot with no room for another task chat or blocked sessions, and an
 answer that did not arrive. It tries those cards again on each new Kanban read, and about a

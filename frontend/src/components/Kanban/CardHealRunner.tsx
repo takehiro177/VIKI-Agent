@@ -22,8 +22,8 @@
  * flicker while the hold lasts. `used` makes a retry's card `stalled` and an Ops attempt not asked
  * again; `spent` makes the card `spent` (the server's start budget is the truth); `refused` and
  * `failed` are never asked again in this window (a retry then counts as used, a delivery as
- * `ops_failed`). `stopped` adds W's session (`workerSession`) to `memory.stopped`, so row 4a keeps
- * the card in Needs you with no further retry or Ops; with no W session it counts as `refused`. A busy attempt on the current read and a refused or failed one hold no slot of the
+ * `ops_failed`). `stopped` adds W's session (`workerSession`) to `memory.stopped`, so the card
+ * stays in Needs you with no further retry or Ops; with no W session it counts as `refused`. A busy attempt on the current read and a refused or failed one hold no slot of the
  * `MAX_AUTO_CARDS` cap: `cardHeals` passes them over before it.
  *
  * One wake timer is armed for the earliest of the retry deciders' and Ops decider's `nextAtMs` (a
@@ -316,7 +316,7 @@ export function CardHealRunner({
         else if (result === "used") memory.used.add(id);
         else if (result === "spent") memory.spent.add(spentId(workspaceId, action.ref));
         else if (result === "stopped") {
-          // The owner stopped W: remember its session (row 4a); with no W session it is refused.
+          // The owner stopped W: remember its session; with no W session it is refused.
           const session = workerSession(input, action.ref);
           if (session === null) memory.dead.add(id);
           else memory.stopped.add(session);

@@ -680,7 +680,7 @@ const CARD_START_WAITS = [
   "vault_unavailable",
 ];
 
-/** What the heal runner reads from a refused or lost retry or Ops delivery (plan 810-818):
+/** What the heal runner reads from a refused or lost retry or Ops delivery:
  * `held` for `auto_held`, `auto_full`, `ops_busy` and `ops_capped`, which every card of that kind
  * would get; `busy` (the session is kept) for `retry_early`, `CARD_START_WAITS` and a lost answer,
  * any error that is not the client's own; `used` for `retry_used` and `ops_given`; `spent` for
@@ -8571,7 +8571,7 @@ export function App({
   /** The start runner's one start (`CardStartRunner`): `startCardLine` with `auto: true`
    * under the runner's session id, so a retry after `busy` replays the same claim. `busy` for the
    * refusals that clear by themselves or once the owner frees worktrees (`card_held`,
-   * `card_busy`, `tasks_full`, `overloaded`, `card_cleaning`, `limit`, `folder_busy`), the four
+   * `card_busy`, `tasks_full`, `overloaded`, `card_cleaning`, `vault_unavailable`, `limit`, `folder_busy`), the four
    * launch codes (`provider_unavailable`, `models_unread`, `model_unlisted`, `launch_blocked`:
    * the Bot's profile can't start a chat now, and fixing it lets the card start by itself), blocked
    * sessions or no task-thread room (`unavailable` from the shared body) and a lost request (any

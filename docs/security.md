@@ -1137,7 +1137,7 @@ window says:
   claims a task run for the Ops Bot on a stuck card (see [The card healer](#the-card-healer)).
 - **What the window asks again:** it asks again, with the same session id, after `auto_held`,
   `auto_full`, `card_held`, `card_busy`, `tasks_full`, `overloaded` (other card requests in
-  flight), the four profile-check codes above (so a fixed Bot's card starts by itself), `card_cleaning` (the card's earlier worktree is still being cleaned up), `limit` (VIKI
+  flight), the four profile-check codes above (so a fixed Bot's card starts by itself), `card_cleaning` (the card's earlier worktree is still being cleaned up), `vault_unavailable` (the server could not read the card just then), `limit` (VIKI
   Agent keeps at most 32 worktrees, until you remove one), `folder_busy` (VIKI Agent is busy
   with the project for another task), a Bot with no room for another task chat or blocked sessions, and an
   answer that did not arrive. It tries those cards again on each new Kanban read, and about a

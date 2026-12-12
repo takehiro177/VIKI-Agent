@@ -277,7 +277,7 @@ export interface StartKeys {
   retry: string | null;
 }
 
-/** The stopped test with the card protocol's rows 1-4: `w` is the card's worker run
+/** Whether a card is stopped: no run on it is live, and its worker run has ended. `w` is the card's worker run
  * (`cardChecks.workerRun`), `live` says some run on the card is live, `keys` the start and retry
  * keyed sessions (null while unknown, which counts as stopped). A todo card with a hand-off marker
  * is stopped only when `w` ran under one of the keys; otherwise T2 starts it. A todo card with a
