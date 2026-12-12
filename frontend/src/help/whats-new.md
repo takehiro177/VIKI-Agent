@@ -51,6 +51,7 @@ window, before its first message, keeps its tab; it used to drop out and leave a
 - **Start a code card on Kanban.** Engineer and Checker share one worktree, and you publish its draft pull request from the card.
 - **Pull requests from Projects.** Worktrees open draft pull requests, mark them ready and merge them from the window, then clean up.
 - **Git health in Projects.** Projects show changes, ahead and behind on every worktree. Update from base, Pull, Push and Abort merge work from the worktree page.
+- **Git in a folder you haven't trusted runs lighter.** Each Projects or Bot action that changes a code folder, and each refresh of a vault's Git status, starts one Git process fewer (about 0.1 s quicker), and trusting a folder starts half as many.
 - **Storage.** See how much space each worktree takes, set a budget, and reclaim build output from idle worktrees.
 - **Projects** replaces the earlier page for code: every worktree with its stage and one next step.
 - Settings › Vault keeps your vault; trust, sharing and the Claude account for a project live on its page. **Also in** on **New worktree** makes the same branch in other trusted projects.
