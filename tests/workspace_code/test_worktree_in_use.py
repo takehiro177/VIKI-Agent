@@ -499,3 +499,34 @@ async def test_a_leftover_trash_beside_an_unmanaged_tree_stays(tmp_path: Path) -
     assert await rig.refusal(worktree_id) == "worktree_in_use"
     assert (leftover / "kept.txt").read_text(encoding="utf-8") == "kept\n"
     assert (path / "a.txt").exists() and rig.state(worktree_id) == "ready"
+
+
+@needs_git
+async def test_a_git_refusal_after_the_rename_is_not_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a refused rename is tried again: Git refusing after the rename answers at once."""
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    events: list[str] = []
+    real_rename, real_git = os.rename, rig.git.git
+
+    def rename(source: str, target: str) -> None:
+        events.append("rename")
+        real_rename(source, target)
+
+    def git(cwd: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
+        if ("worktree", "remove") in zip(args, args[1:], strict=False):
+            events.append("worktree remove")
+            raise RuntimeError("refused")
+        return real_git(cwd, *args, timeout=timeout, index=index)
+
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(rig.git, "git", git)
+    monkeypatch.setattr(worktrees, "_pause", lambda _seconds: events.append("pause"))
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert events == ["rename", "worktree remove", "rename"]  # the second rename is the undo
+    assert (path / "a.txt").read_text(encoding="utf-8") == "alpha\n"
