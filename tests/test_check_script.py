@@ -1917,3 +1917,21 @@ def test_off_windows_path_is_left_alone(
     git = _git_folder(tmp_path / "G", "cmd/git.exe", "mingw64/bin/git.exe")
     assert _started_with(monkeypatch, [git / "cmd"], platform="linux") is None
     assert "[GIT]" not in capsys.readouterr().out
+
+
+def test_an_environment_a_stage_is_given_reaches_its_process_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The browser rerun passes its own environment (its evidence folder); the git pin, which
+    only builds one for pytest when none is given, must never replace it."""
+    git = _git_folder(tmp_path / "G", "cmd/git.exe", "mingw64/bin/git.exe")
+    monkeypatch.setenv("PATH", str(git / "cmd"))
+    monkeypatch.setattr(check.sys, "platform", "win32")
+    monkeypatch.setattr(check.shutil, "disk_usage", _free(100))
+    given = {"PATH": str(git / "cmd"), "VIKI_E2E_EVIDENCE": "test-results/e2e-evidence-rerun"}
+    for cmd in (FE_COMMANDS[5], PYTEST_COMMAND):
+        process = Mock(stdout=io.BytesIO(b""), returncode=0)
+        popen = Mock(return_value=process)
+        monkeypatch.setattr(check.subprocess, "Popen", popen)
+        assert check._run_code(cmd, check.REPO, env=given) == 0
+        assert popen.call_args.kwargs.get("env") == given

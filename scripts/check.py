@@ -51,7 +51,7 @@ under `DISK_KILL_MIN`, each with a `[DISK]` line. The guard deletes nothing.
 Git: on Windows, when the first `git.exe` on PATH is Git's `cmd/git.exe` launcher and the
 `mingw64/bin/git.exe` beside it exists, the pytest stage (and its rerun) gets that folder first on
 its PATH, in the child's environment only, after a `[GIT] pytest runs <path>` line; otherwise PATH
-is untouched.
+is untouched. An environment a stage is given (the browser rerun's) is never replaced.
 
 Logs: `.check/` under the repo root is emptied of files at start. Every stage tees its output
 (stdout and stderr together) to the console and to `.check/NN-<slug>.log`, NN in launch order; its
@@ -306,8 +306,7 @@ def _run_code(
     if disk_root is not None and (low := _low_disk(disk_root, DISK_START_MIN)):
         _echo(f"\n[DISK] {' '.join(cmd)} not started: {low}\n")
         return None
-    env = None
-    if cmd[0] == "pytest" and (native := _native_git_dir()) is not None:
+    if env is None and cmd[0] == "pytest" and (native := _native_git_dir()) is not None:
         # Git's `cmd\git.exe` launcher starts the real git as one more process each call; the
         # pytest stage starts git hundreds of thousands of times.
         env = {**os.environ, "PATH": os.pathsep.join([str(native), os.environ["PATH"]])}
