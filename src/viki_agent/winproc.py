@@ -49,7 +49,15 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Collection, Iterator, Mapping, MutableMapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    MutableMapping,
+    Sequence,
+)
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1729,9 +1737,11 @@ def untrusted_git() -> Iterator[None]:
 
     Each command first passes `_refuse_network_metadata`, which refuses a repository whose
     metadata could make Git open a path on another host, then runs with `_UNTRUSTED_OPTIONS`,
-    `_UNTRUSTED_ENVIRONMENT` and every filter driver the configuration names switched off,
-    after one more `git config` read. That check reads names, not links: a symbolic link
-    inside the folder on the way to its Git directory, such as a `gitdir:` or `commondir`
+    `_UNTRUSTED_ENVIRONMENT` and every filter driver the configuration names switched off.
+    The check's settings listing names those drivers, unless no `.git` was found or it holds an
+    include key (the user's own: the check refuses the repository's), when one more `git config`
+    read, includes followed, names them instead. The check reads names, not links: a symbolic
+    link inside the folder on the way to its Git directory, such as a `gitdir:` or `commondir`
     target that is or passes through one, is not checked and can still lead Git to another
     host. A `status` must still pass `--ignore-submodules=all`: a submodule's own settings name
     drivers this folder's do not. Switched off, a filter cannot vouch for a file whose stat
@@ -1790,9 +1800,14 @@ def _common_dir(git_dir: Path) -> Path:
     return git_dir / text
 
 
+def _is_include(key: str) -> bool:
+    """Whether a setting's key makes Git read another file (`include.*`, `includeIf.*`)."""
+    return key.lower().startswith(("include.", "includeif."))
+
+
 def _refuse_network_metadata(
     argv: list[str], cwd: str | os.PathLike[str], env: dict[str, str], timeout: float
-) -> bool:
+) -> list[str] | None:
     """Refuse a repository whose metadata could make Git open a path on another host, where
     Windows offers the account's credentials: a `.git` link, a `gitdir:` or `commondir` pointer
     that names a host or nothing, any alternates entry, or in the repository's own settings
@@ -1800,13 +1815,14 @@ def _refuse_network_metadata(
     RuntimeError with one fixed message.
 
     It reads small files up from `cwd` to the first `.git`, as Git searches, and no `.git`
-    returns False before any Git starts. It then pins two things in `env` for that read and
+    returns None before any Git starts. It then pins two things in `env` for that read and
     the command: Git's own search stops at that `.git`'s folder (`GIT_CEILING_DIRECTORIES`),
     since past an unusable `.git` folder Git would go on up to a repository this check never
     saw, and that folder is the work tree (`GIT_WORK_TREE`), since Git's setup opens
     `core.worktree` before the read prints a line. The read runs within `timeout` with
     `--no-includes` and `--no-pager`: deciding on a pager reads the settings with includes on.
-    True once that read has run."""
+    Once that read has run, it returns the key of every setting it listed, in every scope and
+    in Git's order."""
     start = Path(cwd).resolve()
     for level in (start, *start.parents):
         # Git reads a bare layout's pointer on its way up, before `safe.bareRepository` says no.
@@ -1831,7 +1847,7 @@ def _refuse_network_metadata(
             raise RuntimeError(_METADATA_REFUSED)
         break
     else:
-        return False
+        return None
     env["GIT_WORK_TREE"] = os.fspath(level)
     if level.parent != level:
         env["GIT_CEILING_DIRECTORIES"] = os.fspath(level.parent)
@@ -1847,28 +1863,33 @@ def _refuse_network_metadata(
     fields = done.stdout.split("\0")  # `scope\0key\nvalue\0` per entry
     if done.returncode != 0 or len(fields) % 2 == 0 or fields[-1]:
         raise RuntimeError(_METADATA_REFUSED)
+    keys: list[str] = []
     for scope, entry in zip(fields[:-1:2], fields[1::2], strict=True):
         key, _, value = entry.partition("\n")
-        if scope in ("local", "worktree") and (
-            key.lower().startswith(("include.", "includeif.")) or _names_host(value)
-        ):
+        if scope in ("local", "worktree") and (_is_include(key) or _names_host(value)):
             raise RuntimeError(_METADATA_REFUSED)
-    return True
+        keys.append(key)
+    return keys
 
 
-def _filters_off(
+def _setting_names(
     argv: list[str], cwd: str | os.PathLike[str], env: Mapping[str, str], timeout: float
 ) -> list[str]:
-    """`-c` options that switch off every filter driver the configuration names, the user's own
-    included: a filter is a program Git starts on the folder's files, and Git LFS's clean also
-    writes the file into the folder's `.git`. RuntimeError for a name `-c` cannot spell (an
-    `=`, or bytes that are not UTF-8 and so read back as U+FFFD) or for too many."""
+    """The key of every setting in every scope, with includes followed, within `timeout`."""
     done = run([*argv, "config", "--list", "--name-only", "-z"], cwd=cwd, timeout=timeout, env=env)
     if done.returncode != 0:
         raise RuntimeError(f"git config failed: {done.stderr.strip()}")
+    return done.stdout.split("\0")
+
+
+def _filters_off(keys: Iterable[str]) -> list[str]:
+    """`-c` options that switch off every filter driver `keys` names, the user's own included: a
+    filter is a program Git starts on the folder's files, and Git LFS's clean also writes the
+    file into the folder's `.git`. RuntimeError for a name `-c` cannot spell (an `=`, or bytes
+    that are not UTF-8 and so read back as U+FFFD) or for too many."""
     names = dict.fromkeys(
         key[len("filter.") : key.rindex(".")]
-        for key in done.stdout.split("\0")
+        for key in keys
         if key.startswith("filter.") and key.count(".") >= 2
     )
     if len(names) > MAX_FILTER_DRIVERS or any(
@@ -1968,10 +1989,14 @@ def git(
             deadline = time.monotonic() + timeout
             argv += _UNTRUSTED_OPTIONS
             env = {**(os.environ if env is None else env), **_UNTRUSTED_ENVIRONMENT}
-            if _refuse_network_metadata(argv, cwd, env, timeout):
+            keys = _refuse_network_metadata(argv, cwd, env, timeout)
+            if keys is not None:
                 timeout = max(deadline - time.monotonic(), 0.0)
-            argv += _filters_off(argv, cwd, env, timeout)
-            timeout = max(deadline - time.monotonic(), 0.0)
+            # A listing without an include key holds every key the names read would give.
+            if keys is None or any(_is_include(key) for key in keys):
+                keys = _setting_names(argv, cwd, env, timeout)
+                timeout = max(deadline - time.monotonic(), 0.0)
+            argv += _filters_off(keys)
         done = run([*argv, *args], cwd=cwd, timeout=timeout, env=env)
     if done.returncode != 0:
         raise RuntimeError(f"git {args[0] if args else ''} failed: {done.stderr.strip()}")

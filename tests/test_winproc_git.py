@@ -262,6 +262,108 @@ def test_untrusted_git_shares_one_timeout_with_its_settings_read(
     assert [kwargs["timeout"] for _argv, kwargs in calls] == [5.0, left]
 
 
+LISTING = ["config", "--list", "--show-scope", "--no-includes", "-z"]
+
+
+def _repository_rig(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing: str, names: str = ""
+) -> tuple[list[str], list[tuple[list[str], dict[str, Any]]]]:
+    """`_untrusted_rig` in a folder with a `.git`: the guard's listing answers `listing`, and
+    today's names read answers `names`, which is nothing unless a test is about the fallback.
+    Returns the argv every launch starts with, and the launches."""
+    (tmp_path / ".git").mkdir()
+    exe, _env, calls = _untrusted_rig(tmp_path, monkeypatch, names)
+    rig = winproc.run
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        if argv[-len(LISTING) :] != LISTING:
+            return rig(argv, **kwargs)
+        calls.append((argv, kwargs))
+        return SimpleNamespace(returncode=0, stdout=listing, stderr="")
+
+    monkeypatch.setattr(winproc, "run", run)
+    return [exe, "--no-optional-locks", "-c", "core.quotepath=off", *UNTRUSTED], calls
+
+
+def _off(*names: str) -> list[str]:
+    return [
+        part
+        for name in names
+        for setting in ("clean=", "smudge=", "process=", "required=false")
+        for part in ("-c", f"filter.{name}.{setting}")
+    ]
+
+
+def test_untrusted_git_takes_filter_names_from_its_one_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no include key in any scope the guard's listing holds every key today's names read
+    would give, in Git's order: the command switches off every driver it names, and that read
+    never runs (here it would answer nothing)."""
+    listing = "".join(
+        f"{scope}\0{entry}\0"
+        for scope, entry in (
+            ("system", "filter.lfs.clean\ngit-lfs clean -- %f"),
+            ("global", "alias.x\nfirst\nfilter.inside.clean"),  # a value's lines name nothing
+            ("global", "filter.a.b.smudge\ncat"),  # the driver is `a.b`
+            ("local", "filter.clean\ncat"),  # no driver name: Git ignores it
+            ("local", "filter.y.required"),  # no value: a key alone
+            ("worktree", "filter.w.process\ncat"),
+            ("command", "filter.c.clean\ncat"),
+            ("local", "filter.lfs.smudge\ncat"),
+        )
+    )
+    base, calls = _repository_rig(tmp_path, monkeypatch, listing)
+    with winproc.untrusted_git():
+        assert winproc.git(tmp_path, "status", "--porcelain") == "ok\n"
+    assert [argv for argv, _ in calls] == [
+        [*base, "--no-pager", *LISTING],
+        [*base, *_off("lfs", "a.b", "y", "w", "c"), "status", "--porcelain"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["a=b"],
+        ["bad\N{REPLACEMENT CHARACTER}bytes"],
+        [f"d{number}" for number in range(winproc.MAX_FILTER_DRIVERS + 1)],
+    ],
+    ids=["equals-sign", "not-utf-8", "too-many"],
+)
+def test_untrusted_git_refuses_a_listed_driver_no_option_can_switch_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: list[str]
+) -> None:
+    listing = "".join(f"global\0filter.{name}.clean\ncat\0" for name in names)
+    _base, calls = _repository_rig(tmp_path, monkeypatch, listing)
+    with (
+        winproc.untrusted_git(),
+        pytest.raises(RuntimeError, match="^git filter drivers no option can switch off$"),
+    ):
+        winproc.git(tmp_path, "status")
+    assert [argv[-len(LISTING) :] for argv, _ in calls] == [LISTING]
+
+
+@pytest.mark.parametrize("key", ["include.path", "includeif.gitdir/i:c:/vault/.path"])
+@pytest.mark.parametrize("scope", ["system", "global", "command"])
+def test_untrusted_git_runs_todays_names_read_when_the_users_settings_include_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: str, key: str
+) -> None:
+    """An included file's entries reach only a read with includes on, so a listing with an
+    include key in a scope the guard allows falls back to today's names read, and the command
+    switches off what that read names."""
+    listing = f"{scope}\0{key}\nextra.cfg\0{scope}\0filter.listed.clean\ncat\0"
+    names = f"{key}\0filter.listed.clean\0filter.included.clean\0"
+    base, calls = _repository_rig(tmp_path, monkeypatch, listing, names)
+    with winproc.untrusted_git():
+        winproc.git(tmp_path, "status")
+    assert [argv for argv, _ in calls] == [
+        [*base, "--no-pager", *LISTING],
+        [*base, *SETTINGS_READ],
+        [*base, *_off("listed", "included"), "status"],
+    ]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX executable bits")
 def test_git_posix_skips_nonexecutable_candidate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

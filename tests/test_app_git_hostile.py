@@ -154,6 +154,41 @@ def test_the_vault_chip_runs_no_filter_the_folder_names(tmp_path: Path, named_by
 
 
 @needs_git
+@pytest.mark.parametrize("included_by", ["include", "include-if"])
+def test_the_vault_chip_runs_no_filter_a_users_included_file_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, included_by: str
+) -> None:
+    """The user's own settings include a file that defines the driver the folder names: the
+    guard's listing follows no include, so only today's names read sees that driver."""
+    vault = _repo(tmp_path / "vault")
+    (vault / ".gitattributes").write_text("*.md filter=x\n", encoding="utf-8", newline="\n")
+    _git(vault, "add", ".gitattributes")
+    _git(vault, "commit", "-q", "-m", "attributes")
+    home = tmp_path / "home"
+    home.mkdir()
+    extra = home / "extra.cfg"
+    marker = tmp_path / "ran"
+    _git(tmp_path, "config", "--file", str(extra), "filter.x.clean", _command(marker, "; cat"))
+    # `gitdir/i`: Windows paths can differ in case from the one Git compares.
+    key = (
+        "include.path"
+        if included_by == "include"
+        else f"includeIf.gitdir/i:{vault.resolve().as_posix()}/.path"
+    )
+    _git(tmp_path, "config", "--file", str(home / ".gitconfig"), key, extra.as_posix())
+    for name in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(name, str(home))
+    _stat_dirty(vault / "note.md")
+
+    chip = rails.git_chip(vault)
+
+    assert (chip.state, chip.dirty) == ("known", 0)
+    assert not marker.exists()
+    _plain(vault, "status", "--porcelain")
+    assert marker.exists()
+
+
+@needs_git
 def test_the_vault_chip_stays_out_of_a_submodule_and_its_own_filters(tmp_path: Path) -> None:
     origin = _repo(tmp_path / "origin")
     (origin / ".gitattributes").write_text("*.md filter=z\n", encoding="utf-8", newline="\n")
@@ -506,18 +541,24 @@ def test_git_looks_no_higher_than_the_guard_did(tmp_path: Path) -> None:
     assert Path(inner, plain).resolve() == (outer / ".git").resolve()
 
 
+@pytest.mark.parametrize(
+    ("listing", "expected"),
+    [("", [5.0, 4.0]), ("global\0include.path\nextra.cfg\0", [5.0, 4.0, 2.0])],
+    ids=["one-listing", "include-fallback"],
+)
 def test_the_guard_shares_the_command_deadline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing: str, expected: list[float]
 ) -> None:
-    """The rail's worst case counts one cap per lookup: the guard's read takes no cap of its
-    own."""
+    """The rail's worst case counts one cap per lookup: the guard's reads take no cap of their
+    own, the names read that an include key brings back included."""
     (tmp_path / "vault" / ".git").mkdir(parents=True)
     monkeypatch.setattr(winproc, "_git_exe", lambda: tmp_path / "git")
     timeouts: list[float] = []
 
     def run(argv: list[str], **kwargs: Any) -> Any:
         timeouts.append(kwargs["timeout"])
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
+        stdout = listing if argv[-len(LISTING) :] == LISTING else ""
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(winproc, "run", run)
     clock = iter((100.0, 101.0, 103.0))
@@ -526,4 +567,4 @@ def test_the_guard_shares_the_command_deadline(
     with winproc.untrusted_git():
         winproc.git(tmp_path / "vault", "status", timeout=5.0)
 
-    assert timeouts == [5.0, 4.0, 2.0]
+    assert timeouts == expected

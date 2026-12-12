@@ -19,6 +19,7 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **A Bot's buttons wait until the Bot is read.** In **Settings › Bots**, a Bot's buttons, and **Reset Bots in this vault** while a Bot is selected, stay off until the page has read the Bot you just made or picked. A click made too early no longer ends in "This Bot changed".
 - **Every seat's card starts.** A Kanban card with no `project/<slug>` tag gets **Start** and **Resume** like a code card and is worked in the vault, with no worktree. With **Settings › Vault › Bots work on their own**, on by default, such a card starts by itself, at most 2 automatic cards at once, and its chats run in auto mode.
 - **Remove worktree no longer leaves an empty folder behind.** While a closing chat or another program still has a worktree's folder open, **Remove worktree…** refuses and keeps every file; once it lets go, Remove works. On Windows it used to empty the folder and leave the worktree in the list.
+- **Remove worktree works on the first click.** On Windows, Remove could answer "A chat runs there" when nothing ran there, because the Projects list was reading the worktree at that moment. Remove now tries again for about a second before it refuses.
 - **Finished cards let go of their worktree in a protected vault.** A card its Bot sets to Done or Cancelled releases its worktree about 15 seconds later instead of at the next app start, and a Bot's Home offers **Resume** for a stopped card there too.
 - **Quieter in the background.** VIKI Agent does less work between replies, and while its window is hidden its panels stop refreshing until you come back.
 - **Smoother with many chats.** Several chats writing at once use less of your computer, so the window stays responsive while their answers stream in.
@@ -51,6 +52,7 @@ window, before its first message, keeps its tab; it used to drop out and leave a
 - **Start a code card on Kanban.** Engineer and Checker share one worktree, and you publish its draft pull request from the card.
 - **Pull requests from Projects.** Worktrees open draft pull requests, mark them ready and merge them from the window, then clean up.
 - **Git health in Projects.** Projects show changes, ahead and behind on every worktree. Update from base, Pull, Push and Abort merge work from the worktree page.
+- **Git in a folder you haven't trusted runs lighter.** Each Projects or Bot action that changes a project, and each refresh of a vault's Git status, starts one Git process fewer (about 0.1 s quicker), and trusting a project starts half as many.
 - **Storage.** See how much space each worktree takes, set a budget, and reclaim build output from idle worktrees.
 - **Projects** replaces the earlier page for code: every worktree with its stage and one next step.
 - Settings › Vault keeps your vault; trust, sharing and the Claude account for a project live on its page. **Also in** on **New worktree** makes the same branch in other trusted projects.

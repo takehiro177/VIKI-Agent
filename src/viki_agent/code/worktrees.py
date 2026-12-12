@@ -147,6 +147,13 @@ ADD_TIMEOUT_S = 120.0
 REMOVE_TIMEOUT_S = 60.0
 LEASE_WAIT_S = 10.0
 PLAN_DEADLINE_S = 50  # a dry run's total budget, so one more row still fits under the client's 120s
+# A Remove whose rename Windows refuses looks again and retries, so a short Git read in the tree
+# does not fail it: the Projects list's per-row reads run there without the lease, each 100 to
+# 250 ms on a loaded machine. Five looks 200 ms apart wait about 1 s in all, still a quick answer
+# when a chat or terminal really holds the folder.
+REMOVE_ATTEMPTS = 5
+REMOVE_RETRY_S = 0.2
+_pause: Callable[[float], None] = time.sleep  # tests replace it: no test waits for real
 # Every row state: the sweep's archive retention needs the folders of `removed` rows too.
 _EVERY_STATE = ("creating", "ready", "removing", "kept", "removed")
 
@@ -1711,30 +1718,37 @@ class WorktreeService:
         tree = Path(row["path"])
         if tree.exists(follow_symlinks=False):
             self._drop_leftover_trash(row)  # first: the status read stays last before the rename
-            options: tuple[str, ...] = ()
-            with self._adopted_pin(code_root, row) as pin:
-                if pin == "no_admin":
-                    return self._finish(row, read, "kept", "unknown_state", None), None
-                with self._guarded(tree) as found:
-                    try:
-                        staged = self._git.git(tree, "ls-files", "-z", "--stage")
-                        # Last before the rename: Git does not check a renamed tree is clean.
-                        raw = self._git.git(
-                            tree, "status", "--porcelain=v2", "-z", "--untracked-files=normal"
-                        )
-                        changes = parse_status_v2(raw)
-                    except Exception as exc:  # ValueError, RuntimeError or TimeoutExpired (TID251)
-                        _git_failed("ls-files or status", exc)
-                        return self._finish(row, "kept", "kept", "unknown_state", None), None
-                if pin == "unpinned":  # a pin's options name the tree's admin folder: not root's
-                    options = found  # a Bot copy's keep its programs off in Git's run too
-            if changes.entries:
-                return self._finish(row, read, "kept", "dirty", len(changes.entries)), None
-            if _git_would_refuse(code_root, tree, staged):
-                _LOGGER.warning("worktree: git worktree remove not run: Git would refuse the tree")
-                return self._finish(row, "kept", "kept", "git_refused", None), None
-            moved, trash = self._remove_aside(code_root, row, options)
-            if moved == "in_use":
+            for attempt in range(REMOVE_ATTEMPTS):  # a refused rename looks again from the start
+                if attempt:
+                    _pause(REMOVE_RETRY_S)
+                options: tuple[str, ...] = ()
+                with self._adopted_pin(code_root, row) as pin:
+                    if pin == "no_admin":
+                        return self._finish(row, read, "kept", "unknown_state", None), None
+                    with self._guarded(tree) as found:
+                        try:
+                            staged = self._git.git(tree, "ls-files", "-z", "--stage")
+                            # Last before the rename: Git does not check a renamed tree is clean.
+                            raw = self._git.git(
+                                tree, "status", "--porcelain=v2", "-z", "--untracked-files=normal"
+                            )
+                            changes = parse_status_v2(raw)
+                        except Exception as exc:  # ValueError, RuntimeError or TimeoutExpired
+                            _git_failed("ls-files or status", exc)  # (TID251 bans naming it)
+                            return self._finish(row, "kept", "kept", "unknown_state", None), None
+                    if pin == "unpinned":  # a pin's options name the tree's admin folder
+                        options = found  # a Bot copy's keep its programs off in Git's run too
+                if changes.entries:
+                    return self._finish(row, read, "kept", "dirty", len(changes.entries)), None
+                if _git_would_refuse(code_root, tree, staged):
+                    _LOGGER.warning(
+                        "worktree: git worktree remove not run: Git would refuse the tree"
+                    )
+                    return self._finish(row, "kept", "kept", "git_refused", None), None
+                moved, trash = self._remove_aside(code_root, row, options)
+                if moved != "in_use":
+                    break
+            else:
                 # ponytail: a program outside the app holding the folder reads as "a chat runs
                 # there" too; give it words of its own if that misleads.
                 self._put_back(row["worktree_id"], read)

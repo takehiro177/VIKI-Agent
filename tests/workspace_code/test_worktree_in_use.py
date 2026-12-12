@@ -39,6 +39,12 @@ def _empty_git_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
         monkeypatch.setenv(name, str(home))
 
 
+@pytest.fixture(autouse=True)
+def _no_retry_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refused rename's retries run without the real pause between them."""
+    monkeypatch.setattr(worktrees, "_pause", lambda _seconds: None)
+
+
 def _short_rig(tmp_path: Path) -> Rig:
     return _rig(Path(tempfile.mkdtemp(dir=tmp_path.parent, prefix="c")))
 
@@ -279,6 +285,94 @@ async def test_a_refused_rename_changes_nothing_and_runs_no_git_remove(
     assert root_key(path) in rig.listed() and not rig.roots.blocked(worktree_id)
 
 
+# A short Git read in the tree (the Projects list's) makes Windows refuse the rename for a moment:
+# the removal looks again and retries a few times before it answers `worktree_in_use`.
+
+
+def _refusing(
+    rig: Rig, path: Path, monkeypatch: pytest.MonkeyPatch, refuse: Callable[[int], bool]
+) -> list[str]:
+    """Record the tree's Git reads, the injected pauses and each rename of the tree (`refuse`
+    is asked with the rename's number, from 1) in one list, in order."""
+    events: list[str] = []
+    real_rename, real_git = os.rename, rig.git.git
+
+    def rename(source: str, target: str) -> None:
+        if Path(source) == path:
+            events.append("rename")
+            if refuse(events.count("rename")):
+                raise PermissionError(32, "in use by another process")
+        real_rename(source, target)
+
+    def git(cwd: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
+        if Path(cwd) == path:
+            events.append(args[0])
+        return real_git(cwd, *args, timeout=timeout, index=index)
+
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(rig.git, "git", git)
+    monkeypatch.setattr(worktrees, "_pause", lambda seconds: events.append(f"pause {seconds}"))
+    return events
+
+
+@needs_git
+async def test_a_rename_refused_once_is_retried_and_removes_the_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    events = _refusing(rig, path, monkeypatch, lambda number: number == 1)
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("removed", None)
+    assert events.count("rename") == 2
+    assert not path.exists() and not (path.parent / f".trash-{worktree_id}").exists()
+    assert root_key(path) not in rig.listed() and not rig.roots.blocked(worktree_id)
+
+
+@needs_git
+async def test_a_rename_refused_every_time_keeps_the_tree_after_the_bounded_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    before = rig.store.get_worktree(worktree_id)
+    events = _refusing(rig, path, monkeypatch, lambda _number: True)
+
+    assert await rig.refusal(worktree_id) == "worktree_in_use"
+
+    look = ["ls-files", "status", "rename"]  # the status read last before every rename
+    pause = [f"pause {worktrees.REMOVE_RETRY_S}"]
+    assert events == look + (pause + look) * (worktrees.REMOVE_ATTEMPTS - 1)
+    after = rig.store.get_worktree(worktree_id)
+    assert before is not None and after is not None
+    assert {**after, "updated_at": ""} == {**before, "updated_at": ""}
+    assert (path / "a.txt").read_text(encoding="utf-8") == "alpha\n"
+    assert root_key(path) in rig.listed() and not rig.roots.blocked(worktree_id)
+
+
+@needs_git
+async def test_a_change_written_while_the_rename_is_refused_keeps_the_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+
+    def refuse_and_write(number: int) -> bool:
+        (path / "new.txt").write_text("new\n", encoding="utf-8")  # another program's write
+        return number == 1
+
+    events = _refusing(rig, path, monkeypatch, refuse_and_write)
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason, removal.changes) == ("kept", "dirty", 1)
+    assert events.count("rename") == 1 and events[-1] == "status"
+    assert (path / "new.txt").read_text(encoding="utf-8") == "new\n"
+    assert root_key(path) in rig.listed()
+
+
 # Git's own checks before `worktree remove` deletes a tree, which it skips for a tree renamed
 # aside: the removal keeps such a tree, as Git did.
 
@@ -405,3 +499,34 @@ async def test_a_leftover_trash_beside_an_unmanaged_tree_stays(tmp_path: Path) -
     assert await rig.refusal(worktree_id) == "worktree_in_use"
     assert (leftover / "kept.txt").read_text(encoding="utf-8") == "kept\n"
     assert (path / "a.txt").exists() and rig.state(worktree_id) == "ready"
+
+
+@needs_git
+async def test_a_git_refusal_after_the_rename_is_not_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a refused rename is tried again: Git refusing after the rename answers at once."""
+    rig = _short_rig(tmp_path)
+    worktree_id, path = _worktree(rig)
+    events: list[str] = []
+    real_rename, real_git = os.rename, rig.git.git
+
+    def rename(source: str, target: str) -> None:
+        events.append("rename")
+        real_rename(source, target)
+
+    def git(cwd: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
+        if ("worktree", "remove") in zip(args, args[1:], strict=False):
+            events.append("worktree remove")
+            raise RuntimeError("refused")
+        return real_git(cwd, *args, timeout=timeout, index=index)
+
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(rig.git, "git", git)
+    monkeypatch.setattr(worktrees, "_pause", lambda _seconds: events.append("pause"))
+
+    removal = await rig.remove(worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert events == ["rename", "worktree remove", "rename"]  # the second rename is the undo
+    assert (path / "a.txt").read_text(encoding="utf-8") == "alpha\n"
