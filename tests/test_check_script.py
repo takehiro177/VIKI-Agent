@@ -1906,9 +1906,20 @@ def test_a_relative_path_entry_is_not_searched_for_git(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     git = _git_folder(tmp_path / "G", "cmd/git.exe", "mingw64/bin/git.exe")
-    monkeypatch.chdir(git / "cmd")
-    assert _started_with(monkeypatch, [Path(".")]) is None
+    monkeypatch.chdir(git)  # the relative entry `cmd` names the launcher's own folder from here
+    assert _started_with(monkeypatch, [Path("cmd")]) is None
     assert "[GIT]" not in capsys.readouterr().out
+
+
+def test_only_a_folder_named_cmd_is_taken_for_gits_launcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = _git_folder(tmp_path / "X", "tools/git.exe", "mingw64/bin/git.exe")
+    assert _started_with(monkeypatch, [other / "tools"]) is None
+    upper = _git_folder(tmp_path / "U", "CMD/git.exe", "mingw64/bin/git.exe")
+    env = _started_with(monkeypatch, [upper / "CMD"])
+    assert env is not None
+    assert env["PATH"].split(os.pathsep)[0] == str(upper / "mingw64" / "bin")
 
 
 def test_off_windows_path_is_left_alone(
