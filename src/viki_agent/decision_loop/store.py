@@ -6,11 +6,12 @@ that decided, the model's answers as numbers, and what the user saw and did. Bes
 spend and usage, the arbiter's `lambda` and learned snapshot (`learned`, restarted from
 `learn_since`), the second looks', the project plans', the message drafts', the saved checks' and
 the inbox suggestions' restart stamps (`second_looks`, `project_plans`, `message_drafts`,
-`saved_checks`, `inbox_triage`), the idea runs' day count and tried hashes (`ideas`, no text) and
-the last hour's nudge and alert showings (`loud`).
+`saved_checks`, `inbox_triage`), each saved action's Try again stamp by name (`saved_actions`:
+`saved_restarts`, `restart_saved`), the idea runs' day count and tried hashes (`ideas`, no text)
+and the last hour's nudge and alert showings (`loud`).
 Each method checks its arguments, then the store's privacy, then runs one transaction, a write
 one except that `preferences`, `review_seen_at`, `spent_on`, `usage_on`, `showings_since`,
-`exposures_since`, `get_json`, `learn_since` and `decision_records` only read;
+`exposures_since`, `get_json`, `saved_restarts`, `learn_since` and `decision_records` only read;
 `delete_decisions` removes selected episodes; `record` and `report` also prune the
 scope to its newest `MAX_EPISODES` rows no older than `RETENTION_DAYS`. A counter
 (exposures, a feedback revision, a preference revision) stops at its column's ceiling. Refusals
@@ -69,7 +70,13 @@ JSON_NAMES = (
     "saved_checks",
     "inbox_triage",
     "ideas",
+    "saved_actions",
 )
+# The name holding each saved action's Try again stamp (`saved_restarts`, `restart_saved`).
+SAVED_RESTARTS = "saved_actions"
+# The saved names whose stamps it keeps, the newest first: 64 entries of at most 64 characters
+# stay under `MAX_JSON_BYTES`.
+MAX_SAVED_RESTARTS = action_registry.MAX_NAMES
 POLICIES = ("rules", "model")
 SHOWN_LEVELS = ("list", "badge", "nudge", "alert")  # the user could see these; silent is held
 MAX_SPEND_MICRO_USD = 1_000_000_000  # one `add_spend`, the bound of a stored cost_micro_usd
@@ -224,6 +231,16 @@ def _numbers(value: object) -> bool:
 
 def _no_constant(name: str) -> object:
     raise ValueError(name)  # NaN and the infinities are no JSON numbers
+
+
+def _saved_stamps(value: object) -> dict[str, datetime]:
+    """{saved name: stamp} read from `value`, or {} when any entry does not read."""
+    if not isinstance(value, dict) or not all(action_registry.is_saved_name(n) for n in value):
+        return {}
+    try:
+        return {name: parse_stamp(text) for name, text in value.items()}
+    except ValueError:
+        return {}
 
 
 def _evidence(evidence: Mapping[str, object]) -> str:
@@ -909,8 +926,8 @@ class DecisionLoopStore:
 
     def get_json(self, scope: str, name: str) -> object:
         """The scope's stored `lambda`, `learned`, `second_looks`, `project_plans`,
-        `message_drafts`, `saved_checks`, `inbox_triage` or `ideas` value; None when unset or
-        unreadable."""
+        `message_drafts`, `saved_checks`, `inbox_triage`, `ideas` or `saved_actions` value; None
+        when unset or unreadable."""
         _require_scope(scope)
         _require(name in JSON_NAMES)
         with self._transaction(write=False) as connection:
@@ -926,8 +943,8 @@ class DecisionLoopStore:
 
     def set_json(self, scope: str, name: str, value: object, now: datetime) -> None:
         """Store *value* as the scope's `lambda`, `learned`, `second_looks`, `project_plans`,
-        `message_drafts`, `saved_checks`, `inbox_triage` or `ideas`, as canonical JSON of at most
-        MAX_JSON_BYTES."""
+        `message_drafts`, `saved_checks`, `inbox_triage`, `ideas` or `saved_actions`, as
+        canonical JSON of at most MAX_JSON_BYTES."""
         _require_scope(scope)
         _require(name in JSON_NAMES)
         try:
@@ -938,6 +955,37 @@ class DecisionLoopStore:
         stamped = stamp(now)
         with self._transaction() as connection:
             _upsert_preference(connection, scope, name, text, stamped)
+
+    def saved_restarts(self, scope: str) -> dict[str, datetime]:
+        """Each saved action's Try again stamp, by name, from the scope's `saved_actions` value:
+        {saved name: stamp}. A value that is not exactly that, a name that is not a saved name
+        (`action_registry.is_saved_name`) or a stamp that does not read included, reads as no
+        stamps at all, so a damaged value only makes a pause more likely, never less."""
+        return _saved_stamps(self.get_json(scope, SAVED_RESTARTS))
+
+    def restart_saved(self, scope: str, name: str, now: datetime) -> dict[str, datetime]:
+        """Stamp *now* as the saved action *name*'s Try again, beside the other names' stamps the
+        value holds (a damaged value holds none), in one write transaction; keep the newest
+        `MAX_SAVED_RESTARTS` and answer what is stored."""
+        _require_scope(scope)
+        _require(action_registry.is_saved_name(name) and isinstance(now, datetime))
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT value FROM decision_preferences WHERE scope=? AND name=?",
+                (scope, SAVED_RESTARTS),
+            ).fetchone()
+            try:
+                held = _saved_stamps(
+                    json.loads(row[0], parse_constant=_no_constant) if row else None
+                )
+            except ValueError, RecursionError:
+                held = {}
+            held[name] = parse_stamp(stamp(now))  # as it reads back
+            newest = sorted(held.items(), key=lambda pair: pair[1], reverse=True)
+            kept = dict(newest[:MAX_SAVED_RESTARTS])
+            text = canonical_json({saved: stamp(at) for saved, at in kept.items()})
+            _upsert_preference(connection, scope, SAVED_RESTARTS, text, stamp(now))
+        return kept
 
     def forget_learning(self, scope: str, *, restart_at: datetime | None) -> None:
         """Delete the scope's "learned" snapshot in one transaction; with *restart_at* also

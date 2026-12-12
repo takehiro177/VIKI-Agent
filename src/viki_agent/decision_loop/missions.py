@@ -43,6 +43,16 @@ title is the item's title ("Idea: " and code words). Its brief is any item's: it
 target line's code sentence) and its evidence labels (the cited fact sentences); its `why`, which
 quotes the idea run's note, never reaches it. Its chat runs in the code folder of its first
 `open_code` action, rooted as a look's is, when it has one, else in the vault.
+A saved action is an item whose type is a saved name (`action_registry.is_saved_name`), started
+only for work `prepare`, from a stored body that shows its plan button, and only while its
+record, read again at each start (`action_registry.record`), has origin "saved", status "active"
+and a `start_prepare` step; VIKI's own start also needs the record's `by_itself`. Its spec is an
+idea's: plan only, `grant_prepare`, `limit_drafts`, the folder of its first `open_code` action
+else the vault. Its title is the item's title ("Saved action" when blank) and its brief is any
+item's: its "what", the record's code sentence, and no evidence, since its body has none. Its
+chat, a "saved plan", is watched as a project plan's is, by VIKI's start or the user's: its
+outcome is read and reported as below, except that it has no finding (`findings`), so its
+waiting plan is reported "ready" as other prepare missions' are.
 `owner_chat` says whether a chat is the user's own: no profile binding, session root, routine
 attempt, Bot or mission names it.
 
@@ -56,11 +66,11 @@ grant; a second look's or a project plan's: its own grant) does not let this sta
 needs "allowed", the user's own start "ask" or "allowed"); `from_mission` for a mission report
 or an item naming a mission's chat; `no_work` for an item whose candidate type is not in
 `MISSION_TYPES`, unless it is a Look mission, a second look or a project plan asked for
-`prepare`, or an idea as above (`_admitted`), for a project plan whose evidence lists no note
-(`_notes` is empty, as for a ref over
+`prepare`, or an idea or a saved action as above (`_admitted`), for a project plan whose
+evidence lists no note (`_notes` is empty, as for a ref over
 `MAX_SECOND_LOOK_REF_BYTES` bytes), and for a second look or a project plan once Never send
-holds back every note its evidence names; `no_folder` for a look, or an idea with an
-`open_code` action, with no canonical folder id or no `roots` port; `tried`, for
+holds back every note its evidence names; `no_folder` for a look, or an idea or a saved action
+with an `open_code` action, with no canonical folder id or no `roots` port; `tried`, for
 VIKI's own start only, when a stored mission in any state already holds the same scope, item,
 work and item state hash (each row keeps the state hash its item had at the start), so VIKI
 starts an item's work once per state, across app launches too; when the user stopped a
@@ -93,7 +103,8 @@ card waits the mission waits for the user, and once the user answers a card it s
 of a card it never saw) the chat is theirs, so the deadline leaves a prepare mission's plan
 card, and the work the user approves, to the user; the first poll that finds that plan
 card waiting answers the mission, still running, with reason "ready" (once per mission), so a
-report can point the user at it. `stop` and `stop_all` interrupt a running turn, a waiting card
+report can point the user at it, unless it is a second look or a project plan, whose waiting
+plan is a finding instead. `stop` and `stop_all` interrupt a running turn, a waiting card
 or not, and mark the mission stopped ("owner"), except that a watched one whose turn already
 ended or whose chat is gone keeps that ending; the chat stays open. `reconcile`, at startup,
 makes every mission left starting or running unknown ("app_closed"). `poll` answers each
@@ -109,17 +120,17 @@ there after the end) stays open, unless its deadline ended it. The chat stays li
 reopens from its transcript. A chat the user answered a card in, or stopped, keeps its process,
 as the user's own chats do; so do a closed chat and one the app closed.
 
-A second look's or a project plan's outcome is read from its own chat's stream, in memory. Its
-first main-thread plan card names the finding's kind (`second_looks.kind_of` on the plan, which
-goes nowhere else; "other" for a plan that names none, as a project plan's brief asks for none);
-a subagent's plan card counts for nothing. The user's answer is not on the stream, but
-its effect is: an approved plan leaves plan mode, so a `status` frame after the plan card reports
-another mode, and a kept one does not. When its turn succeeds it ends done with
-reason "nothing" if no plan card came, "accepted:<kind>" if a plan card was answered and the mode
-left plan, "rejected:<kind>" if one was answered and the mode did not, and as any mission does
-if a plan card went unanswered; a turn that does not succeed ends as any mission does. A chat
-the app itself closed ("app_closed", after the app denied its waiting cards) ends unknown first,
-so an automatic denial never reads as Keep planning.
+A second look's, a project plan's or a saved plan's outcome is read from its own chat's stream,
+in memory. Its first main-thread plan card names the finding's kind (`second_looks.kind_of` on
+the plan, which goes nowhere else; "other" for a plan that names none, as a project plan's or a
+saved plan's brief asks for none); a subagent's plan card counts for nothing. The user's answer
+is not on the stream, but its effect is: an approved plan leaves plan mode, so a `status` frame
+after the plan card reports another mode, and a kept one does not. When its turn succeeds it ends
+done with reason "nothing" if no plan card came, "accepted:<kind>" if a plan card was answered
+and the mode left plan, "rejected:<kind>" if one was answered and the mode did not, and as any
+mission does if a plan card went unanswered; a turn that does not succeed ends as any mission
+does. A chat the app itself closed ("app_closed", after the app denied its waiting cards) ends
+unknown first, so an automatic denial never reads as Keep planning.
 
 Keep planning counts as turned down only if that chat then ends without an approval. A look
 that ends "rejected:<kind>" while its chat has not closed and is still the host's stays
@@ -131,15 +142,16 @@ more before such a status, the look is released and its row stays rejected, as i
 restart. None of this is reported. `findings` lists the watched second looks and project plans
 whose plan card waits, oldest first; `plans_waiting` counts the watched missions of any kind
 whose plan card waits; and `second_look_rows` lists the stored second looks, or with
-`types=PROJECT_PLANS` the stored project plans, of a scope for learning, with a kept look's
-reason read as "" (neither).
+`types=PROJECT_PLANS` the stored project plans, or with a tuple of saved names those names'
+saved plans, of a scope for learning, with a kept look's reason read as "" (neither).
 
-`poll` reports a second look or a project plan when it failed other than by a turn interrupted
-in its chat: a turn error, a brief not sent or a chat not made, which uses up the day's start
-and holds its key as any start does. It also reports a second look that found nothing ("done",
-"nothing"), titled by its chat's title, for one quiet line. Their other ends are quiet, a
-project plan's nothing among them, and the ends `reconcile` and `stop` write ("app_closed",
-"owner") report no second look and no project plan, watched or not.
+`poll` reports a second look, a project plan or a saved plan when it failed other than by a
+turn interrupted in its chat: a turn error, a brief not sent or a chat not made, which uses up
+the day's start and holds its key as any start does. It also reports a second look that found
+nothing ("done", "nothing"), titled by its chat's title, for one quiet line. Their other ends are
+quiet, a project plan's and a saved plan's nothing among them, and the ends `reconcile` and
+`stop` write ("app_closed", "owner") report no second look, project plan or saved plan, watched
+or not.
 
 Rows live in `decision_missions` across every workspace scope; a row's title and brief are its
 `body`, canonical JSON sealed by `protection.protect` under a context naming its scope and
@@ -170,6 +182,7 @@ from viki_agent import protection
 from viki_agent.api_json import unique_object
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.conversations.drafts import require_private_store
+from viki_agent.decision_loop import action_registry
 from viki_agent.decision_loop.agenda import (
     _id,
     _is_key,
@@ -310,7 +323,9 @@ _PLAN_DONE = {
     ),
     "overdue_tasks": "one plan for approval, or one line saying you cannot tell",
 }
-_QUIET = SECOND_LOOKS + PROJECT_PLANS  # the types whose reconcile and Stop ends go unreported
+# The looks whose waiting plan is a finding (`findings`); they, and the saved plans, are the types
+# whose reconcile and Stop ends go unreported (`_quiet`).
+_FOUND = SECOND_LOOKS + PROJECT_PLANS
 _OWNER = ("stopped", "owner")
 _DEADLINE = ("stopped", "deadline")
 _NOT_SENT = ("failed", "not_sent")
@@ -387,7 +402,8 @@ def brief(
 ) -> str:
     """The one message a mission's chat gets: the goal is the item's "what", the evidence its
     first `BRIEF_EVIDENCE` labels, each on its own line, and the deadline `deadline` in local
-    time, or "none"; an idea's are its code sentence and cited sentences, never its `why`. A
+    time, or "none"; an idea's are its code sentence and cited sentences, never its `why`; a
+    saved action's are its record's code sentence and no evidence. A
     Look mission's goal, how and done lines are fixed and it lists no evidence, so none of its
     item's text reaches the brief. A second look's are fixed around its
     trigger and chat title, its evidence is its vault notes (`_notes`) less those under a Never
@@ -464,10 +480,11 @@ def mission_spec(
         return MissionSpec(
             title, text, prepare, _folder(item), "grant_look", LOOK_MISSIONS, "limit_look"
         )
-    if item.candidate == IDEA:
+    if item.candidate == IDEA or action_registry.is_saved_name(item.candidate):
         coded = any(action.type == "open_code" for action in item.body.actions)
         folder = _folder(item) if coded else None
-        title = _line(item.body.title) or "Idea"
+        fallback = "Idea" if item.candidate == IDEA else "Saved action"
+        title = _line(item.body.title) or fallback
         return MissionSpec(title, text, True, folder, "grant_prepare", None, "limit_drafts")
     title = _line(item.body.title) or _line(item.body.what)
     grant, limit = ("grant_prepare", "limit_drafts") if prepare else ("grant_run", "limit_chats")
@@ -476,14 +493,30 @@ def mission_spec(
 
 def _admitted(item: ItemRecord, work: str, by_owner: bool) -> bool:
     """The authority guard: an item of `MISSION_TYPES`; or, only to plan, a look, a second look
-    or a project plan, or an idea the user starts whose stored body shows `start_prepare`."""
+    or a project plan, an idea the user starts whose stored body shows `start_prepare`, or a
+    saved action as `_saved_admitted` says."""
     if item.candidate in MISSION_TYPES:
         return True
     if work != "prepare":
         return False
+    shows_plan = any(action.type == "start_prepare" for action in item.body.actions)
     if item.candidate == IDEA:
-        return by_owner and any(action.type == "start_prepare" for action in item.body.actions)
+        return by_owner and shows_plan
+    if action_registry.is_saved_name(item.candidate):
+        return shows_plan and _saved_admitted(item.candidate, by_owner)
     return item.candidate in (*LOOK_MISSIONS, *SECOND_LOOKS, *PROJECT_PLANS)
+
+
+def _saved_admitted(name: str, by_owner: bool) -> bool:
+    """Whether the saved record `name`, read now, lets this plan start: it is installed with
+    origin "saved", status "active" (on) and a `start_prepare` step, and the start is the user's
+    or the record starts by itself (`by_itself`)."""
+    record = action_registry.record(name)
+    if record is None or record.origin != "saved" or record.status != "active":
+        return False
+    if not any(step.type == "start_prepare" for step in record.steps):
+        return False
+    return by_owner or record.by_itself
 
 
 def _granted(settings: DecisionSettings, grant: str, by_owner: bool, now: datetime) -> bool:
@@ -505,6 +538,21 @@ def _folder(item: ItemRecord) -> str:
         if action.type == "open_code":
             return _canonical_uuid(action.workspace_id)
     return ""
+
+
+def _quiet(candidate: str) -> bool:
+    """Whether a mission of an item of type `candidate` goes unreported when `reconcile` or Stop
+    ends it: a second look, a project plan or a saved plan."""
+    return candidate in _FOUND or action_registry.is_saved_name(candidate)
+
+
+def _saved_names(types: object) -> bool:
+    """Whether `types` is a non-empty tuple of saved names."""
+    return (
+        isinstance(types, tuple)
+        and bool(types)
+        and all(action_registry.is_saved_name(name) for name in types)
+    )
 
 
 def _context(scope: str, mission_id: str) -> bytes:
@@ -597,8 +645,8 @@ class _Recorder:
     recorder may never have seen open, so those must not set it. A withdrawal or a process exit
     closes a card with `request.cancelled` and leaves it unset.
 
-    For a second look's or a project plan's outcome it also keeps, from main-thread plan cards
-    only (`kind == "plan"` with no `agent`): `finding`, the first one's
+    For a second look's, a project plan's or a saved plan's outcome it also keeps, from
+    main-thread plan cards only (`kind == "plan"` with no `agent`): `finding`, the first one's
     `second_looks.kind_of(plan)`; `plan_answered`, set when the user answers a plan card it saw
     open; and `left_plan`, set by a `status` that reports a mode other than plan after that first
     card, which is how an approved plan shows."""
@@ -662,8 +710,9 @@ class _Watch:
     """A started mission watched until its row says it ended, or a look the user turned down
     until an approval in its chat or the chat's close (`MissionService._kept`); `ending` is the
     (state, reason) it ends with, kept while the row cannot be written, and `ready` says `poll`
-    has answered its waiting plan. A second look's or a project plan's `look` is its type and
-    `subject` its chat's title or its project."""
+    has answered its waiting plan. A second look's, a project plan's or a saved plan's `look` is
+    its type and `subject` its chat's title, or for the others its first evidence label (a
+    project plan's project; "" for a saved plan, whose body has none)."""
 
     mission: MissionRecord
     session: MissionSession
@@ -677,9 +726,9 @@ class _Watch:
 
 
 def _outcome(recorder: _Recorder) -> tuple[str, str] | None:
-    """A second look's or project plan's ending after a successful turn, or None to end as any
-    mission does: no plan card read "nothing"; a plan card the user answered read "accepted"
-    when the mode left plan, else "rejected", each with the finding's kind."""
+    """A second look's, project plan's or saved plan's ending after a successful turn, or None
+    to end as any mission does: no plan card read "nothing"; a plan card the user answered read
+    "accepted" when the mode left plan, else "rejected", each with the finding's kind."""
     if recorder.status != "success":
         return None
     if recorder.finding is None:
@@ -868,11 +917,11 @@ class MissionService:
 
     def findings(self) -> list[Finding]:
         """The watched second looks and project plans whose plan card waits for the user, oldest
-        first. Called on the event loop, where the watches change."""
+        first; a saved plan is no finding. Called on the event loop, where the watches change."""
         waiting = [
             watch
             for watch in self._watched.values()
-            if watch.look and watch.ending is None and watch.recorder.plan_waiting
+            if watch.look in _FOUND and watch.ending is None and watch.recorder.plan_waiting
         ]
         waiting.sort(key=lambda watch: (watch.mission.created_at, watch.mission.mission_id))
         return [
@@ -900,13 +949,14 @@ class MissionService:
     def second_look_rows(
         self, scope: str, since: datetime, *, types: tuple[str, ...] = SECOND_LOOKS
     ) -> list[LookRow]:
-        """The second looks (`types` `SECOND_LOOKS`) or the project plans (`PROJECT_PLANS`)
-        started in `scope` at or after `since`, in any state, newest first, at most
-        `MAX_LOOK_ROWS`. A kept look's row (Keep planning, its chat still open) reads with
-        reason "", neither accepted nor turned down. The kept ids are read before the rows and
-        again after, so a read that overlaps a keep or a release still reads the row as kept: a
-        look is kept before its row reads rejected and released after its row reads accepted."""
-        _require(types in (SECOND_LOOKS, PROJECT_PLANS))
+        """The second looks (`types` `SECOND_LOOKS`), the project plans (`PROJECT_PLANS`) or the
+        saved plans of the names `types` lists (a non-empty tuple of saved names) started in
+        `scope` at or after `since`, in any state, newest first, at most `MAX_LOOK_ROWS`. A kept
+        look's row (Keep planning, its chat still open) reads with reason "", neither accepted
+        nor turned down. The kept ids are read before the rows and again after, so a read that
+        overlaps a keep or a release still reads the row as kept: a look is kept before its row
+        reads rejected and released after its row reads accepted."""
+        _require(types in (SECOND_LOOKS, PROJECT_PLANS) or _saved_names(types))
         scope, stamped = _id(scope), _stamp(since)
         pending = self._pending
         with self._transaction(write=False) as connection:
@@ -926,23 +976,21 @@ class MissionService:
         ]
 
     def _without_quiet(self, missions: Sequence[MissionRecord]) -> list[MissionRecord]:
-        """`missions` less the second looks and project plans, told by their items' types in one
-        read: the ends `reconcile` and Stop write report none of them."""
+        """`missions` less the second looks, project plans and saved plans (`_quiet`), told by
+        their items' types in one read: the ends `reconcile` and Stop write report none of
+        them."""
         if not missions:
             return []
         with self._transaction(write=False) as connection:
             quiet = {
                 mission_id
-                for (mission_id,) in connection.execute(
-                    "SELECT m.mission_id FROM decision_missions AS m "
-                    f"WHERE m.{_IN_IDS} AND EXISTS (SELECT 1 FROM decision_items AS i "
-                    "WHERE i.scope=m.scope AND i.item_key=m.item_key "
-                    "AND i.candidate IN (SELECT value FROM json_each(?)))",
-                    (
-                        json.dumps([mission.mission_id for mission in missions]),
-                        json.dumps(_QUIET),
-                    ),
+                for mission_id, candidate in connection.execute(
+                    "SELECT m.mission_id,i.candidate FROM decision_missions AS m "
+                    "JOIN decision_items AS i ON i.scope=m.scope AND i.item_key=m.item_key "
+                    f"WHERE m.{_IN_IDS}",
+                    (json.dumps([mission.mission_id for mission in missions]),),
                 )
+                if _quiet(candidate)
             }
         return [mission for mission in missions if mission.mission_id not in quiet]
 
@@ -1095,9 +1143,9 @@ class MissionService:
     async def _settle(self, watch: _Watch, now: datetime) -> None:
         """Write the watch's ending and stop watching, and set its chat aside for `poll` to
         close when the ending frees it (`_frees`); a store that does not work keeps the watch,
-        so the next poll writes it. A second look or a project plan is reported only when it
-        failed (`_failed`), and a second look also when it found nothing, titled by its chat's
-        title. A look the user turned down whose chat lives on (`_lives`) stays subscribed in
+        so the next poll writes it. A second look, a project plan or a saved plan is reported only
+        when it failed (`_failed`), and a second look also when it found nothing, titled by its
+        chat's title. A look the user turned down whose chat lives on (`_lives`) stays subscribed in
         `_kept` for `poll` (`_settle_kept`), kept before its row reads rejected."""
         if watch.ending is None:
             return
@@ -1170,8 +1218,8 @@ class MissionService:
         """How the watched mission has ended at `now`, or None while it goes on. The deadline
         ends it only while no card waits and before the user has answered one: a waiting card
         is the user's to answer, and after an answer the chat is the user's. A second look's
-        successful turn ends with its outcome (`_outcome`), as a project plan's does, unless the
-        app closed the chat."""
+        successful turn ends with its outcome (`_outcome`), as a project plan's and a saved
+        plan's do, unless the app closed the chat."""
         recorder = watch.recorder
         if watch.look and recorder.closed == "app_closed":
             return "unknown", "app_closed"
@@ -1235,6 +1283,7 @@ class MissionService:
         key, state_hash = _key(item.item_key), item.state_hash
         second = item.candidate in SECOND_LOOKS
         plan = item.candidate in PROJECT_PLANS
+        saved = action_registry.is_saved_name(item.candidate)
         if scope == SCRATCH_WORKSPACE_ID:
             raise MissionError("no_folder")
         settings = await run_sync(self._read_settings)
@@ -1328,7 +1377,7 @@ class MissionService:
             )
             if second:
                 watch.look, watch.subject = item.candidate, _chat_title(item)
-            elif plan:
+            elif plan or saved:  # a saved plan's answer is read as a project plan's
                 watch.look, watch.subject = item.candidate, _subject(item)
             self._watched[mission.mission_id] = watch
             if not sent:
@@ -1366,7 +1415,8 @@ class MissionService:
                 if watch.ending is None:
                     watch.ending = self._ending(watch, now)
                     if watch.ending is None:
-                        prepared = watch.mission.work == "prepare" and not watch.look
+                        # A waiting look's plan is a finding; any other's is reported ready.
+                        prepared = watch.mission.work == "prepare" and watch.look not in _FOUND
                         if prepared and watch.recorder.plan_waiting and not watch.ready:
                             watch.ready = True
                             self._reports.append(replace(watch.mission, reason="ready"))

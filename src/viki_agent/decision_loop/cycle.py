@@ -6,7 +6,8 @@
 2. the state (`state.build_state`) from the user, the moment and the item's history, its hash
    naming the context's `playbook_version`, so a new wording asks each item anew;
 3. the answers. There are none, and the rules decide, while the model is off (`model_ok` false
-   or Decision disabled), the state is blocked, the topic is muted, or the last ask for this
+   or Decision disabled), the state is blocked, the topic is muted, the rules hold a saved action
+   silent (`rules.SAVED_HOLDS`: in shadow, or no live record), or the last ask for this
    state hash failed with a `STICKY_FAILURES` code. Otherwise the item's stored answers are
    reused when they were given for this state hash, else the questions of its type are asked
    once through `ask`: `playbook.questions_for` the type and the context's `wording`, the ten
@@ -59,8 +60,9 @@
    too, then takes its phase's kind (`_triage_outcome`: a waiting inbox "suggest", a running run
    "inform", suggestions waiting "ready", any other phase "report"), at most "list", and work
    "prepare" only while it waits, is not silent, its `work_allowed` names prepare and Suggest
-   destinations for my inbox (`grant_inbox_triage`) is not Off, else none; every other item
-   keeps the arbiter's. A vault
+   destinations for my inbox (`grant_inbox_triage`) is not Off, else none; a registered action
+   takes its record's kind, at most its level cap, and no work, but for a saved plan action set to
+   start by itself (`_by_itself`); every other item keeps the arbiter's. A vault
    change (`CHANGES`) the arbiter puts at a badge or louder takes "list" instead, keeping its
    timing, so it logs no showing for the hourly nudge cap and adds no attention: the change
    proposal the engine files for it is how it shows. A `card_needs_you` item the arbiter puts at
@@ -454,7 +456,13 @@ class _Run:
         answers: Answers = {}
         reversal: bool | None = None
         fresh = False
-        if self.model_on and state_hash is not None and candidate.type not in self.prefs.muted:
+        held = verdict.reason in rules.SAVED_HOLDS  # silent on the rules alone, never asked
+        if (
+            self.model_on
+            and state_hash is not None
+            and candidate.type not in self.prefs.muted
+            and not held
+        ):
             if known is not None:
                 answers, reversal = known
             elif not failed_before:
@@ -556,11 +564,13 @@ class _Run:
         elif triage:
             outcome = _triage_outcome(candidate, outcome, own["prepare"])
         elif (action := action_registry.record(candidate.type)) is not None:
-            # A registered action takes its record's kind, offers no work and never rises past
-            # the record's level cap.
-            outcome = replace(outcome, kind=action.kind, work="none")
-            if _RANK[outcome.level] > _RANK[action.level_cap]:
-                outcome = replace(outcome, level=action.level_cap)
+            # A registered action takes its record's kind and never rises past the record's level
+            # cap; only a saved plan action set to start by itself (`_by_itself`) offers work.
+            level = outcome.level
+            if _RANK[level] > _RANK[action.level_cap]:
+                level = action.level_cap
+            work = "prepare" if _by_itself(candidate, action, level, own["prepare"]) else "none"
+            outcome = replace(outcome, kind=action.kind, level=level, work=work)
         rules_level = arbiter.decide(replace(inp, answers={})).level
         await self._commit(
             candidate,
@@ -894,6 +904,27 @@ def _check_outcome(candidate: Candidate, outcome: Outcome, grant: str) -> Outcom
     return replace(outcome, kind=kind, level=level, work="run" if run else "none")
 
 
+def _saved_plan(action: action_registry.ActionRecord | None) -> bool:
+    """Whether `action` has a plan step (`start_prepare`), in any status: only a saved record may
+    (`action_registry.SAVED_STEPS`)."""
+    return action is not None and any(step.type == "start_prepare" for step in action.steps)
+
+
+def _by_itself(
+    candidate: Candidate, action: action_registry.ActionRecord, level: str, grant: str
+) -> bool:
+    """Whether a registered action's item takes work "prepare": a saved plan action set to start by
+    itself (`by_itself`, which the registry allows only beside a plan step), at `level` other than
+    silent, whose `candidate.work_allowed` (the policy's cut) names prepare, under a Prepare drafts
+    grant `grant` that is not Off. Otherwise its plan button stays the owner's start."""
+    return (
+        action.by_itself
+        and level != "silent"
+        and "prepare" in candidate.work_allowed
+        and grant != "off"
+    )
+
+
 def work_grants(candidate_type: str, settings: DecisionSettings) -> dict[str, str]:
     """The grant each work ("prepare", "run") of an item of `candidate_type` is under: a Look
     mission's, a second look's, a project plan's and an inbox suggestion's own grant for prepare,
@@ -945,24 +976,24 @@ def held_start(candidate_type: str, work: str, grant: str, timing: str, holds: H
     work)` is one of `holds.limited`, under either grant. Otherwise, only under "allowed", the
     first that holds: "brake" for `_HELD_BRAKE_TYPES` while `holds.brake`; "quiet" for
     `_HELD_QUIET_TYPES` while `holds.quiet`; "busy" for `_HELD_MISSION_TYPES` while
-    `holds.busy`; "later" for `_HELD_MISSION_TYPES` while `timing` is not "now". Any other
-    candidate, or one none of these match, reads None."""
+    `holds.busy`; "later" for `_HELD_MISSION_TYPES` while `timing` is not "now". A saved action
+    with a plan step (`_saved_plan`) counts as one of all three, so every hold applies to it. Any
+    other candidate, or one none of these match, reads None."""
     if work not in ("prepare", "run") or grant not in ("ask", "allowed"):
         return None
-    if (
-        candidate_type in _HELD_MISSION_TYPES
-        and start_family(candidate_type, work) in holds.limited
-    ):
+    saved_plan = _saved_plan(action_registry.record(candidate_type))
+    mission = saved_plan or candidate_type in _HELD_MISSION_TYPES
+    if mission and start_family(candidate_type, work) in holds.limited:
         return "limit"
     if grant != "allowed":
         return None
-    if holds.brake and candidate_type in _HELD_BRAKE_TYPES:
+    if holds.brake and (saved_plan or candidate_type in _HELD_BRAKE_TYPES):
         return "brake"
-    if holds.quiet and candidate_type in _HELD_QUIET_TYPES:
+    if holds.quiet and (saved_plan or candidate_type in _HELD_QUIET_TYPES):
         return "quiet"
-    if holds.busy and candidate_type in _HELD_MISSION_TYPES:
+    if holds.busy and mission:
         return "busy"
-    if timing != "now" and candidate_type in _HELD_MISSION_TYPES:
+    if timing != "now" and mission:
         return "later"
     return None
 

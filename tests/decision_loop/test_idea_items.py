@@ -90,7 +90,7 @@ def every_text(body: contracts.ItemBody) -> list[str]:
 
 def test_act_idea_is_a_registered_look_record_with_no_when_and_no_steps() -> None:
     one = action_registry.REGISTRY[NAME]
-    assert action_registry.ORIGINS == ("built_in", "look")
+    assert action_registry.ORIGINS == ("built_in", "look", "saved")
     assert (one.origin, one.when, one.steps) == ("look", None, ())
     assert (one.kind, one.level_cap, one.status) == ("suggest", "badge", "active")
     assert one.why == FIXED_WHY
