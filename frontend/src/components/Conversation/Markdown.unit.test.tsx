@@ -95,6 +95,19 @@ test("ordinary markdown still renders as markdown", () => {
   expect(container.querySelector("strong")?.textContent).toBe("bold");
 });
 
+test("a completed Markdown fence can draft its contents without the surrounding reply or fence", () => {
+  const onDraftMarkdown = vi.fn();
+  const skill = "---\nname: example\ndescription: Synthetic skill\n---\n\n# Instructions\n";
+  const text = `Put this in your skill folder.\n\n\`\`\`markdown\n${skill}\`\`\`\n\n\`\`\`text\nOther\n\`\`\``;
+  const { getByRole, queryByRole, rerender } = render(
+    <Markdown text={text} streaming onOpenUrl={vi.fn()} onDraftMarkdown={onDraftMarkdown} />,
+  );
+  expect(queryByRole("button", { name: "Draft in vault" })).toBeNull();
+  rerender(<Markdown text={text} onOpenUrl={vi.fn()} onDraftMarkdown={onDraftMarkdown} />);
+  fireEvent.click(getByRole("button", { name: "Draft in vault" }));
+  expect(onDraftMarkdown).toHaveBeenCalledExactlyOnceWith(skill);
+});
+
 test("a markdown table renders inside its own .md-table box", () => {
   const { container } = render(
     <Markdown text={"| a | b |\n| - | - |\n| 1 | 2 |"} onOpenUrl={vi.fn()} />,

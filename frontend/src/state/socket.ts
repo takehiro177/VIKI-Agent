@@ -32,6 +32,7 @@ interface Subscription {
   requestId: string | null;
   existingOnly: boolean;
   expectedModel?: string | null;
+  expectedEffort?: string;
   provider?: "codex";
 }
 
@@ -84,6 +85,7 @@ export class SocketClient {
     if (subscription?.requestId === requestId) {
       if (existingOnly) subscription.existingOnly = true;
       delete subscription.expectedModel;
+      delete subscription.expectedEffort;
       delete subscription.provider;
     }
   }
@@ -115,17 +117,24 @@ export class SocketClient {
     existingOnly = false,
     expectedModel?: string | null,
     provider?: "codex",
+    expectedEffort?: string,
   ): void {
     const previous = this.tracked.get(sessionId);
     if (previous) {
       const changedModel = expectedModel !== undefined && expectedModel !== previous.expectedModel;
+      const changedCodex =
+        provider === "codex" &&
+        (previous.provider !== provider || previous.expectedEffort !== expectedEffort);
+      const upgraded = existingOnly && !previous.existingOnly;
       if (changedModel) previous.expectedModel = expectedModel;
-      if (existingOnly && !previous.existingOnly) {
-        previous.existingOnly = true;
-        if (this.open) this.subscribe(sessionId, previous);
-      } else if (changedModel && this.open) {
-        this.subscribe(sessionId, previous);
+      if (changedCodex) {
+        previous.provider = provider;
+        if (expectedEffort !== undefined) previous.expectedEffort = expectedEffort;
+        else delete previous.expectedEffort;
       }
+      if (upgraded) previous.existingOnly = true;
+      if ((changedModel || changedCodex || upgraded) && this.open)
+        this.subscribe(sessionId, previous);
       return;
     }
     const subscription: Subscription = {
@@ -133,6 +142,7 @@ export class SocketClient {
       requestId: null,
       existingOnly,
       ...(expectedModel !== undefined ? { expectedModel } : {}),
+      ...(expectedEffort !== undefined ? { expectedEffort } : {}),
       ...(provider ? { provider } : {}),
     };
     this.tracked.set(sessionId, subscription);
@@ -165,6 +175,9 @@ export class SocketClient {
       ...(subscription.provider ? { provider: subscription.provider } : {}),
       ...(subscription.expectedModel !== undefined
         ? { expected_model: subscription.expectedModel }
+        : {}),
+      ...(subscription.expectedEffort !== undefined
+        ? { expected_effort: subscription.expectedEffort }
         : {}),
     });
   }

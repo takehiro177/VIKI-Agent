@@ -191,7 +191,8 @@ from viki_agent.decision_loop.vault_look import VaultLookReader
 from viki_agent.domain import Capabilities, StorageReadiness, Workspace
 from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
-from viki_agent.events import OtherSession, SessionStarted, VaultSessions
+from viki_agent.drivers.codex.transport import valid_reasoning_effort
+from viki_agent.events import ModelOption, OtherSession, SessionStarted, VaultSessions
 from viki_agent.llm.api import connection_routes
 from viki_agent.llm.connections import PREFIX, Connections
 from viki_agent.llm.gateway import Gateway
@@ -455,6 +456,8 @@ def _valid_field(name: str, value: Any) -> bool:
         return isinstance(value, bool)
     if name == "provider":
         return value in ("claude", "codex")
+    if name == "expected_effort":
+        return valid_reasoning_effort(value)
     if name == "ui":  # a window's nonce, as `window_host.WindowHost.spawn` records it
         return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
     if name == "expected_model":
@@ -2032,6 +2035,7 @@ def create_app(
         existing_only: bool = False,
         expected_model: object = MODEL_UNSPECIFIED,
         provider: events.AgentProvider | None = None,
+        expected_effort: str | None = None,
     ) -> SessionActor:
         def check_provider(actor: SessionActor) -> SessionActor:
             if provider is not None and provider != actor.provider:
@@ -2102,7 +2106,7 @@ def create_app(
             if model and model.startswith(PREFIX):
                 raise SessionTargetUnavailable
             binding = manager.app_state.store.create_codex_session(
-                session_id, scope, model, now_iso()
+                session_id, scope, model, now_iso(), effort=expected_effort
             )
             return _attach_codex(binding)
         if origin == "profile":
@@ -2259,6 +2263,7 @@ def create_app(
                     existing_only=existing_only,
                     expected_model=expected_model,
                     provider=msg.get("provider"),
+                    expected_effort=msg.get("expected_effort"),
                 )
                 if expected_model is not MODEL_UNSPECIFIED:
                     actor.register(expected_model=expected_model)
@@ -2319,10 +2324,13 @@ def create_app(
                             "data": {},
                         }
                         if actor.provider == "codex":
+                            model, effort = manager.app_state.store.codex_preferences(sid)
                             synced["data"] = {
                                 "provider": "codex",
-                                "model": manager.app_state.launch_prefs(sid).model,
+                                "model": model,
                             }
+                            if effort is not None:
+                                synced["data"]["effort"] = effort
                         recovery = actor.recovery(msg.get("generation"), msg.get("after_seq", 0))
                         frames = [{**env, "request_id": request_id} for env in recovery] + [synced]
                         size = sum(len(_dumps(frame)) for frame in frames)
@@ -2456,9 +2464,24 @@ def create_app(
             if actor.provider == "codex" and kind in {
                 "session.fork",
                 "session.set_mode",
-                "session.set_effort",
             }:
                 return receipt(msg, "rejected", "invalid_command")
+            if actor.provider == "codex" and kind in {"session.set_model", "session.set_effort"}:
+                choice = "model" if kind == "session.set_model" else "effort"
+                value = msg[choice]
+                if choice == "effort" and not valid_reasoning_effort(value):
+                    return receipt(msg, "rejected", "invalid_effort")
+
+                async def read_models() -> list[ModelOption]:
+                    if codex_login is None:
+                        return []
+                    status = await codex_login.status()
+                    return status.models if status.state == "ready" else []
+
+                reason = await actor.set_codex_preference(
+                    choice, value, read_models=read_models, **guard
+                )
+                return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
             if kind == "session.fork":
                 exists = await asyncio.to_thread(catalog.exists, msg["fork_id"])
                 if (

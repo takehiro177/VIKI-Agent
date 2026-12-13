@@ -4,7 +4,16 @@ import { createCodexProviderApi } from "./codexProviderApi";
 test("Codex status and native sign-in use separate authenticated calls", async () => {
   const status = {
     state: "ready",
-    models: [{ value: "gpt-a", label: "GPT A", description: "" }],
+    models: [
+      {
+        value: "gpt-a",
+        label: "GPT A",
+        description: "",
+        reasoning_efforts: ["low", "medium"],
+        default_reasoning_effort: "medium",
+        is_default: true,
+      },
+    ],
     login_pending: false,
   };
   const fetchImpl = vi.fn<typeof fetch>();
@@ -35,4 +44,26 @@ test("Codex status refuses malformed catalogs and exposes no server error detail
   const api = createCodexProviderApi("launch-token", fetchImpl);
   await expect(api.status()).rejects.toThrow("codex_invalid_response");
   await expect(api.startLogin()).rejects.toThrow("codex_unavailable");
+});
+
+test("Codex weekly readings preserve zero and represent unavailable data explicitly", async () => {
+  const fetchImpl = vi.fn<typeof fetch>();
+  const api = createCodexProviderApi("launch-token", fetchImpl);
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({ weekly_limit: { used_percent: 0, resets_at: null } }),
+  );
+  fetchImpl.mockResolvedValueOnce(Response.json({ weekly_limit: null }));
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({ weekly_limit: { used_percent: false, resets_at: 1797752400 } }),
+  );
+  expect(await api.weeklyLimit()).toEqual({ used_percent: 0, resets_at: null });
+  expect(await api.weeklyLimit()).toBeNull();
+  await expect(api.weeklyLimit()).rejects.toThrow("codex_invalid_response");
+  expect(fetchImpl.mock.calls[0]).toEqual([
+    "/api/v2/provider/codex/limits",
+    expect.objectContaining({
+      method: "GET",
+      headers: { authorization: "Bearer launch-token" },
+    }),
+  ]);
 });

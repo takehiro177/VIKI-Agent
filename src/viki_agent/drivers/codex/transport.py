@@ -11,11 +11,11 @@ import sys
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 from viki_agent import protection, winproc
 from viki_agent.api_json import unique_object
-from viki_agent.events import ModelOption
+from viki_agent.events import CodexModelOption, ModelOption
 
 # This release includes paginated native history and the stable browser login exchange.
 MIN_VERSION = "0.166.0"
@@ -393,6 +393,27 @@ async def read_account(rpc: CodexRPC) -> tuple[bool, str]:
     return (False, "") if requires_auth else (True, "configured")
 
 
+def valid_reasoning_effort(value: object) -> TypeGuard[str]:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 128
+        and value.isprintable()
+        and value == value.strip()
+    )
+
+
+def model_option(models: list[ModelOption], model: str | None) -> CodexModelOption | None:
+    return next(
+        (
+            option
+            for option in models
+            if isinstance(option, CodexModelOption)
+            and (option.value == model if model is not None else option.is_default)
+        ),
+        None,
+    )
+
+
 async def list_models(rpc: CodexRPC) -> list[ModelOption]:
     models: dict[str, ModelOption] = {}
     cursors: set[str] = set()
@@ -415,7 +436,34 @@ async def list_models(rpc: CodexRPC) -> list[ModelOption]:
                 continue
             label = item.get("displayName")
             display = " ".join(label[:128].split()) if isinstance(label, str) else ""
-            models.setdefault(model, ModelOption(value=model, label=display or model))
+            raw_efforts = item.get("supportedReasoningEfforts")
+            efforts = (
+                tuple(
+                    dict.fromkeys(
+                        option["reasoningEffort"]
+                        for option in raw_efforts[:32]
+                        if isinstance(option, dict)
+                        and valid_reasoning_effort(option.get("reasoningEffort"))
+                    )
+                )
+                if isinstance(raw_efforts, list)
+                else ()
+            )
+            default = item.get("defaultReasoningEffort")
+            models.setdefault(
+                model,
+                CodexModelOption(
+                    value=model,
+                    label=display or model,
+                    reasoning_efforts=efforts,
+                    default_reasoning_effort=(
+                        default
+                        if valid_reasoning_effort(default) and (not efforts or default in efforts)
+                        else None
+                    ),
+                    is_default=item.get("isDefault") is True,
+                ),
+            )
         cursor = result.get("nextCursor")
         if cursor is None:
             return list(models.values())

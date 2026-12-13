@@ -131,8 +131,9 @@ export interface ComposerProps {
   effort?: string;
   onModel?: (value: string) => void;
   onEffort?: (value: string) => void;
-  /** Codex currently follows its native default reasoning effort. */
-  showModelEffort?: boolean;
+  /** The selected Codex model's advertised options and default. */
+  modelEfforts?: readonly string[];
+  modelDefaultEffort?: string | null;
   /** The last model/effort pick's own pending/applied/failed state (useModelChoice,
    * modelChoice.ts), passed straight through to the chip's note slot. */
   modelNote?: ChipNote | null;
@@ -249,7 +250,8 @@ export function Composer({
   effort,
   onModel,
   onEffort,
-  showModelEffort,
+  modelEfforts,
+  modelDefaultEffort,
   modelNote,
   blockedReason,
   excerpts,
@@ -1058,7 +1060,8 @@ export function Composer({
                 running={running}
                 onModel={onModel ?? (() => {})}
                 onEffort={onEffort ?? (() => {})}
-                showEffort={showModelEffort ?? true}
+                {...(modelEfforts ? { efforts: modelEfforts } : {})}
+                {...(modelDefaultEffort ? { defaultEffort: modelDefaultEffort } : {})}
                 note={modelNote ?? null}
                 disabledReason={modelDisabledReason}
               />

@@ -3,14 +3,29 @@ import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { CodexProviderApi, CodexStatus } from "../../clients/app/codexProviderApi";
+import type { LimitsApi } from "../../clients/conversations/limitsApi";
 import type { Envelope, EventMap, SessionRow } from "../../protocol";
 import { fakeDurable } from "../../testDurable";
 import { capabilitiesFixture, fakeShellApi, settingsFixture } from "../../testShell";
 
 const ID = "33333333-3333-4333-8333-333333333333";
 const MODELS = [
-  { value: "gpt-a", label: "GPT A", description: "" },
-  { value: "gpt-b", label: "GPT B", description: "" },
+  {
+    value: "gpt-a",
+    label: "GPT A",
+    description: "",
+    is_default: true,
+    reasoning_efforts: ["low", "high"],
+    default_reasoning_effort: "low",
+  },
+  {
+    value: "gpt-b",
+    label: "GPT B",
+    description: "",
+    is_default: false,
+    reasoning_efforts: ["medium", "max"],
+    default_reasoning_effort: "medium",
+  },
 ];
 
 afterEach(() => {
@@ -18,7 +33,12 @@ afterEach(() => {
   window.sessionStorage.clear();
 });
 
-function mount(api: CodexProviderApi, sessions: SessionRow[] = [], claudeReady = true) {
+function mount(
+  api: CodexProviderApi,
+  sessions: SessionRow[] = [],
+  claudeReady = true,
+  limitsApi?: LimitsApi,
+) {
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
   const { container } = render(
@@ -27,6 +47,7 @@ function mount(api: CodexProviderApi, sessions: SessionRow[] = [], claudeReady =
       rest={fakeRest({ sessions })}
       durable={durable}
       codexProviderApi={api}
+      {...(limitsApi ? { limitsApi } : {})}
       shell={fakeShellApi({
         capabilities: capabilitiesFixture({
           features: { codex: true },
@@ -52,13 +73,18 @@ function frame<K extends keyof EventMap>(seq: number, type: K, data: EventMap[K]
   } as Envelope;
 }
 
-test("a Codex draft signs in and starts with the chosen GPT model even when Claude is unavailable", async () => {
+test("a Codex draft uses the selected model's effort choices even when Claude is unavailable", async () => {
   let status: CodexStatus = { state: "signed_out", models: [], login_pending: false };
   const startLogin = vi.fn(async () => {
     status = { state: "unavailable", models: [], login_pending: true };
   });
   const { container, socket, durable } = mount(
-    { status: async () => status, startLogin, cancelLogin: vi.fn() },
+    {
+      status: async () => status,
+      weeklyLimit: async () => null,
+      startLogin,
+      cancelLogin: vi.fn(),
+    },
     [],
     false,
   );
@@ -87,22 +113,79 @@ test("a Codex draft signs in and starts with the chosen GPT model even when Clau
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(false),
   );
   fireEvent.click(container.querySelector(".model-chip") as HTMLElement);
+  expect(
+    within(screen.getByRole("menu")).getByRole("menuitem", {
+      name: "low (model default)",
+    }),
+  ).toBeTruthy();
+  fireEvent.click(within(screen.getByRole("menu")).getByText("high"));
+  fireEvent.click(container.querySelector(".model-chip") as HTMLElement);
+  fireEvent.click(within(screen.getByRole("menu")).getByText("GPT B"));
+  expect(container.querySelector(".model-chip")?.textContent).toContain("GPT B · medium");
+  fireEvent.click(container.querySelector(".model-chip") as HTMLElement);
   const picker = within(screen.getByRole("menu"));
-  expect(picker.queryByText("Effort")).toBeNull();
-  fireEvent.click(picker.getByText("GPT B"));
+  expect(picker.queryByText("high")).toBeNull();
+  fireEvent.click(picker.getByText("max"));
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
   await waitFor(() => expect(durable.submissions).toHaveLength(1));
   expect(socket.sent.filter((message) => message.type === "session.open")).toEqual([
-    expect.objectContaining({ provider: "codex", expected_model: "gpt-b" }),
+    expect.objectContaining({ provider: "codex", expected_model: "gpt-b", expected_effort: "max" }),
   ]);
   expect([...durable.commands.values()][0]?.text).toBe("Use GPT");
+});
+
+test("the status bar follows the chosen engine and clears unreported Codex weekly usage", async () => {
+  const reset = Math.floor(Date.now() / 1000) + 1200;
+  const weeklyLimit = vi
+    .fn<CodexProviderApi["weeklyLimit"]>()
+    .mockResolvedValueOnce({ used_percent: 0, resets_at: reset })
+    .mockResolvedValue(null);
+  const { container } = mount(
+    {
+      status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
+      weeklyLimit,
+      startLogin: vi.fn(),
+      cancelLogin: vi.fn(),
+    },
+    [],
+    true,
+    {
+      get: async () => ({
+        observed_at: null,
+        status: "allowed",
+        limiting: "five_hour",
+        utilization: 0.29,
+        resets_at: reset,
+        windows: { five_hour: null, seven_day: null },
+      }),
+    },
+  );
+  await screen.findByText(/5-hour window · 29%/);
+  expect(weeklyLimit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("New session"));
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+
+  await screen.findByText("Codex weekly · 0% used ·");
+  expect(container.querySelector(".statusbar-limit time")?.getAttribute("datetime")).toBe(
+    new Date(reset * 1000).toISOString(),
+  );
+  expect(screen.queryByText(/5-hour window · 29%/)).toBeNull();
+
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(weeklyLimit).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/Codex weekly/)).toBeNull();
+  expect(screen.queryByText(/5-hour window · 29%/)).toBeNull();
 });
 
 test("a reopened chat keeps its Codex binding and creates an editable handoff to Claude", async () => {
   const { container, socket, durable, viki } = mount(
     {
       status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
+      weeklyLimit: async () => null,
       startLogin: vi.fn(),
       cancelLogin: vi.fn(),
     },
@@ -118,7 +201,7 @@ test("a reopened chat keeps its Codex binding and creates an editable handoff to
       generation: GENERATION,
       request_id: "",
       seq: 0,
-      data: { provider: "codex", model: "gpt-a" },
+      data: { provider: "codex", model: "gpt-a", effort: "high" },
     });
     socket.receive(frame(1, "user.message", { text: "Find the report", at: "", command: "" }));
     socket.receive(
@@ -146,14 +229,27 @@ test("a reopened chat keeps its Codex binding and creates an editable handoff to
     );
   });
 
-  await waitFor(() => expect(container.querySelector(".model-chip")?.textContent).toBe("GPT A ▾"));
+  await waitFor(() =>
+    expect(container.querySelector(".model-chip")?.textContent).toContain("GPT A · high"),
+  );
+  fireEvent.click(container.querySelector(".model-chip") as HTMLElement);
+  fireEvent.click(within(screen.getByRole("menu")).getByText("low"));
+  expect(socket.sent).toContainEqual(
+    expect.objectContaining({ type: "session.set_effort", effort: "low" }),
+  );
+  act(() => socket.receive(frame(5, "status", { state: "idle", mode: "", effort: "low" })));
+  expect(container.querySelector(".model-chip")?.textContent).toContain("GPT A · low");
   fireEvent.click(container.querySelector(".model-chip") as HTMLElement);
   fireEvent.click(within(screen.getByRole("menu")).getByText("GPT B"));
   expect(socket.sent).toContainEqual(
     expect.objectContaining({ type: "session.set_model", model: "gpt-b" }),
   );
-  act(() => socket.receive(frame(5, "status", { state: "idle", mode: "", model: "gpt-b" })));
-  expect(container.querySelector(".model-chip")?.textContent).toBe("GPT B ▾");
+  act(() =>
+    socket.receive(
+      frame(6, "status", { state: "idle", mode: "", model: "gpt-b", effort: "medium" }),
+    ),
+  );
+  expect(container.querySelector(".model-chip")?.textContent).toContain("GPT B · medium");
 
   fireEvent.click(screen.getByRole("button", { name: "Agent: Codex" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Continue with Claude Code/ }));

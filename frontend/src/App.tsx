@@ -341,6 +341,7 @@ import { ChatSources } from "./components/Sources/ChatSources";
 import { usePublishSources } from "./components/Sources/publishSources";
 import type { NoteDraft } from "./components/Sources/saveAsNote";
 import { useSourcesEnv } from "./components/Sources/sourcesEnv";
+import { CodexWeeklyLimitMeter } from "./components/StatusBar/CodexWeeklyLimitMeter";
 import { GitChip } from "./components/StatusBar/GitChip";
 import { notReadyNotice } from "./components/StatusBar/notReady";
 import { PlanLimitMeter } from "./components/StatusBar/PlanLimitMeter";
@@ -1674,7 +1675,11 @@ function SessionMediaComposer({
     | {
         model: string;
         models: NonNullable<MediaComposerProps["models"]>;
+        effort: string;
+        efforts: readonly string[];
+        defaultEffort: string | null;
         onDraftModel: (value: string) => void;
+        onDraftEffort: (value: string) => void;
       }
     | undefined;
 }): ReactElement {
@@ -1702,7 +1707,7 @@ function SessionMediaComposer({
     sessionId: sessionId ?? "",
     allowCurrentModel: info === null,
     model: codex?.model ?? info?.model ?? prestart.chip?.model ?? "",
-    effort: info?.effort ?? prestart.chip?.effort ?? "",
+    effort: codex?.effort ?? info?.effort ?? prestart.chip?.effort ?? "",
     error: sessionView?.error ?? null,
     setModel: (id, value) => actions.setModel(id, value).finally(prestart.refresh),
     setEffort: (id, value) => actions.setEffort(id, value).finally(prestart.refresh),
@@ -1746,7 +1751,10 @@ function SessionMediaComposer({
                   if (value) choice.pickModel(value);
                 }
               : codex.onDraftModel,
-            showModelEffort: false,
+            effort: codex.effort,
+            modelEfforts: codex.efforts,
+            modelDefaultEffort: codex.defaultEffort,
+            onEffort: sessionId ? choice.pickEffort : codex.onDraftEffort,
             modelNote: choice.note,
             modelDisabledReason:
               sessionId && !sessionView?.synced ? t("common.state.loading") : undefined,
@@ -2546,7 +2554,9 @@ export function App({
   const scrollBySession = useRef(new Map<string, SavedScroll>());
   const [newEditorId, setNewEditorId] = useState<string>(() => crypto.randomUUID());
   // Only unstarted editors use these choices. Once a session opens its server binding is authoritative.
-  const [codexDrafts, setCodexDrafts] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const [codexDrafts, setCodexDrafts] = useState<
+    ReadonlyMap<string, { model: string | null; effort?: string }>
+  >(new Map());
   // New-chat keys this window minted and has not yet started: seeded with that initial id,
   // joined by each key restoreText mints, and left by handleSend's new-chat branch once it hands
   // the key to viki.actions.newSession (it has started). The pre-start chip's `enabled` offers
@@ -3172,6 +3182,7 @@ export function App({
   const selectedId =
     selectedIdState !== null && appSnapshot.sessions[selectedIdState] ? selectedIdState : null;
   const selectedView = selectedId ? appSnapshot.sessions[selectedId] : undefined;
+  const { replyLanded, liveTurn } = turnCues(selectedView?.turns);
   const codexEnabled =
     codexProviderApi !== undefined && shellSnapshot.capabilities?.features.codex === true;
   const codexWorkspaceReady =
@@ -5302,6 +5313,18 @@ export function App({
           rootPhysicalId: activeVault.root_physical_id,
         }
       : null;
+  const openNoteDraftRef = useRef(openNoteDraft);
+  openNoteDraftRef.current = openNoteDraft;
+  const writeWorkspaceId = writeScope?.workspaceId;
+  const draftMarkdownInVault = useCallback(
+    (content: string) => {
+      const current = shellStore.getSnapshot();
+      if (writeWorkspaceId === undefined || current.workspaces?.active_id !== writeWorkspaceId)
+        return;
+      openNoteDraftRef.current({ ref: "", content });
+    },
+    [shellStore, writeWorkspaceId],
+  );
   // The vault whose code cards the window starts, checks and publishes by itself: an ordinary or a
   // protected one, whose Bots edit the cards. The app saves to an ordinary vault only (`writeScope`);
   // a read-only vault starts no card. A vault opened from an existing folder counts; only one still
@@ -5552,7 +5575,6 @@ export function App({
       return { state: "error", label: "Session start unavailable" };
     return { state: "idle", label: selectedView ? "No reply in progress" : "Start a conversation" };
   }
-  const { replyLanded, liveTurn } = turnCues(selectedView?.turns);
   // The independent fork draft stays with its source selection even after that source closes.
   const editorKey =
     forkArmedFrom === selectedIdState && forkEditorId
@@ -7120,7 +7142,7 @@ export function App({
     // A fresh new-chat editor: its first send starts a plain chat under this id.
     handleUnboundSession(key);
     mintedRef.current.add(key); // minted as new: the pre-start chip may offer a held pick
-    if (agent === "codex") setCodexDrafts((current) => new Map(current).set(key, null));
+    if (agent === "codex") setCodexDrafts((current) => new Map(current).set(key, { model: null }));
     if (text) editors.edit(key, text);
     if (attachments.length) editors.attach(key, attachments);
     setNewEditorId(key);
@@ -7137,7 +7159,7 @@ export function App({
     setCodexDrafts((current) => {
       if (current.has(key) === (agent === "codex")) return current;
       const next = new Map(current);
-      if (agent === "codex") next.set(key, null);
+      if (agent === "codex") next.set(key, { model: null });
       else next.delete(key);
       return next;
     });
@@ -7159,15 +7181,20 @@ export function App({
     } else restoreText(draft, [], agent);
   }
 
-  function codexSendBlocked(key: string, hasMedia: boolean): string | undefined {
+  function codexSendBlocked(key: string, hasImages: boolean): string | undefined {
     if (!codexWorkspaceReady) return t("codex.send.workspace_unavailable");
-    if (hasMedia) return t("codex.send.text_only");
+    if (hasImages) return t("codex.send.text_only");
     if (codexAccount.status?.state !== "ready" || codexAccount.status.login_pending)
       return t("codex.send.account_required");
-    const pick = codexDrafts.get(key);
+    const pick = codexDrafts.get(key)?.model;
     if (pick && !codexAccount.status.models.some((model) => model.value === pick))
       return t("codex.send.switch_model");
     return undefined;
+  }
+
+  function startCodexChat(key: string): void {
+    const pick = codexDrafts.get(key);
+    viki.actions.newSession(key, pick?.model ?? null, "codex", pick?.effort);
   }
 
   function allowEditor(key: string): boolean {
@@ -7284,7 +7311,7 @@ export function App({
     if (sendingKeys.current.has(key) || (runningComposer && !steering)) return false;
     setSendRefusal(null);
     if (codex) {
-      const blocked = codexSendBlocked(key, attachments.length > 0 || excerptParts.length > 0);
+      const blocked = codexSendBlocked(key, attachments.length > 0);
       if (blocked) {
         setSendRefusal(blocked);
         return false;
@@ -7367,7 +7394,7 @@ export function App({
           }
           if (!composerTargetMatches(key, id)) return false;
           mintedRef.current.delete(key); // started: a later drafts-list pick gets no hold path
-          if (codex) viki.actions.newSession(key, codexDrafts.get(key) ?? null, "codex");
+          if (codex) startCodexChat(key);
           else if (preview) viki.actions.newSession(key, preview.model);
           else viki.actions.newSession(key);
           startedHereRef.current.add(key);
@@ -7893,6 +7920,16 @@ export function App({
         </div>
       );
     const codex = sid !== null && chatUsesCodex(sid);
+    const root = sid === null ? undefined : roots.roots.get(sid);
+    const canDraftMarkdown =
+      main &&
+      codex &&
+      writeScope !== null &&
+      vaultApi !== undefined &&
+      !recovery &&
+      (root
+        ? root.workspace_id === writeScope.workspaceId && root.worktree_id === null
+        : !rootsApi || roots.rootsComplete);
     const hasContent =
       view !== undefined &&
       (view.turns.length > 0 ||
@@ -8017,6 +8054,7 @@ export function App({
             {...(displayName ? { userLabel: displayName } : {})}
             onOpenUrl={viki.actions.openUrl}
             onLoadOlder={() => viki.actions.loadOlder(sid)}
+            {...(canDraftMarkdown ? { onDraftMarkdown: draftMarkdownInVault } : {})}
             {...(main
               ? {
                   onRetryTurn: (turn: Turn) =>
@@ -10527,7 +10565,18 @@ export function App({
         : {})}
       {...(notice !== undefined ? { notice } : {})}
       planLimit={
-        limitsApi && normalMode ? (
+        normalMode && nav.view === "chat" && selectedCodex ? (
+          codexProviderApi &&
+          codexAccount.status?.state === "ready" &&
+          !codexAccount.status.login_pending &&
+          !codexAccount.busy &&
+          !codexAccount.error ? (
+            <CodexWeeklyLimitMeter
+              key={`${selectedId ?? ""}:${replyLanded}`}
+              api={codexProviderApi}
+            />
+          ) : undefined
+        ) : limitsApi && normalMode ? (
           // The reading is account-wide, but a reply that landed in another chat may have moved
           // it, so a chat switch reads again too.
           <PlanLimitMeter
@@ -12702,19 +12751,28 @@ export function App({
   function headerTrail(id: string | null, selected: boolean, tools?: ToolsToggle): ReactNode {
     const binding = id === null ? undefined : bindings.get(id);
     const trailView = id === null ? undefined : appSnapshot.sessions[id];
+    const codex = id === null ? selected && selectedCodex : chatUsesCodex(id);
+    const place = chatPlace(id ?? (selected ? newEditorId : null));
+    const codexAccess =
+      trailView?.mode === "workspace-write"
+        ? "workspace-write"
+        : trailView?.mode === "read-only" || (place?.kind !== "main" && place?.kind !== "worktree")
+          ? "read-only"
+          : undefined;
     return (
       <HeaderTrail
         running={id === null ? 0 : (runningBySession.get(id) ?? 0)}
         onShowRuns={showRuns}
-        mode={id && chatUsesCodex(id) ? "" : (trailView?.mode ?? "")}
+        mode={codex ? "" : (trailView?.mode ?? "")}
         modeLocked={binding !== undefined && binding !== "unbound"}
+        codexAccess={codex ? codexAccess : undefined}
         onMode={(mode) => {
           if (id !== null) void viki.actions.setMode(id, mode);
         }}
         {...(tools ? { tools } : {})}
       >
-        <ChatPlaceChip place={chatPlace(id ?? (selected ? newEditorId : null))} />
-        {selected && !(id && chatUsesCodex(id)) && !(id === null && selectedCodex) ? (
+        <ChatPlaceChip place={place} />
+        {selected && !codex ? (
           <HeaderMenu
             others={appSnapshot.others}
             ownLive={otherLiveTitles()}
@@ -13083,11 +13141,26 @@ export function App({
     const hasHistoryTurn = selectedView?.turns.some((turn) => turn.history) ?? false;
     const resumedHere = selectedView?.turns.some((turn) => !turn.history) ?? false;
     const excerptParts = excerptsByEditor[key] ?? [];
-    const hasMedia = Boolean(editor?.attachments.length || excerptParts.length);
-    const codexBlocked = codex ? codexSendBlocked(key, hasMedia) : undefined;
-    const codexModels = selectedView?.info?.models ?? codexAccount.status?.models ?? [];
+    const hasImages = Boolean(editor?.attachments.length);
+    const codexBlocked = codex ? codexSendBlocked(key, hasImages) : undefined;
+    const codexModels =
+      selectedView?.info?.models.filter((model) => "reasoning_efforts" in model) ??
+      codexAccount.status?.models ??
+      [];
+    const codexDraft = codexDrafts.get(key);
     const codexModel =
-      selectedView?.info?.model ?? selectedView?.codexModel ?? codexDrafts.get(key) ?? "";
+      selectedView?.info?.model ?? selectedView?.codexModel ?? codexDraft?.model ?? "";
+    const codexModelOption = codexModels.find((model) =>
+      codexModel ? model.value === codexModel : model.is_default,
+    );
+    const codexEfforts = codexModelOption?.reasoning_efforts ?? [];
+    const codexDefaultEffort = codexModelOption?.default_reasoning_effort ?? null;
+    const codexEffortChoice =
+      selectedView?.info?.effort ?? selectedView?.codexEffort ?? codexDraft?.effort;
+    const codexEffort =
+      codexEffortChoice && codexEfforts.includes(codexEffortChoice)
+        ? codexEffortChoice
+        : (codexDefaultEffort ?? "");
     const draftAgentChoice = id === null && mintedRef.current.has(editorKey) && !forkArmed;
     const sessionRoot = id ? roots.roots.get(id) : undefined;
     const switchable =
@@ -13177,7 +13250,7 @@ export function App({
               onClick={() => {
                 setSendRefusals((current) => ({ ...current, [key]: null }));
                 prestarts.current.get(key)?.refresh();
-                if (codex) viki.actions.newSession(key, codexDrafts.get(key) ?? null, "codex");
+                if (codex) startCodexChat(key);
                 else viki.actions.newSession(key);
               }}
             >
@@ -13200,16 +13273,13 @@ export function App({
             </button>
           </div>
         )}
-        {codex && hasMedia && (
+        {codex && hasImages && (
           <div className="history-note" role="status">
             {t("codex.send.text_only")}
             <button
               type="button"
               className="btn txt sm"
-              onClick={() => {
-                editors.attach(editorKey, []);
-                setEditorExcerpts(editorKey, []);
-              }}
+              onClick={() => editors.attach(editorKey, [])}
             >
               {t("codex.send.remove_media")}
             </button>
@@ -13300,6 +13370,9 @@ export function App({
                 placeholder: t("codex.message.placeholder"),
                 codex: {
                   model: codexModel,
+                  effort: codexEffort,
+                  efforts: codexEfforts,
+                  defaultEffort: codexDefaultEffort,
                   models: [
                     ...(id === null || !codexModel
                       ? [{ value: "", label: t("codex.model.default"), description: "" }]
@@ -13307,8 +13380,28 @@ export function App({
                     ...codexModels,
                   ],
                   onDraftModel: (value: string) => {
-                    if (!sendingKeys.current.has(editorKey))
-                      setCodexDrafts((current) => new Map(current).set(editorKey, value || null));
+                    if (sendingKeys.current.has(editorKey)) return;
+                    const option = codexModels.find((model) =>
+                      value ? model.value === value : model.is_default,
+                    );
+                    setCodexDrafts((current) => {
+                      const effort = current.get(editorKey)?.effort;
+                      return new Map(current).set(editorKey, {
+                        model: value || null,
+                        ...(effort && option?.reasoning_efforts?.includes(effort)
+                          ? { effort }
+                          : {}),
+                      });
+                    });
+                  },
+                  onDraftEffort: (value: string) => {
+                    if (sendingKeys.current.has(editorKey)) return;
+                    setCodexDrafts((current) =>
+                      new Map(current).set(editorKey, {
+                        model: current.get(editorKey)?.model ?? null,
+                        effort: value,
+                      }),
+                    );
                   },
                 },
               }
@@ -13373,7 +13466,7 @@ export function App({
           }}
           lastPrompt={lastPrompt}
           commands={commands}
-          {...(!codex && excerpts && activeWorkspaceId
+          {...(excerpts && activeWorkspaceId
             ? {
                 excerpts: excerptParts,
                 onExcerptsChange: (parts) => setEditorExcerpts(editorKey, parts),
@@ -13401,14 +13494,15 @@ export function App({
                 },
               }
             : {})}
-          {...(!codex && selectedId && selectedView && selectedView.contextPercent !== null
+          {...(selectedId && selectedView && selectedView.contextPercent !== null
             ? {
                 contextControl: (
                   <ContextMeter
                     key={selectedId}
                     percent={selectedView.contextPercent}
                     sessionId={selectedId}
-                    {...(contextApi
+                    provider={codex ? "codex" : "claude"}
+                    {...(!codex && contextApi
                       ? { api: contextApi, onOpenPage: () => navigate({ view: "context" }) }
                       : {})}
                   />

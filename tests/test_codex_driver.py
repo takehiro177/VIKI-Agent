@@ -20,7 +20,16 @@ from viki_agent.drivers.codex.transport import (
     list_models,
     read_account,
 )
-from viki_agent.events import Event, TextDelta, TextDone, ToolDone, TurnDone
+from viki_agent.events import (
+    ContextUpdated,
+    Error,
+    Event,
+    TextDelta,
+    TextDone,
+    ToolDone,
+    ToolStarted,
+    TurnDone,
+)
 
 from replay import Entry, FakeChild, FakeSpawner, Frame, expect, out
 
@@ -195,6 +204,141 @@ async def test_codex_resume_checks_native_folder_before_it_can_run(
     assert child.released
 
 
+async def test_codex_context_uses_latest_sample_and_preserves_unknown_on_resume(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def usage(turn_id: str, last: Frame, window: int | None, thread: str = THREAD) -> Entry:
+        return _notify(
+            "thread/tokenUsage/updated",
+            threadId=thread,
+            turnId=turn_id,
+            tokenUsage={
+                "last": last,
+                "total": {"totalTokens": 500_000},
+                "modelContextWindow": window,
+            },
+        )
+
+    def start(turn_id: str) -> Entry:
+        return _notify("turn/started", threadId=THREAD, turn={"id": turn_id})
+
+    def done(turn_id: str) -> Entry:
+        return _notify(
+            "turn/completed", threadId=THREAD, turn={"id": turn_id, "status": "completed"}
+        )
+
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/read"),
+            _reply(4, {"thread": {"id": THREAD, "cwd": str(tmp_path)}}),
+            _call(5, "thread/resume"),
+            usage("earlier", {"totalTokens": 37_000}, 100_000),
+            _reply(5, _start_result(tmp_path)),
+            _call(6, "turn/start"),
+            start(TURN),
+            usage(TURN, {"totalTokens": 20_000}, 100_000, thread="other"),
+            usage("earlier", {"totalTokens": 20_000}, 100_000),
+            usage(TURN, {}, 100_000),
+            usage(TURN, {"totalTokens": 12_000}, None),
+            done(TURN),
+            _reply(6, {"turn": {"id": TURN}}),
+            _call(7, "turn/start"),
+            start("second"),
+            usage("second", {"totalTokens": 0}, 100_000),
+            done("second"),
+            usage("second", {"totalTokens": 101_000}, 100_000),
+            _reply(7, {"turn": {"id": "second"}}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD,
+        save_thread=lambda _: pytest.fail("should not rebind"),
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        assert events == [ContextUpdated(context_percent=37)]
+        await driver.send("Check the file")
+        await driver.send("Continue")
+    finally:
+        await driver.close()
+    assert [event.context_percent for event in events if isinstance(event, ContextUpdated)] == [
+        37,
+        0,
+        100,
+    ]
+    assert [event.context_percent for event in events if isinstance(event, TurnDone)] == [None, 0]
+
+
+async def test_codex_shows_file_targets_and_native_limit_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    edit = {
+        "type": "fileChange",
+        "id": "change",
+        "status": "declined",
+        "changes": [{"path": "note.md", "kind": {"type": "update"}, "diff": "synthetic"}],
+    }
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(tmp_path)),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _notify("item/completed", threadId=THREAD, turnId=TURN, item=edit),
+            _notify(
+                "turn/completed",
+                threadId=THREAD,
+                turn={
+                    "id": TURN,
+                    "status": "failed",
+                    "error": {
+                        "codexErrorInfo": "usageLimitExceeded",
+                        "message": "raw provider detail",
+                    },
+                },
+            ),
+            _reply(5, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: None,
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        await driver.send("Update the note")
+    finally:
+        await driver.close()
+    start, done, turn, error = events
+    assert isinstance(start, ToolStarted) and start.row.rest == "note.md"
+    assert isinstance(done, ToolDone) and done.is_error and done.preview == "update note.md"
+    assert isinstance(turn, TurnDone) and turn.status == "error"
+    assert (
+        isinstance(error, Error)
+        and error.message == "This Codex account has reached its usage limit."
+    )
+    history = history_events([{"id": TURN, "status": "failed", "items": [edit]}])
+    assert history[1:3] == [start, done]
+
+
 async def test_codex_never_resumes_a_missing_saved_thread_as_new(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -223,15 +367,27 @@ async def test_codex_never_resumes_a_missing_saved_thread_as_new(
     assert spawner.children[0].process.replayer.seen[-1]["method"] == "thread/read"
 
 
+@pytest.mark.parametrize("scenario", ["unrestricted", "vault_write", "outside_project"])
 async def test_codex_refuses_an_unsafe_sandbox(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scenario: str
 ) -> None:
+    sandbox = (
+        {"type": "dangerFullAccess"}
+        if scenario == "unrestricted"
+        else {
+            "type": "workspaceWrite",
+            "writableRoots": [str(tmp_path.parent)] if scenario == "outside_project" else [],
+            "networkAccess": False,
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+        }
+    )
     spawner = _spawn(
         monkeypatch,
         [
             *_setup(tmp_path),
             _call(4, "thread/start"),
-            _reply(4, _start_result(tmp_path, {"type": "dangerFullAccess"})),
+            _reply(4, _start_result(tmp_path, sandbox)),
         ],
         tmp_path,
     )
@@ -243,6 +399,7 @@ async def test_codex_refuses_an_unsafe_sandbox(
         thread_id=None,
         save_thread=lambda _id: pytest.fail("should not write"),
         emit=lambda _: None,
+        writable=scenario == "outside_project",
     )
     with pytest.raises(StartError, match="permissions"):
         await driver.open()

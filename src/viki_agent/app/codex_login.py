@@ -32,8 +32,12 @@ from viki_agent.drivers.codex.transport import (
 from viki_agent.events import ModelOption
 
 _SETUP_TIMEOUT_S = 20.0
+_LIMITS_TIMEOUT_S = 12.0
 _LOGIN_TIMEOUT_S = 300.0
 _CANCEL_TIMEOUT_S = 3.0
+_WEEK_MINUTES = 7 * 24 * 60
+_MAX_RESET_S = 253402300799
+_ACCOUNT_PATH = "/api/v2/provider/codex"
 _LOG = logging.getLogger(__name__)
 
 _REFUSALS = {
@@ -52,6 +56,38 @@ class CodexStatus:
     state: Literal["missing", "signed_out", "ready", "unavailable"]
     models: list[ModelOption] = field(default_factory=list)
     login_pending: bool = False
+
+
+@dataclass(frozen=True)
+class CodexWeeklyLimit:
+    used_percent: int
+    resets_at: int | None
+
+
+def _weekly_limit(result: dict[str, Any]) -> CodexWeeklyLimit | None:
+    buckets = result.get("rateLimitsByLimitId")
+    if isinstance(buckets, dict) and "codex" in buckets:
+        bucket = buckets["codex"]
+    else:
+        bucket = result.get("rateLimits")
+    if not isinstance(bucket, dict) or bucket.get("limitId") not in (None, "codex"):
+        return None
+    # The two slots can be swapped, and a different bucket can have its own weekly quota.
+    for name in ("primary", "secondary"):
+        window = bucket.get(name)
+        if not isinstance(window, dict):
+            continue
+        duration = window.get("windowDurationMins")
+        if type(duration) is not int or duration != _WEEK_MINUTES:
+            continue
+        used = window.get("usedPercent")
+        if type(used) is not int or not 0 <= used <= 100:
+            continue
+        reset = window.get("resetsAt")
+        return CodexWeeklyLimit(
+            used, reset if type(reset) is int and 0 < reset <= _MAX_RESET_S else None
+        )
+    return None
 
 
 @dataclass
@@ -128,6 +164,8 @@ class CodexLogin:
     def __init__(self, data_dir: Path) -> None:
         self._cwd = data_dir.absolute()
         self._probe: asyncio.Task[CodexStatus] | None = None
+        self._limits_probes: dict[int, asyncio.Task[CodexWeeklyLimit | None]] = {}
+        self._account_revision = 0
         self._attempt: _SignIn | None = None
         self._closed = False
 
@@ -155,8 +193,59 @@ class CodexLogin:
                 if not ready:
                     return CodexStatus("signed_out")
                 return CodexStatus("ready", await list_models(rpc))
-        except CodexRPCError, OSError, protection.ProtectionError:
+        except CodexRPCError, OSError, protection.ProtectionError, TimeoutError:
             return CodexStatus("unavailable")
+        finally:
+            if rpc is not None:
+                await rpc.close()
+
+    async def weekly_limit(self) -> CodexWeeklyLimit | None:
+        if self._closed or self._attempt is not None:
+            return None
+        revision = self._account_revision
+        probe = self._limits_probes.get(revision)
+        if probe is None or probe.done():
+            probe = asyncio.create_task(self._check_limits())
+            self._limits_probes[revision] = probe
+
+            def remove(done: asyncio.Task[CodexWeeklyLimit | None]) -> None:
+                if self._limits_probes.get(revision) is done:
+                    del self._limits_probes[revision]
+
+            probe.add_done_callback(remove)
+        limit = await asyncio.shield(probe)
+        # Another VIKI window can start sign-in while the old account's read is in flight.
+        return limit if not self._closed and revision == self._account_revision else None
+
+    async def _check_limits(self) -> CodexWeeklyLimit | None:
+        rpc: CodexRPC | None = None
+        changed = False
+
+        def account_changed(method: str, params: dict[str, Any]) -> None:
+            nonlocal changed
+            if method == "account/updated" and params.get("reason") != "workspaceRoutingReady":
+                changed = True
+
+        try:
+            async with asyncio.timeout(_LIMITS_TIMEOUT_S):
+                exe = await asyncio.to_thread(find_cli)
+                if exe is None:
+                    return None
+                await asyncio.to_thread(protection.require_private_directory, self._cwd)
+                rpc = CodexRPC(
+                    exe, self._cwd, home=self._cwd / "codex", on_notification=account_changed
+                )
+                await rpc.open()
+                changed = False
+                ready, mode = await read_account(rpc)
+                if changed or not ready or mode != "chatgpt":
+                    return None
+                usage = await rpc.call(
+                    "account/rateLimits/read", {"excludeResetCreditDetails": True}
+                )
+                return None if changed else _weekly_limit(usage)
+        except CodexRPCError, OSError, protection.ProtectionError, TimeoutError:
+            return None
         finally:
             if rpc is not None:
                 await rpc.close()
@@ -166,6 +255,7 @@ class CodexLogin:
             return "start_failed"
         if self._attempt is not None or (self._probe is not None and not self._probe.done()):
             return "overloaded"
+        self._account_revision += 1
         attempt = _SignIn(asyncio.get_running_loop().create_future())
         self._attempt = attempt
         attempt.worker = asyncio.create_task(self._sign_in(attempt))
@@ -245,6 +335,7 @@ class CodexLogin:
         await self.cancel()
         if self._probe is not None and not self._probe.done():
             await asyncio.shield(self._probe)
+        await asyncio.gather(*(asyncio.shield(probe) for probe in self._limits_probes.values()))
 
 
 def codex_login_routes(
@@ -261,6 +352,9 @@ def codex_login_routes(
             code = "forbidden_origin"
         elif request.url.query:
             code = "invalid_query"
+        elif request.url.path == f"{_ACCOUNT_PATH}/limits":
+            limit = await login.weekly_limit()
+            return json_response({"weekly_limit": asdict(limit) if limit is not None else None})
         elif request.method == "GET":
             return json_response(asdict(await login.status()))
         elif request.method == "DELETE":
@@ -279,6 +373,7 @@ def codex_login_routes(
         return response
 
     return [
-        Route("/api/v2/provider/codex", handler, methods=["GET"]),
-        Route("/api/v2/provider/codex/login", handler, methods=["POST", "DELETE"]),
+        Route(_ACCOUNT_PATH, handler, methods=["GET"]),
+        Route(f"{_ACCOUNT_PATH}/limits", handler, methods=["GET"]),
+        Route(f"{_ACCOUNT_PATH}/login", handler, methods=["POST", "DELETE"]),
     ]

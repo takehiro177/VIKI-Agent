@@ -90,6 +90,9 @@ BUSY_TIMEOUT_S = 0.025 if sys.platform == "win32" else 0.075
 # is already longer than this budget.
 BUSY_WAIT_S = 1.0
 MAX_SESSION_METADATA = 4096  # Labels per scope: the insert cap and the listing bound.
+# Format 52 populated every Codex row with the Claude placeholder "high". Only a tagged effort
+# is a Codex choice. Older binaries keep using Codex's default when they read the same row.
+_CODEX_EFFORT_PREFIX = "codex:"
 _SESSION_SCHEMA_V6 = """CREATE TABLE sessions (
     session_id TEXT PRIMARY KEY NOT NULL,
     mode TEXT NOT NULL,
@@ -2231,7 +2234,13 @@ class SessionStore:
             return self._get(connection, session_id)
 
     def create_codex_session(
-        self, session_id: str, scope: str, model: str | None, created_at: str
+        self,
+        session_id: str,
+        scope: str,
+        model: str | None,
+        created_at: str,
+        *,
+        effort: str | None = None,
     ) -> CodexSessionRow:
         """Bind the VIKI session before a process can create its native thread."""
         with self._connection(write=True) as connection:
@@ -2249,13 +2258,38 @@ class SessionStore:
             )
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
-                (session_id, "default", "high", model),
+                (session_id, "default", _CODEX_EFFORT_PREFIX + effort if effort else "", model),
             )
             connection.execute(
                 "INSERT INTO codex_sessions (session_id,scope,rooted,created_at) VALUES (?,?,?,?)",
                 (session_id, scope, int(row["rooted"]), created_at),
             )
         return row
+
+    def codex_preferences(self, session_id: str) -> tuple[str | None, str | None]:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT model, effort FROM sessions JOIN codex_sessions USING (session_id) "
+                "WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            raise StateError("conflict")
+        model, raw_effort = row
+        effort = raw_effort.removeprefix(_CODEX_EFFORT_PREFIX)
+        return model, (effort or None) if effort != raw_effort else None
+
+    def save_codex_preferences(
+        self, session_id: str, model: str | None, effort: str | None
+    ) -> None:
+        with self._connection(write=True) as connection:
+            written = connection.execute(
+                "UPDATE sessions SET model=?, effort=? WHERE session_id=? "
+                "AND EXISTS (SELECT 1 FROM codex_sessions WHERE session_id=?)",
+                (model, _CODEX_EFFORT_PREFIX + effort if effort else "", session_id, session_id),
+            )
+            if written.rowcount != 1:
+                raise StateError("conflict")
 
     @staticmethod
     def _codex_row(values: tuple[str, str, int, str, str | None]) -> CodexSessionRow:

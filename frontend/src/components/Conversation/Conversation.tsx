@@ -159,6 +159,7 @@ function renderBlock(
   turnRunning: boolean,
   onOpenUrl: (url: string) => void,
   targetBlockId: string | undefined,
+  onDraftMarkdown: ((content: string) => void) | undefined,
 ): ReactElement {
   switch (block.kind) {
     case "text":
@@ -168,6 +169,7 @@ function renderBlock(
           text={block.text}
           streaming={!block.done && turnRunning && isLast}
           onOpenUrl={onOpenUrl}
+          onDraftMarkdown={onDraftMarkdown}
         />
       );
     case "thinking":
@@ -218,6 +220,7 @@ export interface ReplyProps {
   /** Set only on the turn `jumpTo.turnId` names (Conversation's render loop below) — passed to
    * `renderBlock` so the one routing block it names, if any, renders with `target={true}`. */
   targetBlockId?: string | undefined;
+  onDraftMarkdown?: ((content: string) => void) | undefined;
 }
 
 /** Memoized on the turn, which is what stops a delta from re-rendering the whole transcript: the
@@ -232,6 +235,7 @@ export const Reply = memo(function Reply({
   turn,
   onOpenUrl,
   targetBlockId,
+  onDraftMarkdown,
 }: ReplyProps): ReactElement {
   const identity = useIdentity();
   const unresolved = identity.unresolved ?? false;
@@ -261,7 +265,14 @@ export const Reply = memo(function Reply({
         {items.map((item) =>
           item.kind === "panel"
             ? renderPanel(item)
-            : renderBlock(item.block, item.index === lastIndex, running, onOpenUrl, targetBlockId),
+            : renderBlock(
+                item.block,
+                item.index === lastIndex,
+                running,
+                onOpenUrl,
+                targetBlockId,
+                turn.status === "success" ? onDraftMarkdown : undefined,
+              ),
         )}
         {turn.status === "cancelled" ? <div className="reply-cancelled">Stopped</div> : null}
       </div>
@@ -492,6 +503,7 @@ export interface ConversationProps {
   excerptApi?: ExcerptApi;
   workspaceId?: string;
   onOpenVault?: (ref: string, start: number) => void;
+  onDraftMarkdown?: (content: string) => void;
   /** Read-aloud settings for every reply (ReadAloud.tsx); absent, the replies keep the context
    * they inherit. */
   readAloud?: ReadAloudSettings;
@@ -518,6 +530,7 @@ export function Conversation({
   excerptApi,
   workspaceId,
   onOpenVault,
+  onDraftMarkdown,
   readAloud,
 }: ConversationProps): ReactElement {
   const inheritedReadAloud = useContext(ReadAloudContext);
@@ -878,7 +891,12 @@ export function Conversation({
             ) : null}
             {turn.blocks.length > 0 ? (
               <ReadAloudContext.Provider value={readAloud ?? inheritedReadAloud}>
-                <Reply turn={turn} onOpenUrl={onOpenUrl} targetBlockId={targetBlockId} />
+                <Reply
+                  turn={turn}
+                  onOpenUrl={onOpenUrl}
+                  targetBlockId={targetBlockId}
+                  onDraftMarkdown={onDraftMarkdown}
+                />
               </ReadAloudContext.Provider>
             ) : null}
             <SourcesStrip turn={turn} sessionId={view.sessionId} />

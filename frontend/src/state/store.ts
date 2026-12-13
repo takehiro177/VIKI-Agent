@@ -139,6 +139,7 @@ export class AppStore {
           ? {
               provider: "codex",
               codexModel: typeof message.data.model === "string" ? message.data.model : null,
+              codexEffort: typeof message.data.effort === "string" ? message.data.effort : null,
             }
           : {}),
         seq: message.seq,

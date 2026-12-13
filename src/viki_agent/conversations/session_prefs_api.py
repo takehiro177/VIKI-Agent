@@ -112,7 +112,11 @@ def session_prefs_routes(
             )
 
         def taken() -> bool:
-            return exists(session_id) or state.store.session_origin(session_id) == "profile"
+            return (
+                exists(session_id)
+                or state.store.session_origin(session_id) == "profile"
+                or state.store.codex_session(session_id) is not None
+            )
 
         if await run_sync(taken):
             return failure("session_exists", EXISTS, 409)
