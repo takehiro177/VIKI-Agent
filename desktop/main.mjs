@@ -14,7 +14,7 @@ import { app, dialog, session, shell } from "electron";
 
 import { createMagpiePanel } from "./magpie.mjs";
 import { APP_ID, APP_ORIGIN, isAppUrl, sandboxOff, spellcheckOn } from "./policy.mjs";
-import { serverCommand, startServer } from "./server.mjs";
+import { serverCommand, serverExitAction, startServer } from "./server.mjs";
 import { createUpdateChecker } from "./updates.mjs";
 import { createWindow, hardenSession, installMenu } from "./window.mjs";
 
@@ -59,18 +59,14 @@ function host() {
   /** @type {Map<number, ReturnType<typeof createMagpiePanel>>} */
   const magpiePanels = new Map();
 
-  /** @param {{ code: number | null, signal: NodeJS.Signals | null, error?: Error }} result */
-  function serverExited({ code, signal, error }) {
+  /** @param {import("./server.mjs").ServerExit} result */
+  function serverExited(result) {
     running = false;
     for (const win of [...windows.values()]) win.destroy();
-    if (!quitting) {
-      // The server drains the old vault first and exits with this code only after
-      // explicit selection. A normal close, signal or crash must not reopen the app.
-      if (code === 20 && !signal && !error) app.relaunch();
-      // Exit codes 2 to 9 have shown the server's own box already.
-      if (error) dialog.showErrorBox("VIKI Agent", MSG_NOT_RUN);
-      else if (signal || code === 1) dialog.showErrorBox("VIKI Agent", MSG_CRASHED);
-    }
+    const action = serverExitAction(result, quitting);
+    if (action === "relaunch") app.relaunch();
+    else if (action === "not-run") dialog.showErrorBox("VIKI Agent", MSG_NOT_RUN);
+    else if (action === "crashed") dialog.showErrorBox("VIKI Agent", MSG_CRASHED);
     app.quit();
   }
 

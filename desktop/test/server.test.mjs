@@ -6,8 +6,21 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { parseServerLine, serverCommand, startServer } from "../server.mjs";
+import { parseServerLine, serverCommand, serverExitAction, startServer } from "../server.mjs";
 import { magpieView } from "./magpie-view-fixture.mjs";
+
+test("only a clean vault switch relaunches the desktop host, and Quit wins a race", () => {
+  const switched = { code: 20, signal: null };
+  assert.equal(serverExitAction(switched, false), "relaunch");
+  assert.equal(serverExitAction(switched, true), "quit");
+  assert.equal(serverExitAction({ ...switched, signal: "SIGTERM" }, false), "crashed");
+  assert.equal(serverExitAction({ ...switched, error: new Error("spawn") }, false), "not-run");
+  for (const code of [0, 2, 9, 21, null]) {
+    assert.equal(serverExitAction({ code, signal: null }, false), "quit");
+  }
+  assert.equal(serverExitAction({ code: 1, signal: null }, false), "crashed");
+  assert.equal(serverExitAction({ code: 1, signal: null }, true), "quit");
+});
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FAKE_SERVER = join(HERE, "fake-server.mjs");
