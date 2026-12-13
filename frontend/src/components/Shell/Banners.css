@@ -6,7 +6,7 @@
 /* Keep setup and provider status together above the transcript. In short or
    enlarged windows both prompts share one scroll area, leaving room to type. */
 .chat-setup-notices {
-  min-height: 0;
+  flex: none;
   max-height: 25%;
   overflow-y: auto;
 }

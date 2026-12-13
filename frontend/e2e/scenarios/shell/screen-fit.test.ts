@@ -497,6 +497,11 @@ test("native pane scrolling keeps the session-limit panel reachable", async () =
         await focusShellControl(page);
         await page.locator('[data-region="conversation-header"] .header-tools-button').focus();
         await settle(page);
+        // A tall draft must leave the vault setup actions reachable.
+        const setupHeight = await pane
+          .locator(".chat-setup-notices")
+          .evaluate((el) => el.clientHeight);
+        expect(setupHeight).toBeGreaterThan(0);
         const before = await pane.evaluate((el) => el.scrollTop);
         const box = await pane.boundingBox();
         const header = await page.locator('[data-region="conversation-header"]').boundingBox();
@@ -507,9 +512,9 @@ test("native pane scrolling keeps the session-limit panel reachable", async () =
         // The visible header gutter avoids the nested composer and message scrollers.
         await page.mouse.move(box.x + 2, (top + bottom) / 2);
         await page.mouse.wheel(0, before > 0 ? -80 : 80);
-        await settle(page);
+        // The browser can deliver the wheel scroll after the next animation frame.
         expect(await pane.evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
-        expect(await pane.evaluate((el) => el.scrollTop)).not.toBe(before);
+        await expect.poll(() => pane.evaluate((el) => el.scrollTop)).not.toBe(before);
         await focusMessage();
       }
 
