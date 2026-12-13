@@ -814,8 +814,7 @@ test("AC-1, AC-7: the App menu's Switch vault opens Settings › Vault, with no 
 });
 
 test("AC-2: the project page's Settings tab holds Trust, Share and Remove without an editor handoff", async () => {
-  const { viki, shell } = mount();
-  const openCode = vi.spyOn(viki.actions, "openCode").mockImplementation(() => {});
+  const { socket, shell } = mount();
   await settled();
   const page = await openProjectPage();
   expect(within(page).queryByText("Shared with vault chats")).toBeNull();
@@ -833,7 +832,7 @@ test("AC-2: the project page's Settings tab holds Trust, Share and Remove withou
   ).toBeTruthy();
 
   expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
-  expect(openCode).not.toHaveBeenCalled();
+  expect(socket.sent.some((message) => message.type === "open.code")).toBe(false);
 });
 
 test("AC-2: Trust this project lands on the project's Settings tab with its trust button focused", async () => {
@@ -1106,14 +1105,13 @@ test("AC-10: a main-checkout chat's row offers New chat in main checkout; a vaul
 });
 
 test("AC-12: a ready worktree stays in the window", async () => {
-  const { viki } = mount();
-  const openCode = vi.spyOn(viki.actions, "openCode").mockImplementation(() => {});
+  const { socket } = mount();
   await settled();
   await openWorktreePage();
   focusSkipsInert();
   await click(screen.getByRole("button", { name: "More" }));
   expect(screen.queryByRole("menuitem", { name: "Open in VS Code" })).toBeNull();
-  expect(openCode).not.toHaveBeenCalled();
+  expect(socket.sent.some((message) => message.type === "open.code")).toBe(false);
 });
 
 test("AC-12: a Bot copy worktree's page offers no Open in VS Code", async () => {
