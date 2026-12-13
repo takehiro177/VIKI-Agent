@@ -103,6 +103,34 @@ const permission = (over: Partial<PermissionRequestedData> = {}): PermissionRequ
   ...over,
 });
 
+test("a vault edit card previews the exact note change before Allow once", async () => {
+  const respond = vi.fn(async () => "applied" as const);
+  const oldText = "First line\n# Old text";
+  const newText = "First line\n<script>new text</script>";
+  render(
+    <PermissionCard
+      data={permission({
+        tool: "Edit note",
+        summary: "folder/Example.md",
+        vault_edit: { old_text: oldText, new_text: newText },
+      })}
+      onRespond={respond}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("folder/Example.md")).toBeTruthy();
+  const preview = screen.getByRole("region", { name: "Note changes" });
+  expect(preview.textContent).toContain(oldText);
+  expect(preview.textContent).toContain(newText);
+  expect(preview.querySelector("script")).toBeNull();
+  expect(respond).not.toHaveBeenCalled();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+  });
+  expect(respond).toHaveBeenCalledExactlyOnceWith("toolu_1", true);
+});
+
 const asked = (over: Partial<QuestionAskedData["questions"][0]> = {}): QuestionAskedData => ({
   tool_use_id: "toolu_q",
   questions: [

@@ -38,6 +38,7 @@ import type {
 } from "../../clients/conversations/subagentsApi";
 import { t } from "../../i18n/t";
 import type { PermissionRequestedData } from "../../protocol";
+import { canAnswerFromSummary } from "../../state/decisions";
 import { timeLabel } from "../../state/rows";
 import { type RunRow, runCounts } from "../../state/runGroups";
 import { visibleTimeout } from "../../state/visibility";
@@ -221,7 +222,7 @@ export function RunPeek({
 
   const agent = row.block.agent;
   const running = liveRunning(row);
-  const toolRequests = requests?.items.filter((item) => item.kind === "tool") ?? [];
+  const toolRequests = requests?.items.filter(canAnswerFromSummary) ?? [];
   const startedLabel =
     transcript !== null && transcript.startedAt !== null
       ? timeLabel(new Date(transcript.startedAt).toISOString(), nowMs)

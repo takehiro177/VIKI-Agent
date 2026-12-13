@@ -1,0 +1,435 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { App } from "../../App";
+import {
+  type FakeSocket,
+  fakeRest,
+  fakeViki,
+  GENERATION,
+  REQUEST,
+  sessionRow,
+} from "../../accept/m3b/fakes";
+import type { RootsApi, SessionRootJson } from "../../clients/code/rootsApi";
+import { ProfileLaunchApiError } from "../../clients/profiles/profileLaunchApi";
+import type { Envelope, EventMap, SessionRow, SessionStartedData } from "../../protocol";
+import { resetRoots } from "../../state/sessionRoots";
+import { fakeDurable } from "../../testDurable";
+import { HANG_GUARD_MS, TEST_HANG_GUARD_MS } from "../../testing/hangGuard";
+import {
+  capabilitiesFixture,
+  fakeShellApi,
+  listingFixture,
+  settingsFixture,
+  workspaceFixture,
+} from "../../testShell";
+
+const CODEX_MODELS = [
+  {
+    value: "gpt-a",
+    label: "GPT A",
+    description: "",
+    is_default: true,
+    reasoning_efforts: ["medium", "high"],
+    default_reasoning_effort: "medium",
+  },
+  {
+    value: "gpt-b",
+    label: "GPT B",
+    description: "",
+    is_default: false,
+    reasoning_efforts: ["medium", "high"],
+    default_reasoning_effort: "medium",
+  },
+];
+
+const ENGINES = [
+  {
+    provider: "claude",
+    name: "Claude Code",
+    other: "Codex",
+    cli: "2.1.332",
+    mode: "default",
+    models: [
+      { value: "sonnet", label: "Sonnet", description: "" },
+      { value: "opus", label: "Opus", description: "" },
+    ],
+  },
+  {
+    provider: "codex",
+    name: "Codex",
+    other: "Claude Code",
+    cli: "0.177.4",
+    mode: "read-only",
+    models: CODEX_MODELS,
+  },
+] as const;
+
+const VAULT = workspaceFixture({ name: "Workflow vault", root_physical_id: "12:34" });
+const PROMPT = "Update the meeting note";
+const REPLY = "The meeting note has been updated.";
+const NOTE = "notes/meeting.md";
+const QUESTION = "Allow the meeting note edit?";
+const EDIT_TURN = "33333333-3333-4333-8333-333333333333";
+const EDIT_REQUEST = { runtime_id: GENERATION, request_id: REQUEST, turn_id: EDIT_TURN };
+const USAGE = { input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0 };
+const COMPLETED: EventMap["turn.done"] = {
+  status: "success",
+  duration_ms: 5,
+  usage: USAGE,
+  context_percent: 0,
+};
+const WAIT = { timeout: HANG_GUARD_MS };
+const clients: ReturnType<typeof fakeViki>["viki"]["client"][] = [];
+
+afterEach(() => {
+  cleanup();
+  for (const client of clients.splice(0)) client.close();
+  window.sessionStorage.clear();
+  resetRoots();
+});
+
+function mount(
+  durable: ReturnType<typeof fakeDurable>,
+  sessions: SessionRow[] = [],
+  project?: { workspace: ReturnType<typeof workspaceFixture>; roots: RootsApi },
+) {
+  const { viki, socket } = fakeViki();
+  clients.push(viki.client);
+  const view = render(
+    <App
+      viki={viki}
+      durable={durable}
+      rest={fakeRest({ sessions })}
+      {...(project ? { rootsApi: project.roots } : {})}
+      profileLaunchApi={{
+        capabilities: vi.fn(),
+        models: vi.fn(),
+        prepare: vi.fn(),
+        inspect: async () => {
+          throw new ProfileLaunchApiError(404, "not_found");
+        },
+      }}
+      codexProviderApi={{
+        status: async () => ({ state: "ready", models: CODEX_MODELS, login_pending: false }),
+        weeklyLimit: async () => null,
+        startLogin: vi.fn(),
+        cancelLogin: vi.fn(),
+      }}
+      shell={fakeShellApi({
+        capabilities: capabilitiesFixture({
+          features: { codex: true },
+          workspace: {
+            active: {
+              id: VAULT.workspace_id,
+              kind: "vault",
+              name: VAULT.name,
+              policy: "ordinary",
+              layout: "unknown",
+              source: VAULT.source,
+              aliased: false,
+              root_available: true,
+            },
+            chat_only: false,
+          },
+        }),
+        settings: settingsFixture({ "onboarding.completed": true }),
+        workspaces: {
+          ...listingFixture(project ? [VAULT, project.workspace] : [VAULT]),
+          active_id: VAULT.workspace_id,
+          chat_only: false,
+        },
+      })}
+    />,
+  );
+  act(() => socket.open());
+  return { ...view, socket };
+}
+
+function frame<K extends keyof EventMap>(
+  id: string,
+  seq: number,
+  type: K,
+  data: EventMap[K],
+): Envelope {
+  return {
+    v: 2,
+    generation: GENERATION,
+    request_id: "",
+    session_id: id,
+    seq,
+    type,
+    data,
+  } as Envelope;
+}
+
+const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+async function send(durable: ReturnType<typeof fakeDurable>, text: string, count: number) {
+  fireEvent.change(message(), { target: { value: text } });
+  const sendButton = screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
+  await waitFor(() => expect(sendButton.disabled).toBe(false), WAIT);
+  fireEvent.click(sendButton);
+  await waitFor(() => expect(durable.submissions).toHaveLength(count), WAIT);
+  const turn = durable.submissions[count - 1];
+  if (!turn) throw new Error("The turn was not submitted");
+  expect(durable.commands.get(turn.command_id)?.text).toBe(text);
+  return turn;
+}
+
+async function reopenMeetingChat(socket: FakeSocket, sessionId: string, command = "") {
+  fireEvent.click(await screen.findByText("Meeting chat", {}, WAIT));
+  const request = await waitFor(() => {
+    const history = socket.sent.find(
+      (item) => item.type === "history.more" && item.session_id === sessionId,
+    );
+    if (!history) throw new Error("The chat has not requested its transcript");
+    return history;
+  }, WAIT);
+  act(() =>
+    socket.receive({
+      v: 2,
+      type: "history.page",
+      session_id: sessionId,
+      generation: request.generation,
+      request_id: request.request_id,
+      data: {
+        events: [
+          { type: "user.message", data: { text: PROMPT, command, at: "" } },
+          { type: "text.done", data: { block_id: "reply", text: REPLY } },
+          { type: "turn.done", data: { ...COMPLETED, context_percent: null } },
+        ],
+        next_before_uuid: null,
+      },
+    }),
+  );
+  await screen.findByText(REPLY, { selector: ".reply p" }, WAIT);
+}
+
+test.each(ENGINES)(
+  "$name starts, accepts a vault edit, stops, reopens and hands off in the same vault workflow",
+  async ({ provider, name, other, cli, mode, models }) => {
+    const durable = fakeDurable();
+    const first = mount(durable);
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }, WAIT));
+    expect(screen.getByRole("menuitemradio", { name: other })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitemradio", { name }));
+    await screen.findByRole("button", { name: `Agent: ${name}` }, WAIT);
+
+    const { session_id: sessionId, command_id: commandId } = await send(durable, PROMPT, 1);
+    const open = first.socket.sent.find(
+      (item) => item.type === "session.open" && item.session_id === sessionId,
+    );
+    expect(open).toBeDefined();
+    expect(open?.provider ?? "claude").toBe(provider);
+
+    const [initial, next] = models;
+    if (!initial || !next) throw new Error("The engine fixture must offer two models");
+    const codex = provider === "codex";
+    const started: SessionStartedData = {
+      provider,
+      model: initial.value,
+      mode,
+      effort: "medium",
+      commands: [],
+      agents: [],
+      models: [...models],
+      cli_version: cli,
+      resumed: false,
+      ...(codex ? { vault_edits: true } : {}),
+    };
+    act(() => {
+      first.socket.receive(frame(sessionId, 1, "session.started", started));
+      first.socket.receive(
+        frame(sessionId, 2, "user.message", { text: PROMPT, command: commandId, at: "" }),
+      );
+      first.socket.receive(frame(sessionId, 3, "turn.started", { turn_id: EDIT_TURN }));
+      first.socket.receive({
+        ...frame(sessionId, 4, "permission.requested", {
+          tool_use_id: "edit-note",
+          kind: "tool",
+          tool: codex ? "Edit note" : "Edit",
+          summary: NOTE,
+          question: QUESTION,
+          reason: "",
+          agent: "",
+          plan: "",
+          ...(codex
+            ? { vault_edit: { old_text: "Meeting at ten.", new_text: "Meeting at eleven." } }
+            : {}),
+        }),
+        native_request: EDIT_REQUEST,
+      });
+    });
+    if (codex) expect(screen.getByText("Ask to edit")).toBeTruthy();
+    else expect(screen.getByRole("button", { name: "Mode: Manual. Change mode" })).toBeTruthy();
+    expect(screen.queryByLabelText(/^Context window:/)).toBeNull();
+
+    const approval = within(await screen.findByRole("group", { name: QUESTION }, WAIT));
+    expect(approval.getByText(NOTE)).toBeTruthy();
+    if (codex) expect(approval.getByText("Meeting at eleven.")).toBeTruthy();
+    fireEvent.click(approval.getByRole("button", { name: "Allow once" }));
+    await waitFor(
+      () =>
+        expect([...durable.approvals.values()]).toEqual([
+          expect.objectContaining({
+            session_id: sessionId,
+            generation: GENERATION,
+            tool_use_id: "edit-note",
+            native_request: EDIT_REQUEST,
+            choice: { kind: "permission", allow: true },
+          }),
+        ]),
+      WAIT,
+    );
+    act(() => {
+      first.socket.receive({
+        ...frame(sessionId, 5, "request.answered", { tool_use_id: "edit-note" }),
+        native_request: EDIT_REQUEST,
+      });
+      first.socket.receive(frame(sessionId, 6, "text.done", { block_id: "reply", text: REPLY }));
+      first.socket.receive(frame(sessionId, 7, "turn.done", COMPLETED));
+    });
+    await screen.findByText(REPLY, { selector: ".reply p" }, WAIT);
+    await screen.findByRole("img", { name: "Context window: 0% used" }, WAIT);
+
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(initial.label) }));
+    fireEvent.click(within(screen.getByRole("menu")).getByText(next.label));
+    expect(first.socket.sent).toContainEqual(
+      expect.objectContaining({
+        type: "session.set_model",
+        session_id: sessionId,
+        model: next.value,
+      }),
+    );
+    act(() =>
+      first.socket.receive(
+        codex
+          ? frame(sessionId, 8, "status", {
+              state: "idle",
+              mode,
+              model: next.value,
+              effort: started.effort,
+            })
+          : frame(sessionId, 8, "session.started", { ...started, model: next.value }),
+      ),
+    );
+    await screen.findByRole("button", { name: new RegExp(next.label) }, WAIT);
+
+    const followup = "Check tomorrow's notes";
+    const sent = await send(durable, followup, 2);
+    expect(sent.session_id).toBe(sessionId);
+    act(() => {
+      first.socket.receive(
+        frame(sessionId, 9, "user.message", { text: followup, command: sent.command_id, at: "" }),
+      );
+      first.socket.receive(frame(sessionId, 10, "turn.started", { turn_id: "turn-stop" }));
+      first.socket.receive(
+        frame(sessionId, 11, "text.delta", { block_id: "stopping", text: "Checking…" }),
+      );
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }, WAIT));
+    expect(first.socket.sent).toContainEqual(
+      expect.objectContaining({ type: "turn.interrupt", session_id: sessionId }),
+    );
+    act(() =>
+      first.socket.receive(
+        frame(sessionId, 12, "turn.done", {
+          ...COMPLETED,
+          status: "cancelled",
+          context_percent: null,
+        }),
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.getByText("Stopped", { selector: ".reply-cancelled" })).toBeTruthy();
+
+    first.unmount();
+    window.sessionStorage.clear();
+    const second = mount(durable, [
+      sessionRow({ session_id: sessionId, title: "Meeting chat", ...(codex ? { provider } : {}) }),
+    ]);
+    await reopenMeetingChat(second.socket, sessionId, commandId);
+    expect(second.socket.sent).toContainEqual(
+      expect.objectContaining({
+        type: "session.open",
+        session_id: sessionId,
+        ...(codex ? { existing_only: true } : {}),
+      }),
+    );
+    expect(screen.queryByLabelText(/^Context window:/)).toBeNull();
+
+    fireEvent.click(await screen.findByRole("button", { name: `Agent: ${name}` }, WAIT));
+    fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`Continue with ${other}`) }));
+    await screen.findByRole("button", { name: `Agent: ${other}` }, WAIT);
+    expect(message().value).toContain(PROMPT);
+    expect(message().value).toContain(REPLY);
+    expect(screen.getAllByText(VAULT.name).length).toBeGreaterThan(0);
+    expect(durable.submissions).toHaveLength(2);
+    expect(second.socket.sent.filter((item) => item.type === "session.open")).toHaveLength(1);
+
+    const handoff = await send(durable, "Continue with the revised meeting note", 3);
+    expect(handoff.session_id).not.toBe(sessionId);
+    const handoffOpen = second.socket.sent.find(
+      (item) => item.type === "session.open" && item.session_id === handoff.session_id,
+    );
+    expect(handoffOpen).toBeDefined();
+    expect(handoffOpen?.provider ?? "claude").toBe(codex ? "claude" : "codex");
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "continuing with another engine keeps the project checkout and leaves the draft unsent",
+  async () => {
+    const workspace = workspaceFixture({
+      kind: "code",
+      workspace_id: "44444444-4444-4444-8444-444444444444",
+      name: "Meeting project",
+      root: "D:/Projects/Meeting",
+      root_physical_id: "12:35",
+      source: "opened",
+    });
+    const source: SessionRootJson = {
+      session_id: EDIT_TURN,
+      workspace_id: workspace.workspace_id,
+      worktree_id: null,
+    };
+    const record = vi.fn(async (root: SessionRootJson) => root);
+    const roots: RootsApi = {
+      roots: async () => ({ roots: [source], truncated: false }),
+      record,
+      worktrees: async () => ({ worktrees: [], truncated: false }),
+      create: vi.fn(),
+      remove: vi.fn(),
+      archives: vi.fn(),
+      cleanup: vi.fn(),
+      restore: vi.fn(),
+    };
+    const durable = fakeDurable();
+    const { socket } = mount(
+      durable,
+      [sessionRow({ session_id: source.session_id, title: "Meeting chat" })],
+      { workspace, roots },
+    );
+    await reopenMeetingChat(socket, source.session_id);
+    fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }, WAIT));
+    const continueItem = screen.getByRole("menuitem", { name: /Continue with Codex/ });
+    await waitFor(() => expect(continueItem.getAttribute("aria-disabled")).toBeNull(), WAIT);
+    fireEvent.click(continueItem);
+    await screen.findByRole("button", { name: "Agent: Codex" }, WAIT);
+
+    expect(record).toHaveBeenCalledExactlyOnceWith({
+      session_id: expect.any(String),
+      workspace_id: workspace.workspace_id,
+      worktree_id: null,
+    });
+    expect(record.mock.calls[0]?.[0].session_id).not.toBe(source.session_id);
+    expect(message().value).toContain(REPLY);
+    expect(durable.submissions).toEqual([]);
+    expect(socket.sent.filter((item) => item.type === "session.open")).toEqual([
+      expect.objectContaining({ session_id: source.session_id }),
+    ]);
+  },
+  TEST_HANG_GUARD_MS,
+);

@@ -226,6 +226,7 @@ export interface CodeCopy {
 
 export interface SessionStartedData {
   provider?: "claude" | "codex";
+  vault_edits?: boolean;
   model: string;
   mode: string;
   effort: string;
@@ -351,6 +352,11 @@ export interface PermissionRequestedData {
   reason: string;
   agent: string;
   plan: string;
+  vault_edit?: VaultEditPreview;
+}
+export interface VaultEditPreview {
+  old_text: string | null;
+  new_text: string;
 }
 export interface RequestCancelledData {
   tool_use_id: string;

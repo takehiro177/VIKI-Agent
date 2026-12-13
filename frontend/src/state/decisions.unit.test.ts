@@ -109,6 +109,14 @@ test("a plan card and a question are not inline, a tool permission is", () => {
   expect(items[2]?.resource).toBe("Which one should I use?");
 });
 
+test("a Codex change opens the conversation for review before deciding", () => {
+  const card = toolCard("req-1");
+  if (card.kind === "permission") card.data.vault_edit = { old_text: "Old", new_text: "New" };
+  const [item] = collectDecisions({ a: view("a", { cards: [card] }) }, null);
+  expect(item?.provider).toBe("Codex");
+  expect(item?.inline).toBe(false);
+});
+
 test("the workspace id passes through", () => {
   const sessions = { a: view("a", { cards: [toolCard("req-1")] }) };
   expect(collectDecisions(sessions, "ws-9")[0]?.origin.workspace_id).toBe("ws-9");

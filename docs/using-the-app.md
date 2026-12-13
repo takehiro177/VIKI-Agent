@@ -1,16 +1,15 @@
 # Using VIKI Agent
 
-VIKI Agent is a local chat window for Claude Code. By default, it runs the Claude Code CLI on the
-sign-in Claude Code is set up with, such as your Claude plan or an API key. It uses the CLI's own instructions, skills, hooks and permissions.
-
-A chat can read or change files through Claude Code tools, according to those settings. See
-[Security](security.md) before opening a project you do not trust.
+VIKI Agent is a local chat window for **Claude Code** and **Codex**. Use either agent for an
+ordinary chat in a vault, a trusted project or worktree, or without a folder. A chat uses the
+selected agent's tools and permissions. See [Security](security.md) before trusting a project.
 
 ## Using your own model
 
-Open **Settings › Providers › Chat models** to choose your Claude Code sign-in or add a model
-or routing group from Magpie. Magpie manages provider API keys and routing. VIKI
-chooses which model or group a chat uses; Claude Code handles its tools and permissions.
+For Claude Code chats, open **Settings › Providers › Chat models** to choose your Claude Code
+sign-in or add a model or routing group from Magpie. Magpie manages provider API keys and
+routing. VIKI chooses which model or group a chat uses. Claude Code handles its tools and
+permissions. Codex chats choose from the models Codex reports for its own sign-in.
 
 **Claude Code sign-in** uses the sign-in your Claude Code is set up with: your Claude plan, an
 API key or a cloud provider. To use a cloud API or local
@@ -99,35 +98,63 @@ automatic compaction starts. Request compaction before that limit is reached.
 
 ## Chat and approve work
 
-This section covers sending messages, reading replies, voice, approvals and MCP servers.
+### Choose an agent
+
+Open **New session** or press `Alt`+`N`. Choose **Claude Code** or **Codex** beside the
+message box, then choose a model from that agent's menu. The Codex menu also shows the reasoning
+levels and default for the selected model. Your choice applies to the next turn and follows
+the chat when you reopen it. If you switch to a model that lacks the saved reasoning level,
+Codex uses that model's default.
+
+Open an existing chat from the sidebar to resume its history on the same agent. To change
+agents, open the agent menu and choose **Continue with Codex** or **Continue with Claude
+Code**. VIKI opens a new draft with recent messages for you to review and edit before
+sending. Each conversation has its own history. A Codex project chat uses one trusted
+project or worktree. Bots, profiles, and routine runs use Claude Code.
 
 ### Send a message
 
-Select **New session** or press `Alt`+`N`. In a chat:
-
 - Type a message and press `Enter`. Use `Shift`+`Enter` for a new line.
-- Type `/` to choose a command or skill.
+- In a Claude Code chat, type `/` to choose a command or skill. Paste or drop an image to
+  attach it.
+- In a Codex chat, send text or attach a reviewed vault excerpt. Mention a Codex skill as
+  `$<name>`.
 - Press `↑` in an empty message box to recall your last message in that chat.
 - Select **Stop** or press `Esc` to interrupt a running reply.
 
-The message box stays available while Claude Code replies. For all keyboard shortcuts, press `?` outside a
-text field.
+The conversation shows the tool calls that the agent reports. Expand a tool group to inspect
+its steps and results. For all keyboard shortcuts, press `?` outside a text field.
 
 ### Permission mode and running agents
 
-The chat header shows the chat's permission mode as Claude Code reports it.
+The chat header shows the controls for the selected agent.
 
 - **Switching modes:** choose **Manual**, **Accept edits**, **Auto** or **Plan** from the header to
-  switch the running chat, also while it replies. The header changes once Claude Code confirms the
-  switch.
+  switch a running Claude Code chat. The header changes once Claude Code confirms the switch.
 - **Profile chats:** a profile chat keeps the mode its profile sets.
-- **Running agents:** while a chat's agents run, its header shows how many. Select that to see their
-  runs in the VIKI panel.
+- **Running agents:** while a Claude Code chat's agents run, its header shows how many. Select
+  that to see their runs in the VIKI panel.
+- In a Codex chat, **Ask to edit** shows that the chat can request Markdown saves in its
+  writable vault. **Read-only** shows that no edit tool is available. **Project write** allows
+  Codex to edit in the trusted project or worktree where the chat started.
+
+### Review a Codex vault edit
+
+Ask Codex to create or edit a Markdown note in a writable vault. The permission card shows
+the exact path and text for review. Choose **Allow once** to save that change or **Deny** to
+decline it. VIKI checks that the note is still in the state you reviewed before saving. A save
+can fail if the note changes on disk first. Vault shell commands stay read-only.
+
+To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md` and
+review the save. Mention `$<name>` in a Codex message to use the skill. A skill with scripts
+or other non-Markdown files needs a separate installation step. For a manual save, select
+**Draft in vault** on a Markdown code block and review it in the New note editor.
 
 ### Send while a reply runs
 
-If you try to send while a reply is running, VIKI Agent steers the message. It waits until Claude
-Code reads it after the current step, then shows as yours.
+In a Claude Code chat, **Steer** sends a message while a reply is running. It waits until
+Claude Code reads it after the current step, then shows as yours. In a Codex chat, wait for the
+reply to finish or use **Stop**, then send the next message.
 
 - Up to 8 messages can wait this way.
 - If one is still waiting when you choose **Stop**, it runs next.
@@ -143,8 +170,7 @@ any other version, newer ones included, its message stays in the box with a note
 
 > [!IMPORTANT]
 > After an error, stop, disconnect, window close or restart, check **Drafts and send history**
-> before sending again. VIKI Agent does not automatically retry an uncertain send or restart a
-> failed Claude Code process.
+> before sending again. Use the recovery controls to reopen a failed chat or send a draft again.
 
 ### Activity and colors
 
@@ -405,14 +431,14 @@ The list shows:
 
 From that list:
 
-- **Open Approvals:** in the list's heading, opens **Approvals**, the review screen. There, a tool
-  request lets you allow once or deny.
+- **Open Approvals:** in the list's heading, opens **Approvals**, the review screen. It lets
+  you answer eligible tool requests and open any request in its chat.
 - **A waiting proposal:** selecting it opens Approvals on it.
-- **Plans and questions:** open their conversation for an answer.
+- **Plans, questions and Codex vault edits:** open their conversation for an answer.
 
-**Conversation requests** lists waiting tool permissions, plans and questions. Read a tool request's
-action and target before choosing **Allow once** or **Deny**. Allowing lets Claude Code attempt the
-action; check the conversation for the result.
+**Conversation requests** lists waiting tool permissions, plans and questions. Read the action
+and target before choosing **Allow once** or **Deny**. Open a Codex vault edit in its chat to
+review the full change. Check the conversation for the result.
 
 A request's text is shown on the lines it was written on. A character that hides or reorders text,
 such as a text-direction control or a zero-width space, is shown as its code, such as `<U+202E>`,
@@ -420,8 +446,8 @@ and the card says so; a card whose text runs past its box says that part of it i
 a tool VIKI Agent has no summary for, such as an MCP tool, the card lists every argument, and says so
 first when they were shortened to fit.
 
-These cards appear only when Claude Code asks. Its mode, rules and hooks can settle other tool calls
-without an app card.
+Claude Code's mode, rules and hooks can settle tool calls without an app card. Each Codex
+vault edit needs your approval in the chat.
 
 #### Proposal cards
 
@@ -1956,12 +1982,13 @@ produce a recorded Skill tool call. These call rows do not identify a native sou
 
 ### Status bar
 
-The status bar starts with the Git chip: the branch and state of your vault.
+The status bar starts with the Git chip, which shows your vault's branch and state.
 
 - **Clicking the chip:** shows the repository, branch, HEAD and last commit. A project's changes
   are on the chat's **Work** tab and on its worktree page in **Projects**.
-- **After the chip:** a plan-limit meter and short notices follow, including a warning when Claude
-  Code is signed out or Git is missing.
+- The status bar shows the selected agent's reported usage. In a Codex chat, it shows the
+  weekly window when Codex reports one and includes the reset time when available. It also
+  shows notices such as missing Git.
 
 While the right panel is off screen or its **Work** tab is not selected, the status bar also shows the note counts.
 
@@ -1981,8 +2008,8 @@ as a share of the model's window.
 - **Hatched space:** is reserved for auto-compact.
 - **Deferred tools and free space:** keep their own notes rather than appearing as used context.
 
-The report updates after a reply ends, so it may lag during a running turn or after a process
-restart. A plan-limit meter likewise uses the latest reported reading, when present.
+The Claude Code report updates after a reply ends, so it may lag during a running turn or
+after a process restart. The Codex ring updates when Codex reports context use.
 
 ## Decision
 

@@ -13,7 +13,7 @@ import "./DraftRecovery.css";
 interface Props {
   api: DurableApi;
   /** The user chose a copy; App opens it in a new editor and keeps the current one. */
-  onRestore(text: string, attachments?: readonly Attachment[]): void;
+  onRestore(text: string, sourceKey: string, attachments?: readonly Attachment[]): void;
   /** Every command record this panel reads, listed or refreshed. The submission POST answers
    * before the dispatch runs, so these reads are where a dispatch outcome — an excerpt refusal
    * among them — first reaches the app. */
@@ -128,8 +128,7 @@ export function DraftRecovery({ api, onRestore, onCommandState }: Props): ReactE
         setActionError("The saved draft changed. Refresh the list and select it again.");
         return;
       }
-      if (draft.attachments?.length) onRestore(draft.text, draft.attachments);
-      else onRestore(draft.text);
+      onRestore(draft.text, draft.key, draft.attachments);
     } catch {
       setActionError("Couldn't read the draft text. Your current input is still available.");
     } finally {
@@ -143,8 +142,7 @@ export function DraftRecovery({ api, onRestore, onCommandState }: Props): ReactE
     setActionError(null);
     try {
       const submission = await api.getSubmission(commandId);
-      if (submission.attachments?.length) onRestore(submission.text, submission.attachments);
-      else onRestore(submission.text);
+      onRestore(submission.text, submission.session_id, submission.attachments);
     } catch {
       setActionError("Couldn't read the submitted text. Your current input is still available.");
     } finally {

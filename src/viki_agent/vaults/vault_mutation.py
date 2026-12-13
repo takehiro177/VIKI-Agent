@@ -30,7 +30,7 @@ from typing import Any, Literal
 from viki_agent import osfs
 from viki_agent.code.code_files import CodeError, is_private, split_ref
 from viki_agent.domain import Workspace
-from viki_agent.vaults.vault import BACKUP_PREFIX, STAGE_PREFIX, excluded_part
+from viki_agent.vaults.vault import BACKUP_PREFIX, STAGE_PREFIX, excluded_part, is_bot_memory_ref
 from viki_agent.workspaces import chain_has_reparse, root_key
 
 logger = logging.getLogger(__name__)
@@ -773,6 +773,13 @@ def _write_parts(ref: str) -> tuple[str, ...]:
     """A note ref, or an attachment ref: the two things a create may write."""
     if isinstance(ref, str) and PurePosixPath(ref).suffix.casefold() in ATTACHMENT_SUFFIXES:
         return attachment_ref(ref)
+    return _safe_ref(ref)
+
+
+def note_ref(ref: str) -> tuple[str, ...]:
+    """The vault writer's Markdown ref grammar for callers that prepare a note save."""
+    if is_bot_memory_ref(ref):
+        raise MutationError("excluded_path")
     return _safe_ref(ref)
 
 

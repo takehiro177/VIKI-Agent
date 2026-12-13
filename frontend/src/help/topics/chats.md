@@ -4,17 +4,29 @@ Start, answer and organize Claude Code and Codex conversations from the left sid
 
 ## Start a chat
 
-Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also `Ctrl`+`Shift`+`O`, or `⌘`+`Shift`+`O` on macOS). Choose **Claude Code** or **Codex** beside the message box before sending. Type your message and press `Enter`. Press `Shift`+`Enter` for a new line. With more than one Claude account set up, **Claude account for this chat** picks the account for a new Claude chat. In Claude chats, type `/` to pick a command or skill, or paste or drop an image onto the chat bar. Press `↑` in an empty message box to recall your last message. VIKI Agent runs up to 30 sessions at once by default, including chats, routines and Bots. To change that, set **Sessions running at once** in Settings › Chat to any whole number from 1 to 999. At the limit, starting another chat lists the running ones so you can close one, and **Change limit** opens that setting.
+Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also `Ctrl`+`Shift`+`O`, or `⌘`+`Shift`+`O` on macOS). Choose **Claude Code** or **Codex** beside the message box. Choose a model from the agent's model menu. With more than one Claude account, use **Claude account for this chat** to pick one for a Claude Code chat.
 
-In an existing chat, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Review and edit the recent messages in the new draft before sending them to that agent. The original chat keeps its history and agent. Codex chats accept text. In a trusted project or its worktree, start a new chat there to give Codex access to edit that folder. In a vault chat, Codex has read-only access.
+Use either agent in a vault, a trusted project or worktree, or without a folder. A Codex project chat uses a single trusted folder. Bots and routines use Claude Code.
+
+VIKI Agent runs up to 30 sessions at once by default, including chats from either agent, routines, and Bots. Change **Sessions running at once** in Settings › Chat to any whole number from 1 to 999. At the limit, close a running chat or select **Change limit**.
+
+## Resume a chat or change agents
+
+Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Review and edit the recent messages in the new draft, then send it. Each conversation keeps its own history.
 
 ## Send, steer and stop
 
-In a Codex chat, open the model and effort menu beside the message box to see the available reasoning levels and the model's default. A change applies on the next message and survives reopening the chat. If the new model cannot use your saved level, the chat uses that model's default.
+Type a message and press `Enter`. Press `Shift`+`Enter` for a new line or `↑` in an empty box to recall your last message. Both agents accept text and reviewed vault excerpts. In a Claude Code chat, type `/` to choose a command or skill, or paste or drop an image onto the chat bar.
 
-In a writable vault, **Draft in vault** on a Markdown code block opens the New note editor. Review the content, enter the path, and choose **Create note**. For a Markdown-only project skill, enter `.agents/skills/<name>/SKILL.md`, then mention `$<name>` in a Codex message. You can attach a reviewed note excerpt to a Codex message. Image attachments are available in Claude Code chats.
+Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, send the next message after the reply finishes or you stop it. After an error, a stop or a restart, check **Drafts and send history** before sending again.
 
-VIKI's reply streams into the conversation as it is written; **Stop** or `Esc` interrupts it. While a reply runs, **Steer** or `Enter` sends your next message right away: it waits under the conversation until Claude reads it after its current step, then shows as your message. A message still waiting when you stop runs next. A slash command isn't steered: it stays in the box for you to send when the reply ends, and so does any message in **Message VIKI**. A profile chat steers on Claude Code 2.1.281 or 2.1.332; on another version its message stays in the box with a note. After an error, a stop, or a restart, check **Drafts and send history** before sending again. The strip above the message box says what VIKI is doing. With chats side by side, a pane without the message box shows its own **Stop** while its chat runs.
+## Review changes and check usage
+
+Expand a tool group to inspect the agent's activity. When the chat asks for permission, review the request and choose **Allow once** or **Deny**. In a writable vault, **Ask to edit** means Codex can request a Markdown save. Check the path and the proposed text in the conversation. Protected and explicitly read-only vaults give Codex read-only access.
+
+To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, review the save, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
+
+In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. The status bar shows a weekly usage figure and reset time when Codex reports them.
 
 ## Reply actions
 
@@ -34,7 +46,7 @@ The terminal button beside **New session** opens a menu with **Shell**, each cod
 
 ## Find a past chat
 
-Press **Search sessions** (`Ctrl`+`K`, or `⌘`+`K` on macOS) to search session titles, your messages and finished replies — not tool output, and not **Other**. Use the arrow keys to move through results, and `Enter` to open one. Opening an old session resumes its conversation.
+Reopen a Claude Code or Codex chat from the sidebar. To search Claude Code transcripts, press **Search sessions** (`Ctrl`+`K`, or `⌘`+`K` on macOS). Results cover titles, your messages and finished replies. Use the arrow keys to move through results and `Enter` to open the chat.
 
 ## Live now
 
@@ -58,4 +70,4 @@ In the right sidebar's **Home** tab, **Between chats** starts folded and reads n
 
 ## Good to know
 
-When you close the last window, a turn that is still running may finish first, for up to five minutes. The chat bar's **MCP** button opens **MCP servers** for the current chat's connections. The right sidebar's **Connectors** tab lists this chat's MCP servers and their state. In a Bot's chat it follows that Bot's own switches: a server turned off for the Bot reads **Off**, and **Change in Bot settings** opens the switches.
+When you close the last window, a turn that is still running may finish first, for up to five minutes. In a Claude Code chat, the chat bar's **MCP** button opens **MCP servers**. The right sidebar's **Connectors** tab lists that chat's servers and their state. A Bot's chat follows the Bot's own switches. **Change in Bot settings** opens those switches.

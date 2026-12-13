@@ -74,6 +74,7 @@ from viki_agent.drivers.claude.no_tools import hooks as deny_every_tool
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.codex.transport import find_cli as find_codex_cli
 from viki_agent.drivers.codex.transport import model_option
+from viki_agent.drivers.codex.vault_edits import VaultEditTools
 from viki_agent.events import (
     AgentProvider,
     BackgroundChanged,
@@ -2310,7 +2311,12 @@ class SessionManager:
         return self._actors.get(session_id)
 
     def open_codex(
-        self, binding: CodexSessionRow, *, root: RootResolver, home: Path
+        self,
+        binding: CodexSessionRow,
+        *,
+        root: RootResolver,
+        home: Path,
+        vault_tools: VaultEditTools | None = None,
     ) -> SessionActor:
         """Attach a committed Codex binding with its own admitted root and driver."""
         session_id = binding["session_id"]
@@ -2340,6 +2346,7 @@ class SessionManager:
                 save_thread=save_thread,
                 emit=emit,
                 writable=binding["rooted"],
+                vault_tools=vault_tools,
             )
 
         async def check_root(target: str) -> None:

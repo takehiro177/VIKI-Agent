@@ -1,10 +1,12 @@
 # Approvals and permissions
 
-VIKI Agent asks before Claude Code takes an action its rules leave open to you.
+Review requests and decide what the chat may do.
 
 ## Why VIKI asks
 
-Claude Code already runs with your account's rights, under its own instructions, skills, hooks and permission rules. Those rules settle most actions on their own. VIKI Agent only asks when a call is still left open. So some tool calls show no card at all.
+Claude Code runs under its own permissions and hooks. When Claude Code asks for your
+decision, VIKI Agent shows a permission card. In a writable vault, Codex can ask VIKI to
+save a Markdown change. Review the exact path and text before you answer.
 
 ## Answer a request
 
@@ -20,7 +22,7 @@ A plan card asks **Proceed with this plan?** Choose **Approve** to exit plan mod
 
 **Needs you** stays above the right sidebar's tabs and shows how many items are waiting. Select **Open Approvals** to open the **Approvals** dialog and review every request and proposed change in one place.
 
-A tool permission from a chat that's off screen can be answered in the list with **Allow once** or **Deny**. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on **Allow once** or **Deny** is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Other tool permissions, plans and questions open their chat; a plan or question opens on its exact card.
+A tool permission from a chat that's off screen can be answered in the list with **Allow once** or **Deny**. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on **Allow once** or **Deny** is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Open the conversation to review a Codex vault edit, a plan, or a question.
 
 When new requests arrive together, VIKI Agent announces them once for the batch: one request gets a short description, and several requests get a count.
 
@@ -34,4 +36,8 @@ Decision can also raise a vault-change proposal on its own, before any reply off
 
 ## Permission modes
 
-A new chat starts in the mode set by **Default mode** in **Settings** › **Chat**, or by a profile's own **Permission mode** setting. To switch an open chat, use the mode chip in its header; a profile's chat keeps its profile's mode. **Manual** asks before edits and commands that Claude Code's settings do not allow. Reading files in the chat's folders does not need a card. **Accept edits** lets Claude edit files and run `rm`, `mv`, `cp` and `sed` in those folders without asking. **Auto** lets Claude Code's own classifier review actions first; a request it still makes arrives as a card. **Plan** has VIKI plan first, for you to approve before it acts. See [Claude Code's permission guide](https://code.claude.com/docs/en/permissions) for the rest.
+A new Claude Code chat starts in the mode set by **Default mode** in **Settings** › **Chat**, or by a profile's own **Permission mode** setting. To switch an open chat, use the mode chip in its header; a profile's chat keeps its profile's mode. **Manual** asks before edits and commands that Claude Code's settings do not allow. Reading files in the chat's folders does not need a card. **Accept edits** lets Claude edit files and run `rm`, `mv`, `cp` and `sed` in those folders without asking. **Auto** lets Claude Code's own classifier review actions first; a request it still makes arrives as a card. **Plan** has VIKI plan first, for you to approve before it acts. See [Claude Code's permission guide](https://code.claude.com/docs/en/permissions) for the rest.
+
+The Codex header shows **Ask to edit** when you can approve vault note changes,
+**Read-only** when Codex has no write access, or **Project write** in a trusted project
+or worktree.

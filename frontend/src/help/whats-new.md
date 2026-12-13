@@ -4,6 +4,7 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Codex chats.** Choose Claude Code or Codex in a regular chat. Continue with the other agent in an editable draft, or reopen the same chat with its own history. In a writable vault, approve a Codex note or Markdown skill edit in the conversation. Codex shows its model's reasoning levels, reported context use, and weekly account usage when available.
 - **Stopped cards heal.** A card whose Bot stopped tries once more by itself, unless you stopped it yourself; one that still stalls, loops or has no Bot goes to your Ops Bot, and a healing card leaves Needs you.
 - **Sentence-case labels.** Section labels such as **Live now**, **Today** and **Bots** read in sentence case in the same small mono style.
 - **Chat rows show their state with the Live now marks.** A chat that is working, needs you or has finished shows the same glyphs as Live now, in place of a moving edge.
@@ -93,7 +94,7 @@ window, before its first message, keeps its tab; it used to drop out and leave a
 
 The first public release of VIKI Agent.
 
-- **Your own Claude Code.** Every chat runs Claude Code with the instructions, skills, hooks and permissions it applies in that folder, and asks for your permission with **Allow once** and **Deny**.
+- **Your own Claude Code.** Start a Claude Code chat with the instructions, skills, hooks and permissions it applies in that folder. When a tool needs approval, VIKI asks for your permission with **Allow once** and **Deny**.
 - **Bring your own model.** Chats use the sign-in your Claude Code is set up with, such as your Claude plan, an API key or a cloud provider. To use another model, add a connection in **Settings › Providers**: a model or routing group from Magpie, or a direct connection, including a model server on this computer.
 - **Vault.** Browse your notes in the Vault view and quote one into a chat. In an ordinary vault on a supported drive, you can save, rename, move, archive, delete and restore notes.
 - **Decision.** Turn on **Proactive VIKI** to let VIKI suggest or start work within **What VIKI may do**. Several grants start as **Allowed**, so review them first.

@@ -20,6 +20,7 @@ from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
 from viki_agent.drivers.base import Answer
+from viki_agent.drivers.codex.vault_edits import VaultEditTools
 from viki_agent.events import Event, ModelOption, SessionStarted, TextDone, TurnDone, Usage
 from viki_agent.server import create_app
 from viki_agent.turn_input import TurnInput
@@ -205,11 +206,13 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         emit: Callable[[Event], None],
         writable: bool,
         effort: str | None,
+        vault_tools: VaultEditTools | None,
     ) -> FakeCodex:
         assert exe == tmp_path / "codex.exe"
         assert cwd == rig.vault and home == rig.data / "codex"
         assert not writable
         assert effort is None
+        assert vault_tools is not None
         driver = FakeCodex(model, thread_id, save_thread, emit)
         actors.append(driver)
         return driver

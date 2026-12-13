@@ -324,7 +324,7 @@ test.each(["ordinary", "protected", "existing_readonly"] as const)(
       );
     });
 
-    expect(screen.getByText("Read-only")).toBeTruthy();
+    expect(screen.getByText(policy === "ordinary" ? "Ask to edit" : "Read-only")).toBeTruthy();
     if (policy !== "ordinary") {
       expect(screen.queryByRole("button", { name: "Draft in vault" })).toBeNull();
       expect(createNote).not.toHaveBeenCalled();
@@ -348,6 +348,31 @@ test.each(["ordinary", "protected", "existing_readonly"] as const)(
         skill,
       ),
     );
+  },
+);
+
+test.each([true, false])(
+  "Codex displays the negotiated vault edit access (%s)",
+  async (enabled) => {
+    const { shell } = workspaceShell({ policy: "ordinary", root_physical_id: "12:34" });
+    const { socket } = await openChat({ shell, provider: "codex" });
+    act(() => {
+      socket.receive(
+        frame(1, "session.started", {
+          model: "gpt-x",
+          mode: "read-only",
+          effort: "medium",
+          commands: [],
+          agents: [],
+          models: [],
+          cli_version: "0.177.4",
+          resumed: true,
+          ...(enabled ? { vault_edits: true } : {}),
+        }),
+      );
+    });
+
+    expect(screen.getByText(enabled ? "Ask to edit" : "Read-only")).toBeTruthy();
   },
 );
 

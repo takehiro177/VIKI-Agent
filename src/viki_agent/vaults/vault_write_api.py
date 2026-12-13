@@ -21,12 +21,11 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from viki_agent.api_json import failure, json_response, unique_object
-from viki_agent.vaults.vault import is_bot_memory_ref
 from viki_agent.vaults.vault_mutation import (
     INSTRUCTION_REFS,
     MAX_PUBLICATION_BYTES,
     MutationError,
-    _safe_ref,
+    note_ref,
 )
 from viki_agent.vaults.vault_publication import (
     REQUEST_LEASE_WAIT_S,
@@ -61,7 +60,6 @@ def _valid_ref(value: object) -> bool:
         or not 1 <= len(value) <= 512
         or not value.casefold().endswith(".md")
         or value.startswith("/")
-        or is_bot_memory_ref(value)
         or "\\" in value
         or ":" in value
         or any(ord(character) < 32 for character in value)
@@ -71,7 +69,7 @@ def _valid_ref(value: object) -> bool:
         return False
     # The writer's own check: excluded names at any depth, NTFS names, the Markdown suffix.
     try:
-        _safe_ref(value)
+        note_ref(value)
     except MutationError:
         return False
     return True

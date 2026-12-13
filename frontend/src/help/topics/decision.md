@@ -81,7 +81,7 @@ The **What leaves this computer** row controls what Decision may send. **Send le
 
 Each request also carries the titles of notes changed since yesterday, of items Decision showed you in the last day and of the items you most recently muted or marked wrong, with your recent feedback: titles only, never a note's text. Items for Bot runs, projects, project plans, message drafts, saved checks, inbox suggestions and what VIKI notices elsewhere in the app send only their kind; a waiting chat adds its kind of card and roughly how long it has waited, and a second look adds your chat's title. Card items stay out of every request while **Never send** holds any tag or `kanban/`.
 
-A chat VIKI starts is a Claude Code chat like your own, which sends what it reads to Anthropic as your chats do. An inbox suggestion run sends the name, the `captured` value and the first 600 characters of up to 100 captures in `00-inbox/`, and your project names, to Claude; VIKI starts none on its own while **Never send** holds any tag, a folder over a capture or a folder in `10-projects/`.
+A chat VIKI starts on its own uses Claude Code and sends what it reads to Anthropic. An inbox suggestion run sends the name, the `captured` value and the first 600 characters of up to 100 captures in `00-inbox/`, and your project names, to Claude. A **Never send** rule for any tag, a folder containing a capture or a folder in `10-projects/` holds those automatic runs.
 
 ## How VIKI may reach you
 
