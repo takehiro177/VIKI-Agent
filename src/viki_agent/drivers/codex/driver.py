@@ -282,6 +282,7 @@ class CodexDriver:
         writable: bool = False,
         effort: str | None = None,
         vault_tools: VaultEditTools | None = None,
+        check_vault: Callable[[], None] | None = None,
     ) -> None:
         self._cwd = cwd
         self._model = model
@@ -291,10 +292,11 @@ class CodexDriver:
         self._thread_id = thread_id
         self._save_thread = save_thread
         self._emit = emit
-        self._writable = writable
-        self._vault_tools = vault_tools if not writable else None
+        self._writable = writable or check_vault is not None
+        self._check_vault = check_vault
+        self._vault_tools = vault_tools if not self._writable else None
         self._vault_edit: VaultEditConnection | None = None
-        self._mode = "workspace-write" if writable else "read-only"
+        self._mode = "workspace-write" if self._writable else "read-only"
         self._turn: _Turn | None = None
         self._last_turn_id = ""
         self._context_percent: int | None = None
@@ -400,11 +402,17 @@ class CodexDriver:
             and sandbox.get("excludeTmpdirEnvVar") is True
             and sandbox.get("excludeSlashTmp") is True
             and isinstance(roots, list)
-            and all(matches_folder(self._cwd, root) for root in roots)
+            and all(
+                (self._check_vault is None or isinstance(root, str) and Path(root) == self._cwd)
+                and matches_folder(self._cwd, root)
+                for root in roots
+            )
         )
 
     async def open(self) -> SessionStarted:
         try:
+            if self._check_vault is not None:
+                await asyncio.to_thread(self._check_vault)
             if self._vault_tools is not None:
                 self._vault_edit = await self._vault_tools.grant(
                     self._cwd, self._emit, self._edit_turn
@@ -426,6 +434,8 @@ class CodexDriver:
             if self._model:
                 params["model"] = self._model
             if self._thread_id is None:
+                if self._check_vault is not None:
+                    await asyncio.to_thread(self._check_vault)
                 result = await self._rpc.call("thread/start", params)
             else:
                 try:
@@ -443,6 +453,8 @@ class CodexDriver:
                     raise StartError(
                         "bad_request", "The saved Codex chat belongs to a different folder."
                     )
+                if self._check_vault is not None:
+                    await asyncio.to_thread(self._check_vault)
                 result = await self._rpc.call(
                     "thread/resume", {**params, "threadId": self._thread_id, "excludeTurns": True}
                 )
@@ -454,6 +466,8 @@ class CodexDriver:
                 raise StartError(
                     "bad_request", "Codex could not apply this chat's folder and permissions."
                 )
+            if self._check_vault is not None:
+                await asyncio.to_thread(self._check_vault)
             self._thread_id = thread_id
             if self._vault_edit is not None and not await self._vault_edit.wait_for_listing():
                 self._vault_edit.close()
@@ -466,7 +480,7 @@ class CodexDriver:
             self._native_model = _text(result.get("model")) or None
             return SessionStarted(
                 model=self.model or "",
-                mode=self._mode,
+                mode="vault-write" if self._check_vault is not None else self._mode,
                 effort=self.effort or "",
                 commands=[],
                 agents=[],
@@ -499,6 +513,11 @@ class CodexDriver:
             raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
         if self.busy:
             raise SendError("bad_request", "Codex is still working on a turn.", unsent=True)
+        if self._check_vault is not None:
+            try:
+                await asyncio.to_thread(self._check_vault)
+            except StartError as exc:
+                raise SendError(exc.code, exc.message, unsent=True) from None
         if not self._saved:
             # Codex does not materialize an empty thread; only bind the ID once a send is due.
             try:

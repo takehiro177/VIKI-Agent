@@ -406,6 +406,52 @@ async def test_codex_refuses_an_unsafe_sandbox(
     assert spawner.children[0].released
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("writableRoots", None),
+        ("networkAccess", True),
+        ("excludeTmpdirEnvVar", False),
+        ("excludeSlashTmp", False),
+    ],
+)
+async def test_codex_refuses_to_resume_protected_vault_with_wider_permissions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str, value: object
+) -> None:
+    policy: Frame = {
+        "type": "workspaceWrite",
+        "writableRoots": [],
+        "networkAccess": False,
+        "excludeTmpdirEnvVar": True,
+        "excludeSlashTmp": True,
+    }
+    policy[field] = [str(tmp_path.parent)] if field == "writableRoots" else value
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/read"),
+            _reply(4, {"thread": {"id": THREAD, "cwd": str(tmp_path)}}),
+            _call(5, "thread/resume"),
+            _reply(5, _start_result(tmp_path, policy)),
+        ],
+        tmp_path,
+    )
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD,
+        save_thread=lambda _id: pytest.fail("must keep the original binding"),
+        emit=lambda _: None,
+        check_vault=lambda: None,
+    )
+    with pytest.raises(StartError, match="permissions"):
+        await driver.open()
+    assert spawner.children[0].released
+
+
 async def test_codex_stops_by_native_turn_id_and_declines_escalation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

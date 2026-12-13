@@ -434,11 +434,17 @@ export interface ErrorData {
 }
 
 /** Event type → its data. The keys are the wire `type` strings. */
+export interface CodexVaultAccess {
+  enabled: boolean;
+  active: boolean;
+}
+
 export interface EventMap {
   "session.open.refused": SessionOpenRefusedData;
   "session.started": SessionStartedData;
   "session.blocked": SessionBlockedData;
   "session.closed": SessionClosedData;
+  "session.codex_vault_access": CodexVaultAccess;
   "user.message": UserMessageData;
   "turn.started": TurnStartedData;
   "text.delta": TextDeltaData;
@@ -535,7 +541,12 @@ export interface SessionSynced {
   generation: string;
   request_id: string;
   seq: number;
-  data: { provider?: "codex"; model?: string | null; effort?: string | null };
+  data: {
+    provider?: "codex";
+    model?: string | null;
+    effort?: string | null;
+    vault_access?: CodexVaultAccess;
+  };
 }
 
 export interface HistoryPage {
@@ -650,6 +661,13 @@ export type ClientMessage =
       generation: string;
       command_id: string;
       mode: string;
+    }
+  | {
+      type: "session.set_vault_edits";
+      session_id: string;
+      generation: string;
+      command_id: string;
+      allow: boolean;
     }
   | {
       type: "session.close";

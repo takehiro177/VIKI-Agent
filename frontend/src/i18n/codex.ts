@@ -12,6 +12,14 @@ export const catalog = defineCatalog({
       "Codex asks for approval before saving vault notes. Its commands stay read-only.",
     "codex.access.vault_edits_unavailable":
       "The vault edit tool is unavailable. Reopen this chat to try again.",
+    "codex.access.allow_vault_edits": "Allow vault edits",
+    "codex.access.vault_write": "Vault write",
+    "codex.access.vault_write_detail": "Codex can edit files in this vault directly.",
+    "codex.access.vault_write_pending": "Codex checks vault write access on the next turn.",
+    "codex.access.vault_write_control_detail":
+      "Give Codex direct write access in this vault. Turning it off stops a running turn.",
+    "codex.access.vault_write_change_failed":
+      "Couldn’t confirm the change to vault access. Check the chat header and try again.",
     "codex.vault.draft": "Draft in vault",
     "codex.model.default": "CLI default",
     "codex.message.placeholder": "Message Codex…",

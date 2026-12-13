@@ -682,7 +682,8 @@ WORKER_INDEXES = {
 # action (`act_...`), which a build through 50 reads as corrupt and so refuses the whole launcher.
 DECISION_ACTIONS_SCHEMA_STEP = 51
 CODEX_SESSIONS_SCHEMA_STEP = 52
-SCHEMA_VERSION = CODEX_SESSIONS_SCHEMA_STEP
+CODEX_VAULT_ACCESS_SCHEMA_STEP = 53
+SCHEMA_VERSION = CODEX_VAULT_ACCESS_SCHEMA_STEP
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
     scope TEXT NOT NULL,
@@ -690,6 +691,13 @@ _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     created_at TEXT NOT NULL,
     thread_id TEXT UNIQUE
 ) STRICT"""
+_CODEX_VAULT_IDENTITY_COLUMN = (
+    "vault_write_identity TEXT CHECK(vault_write_identity IS NULL "
+    "OR (rooted=0 AND length(vault_write_identity)=64))"
+)
+_CODEX_SESSION_SCHEMA_V53 = _CODEX_SESSION_SCHEMA.replace(
+    "\n) STRICT", f"\n, {_CODEX_VAULT_IDENTITY_COLUMN}) STRICT"
+)
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -766,6 +774,7 @@ _RECOGNISED_VERSIONS = (
     WORKER_SCHEMA_STEP,
     BOT_LESSON_SCORE_SCHEMA_STEP,
     DECISION_ACTIONS_SCHEMA_STEP,
+    CODEX_SESSIONS_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -917,6 +926,7 @@ class CodexSessionRow(TypedDict):
     rooted: bool
     created_at: str
     thread_id: str | None
+    vault_write_identity: str | None
 
 
 DraftRecord = dict[str, Any]
@@ -1451,7 +1461,12 @@ class SessionStore:
             )
             expected.sort(key=lambda value: value[1])
         if version >= CODEX_SESSIONS_SCHEMA_STEP:
-            expected.append(("table", "codex_sessions", "codex_sessions", _CODEX_SESSION_SCHEMA))
+            sql = (
+                _CODEX_SESSION_SCHEMA_V53
+                if version >= CODEX_VAULT_ACCESS_SCHEMA_STEP
+                else _CODEX_SESSION_SCHEMA
+            )
+            expected.append(("table", "codex_sessions", "codex_sessions", sql))
             expected.sort(key=lambda value: value[1])
         if (
             identity != APPLICATION_ID
@@ -1635,7 +1650,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in DECISION_PROPOSAL_SCHEMAS.values():
                 connection.execute(sql)
-            connection.execute(_CODEX_SESSION_SCHEMA)
+            connection.execute(_CODEX_SESSION_SCHEMA_V53)
             connection.executemany(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
                 [(sid, row["mode"], row["effort"], row["model"]) for sid, row in records.items()],
@@ -1699,6 +1714,7 @@ class SessionStore:
                 ("session_roots", 15, None),
                 ("session_profile_bindings", 7, None),
                 ("session_bot_memory", 37, None),
+                ("codex_sessions", CODEX_SESSIONS_SCHEMA_STEP, None),
             )
             if since <= version and (until is None or version + 1 < until)
         }
@@ -2158,6 +2174,11 @@ class SessionStore:
             # Fence older readers from interpreting Codex sessions as Claude sessions.
             connection.execute(_CODEX_SESSION_SCHEMA)
             target, added = CODEX_SESSIONS_SCHEMA_STEP, ("codex_sessions",)
+        elif version == CODEX_SESSIONS_SCHEMA_STEP:
+            connection.execute(
+                "ALTER TABLE codex_sessions ADD COLUMN " + _CODEX_VAULT_IDENTITY_COLUMN
+            )
+            target, added = CODEX_VAULT_ACCESS_SCHEMA_STEP, ()
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -2255,6 +2276,7 @@ class SessionStore:
                 rooted=root is not None,
                 created_at=created_at,
                 thread_id=None,
+                vault_write_identity=None,
             )
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
@@ -2291,21 +2313,32 @@ class SessionStore:
             if written.rowcount != 1:
                 raise StateError("conflict")
 
+    def save_codex_vault_access(self, session_id: str, identity: str | None) -> None:
+        with self._connection(write=True) as connection:
+            updated = connection.execute(
+                "UPDATE codex_sessions SET vault_write_identity=? WHERE session_id=? AND rooted=0",
+                (identity, session_id),
+            )
+            if updated.rowcount != 1:
+                raise StateError("conflict")
+
     @staticmethod
-    def _codex_row(values: tuple[str, str, int, str, str | None]) -> CodexSessionRow:
-        session_id, scope, rooted, created_at, thread_id = values
+    def _codex_row(values: tuple[str, str, int, str, str | None, str | None]) -> CodexSessionRow:
+        session_id, scope, rooted, created_at, thread_id, vault_write_identity = values
         return CodexSessionRow(
             session_id=session_id,
             scope=scope,
             rooted=bool(rooted),
             created_at=created_at,
             thread_id=thread_id,
+            vault_write_identity=vault_write_identity,
         )
 
     def codex_session(self, session_id: str) -> CodexSessionRow | None:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT session_id,scope,rooted,created_at,thread_id FROM codex_sessions "
+                "SELECT session_id,scope,rooted,created_at,thread_id,vault_write_identity "
+                "FROM codex_sessions "
                 "WHERE session_id=?",
                 (session_id,),
             ).fetchone()
@@ -2314,7 +2347,8 @@ class SessionStore:
     def codex_sessions(self, scope: str, limit: int) -> list[CodexSessionRow]:
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT session_id,scope,rooted,created_at,thread_id FROM codex_sessions "
+                "SELECT session_id,scope,rooted,created_at,thread_id,vault_write_identity "
+                "FROM codex_sessions "
                 "WHERE scope=? AND thread_id IS NOT NULL ORDER BY created_at DESC LIMIT ?",
                 (scope, limit),
             ).fetchall()

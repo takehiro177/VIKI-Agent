@@ -469,57 +469,9 @@ def test_version_one_migrates_once_and_preserves_a_valid_metadata_backup(tmp_pat
     assert backups[0].read_bytes() == backup_bytes
     # One open crossed every step: v1 jumps straight to 4, then one backup per step up to
     # SCHEMA_VERSION.
-    assert sorted(path.name.split(".")[2].split("-")[0] for path in tmp_path.glob("*backup*")) == [
-        "v1",
-        "v10",
-        "v11",
-        "v12",
-        "v13",
-        "v14",
-        "v15",
-        "v16",
-        "v17",
-        "v18",
-        "v19",
-        "v20",
-        "v21",
-        "v22",
-        "v23",
-        "v24",
-        "v25",
-        "v26",
-        "v27",
-        "v28",
-        "v29",
-        "v30",
-        "v31",
-        "v32",
-        "v33",
-        "v34",
-        "v35",
-        "v36",
-        "v37",
-        "v38",
-        "v39",
-        "v4",
-        "v40",
-        "v41",
-        "v42",
-        "v43",
-        "v44",
-        "v45",
-        "v46",
-        "v47",
-        "v48",
-        "v49",
-        "v5",
-        "v50",
-        "v51",
-        "v6",
-        "v7",
-        "v8",
-        "v9",
-    ]
+    assert sorted(
+        int(path.name.split(".")[2].split("-")[0][1:]) for path in tmp_path.glob("*backup*")
+    ) == [1, *range(4, SCHEMA_VERSION)]
 
 
 @pytest.mark.parametrize("statement", [storage._DRAFT_SCHEMA, "COMMIT"])
@@ -1662,7 +1614,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 52
+    assert SCHEMA_VERSION == 53
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1682,7 +1634,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (53,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"

@@ -134,13 +134,13 @@ The chat header shows the controls for the selected agent.
 - **Profile chats:** a profile chat keeps the mode its profile sets.
 - **Running agents:** while a Claude Code chat's agents run, its header shows how many. Select
   that to see their runs in the VIKI panel.
-- In a Codex chat, **Ask to edit** shows that the chat can request Markdown saves in its
-  writable vault. **Read-only** shows that no edit tool is available. **Project write** allows
-  Codex to edit in the trusted project or worktree where the chat started.
+- In a Codex chat, **Ask to edit** means the chat can request Markdown saves in an ordinary
+  vault. **Read-only** means Codex has read-only access. **Vault write** and **Project write**
+  mean native write access is active in that protected vault or trusted project or worktree.
 
 ### Review a Codex vault edit
 
-Ask Codex to create or edit a Markdown note in a writable vault. The permission card shows
+Ask Codex to create or edit a Markdown note in an ordinary writable vault. The permission card shows
 the exact path and text for review. Choose **Allow once** to save that change or **Deny** to
 decline it. VIKI checks that the note is still in the state you reviewed before saving. A save
 can fail if the note changes on disk first. Vault shell commands stay read-only.
@@ -149,6 +149,15 @@ To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SK
 review the save. Mention `$<name>` in a Codex message to use the skill. A skill with scripts
 or other non-Markdown files needs a separate installation step. For a manual save, select
 **Draft in vault** on a Markdown code block and review it in the New note editor.
+
+### Let Codex edit a protected vault
+
+In a Codex chat in your registered protected vault, open the **Read-only** chip in the header
+and choose **Allow vault edits**. Send the next message to start Codex with write access to that
+vault. Once Codex confirms the sandbox, the header shows **Vault write**. Codex can create and
+edit files directly, without a VIKI review card. The choice is saved for this chat and starts
+off for other chats. To revoke it, open the chip and clear **Allow vault edits**. This stops
+any running turn and the next message resumes the chat read-only.
 
 ### Send while a reply runs
 

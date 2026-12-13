@@ -11,7 +11,15 @@ from starlette.testclient import TestClient, WebSocketTestSession
 
 from tests.conversations.test_session import watch
 from tests.profiles.test_profile_launch_api import HANG_GUARD_S, TOKEN, Rig, authed, ident, recv
-from tests.test_codex_driver import _call, _hello, _notify, _reply, _spawn, _start_result
+from tests.test_codex_driver import (
+    _call,
+    _hello,
+    _notify,
+    _reply,
+    _setup,
+    _spawn,
+    _start_result,
+)
 from tests.vaults.test_vault_excerpts import ACTIVE, part, vault
 from viki_agent import session
 from viki_agent.app import codex_login
@@ -26,6 +34,13 @@ from viki_agent.server import create_app
 from viki_agent.turn_input import TurnInput
 
 NATIVE_ID = "018d1234-7777-7999-8aaa-123456789012"
+VAULT_WRITE = {
+    "type": "workspaceWrite",
+    "writableRoots": [],
+    "excludeTmpdirEnvVar": True,
+    "excludeSlashTmp": True,
+    "networkAccess": False,
+}
 
 
 async def test_codex_dispatch_reads_reviewed_excerpt_from_its_selected_vault(
@@ -187,6 +202,132 @@ def _history(ws: WebSocketTestSession, synced: dict[str, Any]) -> dict[str, Any]
     history = recv(ws, HANG_GUARD_S)
     assert history["type"] == "history.page"
     return history["data"]
+
+
+def test_protected_codex_opt_in_resumes_and_revokes_an_active_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    assert rig.workspaces.resolve_active().workspace.policy == "existing_readonly"
+    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        assert opened["data"]["vault_access"] == {"enabled": False, "active": False}
+        changed = _mutate(ws, opened, "session.set_vault_edits", allow=True)
+        assert changed[-1]["data"]["status"] == "applied"
+        assert changed[0]["data"] == {"enabled": True, "active": False}
+        started = _spawn(
+            monkeypatch,
+            [
+                *_setup(tmp_path),
+                _call(4, "thread/start"),
+                _reply(4, _start_result(rig.vault, VAULT_WRITE)),
+                _call(5, "turn/start"),
+                _notify(
+                    "turn/completed",
+                    threadId=NATIVE_ID,
+                    turn={"id": "first", "status": "completed"},
+                ),
+                _reply(5, {"turn": {"id": "first"}}),
+            ],
+            tmp_path,
+        )
+        frames = _mutate(ws, opened, "turn.send", text="Draft the note")
+        assert frames[-1]["data"]["status"] == "applied"
+        assert frames[0]["data"]["mode"] == "vault-write"
+
+    launch = started.children[0].process.replayer.seen[4]["params"]
+    assert launch["sandbox"] == "workspace-write"
+    assert launch["cwd"] == str(rig.vault)
+    assert launch["approvalPolicy"] == "never"
+    assert launch["config"]["sandbox_workspace_write"] == {
+        "writable_roots": [],
+        "exclude_tmpdir_env_var": True,
+        "exclude_slash_tmp": True,
+        "network_access": False,
+    }
+    assert "mcp_servers" not in launch["config"]
+    with _client(rig) as client, authed(client) as ws:
+        reopened = _open(ws, sid, existing_only=True)
+        assert reopened["data"]["vault_access"] == {"enabled": True, "active": False}
+        resumed = _spawn(
+            monkeypatch,
+            [
+                *_setup(tmp_path),
+                _call(4, "thread/read"),
+                _reply(4, {"thread": {"id": NATIVE_ID, "cwd": str(rig.vault)}}),
+                _call(5, "thread/resume"),
+                _reply(5, _start_result(rig.vault, VAULT_WRITE)),
+                _call(6, "turn/start"),
+                _reply(6, {"turn": {"id": "active"}}),
+            ],
+            tmp_path,
+        )
+        assert _mutate(ws, reopened, "turn.send", text="Edit")[-1]["data"]["status"] == "applied"
+        changed = _mutate(ws, reopened, "session.set_vault_edits", allow=False)
+        assert changed[-1]["data"]["status"] == "applied"
+        assert changed[-2]["data"] == {"enabled": False, "active": False}
+        assert any(f["type"] == "turn.done" and f["data"]["status"] == "cancelled" for f in changed)
+        assert resumed.children[0].released
+        resume_params = resumed.children[0].process.replayer.seen[5]["params"]
+        assert resume_params["threadId"] == NATIVE_ID
+        assert resume_params["sandbox"] == "workspace-write"
+        assert (
+            resumed.children[0].process.replayer.seen[6]["params"]["sandboxPolicy"] == VAULT_WRITE
+        )
+
+        readonly = _spawn(
+            monkeypatch,
+            [
+                *_setup(tmp_path),
+                _call(4, "thread/read"),
+                _reply(4, {"thread": {"id": NATIVE_ID, "cwd": str(rig.vault)}}),
+                _call(5, "thread/resume"),
+                _reply(5, _start_result(rig.vault)),
+                _call(6, "turn/start"),
+                _reply(6, {"turn": {"id": "readonly"}}),
+            ],
+            tmp_path,
+        )
+        frames = _mutate(ws, reopened, "turn.send", text="Read it")
+        assert frames[0]["data"]["mode"] == "read-only"
+        params = readonly.children[0].process.replayer.seen[6]["params"]
+        assert params["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+        assert params["threadId"] == NATIVE_ID
+    row = rig.state.store.codex_session(sid)
+    assert row is not None and row["vault_write_identity"] is None
+
+
+def test_protected_codex_refuses_a_replaced_vault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
+    monkeypatch.setattr(session, "find_codex_cli", lambda: pytest.fail("launched a replaced vault"))
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        grant = _mutate(ws, opened, "session.set_vault_edits", allow=True)
+        assert grant[-1]["data"]["status"] == "applied"
+        rig.state.store.bind_codex_thread(sid, NATIVE_ID)
+        rig.vault.rename(tmp_path / "original")
+        rig.vault.mkdir()
+        refused = _mutate(ws, opened, "turn.send", text="Do not edit the new folder")
+        assert refused[-1]["data"]["status"] == "rejected"
+        assert any(f["type"] == "error" and "folder" in f["data"]["message"] for f in refused)
+
+
+def test_codex_vault_opt_in_is_unavailable_in_a_read_only_vault(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, ident(), provider="codex")
+        assert "vault_access" not in opened["data"]
+        assert _mutate(ws, opened, "session.set_vault_edits", allow=True)[-1]["data"] == {
+            "status": "rejected",
+            "reason": "invalid_command",
+        }
 
 
 def test_window_selects_codex_and_reopens_the_same_thread(

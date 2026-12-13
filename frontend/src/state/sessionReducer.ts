@@ -60,7 +60,17 @@ function reduceEnvelope(
         blocked: null,
         closed: false,
         error: null,
+        ...(view.codexVaultAccess
+          ? {
+              codexVaultAccess: {
+                ...view.codexVaultAccess,
+                active: envelope.data.mode === "vault-write",
+              },
+            }
+          : {}),
       };
+    case "session.codex_vault_access":
+      return { ...base, codexVaultAccess: envelope.data, mode: "read-only" };
     case "session.blocked":
       return { ...base, blocked: envelope.data };
     case "session.closed":

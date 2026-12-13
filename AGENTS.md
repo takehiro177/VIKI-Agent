@@ -42,6 +42,8 @@ implemented one.
   created for it. Store the binding before the first turn goes to Codex. Claude chats keep their
   original ids and preferences. Read Codex transcript pages and titles through its app-server,
   and keep message text out of the binding table.
+  Format 53 adds the per-chat protected-vault opt-in to that binding. Existing chats migrate
+  with it off.
 - Vault bootstrap and writes, and any optional private Git synchronization, require the validated
   per-vault services and policy gates. On Windows, macOS and Linux the app bootstraps a new or
   empty vault folder, and in an admitted ordinary vault it saves single notes and renames, moves,
@@ -85,9 +87,14 @@ implemented one.
   prepares the private directory, reads its account state and models over RPC and keeps native
   credentials in Codex. This profile has its own sign-in. Bind only ordinary window chats to
   Codex. Each launch rechecks its original workspace or single trusted code folder or worktree.
-  Request read-only for vault and chat-only sessions and workspace-write for a trusted code root.
-  Use Codex's denied escalation policy with command network access off and writable roots confined
-  to the selected code folder. Resume only the thread bound to the chat. No automatic retries or
+  Request read-only for vault and chat-only sessions by default. Request workspace-write for a
+  trusted code root or when the owner selects **Allow vault edits** for a Codex chat in the
+  registered protected vault. Store the vault's registration and physical identity and policy
+  revision as a grant fingerprint. Recheck it on start, resume and before dispatching a writable
+  turn. Require Codex to report the requested sandbox before using the thread. The chat's single
+  folder is the writable root, temporary write roots are excluded, command network access is off
+  and escalation is denied. Revoking the grant closes that runtime before the next turn starts
+  read-only. Resume only the thread bound to the chat. No automatic retries or
   respawns of a chat process, and no Claude launch settings or VIKI Agent CLI keys in Codex.
   An admitted ordinary vault can expose the single `viki_vault` MCP tool through the thread's
   app-server configuration, on start and resume. The one `edit_note` dispatch uses the native
@@ -247,8 +254,8 @@ route or control only once it is implemented and tested. The read and wire contr
    `MemoryService`'s journalled save when the owner applies a sealed learning proposal (ADR-088);
    no Bot, run or hook writes one (the write fence and the push guard of hard rule 5 refuse a Bot's
    file-tool write and shell command naming those places, a guard rail a script can get around).
-   Every other vault change through a
-   VIKI chat happens inside `claude`, where the user's hooks and log apply.
+   Other vault changes through a VIKI chat happen inside Claude Code under the user's hooks and
+   log, or inside Codex under the protected-vault opt-in and its native sandbox (Scope).
    Magpie-managed features and exports follow the separate bundled Magpie scope. Vault handles are held
    only for one save, operation step, recovery step or bounded vault read; every other vault or
    provider-home read is open-read-close, and a text read names its `encoding=`.

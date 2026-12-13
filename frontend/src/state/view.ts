@@ -6,6 +6,7 @@ import type {
   ArtifactResult,
   ArtifactStart,
   BackgroundShell,
+  CodexVaultAccess,
   ErrorData,
   NativeRequest,
   PermissionRequestedData,
@@ -147,6 +148,7 @@ export interface SessionView {
   provider?: "codex";
   codexModel?: string | null;
   codexEffort?: string | null;
+  codexVaultAccess?: CodexVaultAccess;
   generation: string | null;
   requestId: string | null;
   synced: boolean;

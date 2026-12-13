@@ -92,6 +92,7 @@ function mount(
   durable: ReturnType<typeof fakeDurable>,
   sessions: SessionRow[] = [],
   project?: { workspace: ReturnType<typeof workspaceFixture>; roots: RootsApi },
+  vault = VAULT,
 ) {
   const { viki, socket } = fakeViki();
   clients.push(viki.client);
@@ -120,12 +121,12 @@ function mount(
           features: { codex: true },
           workspace: {
             active: {
-              id: VAULT.workspace_id,
+              id: vault.workspace_id,
               kind: "vault",
-              name: VAULT.name,
-              policy: "ordinary",
+              name: vault.name,
+              policy: vault.policy,
               layout: "unknown",
-              source: VAULT.source,
+              source: vault.source,
               aliased: false,
               root_available: true,
             },
@@ -134,8 +135,8 @@ function mount(
         }),
         settings: settingsFixture({ "onboarding.completed": true }),
         workspaces: {
-          ...listingFixture(project ? [VAULT, project.workspace] : [VAULT]),
-          active_id: VAULT.workspace_id,
+          ...listingFixture(project ? [vault, project.workspace] : [vault]),
+          active_id: vault.workspace_id,
           chat_only: false,
         },
       })}
@@ -204,6 +205,86 @@ async function reopenMeetingChat(socket: FakeSocket, sessionId: string, command 
   );
   await screen.findByText(REPLY, { selector: ".reply p" }, WAIT);
 }
+
+test(
+  "a protected-vault Codex draft opts in before its first turn and shows effective write access",
+  async () => {
+    const { socket } = mount(fakeDurable(), [], undefined, { ...VAULT, policy: "protected" });
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }, WAIT));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Read-only" }, WAIT));
+    const checkbox = await screen.findByRole(
+      "menuitemcheckbox",
+      { name: "Allow vault edits" },
+      WAIT,
+    );
+    expect(checkbox.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(checkbox);
+    const sessionId = await waitFor(() => {
+      const change = socket.sent.find((item) => item.type === "session.set_vault_edits");
+      expect(change).toMatchObject({ allow: true, generation: GENERATION });
+      return String(change?.session_id);
+    }, WAIT);
+    act(() => {
+      const opened = socket.sent.findLast(
+        (item) => item.type === "session.open" && item.session_id === sessionId,
+      );
+      socket.receive({
+        v: 2,
+        type: "session.synced",
+        session_id: sessionId,
+        generation: GENERATION,
+        request_id: opened?.request_id,
+        seq: 0,
+        data: { provider: "codex", vault_access: { enabled: false, active: false } },
+      });
+      socket.receive(
+        frame(sessionId, 1, "session.codex_vault_access", { enabled: true, active: false }),
+      );
+    });
+    await screen.findByRole("button", { name: "Read-only" }, WAIT);
+    act(() =>
+      socket.receive(
+        frame(sessionId, 2, "session.started", {
+          provider: "codex",
+          model: "gpt-a",
+          mode: "vault-write",
+          effort: "medium",
+          commands: [],
+          agents: [],
+          models: CODEX_MODELS,
+          cli_version: "0.177.4",
+          resumed: false,
+        }),
+      ),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Vault write" }, WAIT));
+    const enabled = await screen.findByRole(
+      "menuitemcheckbox",
+      { name: "Allow vault edits" },
+      WAIT,
+    );
+    expect(enabled.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(enabled);
+    await waitFor(() => {
+      expect(socket.sent.findLast((item) => item.type === "session.set_vault_edits")).toMatchObject(
+        {
+          session_id: sessionId,
+          allow: false,
+        },
+      );
+    }, WAIT);
+    act(() =>
+      socket.receive(
+        frame(sessionId, 3, "session.codex_vault_access", { enabled: false, active: false }),
+      ),
+    );
+    await screen.findByRole("button", { name: "Read-only" }, WAIT);
+  },
+  TEST_HANG_GUARD_MS,
+);
 
 test.each(ENGINES)(
   "$name starts, accepts a vault edit, stops, reopens and hands off in the same vault workflow",

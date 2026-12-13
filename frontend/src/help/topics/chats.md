@@ -22,7 +22,9 @@ Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Ste
 
 ## Review changes and check usage
 
-Expand a tool group to inspect the agent's activity. When the chat asks for permission, review the request and choose **Allow once** or **Deny**. In a writable vault, **Ask to edit** means Codex can request a Markdown save. Check the path and the proposed text in the conversation. Protected and explicitly read-only vaults give Codex read-only access.
+Expand a tool group to inspect the agent's activity. When the chat asks for permission, review the request and choose **Allow once** or **Deny**. In an ordinary writable vault, **Ask to edit** means Codex can request a Markdown save. Check the path and the proposed text in the conversation.
+
+In a registered protected vault, open the Codex chat's **Read-only** chip and select **Allow vault edits**. Send a message to activate native write access. The chip shows **Vault write** when Codex is running with access to edit files there directly. The choice is saved for this chat. Clear it to stop any running turn and make the next one read-only.
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, review the save, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 
