@@ -50,9 +50,9 @@ export const SCENES: Record<SceneId, SceneMeta> = {
       '[data-region="composer"]',
       // The finished reply: the message column holds the turn, not only the composer under it.
       '[data-region="message-column"] .reply-body',
-      // The draft-recovery <details> (closed), a sibling of the composer: its summary is the row
-      // that sits above the input at this width and scale.
-      "details.draft-recovery > summary",
+      // A user can reach message history from the chat header without a row above the box.
+      '[data-region="conversation-header"] .header-tools-button',
+      '[data-region="composer"] textarea',
     ],
   },
   "chat-narrow": {

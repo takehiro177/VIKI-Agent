@@ -86,10 +86,6 @@ async function open(width: number, height: number, scale: number, assistantName:
     (response) => new URL(response.url()).pathname === "/api/v2/capabilities",
   );
   await page.goto(`${ORIGIN}/#token=menu-fit-synthetic`);
-  await page.waitForFunction(
-    (name) => document.querySelector(".wordmark")?.textContent === name,
-    assistantName === "VIKI" ? "VIKI Agent" : assistantName,
-  );
   // Wait for the capabilities response itself, then one animation frame so the render it
   // triggers has painted.
   await capabilities;
@@ -100,6 +96,18 @@ async function open(width: number, height: number, scale: number, assistantName:
     String(scale),
   );
   await settle(page);
+  if (width / scale >= 1280) {
+    expect(await page.locator("[data-region=topbar]").count()).toBe(0);
+    await page
+      .locator(".empty-sub")
+      .filter({ hasText: `Talk to ${assistantName}.` })
+      .waitFor();
+  } else {
+    await page.waitForFunction(
+      (name) => document.querySelector(".wordmark")?.textContent === name,
+      assistantName === "VIKI" ? "VIKI Agent" : assistantName,
+    );
+  }
   return page;
 }
 
@@ -179,8 +187,9 @@ async function expectFit(menu: Locator, focused: Locator): Promise<void> {
   }
 }
 
-async function exercise(page: Page, kind: "app" | "help", wide: boolean, scale: number) {
-  const toggle = page.getByRole("button", {
+async function exercise(page: Page, kind: "app" | "help", docked: boolean, scale: number) {
+  const host = page.locator(docked ? ".rail-footer" : "[data-region=topbar]");
+  const toggle = host.getByRole("button", {
     name: kind === "app" ? "App menu" : "Help",
     exact: true,
   });
@@ -192,13 +201,13 @@ async function exercise(page: Page, kind: "app" | "help", wide: boolean, scale: 
   const first = rows.first();
   const last = rows.last();
   await expectFit(menu, first);
-  if (wide) {
+  if (docked) {
     const panel = await menu.boundingBox();
     const anchor = await toggle.boundingBox();
     if (!panel || !anchor) throw new Error("Menu geometry is missing");
-    expect(panel.width).toBeCloseTo((kind === "app" ? 260 : 240) * scale, 0);
-    expect(panel.x + panel.width).toBeCloseTo(anchor.x + anchor.width, 0);
-    expect(panel.y).toBeCloseTo(anchor.y + anchor.height + 6 * scale, 0);
+    expect(panel.width).toBeCloseTo(270 * scale, 0);
+    expect(panel.x).toBeCloseTo(12 * scale, 0);
+    expect(panel.y + panel.height).toBeCloseTo(anchor.y - 6 * scale, 0);
     expect((await first.boundingBox())?.height).toBeCloseTo(34 * scale, 0);
   }
   await page.keyboard.press("End");
@@ -291,39 +300,58 @@ for (const [width, height, scale, assistantName] of [
   });
 }
 
-test("an open menu remains bounded through resizing and a font-scale change", async () => {
-  const page = await open(900, 600, 1, LONG_NAME);
-  try {
-    for (const kind of ["app", "help"] as const) {
-      const toggle = page.getByRole("button", {
-        name: kind === "app" ? "App menu" : "Help",
-        exact: true,
-      });
-      const menu = page.getByRole("menu", {
-        name: kind === "app" ? "App menu" : "Help",
-        exact: true,
-      });
-      await toggle.click();
-      await menu.waitFor();
-      // The subject is a live scale change, so the scale is written in the page.
-      await page.evaluate(() => document.documentElement.style.setProperty("--font-scale", "1.5"));
-      await settle(page);
-      await expectFit(menu, menu.getByRole("menuitem").first());
-      await page.setViewportSize({ width: 400, height: 450 });
-      await page.keyboard.press("End");
-      await expectFit(menu, menu.getByRole("menuitem").last());
-      await page.evaluate(() => document.documentElement.style.setProperty("--font-scale", "1"));
-      await settle(page);
-      await page.keyboard.press("Home");
-      await expectFit(menu, menu.getByRole("menuitem").first());
-      await page.keyboard.press("Escape");
-      await menu.waitFor({ state: "hidden" });
-      await page.setViewportSize({ width: 900, height: 600 });
+test.each([
+  [1440, 900, 1280, 720],
+  [900, 600, 400, 450],
+  [760, 600, 400, 450],
+])(
+  "an open menu remains bounded through resizing and a font-scale change from %sx%s",
+  async (width, height, resizedWidth, resizedHeight) => {
+    const page = await open(width, height, 1, LONG_NAME);
+    try {
+      for (const kind of ["app", "help"] as const) {
+        const toggle = page.getByRole("button", {
+          name: kind === "app" ? "App menu" : "Help",
+          exact: true,
+        });
+        const menu = page.getByRole("menu", {
+          name: kind === "app" ? "App menu" : "Help",
+          exact: true,
+        });
+        await toggle.click();
+        await menu.waitFor();
+        await expectFit(menu, menu.getByRole("menuitem").first());
+        // The subject is a live scale change, so the scale is written in the page.
+        await page.evaluate(() =>
+          document.documentElement.style.setProperty("--font-scale", "1.5"),
+        );
+        await settle(page);
+        if (width >= 800 && width / 1.5 < 800) {
+          // The docked footer unmounts when the drawer takes over. Reopen from its new host.
+          await menu.waitFor({ state: "hidden" });
+          expect(await page.locator(".rail-footer").count()).toBe(0);
+          await toggle.press("Enter");
+        }
+        await expectFit(menu, menu.getByRole("menuitem").first());
+        await page.setViewportSize({ width: resizedWidth, height: resizedHeight });
+        await settle(page);
+        await page.keyboard.press("End");
+        await expectFit(menu, menu.getByRole("menuitem").last());
+        await page.evaluate(() => document.documentElement.style.setProperty("--font-scale", "1"));
+        await settle(page);
+        await page.keyboard.press("Home");
+        await expectFit(menu, menu.getByRole("menuitem").first());
+        await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "hidden" });
+        expect(await toggle.evaluate((button) => document.activeElement === button)).toBe(true);
+        await page.setViewportSize({ width, height });
+        await settle(page);
+      }
+    } finally {
+      await page.close();
     }
-  } finally {
-    await page.close();
-  }
-});
+  },
+);
 
 test("menus retain a bounded sheet when anchor positioning is unavailable", async () => {
   const page = await open(400, 450, 1.5, LONG_NAME);

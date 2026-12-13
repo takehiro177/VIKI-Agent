@@ -172,10 +172,14 @@ async function open(
     (response) => new URL(response.url()).pathname === "/api/v2/capabilities",
   );
   await page.goto(`${ORIGIN}/#token=screen-fit-synthetic`);
-  await page.waitForFunction(
-    (name) => document.querySelector(".wordmark")?.textContent === name,
-    assistantName === "VIKI" ? "VIKI Agent" : assistantName,
-  );
+  await page.waitForFunction((name) => {
+    const brand = document.querySelector(".wordmark");
+    if (brand) return brand.textContent === (name === "VIKI" ? "VIKI Agent" : name);
+    return (
+      document.querySelector(".right-rail .rail-agents-head .lbl")?.textContent ===
+      `${name} and subagents`
+    );
+  }, assistantName);
   // Wait for the capabilities response itself, then one animation frame so the render it
   // triggers has painted.
   await capabilities;
@@ -491,7 +495,7 @@ test("native pane scrolling keeps the session-limit panel reachable", async () =
         );
         await settle(page);
         await focusShellControl(page);
-        await page.getByRole("button", { name: "Session actions", exact: true }).focus();
+        await page.locator('[data-region="conversation-header"] .header-tools-button').focus();
         await settle(page);
         const before = await pane.evaluate((el) => el.scrollTop);
         const box = await pane.boundingBox();
@@ -628,7 +632,7 @@ test("native pane scrolling keeps the session-limit panel reachable", async () =
         await settle(page);
         await expectTargetFit(selector, true);
       }
-      await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+      await toast.getByRole("button", { name: "Dismiss", exact: true }).click();
       await toast.waitFor({ state: "hidden" });
       if (height >= 900) await message.fill("Continue after dismissing the panel.");
       await focusMessage();

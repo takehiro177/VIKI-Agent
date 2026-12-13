@@ -303,7 +303,8 @@ describe("400 CSS pixels", () => {
     // The height budget below the pill is only the layout's if the app is not also reporting a
     // broken backend: an unanswered /api/v2/drafts puts "Can't save the draft" and a retry
     // button in the composer slot, which is chrome this file would then be measuring around.
-    expect(await page.locator(".draft-status").textContent()).not.toContain("Can't save");
+    await page.getByLabel("Message", { exact: true }).waitFor();
+    expect(await page.locator(".draft-status").count()).toBe(0);
     await page.close();
   });
 

@@ -233,7 +233,10 @@ test("Deny in the inbox denies a background session's card, once, and it stays c
   await page.keyboard.press("Escape");
   await page.getByRole("dialog", { name: "Sessions and agents" }).waitFor({ state: "detached" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  expect((await page.locator(".topbar").boundingBox())?.height).toBe(49);
+  // Docked rails own navigation and actions at desktop width.
+  await page.locator(".topbar").waitFor({ state: "detached" });
+  await page.locator('[data-region="app-menu"]').waitFor();
+  await page.locator('[data-region="right-rail"]').waitFor();
 
   // The foreground card — the third, still-selected session — before the inbox touches anything.
   await waitForCount(page, ".card-column .card", 1);

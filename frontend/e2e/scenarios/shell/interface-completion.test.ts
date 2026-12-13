@@ -322,7 +322,7 @@ async function open(options: Options = {}) {
   });
   const target = options.target ? `&session=${options.target === "invalid" ? "invalid" : ID}` : "";
   await page.goto(`${ORIGIN}/#token=interface-completion-synthetic${target}`);
-  await page.locator("[data-region=topbar]").waitFor();
+  await page.locator("[data-region=shell]").waitFor();
   await page.waitForFunction(
     (wanted) =>
       document.documentElement.style.getPropertyValue("--font-scale") === wanted &&
@@ -374,6 +374,8 @@ test.each([
   try {
     await primary(page, "capabilities");
     const topbar = page.locator("[data-region=topbar]");
+    const docked = width / scale >= 800;
+    expect(await topbar.count()).toBe(docked ? 0 : 1);
     expect(await topbar.getByRole("tablist", { name: "Primary", exact: true }).count()).toBe(0);
     expect(await topbar.getByRole("combobox", { name: "Primary view" }).count()).toBe(0);
     expect(await topbar.getByRole("button", { name: "New session", exact: true }).count()).toBe(0);
@@ -386,7 +388,7 @@ test.each([
       "Plugins",
     ]);
     for (const locator of [
-      page.locator("[data-region=topbar]"),
+      docked ? page.locator("[data-region=left-rail]") : topbar,
       hub,
       hub.locator(".capabilities-tabs"),
     ]) {
@@ -409,7 +411,7 @@ test.each([
     expect(
       await sidebar.getByRole("button", { name: "New session", exact: true }).isVisible(),
     ).toBe(true);
-    if (width < 800) {
+    if (!docked) {
       expect(await page.getByRole("dialog", { name: "Sessions and agents" }).isVisible()).toBe(
         true,
       );
