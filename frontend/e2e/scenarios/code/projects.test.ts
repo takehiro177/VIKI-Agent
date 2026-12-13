@@ -480,8 +480,11 @@ test("Add project… registers a folder and Trust lands on its Settings tab, foc
 
   // The Settings tab holds the project's own controls.
   await project.getByRole("switch", { name: "Share with vault chats", exact: true }).waitFor();
-  await project.getByRole("button", { name: "Open in VS Code", exact: true }).waitFor();
+  await project.getByRole("switch", { name: "Bots work on their own", exact: true }).waitFor();
   await project.getByRole("button", { name: "Remove from list", exact: true }).waitFor();
+  expect(await project.getByRole("button", { name: "Open in VS Code", exact: true }).count()).toBe(
+    0,
+  );
 
   // The project is in the tree, trusted; the vault's settings page keeps no list of projects.
   const tree = await openProjects(page);
