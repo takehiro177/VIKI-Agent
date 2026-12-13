@@ -75,12 +75,15 @@ export function VikiMark({ size = 16 }: { size?: MarkSize }): ReactElement {
 export function ChatMark({
   model,
   connection,
+  provider,
   size = 14,
 }: {
   model: string | null | undefined;
   connection?: string | null;
+  provider?: "codex";
   size?: MarkSize;
 }): ReactElement {
+  if (provider === "codex") return <AgentIcon agent={provider} size={size} />;
   if (model && isConnectionModel(model)) {
     const tail = model.split("/").slice(2).join("/");
     return <LetterTile name={connection || tail} size={size} />;

@@ -177,6 +177,12 @@ function reduceEnvelope(
     case "status":
       return {
         ...base,
+        ...(envelope.data.model && (view.provider === "codex" || view.info?.provider === "codex")
+          ? {
+              codexModel: envelope.data.model,
+              info: view.info ? { ...view.info, model: envelope.data.model } : null,
+            }
+          : {}),
         mode: envelope.data.mode || view.mode,
         compacting: envelope.data.state === "compacting",
       };
@@ -264,6 +270,9 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
   const state = snapshot.data.state;
   return {
     ...view,
+    ...(sameGeneration && before.provider
+      ? { provider: before.provider, codexModel: before.codexModel ?? null }
+      : {}),
     seq: snapshot.seq,
     info: state.info,
     mode: state.mode,

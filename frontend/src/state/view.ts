@@ -143,6 +143,9 @@ export type Card =
 
 export interface SessionView {
   sessionId: string;
+  /** Set by the synchronization barrier for Codex, including before a process is running. */
+  provider?: "codex";
+  codexModel?: string | null;
   generation: string | null;
   requestId: string | null;
   synced: boolean;

@@ -42,6 +42,7 @@ const ERROR_COPY: Partial<Record<ErrorCode, ErrorCopy>> = {
 
 export interface ErrorCardProps {
   data: ErrorData;
+  codex?: boolean;
   /** Optional retry action, shown only for a recoverable crash. */
   onRetry?: () => void;
   /** Opens Settings › Chat with the live-session-limit field focused. Absent: the
@@ -49,8 +50,8 @@ export interface ErrorCardProps {
   onRaiseLimit?: () => void;
 }
 
-export function ErrorCard({ data, onRetry, onRaiseLimit }: ErrorCardProps): ReactElement {
-  const copy = ERROR_COPY[data.code];
+export function ErrorCard({ data, codex, onRetry, onRaiseLimit }: ErrorCardProps): ReactElement {
+  const copy = codex ? undefined : ERROR_COPY[data.code];
   // too_many_sessions is deliberately not in ERROR_COPY: its line is already the server's own
   // words (the number lives there), so only the title needs fixed copy.
   const title =

@@ -41,7 +41,7 @@ export type LiveNowState = "needs" | "working" | "failed" | "done" | "ready";
  * name when the caller has it). Data only: it changes neither order nor attention. */
 export type LiveNowWho =
   | { kind: "agent"; agent: string; label?: string }
-  | { kind: "chat"; model: string | null; connection?: string | null };
+  | { kind: "chat"; model: string | null; connection?: string | null; provider?: "codex" };
 
 /** What the row component draws; App builds one per session and one per open terminal. */
 export interface LiveNowRow {

@@ -1,4 +1,4 @@
-"""What a session needs from an agent driver. v1 has one implementation: drivers.claude.
+"""What a session needs from an agent driver.
 
 A driver runs one agent process for one chat session and reports everything through the
 `emit` callback it was built with, as `events.py` events in order. There is no registry:
@@ -56,7 +56,8 @@ class SendError(Exception):
 
 
 class AgentDriver(Protocol):
-    alive: bool  # the process has started and not exited
+    @property
+    def alive(self) -> bool: ...  # the process has started and not exited
 
     @property
     def pid(self) -> int | None: ...

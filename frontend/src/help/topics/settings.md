@@ -13,7 +13,7 @@ Settings opens on these pages, in this order:
 - **General** — names and avatars, and **Projects** settings: code font size, line wrap, idle-worktree cleanup, **Work home** and **Work home budget (GB)**.
 - **Appearance and Accessibility** — theme, display size, spacing and motion.
 - **Chat** — defaults for new chats, voice input and reading replies aloud.
-- **Providers** — Claude Code setup, Magpie routing and chat models.
+- **Providers** — Claude Code setup, Codex sign-in, Magpie routing and chat models.
 - **Vault** — your notes folder, **Bots work on their own** for the open vault, the other vaults, and each vault's Claude account. A project's trust, sharing and Claude account are on its page in **Projects**.
 - **Bots** — the three rules for a Kanban card to start by itself, whether this vault is switched on, and each project switched on with its **Card tag**: `project/<slug>`; links to each place.
 - **Instructions and Persona** — shows this vault's `AGENTS.md` and `CLAUDE.md` in full, with their paths. In an Ordinary vault you can edit either file here: **Save** replaces the file, and **Discard changes** goes back to the saved text. Both files steer every chat in the vault but Bot chats, which skip them; changes apply to chats started or reopened after the save. If the file changed on disk after you opened it, saving stops, your edit stays and the version on disk is shown: select **Replace the version on disk** to save your edit over it, or **Discard changes** to use it. Text-direction marks, zero-width characters and other characters that draw nothing are written as their code, such as `<U+202E>`, with a warning, and the editor lists the lines that hold them; the file itself keeps them. A character the file can't hold, a control character or a broken one, stops **Save** and is selected in the text. A protected vault, or a file with control characters or line endings the editor can't keep (a lone CR, or a mix of kinds), is shown read-only. A missing file can't be edited here. The Persona form drafts a change to the Persona section in a new chat for Claude Code.
@@ -51,6 +51,8 @@ On the **Chat** page, **Default mode**, **Default effort** and **Default model**
 **Claude accounts** lists the Claude subscriptions VIKI Agent can run on (up to 8). Select **Add account**, restart VIKI Agent, then sign in. Pick one per vault in **Vault**, per project in **Projects**, per Bot in **Bot settings**, or per new chat.
 
 ## Connecting your own model
+
+In **Providers**, find the **Codex** card and select **Sign in with ChatGPT**. Finish sign-in in your browser. When the card says **Ready**, choose **Codex** in a new chat to see the models reported by the CLI. **Check Codex** refreshes the account status. VIKI Agent uses its own Codex profile for sign-in and conversation history. If VIKI Agent can't find Codex, use **Codex CLI setup** to install it and check again.
 
 On **Providers**, **Chat models** offers your **Claude Code sign-in** and models or routing
 groups from Magpie. Magpie manages provider API keys and routing; VIKI chooses the

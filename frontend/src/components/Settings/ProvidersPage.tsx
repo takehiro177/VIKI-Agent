@@ -16,9 +16,11 @@ import { commandFor } from "../../commands";
 import type { Key } from "../../i18n/index";
 import { errorText, t, tf } from "../../i18n/t";
 import { type PlatformKind, platformKind } from "../../platform";
+import type { CodexAccount } from "../../state/codexProvider";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { CopyButton } from "../Conversation/Copy";
 import { CLAUDE_SETUP_URL } from "../Onboarding/setupSteps";
+import { CodexAccountCard } from "./CodexAccount";
 import { ModelConnectionsPanel } from "./ModelConnectionsPanel";
 import "./Settings.css";
 
@@ -30,6 +32,7 @@ export interface ProvidersPageProps {
   store: ShellStore;
   snapshot: ShellSnapshot;
   onOpenUrl: (url: string) => void;
+  codexAccount?: CodexAccount | undefined;
 }
 
 function ReasonHint({ id, state }: { id: string; state: CommandState }) {
@@ -179,7 +182,7 @@ function cliSetupCase(
 const NO_RESULTS: Record<CheckName, CheckResult | null> = { provider_cli: null, git: null };
 const NO_ERRORS: Record<CheckName, ShellApiError | null> = { provider_cli: null, git: null };
 
-export function ProvidersPage({ store, snapshot, onOpenUrl }: ProvidersPageProps) {
+export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: ProvidersPageProps) {
   const [results, setResults] = useState<Record<CheckName, CheckResult | null>>(NO_RESULTS);
   const [errors, setErrors] = useState<Record<CheckName, ShellApiError | null>>(NO_ERRORS);
 
@@ -369,6 +372,7 @@ export function ProvidersPage({ store, snapshot, onOpenUrl }: ProvidersPageProps
           </div>
         );
       })}
+      {codexAccount && <CodexAccountCard account={codexAccount} onOpenUrl={onOpenUrl} />}
       <ModelConnectionsPanel store={store} snapshot={snapshot} />
     </section>
   );

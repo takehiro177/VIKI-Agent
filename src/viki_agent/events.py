@@ -19,6 +19,7 @@ from viki_agent.turn_input import Attachment
 VERSION = 2
 
 TurnStatus = Literal["success", "cancelled", "error"]
+AgentProvider = Literal["claude", "codex"]
 # A Bot-owned session's part: the Bot's own chat, a chat opened with it, or anything else it owns.
 BotRole = Literal["main", "chat", "run"]
 ErrorCode = Literal[
@@ -144,6 +145,7 @@ class SessionRow:
     bot: bool = False  # Bot ownership recorded by the app; the sessions route adds it
     bot_id: str | None = None  # the owning Bot; the sessions route sets it with bot_role
     bot_role: BotRole | None = None
+    provider: AgentProvider = "claude"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -163,7 +165,7 @@ class SessionsResult:
 
     sessions: list[SessionRow]
     state: Literal["ready", "partial", "error"]
-    reason: Literal["", "time_budget", "read_failed", "project_unreadable"] = ""
+    reason: Literal["", "time_budget", "scan_budget", "read_failed", "project_unreadable"] = ""
     omitted: int = 0  # transcripts without a row because of `reason`; by-design skips never count
 
 
@@ -285,11 +287,14 @@ class SessionStarted(Event):
     resumed: bool = False
     additional_folders: list[str] = field(default_factory=list)  # this spawn's --add-dir folders
     code_copy: CodeCopy | None = None
+    provider: AgentProvider = "claude"
 
     def data(self) -> dict[str, Any]:
         data = super().data()
         if self.code_copy is None:
             del data["code_copy"]
+        if self.provider == "claude":
+            del data["provider"]
         return data
 
 
@@ -560,6 +565,13 @@ class Status(Event):
     TYPE: ClassVar[str] = "status"
     state: str = ""  # "requesting", "compacting", ... ("" when only the mode changed)
     mode: str = ""  # the permission mode, when the CLI reports one
+    model: str = ""  # the model configured for the next Codex turn
+
+    def data(self) -> dict[str, Any]:
+        data = super().data()
+        if not self.model:
+            del data["model"]
+        return data
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -677,6 +689,7 @@ CLIENT_MESSAGES: dict[str, tuple[str, ...]] = {
         "?after_seq",
         "?existing_only",
         "?expected_model",
+        "?provider",
     ),
     "history.more": ("session_id", "generation", "request_id", "?before_uuid"),
     "session.detach": ("session_id", "request_id"),

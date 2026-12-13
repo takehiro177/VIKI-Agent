@@ -4,8 +4,8 @@ import { Icon } from "../Icon/Icon";
 import "./RowMenu.css";
 
 export interface RowMenuProps {
-  onFork: () => void;
-  onOpenTranscript: () => void;
+  onFork?: () => void;
+  onOpenTranscript?: () => void;
   onClose: () => void;
   onArchive?: () => void;
   archived?: boolean;
@@ -20,14 +20,18 @@ export function RowMenu({
 }: RowMenuProps): ReactElement {
   return (
     <div className="row-menu menu-panel" role="menu">
-      <button type="button" className="mi" role="menuitem" onClick={onFork}>
-        <Icon name="fork" size={14} />
-        Fork
-      </button>
-      <button type="button" className="mi" role="menuitem" onClick={onOpenTranscript}>
-        <Icon name="transcript" size={14} />
-        Open transcript in VS Code
-      </button>
+      {onFork && (
+        <button type="button" className="mi" role="menuitem" onClick={onFork}>
+          <Icon name="fork" size={14} />
+          Fork
+        </button>
+      )}
+      {onOpenTranscript && (
+        <button type="button" className="mi" role="menuitem" onClick={onOpenTranscript}>
+          <Icon name="transcript" size={14} />
+          Open transcript in VS Code
+        </button>
+      )}
       {onArchive && (
         <button type="button" className="mi" role="menuitem" onClick={onArchive}>
           <Icon name={archived ? "unarchive" : "archive"} size={14} />

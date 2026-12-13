@@ -33,6 +33,21 @@ To keep chats on your Claude subscription, turn off **Let Claude Code use its ot
 methods** in **Settings › Chat**: a chat then does not start when Claude Code is set up to bill
 another account. See [Configuration](configuration.md#claude-code-environment).
 
+## Codex sign-in and chats
+
+**Settings › Providers › Codex** opens the installed Codex CLI's ChatGPT sign-in in your browser.
+Codex manages that sign-in and its conversation files in a private profile under VIKI Agent's
+data folder. VIKI reads sign-in status, model choices and conversation history through the
+local app-server. SQLite keeps the link between the VIKI chat and its Codex thread.
+
+Codex sends the conversation and the results of its tools to the provider it signs in to.
+VIKI asks Codex to run commands with network access off and declines requests for elevated
+permissions. Vault and chat-only sessions use Codex's read-only sandbox. An ordinary chat
+opened in a trusted project or worktree uses Codex's workspace-write sandbox there.
+
+**Continue with Codex** or **Continue with Claude Code** copies recent messages into an editor
+in a new chat. You can review and change that draft before sending it to the chosen agent.
+
 ## Custom model connections
 
 Under **Settings › Providers › Chat models**, add a Magpie model or routing group, or configure

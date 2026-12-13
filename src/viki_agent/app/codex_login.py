@@ -1,0 +1,284 @@
+"""The window's Codex account check and managed ChatGPT sign-in.
+
+The installed app-server owns the browser callback and credentials in VIKI's private
+Codex profile. A separate process serves each check or sign-in, with no thread or turn.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Literal, TypeGuard
+from urllib.parse import parse_qs, urlsplit
+
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
+
+from viki_agent import protection, winproc
+from viki_agent.api_json import failure, json_response
+from viki_agent.drivers.codex.transport import (
+    MIN_VERSION,
+    CodexRPC,
+    CodexRPCError,
+    find_cli,
+    list_models,
+    read_account,
+)
+from viki_agent.events import ModelOption
+
+_SETUP_TIMEOUT_S = 20.0
+_LOGIN_TIMEOUT_S = 300.0
+_CANCEL_TIMEOUT_S = 3.0
+_LOG = logging.getLogger(__name__)
+
+_REFUSALS = {
+    "unauthorized": (401, "Can't authenticate. Open VIKI Agent again."),
+    "forbidden_origin": (403, "This window can't do that."),
+    "invalid_query": (400, "Check what was sent."),
+    "provider_unavailable": (409, "VIKI Agent can't find an installed Codex CLI."),
+    "incompatible": (409, f"Update Codex CLI to {MIN_VERSION} or later."),
+    "overloaded": (429, "A Codex account operation is already running."),
+    "start_failed": (503, "Couldn't start Codex sign-in."),
+}
+
+
+@dataclass(frozen=True)
+class CodexStatus:
+    state: Literal["missing", "signed_out", "ready", "unavailable"]
+    models: list[ModelOption] = field(default_factory=list)
+    login_pending: bool = False
+
+
+@dataclass
+class _SignIn:
+    opened: asyncio.Future[str | None]
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
+    completions: dict[str, bool] = field(default_factory=dict)
+    stopped: bool = False
+    worker: asyncio.Task[None] | None = None
+
+    def notification(self, method: str, params: dict[str, Any]) -> None:
+        if method == "account/login/completed":
+            login_id, success = params.get("loginId"), params.get("success")
+            if _valid_id(login_id) and isinstance(success, bool) and len(self.completions) < 8:
+                self.completions.setdefault(login_id, success)
+                self.changed.set()
+
+    def stop(self) -> None:
+        self.stopped = True
+        self.changed.set()
+
+    async def completed(self, login_id: str) -> bool | None:
+        while login_id not in self.completions and not self.stopped:
+            self.changed.clear()
+            await self.changed.wait()
+        return self.completions.get(login_id)
+
+
+def _valid_id(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and 0 < len(value) <= 128
+
+
+def _browser_url(value: object) -> str | None:
+    """Only forward the native OAuth entry point with a local Codex callback."""
+    if (
+        not isinstance(value, str)
+        or len(value) > 8192
+        or not value.isascii()
+        or any(ord(char) <= 32 or ord(char) == 127 for char in value)
+        or "\\" in value
+    ):
+        return None
+    try:
+        url = urlsplit(value)
+        if (
+            url.scheme != "https"
+            or url.netloc.lower() not in {"auth.openai.com", "chatgpt.com"}
+            or url.path != "/oauth/authorize"
+            or url.fragment
+        ):
+            return None
+        callbacks = parse_qs(url.query, keep_blank_values=True, max_num_fields=32).get(
+            "redirect_uri", []
+        )
+        if len(callbacks) != 1:
+            return None
+        callback = urlsplit(callbacks[0])
+        if (
+            callback.scheme != "http"
+            or callback.hostname not in {"127.0.0.1", "localhost"}
+            or callback.username is not None
+            or not callback.port
+            or callback.path != "/auth/callback"
+            or callback.query
+            or callback.fragment
+        ):
+            return None
+    except ValueError:
+        return None
+    return value
+
+
+class CodexLogin:
+    def __init__(self, data_dir: Path) -> None:
+        self._cwd = data_dir.absolute()
+        self._probe: asyncio.Task[CodexStatus] | None = None
+        self._attempt: _SignIn | None = None
+        self._closed = False
+
+    async def status(self) -> CodexStatus:
+        if self._closed:
+            return CodexStatus("unavailable")
+        if self._attempt is not None:
+            # The callback can change the account any time while it is listening.
+            return CodexStatus("unavailable", login_pending=True)
+        if self._probe is None or self._probe.done():
+            self._probe = asyncio.create_task(self._check())
+        return await asyncio.shield(self._probe)
+
+    async def _check(self) -> CodexStatus:
+        rpc: CodexRPC | None = None
+        try:
+            async with asyncio.timeout(_SETUP_TIMEOUT_S):
+                exe = await asyncio.to_thread(find_cli)
+                if exe is None:
+                    return CodexStatus("missing")
+                await asyncio.to_thread(protection.require_private_directory, self._cwd)
+                rpc = CodexRPC(exe, self._cwd, home=self._cwd / "codex")
+                await rpc.open()
+                ready, _mode = await read_account(rpc)
+                if not ready:
+                    return CodexStatus("signed_out")
+                return CodexStatus("ready", await list_models(rpc))
+        except CodexRPCError, OSError, protection.ProtectionError:
+            return CodexStatus("unavailable")
+        finally:
+            if rpc is not None:
+                await rpc.close()
+
+    async def begin(self) -> str | None:
+        if self._closed:
+            return "start_failed"
+        if self._attempt is not None or (self._probe is not None and not self._probe.done()):
+            return "overloaded"
+        attempt = _SignIn(asyncio.get_running_loop().create_future())
+        self._attempt = attempt
+        attempt.worker = asyncio.create_task(self._sign_in(attempt))
+        return await asyncio.shield(attempt.opened)
+
+    async def _sign_in(self, attempt: _SignIn) -> None:
+        rpc: CodexRPC | None = None
+        login_id: str | None = None
+        refusal = "start_failed"
+        try:
+            async with asyncio.timeout(_SETUP_TIMEOUT_S):
+                exe = await asyncio.to_thread(find_cli)
+                if exe is None:
+                    refusal = "provider_unavailable"
+                    return
+                await asyncio.to_thread(protection.require_private_directory, self._cwd)
+                if attempt.stopped:
+                    return
+                rpc = CodexRPC(
+                    exe,
+                    self._cwd,
+                    home=self._cwd / "codex",
+                    on_notification=attempt.notification,
+                    on_exit=attempt.stop,
+                )
+                await rpc.open()
+                if attempt.stopped:
+                    return
+                started = await rpc.call("account/login/start", {"type": "chatgpt"})
+            identifier = started.get("loginId")
+            if started.get("type") != "chatgpt" or not _valid_id(identifier):
+                return
+            login_id = identifier
+            url = _browser_url(started.get("authUrl"))
+            if url is None or attempt.stopped:
+                return
+            await asyncio.to_thread(winproc.open_external, url)
+            attempt.opened.set_result(None)
+            async with asyncio.timeout(_LOGIN_TIMEOUT_S):
+                completed = await attempt.completed(login_id)
+            if completed is not None:
+                login_id = None  # The callback already ended.
+                if completed:
+                    ready, mode = await read_account(rpc)
+                    if not ready or mode != "chatgpt":
+                        _LOG.warning("Codex did not confirm ChatGPT sign-in")
+        except CodexRPCError as exc:
+            if exc.reason == "incompatible":
+                refusal = "incompatible"
+        except OSError, protection.ProtectionError, TimeoutError:
+            pass
+        except Exception as exc:
+            _LOG.warning("Codex sign-in failed (%s)", type(exc).__name__)
+        finally:
+            try:
+                if rpc is not None:
+                    try:
+                        if login_id is not None and rpc.active:
+                            with contextlib.suppress(CodexRPCError, TimeoutError):
+                                async with asyncio.timeout(_CANCEL_TIMEOUT_S):
+                                    await rpc.call("account/login/cancel", {"loginId": login_id})
+                    finally:
+                        await rpc.close()
+            finally:
+                self._attempt = None
+                if not attempt.opened.done():
+                    attempt.opened.set_result(refusal)
+
+    async def cancel(self) -> None:
+        attempt = self._attempt
+        if attempt is not None and attempt.worker is not None:
+            attempt.stop()
+            await asyncio.shield(attempt.worker)
+
+    async def close(self) -> None:
+        self._closed = True
+        await self.cancel()
+        if self._probe is not None and not self._probe.done():
+            await asyncio.shield(self._probe)
+
+
+def codex_login_routes(
+    login: CodexLogin,
+    *,
+    authorized: Callable[[Request], bool],
+    origins: frozenset[str],
+) -> list[Route]:
+    async def dispatch(request: Request) -> Response:
+        code = None
+        if not authorized(request):
+            code = "unauthorized"
+        elif request.method != "GET" and request.headers.get("origin") not in origins:
+            code = "forbidden_origin"
+        elif request.url.query:
+            code = "invalid_query"
+        elif request.method == "GET":
+            return json_response(asdict(await login.status()))
+        elif request.method == "DELETE":
+            await login.cancel()
+            return json_response({"cancelled": True})
+        else:
+            code = await login.begin()
+            if code is None:
+                return json_response({"opened": True})
+        status, message = _REFUSALS[code]
+        return failure(code, message, status)
+
+    async def handler(request: Request) -> Response:
+        response = await dispatch(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    return [
+        Route("/api/v2/provider/codex", handler, methods=["GET"]),
+        Route("/api/v2/provider/codex/login", handler, methods=["POST", "DELETE"]),
+    ]

@@ -1,10 +1,12 @@
 # Chats and tabs
 
-Chats are Claude Code conversations you start, answer and organize from the left sidebar.
+Start, answer and organize Claude Code and Codex conversations from the left sidebar.
 
 ## Start a chat
 
-Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also `Ctrl`+`Shift`+`O`, or `⌘`+`Shift`+`O` on macOS). Type your message and press `Enter`; press `Shift`+`Enter` for a new line. With more than one Claude account set up, **Claude account for this chat** beside the message box picks the account for a chat that has not started. Type `/` to pick a command or skill. Press `↑` in an empty message box to recall your last message. You can also paste or drop an image onto the chat bar. VIKI Agent runs up to 30 sessions at once by default; chats, routines and Bots all count. To change that, set **Sessions running at once** in Settings › Chat to any whole number from 1 to 999. At the limit, starting another chat lists the running ones so you can close one, and **Change limit** opens that setting.
+Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also `Ctrl`+`Shift`+`O`, or `⌘`+`Shift`+`O` on macOS). Choose **Claude Code** or **Codex** beside the message box before sending. Type your message and press `Enter`. Press `Shift`+`Enter` for a new line. With more than one Claude account set up, **Claude account for this chat** picks the account for a new Claude chat. In Claude chats, type `/` to pick a command or skill, or paste or drop an image onto the chat bar. Press `↑` in an empty message box to recall your last message. VIKI Agent runs up to 30 sessions at once by default, including chats, routines and Bots. To change that, set **Sessions running at once** in Settings › Chat to any whole number from 1 to 999. At the limit, starting another chat lists the running ones so you can close one, and **Change limit** opens that setting.
+
+In an existing chat, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Review and edit the recent messages in the new draft before sending them to that agent. The original chat keeps its history and agent. Codex chats accept text. In a trusted project or its worktree, start a new chat there to give Codex access to edit that folder. In a vault chat, Codex has read-only access.
 
 ## Send, steer and stop
 

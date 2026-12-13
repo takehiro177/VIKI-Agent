@@ -64,6 +64,7 @@ export type BotRole = "main" | "chat" | "run";
 /** One transcript in the sessions list (REST). Live state comes from the socket, not here. */
 export interface SessionRow {
   session_id: string;
+  provider?: "claude" | "codex";
   title: string;
   first_prompt: string;
   entrypoint: string;
@@ -85,7 +86,12 @@ export interface SearchHit {
 }
 
 export type SessionsState = "ready" | "partial" | "error";
-export type SessionsReason = "" | "time_budget" | "read_failed" | "project_unreadable";
+export type SessionsReason =
+  | ""
+  | "time_budget"
+  | "scan_budget"
+  | "read_failed"
+  | "project_unreadable";
 export type SearchState = "ready" | "partial" | "superseded" | "error";
 export type SearchReason =
   | ""
@@ -213,6 +219,7 @@ export interface CodeCopy {
 }
 
 export interface SessionStartedData {
+  provider?: "claude" | "codex";
   model: string;
   mode: string;
   effort: string;
@@ -359,6 +366,7 @@ export interface HookData {
 export interface StatusData {
   state: string;
   mode: string;
+  model?: string;
 }
 export interface CompactedData {
   trigger: string;
@@ -509,7 +517,7 @@ export interface SessionSynced {
   generation: string;
   request_id: string;
   seq: number;
-  data: Record<string, never>;
+  data: { provider?: "codex"; model?: string | null };
 }
 
 export interface HistoryPage {
@@ -564,6 +572,7 @@ export type ClientMessage =
       generation?: string;
       after_seq?: number;
       existing_only?: boolean;
+      provider?: "codex";
       expected_model?: string | null;
     }
   | {

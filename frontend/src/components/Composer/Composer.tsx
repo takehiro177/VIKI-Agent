@@ -107,6 +107,8 @@ export interface ComposerProps {
   /** Rendered first inside `.composer-actions`, ahead of `mcpControl`. Omitted, nothing renders
    * here. */
   recipient?: ReactNode;
+  /** The ordinary chat's agent chooser, ahead of provider-specific controls. */
+  agentControl?: ReactNode;
   /** Rendered inside `.composer-actions`, ahead of the model chip and after `recipient` (if
    * given) — the MCP servers trigger (McpServersButton) is App's only current use. Omitted, it
    * renders nothing. */
@@ -129,6 +131,8 @@ export interface ComposerProps {
   effort?: string;
   onModel?: (value: string) => void;
   onEffort?: (value: string) => void;
+  /** Codex currently follows its native default reasoning effort. */
+  showModelEffort?: boolean;
   /** The last model/effort pick's own pending/applied/failed state (useModelChoice,
    * modelChoice.ts), passed straight through to the chip's note slot. */
   modelNote?: ChipNote | null;
@@ -234,6 +238,7 @@ export function Composer({
   lastPrompt,
   commands,
   recipient,
+  agentControl,
   mcpControl,
   mcpStart,
   accountControl,
@@ -244,6 +249,7 @@ export function Composer({
   effort,
   onModel,
   onEffort,
+  showModelEffort,
   modelNote,
   blockedReason,
   excerpts,
@@ -1039,6 +1045,7 @@ export function Composer({
           />
           <div className="composer-actions">
             {recipient}
+            {agentControl}
             {mcpStart && isValidElement<{ start?: McpStart }>(mcpControl)
               ? cloneElement(mcpControl, { start: mcpStart })
               : mcpControl}
@@ -1051,6 +1058,7 @@ export function Composer({
                 running={running}
                 onModel={onModel ?? (() => {})}
                 onEffort={onEffort ?? (() => {})}
+                showEffort={showModelEffort ?? true}
                 note={modelNote ?? null}
                 disabledReason={modelDisabledReason}
               />

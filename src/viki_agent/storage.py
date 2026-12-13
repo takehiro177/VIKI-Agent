@@ -678,8 +678,15 @@ WORKER_INDEXES = {
 # Step 51: a fence only, no table change. A store at 51 may hold Decision items named for an
 # action (`act_...`), which a build through 50 reads as corrupt and so refuses the whole launcher.
 DECISION_ACTIONS_SCHEMA_STEP = 51
-# Qualified model refs must be fenced from subscription-only readers through version 37.
-SCHEMA_VERSION = DECISION_ACTIONS_SCHEMA_STEP
+CODEX_SESSIONS_SCHEMA_STEP = 52
+SCHEMA_VERSION = CODEX_SESSIONS_SCHEMA_STEP
+_CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
+    scope TEXT NOT NULL,
+    rooted INTEGER NOT NULL CHECK(rooted IN (0,1)),
+    created_at TEXT NOT NULL,
+    thread_id TEXT UNIQUE
+) STRICT"""
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -755,6 +762,7 @@ _RECOGNISED_VERSIONS = (
     CARD_LINK_SCHEMA_STEP,
     WORKER_SCHEMA_STEP,
     BOT_LESSON_SCORE_SCHEMA_STEP,
+    DECISION_ACTIONS_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -898,6 +906,16 @@ class StateError(RuntimeError):
 
 
 SessionRecord = dict[str, Any]
+
+
+class CodexSessionRow(TypedDict):
+    session_id: str
+    scope: str
+    rooted: bool
+    created_at: str
+    thread_id: str | None
+
+
 DraftRecord = dict[str, Any]
 CommandRow = dict[str, Any]
 AssetRow = dict[str, Any]
@@ -1429,6 +1447,9 @@ class SessionStore:
                 ("table", name, name, sql) for name, sql in DECISION_PROPOSAL_SCHEMAS.items()
             )
             expected.sort(key=lambda value: value[1])
+        if version >= CODEX_SESSIONS_SCHEMA_STEP:
+            expected.append(("table", "codex_sessions", "codex_sessions", _CODEX_SESSION_SCHEMA))
+            expected.sort(key=lambda value: value[1])
         if (
             identity != APPLICATION_ID
             or version not in versions
@@ -1611,6 +1632,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in DECISION_PROPOSAL_SCHEMAS.values():
                 connection.execute(sql)
+            connection.execute(_CODEX_SESSION_SCHEMA)
             connection.executemany(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
                 [(sid, row["mode"], row["effort"], row["model"]) for sid, row in records.items()],
@@ -2129,6 +2151,10 @@ class SessionStore:
             # (app.sqlite3.v50-backup-<id>.sqlite3), which loses every change made since the
             # upgrade.
             target, added = DECISION_ACTIONS_SCHEMA_STEP, ()
+        elif version == DECISION_ACTIONS_SCHEMA_STEP:
+            # Fence older readers from interpreting Codex sessions as Claude sessions.
+            connection.execute(_CODEX_SESSION_SCHEMA)
+            target, added = CODEX_SESSIONS_SCHEMA_STEP, ("codex_sessions",)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -2203,6 +2229,75 @@ class SessionStore:
     def get(self, session_id: str) -> SessionRecord | None:
         with self._connection() as connection:
             return self._get(connection, session_id)
+
+    def create_codex_session(
+        self, session_id: str, scope: str, model: str | None, created_at: str
+    ) -> CodexSessionRow:
+        """Bind the VIKI session before a process can create its native thread."""
+        with self._connection(write=True) as connection:
+            if self._get(connection, session_id) is not None:
+                raise StateError("conflict")
+            root = connection.execute(
+                "SELECT 1 FROM session_roots WHERE session_id=?", (session_id,)
+            ).fetchone()
+            row = CodexSessionRow(
+                session_id=session_id,
+                scope=scope,
+                rooted=root is not None,
+                created_at=created_at,
+                thread_id=None,
+            )
+            connection.execute(
+                "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
+                (session_id, "default", "high", model),
+            )
+            connection.execute(
+                "INSERT INTO codex_sessions (session_id,scope,rooted,created_at) VALUES (?,?,?,?)",
+                (session_id, scope, int(row["rooted"]), created_at),
+            )
+        return row
+
+    @staticmethod
+    def _codex_row(values: tuple[str, str, int, str, str | None]) -> CodexSessionRow:
+        session_id, scope, rooted, created_at, thread_id = values
+        return CodexSessionRow(
+            session_id=session_id,
+            scope=scope,
+            rooted=bool(rooted),
+            created_at=created_at,
+            thread_id=thread_id,
+        )
+
+    def codex_session(self, session_id: str) -> CodexSessionRow | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT session_id,scope,rooted,created_at,thread_id FROM codex_sessions "
+                "WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+            return self._codex_row(row) if row else None
+
+    def codex_sessions(self, scope: str, limit: int) -> list[CodexSessionRow]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT session_id,scope,rooted,created_at,thread_id FROM codex_sessions "
+                "WHERE scope=? AND thread_id IS NOT NULL ORDER BY created_at DESC LIMIT ?",
+                (scope, limit),
+            ).fetchall()
+            return [self._codex_row(row) for row in rows]
+
+    def bind_codex_thread(self, session_id: str, thread_id: str) -> None:
+        """A native thread id is immutable once a send could have reached it."""
+        with self._connection(write=True) as connection:
+            if (
+                connection.execute(
+                    "UPDATE codex_sessions SET thread_id=? WHERE session_id=? "
+                    "AND (thread_id IS NULL OR thread_id=?)",
+                    (thread_id, session_id, thread_id),
+                ).rowcount
+                != 1
+            ):
+                raise StateError("conflict")
 
     def session_origin(self, session_id: str) -> Literal["app", "profile"] | None:
         """Return the durable session kind, refusing a missing or stray profile binding."""

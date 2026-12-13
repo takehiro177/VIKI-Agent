@@ -1,0 +1,552 @@
+"""Translate one native Codex thread into VIKI's conversation events."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from viki_agent.drivers.base import Answer, SendError, StartError
+from viki_agent.drivers.codex.transport import (
+    CALL_TIMEOUT_S,
+    CodexRPC,
+    CodexRPCError,
+    Object,
+    list_models,
+    matches_folder,
+    read_account,
+)
+from viki_agent.events import (
+    Error,
+    Event,
+    ModelOption,
+    SessionStarted,
+    TextDelta,
+    TextDone,
+    ThinkingDelta,
+    ThinkingDone,
+    ToolDone,
+    ToolRow,
+    ToolStarted,
+    TurnDone,
+    TurnStarted,
+    TurnStatus,
+    Usage,
+    UserMessage,
+)
+
+_TOOL_TYPES = {
+    "commandExecution": "Command",
+    "fileChange": "Edit",
+    "mcpToolCall": "MCP",
+    "dynamicToolCall": "Tool",
+    "webSearch": "WebSearch",
+    "imageView": "Read",
+    "imageGeneration": "Image generation",
+    "collabAgentToolCall": "Task",
+}
+_APPROVAL_METHODS = frozenset(
+    {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}
+)
+
+
+def _object(value: object) -> Object:
+    return value if isinstance(value, dict) else {}
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _identifier(value: object) -> str:
+    text = _text(value)
+    return text if text.isascii() and text.isprintable() and len(text) <= 128 else ""
+
+
+def _count(value: object) -> int:
+    return value if type(value) is int and 0 <= value < 2**53 else 0
+
+
+def _turn_status(value: object) -> TurnStatus:
+    if value == "completed":
+        return "success"
+    if value == "interrupted":
+        return "cancelled"
+    return "error"
+
+
+def _summary(item: Object) -> str:
+    sections = item.get("summary")
+    if not isinstance(sections, list):
+        return ""
+    return "\n\n".join(value for value in sections if isinstance(value, str))
+
+
+def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
+    kind = _text(item.get("type"))
+    tool = _TOOL_TYPES.get(kind)
+    if tool is None:
+        return None
+    detail = {
+        "commandExecution": "command",
+        "mcpToolCall": "tool",
+        "dynamicToolCall": "tool",
+        "webSearch": "query",
+        "imageView": "path",
+        "collabAgentToolCall": "tool",
+    }.get(kind, "")
+    return ToolStarted(
+        block_id=block_id,
+        tool=tool,
+        row=ToolRow(head=tool, rest=" ".join(_text(item.get(detail))[:480].split())[:160]),
+    )
+
+
+def _tool_finish(item: Object, block_id: str) -> ToolDone:
+    status = item.get("status")
+    exit_code = item.get("exitCode")
+    failed = status in ("failed", "declined", "interrupted", "cancelled") or (
+        type(exit_code) is int and exit_code != 0
+    )
+    return ToolDone(
+        block_id=block_id,
+        is_error=failed,
+        summary="Tool stopped or failed" if failed else "Tool finished",
+        preview="\n".join(_text(item.get("aggregatedOutput"))[:512].splitlines()[:40]),
+        tail=f"→ exit {exit_code}" if type(exit_code) is int and abs(exit_code) < 2**31 else "",
+    )
+
+
+def _finished_item(item: Object, block_id: str) -> Event | None:
+    kind = item.get("type")
+    if kind in ("agentMessage", "plan"):
+        return TextDone(block_id=block_id, text=_text(item.get("text")))
+    if kind == "reasoning":
+        started, completed = _count(item.get("startedAtMs")), _count(item.get("completedAtMs"))
+        return ThinkingDone(
+            block_id=block_id,
+            text=_summary(item),
+            duration_ms=max(0, completed - started) if started else 0,
+        )
+    if _text(kind) in _TOOL_TYPES:
+        return _tool_finish(item, block_id)
+    return None
+
+
+def _user_message(item: Object, turn: Object) -> UserMessage:
+    contents = item.get("content")
+    parts = (
+        [_text(part.get("text")) for part in contents if _object(part).get("type") == "text"]
+        if isinstance(contents, list)
+        else []
+    )
+    at = ""
+    started_ms = _count(item.get("startedAtMs"))
+    seconds = started_ms / 1000 if started_ms else _count(turn.get("startedAt"))
+    if seconds:
+        with suppress(ValueError, OSError, OverflowError):
+            at = datetime.fromtimestamp(seconds, UTC).isoformat()
+    return UserMessage(text="\n".join(parts), at=at)
+
+
+def history_events(turns: list[Any]) -> list[Event]:
+    """Project a chronological page of native turns; no provider files are opened here."""
+    events: list[Event] = []
+    for value in turns:
+        turn = _object(value)
+        turn_id, items = _identifier(turn.get("id")), turn.get("items")
+        if not turn_id or not isinstance(items, list) or turn.get("status") == "inProgress":
+            continue
+        started = False
+        for raw_item in items:
+            item = _object(raw_item)
+            if item.get("type") == "userMessage":
+                events.append(_user_message(item, turn))
+                continue
+            block_id = _identifier(item.get("id"))
+            done = _finished_item(item, block_id) if block_id else None
+            if done is None:
+                continue
+            if not started:
+                events.append(TurnStarted(turn_id=turn_id))
+                started = True
+            tool = _tool_start(item, block_id)
+            if tool is not None:
+                events.append(tool)
+            events.append(done)
+        if not started:
+            events.append(TurnStarted(turn_id=turn_id))
+        events.append(
+            TurnDone(
+                status=_turn_status(turn.get("status")),
+                usage=Usage(),
+                duration_ms=_count(turn.get("durationMs")),
+            )
+        )
+    return events
+
+
+@dataclass(eq=False)
+class _Turn:
+    id: str = ""
+    registered: asyncio.Event = field(default_factory=asyncio.Event)
+    settled: asyncio.Event = field(default_factory=asyncio.Event)
+    active_tools: set[str] = field(default_factory=set)
+    finalized: set[str] = field(default_factory=set)
+    usage: Usage = field(default_factory=Usage)
+    context_percent: int | None = None
+
+
+class CodexDriver:
+    def __init__(
+        self,
+        exe: Path,
+        cwd: Path,
+        *,
+        home: Path,
+        model: str | None,
+        thread_id: str | None,
+        save_thread: Callable[[str], None],
+        emit: Callable[[Event], None],
+        writable: bool = False,
+    ) -> None:
+        self._cwd = cwd
+        self._model = model
+        self._saved = thread_id is not None
+        self._thread_id = thread_id
+        self._save_thread = save_thread
+        self._emit = emit
+        self._writable = writable
+        self._mode = "workspace-write" if writable else "read-only"
+        self._turn: _Turn | None = None
+        self._closing = False
+        self._started = False
+        self._models: list[ModelOption] = []
+        self._rpc = CodexRPC(
+            exe,
+            home.parent,
+            home=home,
+            on_notification=self._notification,
+            on_request=self._request,
+            on_exit=self._exit,
+        )
+
+    @property
+    def alive(self) -> bool:
+        return self._rpc.active
+
+    @property
+    def pid(self) -> int | None:
+        return self._rpc.pid
+
+    @property
+    def busy(self) -> bool:
+        return self._turn is not None
+
+    def _thread_config(self) -> Object:
+        features = {
+            "apps": False,
+            "browser_use": False,
+            "computer_use": False,
+            "goals": False,  # A native goal may continue as soon as its thread resumes.
+            "hooks": False,
+            "memories": False,
+            "plugins": False,
+        }
+        config: Object = {
+            # Codex checks trust on each layer before loading local configuration and rules.
+            "projects": {
+                str(path): {"trust_level": "untrusted"} for path in (self._cwd, *self._cwd.parents)
+            },
+            "features": features,
+            "sandbox_workspace_write": {
+                "writable_roots": [],
+                "network_access": False,
+                "exclude_tmpdir_env_var": True,
+                "exclude_slash_tmp": True,
+            },
+        }
+        if sys.platform == "win32":
+            # A fresh profile otherwise has no Windows command sandbox. Prefer MXC where
+            # available, while retaining the restricted-token path without a setup step.
+            features["prefer_mxc"] = True
+            config["windows"] = {"sandbox": "unelevated"}
+        return config
+
+    def _safe_launch(self, data: Object) -> bool:
+        sandbox = _object(data.get("sandbox"))
+        if data.get("approvalPolicy") != "never" or sandbox.get("networkAccess") is not False:
+            return False
+        if not self._writable:
+            return sandbox.get("type") == "readOnly"
+        roots = sandbox.get("writableRoots")
+        return (
+            sandbox.get("type") == "workspaceWrite"
+            and sandbox.get("excludeTmpdirEnvVar") is True
+            and sandbox.get("excludeSlashTmp") is True
+            and isinstance(roots, list)
+            and all(matches_folder(self._cwd, root) for root in roots)
+        )
+
+    async def open(self) -> SessionStarted:
+        try:
+            await self._rpc.open()
+            ready, _ = await read_account(self._rpc)
+            if not ready:
+                raise StartError("not_logged_in", "Sign in to Codex in Settings, then try again.")
+            self._models = await list_models(self._rpc)
+            if self._model is not None and not any(m.value == self._model for m in self._models):
+                raise StartError("bad_request", "Choose a model from Codex's current list.")
+            params: Object = {
+                "cwd": str(self._cwd),
+                "approvalPolicy": "never",
+                "approvalsReviewer": "user",
+                "sandbox": self._mode,
+                "config": self._thread_config(),
+            }
+            if self._model:
+                params["model"] = self._model
+            if self._thread_id is None:
+                result = await self._rpc.call("thread/start", params)
+            else:
+                try:
+                    observed = await self._rpc.call("thread/read", {"threadId": self._thread_id})
+                except CodexRPCError as exc:
+                    if exc.reason == "refused" and exc.code == -32600:
+                        raise StartError(
+                            "transcript_missing", "Codex could not find the saved chat."
+                        ) from None
+                    raise
+                thread = _object(observed.get("thread"))
+                if thread.get("id") != self._thread_id or not matches_folder(
+                    self._cwd, thread.get("cwd")
+                ):
+                    raise StartError(
+                        "bad_request", "The saved Codex chat belongs to a different folder."
+                    )
+                result = await self._rpc.call(
+                    "thread/resume", {**params, "threadId": self._thread_id, "excludeTurns": True}
+                )
+            native = _object(result.get("thread"))
+            thread_id = _identifier(native.get("id"))
+            if not thread_id or (self._thread_id is not None and thread_id != self._thread_id):
+                raise CodexRPCError("protocol")
+            if not matches_folder(self._cwd, result.get("cwd")) or not self._safe_launch(result):
+                raise StartError(
+                    "bad_request", "Codex could not apply this chat's folder and permissions."
+                )
+            self._thread_id = thread_id
+            self._started = True
+            return SessionStarted(
+                model=_text(result.get("model")) or self._model or "",
+                mode=self._mode,
+                effort=_text(result.get("reasoningEffort")),
+                commands=[],
+                agents=[],
+                models=self._models,
+                cli_version=self._rpc.version,
+                resumed=self._saved,
+            )
+        except CodexRPCError as exc:
+            await self.close()
+            code = "cli_missing" if exc.reason == "missing" else "bad_request"
+            raise StartError(code, str(exc)) from None
+        except StartError, asyncio.CancelledError:
+            await self.close()
+            raise
+
+    def _permissions(self) -> Object:
+        if self._writable:
+            return {
+                "type": "workspaceWrite",
+                "writableRoots": [],
+                "excludeTmpdirEnvVar": True,
+                "excludeSlashTmp": True,
+                "networkAccess": False,
+            }
+        return {"type": "readOnly", "networkAccess": False}
+
+    async def send(self, text: str, /) -> None:
+        if not self.alive or self._thread_id is None or self._closing:
+            raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
+        if self.busy:
+            raise SendError("bad_request", "Codex is still working on a turn.", unsent=True)
+        if not self._saved:
+            # Codex does not materialize an empty thread; only bind the ID once a send is due.
+            try:
+                self._save_thread(self._thread_id)
+            except Exception:
+                raise SendError(
+                    "internal", "Could not save the Codex chat identity.", unsent=True
+                ) from None
+            self._saved = True
+        turn = self._turn = _Turn()
+        params: Object = {
+            "threadId": self._thread_id,
+            "cwd": str(self._cwd),
+            "input": [{"type": "text", "text": text}],
+            "approvalPolicy": "never",
+            "approvalsReviewer": "user",
+            "sandboxPolicy": self._permissions(),
+        }
+        if self._model:
+            params["model"] = self._model
+        try:
+            result = await self._rpc.call("turn/start", params)
+            turn_id = _identifier(_object(result.get("turn")).get("id"))
+            if not turn_id or (turn.id and turn.id != turn_id):
+                raise CodexRPCError("protocol")
+            turn.id = turn_id
+            turn.registered.set()
+        except CodexRPCError as exc:
+            if turn.settled.is_set() and self.alive:
+                return  # A terminal notification already proved native pickup.
+            self._turn = None
+            turn.registered.set()
+            turn.settled.set()
+            raise SendError("provider_disconnected", str(exc)) from None
+
+    async def interrupt(self) -> None:
+        turn = self._turn
+        if turn is None:
+            return
+        try:
+            async with asyncio.timeout(CALL_TIMEOUT_S):
+                await turn.registered.wait()
+                if self._turn is turn and turn.id:
+                    await self._rpc.call(
+                        "turn/interrupt", {"threadId": self._thread_id, "turnId": turn.id}
+                    )
+                    await turn.settled.wait()
+        except CodexRPCError, TimeoutError:
+            if self._turn is turn:
+                self._finish(turn, "cancelled")
+                await self.close()
+                self._emit(
+                    Error(code="forced_stop", message="Codex was stopped.", recoverable=True)
+                )
+
+    def respond(self, tool_use_id: str, answer: Answer) -> bool:
+        return False
+
+    def pending(self) -> list[str]:
+        return []
+
+    async def set_model(self, model: str) -> None:
+        if not any(option.value == model for option in self._models):
+            raise StartError("bad_request", "Choose a model from Codex's current list.")
+        self._model = model
+
+    async def close(self) -> None:
+        self._closing = True
+        await self._rpc.close()
+        if self._turn is not None:
+            self._turn.registered.set()
+            self._turn.settled.set()
+            self._turn = None
+
+    def _exit(self) -> None:
+        if not self._started or self._closing:
+            return
+        if self._turn is not None:
+            self._finish(self._turn, "error")
+        self._emit(Error(code="crashed", message="Codex disconnected.", recoverable=False))
+
+    @staticmethod
+    def _request(_id: int | str, method: str, _params: Object) -> Object | None:
+        if method in _APPROVAL_METHODS:
+            return {"decision": "decline"}
+        if method == "item/permissions/requestApproval":
+            return {"permissions": {}, "scope": "turn"}
+        return None
+
+    def _notification(self, method: str, data: Object) -> None:
+        turn = self._turn
+        if turn is None or self._closing or data.get("threadId") != self._thread_id:
+            return
+        if method in ("turn/started", "turn/completed"):
+            observed = _object(data.get("turn"))
+            turn_id = _identifier(observed.get("id"))
+            if not turn_id or (turn.id and turn_id != turn.id):
+                return
+            turn.id = turn_id
+            turn.registered.set()
+            if method == "turn/completed":
+                if isinstance(items := observed.get("items"), list):
+                    for item in items:
+                        self._item(turn, _object(item), completed=True)
+                status = _turn_status(observed.get("status"))
+                self._finish(turn, status, _count(observed.get("durationMs")))
+                if status == "error":
+                    self._emit(
+                        Error(
+                            code="bad_request", message="The Codex turn failed.", recoverable=False
+                        )
+                    )
+            return
+        if not turn.id or data.get("turnId") != turn.id:
+            return
+        if method == "thread/tokenUsage/updated":
+            self._usage(turn, _object(data.get("tokenUsage")))
+        elif method in ("item/started", "item/completed"):
+            self._item(turn, _object(data.get("item")), completed=method == "item/completed")
+        else:
+            self._delta(turn, method, data)
+
+    def _item(self, turn: _Turn, item: Object, *, completed: bool) -> None:
+        block_id = _identifier(item.get("id"))
+        if not block_id or block_id in turn.finalized:
+            return
+        started = _tool_start(item, block_id)
+        if started is not None and block_id not in turn.active_tools:
+            turn.active_tools.add(block_id)
+            self._emit(started)
+        if completed and (done := _finished_item(item, block_id)) is not None:
+            turn.finalized.add(block_id)
+            turn.active_tools.discard(block_id)
+            self._emit(done)
+
+    def _delta(self, turn: _Turn, method: str, data: Object) -> None:
+        block_id, text = _identifier(data.get("itemId")), _text(data.get("delta"))
+        if not block_id or not text or block_id in turn.finalized:
+            return
+        if method in ("item/agentMessage/delta", "item/plan/delta"):
+            self._emit(TextDelta(block_id=block_id, text=text))
+        elif method == "item/reasoning/summaryTextDelta":
+            self._emit(ThinkingDelta(block_id=block_id, text=text))
+
+    @staticmethod
+    def _usage(turn: _Turn, token_usage: Object) -> None:
+        last = _object(token_usage.get("last"))
+        cached = _count(last.get("cachedInputTokens"))
+        turn.usage = Usage(
+            input_tokens=max(0, _count(last.get("inputTokens")) - cached),
+            output_tokens=_count(last.get("outputTokens")),
+            cache_read_tokens=cached,
+            cache_creation_tokens=_count(last.get("cacheWriteInputTokens")),
+        )
+        context_window = _count(token_usage.get("modelContextWindow"))
+        if context_window:
+            turn.context_percent = min(
+                100, (100 * _count(last.get("totalTokens"))) // context_window
+            )
+
+    def _finish(self, turn: _Turn, status: TurnStatus, duration_ms: int = 0) -> None:
+        self._turn = None
+        turn.registered.set()
+        turn.settled.set()
+        for block_id in sorted(turn.active_tools):
+            self._emit(ToolDone(block_id=block_id, is_error=True, summary="Tool ended", preview=""))
+        self._emit(
+            TurnDone(
+                status=status,
+                usage=turn.usage,
+                context_percent=turn.context_percent,
+                duration_ms=duration_ms,
+            )
+        )

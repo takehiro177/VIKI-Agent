@@ -67,6 +67,7 @@ function WhoMark({ who }: { who: LiveNowWho }): ReactElement {
       model={who.model}
       size={14}
       {...(who.connection ? { connection: who.connection } : {})}
+      {...(who.provider ? { provider: who.provider } : {})}
     />
   );
 }
