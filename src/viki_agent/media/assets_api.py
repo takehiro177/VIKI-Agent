@@ -236,10 +236,28 @@ def asset_routes(
             if not permit.transferred:
                 release(permit)
 
+    async def document_text(request: Request, name: str) -> Response:
+        size = _length(request, MAX_DOCUMENT)
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > MAX_DOCUMENT:
+                return _failure("too_large", "Choose a document up to 10 MiB.", 413)
+            data.extend(chunk)
+        if size is not None and size != len(data):
+            raise AssetError("incomplete")
+        try:
+            text = await run_sync(extract_text, name, bytes(data))
+        except ValueError:
+            return _failure("no_text", "No readable text. Try a smaller text export.", 422)
+        return _json({"text": text}, 200)
+
     async def upload(request: Request) -> Response:
         async def work(permit: _MutationPermit) -> Response:
-            # No purpose is a chat attachment; exactly one `avatar` is an avatar's source image.
+            # A document is converted to editable text inside this intake slot.
+            # Only image uploads enter the asset store.
             purposes = request.headers.getlist(PURPOSE_HEADER)
+            if purposes == ["document-text"]:
+                return await document_text(request, _name(request))
             if purposes and purposes != ["avatar"]:
                 raise AssetError("invalid_purpose")
             # A chat attachment passes None: the service resolves its cap when called.
@@ -260,25 +278,6 @@ def asset_routes(
                     return _failure("too_large", _AVATAR_TOO_LARGE_MESSAGE, 413)
                 raise
             return _json(asdict(asset), 201)
-
-        return await intake(request, work)
-
-    async def document(request: Request) -> Response:
-        async def work(_permit: _MutationPermit) -> Response:
-            name = _name(request)
-            size = _length(request, MAX_DOCUMENT)
-            data = bytearray()
-            async for chunk in request.stream():
-                if len(data) + len(chunk) > MAX_DOCUMENT:
-                    return _failure("too_large", "Choose a document up to 10 MiB.", 413)
-                data.extend(chunk)
-            if size is not None and size != len(data):
-                raise AssetError("incomplete")
-            try:
-                text = await run_sync(extract_text, name, bytes(data))
-            except ValueError:
-                return _failure("no_text", "No readable text. Try a smaller text export.", 422)
-            return _json({"text": text}, 200)
 
         return await intake(request, work)
 
@@ -401,7 +400,6 @@ def asset_routes(
 
     return [
         Route("/api/v2/assets", upload, methods=["POST"]),
-        Route("/api/v2/document-text", document, methods=["POST"]),
         Route("/api/v2/attachment-capabilities", attachment_capabilities, methods=["GET"]),
         Route("/api/v2/assets/{asset_id}", read, methods=["GET"]),
         Route("/api/v2/assets/{asset_id}/remove", remove, methods=["POST"]),

@@ -180,7 +180,10 @@ def command_routes(
             ):
                 return _failure("invalid_page", "Check the paging for the send history.", 400)
             return _json(asdict(await runner.list(after=after, limit=int(limit))))
-        if raw_query:
+        # Only a continuation needs room for earlier messages. Ordinary command
+        # submissions retain their small streaming limit and strict schema.
+        continuing = raw_query == b"continue=1"
+        if raw_query and not continuing:
             return _failure("invalid_input", "Check the submission.", 400)
         if (
             request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -190,7 +193,6 @@ def command_routes(
             return _failure(
                 "invalid_representation", "Send the submission as uncompressed JSON.", 415
             )
-        continuing = request.url.path.endswith("/commands/continue")
         budget = MAX_CONTINUATION_BYTES if continuing else MAX_COMMAND_BODY_BYTES
         length = request.headers.get("content-length")
         if length is not None:
@@ -242,7 +244,6 @@ def command_routes(
         Route("/api/v2/sessions/{session_id}/target", endpoint, methods=["GET"]),
         Route("/api/v2/sessions/{session_id}/draft-command", endpoint, methods=["GET"]),
         Route("/api/v2/commands", endpoint, methods=["GET", "POST"]),
-        Route("/api/v2/commands/continue", endpoint, methods=["POST"]),
         Route("/api/v2/commands/{command_id}", endpoint, methods=["GET"]),
         Route("/api/v2/commands/{command_id}/submission", endpoint, methods=["GET"]),
     ]

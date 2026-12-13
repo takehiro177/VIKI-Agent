@@ -519,7 +519,7 @@ export function createBotUsageApi(token: string, fetchImpl: typeof fetch = fetch
   }
   return {
     async work(signal) {
-      const { status, body } = await request(`${base}/work`, signal);
+      const { status, body } = await request(`${base}/summary/7?view=work`, signal);
       if (
         status !== 200 ||
         !exact(body, ["workspace_id", "dates", "sessions", "omitted"]) ||

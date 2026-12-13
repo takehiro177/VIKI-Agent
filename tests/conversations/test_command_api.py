@@ -1053,10 +1053,12 @@ async def test_continuation_is_quoted_once_and_not_in_saved_message(rig) -> None
     app, client, _, manager, drivers, drafts = rig
     _, _, body = continuation_pair(manager, drafts)
     assert (await client.post(PATH, headers=WRITE, json=body)).status_code == 400
-    first = await client.post(PATH + "/continue", headers=WRITE, json=body)
+    for query in ("?continue=0", "?continue=1&continue=1", "?continue=1&extra=1"):
+        assert (await client.post(PATH + query, headers=WRITE, json=body)).status_code == 400
+    first = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
     assert first.status_code == 202
     await settle(app.state.commands)
-    assert (await client.post(PATH + "/continue", headers=WRITE, json=body)).status_code == 200
+    assert (await client.post(PATH + "?continue=1", headers=WRITE, json=body)).status_code == 200
     sent = [call for call in drivers[0].calls if call.startswith("send ")]
     assert len(sent) == 1
     assert sent[0].startswith("send What should we change?")
@@ -1094,7 +1096,7 @@ async def test_continuation_refuses_before_consuming_draft(rig, case) -> None:
         body["continuation"]["messages"][0]["tool"] = "extra"
     elif case == "too_long":
         body["continuation"]["messages"][0]["user"] = "x" * 1601
-    result = await client.post(PATH + "/continue", headers=WRITE, json=body)
+    result = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
     assert result.status_code in {400, 404, 409}
     assert drafts.get(SID).text == text
     assert not any(call.startswith("send ") for driver in drivers for call in driver.calls)
@@ -1103,7 +1105,7 @@ async def test_continuation_refuses_before_consuming_draft(rig, case) -> None:
 async def test_continuation_rejects_replay_truncation_before_consuming_the_draft(rig) -> None:
     app, client, _, manager, drivers, drafts = rig
     _, _, body = continuation_pair(manager, drafts, "a" * 16200)
-    response = await client.post(PATH + "/continue", headers=WRITE, json=body)
+    response = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
     assert response.status_code == 400
     assert app.state.commands.service.list().commands == []
     assert not drivers
@@ -1118,7 +1120,7 @@ async def test_continuation_reports_a_prompt_dispatch_refusal(rig, monkeypatch) 
         return False
 
     monkeypatch.setattr(target, "_start", refuse)
-    response = await client.post(PATH + "/continue", headers=WRITE, json=body)
+    response = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
     await settle(app.state.commands)
     assert response.status_code == 202
     assert not drivers
@@ -1143,10 +1145,10 @@ async def test_slow_continuation_returns_accepted_without_cancelling_or_resendin
     monkeypatch.setattr(Driver, "send", held_send)
     try:
         async with asyncio.timeout(30):
-            response = await client.post(PATH + "/continue", headers=WRITE, json=body)
+            response = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
             assert response.status_code == 202 and response.json()["state"] == "accepted"
             await sent.wait()
-            retry = await client.post(PATH + "/continue", headers=WRITE, json=body)
+            retry = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
             assert retry.status_code == 200 and retry.json()["state"] == "dispatching"
     finally:
         release.set()

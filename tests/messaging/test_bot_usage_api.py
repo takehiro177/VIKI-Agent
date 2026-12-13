@@ -164,9 +164,12 @@ async def test_refusal_order_success_and_shielded_capacity() -> None:
     workers: set[asyncio.Task[Any]] = set()
     foreign = {**READ, "Origin": "https://foreign.test"}
     refused = [
-        (f"{BASE}/work", {}, 401, "unauthorized"),
-        (f"{BASE}/work", foreign, 403, "forbidden_origin"),
-        (f"{BASE}/work?x=1", READ, 400, "invalid_input"),
+        (f"{BASE}/summary/7?view=work", {}, 401, "unauthorized"),
+        (f"{BASE}/summary/7?view=work", foreign, 403, "forbidden_origin"),
+        (f"{BASE}/summary/7?view=work&x=1", READ, 400, "invalid_input"),
+        (f"{BASE}/summary/7?view=work&view=work", READ, 400, "invalid_input"),
+        (f"{BASE}/summary/30?view=work", READ, 400, "invalid_input"),
+        (f"{BASE}/sessions/{SID}?view=work", READ, 400, "invalid_input"),
         (f"{BASE}/summary/7", {}, 401, "unauthorized"),
         (f"{BASE}/summary/7", {"Authorization": "Bearer wrong"}, 401, "unauthorized"),
         (f"{BASE}/sessions/{SID}", {}, 401, "unauthorized"),
@@ -189,7 +192,7 @@ async def test_refusal_order_success_and_shielded_capacity() -> None:
             response = await client.get(f"{BASE}/summary/30", headers=headers)
             assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
             assert response.json() == {"ok": "summary"}
-        work = await client.get(f"{BASE}/work", headers=READ)
+        work = await client.get(f"{BASE}/summary/7?view=work", headers=READ)
         assert work.status_code == 200 and work.json() == {"ok": "work"}
         assert work.headers["cache-control"] == "no-store"
         trace = await client.get(f"{BASE}/sessions/{SID}", headers=READ)

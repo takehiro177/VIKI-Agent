@@ -414,7 +414,7 @@ it("reads only a bounded series of recorded token counts for the Work tab", asyn
     .mockResolvedValueOnce(ok({ ...body, sessions: Array(513).fill(session) }));
   const api = createBotUsageApi("secret", request);
   expect(await api.work?.()).toEqual(body);
-  expect(request.mock.calls[0]?.[0]).toBe("/api/v2/bot-usage/work");
+  expect(request.mock.calls[0]?.[0]).toBe("/api/v2/bot-usage/summary/7?view=work");
   await expect(api.work?.()).rejects.toMatchObject({ code: "invalid_response" });
   await expect(api.work?.()).rejects.toMatchObject({ code: "invalid_response" });
 });

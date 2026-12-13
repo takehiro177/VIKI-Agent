@@ -536,9 +536,11 @@ async def test_interrupted_asset_stream_closes_before_returning_its_permit(
 
 def test_document_text_requires_window_and_does_not_create_an_asset(client: TestClient) -> None:
     body = b"%PDF-1.7\n<<>>stream\nBT (Review me) Tj ET\nendstream\n%%EOF"
-    url = "/api/v2/document-text"
-    headers = {**MUTATION, "x-file-name": "note.pdf"}
+    url = "/api/v2/assets"
+    headers = {**MUTATION, "x-file-name": "note.pdf", "x-viki-asset-purpose": "document-text"}
     assert client.post(url, content=body).status_code == 401
     assert client.post(url, headers=AUTH, content=body).status_code == 403
+    ambiguous = [*headers.items(), ("x-viki-asset-purpose", "avatar")]
+    assert client.post(url, headers=ambiguous, content=body).status_code == 400
     assert client.post(url, headers=headers, content=body).json() == {"text": "Review me"}
     assert client.post(url, headers=headers, content=b"bad").status_code == 422

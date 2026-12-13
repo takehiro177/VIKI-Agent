@@ -284,11 +284,12 @@ export function createAssetsApi(token: string, fetchImpl: typeof fetch = fetch):
   }
 
   async function documentText(file: File): Promise<string> {
-    const response = await fetchImpl("/api/v2/document-text", {
+    const response = await fetchImpl("/api/v2/assets", {
       method: "POST",
       headers: {
         authorization: `Bearer ${token}`,
         "x-file-name": encodedName(uploadName(file.name)),
+        "x-viki-asset-purpose": "document-text",
         "content-type": "application/octet-stream",
       },
       body: file,

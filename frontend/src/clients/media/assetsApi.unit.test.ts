@@ -387,3 +387,18 @@ test("provider attachment capabilities authenticate and reject unsafe or malform
   );
   await expect(unsafe.capabilities?.()).rejects.toMatchObject({ code: "invalid_response" });
 });
+
+test("extracting a document requests text without uploading an image asset", async () => {
+  const request = vi.fn(async () => Response.json({ text: "Review this" }));
+  const api = createAssetsApi("secret", request);
+  const file = new File(["Review this"], "note.txt");
+  expect(await api.documentText?.(file)).toBe("Review this");
+  expect(request).toHaveBeenCalledWith(
+    "/api/v2/assets",
+    expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({ "x-viki-asset-purpose": "document-text" }),
+      body: file,
+    }),
+  );
+});

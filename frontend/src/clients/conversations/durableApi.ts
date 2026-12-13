@@ -629,7 +629,7 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
         throw new DurableApiError(0, "too_large");
       const receipt = parseReceipt(
         await request(
-          continuation ? "/api/v2/commands/continue" : "/api/v2/commands",
+          continuation ? "/api/v2/commands?continue=1" : "/api/v2/commands",
           "POST",
           body,
         ),

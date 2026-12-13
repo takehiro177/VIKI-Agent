@@ -610,3 +610,18 @@ test("a save with no excerpts keeps the legacy body, which is how the service cl
   expect(body).toBe(JSON.stringify({ expected_revision: 2, text: "Text only" }));
   expect(body).not.toContain("parts");
 });
+
+test("continuations opt in on the command request and keep the existing receipt", async () => {
+  const send = fakeFetch(async () => json(receipt, 202));
+  const api = createDurableApi("secret", { fetch: send as typeof fetch });
+  const continuation = {
+    session_id: OTHER,
+    generation: GENERATION,
+    provider: "claude" as const,
+    messages: [{ user: "Question", assistant: "Earlier answer" }],
+  };
+  expect(await api.submitCommand({ ...input, continued: true }, continuation)).toEqual(receipt);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0]?.[0]).toBe("/api/v2/commands?continue=1");
+  expect(send.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ ...input, continuation }));
+});

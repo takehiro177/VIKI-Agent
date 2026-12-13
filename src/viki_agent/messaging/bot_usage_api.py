@@ -175,9 +175,11 @@ def bot_usage_routes(
     async def perform(request: Request) -> Response:
         days = request.path_params.get("days")
         if days is not None:
+            # The Work tab needs per-chat totals from the existing seven-day log.
+            # Only a full dashboard request should trigger transcript capture.
+            if request.scope.get("query_string"):
+                return _bounded(await run_sync(views.work))
             return _bounded(await run_sync(views.summary, _DAYS[days]))
-        if "session_id" not in request.path_params:
-            return _bounded(await run_sync(views.work))
         return _bounded(await run_sync(views.trace, request.path_params["session_id"]))
 
     async def safe_perform(request: Request) -> Response:
@@ -219,7 +221,7 @@ def bot_usage_routes(
         elif len(origins_given) > 1 or (origins_given and origins_given[0] not in origins):
             response = failure("forbidden_origin", "This origin is not allowed.", 403)
         elif (
-            not _headers(request)
+            not _headers(request, allowed_query=b"view=work" if days == "7" else b"")
             or (days is not None and days not in _DAYS)
             or (session_id is not None and not _UUID_RE.match(session_id))
         ):
@@ -230,7 +232,6 @@ def bot_usage_routes(
         return response
 
     return [
-        Route(BASE + "/work", endpoint, methods=["GET"]),
         Route(BASE + "/summary/{days}", endpoint, methods=["GET"]),
         Route(BASE + "/sessions/{session_id}", endpoint, methods=["GET"]),
     ]
