@@ -41,9 +41,12 @@ def note_history(root: Path, ref: str, *, limit: int = MAX_COMMITS) -> NoteHisto
         # `--` makes a ref such as `-n` a path, never an option, and `--literal-pathspecs` (a main
         # git option, so before the subcommand) makes it a plain path rather than a pathspec, so
         # `*`, `?` and `[...]` in a ref match nothing instead of walking past the name guard.
+        # Pin the repository to the vault, including a linked worktree's .git file.
+        # An enclosing project's commits do not belong in a note's history.
         with winproc.untrusted_git():
             output = winproc.git(
                 root,
+                "--git-dir=.git",
                 "--literal-pathspecs",
                 "log",
                 "-n",
