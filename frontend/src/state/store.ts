@@ -133,7 +133,17 @@ export class AppStore {
         before.seq > message.seq
       )
         return;
-      this.setView(message.session_id, { ...before, seq: message.seq, synced: true });
+      this.setView(message.session_id, {
+        ...before,
+        ...(message.data.provider === "codex"
+          ? {
+              provider: "codex",
+              codexModel: typeof message.data.model === "string" ? message.data.model : null,
+            }
+          : {}),
+        seq: message.seq,
+        synced: true,
+      });
       return;
     }
     const view = before ?? emptyView(message.session_id);

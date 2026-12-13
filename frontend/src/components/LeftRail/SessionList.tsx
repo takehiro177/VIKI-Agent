@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { SessionColor } from "../../clients/conversations/sessionMetadataApi";
+import { t } from "../../i18n/t";
 import type { SessionRow } from "../../protocol";
 import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
 import type { LiveNowState } from "../../state/liveNow";
@@ -283,10 +284,12 @@ export function SessionList({
             aria-label={`${SESSION_COLOR_LABELS[color]} color label`}
           />
         ) : null}
-        {started ? (
+        {started || session.provider === "codex" ? (
           <span className="t jp sess-title-chip">
             <span className="t-label">{rowTitle(session)}</span>
-            <span className="chip dim">Started by VIKI</span>
+            <span className="chip dim">
+              {session.provider === "codex" ? t("codex.agent") : "Started by VIKI"}
+            </span>
           </span>
         ) : (
           <span className="t jp">{rowTitle(session)}</span>
@@ -326,8 +329,12 @@ export function SessionList({
                 {...(newChatHere ? { newChatHere } : {})}
                 {...(live && menu
                   ? {
-                      onFork: () => menu.onFork(id),
-                      onOpenTranscript: () => menu.onOpenTranscript(id),
+                      ...(session.provider === "codex"
+                        ? {}
+                        : {
+                            onFork: () => menu.onFork(id),
+                            onOpenTranscript: () => menu.onOpenTranscript(id),
+                          }),
                       onClose: () => menu.onCloseSession(id),
                     }
                   : {})}
@@ -375,8 +382,12 @@ export function SessionList({
           // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard reaches the items themselves
           <div onClick={(event) => event.stopPropagation()}>
             <RowMenu
-              onFork={() => act(id, menu.onFork)}
-              onOpenTranscript={() => act(id, menu.onOpenTranscript)}
+              {...(session.provider === "codex"
+                ? {}
+                : {
+                    onFork: () => act(id, menu.onFork),
+                    onOpenTranscript: () => act(id, menu.onOpenTranscript),
+                  })}
               onClose={() => act(id, menu.onCloseSession)}
               archived={archived}
               // exactOptionalPropertyTypes: omit the key entirely rather than pass `undefined`.

@@ -40,6 +40,7 @@ from viki_agent import (
 )
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.app import diagnostics, window_icon
+from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.data_api import LocationsService, ResetService
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.app.exports import ExportService
@@ -934,6 +935,7 @@ def _serve_on(
         app_version=_app_version(),
         window_host=host,
         accounts=accounts,
+        codex_login=CodexLogin(cfg.data_dir),
     )
 
     def stop_magpie() -> None:

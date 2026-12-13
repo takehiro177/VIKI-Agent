@@ -32,6 +32,7 @@ interface Subscription {
   requestId: string | null;
   existingOnly: boolean;
   expectedModel?: string | null;
+  provider?: "codex";
 }
 
 const AUTH_REFUSED = 4401;
@@ -74,10 +75,17 @@ export class SocketClient {
   hasModelExpectation(sessionId: string): boolean {
     return this.tracked.get(sessionId)?.expectedModel !== undefined;
   }
+  hasProviderExpectation(sessionId: string): boolean {
+    return this.tracked.get(sessionId)?.provider === "codex";
+  }
   /** A confirmed barrier ends the first-open comparison; later reconnects use saved prefs. */
-  confirmSubscription(sessionId: string, requestId: string): void {
+  confirmSubscription(sessionId: string, requestId: string, existingOnly = false): void {
     const subscription = this.tracked.get(sessionId);
-    if (subscription?.requestId === requestId) delete subscription.expectedModel;
+    if (subscription?.requestId === requestId) {
+      if (existingOnly) subscription.existingOnly = true;
+      delete subscription.expectedModel;
+      delete subscription.provider;
+    }
   }
   connect(): void {
     if (this.closed || this.socket || this.timer !== null) return;
@@ -106,6 +114,7 @@ export class SocketClient {
     cursor: () => SessionCursor,
     existingOnly = false,
     expectedModel?: string | null,
+    provider?: "codex",
   ): void {
     const previous = this.tracked.get(sessionId);
     if (previous) {
@@ -124,6 +133,7 @@ export class SocketClient {
       requestId: null,
       existingOnly,
       ...(expectedModel !== undefined ? { expectedModel } : {}),
+      ...(provider ? { provider } : {}),
     };
     this.tracked.set(sessionId, subscription);
     if (this.open) this.subscribe(sessionId, subscription);
@@ -152,6 +162,7 @@ export class SocketClient {
       after_seq: cursor.seq,
       ...(cursor.generation ? { generation: cursor.generation } : {}),
       ...(subscription.existingOnly ? { existing_only: true } : {}),
+      ...(subscription.provider ? { provider: subscription.provider } : {}),
       ...(subscription.expectedModel !== undefined
         ? { expected_model: subscription.expectedModel }
         : {}),

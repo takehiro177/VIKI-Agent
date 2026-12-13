@@ -10,6 +10,9 @@ browsers installed. It runs on three platforms
 — Windows 11, macOS on Apple silicon, and desktop Linux with glibc 2.28 or later — on the user's
 Claude subscription login by default: same CLAUDE.md, skills, hooks and permissions as the terminal,
 except that a Bot session skips the vault's own instruction files (hard rule 4).
+An ordinary chat can instead run the installed Codex CLI over its stdio app-server protocol.
+The composer chooses the agent before starting a chat. A continuation with the other agent opens
+a new chat with an editable draft of recent messages.
 An explicitly selected model connection instead sends Claude Code's inference through the
 capability-authenticated loopback gateway (`llm/gateway.py`) to the user's configured endpoint.
 The gateway supports Chat Completions, Responses API and Anthropic Messages; Claude Code still
@@ -38,6 +41,10 @@ implemented one.
   `bot_usage_calls`) keeps token counts and ids per model call of Bot-owned sessions, copied from
   their transcripts without their text; it is not a transcript index (ADR-087). No ORM, transcript
   database or vector store.
+- Format 52 adds `codex_sessions`, which binds a VIKI chat id and its scope to the Codex thread
+  created for it. Store the binding before the first turn goes to Codex. Claude chats keep their
+  original ids and preferences. Read Codex transcript pages and titles through its app-server,
+  and keep message text out of the binding table.
 - Vault bootstrap and writes, and any optional private Git synchronization, require the validated
   per-vault services and policy gates. On Windows, macOS and Linux the app bootstraps a new or
   empty vault folder, and in an admitted ordinary vault it saves single notes and renames, moves,
@@ -74,6 +81,17 @@ implemented one.
   the model connection its profile pins as `runtime.model`; a routine run of that profile uses
   the native default model instead, an Agents › Profiles chat on that profile refuses to start,
   and the app's default model connection routes none of them (ADR-080).
+- **Codex:** start the stock, user-installed `codex app-server` through `winproc` on stdio.
+  Require a reported Codex CLI version of 0.166.0 or later. Sign-in uses `account/login/start`
+  on the owner's button press, with the authorized OpenAI URL opened in the system browser.
+  Codex owns its sign-in and transcripts under the app's private `<data>/codex` profile. VIKI
+  prepares the private directory, reads its account state and models over RPC and keeps native
+  credentials in Codex. This profile has its own sign-in. Bind only ordinary window chats to
+  Codex. Each launch rechecks its original workspace or single trusted code folder or worktree.
+  Request read-only for vault and chat-only sessions and workspace-write for a trusted code root.
+  Use Codex's denied escalation policy with command network access off and writable roots confined
+  to the selected code folder. Resume only the thread bound to the chat. No automatic retries or
+  respawns of a chat process, and no Claude launch settings or VIKI Agent CLI keys in Codex.
 - **Bundled Magpie:** `llm/magpie.py` supervises the pinned stock Magpie CLI and its dashboard.
   Magpie manages providers, routing groups, retries and failover behind the saved
   connection; pinning that connection does not pin its ultimate upstream provider or model.
@@ -483,7 +501,7 @@ route or control only once it is implemented and tested. The read and wire contr
   `@xterm/addon-unicode11` 0.9.0, pinned exactly in `frontend/package.json`, locked in
   `frontend/package-lock.json` and imported only under `frontend/src/components/Terminals/`, for
   the terminal tabs.
-- **CLI flags:** only those in `build_argv`, plus `login_argv`. No `--append-system-prompt`,
+- **Claude CLI flags:** only those in `build_argv`, plus `login_argv`. No `--append-system-prompt`,
   `--allowedTools`, `--disallowedTools`, `--strict-mcp-config`, `--max-turns`, `--bare`,
   `--setting-sources`, `--system-prompt`, `--agent`, `--agents`, and no permission-bypass
   flags. `--mcp-config` only as hard rule 4 allows; `--strict-mcp-config` only under hard rule 4's

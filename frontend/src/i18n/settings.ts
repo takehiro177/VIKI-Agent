@@ -35,7 +35,7 @@ export const catalog = defineCatalog({
     "settings.page.chat.desc":
       "Set defaults for new chats and choose how you speak to VIKI and hear replies.",
     "settings.page.providers.desc":
-      "Check Claude Code, which runs your chats. You can also connect a local or hosted model.",
+      "Set up Claude Code or Codex for chats, or connect a local or hosted model for Claude Code.",
     "settings.page.workspaces.desc":
       "Your vault holds your notes and is where chats start. Switch to another vault here.",
     "settings.page.bots.desc":

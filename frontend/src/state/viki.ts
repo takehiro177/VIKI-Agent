@@ -17,7 +17,7 @@ export interface Actions {
   openSession(sessionId: string): void;
   openExistingSession(sessionId: string): void;
   observeHistorySession?(sessionId: string): () => void;
-  newSession(sessionId?: string, expectedModel?: string | null): string;
+  newSession(sessionId?: string, expectedModel?: string | null, provider?: "codex"): string;
   prepareTarget(sessionId: string): Promise<{ session_id: string; generation: string } | null>;
   createFork(
     sourceId: string,
@@ -292,8 +292,11 @@ export function createViki(options: VikiOptions): Viki {
     if (message.request_id !== client.subscriptionId(id)) return;
     if (message.type === "session.open.refused") {
       const modelReviewRequired = message.data?.reason === "model_review_required";
+      const codexStart = client.hasProviderExpectation(id);
       if (
-        (modelReviewRequired ? !client.hasModelExpectation(id) : !existingOnly.has(id)) ||
+        (modelReviewRequired
+          ? !client.hasModelExpectation(id)
+          : !existingOnly.has(id) && !codexStart) ||
         !client.isCurrentConnection(client.connectionId) ||
         message.generation !== "" ||
         message.seq !== 0 ||
@@ -303,7 +306,7 @@ export function createViki(options: VikiOptions): Viki {
       )
         return;
       // A refused comparison waits for an explicit Reopen; reconnect must not retry it.
-      if (modelReviewRequired) client.untrack(id);
+      if (modelReviewRequired || codexStart) client.untrack(id);
       store.update(id, (v) => ({
         ...v,
         synced: false,
@@ -328,7 +331,11 @@ export function createViki(options: VikiOptions): Viki {
     }
     store.dispatch(message);
     if (message.type === "session.synced" && view(id)?.synced) {
-      client.confirmSubscription(id, message.request_id);
+      // After the Codex binding is committed, reconnect can only reattach. A missing binding
+      // cannot open a different provider or fabricate a replacement for the original thread.
+      const codex = message.data.provider === "codex" || client.hasProviderExpectation(id);
+      if (codex) existingOnly.add(id);
+      client.confirmSubscription(id, message.request_id, codex);
       const current = view(id);
       // A "busy" first page also leaves historyCursor undefined; only the explicit reload
       // button may retry it, never a resync (no automatic retry).
@@ -392,17 +399,18 @@ export function createViki(options: VikiOptions): Viki {
         return null;
       return receipt.data.target;
     },
-    newSession(id = crypto.randomUUID(), expectedModel) {
+    newSession(id = crypto.randomUUID(), expectedModel, provider) {
       explicit.add(id);
       tracked.add(id);
       store.update(id, (v) => ({
         ...v,
+        ...(provider ? { provider } : {}),
         historyCursor: null,
         ...(v.openRefused || expectedModel !== undefined
           ? { openRefused: null, synced: false }
           : {}),
       }));
-      client.track(id, cursorOf(id), existingOnly.has(id), expectedModel);
+      client.track(id, cursorOf(id), existingOnly.has(id), expectedModel, provider);
       store.update(id, (v) => ({ ...v, requestId: client.subscriptionId(id) }));
       return id;
     },

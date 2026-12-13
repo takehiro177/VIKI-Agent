@@ -13,7 +13,7 @@ from tests.persistence.test_storage import (
     _after_step_46,
     _after_step_48,
     _after_step_49,
-    _after_step_50,
+    _after_steps_50_to_52,
     _downgrade_session_labels,
 )
 from tests.persistence.test_storage_roots import _code, _id, _race, _root, _store
@@ -59,10 +59,10 @@ def _rows(connection: sqlite3.Connection) -> dict[str, list[Any]]:
 
 def test_fresh_store_has_schema20_roots_and_byte_bound(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    assert storage.SCHEMA_VERSION == 51 and storage.JEV_SCHEMA_STEP == 19
+    assert storage.SCHEMA_VERSION == 52 and storage.JEV_SCHEMA_STEP == 19
     store.put_session_root(_root(1))
     with contextlib.closing(sqlite3.connect(store.path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='session_roots'"
         ).fetchone() == (storage.ROOT_SCHEMAS_V20["session_roots"],)
@@ -92,13 +92,13 @@ def test_v19_migration_preserves_all_rows_and_a_validated_backup(tmp_path: Path)
             "SELECT sql FROM sqlite_schema WHERE name='session_roots'"
         ).fetchone() == (storage.ROOT_SCHEMAS["session_roots"],)
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
         # Step 24 also moves v19's jev_* rows (none here) into its six decision_* tables, and
         # step 25 adds the proposal table.
         assert _rows(connection) == {
             **{
                 name: rows
-                for name, rows in _after_step_50(
+                for name, rows in _after_steps_50_to_52(
                     _after_step_49(_after_step_48(_after_step_46(before)))
                 ).items()
                 if name not in storage.JEV_SCHEMAS
@@ -133,7 +133,7 @@ def test_v19_migration_preserves_all_rows_and_a_validated_backup(tmp_path: Path)
         assert saved.execute("PRAGMA user_version").fetchone() == (21,)
         assert _rows(saved) == before
     # Each step from 19 through the current schema backs up its source version.
-    assert len(list(tmp_path.glob("*backup*"))) == 32
+    assert len(list(tmp_path.glob("*backup*"))) == 33
     assert _code(lambda: _old_version_connection(store)) == "incompatible"
 
 

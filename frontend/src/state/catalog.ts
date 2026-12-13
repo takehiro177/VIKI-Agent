@@ -58,6 +58,7 @@ const SESSIONS_STATES: readonly string[] = ["ready", "partial", "error"];
 const SESSIONS_REASONS: readonly string[] = [
   "",
   "time_budget",
+  "scan_budget",
   "read_failed",
   "project_unreadable",
 ];
@@ -92,6 +93,7 @@ function isSessionRow(value: unknown): boolean {
     typeof row.modified === "string" &&
     typeof row.cli_version === "string" &&
     typeof row.other === "boolean" &&
+    (row.provider === undefined || row.provider === "claude" || row.provider === "codex") &&
     (row.bot === undefined || typeof row.bot === "boolean") &&
     (row.bot_id === undefined || row.bot_id === null || typeof row.bot_id === "string") &&
     (row.bot_role === undefined || row.bot_role === null || BOT_ROLES.includes(row.bot_role))

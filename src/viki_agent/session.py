@@ -71,7 +71,10 @@ from viki_agent.drivers.claude.driver import (
     DriverConfig,
 )
 from viki_agent.drivers.claude.no_tools import hooks as deny_every_tool
+from viki_agent.drivers.codex.driver import CodexDriver
+from viki_agent.drivers.codex.transport import find_cli as find_codex_cli
 from viki_agent.events import (
+    AgentProvider,
     BackgroundChanged,
     CodeCopy,
     Error,
@@ -101,7 +104,7 @@ from viki_agent.profiles.profile_capabilities import steer_supported
 from viki_agent.protection import ProtectionError
 from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MODEL_UNSPECIFIED, AppState, Prefs
-from viki_agent.storage import StateError
+from viki_agent.storage import CodexSessionRow, StateError
 from viki_agent.turn_input import (
     MAX_TEXT_BYTES,
     Attachment,
@@ -432,8 +435,12 @@ class SessionActor:
         account: str | None = None,
         account_resolver: AccountResolver | None = None,
         worker_resolver: WorkerResolver | None = None,
+        provider: AgentProvider = "claude",
+        codex_history_thread: str | None = None,
     ) -> None:
         self.session_id = session_id
+        self.provider: AgentProvider = provider
+        self.codex_history_thread = codex_history_thread
         # The Claude account this chat was created with ("default" or an account id), or None;
         # kept here, not in the launch, like `_agent_cli`. Only a new launch reads it: a resume
         # or fork runs on the home holding its transcript (`_account_resolver`).
@@ -744,7 +751,11 @@ class SessionActor:
         except StateError as exc:
             self.report_state_error(exc)
             return False
-        if self._launch.resume and (holder := await self._holder(self.session_id)):
+        if (
+            self.provider == "claude"
+            and self._launch.resume
+            and (holder := await self._holder(self.session_id))
+        ):
             self._emit(SessionBlocked(reason="live_elsewhere", holder=holder))
             return False
         worker: WorkerLaunch | None = None
@@ -1022,7 +1033,9 @@ class SessionActor:
         ):
             await self._retire_captured(driver, token)
             return False
-        started = replace(started, additional_folders=list(add_dirs), code_copy=code_copy)
+        started = replace(
+            started, additional_folders=list(add_dirs), code_copy=code_copy, provider=self.provider
+        )
         self.started = started
         if self._readiness is not None and not started.model.startswith(PREFIX):
             # open() returned: the driver's billing gate accepted the initialize reply's account
@@ -1546,6 +1559,9 @@ class SessionActor:
         async with self._lock:
             self._guard(expected_generation, current)
             self._guard_profile_controls()
+            if self.provider == "codex" and model.startswith(PREFIX):
+                self._emit(Error(code="bad_request", message=MSG_MODEL, recoverable=True))
+                return
             try:
                 self.register(model=model)
             except StateError as exc:
@@ -1567,6 +1583,11 @@ class SessionActor:
                 self.report_state_error(
                     exc, message=MSG_MODEL_NOT_SAVED if self._driver is not None else None
                 )
+                return
+            if self.provider == "codex":
+                if self.started is not None:
+                    self.started = replace(self.started, model=model)
+                self._emit(Status(model=model))
 
     def set_effort(
         self,
@@ -2246,6 +2267,55 @@ class SessionManager:
 
     def get(self, session_id: str) -> SessionActor | None:
         return self._actors.get(session_id)
+
+    def open_codex(
+        self, binding: CodexSessionRow, *, root: RootResolver, home: Path
+    ) -> SessionActor:
+        """Attach a committed Codex binding with its own admitted root and driver."""
+        session_id = binding["session_id"]
+        actor = self._actors.get(session_id)
+        if actor is not None:
+            if actor.provider != "codex":
+                raise StateError("conflict")
+            return actor
+
+        def make_driver(launch: Launch, prefs: Prefs, emit: Callable[[Event], None]) -> AgentDriver:
+            record = self._state.store.codex_session(session_id)
+            if record is None or launch.cwd is None:
+                raise StartError("bad_request", "This Codex chat is unavailable.")
+            cli = find_codex_cli()
+            if cli is None:
+                raise StartError("bad_request", "Install Codex CLI and check Settings › Providers.")
+            return CodexDriver(
+                cli,
+                launch.cwd,
+                home=home,
+                model=prefs.model,
+                thread_id=record["thread_id"],
+                save_thread=functools.partial(self._state.store.bind_codex_thread, session_id),
+                emit=emit,
+                writable=binding["rooted"],
+            )
+
+        async def check_root(target: str) -> None:
+            await root(target)
+
+        actor = SessionActor(
+            session_id,
+            Launch(session_id),
+            state=self._state,
+            make_driver=make_driver,
+            admit=lambda actor: actor.live or len(self.live()) < self._max_live(),
+            max_live=lambda: self._max_live(),
+            holder=self._find_holder,
+            root_resolver=root,
+            root_context=check_root,
+            provider="codex",
+            codex_history_thread=binding["thread_id"],
+        )
+        actor._observer = self._observer
+        self._actors[session_id] = actor
+        return actor
 
     def open(
         self, session_id: str, *, profile: bool | None = None, agent_cli: bool = False

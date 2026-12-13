@@ -68,6 +68,7 @@ from viki_agent.app import folder_dialog
 from viki_agent.app.agent_api import agent_routes
 from viki_agent.app.agent_changes import AgentChangeError, AgentChanges
 from viki_agent.app.agent_grants import AgentGrants
+from viki_agent.app.codex_login import CodexLogin, codex_login_routes
 from viki_agent.app.data_api import LocationsService, ResetService, data_routes
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.app.diagnostics_api import diagnostics_routes
@@ -140,6 +141,7 @@ from viki_agent.conversations.between_chats import between_chats
 from viki_agent.conversations.between_chats_api import between_chats_routes
 from viki_agent.conversations.chat_archives import ConversationArchiveService
 from viki_agent.conversations.chat_archives_api import conversation_archive_routes
+from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.command_api import command_routes
 from viki_agent.conversations.command_runtime import CommandRunner, storage_call
 from viki_agent.conversations.commands import CommandService
@@ -191,7 +193,7 @@ from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
 from viki_agent.events import OtherSession, SessionStarted, VaultSessions
 from viki_agent.llm.api import connection_routes
-from viki_agent.llm.connections import Connections
+from viki_agent.llm.connections import PREFIX, Connections
 from viki_agent.llm.gateway import Gateway
 from viki_agent.llm.magpie import Magpie
 from viki_agent.llm.magpie_api import magpie_routes
@@ -247,10 +249,11 @@ from viki_agent.session import (
     SessionManager,
     WorkerLaunch,
     _finish_cleanup,
+    now_iso,
 )
 from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MAX_MODEL_BYTES, MODEL_UNSPECIFIED, Prefs
-from viki_agent.storage import SessionStore, StateError, check_file
+from viki_agent.storage import CodexSessionRow, SessionStore, StateError, check_file
 from viki_agent.vault_storage import VaultBootstrap
 from viki_agent.vaults.capture_api import capture_routes
 from viki_agent.vaults.capture_suggest import CaptureSuggester
@@ -342,6 +345,7 @@ MAX_APP_SOCKET_COMMANDS = 64
 MAX_SOCKET_RECEIPTS = 1024
 MAX_OUTBOUND_BYTES = 4 << 20
 MAX_HISTORY_BYTES = 2 << 20
+MAX_CODEX_BINDINGS = 4096
 SOCKET_WRITE_TIMEOUT_S = 5.0
 # Every bounded vault-lease wait: the vault clients abort at 15 s, so a lease refused at
 # 10 s reaches the user as a typed `vault_locked`, not a timeout over a write that may land.
@@ -449,6 +453,8 @@ def _valid_field(name: str, value: Any) -> bool:
         return type(value) is int and 1 <= value <= 9_999_999
     if name in {"allow", "existing_only"}:
         return isinstance(value, bool)
+    if name == "provider":
+        return value in ("claude", "codex")
     if name == "ui":  # a window's nonce, as `window_host.WindowHost.spawn` records it
         return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
     if name == "expected_model":
@@ -972,6 +978,7 @@ def create_app(
     window_host: WindowHost | None = None,
     update_check_s: tuple[float, float] = (UPDATE_FIRST_S, UPDATE_EVERY_S),
     accounts: ClaudeAccounts | None = None,
+    codex_login: CodexLogin | None = None,
 ) -> Starlette:
     """The app. The services for settings, workspaces and bootstrap, readiness, checks,
     diagnostics and data are optional and keyword-only, and each registers its route list only
@@ -991,7 +998,8 @@ def create_app(
     runs `run_update_checks` on `update_check_s` (first, every) seconds. With `accounts`, every
     spawn runs on the Claude account `accounts.ClaudeAccounts` resolves
     (`manager.bind_accounts`), a new chat's prefs route takes its account, a sign-in can name
-    one, and the capabilities list them."""
+    one, and the capabilities list them. `codex_login` and `workspaces` enable Codex for the
+    window's ordinary chats."""
     if config.vault is None:
         # The launcher replaces `vault` with the active workspace's working directory before it
         # gets here, and every scope, transcript folder and rails read is derived from it. No
@@ -1013,6 +1021,8 @@ def create_app(
     # Claude Code's own homes, which every Bot session's and worker chat's fence and guard keep.
     claude_homes = claude_code_homes(config.claude_home, accounts.extra_homes if accounts else ())
     magpie = Magpie(config.data_dir, host=window_host, opener=opener)
+    codex_enabled = codex_login is not None and workspaces is not None
+    codex_history = CodexConversations(config.data_dir)
     hub = _VaultHub(live=lambda: [actor.session_id for actor in manager.live()])
     background: set[asyncio.Task[None]] = set()
     # Bot learning (ADR-087, ADR-088): built with the vault services below, when there are any.
@@ -1346,6 +1356,8 @@ def create_app(
         if window_host is not None:
             # The desktop app checks for updates, so only a hosted window offers the check.
             caps = dataclasses.replace(caps, features={**caps.features, "updates": True})
+        if codex_enabled:
+            caps = dataclasses.replace(caps, features={**caps.features, "codex": True})
         if accounts is not None:
             # The accounts chats can run on, with no path: one stat per account folder.
             claude = dataclasses.replace(caps.provider["claude"], accounts=tuple(accounts.views()))
@@ -1876,6 +1888,31 @@ def create_app(
         if not _bearer_ok(request, token):
             return _unauthorized()
         listing = await asyncio.to_thread(catalog.list_sessions)
+        if codex_enabled:
+            try:
+                bindings = await run_sync(
+                    manager.app_state.store.codex_sessions, scope, MAX_CODEX_BINDINGS + 1
+                )
+            except StateError:
+                if listing.state == "ready":
+                    listing = dataclasses.replace(listing, state="error", reason="read_failed")
+            else:
+                codex_rows = await codex_history.listing(bindings[:MAX_CODEX_BINDINGS])
+                if codex_rows:
+                    ids = {row.session_id for row in codex_rows}
+                    listing = dataclasses.replace(
+                        listing,
+                        sessions=sorted(
+                            [row for row in listing.sessions if row.session_id not in ids]
+                            + codex_rows,
+                            key=lambda row: row.modified,
+                            reverse=True,
+                        ),
+                    )
+                if len(bindings) > MAX_CODEX_BINDINGS and listing.state == "ready":
+                    listing = dataclasses.replace(
+                        listing, state="partial", reason="scan_budget", omitted=1
+                    )
         if bots is not None:
             owners = await storage_call(bots.session_owners)
             listing = dataclasses.replace(
@@ -1947,16 +1984,71 @@ def create_app(
         body = _dumps(payload)
         return Response(body, status_code=200, media_type="application/json")
 
+    def _attach_codex(binding: CodexSessionRow) -> SessionActor:
+        if not codex_enabled or workspaces is None or binding["scope"] != scope:
+            raise SessionTargetUnavailable
+        workspace_service = workspaces
+
+        def launch_root() -> Path:
+            active = workspace_service.resolve_active()
+            workspace = active.workspace
+            if active.cwd != vault:
+                raise StartError("bad_request", "This Codex chat's folder has changed.")
+            try:
+                if active.chat_only:
+                    protection.require_private_directory(active.cwd)
+                    info = active.cwd.stat()
+                    if f"{info.st_dev}:{info.st_ino}" == workspace.root.physical_id:
+                        return active.cwd
+                else:
+                    current = (
+                        workspace_service.get(workspace.workspace_id)
+                        if workspace.persistent
+                        else workspace
+                    )
+                    if workspace_service.current_root(current) == workspace.root:
+                        return active.cwd
+            except OSError, ProtectionError, WorkspaceError:
+                pass
+            raise StartError("bad_request", "This Codex chat's folder is unavailable.")
+
+        async def resolve(session_id: str) -> Path:
+            if not binding["rooted"]:
+                return await asyncio.to_thread(launch_root)
+            if session_roots is not None:
+                row = await run_sync(manager.app_state.store.get_session_root, session_id)
+                if row is not None and not row.get("additional_roots"):
+                    root = await session_roots.resolve(session_id)
+                    if root is not None:
+                        return root
+            raise StartError("bad_request", "Codex needs this chat's trusted project or worktree.")
+
+        return manager.open_codex(binding, root=resolve, home=config.data_dir / "codex")
+
     async def _actor_for(
         session_id: str,
         *,
         start_if_new: bool,
         existing_only: bool = False,
         expected_model: object = MODEL_UNSPECIFIED,
+        provider: events.AgentProvider | None = None,
     ) -> SessionActor:
+        def check_provider(actor: SessionActor) -> SessionActor:
+            if provider is not None and provider != actor.provider:
+                raise SessionTargetUnavailable
+            return actor
+
         actor = manager.get(session_id)
         if actor is not None:
-            return actor
+            return check_provider(actor)
+        if workspaces is not None:
+            binding = await run_sync(manager.app_state.store.codex_session, session_id)
+            if binding is not None:
+                if provider == "claude":
+                    raise SessionTargetUnavailable
+                return _attach_codex(binding)
+        if provider == "codex" and (not codex_enabled or existing_only):
+            raise SessionTargetUnavailable
         if existing_only:
             try:
                 exists, profile = await asyncio.to_thread(
@@ -2002,7 +2094,17 @@ def create_app(
         # unknown id would each make their own actor, and the second silently orphans the first.
         actor = manager.get(session_id)
         if actor is not None:
-            return actor
+            return check_provider(actor)
+        if provider == "codex":
+            if exists or origin is not None or labelled:
+                raise SessionTargetUnavailable
+            model = expected_model if isinstance(expected_model, str) else None
+            if model and model.startswith(PREFIX):
+                raise SessionTargetUnavailable
+            binding = manager.app_state.store.create_codex_session(
+                session_id, scope, model, now_iso()
+            )
+            return _attach_codex(binding)
         if origin == "profile":
             if profile_launch is None:
                 raise StateError("corrupt")
@@ -2034,6 +2136,12 @@ def create_app(
         def read() -> tuple[bool, bool]:
             require_private_store(manager.app_state.store)
             manager.app_state.store.get_settings()  # prove the admitted store still answers
+            if workspaces is not None:
+                row = manager.app_state.store.codex_session(session_id)
+                if row is not None:
+                    if row["scope"] == scope:
+                        return row["thread_id"] is not None, False
+                    raise SessionTargetUnavailable
             return existing_session_source(
                 manager.app_state.store, catalog, profile_launch, session_id
             )
@@ -2150,6 +2258,7 @@ def create_app(
                     start_if_new=not bool(msg.get("generation")),
                     existing_only=existing_only,
                     expected_model=expected_model,
+                    provider=msg.get("provider"),
                 )
                 if expected_model is not MODEL_UNSPECIFIED:
                     actor.register(expected_model=expected_model)
@@ -2165,6 +2274,9 @@ def create_app(
                     return
                 raise
             except StateError as exc:
+                if msg.get("provider") == "codex":
+                    refuse("unavailable" if exc.code == "conflict" else "storage_unavailable")
+                    return
                 if expected_model is not MODEL_UNSPECIFIED:
                     refuse("model_review_required")
                     return
@@ -2206,6 +2318,11 @@ def create_app(
                             "seq": actor.seq,
                             "data": {},
                         }
+                        if actor.provider == "codex":
+                            synced["data"] = {
+                                "provider": "codex",
+                                "model": manager.app_state.launch_prefs(sid).model,
+                            }
                         recovery = actor.recovery(msg.get("generation"), msg.get("after_seq", 0))
                         frames = [{**env, "request_id": request_id} for env in recovery] + [synced]
                         size = sum(len(_dumps(frame)) for frame in frames)
@@ -2224,6 +2341,9 @@ def create_app(
                             break
                         space_available.clear()
                         await space_available.wait()
+            except StateError:
+                refuse("storage_unavailable")
+                return
             except TimeoutError, TypeError, ValueError, RecursionError:
                 require_resync()
                 return
@@ -2246,12 +2366,20 @@ def create_app(
                 return
             data: dict[str, Any]
             try:
-                page = await asyncio.to_thread(
-                    catalog.history,
-                    actor.history_source,
-                    before_uuid=msg.get("before_uuid"),
-                    until=actor.since,
-                )
+                if actor.provider == "codex":
+                    page = await codex_history.page(
+                        actor.codex_history_thread,
+                        actor.generation,
+                        before_uuid=msg.get("before_uuid"),
+                        until=actor.since or now_iso(),
+                    )
+                else:
+                    page = await asyncio.to_thread(
+                        catalog.history,
+                        actor.history_source,
+                        before_uuid=msg.get("before_uuid"),
+                        until=actor.since,
+                    )
                 data = _history_data(page, expects_transcript=actor.transcript_expected)
             except Exception:
                 data = {"events": [], "next_before_uuid": None, "error": "unavailable"}
@@ -2325,8 +2453,20 @@ def create_app(
                 return manager.get(sid) is actor
 
             guard: dict[str, Any] = {"expected_generation": generation, "current": current}
+            if actor.provider == "codex" and kind in {
+                "session.fork",
+                "session.set_mode",
+                "session.set_effort",
+            }:
+                return receipt(msg, "rejected", "invalid_command")
             if kind == "session.fork":
                 exists = await asyncio.to_thread(catalog.exists, msg["fork_id"])
+                if (
+                    workspaces is not None
+                    and await run_sync(manager.app_state.store.codex_session, msg["fork_id"])
+                    is not None
+                ):
+                    return receipt(msg, "rejected", "conflict")
                 origin = await asyncio.to_thread(manager.app_state.store.session_origin, sid)
                 if (
                     not current()
@@ -2850,7 +2990,11 @@ def create_app(
                 try:
                     await manager.close_all()
                 finally:
-                    await magpie.close()
+                    try:
+                        if codex_login is not None:
+                            await codex_login.close()
+                    finally:
+                        await magpie.close()
                 await tasks.close()
                 await session_temp_purge  # a thread: it finishes rather than cancels
                 if draft_workers:
@@ -2916,6 +3060,8 @@ def create_app(
 
     origins = ORIGINS | (DEV_ORIGINS if dev else frozenset())
     routes.extend(magpie_routes(magpie, authorized=authorized, origins=origins))
+    if codex_enabled and codex_login is not None:
+        routes.extend(codex_login_routes(codex_login, authorized=authorized, origins=origins))
 
     def own_transcript(session_id: str) -> tuple[str, str | None]:
         """The tool-sources lookup's resolver. The chips ask about the open chat's own turns,
@@ -3292,7 +3438,9 @@ def create_app(
         session_roots = SessionRoots(
             manager.app_state.store,
             workspaces,
-            exists=catalog.exists,
+            exists=lambda sid: (
+                catalog.exists(sid) or manager.app_state.store.codex_session(sid) is not None
+            ),
             actor=manager.get,
             ticked=settings.workspace_ids if settings is not None else tuple,
             shared_folder=project_service.shared_folder,

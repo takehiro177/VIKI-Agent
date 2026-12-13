@@ -1,0 +1,35 @@
+.agent-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--s0);
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  color: var(--t1);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.agent-chip:focus-visible {
+  outline: 1px solid var(--or);
+  outline-offset: 2px;
+}
+
+.agent-chip:disabled {
+  color: var(--t3);
+  cursor: default;
+}
+
+.agent-chip-caret {
+  color: var(--t3);
+}
+
+@container conversation (max-width: 420px) {
+  .agent-chip > span:not(.agent-chip-caret) {
+    display: none;
+  }
+}

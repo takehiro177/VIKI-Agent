@@ -1,0 +1,446 @@
+"""The Codex adapter over VIKI's in-process replay pipe, without a provider account."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+import pytest
+
+from viki_agent import protection, winproc
+from viki_agent.drivers.base import StartError
+from viki_agent.drivers.codex.driver import CodexDriver, history_events
+from viki_agent.drivers.codex.transport import (
+    MIN_VERSION,
+    CodexRPC,
+    CodexRPCError,
+    find_cli,
+    list_models,
+    read_account,
+)
+from viki_agent.events import Event, TextDelta, TextDone, ToolDone, TurnDone
+
+from replay import Entry, FakeChild, FakeSpawner, Frame, expect, out
+
+HANG_GUARD_S = 30
+THREAD = "018d1234-7777-7999-8aaa-123456789012"
+TURN = "018d1234-7777-7999-8aaa-123456789013"
+
+
+def _spawn(monkeypatch: pytest.MonkeyPatch, script: list[Entry], root: Path) -> FakeSpawner:
+    spawner = FakeSpawner(script)
+    private_parent = root / "data"
+    protection.create_private_directory(private_parent)
+
+    async def start(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str]) -> FakeChild:
+        assert list(argv) == [str(root / "codex.exe"), "app-server"]
+        assert cwd == private_parent
+        assert env["CODEX_HOME"] == str(private_parent / "codex")
+        assert "VIKI_AGENT_KEY" not in env
+        assert "OPENAI_API_KEY" not in {name.upper() for name in env}
+        assert "CODEX_ACCESS_TOKEN" not in {name.upper() for name in env}
+        protection.require_private_directory(private_parent / "codex")
+        return await spawner(argv, cwd, env)
+
+    monkeypatch.setenv("VIKI_AGENT_KEY", "inherited-test-key")
+    monkeypatch.setenv("openai_api_key", "inherited-test-key")
+    monkeypatch.setenv("CODEX_ACCESS_TOKEN", "inherited-test-key")
+    monkeypatch.setenv("CODEX_HOME", str(root / "ignored"))
+    monkeypatch.setattr(winproc, "spawn", start)
+    return spawner
+
+
+def _reply(id: int, result: Frame) -> Entry:
+    return out({"id": id, "result": result})
+
+
+def _call(id: int, method: str) -> Entry:
+    return expect({"id": id, "method": method})
+
+
+def _notify(method: str, **params: object) -> Entry:
+    return out({"method": method, "params": params})
+
+
+def _hello(root: Path, version: str = MIN_VERSION) -> list[Entry]:
+    return [
+        _call(1, "initialize"),
+        _reply(
+            1,
+            {
+                "userAgent": f"viki-agent/{version} (synthetic)",
+                "codexHome": str(root / "data" / "codex"),
+            },
+        ),
+        expect({"method": "initialized"}),
+    ]
+
+
+def _setup(root: Path) -> list[Entry]:
+    return [
+        *_hello(root),
+        _call(2, "account/read"),
+        _reply(2, {"account": {"type": "chatgpt"}, "requiresOpenaiAuth": True}),
+        _call(3, "model/list"),
+        _reply(3, {"data": [{"model": "gpt-x"}, {"model": "gpt-y"}], "nextCursor": None}),
+    ]
+
+
+def _start_result(cwd: Path, sandbox: Frame | None = None) -> Frame:
+    return {
+        "thread": {"id": THREAD, "cwd": str(cwd)},
+        "cwd": str(cwd),
+        "model": "gpt-x",
+        "sandbox": {"type": "readOnly", "networkAccess": False} if sandbox is None else sandbox,
+        "approvalPolicy": "never",
+    }
+
+
+async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        *_setup(tmp_path),
+        _call(4, "thread/start"),
+        _reply(4, _start_result(tmp_path)),
+        _call(5, "turn/start"),
+        _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+        _notify(
+            "item/agentMessage/delta", threadId="elsewhere", turnId=TURN, itemId="a", delta="wrong"
+        ),
+        _notify("item/agentMessage/delta", threadId=THREAD, turnId=TURN, itemId="a", delta="Hi"),
+        _notify(
+            "item/completed",
+            threadId=THREAD,
+            turnId=TURN,
+            item={"type": "agentMessage", "id": "a", "text": "Hi there"},
+        ),
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        _reply(5, {"turn": {"id": TURN}}),
+        _call(6, "turn/start"),
+        _notify("turn/completed", threadId=THREAD, turn={"id": "second", "status": "completed"}),
+        _reply(6, {"turn": {"id": "second"}}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    saved: list[str] = []
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model="gpt-x",
+        thread_id=None,
+        save_thread=saved.append,
+        emit=events.append,
+    )
+    try:
+        started = await driver.open()
+        assert started.model == "gpt-x"
+        assert saved == []  # The CLI's new thread is not yet materialized.
+        await driver.send("hello")
+        assert saved == [THREAD]
+        assert not driver.busy
+        assert events[0] == TextDelta(block_id="a", text="Hi")
+        assert events[1] == TextDone(block_id="a", text="Hi there")
+        assert isinstance(events[2], TurnDone) and events[2].status == "success"
+        with pytest.raises(StartError):
+            await driver.set_model("invented-model")
+        await driver.set_model("gpt-y")
+        await driver.send("continue")
+    finally:
+        await driver.close()
+    child = spawner.children[0]
+    seen = child.process.replayer.seen
+    assert seen[4]["params"]["sandbox"] == "read-only"
+    assert seen[4]["params"]["config"]["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
+    assert seen[4]["params"]["config"]["features"]["hooks"] is False
+    if sys.platform == "win32":
+        assert seen[4]["params"]["config"]["windows"] == {"sandbox": "unelevated"}
+        assert seen[4]["params"]["config"]["features"]["prefer_mxc"] is True
+    assert seen[5]["params"]["model"] == "gpt-x"
+    assert seen[5]["params"]["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+    assert seen[6]["params"]["model"] == "gpt-y"
+    assert child.released and not child.killed
+
+
+async def test_codex_resume_checks_native_folder_before_it_can_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    different = tmp_path / "other"
+    different.mkdir()
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/read"),
+            _reply(4, {"thread": {"id": THREAD, "cwd": str(different)}}),
+        ],
+        tmp_path,
+    )
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD,
+        save_thread=lambda _id: pytest.fail("should not write"),
+        emit=lambda _event: None,
+    )
+    with pytest.raises(StartError, match="different folder"):
+        await driver.open()
+    child = spawner.children[0]
+    assert child.process.replayer.seen[-1]["method"] == "thread/read"
+    assert child.released
+
+
+async def test_codex_never_resumes_a_missing_saved_thread_as_new(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/read"),
+            out({"id": 4, "error": {"code": -32600, "message": "provider detail"}}),
+        ],
+        tmp_path,
+    )
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD,
+        save_thread=lambda _id: pytest.fail("should not replace"),
+        emit=lambda _event: None,
+    )
+    with pytest.raises(StartError) as raised:
+        await driver.open()
+    assert raised.value.code == "transcript_missing"
+    assert "provider detail" not in raised.value.message
+    assert spawner.children[0].process.replayer.seen[-1]["method"] == "thread/read"
+
+
+async def test_codex_refuses_an_unsafe_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(tmp_path, {"type": "dangerFullAccess"})),
+        ],
+        tmp_path,
+    )
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: pytest.fail("should not write"),
+        emit=lambda _: None,
+    )
+    with pytest.raises(StartError, match="permissions"):
+        await driver.open()
+    assert spawner.children[0].released
+
+
+async def test_codex_stops_by_native_turn_id_and_declines_escalation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    permissions = {
+        "type": "workspaceWrite",
+        "writableRoots": [],
+        "networkAccess": False,
+        "excludeTmpdirEnvVar": True,
+        "excludeSlashTmp": True,
+    }
+    script = [
+        *_setup(tmp_path),
+        _call(4, "thread/start"),
+        _reply(4, _start_result(tmp_path, permissions)),
+        _call(5, "turn/start"),
+        _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+        out({"id": "req", "method": "item/commandExecution/requestApproval", "params": {}}),
+        expect({"id": "req", "result": {"decision": "decline"}}),
+        _reply(5, {"turn": {"id": TURN}}),
+        _call(6, "turn/interrupt"),
+        _reply(6, {}),
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "interrupted"}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=events.append,
+        writable=True,
+    )
+    try:
+        await driver.open()
+        await driver.send("check the folder")
+        await driver.interrupt()
+        assert driver.alive
+        assert not driver.busy
+        assert isinstance(events[-1], TurnDone) and events[-1].status == "cancelled"
+    finally:
+        await driver.close()
+    seen = spawner.children[0].process.replayer.seen
+    assert seen[5]["params"]["sandboxPolicy"] == permissions
+    assert seen[5]["params"]["approvalPolicy"] == "never"
+    assert seen[6]["result"] == {"decision": "decline"}
+    assert seen[7]["params"] == {"threadId": THREAD, "turnId": TURN}
+
+
+async def test_codex_rpc_filters_account_and_walks_cli_catalog(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        *_hello(tmp_path),
+        _call(2, "account/read"),
+        _reply(
+            2, {"account": {"type": "chatgpt", "email": "synthetic"}, "requiresOpenaiAuth": True}
+        ),
+        _call(3, "model/list"),
+        _reply(3, {"data": [{"model": "gpt-x", "displayName": "GPT X"}], "nextCursor": "more"}),
+        _call(4, "model/list"),
+        _reply(4, {"data": [{"model": "custom-model"}, {"model": "hidden", "hidden": True}]}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=tmp_path / "data" / "codex")
+    try:
+        await rpc.open()
+        assert rpc.version == MIN_VERSION and rpc.active
+        assert await read_account(rpc) == (True, "chatgpt")
+        assert [(m.value, m.label) for m in await list_models(rpc)] == [
+            ("gpt-x", "GPT X"),
+            ("custom-model", "custom-model"),
+        ]
+    finally:
+        await rpc.close()
+    seen = spawner.children[0].process.replayer.seen
+    assert seen[2]["params"] == {"refreshToken": False}
+    assert seen[-1]["params"]["cursor"] == "more"
+
+
+async def test_codex_rpc_rejects_older_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    spawner = _spawn(monkeypatch, _hello(tmp_path, "0.90.0")[:-1], tmp_path)
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=tmp_path / "data" / "codex")
+    with pytest.raises(CodexRPCError, match=MIN_VERSION):
+        await rpc.open()
+    assert not rpc.active and spawner.children[0].released
+
+
+async def test_codex_rpc_bad_line_retires_process_without_frame_in_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        *_hello(tmp_path),
+        _call(2, "account/read"),
+        out({"type": "fake.raw", "text": "secret\n" + "remaining output\n" * 5000}),
+        out({"type": "fake.stderr", "text": "stderr must drain without being logged"}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    exited = asyncio.Event()
+    rpc = CodexRPC(
+        tmp_path / "codex.exe",
+        tmp_path / "data",
+        home=tmp_path / "data" / "codex",
+        on_exit=exited.set,
+    )
+    await rpc.open()
+    try:
+        with pytest.raises(CodexRPCError) as raised:
+            await read_account(rpc)
+        assert raised.value.reason == "protocol" and "secret" not in str(raised.value)
+        await asyncio.wait_for(exited.wait(), HANG_GUARD_S)
+    finally:
+        await rpc.close()
+    child = spawner.children[0]
+    assert child.released
+    assert child.process.stdout.at_eof() and child.process.stderr.at_eof()
+
+
+async def test_codex_rpc_refuses_a_profile_that_is_not_a_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spawner = _spawn(monkeypatch, [], tmp_path)
+    home = tmp_path / "data" / "codex"
+    home.touch()
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=home)
+    with pytest.raises(CodexRPCError) as raised:
+        await rpc.open()
+    assert raised.value.reason == "profile" and home.is_file()
+    assert spawner.children == []
+
+
+async def test_codex_rpc_refuses_when_cli_reports_a_different_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        _call(1, "initialize"),
+        _reply(1, {"userAgent": f"viki-agent/{MIN_VERSION}", "codexHome": str(tmp_path)}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=tmp_path / "data" / "codex")
+    with pytest.raises(CodexRPCError) as raised:
+        await rpc.open()
+    assert raised.value.reason == "profile" and spawner.children[0].released
+    assert len(spawner.children[0].process.replayer.seen) == 1
+
+
+def test_codex_executable_override_requires_absolute_existing_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("VIKI_CODEX_CLI", "codex.exe")
+    assert find_cli() is None
+    executable = tmp_path / "codex.exe"
+    executable.touch(mode=0o700)
+    monkeypatch.setenv("VIKI_CODEX_CLI", str(executable))
+    assert find_cli() == executable
+
+
+def test_codex_history_projects_the_same_text_and_tool_events() -> None:
+    events = history_events(
+        [
+            {
+                "id": TURN,
+                "status": "completed",
+                "startedAt": 1700000000,
+                "items": [
+                    {
+                        "type": "userMessage",
+                        "id": "u",
+                        "content": [{"type": "text", "text": "check"}],
+                    },
+                    {
+                        "type": "commandExecution",
+                        "id": "c",
+                        "command": "ls",
+                        "status": "completed",
+                        "aggregatedOutput": "test.txt",
+                        "exitCode": 0,
+                    },
+                    {"type": "agentMessage", "id": "a", "text": "Done"},
+                ],
+            }
+        ]
+    )
+    assert [event.TYPE for event in events] == [
+        "user.message",
+        "turn.started",
+        "tool.started",
+        "tool.done",
+        "text.done",
+        "turn.done",
+    ]
+    assert isinstance(events[3], ToolDone) and events[3].preview == "test.txt"
+    assert events[4] == TextDone(block_id="a", text="Done")
