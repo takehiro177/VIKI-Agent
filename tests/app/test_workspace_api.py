@@ -16,6 +16,7 @@ from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import create_autospec
 
 import httpx
 import pytest
@@ -582,13 +583,15 @@ def test_select_reports_the_selection_the_store_holds(
     workspace_id = opened.json()["workspace"]["workspace_id"]
     # A store that kept its previous selection (the accessor restores it for an unknown id)
     # must not be reported back as though the request had taken effect.
-    monkeypatch.setattr(service, "select", lambda command_id, target, acknowledged: None)
+    keep_previous = create_autospec(service.select, return_value=None)
+    monkeypatch.setattr(service, "select", keep_previous)
     answer = client.post(
         "/api/v2/workspaces/select",
         headers=MUTATION,
         json={"command_id": COMMAND, "workspace_id": workspace_id},
     )
     assert answer.status_code == 200
+    keep_previous.assert_called_once_with(COMMAND, workspace_id, [], before_commit=None)
     assert answer.json()["selected_id"] is None
     # No selection and the scratch launch is the baseline, so nothing needs a restart either.
     assert answer.json()["restart_required"] is False
