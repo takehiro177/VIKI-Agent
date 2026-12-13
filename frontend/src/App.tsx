@@ -13812,7 +13812,6 @@ export function App({
             )}
           </IdentityContext.Provider>
         }
-        workspaceNotice={<ChatOnlyBanner snapshot={shellSnapshot} onCommand={onCommand} />}
         banner={
           <>
             {backTarget.context ? renderBack(goBack) : null}
@@ -13945,7 +13944,10 @@ export function App({
                 </button>
               </div>
             ) : null}
-            {!selectedCodex && <ReadinessBanner snapshot={shellSnapshot} onCommand={onCommand} />}
+            <div className="chat-setup-notices">
+              <ChatOnlyBanner snapshot={shellSnapshot} onCommand={onCommand} />
+              {!selectedCodex && <ReadinessBanner snapshot={shellSnapshot} onCommand={onCommand} />}
+            </div>
             {agentChangesApi ? (
               <AgentChanges
                 api={agentChangesApi}

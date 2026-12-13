@@ -63,8 +63,6 @@ export interface ShellProps {
   /** Directly after the header and before the message scroller. The conversation can scroll
    * vertically in a short window; a banner that renders null adds no row. */
   banner?: ReactNode;
-  /** A setup prompt can scroll with the chat. Keep blocking alerts above it. */
-  workspaceNotice?: ReactNode;
   /** Content of the scrolling message column (max-width 720, centred). */
   messages: ReactNode;
   /** The composer itself — it must carry its own `data-region="composer"` and sizing;
@@ -116,7 +114,6 @@ export function Shell({
   leftRail,
   header,
   banner,
-  workspaceNotice,
   messages,
   composer,
   rightRail,
@@ -469,7 +466,6 @@ export function Shell({
         inert={hasCenter}
       >
         {banner}
-        {workspaceNotice}
         <PaneTree
           root={panes.root}
           renderGroup={(group) => (
@@ -503,13 +499,9 @@ export function Shell({
         </div>
         {banner}
         {singleBody ? (
-          <>
-            {workspaceNotice}
-            <div className="pane-body">{singleBody}</div>
-          </>
+          <div className="pane-body">{singleBody}</div>
         ) : (
           <div className="conversation-scroll">
-            {workspaceNotice}
             <div className="conversation-messages">
               <div className="message-column" data-region="message-column">
                 {messages}
