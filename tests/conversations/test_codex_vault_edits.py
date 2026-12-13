@@ -6,7 +6,7 @@ import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -24,6 +24,7 @@ from viki_agent.vaults.vault_publication import (
     PublicationOutcome,
     VaultPublicationService,
 )
+from viki_agent.workspaces import WorkspaceError
 
 BASE = "http://127.0.0.1:8765"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -152,6 +153,64 @@ def _approve(client: TestClient, frame: Object, *, allow: bool = True) -> str:
     assert response.is_success, response.text
     assert response.json()["state"] == "delivered_locally"
     return choice_id
+
+
+@pytest.mark.parametrize("writable_at_launch", [True, False], ids=["disabled", "enabled"])
+def test_new_codex_chat_uses_the_vault_policy_at_creation(
+    tmp_path: Path, writable_at_launch: bool
+) -> None:
+    rig = _ordinary(tmp_path)
+    workspaces, wid = rig.workspaces, rig.workspace_id
+
+    def set_writable(enabled: bool) -> None:
+        policy = workspaces.inspect_policy(wid)
+        workspaces.set_policy(
+            ident(),
+            wid,
+            policy.policy_revision,
+            "ordinary" if enabled else "existing_readonly",
+            policy.acknowledgements_required,
+        )
+
+    if not writable_at_launch:
+        set_writable(False)
+    workspaces.resolve_active()  # The launch keeps its folder while Settings changes policy.
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        set_writable(not writable_at_launch)
+        opened = _open(ws, sid, provider="codex")
+        assert opened["data"].get("mode") == (None if writable_at_launch else "auto")
+
+    if writable_at_launch:
+        set_writable(True)
+    with _client(rig) as client, authed(client) as ws:
+        reopened = _open(ws, sid, existing_only=True)
+        # A chat created while read-only must not inherit Auto after writes return.
+        assert reopened["data"]["mode"] == ("default" if writable_at_launch else "auto")
+
+
+@pytest.mark.parametrize("unavailable", [False, True], ids=["root_changed", "unavailable"])
+def test_codex_does_not_default_to_auto_without_a_matching_vault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unavailable: bool
+) -> None:
+    rig = _ordinary(tmp_path)
+    registered = rig.workspaces.resolve_active().workspace
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        with monkeypatch.context() as patch:
+            lookup = Mock(
+                return_value=replace(registered, root=replace(registered.root, physical_id="other"))
+            )
+            if unavailable:
+                lookup.side_effect = WorkspaceError("unknown_workspace")
+            patch.setattr(rig.workspaces, "get", lookup)
+            opened = _open(ws, sid, provider="codex")
+        assert "mode" not in opened["data"]
+        native = _Native(client, rig, monkeypatch, tmp_path)
+        frames = _mutate(ws, opened, "turn.send", text="Read a note")
+        assert frames[0]["data"]["mode"] == "read-only" and not native.tokens
+        saved = rig.state.store.get(sid)
+        assert saved is not None and saved["mode"] == "default"
 
 
 def test_auto_edits_use_the_note_publisher_without_review_and_fail_closed_on_policy_change(

@@ -12416,6 +12416,7 @@ export function App({
         }
         connectors={
           <ConnectorsTab
+            key={selectedCodex ? selectedView?.mode : undefined}
             codex={selectedCodex && railThreadId === null}
             manage={
               selectedCodex && railThreadId === null ? (

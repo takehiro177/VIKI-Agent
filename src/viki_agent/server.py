@@ -1986,30 +1986,42 @@ def create_app(
         body = _dumps(payload)
         return Response(body, status_code=200, media_type="application/json")
 
-    def _attach_codex(binding: CodexSessionRow) -> SessionActor:
+    def _codex_vault_policy() -> Literal["ordinary", "protected"] | None:
+        # resolve_active pins the launch folder. Settings can change its policy in place.
+        if workspaces is None:
+            return None
+        active = workspaces.resolve_active()
+        if active.chat_only or not active.workspace.persistent:
+            return None
+        try:
+            current = workspaces.get(active.workspace.workspace_id)
+        except WorkspaceError, StateError:
+            return None
+        if current.root != active.workspace.root:
+            return None
+        if current.policy == "protected":
+            return "protected"
+        if codex_vault_tools is not None and admits_note_writes(current):
+            return "ordinary"
+        return None
+
+    def _attach_codex(binding: CodexSessionRow, policy: str | None) -> SessionActor:
         if not codex_enabled or workspaces is None or binding["scope"] != scope:
             raise SessionTargetUnavailable
         workspace_service = workspaces
         active_workspace = workspace_service.resolve_active()
         registered = active_workspace.workspace
-        offer_vault_access = False
+        offer_vault_access = not binding["rooted"] and policy == "protected"
         vault_mode = None
-        if not binding["rooted"] and registered.persistent and not active_workspace.chat_only:
-            try:
-                current = workspace_service.get(registered.workspace_id)
-                offer_vault_access = current.policy == "protected"
-                if (
-                    codex_vault_tools is not None
-                    and binding["vault_write_identity"] is None
-                    and admits_note_writes(current)
-                    and current.root == registered.root
-                ):
-                    prefs = manager.app_state.store.get(binding["session_id"])
-                    if prefs is None or prefs["mode"] not in VAULT_MODES:
-                        raise SessionTargetUnavailable
-                    vault_mode = prefs["mode"]
-            except WorkspaceError:
-                pass
+        if (
+            not binding["rooted"]
+            and policy == "ordinary"
+            and binding["vault_write_identity"] is None
+        ):
+            prefs = manager.app_state.store.get(binding["session_id"])
+            if prefs is None or prefs["mode"] not in VAULT_MODES:
+                raise SessionTargetUnavailable
+            vault_mode = prefs["mode"]
 
         def vault_identity() -> str | None:
             try:
@@ -2101,7 +2113,7 @@ def create_app(
             if binding is not None:
                 if provider == "claude":
                     raise SessionTargetUnavailable
-                return _attach_codex(binding)
+                return _attach_codex(binding, None if binding["rooted"] else _codex_vault_policy())
         if provider == "codex" and (not codex_enabled or existing_only):
             raise SessionTargetUnavailable
         if existing_only:
@@ -2156,18 +2168,16 @@ def create_app(
             model = expected_model if isinstance(expected_model, str) else None
             if model and model.startswith(PREFIX):
                 raise SessionTargetUnavailable
-            ordinary = workspaces is not None and admits_note_writes(
-                workspaces.resolve_active().workspace
-            )
+            policy = _codex_vault_policy()
             binding = manager.app_state.store.create_codex_session(
                 session_id,
                 scope,
                 model,
                 now_iso(),
                 effort=expected_effort,
-                mode="auto" if ordinary else "default",
+                mode="auto" if policy == "ordinary" else "default",
             )
-            return _attach_codex(binding)
+            return _attach_codex(binding, policy)
         if origin == "profile":
             if profile_launch is None:
                 raise StateError("corrupt")
