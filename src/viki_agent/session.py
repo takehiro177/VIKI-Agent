@@ -79,6 +79,7 @@ from viki_agent.events import (
     AgentProvider,
     BackgroundChanged,
     CodeCopy,
+    CodexVaultAccess,
     Error,
     Event,
     ModelOption,
@@ -440,10 +441,14 @@ class SessionActor:
         worker_resolver: WorkerResolver | None = None,
         provider: AgentProvider = "claude",
         codex_history_thread: str | None = None,
+        codex_vault_identity: Callable[[], str | None] | None = None,
+        codex_vault_write: str | None = None,
     ) -> None:
         self.session_id = session_id
         self.provider: AgentProvider = provider
         self.codex_history_thread = codex_history_thread
+        self._codex_vault_identity = codex_vault_identity
+        self._codex_vault_write = codex_vault_write
         # The Claude account this chat was created with ("default" or an account id), or None;
         # kept here, not in the launch, like `_agent_cli`. Only a new launch reads it: a resume
         # or fork runs on the home holding its transcript (`_account_resolver`).
@@ -739,9 +744,16 @@ class SessionActor:
             # A closed session or an invocation captured before Stop cannot start a process.
             return False
         if self.live:
+            if self._codex_vault_write is not None:
+                try:
+                    await asyncio.to_thread(self._require_codex_vault, self._codex_vault_write)
+                except StartError as exc:
+                    await self._retire(finish_cleanup=True)
+                    self._start_refused(exc)
+                    return False
             # A running process keeps the launch it was checked with: drift is
             # checked before a spawn, and the live session's own menu stays authoritative.
-            return True
+            return self.live and self._interrupt_revision == interrupt_revision
         mcp: str | None = None
         bot_memory: str | None = None
         bot_prompt: str | None = None
@@ -1631,6 +1643,57 @@ class SessionActor:
             self._emit(Status(model=shown_model or "", effort=effective or ""))
             return None
 
+    def codex_vault_access(self) -> CodexVaultAccess | None:
+        if self._codex_vault_identity is None and self._codex_vault_write is None:
+            return None
+        return CodexVaultAccess(
+            enabled=self._codex_vault_write is not None,
+            active=self.live and self.started is not None and self.started.mode == "vault-write",
+        )
+
+    def _require_codex_vault(self, identity: str) -> None:
+        if self._codex_vault_identity is None or self._codex_vault_identity() != identity:
+            raise StartError("bad_request", "This Codex chat's protected vault has changed.")
+
+    async def set_codex_vault_access(
+        self,
+        allow: bool,
+        *,
+        expected_generation: str,
+        current: Callable[[], bool],
+    ) -> str | None:
+        async with self._lock:
+            self._guard(expected_generation, current)
+            access = self.codex_vault_access()
+            if access is None:
+                return "invalid_command"
+            if allow == access.enabled:
+                return None
+            identity = None
+            if allow:
+                if self.busy:
+                    return "turn_running"
+                if self._codex_vault_identity is not None:
+                    identity = await asyncio.to_thread(self._codex_vault_identity)
+                self._guard(expected_generation, current)
+                if identity is None:
+                    return "vault_unavailable"
+            # Serialize the commit and shutdown with turn dispatch. Turning access off also
+            # ends a turn using that grant. The next send starts the same thread read-only.
+            try:
+                self._state.store.save_codex_vault_access(self.session_id, identity)
+            except StateError as exc:
+                self.report_state_error(exc)
+                return "storage_unavailable"
+            was_busy = self.busy
+            self._codex_vault_write = identity
+            self._configuration_revision += 1
+            await self._retire(finish_cleanup=True)
+            if was_busy:
+                self._emit(TurnDone(status="cancelled", usage=Usage()))
+            self._emit(CodexVaultAccess(enabled=allow, active=False))
+            return None
+
     def set_effort(
         self,
         effort: str,
@@ -1809,6 +1872,10 @@ class SessionActor:
         steer still waiting ends dropped here, and a background count above 0 drops to 0, since
         the gone driver's events no longer count."""
         self._driver = self._token = None
+        if self.started is not None and self.started.mode == "vault-write":
+            self.started = None
+            if self._codex_vault_write is not None and (access := self.codex_vault_access()):
+                self._emit(access)
         pending = list(self._native_requests.items())
         self._native_requests.clear()
         self._answered_requests.clear()
@@ -2317,6 +2384,7 @@ class SessionManager:
         root: RootResolver,
         home: Path,
         vault_tools: VaultEditTools | None = None,
+        vault_identity: Callable[[], str | None] | None = None,
     ) -> SessionActor:
         """Attach a committed Codex binding with its own admitted root and driver."""
         session_id = binding["session_id"]
@@ -2336,6 +2404,12 @@ class SessionManager:
             if cli is None:
                 raise StartError("bad_request", "Install Codex CLI and check Settings › Providers.")
             model, effort = self._state.store.codex_preferences(session_id)
+            identity = record["vault_write_identity"]
+
+            def check_vault() -> None:
+                assert identity is not None
+                codex_actor._require_codex_vault(identity)
+
             return CodexDriver(
                 cli,
                 launch.cwd,
@@ -2347,6 +2421,7 @@ class SessionManager:
                 emit=emit,
                 writable=binding["rooted"],
                 vault_tools=vault_tools,
+                **({"check_vault": check_vault} if identity is not None else {}),
             )
 
         async def check_root(target: str) -> None:
@@ -2370,6 +2445,8 @@ class SessionManager:
             active_vault_id=self._active_vault_id,
             provider="codex",
             codex_history_thread=binding["thread_id"],
+            codex_vault_identity=vault_identity,
+            codex_vault_write=binding["vault_write_identity"],
         )
         codex_actor._observer = self._observer
         self._actors[session_id] = codex_actor

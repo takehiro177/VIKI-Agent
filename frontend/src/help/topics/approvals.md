@@ -39,5 +39,5 @@ Decision can also raise a vault-change proposal on its own, before any reply off
 A new Claude Code chat starts in the mode set by **Default mode** in **Settings** › **Chat**, or by a profile's own **Permission mode** setting. To switch an open chat, use the mode chip in its header; a profile's chat keeps its profile's mode. **Manual** asks before edits and commands that Claude Code's settings do not allow. Reading files in the chat's folders does not need a card. **Accept edits** lets Claude edit files and run `rm`, `mv`, `cp` and `sed` in those folders without asking. **Auto** lets Claude Code's own classifier review actions first; a request it still makes arrives as a card. **Plan** has VIKI plan first, for you to approve before it acts. See [Claude Code's permission guide](https://code.claude.com/docs/en/permissions) for the rest.
 
 The Codex header shows **Ask to edit** when you can approve vault note changes,
-**Read-only** when Codex has no write access, or **Project write** in a trusted project
-or worktree.
+**Read-only** when Codex has no write access, **Vault write** when native write access is
+active for this protected-vault chat, or **Project write** in a trusted project or worktree.

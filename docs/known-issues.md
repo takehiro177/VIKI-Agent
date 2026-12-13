@@ -39,7 +39,7 @@ model connections.
 | Situation | What to expect |
 |---|---|
 | You have signed in to Codex in a terminal | The VIKI Agent profile signs in separately. Open **Settings › Providers › Codex** and select **Sign in with ChatGPT**. |
-| A Codex chat shows **Ask to edit** | The agent can request a Markdown save in a writable vault. Review the exact change in its chat. Codex commands in vault chats are read-only. |
+| A Codex chat shows **Ask to edit** | The agent can request a Markdown save in an ordinary vault. Review the exact change in its chat. Codex commands stay read-only in that chat. |
 | You share several projects with a vault chat | Start a Codex chat in the one trusted project or worktree you want to use. |
 | You want to send an image or steer a running reply | Image attachments and **Steer** are available in Claude Code chats. For a Codex chat, send text and wait for the current reply or use **Stop**. |
 | You want to find a past Codex conversation | Open it from the sidebar. **Search sessions** searches Claude Code transcripts. |

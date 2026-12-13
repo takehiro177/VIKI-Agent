@@ -109,12 +109,12 @@ def _read(database: Path) -> dict[str, list[Any]]:
 
 
 def test_fresh_store_is_48(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 52 and storage.CARD_LINK_SCHEMA_STEP == 48
+    assert storage.SCHEMA_VERSION == 53 and storage.CARD_LINK_SCHEMA_STEP == 48
     assert storage.SETUP_SCHEMA_STEP == 47
     assert storage.CARD_LINK_SCHEMAS == {"worktree_cards": _DDL}
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (53,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='worktree_cards' "
             "ORDER BY type,name"
@@ -135,7 +135,7 @@ def test_v47_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (53,)
         assert _every_row(connection) == _after_steps_50_to_52(
             _after_step_49(_after_step_48(before))
         )

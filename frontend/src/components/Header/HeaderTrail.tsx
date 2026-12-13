@@ -16,13 +16,27 @@ import "./HeaderTrail.css";
 import "../Composer/ModelChip.css";
 
 export type ModeChoice = "default" | "acceptEdits" | "auto" | "plan";
-type CodexAccess = "read-only" | "workspace-write" | "vault-edits" | "vault-edits-unavailable";
+type CodexAccess =
+  | "read-only"
+  | "workspace-write"
+  | "vault-edits"
+  | "vault-edits-unavailable"
+  | "vault-write"
+  | "vault-write-pending";
+
+interface VaultAccessControl {
+  enabled: boolean;
+  disabled: boolean;
+  onChange: (allow: boolean) => void;
+}
 
 const CODEX_ACCESS = {
   "read-only": ["codex.access.read_only", "codex.access.read_only_detail"],
   "workspace-write": ["codex.access.project_write", "codex.access.project_write_detail"],
   "vault-edits": ["codex.access.vault_edits", "codex.access.vault_edits_detail"],
   "vault-edits-unavailable": ["codex.access.read_only", "codex.access.vault_edits_unavailable"],
+  "vault-write": ["codex.access.vault_write", "codex.access.vault_write_detail"],
+  "vault-write-pending": ["codex.access.read_only", "codex.access.vault_write_pending"],
 } as const;
 
 export interface ToolsToggle {
@@ -61,6 +75,7 @@ export function HeaderTrail({
   modeLocked = false,
   onMode,
   codexAccess,
+  vaultAccessControl,
   tools,
   children,
 }: {
@@ -70,6 +85,7 @@ export function HeaderTrail({
   modeLocked?: boolean;
   onMode?: (mode: ModeChoice) => void;
   codexAccess?: CodexAccess | undefined;
+  vaultAccessControl?: VaultAccessControl | undefined;
   tools?: ToolsToggle;
   children?: ReactNode;
 }): ReactElement {
@@ -93,7 +109,46 @@ export function HeaderTrail({
           {running === 1 ? "1 subagent running" : `${running} subagents running`}
         </button>
       ) : null}
-      {codexAccess ? (
+      {codexAccess && vaultAccessControl ? (
+        <Dropdown.Root open={open} onOpenChange={setOpen}>
+          <Dropdown.Trigger
+            className="mode-chip"
+            title={t(CODEX_ACCESS[codexAccess][1])}
+            onClick={() => {
+              if (!open) setOpen(true);
+            }}
+          >
+            {t(CODEX_ACCESS[codexAccess][0])}
+            <span aria-hidden="true">▾</span>
+          </Dropdown.Trigger>
+          <Dropdown.Portal>
+            <Dropdown.Content
+              className="chip-menu menu-panel"
+              side="bottom"
+              align="end"
+              sideOffset={6}
+            >
+              <Dropdown.CheckboxItem
+                className="mi"
+                checked={vaultAccessControl.enabled}
+                disabled={vaultAccessControl.disabled}
+                onCheckedChange={vaultAccessControl.onChange}
+                aria-label={t("codex.access.allow_vault_edits")}
+              >
+                <span className="chip-check">
+                  <Dropdown.ItemIndicator>✓</Dropdown.ItemIndicator>
+                </span>
+                <span className="chip-model-text">
+                  <span className="chip-model-label">{t("codex.access.allow_vault_edits")}</span>
+                  <span className="d chip-model-desc">
+                    {t("codex.access.vault_write_control_detail")}
+                  </span>
+                </span>
+              </Dropdown.CheckboxItem>
+            </Dropdown.Content>
+          </Dropdown.Portal>
+        </Dropdown.Root>
+      ) : codexAccess ? (
         <span className="mode-chip mode-chip-static" title={t(CODEX_ACCESS[codexAccess][1])}>
           {t(CODEX_ACCESS[codexAccess][0])}
         </span>

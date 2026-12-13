@@ -30,9 +30,9 @@ def test_step_52_preserves_claude_sessions_and_fences_v51_readers(
 
     migrated = AppState(tmp_path / "state.json", Prefs())
     store = migrated.store
-    assert storage.CODEX_SESSIONS_SCHEMA_STEP == storage.SCHEMA_VERSION == 52
+    assert storage.CODEX_SESSIONS_SCHEMA_STEP == 52
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (53,)
         assert _every_row(connection) == {**before, "codex_sessions": []}
     assert migrated.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-claude-model")
     assert store.codex_session(SID) is None
@@ -54,3 +54,22 @@ def test_step_52_preserves_claude_sessions_and_fences_v51_readers(
         store._validate(saved, (51,))
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _every_row(saved) == before
+
+
+def test_step_53_preserves_existing_codex_threads_with_edits_off(tmp_path: Path) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    store = state.store
+    store.create_codex_session(SID, _SCOPE, "gpt-example", _STAMP, effort="high")
+    store.bind_codex_thread(SID, OTHER)
+    with contextlib.closing(sqlite3.connect(state.database_path)) as old:
+        old.execute("ALTER TABLE codex_sessions DROP COLUMN vault_write_identity")
+        old.execute("PRAGMA user_version=52")
+        old.commit()
+        store._validate(old, (52,))
+
+    upgraded = AppState(tmp_path / "state.json", Prefs()).store
+    row = upgraded.codex_session(SID)
+    assert row is not None
+    assert row["thread_id"] == OTHER and row["vault_write_identity"] is None
+    assert upgraded.codex_preferences(SID) == ("gpt-example", "high")
+    assert len(list(tmp_path.glob("app.sqlite3.v52-backup-*.sqlite3"))) == 1

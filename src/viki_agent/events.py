@@ -604,6 +604,13 @@ class Status(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class CodexVaultAccess(Event):
+    TYPE: ClassVar[str] = "session.codex_vault_access"
+    enabled: bool
+    active: bool
+
+
+@dataclass(frozen=True, kw_only=True)
 class Compacted(Event):
     TYPE: ClassVar[str] = "compacted"
     trigger: str = ""  # "manual" | "auto"
@@ -751,6 +758,7 @@ CLIENT_MESSAGES: dict[str, tuple[str, ...]] = {
     ),
     "session.set_model": ("session_id", "generation", "command_id", "model"),
     "session.set_effort": ("session_id", "generation", "command_id", "effort"),
+    "session.set_vault_edits": ("session_id", "generation", "command_id", "allow"),
     "session.set_mode": ("session_id", "generation", "command_id", "mode"),
     "session.close": ("session_id", "generation", "command_id", "?turn_id"),
     "open.url": ("url",),

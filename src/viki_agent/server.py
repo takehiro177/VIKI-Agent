@@ -1997,6 +1997,40 @@ def create_app(
         if not codex_enabled or workspaces is None or binding["scope"] != scope:
             raise SessionTargetUnavailable
         workspace_service = workspaces
+        active_workspace = workspace_service.resolve_active()
+        registered = active_workspace.workspace
+        offer_vault_access = False
+        if not binding["rooted"] and registered.persistent and not active_workspace.chat_only:
+            try:
+                current = workspace_service.get(registered.workspace_id)
+                offer_vault_access = current.policy == "protected"
+            except WorkspaceError:
+                pass
+
+        def vault_identity() -> str | None:
+            try:
+                current = workspace_service.get(registered.workspace_id)
+                if (
+                    current.policy == "protected"
+                    and current.bootstrap != "pending"
+                    and active_workspace.cwd == vault
+                    and current.root.key == registered.root.key
+                    and current.root.physical_id == registered.root.physical_id
+                    and workspace_service.current_root(current) == current.root
+                ):
+                    return hashlib.sha256(
+                        _dumps(
+                            (
+                                current.workspace_id,
+                                current.root.key,
+                                current.root.physical_id,
+                                current.policy_revision,
+                            )
+                        ).encode()
+                    ).hexdigest()
+            except WorkspaceError, StateError:
+                pass
+            return None
 
         def launch_root() -> Path:
             active = workspace_service.resolve_active()
@@ -2033,7 +2067,11 @@ def create_app(
             raise StartError("bad_request", "Codex needs this chat's trusted project or worktree.")
 
         return manager.open_codex(
-            binding, root=resolve, home=config.data_dir / "codex", vault_tools=codex_vault_tools
+            binding,
+            root=resolve,
+            home=config.data_dir / "codex",
+            vault_tools=codex_vault_tools,
+            vault_identity=vault_identity if offer_vault_access else None,
         )
 
     async def _actor_for(
@@ -2339,6 +2377,8 @@ def create_app(
                             }
                             if effort is not None:
                                 synced["data"]["effort"] = effort
+                            if (access := actor.codex_vault_access()) is not None:
+                                synced["data"]["vault_access"] = access.data()
                         recovery = actor.recovery(msg.get("generation"), msg.get("after_seq", 0))
                         frames = [{**env, "request_id": request_id} for env in recovery] + [synced]
                         size = sum(len(_dumps(frame)) for frame in frames)
@@ -2469,6 +2509,11 @@ def create_app(
                 return manager.get(sid) is actor
 
             guard: dict[str, Any] = {"expected_generation": generation, "current": current}
+            if kind == "session.set_vault_edits":
+                reason = await actor.set_codex_vault_access(
+                    msg["allow"], expected_generation=generation, current=current
+                )
+                return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
             if actor.provider == "codex" and kind in {
                 "session.fork",
                 "session.set_mode",
