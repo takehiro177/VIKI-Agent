@@ -9,11 +9,13 @@
  * The REST routes are answered by playwright (page.route), as in the layout and screenshot
  * runs; no backend and no vault are involved.
  */
+
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import type { Rails, SearchHit, SessionRow } from "../../../src/protocol";
 import { capabilitiesFixture } from "../../../src/testShell";
 import { launchEdge } from "../../harness";
+import { expectOnlyShellImages } from "../../shellImages";
 import { navigateSidebar } from "../../sidebar-navigation";
 
 const ORIGIN = inject("viteOrigin");
@@ -26,8 +28,6 @@ const IMG = `<img src="${EVIL}/p.png" onerror="window.__pwned=1">`;
 const SCRIPT = `<script>window.__pwned=1</script>`;
 const SVG = `"><svg onload="window.__pwned=1"></svg>`;
 const JS_URL = "javascript:window.__pwned=1";
-/** The header's shared logo is an admitted image with a versioned same-origin URL. */
-const BRAND_MARK = /^\/brand\/mark\.png\?v=[0-9a-f]{8}$/;
 
 const now = new Date("2026-09-12T12:00:00.000Z").toISOString();
 
@@ -147,13 +147,7 @@ test("hostile vault text renders as text: no script, no anchor, no off-origin re
 
   expect(await page.evaluate(() => (window as { __pwned?: number }).__pwned)).toBeUndefined();
   // Nothing injected became an element: the payloads are text nodes, so no tag exists for them.
-  // The page's images are same-origin: the two static brand marks (TopBar.tsx).
-  const imgSrcs = await page
-    .locator("img")
-    .evaluateAll((nodes) =>
-      nodes.map((node) => (node as HTMLImageElement).getAttribute("src") ?? ""),
-    );
-  expect(imgSrcs.filter((src) => !BRAND_MARK.test(src))).toEqual([]);
+  await expectOnlyShellImages(page);
   expect(await page.locator("svg[onload]").count()).toBe(0);
   expect(await page.locator("script:not([type='module']):not([src])").count()).toBe(0);
   const hrefs = await page
@@ -187,12 +181,7 @@ test("routine names render as text in the rail and in the Routines view", async 
   expect(await page.locator(".routines-row-name *").count()).toBe(0);
 
   expect(await page.evaluate(() => (window as { __pwned?: number }).__pwned)).toBeUndefined();
-  const imgSrcs = await page
-    .locator("img")
-    .evaluateAll((nodes) =>
-      nodes.map((node) => (node as HTMLImageElement).getAttribute("src") ?? ""),
-    );
-  expect(imgSrcs.filter((src) => !BRAND_MARK.test(src))).toEqual([]);
+  await expectOnlyShellImages(page);
   expect(await page.locator("svg[onload]").count()).toBe(0);
   expect(await page.locator("script:not([type='module']):not([src])").count()).toBe(0);
   expect(offOrigin).toEqual([]);
