@@ -1928,11 +1928,9 @@ def create_app(
                     for owner in [owners.get(row.session_id)]
                 ],
             )
-        body = dataclasses.asdict(listing)
-        for row in body["sessions"]:
-            if row["provider"] == "claude":
-                del row["provider"]
-        return Response(_dumps(body), status_code=200, media_type="application/json")
+        return Response(
+            _dumps(dataclasses.asdict(listing)), status_code=200, media_type="application/json"
+        )
 
     # Search re-reads transcripts for each query. Serialize scans to bound memory and avoid
     # concurrent disk and CPU work stalling the event loop; a frontend gate would not cover
@@ -1995,7 +1993,7 @@ def create_app(
             active = workspace_service.resolve_active()
             workspace = active.workspace
             if active.cwd != vault:
-                raise StartError("bad_request", "This Codex chat's workspace has changed.")
+                raise StartError("bad_request", "This Codex chat's folder has changed.")
             try:
                 if active.chat_only:
                     protection.require_private_directory(active.cwd)
@@ -2012,7 +2010,7 @@ def create_app(
                         return active.cwd
             except OSError, ProtectionError, WorkspaceError:
                 pass
-            raise StartError("bad_request", "This Codex chat's workspace is unavailable.")
+            raise StartError("bad_request", "This Codex chat's folder is unavailable.")
 
         async def resolve(session_id: str) -> Path:
             if not binding["rooted"]:

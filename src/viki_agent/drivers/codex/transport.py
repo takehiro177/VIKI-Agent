@@ -111,7 +111,7 @@ def matches_folder(expected: Path, value: object) -> bool:
 
 
 class CodexRPC:
-    """One process and its requests. Every subprocess is owned by a winproc Job."""
+    """One process and its requests. A winproc Job owns the process tree."""
 
     def __init__(
         self,

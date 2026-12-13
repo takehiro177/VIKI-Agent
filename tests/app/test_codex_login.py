@@ -76,7 +76,7 @@ class FakeRPC:
                     "requiresOpenaiAuth": True,
                     "account": {
                         "type": "chatgpt",
-                        "email": "account@example.invalid",
+                        "email": "account@example.com",
                         "planType": "plus",
                     }
                     if self.script.signed_in
@@ -158,7 +158,7 @@ async def test_account_reads_latest_status_and_returns_only_model_choices(
         "models": [{"value": "gpt-example", "label": "GPT Example", "description": ""}],
         "login_pending": False,
     }
-    assert "account@example.invalid" not in response.text
+    assert "account@example.com" not in response.text
     assert script.instances[1].closed.is_set()
     assert [method for method, _ in script.instances[1].calls] == ["account/read", "model/list"]
 
@@ -217,7 +217,7 @@ async def test_sign_in_opens_the_browser_and_waits_for_its_own_login_id(
     [
         AUTH_URL.replace("https:", "http:", 1),
         AUTH_URL.replace("auth.openai.com", "auth.openai.com.example.invalid"),
-        AUTH_URL.replace("auth.openai.com", "auth.openai.com@example.invalid"),
+        AUTH_URL.replace("auth.openai.com", "auth.openai.com@example.com"),
         AUTH_URL.replace("/oauth/authorize", "/redirect"),
         AUTH_URL.replace(CALLBACK, "https%3A%2F%2Fexample.invalid%2Fauth%2Fcallback"),
         AUTH_URL + f"&redirect_uri={CALLBACK}",
