@@ -405,7 +405,9 @@ one.
 Use the project and worktree views to inspect changes in the app. Read a conversation
 from its history or use **Find, select and export** to save a copy. Older windows may send
 requests to open a vault, worktree, Bot memory or transcript in an external editor. The server
-ignores those requests. The Git chip in the status bar reports the vault’s repository.
+ignores those requests. The Git chip in the status bar reports the repository containing the
+vault. A note's history requires a Git repository rooted at the vault itself. If the vault is a
+subfolder of a larger project, the note inspector leaves that project's commits out.
 
 ### GitHub issues and pull requests
 

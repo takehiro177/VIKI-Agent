@@ -293,7 +293,7 @@ thread shows its participants and recent handoffs. **Recorded tokens** covers th
 dates, including cache reads and writes. Open **Daily totals** for individual dates. The Bot view
 counts its sessions. A shared thread counts only the chats of that thread's members.
 
-The Work tab reads the turn-end usage log through `GET /api/v2/bot-usage/work` without opening
+The Work tab reads the turn-end usage log through `GET /api/v2/bot-usage/summary/7?view=work` without opening
 transcripts. The report covers up to 512 recent sessions in the active vault and marks partial
 totals when older sessions fall outside that limit.
 
