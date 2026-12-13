@@ -230,6 +230,15 @@ def vault_write_routes(
         if not _canonical_uuid(workspace_id) or not _valid_ref(ref):
             raise PublicationError("invalid_ref")
         revision, physical_id, content, expected = await _body(request)
+        parts = ref.split("/")
+        # Installing a project skill uses the note editor's create-only Save. Let the
+        # journalled writer build precisely this skill's directory chain under its lease.
+        create_folders = (
+            expected is None
+            and len(parts) == 4
+            and parts[:2] == [".agents", "skills"]
+            and parts[3] == "SKILL.md"
+        )
         outcome = await service.save(
             workspace_id,
             revision,
@@ -237,6 +246,7 @@ def vault_write_routes(
             ref,
             content,
             expected_sha256=expected,
+            create_folders=create_folders,
             wait_s=lease_wait_s,
         )
         return json_response(asdict(outcome), 409 if outcome.status == "conflict" else 200)

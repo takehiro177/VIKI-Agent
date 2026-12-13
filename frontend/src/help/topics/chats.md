@@ -10,6 +10,10 @@ In an existing chat, open the agent menu and choose **Continue with Codex** or *
 
 ## Send, steer and stop
 
+In a Codex chat, open the model and effort menu beside the message box to see the available reasoning levels and the model's default. A change applies on the next message and survives reopening the chat. If the new model cannot use your saved level, the chat uses that model's default.
+
+In a writable vault, **Draft in vault** on a Markdown code block opens the New note editor. Review the content, enter the path, and choose **Create note**. For a Markdown-only project skill, enter `.agents/skills/<name>/SKILL.md`, then mention `$<name>` in a Codex message. You can attach a reviewed note excerpt to a Codex message. Image attachments are available in Claude Code chats.
+
 VIKI's reply streams into the conversation as it is written; **Stop** or `Esc` interrupts it. While a reply runs, **Steer** or `Enter` sends your next message right away: it waits under the conversation until Claude reads it after its current step, then shows as your message. A message still waiting when you stop runs next. A slash command isn't steered: it stays in the box for you to send when the reply ends, and so does any message in **Message VIKI**. A profile chat steers on Claude Code 2.1.281 or 2.1.332; on another version its message stays in the box with a note. After an error, a stop, or a restart, check **Drafts and send history** before sending again. The strip above the message box says what VIKI is doing. With chats side by side, a pane without the message box shows its own **Stop** while its chat runs.
 
 ## Reply actions

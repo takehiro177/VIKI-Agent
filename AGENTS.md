@@ -92,6 +92,10 @@ implemented one.
   Use Codex's denied escalation policy with command network access off and writable roots confined
   to the selected code folder. Resume only the thread bound to the chat. No automatic retries or
   respawns of a chat process, and no Claude launch settings or VIKI Agent CLI keys in Codex.
+  A Markdown block in a Codex reply can seed the existing New note editor in an admitted ordinary
+  vault. The owner chooses the ref and saves through the journalled publication service.
+  The create-only Save can create missing parent folders for `.agents/skills/<name>/SKILL.md`
+  under the same lease and ref checks.
 - **Bundled Magpie:** `llm/magpie.py` supervises the pinned stock Magpie CLI and its dashboard.
   Magpie manages providers, routing groups, retries and failover behind the saved
   connection; pinning that connection does not pin its ultimate upstream provider or model.

@@ -64,6 +64,13 @@
   cursor: default;
 }
 
+.mode-chip-static {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  cursor: default;
+}
+
 .header-tools-button {
   flex: none;
   width: 28px;

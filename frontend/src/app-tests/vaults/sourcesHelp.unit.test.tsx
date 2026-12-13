@@ -107,9 +107,22 @@ function fakeVaultApi(overrides: Partial<VaultApi> = {}): VaultApi {
 
 /** Renders the app over a vault-backed chat and opens its one live session. */
 async function openChat(
-  options: { shell?: ReturnType<typeof fakeShellApi>; vaultApi?: VaultApi; strict?: boolean } = {},
+  options: {
+    shell?: ReturnType<typeof fakeShellApi>;
+    vaultApi?: VaultApi;
+    strict?: boolean;
+    provider?: "codex";
+  } = {},
 ) {
-  const rest = fakeRest({ sessions: [sessionRow({ session_id: SID, title: "Notes" })] });
+  const rest = fakeRest({
+    sessions: [
+      sessionRow({
+        session_id: SID,
+        title: "Notes",
+        ...(options.provider ? { provider: options.provider } : {}),
+      }),
+    ],
+  });
   const { viki, socket } = fakeViki();
   const app = (
     <App
@@ -275,6 +288,68 @@ test("an ordinary vault on a Windows shell opens a prefilled Vault editor from S
     expect.stringContaining("# Report text"),
   );
 });
+
+test.each(["ordinary", "protected", "existing_readonly"] as const)(
+  "a Codex reply drafts a project skill only in a writable vault (%s)",
+  async (policy) => {
+    const { shell, workspace } = workspaceShell({ policy, root_physical_id: "12:34" });
+    const createNote = vi.fn(async () => ({
+      operation_id: "11111111-1111-4111-8111-111111111111",
+      status: "saved" as const,
+      cleanup_pending: false,
+    }));
+    const { socket } = await openChat({
+      shell,
+      vaultApi: fakeVaultApi({ createNote }),
+      provider: "codex",
+    });
+    const skill =
+      "---\nname: example\ndescription: Synthetic project skill\n---\n\n# Instructions\n";
+
+    await act(async () => {
+      socket.receive(frame(1, "turn.started", { turn_id: "t1" }));
+      socket.receive(
+        frame(2, "text.done", {
+          block_id: "txt1",
+          text: `Review the skill.\n\n\`\`\`markdown\n${skill}\`\`\``,
+        }),
+      );
+      socket.receive(
+        frame(3, "turn.done", {
+          status: "success",
+          usage: USAGE,
+          context_percent: null,
+          duration_ms: 1,
+        }),
+      );
+    });
+
+    expect(screen.getByText("Read-only")).toBeTruthy();
+    if (policy !== "ordinary") {
+      expect(screen.queryByRole("button", { name: "Draft in vault" })).toBeNull();
+      expect(createNote).not.toHaveBeenCalled();
+      return;
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Draft in vault" }));
+    const path = screen.getByLabelText<HTMLInputElement>("Note path");
+    expect(path.value).toBe("");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Markdown").value).toBe(skill);
+    expect(createNote).not.toHaveBeenCalled();
+    const ref = ".agents/skills/example/SKILL.md";
+    fireEvent.change(path, { target: { value: ref } });
+    fireEvent.click(screen.getByRole("button", { name: "Create note" }));
+    await waitFor(() =>
+      expect(createNote).toHaveBeenCalledExactlyOnceWith(
+        workspace.workspace_id,
+        workspace.policy_revision,
+        "12:34",
+        ref,
+        skill,
+      ),
+    );
+  },
+);
 
 test("a protected vault's Save as note drops a chat draft instead of the Vault editor", async () => {
   const { shell } = workspaceShell({ policy: "protected", root_physical_id: "12:34" });

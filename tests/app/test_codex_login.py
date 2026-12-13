@@ -15,6 +15,7 @@ from starlette.applications import Starlette
 from viki_agent import protection
 from viki_agent.app import codex_login
 from viki_agent.app.codex_login import CodexLogin, codex_login_routes
+from viki_agent.drivers.codex.transport import CodexRPCError
 
 HANG_GUARD_S = 30
 BASE = "http://127.0.0.1:8765"
@@ -22,6 +23,10 @@ BEARER = {"authorization": "Bearer window-token"}
 ORIGIN = {**BEARER, "origin": BASE}
 STATUS = "/api/v2/provider/codex"
 LOGIN = STATUS + "/login"
+LIMITS = STATUS + "/limits"
+RESET_S = 1797752400
+WEEKLY = {"usedPercent": 0, "windowDurationMins": 10080, "resetsAt": RESET_S}
+SHORT = {"usedPercent": 75, "windowDurationMins": 300, "resetsAt": RESET_S}
 LOGIN_ID = "d5cd6cc7-bc44-4275-9a3d-ad335ce317fa"
 CALLBACK = "http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback"
 AUTH_URL = f"https://auth.openai.com/oauth/authorize?redirect_uri={CALLBACK}&state=local-nonce"
@@ -33,6 +38,10 @@ class Script:
     url: str = AUTH_URL
     signed_in: bool = False
     fast_callback: bool = False
+    usage: dict[str, Any] | None = None
+    usage_changed: bool = False
+    usage_entered: asyncio.Event | None = None
+    usage_resume: asyncio.Event | None = None
     instances: list[FakeRPC] = field(default_factory=list)
     opened: list[str] = field(default_factory=list)
 
@@ -91,10 +100,27 @@ class FakeRPC:
                             "displayName": "GPT Example",
                             "description": "Synthetic model",
                             "hidden": False,
+                            "isDefault": True,
+                            "supportedReasoningEfforts": [
+                                {"reasoningEffort": "medium", "description": ""}
+                            ],
+                            "defaultReasoningEffort": "medium",
                         }
                     ],
                     "nextCursor": None,
                 }
+            case "account/rateLimits/read":
+                usage = self.script.usage
+                if self.script.usage_entered is not None:
+                    self.script.usage_entered.set()
+                if self.script.usage_resume is not None:
+                    await self.script.usage_resume.wait()
+                if self.script.usage_changed:
+                    assert self.notification is not None
+                    self.notification("account/updated", {"authMode": None})
+                if usage is None:
+                    raise CodexRPCError("refused")
+                return usage
             case "account/login/start":
                 if self.script.fast_callback:
                     self.complete()
@@ -155,7 +181,16 @@ async def test_account_reads_latest_status_and_returns_only_model_choices(
     response = await window.get(STATUS, headers=BEARER)
     assert response.json() == {
         "state": "ready",
-        "models": [{"value": "gpt-example", "label": "GPT Example", "description": ""}],
+        "models": [
+            {
+                "value": "gpt-example",
+                "label": "GPT Example",
+                "description": "",
+                "reasoning_efforts": ["medium"],
+                "default_reasoning_effort": "medium",
+                "is_default": True,
+            }
+        ],
         "login_pending": False,
     }
     assert "account@example.com" not in response.text
@@ -174,7 +209,7 @@ async def test_account_routes_require_a_window_and_ignore_untrusted_targets(
     client: tuple[Script, CodexLogin, httpx.AsyncClient],
 ) -> None:
     script, _, window = client
-    for method, path in [("GET", STATUS), ("POST", LOGIN), ("DELETE", LOGIN)]:
+    for method, path in [("GET", STATUS), ("GET", LIMITS), ("POST", LOGIN), ("DELETE", LOGIN)]:
         refusal = await window.request(method, path)
         assert refusal.status_code == 401
         assert refusal.headers["cache-control"] == "no-store"
@@ -184,6 +219,82 @@ async def test_account_routes_require_a_window_and_ignore_untrusted_targets(
             assert (await window.request(method, LOGIN, headers=headers)).status_code == 403
     assert (await window.post(LOGIN + "?exe=other", headers=ORIGIN)).status_code == 400
     assert not script.instances and not script.opened
+
+
+@pytest.mark.parametrize(
+    ("usage", "expected"),
+    [
+        (
+            {
+                "rateLimits": {"limitId": "codex_other", "primary": {**WEEKLY, "usedPercent": 82}},
+                "rateLimitsByLimitId": {"codex": {"primary": SHORT, "secondary": WEEKLY}},
+            },
+            {"used_percent": 0, "resets_at": RESET_S},
+        ),
+        (
+            {"rateLimits": {"primary": {**WEEKLY, "usedPercent": 37, "resetsAt": None}}},
+            {"used_percent": 37, "resets_at": None},
+        ),
+        ({"rateLimits": {"primary": SHORT, "secondary": {"usedPercent": 25}}}, None),
+        ({"rateLimits": {"limitId": "codex_other", "primary": WEEKLY}}, None),
+        ({"rateLimits": {"primary": {**WEEKLY, "usedPercent": False}}}, None),
+        (None, None),
+    ],
+)
+async def test_limits_are_weekly_only_when_codex_identifies_a_seven_day_window(
+    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+    usage: dict[str, Any] | None,
+    expected: dict[str, Any] | None,
+) -> None:
+    script, _, window = client
+    script.signed_in = True
+    script.usage = usage
+    response = await window.get(LIMITS, headers=BEARER)
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {"weekly_limit": expected}
+    [rpc] = script.instances
+    assert ("account/rateLimits/read", {"excludeResetCreditDetails": True}) in rpc.calls
+    assert "account@example.com" not in response.text
+
+
+async def test_limits_clear_on_native_account_changes_and_sign_out(
+    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+) -> None:
+    script, _, window = client
+    script.signed_in = True
+    script.usage = {"rateLimits": {"secondary": WEEKLY}}
+    assert (await window.get(LIMITS, headers=BEARER)).json()["weekly_limit"]["used_percent"] == 0
+    script.usage_changed = True
+    assert (await window.get(LIMITS, headers=BEARER)).json() == {"weekly_limit": None}
+    script.usage_changed = False
+    script.signed_in = False
+    assert (await window.get(LIMITS, headers=BEARER)).json() == {"weekly_limit": None}
+    assert not any(method == "account/rateLimits/read" for method, _ in script.instances[-1].calls)
+
+
+async def test_an_in_flight_limit_cannot_resurface_after_a_new_sign_in(
+    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+) -> None:
+    script, _, window = client
+    script.signed_in = True
+    script.usage = {"rateLimits": {"secondary": WEEKLY}}
+    script.usage_entered = asyncio.Event()
+    script.usage_resume = asyncio.Event()
+    previous = asyncio.create_task(window.get(LIMITS, headers=BEARER))
+    try:
+        await asyncio.wait_for(script.usage_entered.wait(), HANG_GUARD_S)
+        assert (await window.post(LOGIN, headers=ORIGIN)).json() == {"opened": True}
+        assert (await window.get(LIMITS, headers=BEARER)).json() == {"weekly_limit": None}
+        login = script.instances[-1]
+        login.complete()
+        await asyncio.wait_for(login.closed.wait(), HANG_GUARD_S)
+        script.usage = {"rateLimits": {"secondary": {**WEEKLY, "usedPercent": 38}}}
+    finally:
+        script.usage_resume.set()
+    assert (await asyncio.wait_for(previous, HANG_GUARD_S)).json() == {"weekly_limit": None}
+    assert (await window.get(LIMITS, headers=BEARER)).json() == {
+        "weekly_limit": {"used_percent": 38, "resets_at": RESET_S}
+    }
 
 
 @pytest.mark.parametrize("fast", [False, True], ids=["browser-callback", "early-notification"])

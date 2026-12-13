@@ -14,7 +14,8 @@ export interface ModelChipProps {
   running: boolean;
   onModel: (value: string) => void;
   onEffort: (value: string) => void;
-  showEffort?: boolean;
+  efforts?: readonly string[];
+  defaultEffort?: string | null;
   /** The last pick's own pending/applied/failed state (useModelChoice, modelChoice.ts); omit it,
    * or pass null, and nothing renders beside the trigger. */
   note?: ChipNote | null;
@@ -28,7 +29,8 @@ export function ModelChip({
   running,
   onModel,
   onEffort,
-  showEffort = true,
+  efforts = EFFORTS,
+  defaultEffort,
   note,
   disabledReason,
 }: ModelChipProps): ReactElement {
@@ -37,7 +39,7 @@ export function ModelChip({
   const current = models.find((m) => m.value === model);
   const fallback = model.startsWith("viki-llm/") ? model.split("/").slice(2).join("/") : model;
   const label = current?.label && current.label !== model ? current.label : fallback;
-  const triggerLabel = showEffort ? `${label} · ${effort}` : label;
+  const triggerLabel = efforts.length > 0 && effort ? `${label} · ${effort}` : label;
 
   // Radix opens the trigger on pointerdown (real pointer devices), which a plain `click` never
   // synthesizes; controlled `open` plus this handler is the documented way to also open it on a
@@ -83,17 +85,19 @@ export function ModelChip({
                 </span>
               </Dropdown.Item>
             ))}
-            {showEffort && (
+            {efforts.length > 0 && (
               <>
                 <Dropdown.Label className="lbl chip-effort-lbl">
                   <span>Effort</span>
                   <span className="chip-effort-note">from your next message</span>
                 </Dropdown.Label>
                 <div className="chip-effort-row">
-                  {EFFORTS.map((e) => (
+                  {efforts.map((e) => (
                     <Dropdown.Item
                       key={e}
                       className={`chip-effort${e === effort ? " on" : ""}`}
+                      title={e === defaultEffort ? "Model default" : undefined}
+                      aria-label={e === defaultEffort ? `${e} (model default)` : undefined}
                       onSelect={() => onEffort(e)}
                     >
                       {e}

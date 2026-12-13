@@ -17,7 +17,12 @@ export interface Actions {
   openSession(sessionId: string): void;
   openExistingSession(sessionId: string): void;
   observeHistorySession?(sessionId: string): () => void;
-  newSession(sessionId?: string, expectedModel?: string | null, provider?: "codex"): string;
+  newSession(
+    sessionId?: string,
+    expectedModel?: string | null,
+    provider?: "codex",
+    expectedEffort?: string,
+  ): string;
   prepareTarget(sessionId: string): Promise<{ session_id: string; generation: string } | null>;
   createFork(
     sourceId: string,
@@ -399,7 +404,7 @@ export function createViki(options: VikiOptions): Viki {
         return null;
       return receipt.data.target;
     },
-    newSession(id = crypto.randomUUID(), expectedModel, provider) {
+    newSession(id = crypto.randomUUID(), expectedModel, provider, expectedEffort) {
       explicit.add(id);
       tracked.add(id);
       store.update(id, (v) => ({
@@ -410,7 +415,7 @@ export function createViki(options: VikiOptions): Viki {
           ? { openRefused: null, synced: false }
           : {}),
       }));
-      client.track(id, cursorOf(id), existingOnly.has(id), expectedModel, provider);
+      client.track(id, cursorOf(id), existingOnly.has(id), expectedModel, provider, expectedEffort);
       store.update(id, (v) => ({ ...v, requestId: client.subscriptionId(id) }));
       return id;
     },

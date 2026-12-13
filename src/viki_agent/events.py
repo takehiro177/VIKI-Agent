@@ -88,6 +88,16 @@ class ModelOption:
 
 
 @dataclass(frozen=True, kw_only=True)
+class CodexModelOption(ModelOption):
+    reasoning_efforts: tuple[str, ...] = ()
+    default_reasoning_effort: str | None = None
+    is_default: bool = False
+
+    def effective_effort(self, choice: str | None) -> str | None:
+        return choice if choice in self.reasoning_efforts else self.default_reasoning_effort
+
+
+@dataclass(frozen=True, kw_only=True)
 class QuestionOption:
     label: str
     description: str = ""
@@ -566,11 +576,14 @@ class Status(Event):
     state: str = ""  # "requesting", "compacting", ... ("" when only the mode changed)
     mode: str = ""  # the permission mode, when the CLI reports one
     model: str = ""  # the model configured for the next Codex turn
+    effort: str | None = None  # the effort configured for the next Codex turn
 
     def data(self) -> dict[str, Any]:
         data = super().data()
         if not self.model:
             del data["model"]
+        if self.effort is None:
+            del data["effort"]
         return data
 
 
@@ -642,6 +655,12 @@ class KanbanChanged(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class ContextUpdated(Event):
+    TYPE: ClassVar[str] = "context.updated"
+    context_percent: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class TurnDone(Event):
     TYPE: ClassVar[str] = "turn.done"
     status: TurnStatus
@@ -690,6 +709,7 @@ CLIENT_MESSAGES: dict[str, tuple[str, ...]] = {
         "?existing_only",
         "?expected_model",
         "?provider",
+        "?expected_effort",
     ),
     "history.more": ("session_id", "generation", "request_id", "?before_uuid"),
     "session.detach": ("session_id", "request_id"),

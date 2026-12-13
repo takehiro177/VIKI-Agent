@@ -52,6 +52,7 @@ export function HeaderTrail({
   mode = "",
   modeLocked = false,
   onMode,
+  codexAccess,
   tools,
   children,
 }: {
@@ -60,6 +61,7 @@ export function HeaderTrail({
   mode?: string;
   modeLocked?: boolean;
   onMode?: (mode: ModeChoice) => void;
+  codexAccess?: "read-only" | "workspace-write" | undefined;
   tools?: ToolsToggle;
   children?: ReactNode;
 }): ReactElement {
@@ -83,7 +85,18 @@ export function HeaderTrail({
           {running === 1 ? "1 subagent running" : `${running} subagents running`}
         </button>
       ) : null}
-      {mode && onMode ? (
+      {codexAccess ? (
+        <span
+          className="mode-chip mode-chip-static"
+          title={t(
+            codexAccess === "read-only"
+              ? "codex.access.read_only_detail"
+              : "codex.access.project_write_detail",
+          )}
+        >
+          {t(codexAccess === "read-only" ? "codex.access.read_only" : "codex.access.project_write")}
+        </span>
+      ) : mode && onMode ? (
         <Dropdown.Root open={open} onOpenChange={setOpen}>
           <Dropdown.Trigger
             className="mode-chip"

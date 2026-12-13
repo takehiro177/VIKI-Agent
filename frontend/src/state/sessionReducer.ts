@@ -174,18 +174,28 @@ function reduceEnvelope(
         ...base,
         turns: applyToTurns(view.turns, envelope, String(seq), false, undefined, completionSeq),
       };
-    case "status":
+    case "status": {
+      const { model, effort } = envelope.data;
+      const codex = view.provider === "codex" || view.info?.provider === "codex";
       return {
         ...base,
-        ...(envelope.data.model && (view.provider === "codex" || view.info?.provider === "codex")
+        ...(codex
           ? {
-              codexModel: envelope.data.model,
-              info: view.info ? { ...view.info, model: envelope.data.model } : null,
+              ...(model !== undefined ? { codexModel: model } : {}),
+              ...(effort !== undefined ? { codexEffort: effort } : {}),
+              info: view.info
+                ? {
+                    ...view.info,
+                    ...(model !== undefined ? { model } : {}),
+                    ...(effort !== undefined ? { effort } : {}),
+                  }
+                : null,
             }
           : {}),
         mode: envelope.data.mode || view.mode,
         compacting: envelope.data.state === "compacting",
       };
+    }
     case "compacted":
       return {
         ...base,
@@ -194,6 +204,8 @@ function reduceEnvelope(
       };
     case "rate_limit":
       return { ...base, rateLimit: envelope.data };
+    case "context.updated":
+      return { ...base, contextPercent: envelope.data.context_percent };
     case "background.changed":
       return {
         ...base,
@@ -271,7 +283,11 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
   return {
     ...view,
     ...(sameGeneration && before.provider
-      ? { provider: before.provider, codexModel: before.codexModel ?? null }
+      ? {
+          provider: before.provider,
+          codexModel: before.codexModel ?? null,
+          codexEffort: before.codexEffort ?? null,
+        }
       : {}),
     seq: snapshot.seq,
     info: state.info,

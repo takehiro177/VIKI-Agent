@@ -24,6 +24,12 @@ export interface ModelOption {
   description: string;
 }
 
+export interface CodexModelOption extends ModelOption {
+  reasoning_efforts: readonly string[];
+  default_reasoning_effort: string | null;
+  is_default: boolean;
+}
+
 export interface QuestionOption {
   label: string;
   description: string;
@@ -225,7 +231,7 @@ export interface SessionStartedData {
   effort: string;
   commands: Command[];
   agents: string[];
-  models: ModelOption[];
+  models: (ModelOption | CodexModelOption)[];
   cli_version: string;
   resumed: boolean;
   additional_folders?: string[];
@@ -367,6 +373,7 @@ export interface StatusData {
   state: string;
   mode: string;
   model?: string;
+  effort?: string;
 }
 export interface CompactedData {
   trigger: string;
@@ -404,6 +411,10 @@ export interface VaultSessionsData {
 export interface KanbanChangedData {
   workspace_id: string;
 }
+export interface ContextUpdatedData {
+  context_percent: number;
+}
+
 export interface TurnDoneData {
   status: TurnStatus;
   usage: Usage;
@@ -446,6 +457,7 @@ export interface EventMap {
   "background.changed": BackgroundChangedData;
   "vault.sessions": VaultSessionsData;
   "kanban.changed": KanbanChangedData;
+  "context.updated": ContextUpdatedData;
   "turn.done": TurnDoneData;
   error: ErrorData;
 }
@@ -517,7 +529,7 @@ export interface SessionSynced {
   generation: string;
   request_id: string;
   seq: number;
-  data: { provider?: "codex"; model?: string | null };
+  data: { provider?: "codex"; model?: string | null; effort?: string | null };
 }
 
 export interface HistoryPage {
@@ -574,6 +586,7 @@ export type ClientMessage =
       existing_only?: boolean;
       provider?: "codex";
       expected_model?: string | null;
+      expected_effort?: string;
     }
   | {
       type: "history.more";

@@ -70,6 +70,7 @@ import {
   useState,
 } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
+import { t } from "../../i18n/t";
 import "./Conversation.css";
 import { CopyButton } from "./Copy";
 import {
@@ -78,7 +79,13 @@ import {
   SETTLED_DEADLINE_MS,
   STREAMING_DEADLINE_MS,
 } from "./markdownParser";
-import { type HastRoot, type ParseResult, type PlainReason, parseMarkdown } from "./markdownTree";
+import {
+  type HastRoot,
+  isMarkdownCodeClass,
+  type ParseResult,
+  type PlainReason,
+  parseMarkdown,
+} from "./markdownTree";
 
 /** Text larger than this is never parsed and renders as plain text. This bounds size, not parse
  * time: the parser's cost grows faster than input size for some shapes (large tables, crafted
@@ -165,6 +172,7 @@ export interface MarkdownProps {
   streaming?: boolean;
   onOpenUrl: (url: string) => void;
   onOpenNoteLink?: (target: string) => void;
+  onDraftMarkdown?: ((content: string) => void) | undefined;
 }
 
 /** The literal prefixes server.py's `_valid_open_url` accepts, in the same order and the same
@@ -203,15 +211,31 @@ function decodeNoteTarget(href: string): string | null {
   }
 }
 
-function CodeBlock({ children }: { children?: ReactNode }): ReactElement {
+function CodeBlock({
+  children,
+  onDraftMarkdown,
+}: {
+  children?: ReactNode;
+  onDraftMarkdown?: ((content: string) => void) | undefined;
+}): ReactElement {
   const preRef = useRef<HTMLPreElement>(null);
+  const codeText = () => preRef.current?.querySelector("code")?.textContent ?? "";
   return (
     <div className="md-code-wrap">
       <div className="md-code-bar">
-        <CopyButton
-          label="Copy code"
-          getText={() => preRef.current?.querySelector("code")?.textContent ?? ""}
-        />
+        {onDraftMarkdown ? (
+          <button
+            type="button"
+            className="btn txt sm"
+            onClick={() => {
+              const content = codeText();
+              if (content.trim()) onDraftMarkdown(content);
+            }}
+          >
+            {t("codex.vault.draft")}
+          </button>
+        ) : null}
+        <CopyButton label="Copy code" getText={codeText} />
       </div>
       <pre className="md-code" ref={preRef}>
         {children}
@@ -230,6 +254,7 @@ function keepUrl(url: string): string {
 function markdownComponents(
   onOpenUrl: (url: string) => void,
   onOpenNoteLink?: (target: string) => void,
+  onDraftMarkdown?: (content: string) => void,
 ): Components {
   return {
     a({ href, children }) {
@@ -278,7 +303,14 @@ function markdownComponents(
     img({ alt }) {
       return <>{`[${alt ?? ""}]`}</>;
     },
-    pre: CodeBlock,
+    pre({ children, node }) {
+      const code = node?.children[0];
+      const classes = code?.type === "element" ? code.properties.className : undefined;
+      const isMarkdown = isMarkdownCodeClass(classes);
+      return (
+        <CodeBlock onDraftMarkdown={isMarkdown ? onDraftMarkdown : undefined}>{children}</CodeBlock>
+      );
+    },
     // A wide table scrolls inside its own box, not the whole conversation pane.
     table({ children }) {
       return (
@@ -331,11 +363,13 @@ export function Markdown({
   streaming = false,
   onOpenUrl,
   onOpenNoteLink,
+  onDraftMarkdown,
 }: MarkdownProps): ReactElement {
   const parser = useContext(MarkdownParserContext);
+  const draftMarkdown = streaming ? undefined : onDraftMarkdown;
   const components = useMemo(
-    () => markdownComponents(onOpenUrl, onOpenNoteLink),
-    [onOpenUrl, onOpenNoteLink],
+    () => markdownComponents(onOpenUrl, onOpenNoteLink, draftMarkdown),
+    [onOpenUrl, onOpenNoteLink, draftMarkdown],
   );
   const oversize = overMarkdownBytes(text);
   const direct = useMemo(

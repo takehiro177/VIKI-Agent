@@ -42,8 +42,17 @@ local app-server. SQLite keeps the link between the VIKI chat and its Codex thre
 
 Codex sends the conversation and the results of its tools to the provider it signs in to.
 VIKI asks Codex to run commands with network access off and declines requests for elevated
-permissions. Vault and chat-only sessions use Codex's read-only sandbox. An ordinary chat
-opened in a trusted project or worktree uses Codex's workspace-write sandbox there.
+permissions. The chat header shows **Read-only** for vault and chat-only sessions and
+**Project write** when Codex launches in a trusted project or worktree with its scoped
+workspace-write sandbox. The native workspace-write policy protects its own metadata and
+cannot enforce the vault writer's per-path and per-operation rules.
+
+In a writable vault, **Draft in vault** on a Markdown code block in a Codex reply opens
+the new-note editor. Review the content, enter a relative path, and choose **Create note**.
+For a Markdown-only project skill, enter `.agents/skills/<name>/SKILL.md`. The create-only
+save can make that skill's missing folders through the same journalled publication service.
+Codex discovers valid project skills from this location. Use the vault editor to update an
+existing note or skill.
 
 **Continue with Codex** or **Continue with Claude Code** copies recent messages into an editor
 in a new chat. You can review and change that draft before sending it to the chosen agent.

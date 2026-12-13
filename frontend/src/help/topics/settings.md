@@ -54,6 +54,8 @@ On the **Chat** page, **Default mode**, **Default effort** and **Default model**
 
 In **Providers**, find the **Codex** card and select **Sign in with ChatGPT**. Finish sign-in in your browser. When the card says **Ready**, choose **Codex** in a new chat to see the models reported by the CLI. **Check Codex** refreshes the account status. VIKI Agent uses its own Codex profile for sign-in and conversation history. If VIKI Agent can't find Codex, use **Codex CLI setup** to install it and check again.
 
+In a Codex chat, the bottom status bar shows the account's weekly usage when Codex reports a seven-day window. It shows the reset time when Codex provides it.
+
 On **Providers**, **Chat models** offers your **Claude Code sign-in** and models or routing
 groups from Magpie. Magpie manages provider API keys and routing; VIKI chooses the
 model or group for each chat. Claude Code handles the chat's tools and permissions for either

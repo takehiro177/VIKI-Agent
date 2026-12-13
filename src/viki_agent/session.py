@@ -73,12 +73,14 @@ from viki_agent.drivers.claude.driver import (
 from viki_agent.drivers.claude.no_tools import hooks as deny_every_tool
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.codex.transport import find_cli as find_codex_cli
+from viki_agent.drivers.codex.transport import model_option
 from viki_agent.events import (
     AgentProvider,
     BackgroundChanged,
     CodeCopy,
     Error,
     Event,
+    ModelOption,
     OtherSession,
     PermissionRequested,
     QuestionAsked,
@@ -1559,9 +1561,6 @@ class SessionActor:
         async with self._lock:
             self._guard(expected_generation, current)
             self._guard_profile_controls()
-            if self.provider == "codex" and model.startswith(PREFIX):
-                self._emit(Error(code="bad_request", message=MSG_MODEL, recoverable=True))
-                return
             try:
                 self.register(model=model)
             except StateError as exc:
@@ -1584,10 +1583,52 @@ class SessionActor:
                     exc, message=MSG_MODEL_NOT_SAVED if self._driver is not None else None
                 )
                 return
-            if self.provider == "codex":
-                if self.started is not None:
-                    self.started = replace(self.started, model=model)
-                self._emit(Status(model=model))
+
+    async def set_codex_preference(
+        self,
+        kind: Literal["model", "effort"],
+        value: str,
+        *,
+        read_models: Callable[[], Awaitable[list[ModelOption]]],
+        expected_generation: str | None = None,
+        current: Callable[[], bool] | None = None,
+    ) -> str | None:
+        """Commit the next Codex turn's choices before changing a live driver."""
+        async with self._lock:
+            self._guard(expected_generation, current)
+            driver = self._driver
+            native = driver if isinstance(driver, CodexDriver) and driver.alive else None
+            models = native.models if native is not None else await read_models()
+            self._guard(expected_generation, current)
+            if not models:
+                return "provider_unavailable"
+            try:
+                model, effort = self._state.store.codex_preferences(self.session_id)
+                if kind == "model":
+                    model = value
+                shown_model = model or (native.model if native is not None else None)
+                option = model_option(models, shown_model)
+                if kind == "effort":
+                    if option is None or value not in option.reasoning_efforts:
+                        return "invalid_effort"
+                    effort = value
+                elif option is None or model is None or model.startswith(PREFIX):
+                    return "invalid_model"
+                elif effort not in option.reasoning_efforts:
+                    effort = None
+                self._state.store.save_codex_preferences(self.session_id, model, effort)
+            except StateError as exc:
+                self.report_state_error(exc)
+                return "storage_unavailable"
+            effective = option.effective_effort(effort) if option is not None else None
+            if native is not None:
+                native.configure(model, effort)
+            if self.started is not None:
+                self.started = replace(
+                    self.started, model=shown_model or self.started.model, effort=effective or ""
+                )
+            self._emit(Status(model=shown_model or "", effort=effective or ""))
+            return None
 
     def set_effort(
         self,
@@ -2279,20 +2320,24 @@ class SessionManager:
                 raise StateError("conflict")
             return actor
 
-        def make_driver(launch: Launch, prefs: Prefs, emit: Callable[[Event], None]) -> AgentDriver:
+        def make_driver(
+            launch: Launch, _prefs: Prefs, emit: Callable[[Event], None]
+        ) -> AgentDriver:
             record = self._state.store.codex_session(session_id)
             if record is None or launch.cwd is None:
                 raise StartError("bad_request", "This Codex chat is unavailable.")
             cli = find_codex_cli()
             if cli is None:
                 raise StartError("bad_request", "Install Codex CLI and check Settings › Providers.")
+            model, effort = self._state.store.codex_preferences(session_id)
             return CodexDriver(
                 cli,
                 launch.cwd,
                 home=home,
-                model=prefs.model,
+                model=model,
+                effort=effort,
                 thread_id=record["thread_id"],
-                save_thread=functools.partial(self._state.store.bind_codex_thread, session_id),
+                save_thread=save_thread,
                 emit=emit,
                 writable=binding["rooted"],
             )
@@ -2300,7 +2345,11 @@ class SessionManager:
         async def check_root(target: str) -> None:
             await root(target)
 
-        actor = SessionActor(
+        def save_thread(thread_id: str) -> None:
+            self._state.store.bind_codex_thread(session_id, thread_id)
+            codex_actor.codex_history_thread = thread_id
+
+        codex_actor = SessionActor(
             session_id,
             Launch(session_id),
             state=self._state,
@@ -2310,12 +2359,14 @@ class SessionManager:
             holder=self._find_holder,
             root_resolver=root,
             root_context=check_root,
+            excerpt_vault=self._excerpt_vault,
+            active_vault_id=self._active_vault_id,
             provider="codex",
             codex_history_thread=binding["thread_id"],
         )
-        actor._observer = self._observer
-        self._actors[session_id] = actor
-        return actor
+        codex_actor._observer = self._observer
+        self._actors[session_id] = codex_actor
+        return codex_actor
 
     def open(
         self, session_id: str, *, profile: bool | None = None, agent_cli: bool = False

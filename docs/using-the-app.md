@@ -1971,7 +1971,9 @@ App readiness and the Claude Code version are in **Settings › Diagnostics**.
 
 A ring beside the model in the message box shows how full the context window is, labelled
 **Context window** with the percentage used. It appears once the chat has a reported percentage.
-Select the ring to open the breakdown, and **Open Context & loadout** in it opens the full report.
+In a Claude Code chat, select the ring to open the breakdown, then choose **Open Context &
+loadout** for the full report. In a Codex chat the ring shows the last reported active context
+as a share of the model's window.
 
 **Context & loadout** includes skills and memory when the CLI reports them.
 

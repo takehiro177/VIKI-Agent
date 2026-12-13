@@ -9,7 +9,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki, GENERATION } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { ContextApi, ContextReport } from "../../clients/conversations/contextApi";
 import type { LimitsApi, PlanLimitReading } from "../../clients/conversations/limitsApi";
 import type { Envelope, EventMap } from "../../protocol";
@@ -215,6 +215,70 @@ test("without a context client the ring is a read-only image", async () => {
     within(composerActions()).getByRole("img", { name: "Context window: 37% used" }),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Context window: 37% used" })).toBeNull();
+  viki.client.close();
+});
+
+test("a reopened Codex chat shows its own context, tools and Stop without using the Claude report", async () => {
+  const sessionId = "33333333-3333-4333-8333-333333333333";
+  const rest = fakeRest({
+    sessions: [sessionRow({ session_id: sessionId, title: "Codex work", provider: "codex" })],
+  });
+  const { viki, socket } = fakeViki();
+  const get = vi.fn();
+  render(<App viki={viki} rest={rest} durable={fakeDurable()} contextApi={{ get }} />);
+  act(() => socket.open());
+  fireEvent.click(await screen.findByText("Codex work"));
+  act(() => {
+    socket.receive({
+      v: 2,
+      generation: GENERATION,
+      request_id: "",
+      session_id: sessionId,
+      seq: 0,
+      type: "session.synced",
+      data: { provider: "codex", model: "gpt-test" },
+    });
+    socket.receive(frame(sessionId, 1, "turn.started", { turn_id: "synthetic-turn" }));
+    socket.receive(
+      frame(sessionId, 2, "tool.started", {
+        block_id: "read",
+        tool: "Command",
+        parent_id: "",
+        row: { head: "Command", rest: "Read sample.md", tail: "" },
+      }),
+    );
+  });
+  expect(screen.queryByLabelText(/^Context window:/)).toBeNull();
+  expect(screen.getByText("Read sample.md")).toBeTruthy();
+
+  act(() => socket.receive(frame(sessionId, 3, "context.updated", { context_percent: 0 })));
+  const meter = within(composerActions()).getByRole("img", { name: "Context window: 0% used" });
+  expect(meter.title).toContain("Last reported by Codex");
+  expect(get).not.toHaveBeenCalled();
+
+  fireEvent.click(within(composerActions()).getByRole("button", { name: "Stop" }));
+  expect(socket.sent).toContainEqual(
+    expect.objectContaining({ type: "turn.interrupt", session_id: sessionId }),
+  );
+  act(() =>
+    socket.receive(
+      frame(sessionId, 4, "turn.done", {
+        status: "cancelled",
+        context_percent: null,
+        duration_ms: 10,
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+      }),
+    ),
+  );
+  expect(within(composerActions()).queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(
+    within(composerActions()).getByRole("img", { name: "Context window: 0% used" }),
+  ).toBeTruthy();
   viki.client.close();
 });
 

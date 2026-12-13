@@ -3,6 +3,12 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "codex.agent": "Codex",
+    "codex.access.read_only": "Read-only",
+    "codex.access.read_only_detail": "Codex tools have read-only access. VIKI declines escalation.",
+    "codex.access.project_write": "Project write",
+    "codex.access.project_write_detail":
+      "Codex tools can write in this trusted project. VIKI declines escalation.",
+    "codex.vault.draft": "Draft in vault",
     "codex.claude": "Claude Code",
     "codex.agent.label": "Agent: {agent}",
     "codex.agent.choose": "Choose an agent",
@@ -35,12 +41,13 @@ export const catalog = defineCatalog({
     "codex.account.about":
       "Sign in once for VIKI Agent. Its Codex sign-in and chats are separate from the Codex CLI in your terminal.",
     "codex.account.pending": "Sign-in in progress",
+    "codex.limit.weekly": "Codex weekly · {percent}% used",
+    "codex.limit.reset": "resets {time}",
     "codex.send.account_required": "Check Codex and sign in before sending.",
     "codex.send.workspace_unavailable":
       "Codex needs an available chat folder and writable app storage.",
     "codex.send.switch_model": "Choose a model from the current Codex model list.",
-    "codex.send.text_only":
-      "Codex chats accept text here. Remove images and note excerpts to send.",
-    "codex.send.remove_media": "Remove images and excerpts",
+    "codex.send.text_only": "Image attachments are unavailable in Codex chats.",
+    "codex.send.remove_media": "Remove images",
   },
 });

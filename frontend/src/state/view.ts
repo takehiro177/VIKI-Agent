@@ -146,6 +146,7 @@ export interface SessionView {
   /** Set by the synchronization barrier for Codex, including before a process is running. */
   provider?: "codex";
   codexModel?: string | null;
+  codexEffort?: string | null;
   generation: string | null;
   requestId: string | null;
   synced: boolean;

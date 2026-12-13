@@ -19,9 +19,11 @@ from viki_agent.drivers.codex.transport import (
     Object,
     list_models,
     matches_folder,
+    model_option,
     read_account,
 )
 from viki_agent.events import (
+    ContextUpdated,
     Error,
     Event,
     ModelOption,
@@ -72,12 +74,40 @@ def _count(value: object) -> int:
     return value if type(value) is int and 0 <= value < 2**53 else 0
 
 
+def _context_percent(usage: Object) -> int | None:
+    window = _count(usage.get("modelContextWindow"))
+    used = _object(usage.get("last")).get("totalTokens")
+    # `last` is the active context. `total` sums usage across requests and can keep increasing
+    # even when a thread compacts. Measure occupancy against the reported model window.
+    if not window or type(used) is not int or not 0 <= used < 2**53:
+        return None
+    return min(100, (100 * used) // window)
+
+
 def _turn_status(value: object) -> TurnStatus:
     if value == "completed":
         return "success"
     if value == "interrupted":
         return "cancelled"
     return "error"
+
+
+def _turn_error(turn: Object) -> Error:
+    error = _text(_object(turn.get("error")).get("codexErrorInfo"))
+    if error == "unauthorized":
+        return Error(
+            code="not_logged_in",
+            message="Sign in to Codex in Settings, then try again.",
+            recoverable=False,
+        )
+    message = {
+        "usageLimitExceeded": "This Codex account has reached its usage limit.",
+        "rateLimitExceeded": "Codex is rate limited. Try again later.",
+        "contextWindowExceeded": "This Codex chat has reached the model's context limit.",
+        "sandboxError": "Codex could not complete the operation within this chat's permissions.",
+        "modelNotFound": "This model is unavailable in Codex. Choose a different model.",
+    }.get(error, "The Codex turn failed.")
+    return Error(code="bad_request", message=message, recoverable=False)
 
 
 def _summary(item: Object) -> str:
@@ -100,10 +130,13 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
         "imageView": "path",
         "collabAgentToolCall": "tool",
     }.get(kind, "")
+    description = _text(item.get(detail)) if detail else ""
+    if kind == "fileChange" and isinstance(changes := item.get("changes"), list):
+        description = ", ".join(_text(_object(change).get("path"))[:160] for change in changes[:3])
     return ToolStarted(
         block_id=block_id,
         tool=tool,
-        row=ToolRow(head=tool, rest=" ".join(_text(item.get(detail))[:480].split())[:160]),
+        row=ToolRow(head=tool, rest=" ".join(description[:480].split())[:160]),
     )
 
 
@@ -113,11 +146,18 @@ def _tool_finish(item: Object, block_id: str) -> ToolDone:
     failed = status in ("failed", "declined", "interrupted", "cancelled") or (
         type(exit_code) is int and exit_code != 0
     )
+    preview = _text(item.get("aggregatedOutput"))
+    if item.get("type") == "fileChange" and isinstance(changes := item.get("changes"), list):
+        preview = "\n".join(
+            f"{_text(_object(change.get('kind')).get('type'))} {path[:200]}"
+            for value in changes[:8]
+            if (change := _object(value)) and (path := _text(change.get("path")))
+        )
     return ToolDone(
         block_id=block_id,
         is_error=failed,
         summary="Tool stopped or failed" if failed else "Tool finished",
-        preview="\n".join(_text(item.get("aggregatedOutput"))[:512].splitlines()[:40]),
+        preview="\n".join(preview[:512].splitlines()[:40]),
         tail=f"→ exit {exit_code}" if type(exit_code) is int and abs(exit_code) < 2**31 else "",
     )
 
@@ -214,9 +254,12 @@ class CodexDriver:
         save_thread: Callable[[str], None],
         emit: Callable[[Event], None],
         writable: bool = False,
+        effort: str | None = None,
     ) -> None:
         self._cwd = cwd
         self._model = model
+        self._native_model: str | None = None
+        self._effort = effort
         self._saved = thread_id is not None
         self._thread_id = thread_id
         self._save_thread = save_thread
@@ -224,6 +267,8 @@ class CodexDriver:
         self._writable = writable
         self._mode = "workspace-write" if writable else "read-only"
         self._turn: _Turn | None = None
+        self._last_turn_id = ""
+        self._context_percent: int | None = None
         self._closing = False
         self._started = False
         self._models: list[ModelOption] = []
@@ -247,6 +292,23 @@ class CodexDriver:
     @property
     def busy(self) -> bool:
         return self._turn is not None
+
+    @property
+    def models(self) -> list[ModelOption]:
+        return self._models
+
+    @property
+    def model(self) -> str | None:
+        return self._model or self._native_model
+
+    @property
+    def effort(self) -> str | None:
+        option = model_option(self._models, self.model)
+        return option.effective_effort(self._effort) if option else None
+
+    def configure(self, model: str | None, effort: str | None) -> None:
+        self._model = model
+        self._effort = effort
 
     def _thread_config(self) -> Object:
         features = {
@@ -342,10 +404,13 @@ class CodexDriver:
                 )
             self._thread_id = thread_id
             self._started = True
+            if self._context_percent is not None:
+                self._emit(ContextUpdated(context_percent=self._context_percent))
+            self._native_model = _text(result.get("model")) or None
             return SessionStarted(
-                model=_text(result.get("model")) or self._model or "",
+                model=self.model or "",
                 mode=self._mode,
-                effort=_text(result.get("reasoningEffort")),
+                effort=self.effort or "",
                 commands=[],
                 agents=[],
                 models=self._models,
@@ -396,6 +461,8 @@ class CodexDriver:
         }
         if self._model:
             params["model"] = self._model
+        if effort := self.effort:
+            params["effort"] = effort
         try:
             result = await self._rpc.call("turn/start", params)
             turn_id = _identifier(_object(result.get("turn")).get("id"))
@@ -438,9 +505,10 @@ class CodexDriver:
         return []
 
     async def set_model(self, model: str) -> None:
-        if not any(option.value == model for option in self._models):
+        option = model_option(self._models, model)
+        if option is None:
             raise StartError("bad_request", "Choose a model from Codex's current list.")
-        self._model = model
+        self.configure(model, self._effort if self._effort in option.reasoning_efforts else None)
 
     async def close(self) -> None:
         self._closing = True
@@ -467,7 +535,12 @@ class CodexDriver:
 
     def _notification(self, method: str, data: Object) -> None:
         turn = self._turn
-        if turn is None or self._closing or data.get("threadId") != self._thread_id:
+        if self._closing or not self._thread_id or data.get("threadId") != self._thread_id:
+            return
+        if method == "thread/tokenUsage/updated":
+            self._token_usage(data)
+            return
+        if turn is None:
             return
         if method in ("turn/started", "turn/completed"):
             observed = _object(data.get("turn"))
@@ -483,17 +556,11 @@ class CodexDriver:
                 status = _turn_status(observed.get("status"))
                 self._finish(turn, status, _count(observed.get("durationMs")))
                 if status == "error":
-                    self._emit(
-                        Error(
-                            code="bad_request", message="The Codex turn failed.", recoverable=False
-                        )
-                    )
+                    self._emit(_turn_error(observed))
             return
         if not turn.id or data.get("turnId") != turn.id:
             return
-        if method == "thread/tokenUsage/updated":
-            self._usage(turn, _object(data.get("tokenUsage")))
-        elif method in ("item/started", "item/completed"):
+        if method in ("item/started", "item/completed"):
             self._item(turn, _object(data.get("item")), completed=method == "item/completed")
         else:
             self._delta(turn, method, data)
@@ -520,6 +587,25 @@ class CodexDriver:
         elif method == "item/reasoning/summaryTextDelta":
             self._emit(ThinkingDelta(block_id=block_id, text=text))
 
+    def _token_usage(self, data: Object) -> None:
+        turn = self._turn
+        turn_id = _identifier(data.get("turnId"))
+        if not turn_id or (turn is not None and turn_id != turn.id):
+            return
+        # The app-server can replay usage on resume and can send it after a turn ends.
+        if turn is None and (not self._saved or self._last_turn_id not in ("", turn_id)):
+            return
+        token_usage = _object(data.get("tokenUsage"))
+        percent = _context_percent(token_usage)
+        if turn is not None:
+            self._usage(turn, token_usage)
+            if percent is not None:
+                turn.context_percent = percent
+        if percent is not None and percent != self._context_percent:
+            self._context_percent = percent
+            if self._started:
+                self._emit(ContextUpdated(context_percent=percent))
+
     @staticmethod
     def _usage(turn: _Turn, token_usage: Object) -> None:
         last = _object(token_usage.get("last"))
@@ -530,14 +616,10 @@ class CodexDriver:
             cache_read_tokens=cached,
             cache_creation_tokens=_count(last.get("cacheWriteInputTokens")),
         )
-        context_window = _count(token_usage.get("modelContextWindow"))
-        if context_window:
-            turn.context_percent = min(
-                100, (100 * _count(last.get("totalTokens"))) // context_window
-            )
 
     def _finish(self, turn: _Turn, status: TurnStatus, duration_ms: int = 0) -> None:
         self._turn = None
+        self._last_turn_id = turn.id
         turn.registered.set()
         turn.settled.set()
         for block_id in sorted(turn.active_tools):
