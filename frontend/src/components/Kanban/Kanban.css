@@ -474,3 +474,8 @@
     border-color: CanvasText;
   }
 }
+
+.kanban-page .page-title {
+  justify-self: start;
+  outline-offset: 3px;
+}
