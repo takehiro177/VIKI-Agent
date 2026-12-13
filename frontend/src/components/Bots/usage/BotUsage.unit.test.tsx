@@ -207,7 +207,7 @@ describe("BotUsage", () => {
       "Models and routes",
       "Conversation kinds",
       "Largest conversations",
-      "Measured facts",
+      "Token breakdown",
       "About these numbers",
     ]) {
       expect(screen.getByRole("heading", { name })).toBeTruthy();
@@ -220,6 +220,15 @@ describe("BotUsage", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("heading", { name: "Bot usage", level: 1 }),
     );
+  });
+
+  test("with a single Bot, shows the daily series once and gives its exact total", async () => {
+    const { api, summaryDeferreds } = fakeApi();
+    const { container } = render(<BotUsage api={api} onOpenSession={() => {}} />);
+    summaryDeferreds[0]?.resolve(summaryFixture(30, 9654));
+    await flush();
+    expect(container.querySelectorAll(".bot-usage-columns-plot")).toHaveLength(1);
+    expect(screen.getByText("Research Bot · 9,654 tokens")).toBeTruthy();
   });
 
   test("switching period keeps the old numbers, aria-busy, until the new answer lands", async () => {

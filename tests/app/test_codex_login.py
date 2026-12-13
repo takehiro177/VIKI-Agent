@@ -61,6 +61,8 @@ class Script:
 
 
 class FakeRPC:
+    version = "0.166.0"
+
     def __init__(
         self,
         script: Script,
@@ -168,19 +170,25 @@ async def client(
             await service.close()
 
 
-async def test_account_reads_latest_status_and_returns_only_model_choices(
+async def test_account_returns_cli_version_and_models_without_account_details(
     client: tuple[Script, CodexLogin, httpx.AsyncClient],
 ) -> None:
     script, _, window = client
     response = await window.get(STATUS, headers=BEARER)
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == {"state": "signed_out", "models": [], "login_pending": False}
+    assert response.json() == {
+        "state": "signed_out",
+        "models": [],
+        "login_pending": False,
+        "version": FakeRPC.version,
+    }
     assert script.instances[0].closed.is_set()
 
     script.signed_in = True
     response = await window.get(STATUS, headers=BEARER)
     assert response.json() == {
         "state": "ready",
+        "version": FakeRPC.version,
         "models": [
             {
                 "value": "gpt-example",
@@ -199,7 +207,12 @@ async def test_account_reads_latest_status_and_returns_only_model_choices(
 
     script.exe = None
     response = await window.get(STATUS, headers=BEARER)
-    assert response.json() == {"state": "missing", "models": [], "login_pending": False}
+    assert response.json() == {
+        "state": "missing",
+        "models": [],
+        "login_pending": False,
+        "version": None,
+    }
     refusal = await window.post(LOGIN, headers=ORIGIN)
     assert refusal.json()["error"]["code"] == "provider_unavailable"
     assert len(script.instances) == 2
@@ -222,36 +235,50 @@ async def test_account_routes_require_a_window_and_ignore_untrusted_targets(
 
 
 @pytest.mark.parametrize(
-    ("usage", "expected"),
+    ("usage", "five", "week"),
     [
         (
             {
                 "rateLimits": {"limitId": "codex_other", "primary": {**WEEKLY, "usedPercent": 82}},
                 "rateLimitsByLimitId": {"codex": {"primary": SHORT, "secondary": WEEKLY}},
             },
+            {"used_percent": 75, "resets_at": RESET_S},
+            {"used_percent": 0, "resets_at": RESET_S},
+        ),
+        (
+            {"rateLimits": {"primary": WEEKLY, "secondary": {**SHORT, "resetsAt": 123}}},
+            {"used_percent": 75, "resets_at": 123},
             {"used_percent": 0, "resets_at": RESET_S},
         ),
         (
             {"rateLimits": {"primary": {**WEEKLY, "usedPercent": 37, "resetsAt": None}}},
+            None,
             {"used_percent": 37, "resets_at": None},
         ),
-        ({"rateLimits": {"primary": SHORT, "secondary": {"usedPercent": 25}}}, None),
-        ({"rateLimits": {"limitId": "codex_other", "primary": WEEKLY}}, None),
-        ({"rateLimits": {"primary": {**WEEKLY, "usedPercent": False}}}, None),
-        (None, None),
+        (
+            {"rateLimits": {"primary": SHORT, "secondary": {"usedPercent": 25}}},
+            {"used_percent": 75, "resets_at": RESET_S},
+            None,
+        ),
+        ({"rateLimits": {"primary": {**SHORT, "windowDurationMins": 15}}}, None, None),
+        ({"rateLimits": {"primary": {**SHORT, "usedPercent": 101}}}, None, None),
+        ({"rateLimits": {"limitId": "codex_other", "primary": WEEKLY}}, None, None),
+        ({"rateLimits": {"primary": {**WEEKLY, "usedPercent": False}}}, None, None),
+        (None, None, None),
     ],
 )
-async def test_limits_are_weekly_only_when_codex_identifies_a_seven_day_window(
+async def test_limits_match_only_the_codex_bucket_and_reported_durations(
     client: tuple[Script, CodexLogin, httpx.AsyncClient],
     usage: dict[str, Any] | None,
-    expected: dict[str, Any] | None,
+    five: dict[str, Any] | None,
+    week: dict[str, Any] | None,
 ) -> None:
     script, _, window = client
     script.signed_in = True
     script.usage = usage
     response = await window.get(LIMITS, headers=BEARER)
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == {"weekly_limit": expected}
+    assert response.json() == {"five_hour_limit": five, "weekly_limit": week}
     [rpc] = script.instances
     assert ("account/rateLimits/read", {"excludeResetCreditDetails": True}) in rpc.calls
     assert "account@example.com" not in response.text
@@ -262,13 +289,19 @@ async def test_limits_clear_on_native_account_changes_and_sign_out(
 ) -> None:
     script, _, window = client
     script.signed_in = True
-    script.usage = {"rateLimits": {"secondary": WEEKLY}}
+    script.usage = {"rateLimits": {"primary": SHORT, "secondary": WEEKLY}}
     assert (await window.get(LIMITS, headers=BEARER)).json()["weekly_limit"]["used_percent"] == 0
     script.usage_changed = True
-    assert (await window.get(LIMITS, headers=BEARER)).json() == {"weekly_limit": None}
+    assert (await window.get(LIMITS, headers=BEARER)).json() == {
+        "five_hour_limit": None,
+        "weekly_limit": None,
+    }
     script.usage_changed = False
     script.signed_in = False
-    assert (await window.get(LIMITS, headers=BEARER)).json() == {"weekly_limit": None}
+    assert (await window.get(LIMITS, headers=BEARER)).json() == {
+        "five_hour_limit": None,
+        "weekly_limit": None,
+    }
     assert not any(method == "account/rateLimits/read" for method, _ in script.instances[-1].calls)
 
 
@@ -277,23 +310,30 @@ async def test_an_in_flight_limit_cannot_resurface_after_a_new_sign_in(
 ) -> None:
     script, _, window = client
     script.signed_in = True
-    script.usage = {"rateLimits": {"secondary": WEEKLY}}
+    script.usage = {"rateLimits": {"primary": SHORT, "secondary": WEEKLY}}
     script.usage_entered = asyncio.Event()
     script.usage_resume = asyncio.Event()
     previous = asyncio.create_task(window.get(LIMITS, headers=BEARER))
     try:
         await asyncio.wait_for(script.usage_entered.wait(), HANG_GUARD_S)
         assert (await window.post(LOGIN, headers=ORIGIN)).json() == {"opened": True}
-        assert (await window.get(LIMITS, headers=BEARER)).json() == {"weekly_limit": None}
+        assert (await window.get(LIMITS, headers=BEARER)).json() == {
+            "five_hour_limit": None,
+            "weekly_limit": None,
+        }
         login = script.instances[-1]
         login.complete()
         await asyncio.wait_for(login.closed.wait(), HANG_GUARD_S)
         script.usage = {"rateLimits": {"secondary": {**WEEKLY, "usedPercent": 38}}}
     finally:
         script.usage_resume.set()
-    assert (await asyncio.wait_for(previous, HANG_GUARD_S)).json() == {"weekly_limit": None}
+    assert (await asyncio.wait_for(previous, HANG_GUARD_S)).json() == {
+        "five_hour_limit": None,
+        "weekly_limit": None,
+    }
     assert (await window.get(LIMITS, headers=BEARER)).json() == {
-        "weekly_limit": {"used_percent": 38, "resets_at": RESET_S}
+        "five_hour_limit": None,
+        "weekly_limit": {"used_percent": 38, "resets_at": RESET_S},
     }
 
 

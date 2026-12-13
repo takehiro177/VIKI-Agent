@@ -112,7 +112,7 @@ function mount(
       }}
       codexProviderApi={{
         status: async () => ({ state: "ready", models: CODEX_MODELS, login_pending: false }),
-        weeklyLimit: async () => null,
+        limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
         startLogin: vi.fn(),
         cancelLogin: vi.fn(),
       }}
@@ -205,6 +205,35 @@ async function reopenMeetingChat(socket: FakeSocket, sessionId: string, command 
   );
   await screen.findByText(REPLY, { selector: ".reply p" }, WAIT);
 }
+
+test(
+  "a Codex vault draft starts in Auto and can choose Plan without sending a turn",
+  async () => {
+    const durable = fakeDurable();
+    const { socket } = mount(durable);
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }, WAIT));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(await screen.findByRole("button", { name: /^Mode: Auto/ }, WAIT));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Plan"));
+    const sessionId = await waitFor(() => {
+      const change = socket.sent.find((item) => item.type === "session.set_mode");
+      expect(change).toMatchObject({ mode: "plan", generation: GENERATION });
+      return String(change?.session_id);
+    }, WAIT);
+    act(() => {
+      socket.receive(frame(sessionId, 1, "status", { state: "idle", mode: "plan" }));
+    });
+    await screen.findByRole("button", { name: /^Mode: Plan/ }, WAIT);
+    expect(message().value).toBe(PROMPT);
+    expect(durable.submissions).toHaveLength(0);
+    expect(socket.sent.filter((item) => item.type === "session.open")).toEqual([
+      expect.objectContaining({ session_id: sessionId, provider: "codex" }),
+    ]);
+  },
+  TEST_HANG_GUARD_MS,
+);
 
 test(
   "a protected-vault Codex draft opts in before its first turn and shows effective write access",
@@ -317,7 +346,7 @@ test.each(ENGINES)(
       models: [...models],
       cli_version: cli,
       resumed: false,
-      ...(codex ? { vault_edits: true } : {}),
+      ...(codex ? { vault_edits: true, mode: "default" } : {}),
     };
     act(() => {
       first.socket.receive(frame(sessionId, 1, "session.started", started));
@@ -342,8 +371,7 @@ test.each(ENGINES)(
         native_request: EDIT_REQUEST,
       });
     });
-    if (codex) expect(screen.getByText("Ask to edit")).toBeTruthy();
-    else expect(screen.getByRole("button", { name: "Mode: Manual. Change mode" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Mode: Manual. Change mode" })).toBeTruthy();
     expect(screen.queryByLabelText(/^Context window:/)).toBeNull();
 
     const approval = within(await screen.findByRole("group", { name: QUESTION }, WAIT));
@@ -443,14 +471,15 @@ test.each(ENGINES)(
     fireEvent.click(await screen.findByRole("button", { name: `Agent: ${name}` }, WAIT));
     fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`Continue with ${other}`) }));
     await screen.findByRole("button", { name: `Agent: ${other}` }, WAIT);
-    expect(message().value).toContain(PROMPT);
-    expect(message().value).toContain(REPLY);
+    expect(message().value).toBe("");
+    expect(screen.getAllByText(REPLY).length).toBeGreaterThan(0);
     expect(screen.getAllByText(VAULT.name).length).toBeGreaterThan(0);
     expect(durable.submissions).toHaveLength(2);
     expect(second.socket.sent.filter((item) => item.type === "session.open")).toHaveLength(1);
 
     const handoff = await send(durable, "Continue with the revised meeting note", 3);
     expect(handoff.session_id).not.toBe(sessionId);
+    expect(handoff.continued).toBe(true);
     const handoffOpen = second.socket.sent.find(
       (item) => item.type === "session.open" && item.session_id === handoff.session_id,
     );
@@ -461,7 +490,7 @@ test.each(ENGINES)(
 );
 
 test(
-  "continuing with another engine keeps the project checkout and leaves the draft unsent",
+  "the next explicit send continues in the same project checkout without a generated draft",
   async () => {
     const workspace = workspaceFixture({
       kind: "code",
@@ -500,17 +529,17 @@ test(
     fireEvent.click(continueItem);
     await screen.findByRole("button", { name: "Agent: Codex" }, WAIT);
 
+    expect(record).not.toHaveBeenCalled();
+    expect(message().value).toBe("");
+    expect(durable.submissions).toEqual([]);
+    await send(durable, "Use this checkout", 1);
     expect(record).toHaveBeenCalledExactlyOnceWith({
       session_id: expect.any(String),
       workspace_id: workspace.workspace_id,
       worktree_id: null,
     });
     expect(record.mock.calls[0]?.[0].session_id).not.toBe(source.session_id);
-    expect(message().value).toContain(REPLY);
-    expect(durable.submissions).toEqual([]);
-    expect(socket.sent.filter((item) => item.type === "session.open")).toEqual([
-      expect.objectContaining({ session_id: source.session_id }),
-    ]);
+    expect(durable.submissions[0]?.continued).toBe(true);
   },
   TEST_HANG_GUARD_MS,
 );

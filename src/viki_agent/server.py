@@ -192,7 +192,7 @@ from viki_agent.domain import Capabilities, StorageReadiness, Workspace
 from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
-from viki_agent.drivers.codex.vault_edits import VaultEditTools
+from viki_agent.drivers.codex.vault_edits import VAULT_MODES, VaultEditTools
 from viki_agent.events import ModelOption, OtherSession, SessionStarted, VaultSessions
 from viki_agent.llm.api import connection_routes
 from viki_agent.llm.connections import PREFIX, Connections
@@ -1993,10 +1993,21 @@ def create_app(
         active_workspace = workspace_service.resolve_active()
         registered = active_workspace.workspace
         offer_vault_access = False
+        vault_mode = None
         if not binding["rooted"] and registered.persistent and not active_workspace.chat_only:
             try:
                 current = workspace_service.get(registered.workspace_id)
                 offer_vault_access = current.policy == "protected"
+                if (
+                    codex_vault_tools is not None
+                    and binding["vault_write_identity"] is None
+                    and admits_note_writes(current)
+                    and current.root == registered.root
+                ):
+                    prefs = manager.app_state.store.get(binding["session_id"])
+                    if prefs is None or prefs["mode"] not in VAULT_MODES:
+                        raise SessionTargetUnavailable
+                    vault_mode = prefs["mode"]
             except WorkspaceError:
                 pass
 
@@ -2064,6 +2075,7 @@ def create_app(
             root=resolve,
             home=config.data_dir / "codex",
             vault_tools=codex_vault_tools,
+            vault_mode=vault_mode,
             vault_identity=vault_identity if offer_vault_access else None,
         )
 
@@ -2144,8 +2156,16 @@ def create_app(
             model = expected_model if isinstance(expected_model, str) else None
             if model and model.startswith(PREFIX):
                 raise SessionTargetUnavailable
+            ordinary = workspaces is not None and admits_note_writes(
+                workspaces.resolve_active().workspace
+            )
             binding = manager.app_state.store.create_codex_session(
-                session_id, scope, model, now_iso(), effort=expected_effort
+                session_id,
+                scope,
+                model,
+                now_iso(),
+                effort=expected_effort,
+                mode="auto" if ordinary else "default",
             )
             return _attach_codex(binding)
         if origin == "profile":
@@ -2370,6 +2390,8 @@ def create_app(
                             }
                             if effort is not None:
                                 synced["data"]["effort"] = effort
+                            if actor.codex_vault_mode is not None:
+                                synced["data"]["mode"] = actor.codex_vault_mode
                             if (access := actor.codex_vault_access()) is not None:
                                 synced["data"]["vault_access"] = access.data()
                         recovery = actor.recovery(msg.get("generation"), msg.get("after_seq", 0))
@@ -2507,10 +2529,10 @@ def create_app(
                     msg["allow"], expected_generation=generation, current=current
                 )
                 return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
-            if actor.provider == "codex" and kind in {
-                "session.fork",
-                "session.set_mode",
-            }:
+            if actor.provider == "codex" and kind == "session.set_mode":
+                reason = await actor.set_codex_vault_mode(msg["mode"], **guard)
+                return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
+            if actor.provider == "codex" and kind == "session.fork":
                 return receipt(msg, "rejected", "invalid_command")
             if actor.provider == "codex" and kind in {"session.set_model", "session.set_effort"}:
                 choice = "model" if kind == "session.set_model" else "effort"

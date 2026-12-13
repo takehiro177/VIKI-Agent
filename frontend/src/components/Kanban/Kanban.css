@@ -155,12 +155,10 @@
 .kanban-needs {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
+  gap: 8px;
+  container-type: inline-size;
   margin: 0 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--s0);
+  border-bottom: 1px solid var(--line);
 }
 .kanban-needs h2 {
   margin: 0;
@@ -169,6 +167,7 @@
   color: var(--t0);
 }
 .kanban-needs-summary {
+  margin-inline-start: 8px;
   font-size: 13px;
   font-weight: 400;
   color: var(--t2);
@@ -184,13 +183,23 @@
   color: var(--t1);
 }
 .kanban-needs-item {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--s1);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 24px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+@container (width >= 740px) {
+  .kanban-needs .kanban-needs-item {
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 45%);
+  }
+}
+.kanban-needs-context {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
 }
 .kanban-needs-item h3 {
   margin: 0;
@@ -198,18 +207,40 @@
   font-weight: 500;
   color: var(--t0);
 }
-.kanban-needs-item > p {
+.kanban-needs-context > p {
   margin: 0;
   max-width: 880px;
   font-size: 13px;
   line-height: 1.55;
   color: var(--t1);
 }
-.kanban-needs-question {
+.kanban-needs-context > .kanban-needs-question {
   font-weight: 500;
   color: var(--t0);
+  white-space: pre-wrap;
+}
+.kanban-needs-context > .kanban-needs-reason {
+  color: var(--t1);
+}
+.kanban-needs-details {
+  color: var(--t2);
+  font-size: 12px;
+}
+.kanban-needs-details summary {
+  cursor: pointer;
+  padding-block: 4px;
+}
+.kanban-needs-details summary:hover {
+  color: var(--t0);
+}
+.kanban-needs-details p {
+  margin: 4px 0 8px;
+  white-space: pre-wrap;
+  color: var(--t1);
+  line-height: 1.5;
 }
 .kanban-needs-meta {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -225,10 +256,7 @@
   align-items: center;
   gap: 6px;
   height: 24px;
-  padding: 0 8px;
-  border-radius: 999px;
   --kanban-lane: var(--t3);
-  border: 1px solid var(--kanban-lane);
   color: var(--t0);
   font-size: 12px;
   font-weight: 500;
@@ -254,6 +282,7 @@
   font-weight: 500;
 }
 .kanban-needs-options {
+  width: 100%;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 8px;
@@ -290,26 +319,42 @@
 }
 .kanban-needs-actions {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
 }
 .kanban-needs-reply {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: end;
+  width: 100%;
   gap: 8px;
 }
+.kanban-needs-reply label {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--t2);
+}
 .kanban-needs-reply textarea {
+  display: block;
+  box-sizing: border-box;
+  margin-top: 4px;
   width: 100%;
-  min-height: 72px;
+  min-height: 48px;
   padding: 8px 12px;
   border: 1px solid var(--b-strong);
   border-radius: 6px;
   background: var(--s0);
   color: var(--t0);
   font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
   resize: vertical;
+}
+.kanban-needs-reply:has(textarea[rows="4"]) label {
+  flex-basis: 100%;
 }
 .kanban-needs-reply > div {
   display: flex;
@@ -351,6 +396,7 @@
   gap: 8px 16px;
 }
 .kanban-needs-hint {
+  flex-basis: 100%;
   font-size: 12px;
   color: var(--t2);
 }
@@ -366,6 +412,9 @@
 }
 .kanban-needs-embedded .kanban-needs-item {
   padding: 12px;
+}
+.kanban-needs-embedded .kanban-needs-actions {
+  flex-direction: column;
 }
 .kanban-needs-embedded .kanban-needs-options {
   grid-template-columns: minmax(0, 1fr);

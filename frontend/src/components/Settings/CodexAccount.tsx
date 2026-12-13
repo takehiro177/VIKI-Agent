@@ -4,8 +4,9 @@ import type { CodexAccount as Account } from "../../state/codexProvider";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import {
   CODEX_CLI_SETUP_URL,
-  CodexAccountControls,
   CodexAccountMessage,
+  CodexCheckButton,
+  CodexLoginButton,
 } from "../Cards/CodexSignIn";
 
 export function CodexAccountCard({
@@ -23,6 +24,8 @@ export function CodexAccountCard({
     : state
       ? t(`codex.account.${state}`)
       : t(account.busy ? "codex.account.checking" : "codex.account.unknown");
+  const login = state === "ready" ? "signed_in" : state === "signed_out" ? "signed_out" : "unknown";
+  const version = account.status?.version;
   return (
     <section className="settings-card" aria-labelledby={titleId}>
       <div className="settings-card-head">
@@ -31,24 +34,53 @@ export function CodexAccountCard({
         </h3>
         <span
           className="settings-pill"
-          data-tone={state === "ready" ? "ready" : "attention"}
+          data-tone={
+            state === "ready" && !pending ? "ready" : state === "missing" ? "error" : "attention"
+          }
           role="status"
         >
           {status}
         </span>
-        <CodexAccountControls account={account} />
+        <div className="settings-actions">
+          <CodexCheckButton account={account} className="btn alt sm" />
+        </div>
       </div>
-      <p>{t("codex.account.about")}</p>
+      <dl className="settings-facts">
+        <div>
+          <dt>{t("workspaces.provider.version")}</dt>
+          <dd className="mono">{version || "—"}</dd>
+        </div>
+        <div>
+          <dt>{t("providers.source")}</dt>
+          <dd>
+            {version || state === "ready" || state === "signed_out"
+              ? t("providers.source.installed")
+              : "—"}
+          </dd>
+        </div>
+        <div>
+          <dt>{t("workspaces.provider.login")}</dt>
+          <dd>{pending ? t("codex.account.pending") : t(`workspaces.provider.login.${login}`)}</dd>
+        </div>
+      </dl>
+      <p className="provider-profile">{t("codex.account.about")}</p>
       {Boolean(pending || account.error || state === "missing") && (
         <p>
           <CodexAccountMessage account={account} />
         </p>
       )}
-      {state !== "ready" && (
-        <button type="button" className="btn txt sm" onClick={() => onOpenUrl(CODEX_CLI_SETUP_URL)}>
-          {t("codex.account.guide")}
-        </button>
-      )}
+      <div className="settings-actions">
+        <CodexLoginButton account={account} />
+        {state !== "ready" && !pending && (
+          <button
+            type="button"
+            className="btn txt sm"
+            onClick={() => onOpenUrl(CODEX_CLI_SETUP_URL)}
+          >
+            {t("codex.account.guide")}
+          </button>
+        )}
+      </div>
     </section>
   );
 }

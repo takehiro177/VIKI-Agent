@@ -302,8 +302,12 @@ Open **Usage** on the Bots page to see token usage for the active vault's Bots. 
 a Bot's main chat, task threads, Bot thread turns and routine runs, and the subagents each one
 calls, on whichever model connection carried it. A model connection that uses Chat Completions
 or Responses reports input and output tokens only, so its calls show no cache reads or writes.
-Choose **Last 7 days**, **Last 30 days** or **Last 90 days**, then **Trace** a conversation's
-own call log or **Open** it to return to that Bot's chat.
+Choose **Last 7 days**, **Last 30 days** or **Last 90 days**. **Token breakdown** compares
+cache reads with input including cache reads and writes. The other bars show shares of all
+recorded tokens. A conversation can include subagent calls, so these shares can overlap.
+The exact counts appear beside each bar. Coverage gaps stay visible while **About these
+numbers** is closed. Select **Trace** for a conversation's call log or **Open** to return
+to that Bot's chat.
 
 VIKI Agent's own log, separate from the Claude Code transcripts it reads to build this view, keeps
 up to 90 days or the newest 100,000 calls, whichever limit is reached first. It holds token
@@ -840,8 +844,9 @@ worktree page. The pull request shows only when VIKI Agent knows it; otherwise t
 stage and the counts. When the project is untrusted or no longer on disk, the chip shows the stage
 only. **Started by itself** appears under such a card when its newest run started
 itself, and **Draft PR opened by itself** in its place when the Bot also opened the card's draft
-pull request, as on the Kanban card. A **Closed** card shows how often it was sent back when it was, else the Checker's verdict,
-and its pull request while its worktree is still listed. These parts are read only while that
+pull request, as on the Kanban card. A **Closed** card shows how often it was sent back or,
+when that count is zero or unknown, the verdict recorded on the card. It also shows its
+pull request while its worktree is still listed. These parts are read only while that
 Bot's Home is on screen, and the only thing they write is an answer to a lesson.
 
 **Automations** follows the cards: the Bot's routines with **Run now**, and the latest run's
@@ -1419,23 +1424,28 @@ There, its Done when, Handoff and Check sections sit folded behind closed headin
 their state, such as "Done when · 3 of 5 done" or "Check · PASS"; its title, Summary and Needs you
 show as before.
 
-Atop the lanes, a **Needs you** section lists every Blocked and Ready for review card — other than
-one that VIKI Agent's Checker launcher is currently checking or sending a failed review back for,
-which stays off this list until it needs you again (see
-[A team using Kanban](#a-team-using-kanban)) — oldest changed first, as Kanban first saw it
-waiting, so a card that changes while Kanban is open keeps its place, then every stopped card
-(below), oldest stopped first; a To do card with a **Handed to** or **Waiting for** note is not a stopped card. Its heading adds a count across all of them, "Needs you · N", and a
-one-line summary — naming any stopped cards too — once Kanban has read the whole folder without
-gaps, in place of the count Kanban showed there before. Each item
-shows its title, lane, owners and update time at once, from the listing already read; its done
-count, checker verdict, `What:` and `Now:` lines, and its question wait for Kanban to also read the
+Atop the lanes, **Needs you** puts chats awaiting your answer and blocked cards first.
+Stopped work and failed checks come before routine reviews. A passing review with a complete
+checklist and supporting notes comes last unless the card asks a question or has a publish
+waiting. Live checks and fixes stay on the board and out of this count unless the chat waits
+for you (see [A team using Kanban](#a-team-using-kanban)). Once Kanban has read the whole
+folder without gaps, the heading shows the total and a breakdown.
+
+Each item shows its title, lane, owners and update time from the listing. Its checklist
+count, check result, `What:` and `Now:` lines, and its question wait for Kanban to read the
 card's own text. While that read is still running the item shows no actions yet, and if that read
 stops before reaching it, the item says Kanban couldn't read the card and points you to open it
 instead. Kanban tries that read again on its own. A Blocked card shows a tile per lettered option —
 its label, **Recommended.** for the one
 recommended, and its effect — or **Reply in your own words…** when it has none; a section whose
 options don't all read as `- A. <label>: <what happens>` shows its question as free text with the
-reply box open instead. A Ready for review card offers **Approve** or **Send back…** instead.
+reply box open instead. A Ready for review card offers **Approve** or **Send back…**.
+
+Open **Checklist and check notes** to inspect the criteria and the findings. A matching
+Checker run must have finished on the current handoff, with the card updated at or after
+the start of that run. A verdict on the card alone does not establish that link. Where a
+worker is available and supporting details are missing, **Request evidence…** can prepare
+an editable note. Use **Send back** to proceed or **Cancel** to discard it.
 
 A stopped card asks what happens next instead: **Resume** — recommended — opens a fresh task
 thread of the Bot whose run stopped and continues the card from its own newest Handoff line, sent
@@ -1715,8 +1725,10 @@ Checker seat; a read-only vault gets no check at all.
 
 A card a Bot sets to `review` this way (its newest Handoff line names a seat and says `review`)
 gets one check: VIKI Agent starts the Checker Bot in a new task thread naming the card, and the
-tile shows "{bot} is checking it" meanwhile. The Checker writes its verdict under `## Check` and
-changes nothing else:
+tile shows "{bot} is checking it" meanwhile. VIKI Agent asks Checker to verify each Done when
+item, describe its observations or limitations under `## Check`, and report PASS only for
+a nonempty list it fully verified. These are the Bot's findings. The app uses its verdict
+to decide the next step.
 
 - **PASS** leaves the card in review for you.
 - **FAIL** sends the card back to the seat's Bot in a new task thread naming the card, at most

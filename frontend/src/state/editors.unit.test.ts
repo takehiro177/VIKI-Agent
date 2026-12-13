@@ -895,6 +895,35 @@ test("ambiguous POST inspects only its ID and blocks a new ID through reload", a
   expect(inputs[1]).toEqual(inputs[0]);
 });
 
+test("an uncertain provider switch retries its original command with the same in-memory context", async () => {
+  const storage = memoryStorage();
+  const save = vi.spyOn(storage, "setItem");
+  const api = fakeApi({
+    getDraft: vi.fn(async (key) => draft(key, 1, "next")),
+    submitCommand: vi.fn(async () => {
+      throw new DurableApiError(0, "timeout");
+    }),
+    getCommand: vi.fn(async () => {
+      throw new DurableApiError(404, "not_found");
+    }),
+  });
+  const store = createEditorStore(api, { storage });
+  await store.ensure(A);
+  const continuation = {
+    session_id: B,
+    generation: G,
+    provider: "codex" as const,
+    messages: [{ user: "private question", assistant: "private answer" }],
+  };
+  expect(await store.submit(A, G, "next", [], [], undefined, { continuation })).toBeNull();
+  const input = store.getSnapshot().editors[A]?.pendingCommand;
+  expect(input?.continued).toBe(true);
+  await store.retryPending(A);
+  expect(api.submitCommand).toHaveBeenCalledTimes(2);
+  expect(api.submitCommand).toHaveBeenNthCalledWith(2, input, continuation);
+  expect(JSON.stringify(save.mock.calls)).not.toContain("private");
+});
+
 test("a stale_generation retry after the buffer moved on does not claim the draft is saved", async () => {
   // retryPending() re-sends the accepted text with no save of its own. Autosave
   // never arms while pendingCommand is set, so a refusal on retry must not say "saved" about text

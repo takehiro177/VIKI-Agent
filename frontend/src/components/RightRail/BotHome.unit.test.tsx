@@ -1060,17 +1060,24 @@ describe("BotHome closed results", () => {
   it("reads the shown closed rows once Closed is open, and says how each ended", async () => {
     const { api, note } = closedApi(closed(2), verdicts(2));
     setup(api, { bot: ready(), botsApi: botsOf([ready()]), folds: open });
-    await waitFor(() => expect(screen.getAllByText(t("kanban.card.checker_pass"))).toHaveLength(2));
+    await waitFor(() =>
+      expect(screen.getAllByText(t("kanban.card.reported_pass"))).toHaveLength(2),
+    );
+    expect(screen.queryByText(t("kanban.card.checker_pass"))).toBeNull();
     expect(noteCalls(note)).toEqual(["kanban/c1.md", "kanban/c2.md"]);
   });
 
   it("reads only the five shown rows, the rest after Show more, and each note once", async () => {
     const { api, note } = closedApi(closed(8), verdicts(8));
     setup(api, { bot: ready(), botsApi: botsOf([ready()]), folds: open });
-    await waitFor(() => expect(screen.getAllByText(t("kanban.card.checker_pass"))).toHaveLength(5));
+    await waitFor(() =>
+      expect(screen.getAllByText(t("kanban.card.reported_pass"))).toHaveLength(5),
+    );
     expect(noteCalls(note)).toHaveLength(5);
     fireEvent.click(screen.getByRole("button", { name: tf("bots.home.showMore", { count: 3 }) }));
-    await waitFor(() => expect(screen.getAllByText(t("kanban.card.checker_pass"))).toHaveLength(8));
+    await waitFor(() =>
+      expect(screen.getAllByText(t("kanban.card.reported_pass"))).toHaveLength(8),
+    );
     expect(noteCalls(note)).toHaveLength(8);
     expect(new Set(noteCalls(note)).size).toBe(8);
   });
@@ -1094,6 +1101,7 @@ describe("BotHome closed results", () => {
     await screen.findByText("Closed 1");
     await act(async () => {});
     expect(screen.queryByText(t("kanban.card.checker_pass"))).toBeNull();
+    expect(screen.queryByText(t("kanban.card.reported_pass"))).toBeNull();
   });
 });
 

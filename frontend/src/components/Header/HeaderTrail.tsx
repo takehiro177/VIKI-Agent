@@ -33,7 +33,6 @@ interface VaultAccessControl {
 const CODEX_ACCESS = {
   "read-only": ["codex.access.read_only", "codex.access.read_only_detail"],
   "workspace-write": ["codex.access.project_write", "codex.access.project_write_detail"],
-  "vault-edits": ["codex.access.vault_edits", "codex.access.vault_edits_detail"],
   "vault-edits-unavailable": ["codex.access.read_only", "codex.access.vault_edits_unavailable"],
   "vault-write": ["codex.access.vault_write", "codex.access.vault_write_detail"],
   "vault-write-pending": ["codex.access.read_only", "codex.access.vault_write_pending"],
@@ -47,12 +46,20 @@ export interface ToolsToggle {
   buttonRef: Ref<HTMLButtonElement>;
 }
 
-const MODE_ITEMS: ReadonlyArray<{
+interface ModeItem {
   value: ModeChoice;
   label: string;
-  description: string;
+  description?: string;
   descriptionKey?: Key;
-}> = [
+}
+
+const CODEX_MODE_ITEMS: readonly ModeItem[] = [
+  { value: "default", label: "Manual", descriptionKey: "codex.access.manual" },
+  { value: "auto", label: "Auto", descriptionKey: "codex.access.auto" },
+  { value: "plan", label: "Plan", descriptionKey: "codex.access.plan" },
+];
+
+const MODE_ITEMS: readonly ModeItem[] = [
   {
     value: "default",
     label: "Manual",
@@ -94,7 +101,14 @@ export function HeaderTrail({
   // The CLI sometimes reports "manual" for the same choice `session.set_mode` sends as
   // "default"; folding it in here makes both the checkmark and the label fall out of one lookup.
   const current = mode === "manual" ? "default" : mode;
-  const label = MODE_ITEMS.find((item) => item.value === current)?.label ?? mode;
+  const vaultMode = codexAccess === "vault-edits";
+  const items = vaultMode ? CODEX_MODE_ITEMS : MODE_ITEMS;
+  const label = items.find((item) => item.value === current)?.label ?? mode;
+  const modeTitle = vaultMode
+    ? t(modeLocked ? "codex.access.vault_mode_locked" : "codex.access.vault_edits_detail")
+    : modeLocked
+      ? "Set by the bound profile"
+      : "Permission mode for this chat";
   const findLabel = tools?.historyOnly
     ? "Send history"
     : `Find, select and export (${isMac() ? "⌘F" : "Ctrl+F"})`;
@@ -112,7 +126,7 @@ export function HeaderTrail({
           {running === 1 ? "1 subagent running" : `${running} subagents running`}
         </button>
       ) : null}
-      {codexAccess && vaultAccessControl ? (
+      {codexAccess && !vaultMode && vaultAccessControl ? (
         <Dropdown.Root open={open} onOpenChange={setOpen}>
           <Dropdown.Trigger
             className="mode-chip"
@@ -151,7 +165,7 @@ export function HeaderTrail({
             </Dropdown.Content>
           </Dropdown.Portal>
         </Dropdown.Root>
-      ) : codexAccess ? (
+      ) : codexAccess && !vaultMode ? (
         <span className="mode-chip mode-chip-static" title={t(CODEX_ACCESS[codexAccess][1])}>
           {t(CODEX_ACCESS[codexAccess][0])}
         </span>
@@ -160,7 +174,7 @@ export function HeaderTrail({
           <Dropdown.Trigger
             className="mode-chip"
             disabled={modeLocked}
-            title={modeLocked ? "Set by the bound profile" : "Permission mode for this chat"}
+            title={modeTitle}
             aria-label={`Mode: ${label}. Change mode`}
             onClick={() => {
               if (!open) setOpen(true);
@@ -177,7 +191,7 @@ export function HeaderTrail({
               sideOffset={6}
             >
               <Dropdown.Label className="lbl">Mode</Dropdown.Label>
-              {MODE_ITEMS.map((item) => (
+              {items.map((item) => (
                 <Dropdown.Item
                   key={item.value}
                   className={`mi${item.value === current ? " on" : ""}`}

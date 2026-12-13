@@ -1,13 +1,6 @@
-/**
- * UsageNotes: the measured facts and coverage notes under the Bot usage dashboard.
- * "Measured facts" turns the summary's totals into a few derived sentences, each shown only when
- * its own denominator is non-zero. "About these numbers" explains what the log counts, plus its
- * coverage gaps (log-only sessions, unlogged starts, still-reading conversations), each gap line
- * shown only when its own coverage count is non-zero. Catalog text comes from `i18n/botUsage.ts`
- * through `t`/`tf`, the same pattern `UsageTables.tsx` and `DataParts.tsx` use; numbers and dates
- * come from `usageFormat.ts`.
- */
-import type { UsageKindRow, UsageSummary } from "../../../clients/messaging/botUsageApi";
+/** Cache reads use an input-only denominator. The other shares are independent comparisons
+ * against all tokens; the largest conversation can also include routine and subagent calls. */
+import type { UsageSummary } from "../../../clients/messaging/botUsageApi";
 import { t, tf } from "../../../i18n/t";
 import { formatCount, localDayLabel, percentText, tokensOf } from "./usageFormat";
 import "./UsageNotes.css";
@@ -16,61 +9,43 @@ export interface UsageNotesProps {
   summary: UsageSummary;
 }
 
-function kindTokens(summary: UsageSummary, kind: UsageKindRow["kind"]): number {
-  const row = summary.kinds.find((one) => one.kind === kind);
-  return row ? tokensOf(row) : 0;
+function Share({
+  label,
+  part,
+  whole,
+  description,
+}: {
+  label: string;
+  part: number;
+  whole: number;
+  description:
+    | "botUsage.notes.cacheReadShare"
+    | "botUsage.notes.routineShare"
+    | "botUsage.notes.subagentShare"
+    | "botUsage.notes.largestShare";
+}) {
+  const share = percentText(part, whole);
+  const counts = tf("botUsage.notes.tokenCounts", {
+    part: formatCount(part),
+    whole: formatCount(whole),
+  });
+  return (
+    <div className="bot-usage-share">
+      <span aria-hidden="true">{label}</span>
+      <span className="bot-usage-counts" aria-hidden="true">
+        {counts}
+      </span>
+      <strong aria-hidden="true">{share}</strong>
+      <meter aria-label={label} aria-valuetext={`${counts} · ${share}`} max={whole} value={part}>
+        {tf(description, { share })}
+      </meter>
+    </div>
+  );
 }
 
-function measuredFacts(summary: UsageSummary): string[] {
-  const { totals } = summary;
-  const inputSide = totals.input + totals.cache_read + totals.cache_write;
-  const allTokens = tokensOf(totals);
-  const facts: string[] = [];
-
-  if (inputSide > 0) {
-    facts.push(
-      tf("botUsage.notes.cacheReadShare", { share: percentText(totals.cache_read, inputSide) }),
-    );
-  }
-  if (totals.calls > 0) {
-    facts.push(
-      tf("botUsage.notes.avgContext", {
-        count: formatCount(Math.round(inputSide / totals.calls)),
-      }),
-    );
-  }
-  if (allTokens > 0) {
-    facts.push(
-      tf("botUsage.notes.routineShare", {
-        share: percentText(kindTokens(summary, "routine"), allTokens),
-      }),
-    );
-    facts.push(
-      tf("botUsage.notes.subagentShare", {
-        share: percentText(kindTokens(summary, "subagent"), allTokens),
-      }),
-    );
-    const largest = summary.largest[0];
-    if (largest) {
-      facts.push(
-        tf("botUsage.notes.largestShare", { share: percentText(tokensOf(largest), allTokens) }),
-      );
-    }
-  }
-  return facts;
-}
-
-/** "About these numbers", in display order: the fixed intro, each coverage-gap line that has a
- * non-zero count, the log's row count and oldest date (once the log holds any row), then the two
- * fixed closing notes. */
-function aboutNumbersLines(summary: UsageSummary): string[] {
-  const { coverage } = summary;
-  const lines: string[] = [
-    tf("botUsage.notes.coverage", {
-      days: formatCount(coverage.max_age_days),
-      rows: formatCount(coverage.max_rows),
-    }),
-  ];
+/** Gaps stay visible even when the explanation of log retention is collapsed. */
+function coverageGaps({ coverage }: UsageSummary): string[] {
+  const lines: string[] = [];
 
   if (coverage.log_only_sessions > 0) {
     lines.push(
@@ -105,40 +80,90 @@ function aboutNumbersLines(summary: UsageSummary): string[] {
       ),
     );
   }
-  if (coverage.oldest_at !== null) {
-    lines.push(
-      tf("botUsage.notes.logHolds", {
-        rows: formatCount(coverage.rows),
-        date: localDayLabel(coverage.oldest_at),
-      }),
-    );
-  }
-  lines.push(t("botUsage.notes.cleanupPeriod"), t("botUsage.notes.gatewayLimited"));
   return lines;
 }
 
 export function UsageNotes({ summary }: UsageNotesProps) {
-  const facts = measuredFacts(summary);
-  const aboutLines = aboutNumbersLines(summary);
+  const { totals, coverage } = summary;
+  const inputSide = totals.input + totals.cache_read + totals.cache_write;
+  const allTokens = tokensOf(totals);
+  const average = totals.calls ? formatCount(Math.round(inputSide / totals.calls)) : null;
+  const routine = summary.kinds.find((row) => row.kind === "routine");
+  const subagent = summary.kinds.find((row) => row.kind === "subagent");
+  const largest = summary.largest[0];
+  const gaps = coverageGaps(summary);
 
   return (
     <div className="bot-usage-notes">
-      <section className="bot-usage-notes-section">
+      <section className="bot-usage-shares">
         <h2>{t("botUsage.notes.measuredFacts")}</h2>
-        <ul className="bot-usage-notes-list">
-          {facts.map((fact) => (
-            <li key={fact}>{fact}</li>
-          ))}
-        </ul>
+        {average !== null ? (
+          <p className="bot-usage-average">
+            <span aria-hidden="true">{t("botUsage.notes.avgLabel")}</span>
+            <strong aria-hidden="true">{average}</strong>
+            <span className="sr-only">{tf("botUsage.notes.avgContext", { count: average })}</span>
+          </p>
+        ) : null}
+        {inputSide > 0 ? (
+          <Share
+            label={t("botUsage.notes.cachedInput")}
+            part={totals.cache_read}
+            whole={inputSide}
+            description="botUsage.notes.cacheReadShare"
+          />
+        ) : null}
+        {allTokens > 0 && routine ? (
+          <Share
+            label={t("botUsage.kind.routineRuns")}
+            part={tokensOf(routine)}
+            whole={allTokens}
+            description="botUsage.notes.routineShare"
+          />
+        ) : null}
+        {allTokens > 0 && subagent ? (
+          <Share
+            label={t("botUsage.kind.subagents")}
+            part={tokensOf(subagent)}
+            whole={allTokens}
+            description="botUsage.notes.subagentShare"
+          />
+        ) : null}
+        {allTokens > 0 && largest ? (
+          <Share
+            label={t("botUsage.notes.largestLabel")}
+            part={tokensOf(largest)}
+            whole={allTokens}
+            description="botUsage.notes.largestShare"
+          />
+        ) : null}
+        {allTokens === 0 ? <p>{t("botUsage.notes.empty")}</p> : null}
       </section>
-      <section className="bot-usage-notes-section">
-        <h2>{t("botUsage.notes.aboutNumbers")}</h2>
-        <ul className="bot-usage-notes-list">
-          {aboutLines.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      </section>
+      {gaps.map((line) => (
+        <p key={line} className="bot-usage-gap">
+          {line}
+        </p>
+      ))}
+      <details className="bot-usage-coverage">
+        <summary>
+          <h2>{t("botUsage.notes.aboutNumbers")}</h2>
+        </summary>
+        <p>
+          {tf("botUsage.notes.coverage", {
+            days: formatCount(coverage.max_age_days),
+            rows: formatCount(coverage.max_rows),
+          })}
+        </p>
+        {coverage.oldest_at !== null ? (
+          <p>
+            {tf("botUsage.notes.logHolds", {
+              rows: formatCount(coverage.rows),
+              date: localDayLabel(coverage.oldest_at),
+            })}
+          </p>
+        ) : null}
+        <p>{t("botUsage.notes.cleanupPeriod")}</p>
+        <p>{t("botUsage.notes.gatewayLimited")}</p>
+      </details>
     </div>
   );
 }

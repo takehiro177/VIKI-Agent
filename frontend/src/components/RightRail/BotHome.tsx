@@ -12,7 +12,7 @@ import type { VaultApi } from "../../state/vaultApi";
 import { RECEIPT_LABELS } from "../Bots/BotChatActivity";
 import type { BotStatus } from "../Bots/botStatus";
 import { botName, teamRoster } from "../Bots/team";
-import { runsForRef, workerRun } from "../Kanban/cardChecks";
+import { reviewAssessment, runsForRef, workerRun } from "../Kanban/cardChecks";
 import type { HealView } from "../Kanban/cardHeals";
 import { KanbanNeedsYou, type NeedsYouItem } from "../Kanban/KanbanNeedsYou";
 import type { KanbanViewProps } from "../Kanban/KanbanView";
@@ -33,6 +33,7 @@ import {
   wakeThreadMessage,
 } from "../Kanban/kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "../Kanban/useCardAnswer";
+import { useCardKeys } from "../Kanban/useCardKeys";
 import { useKanbanRead } from "../Kanban/useKanbanRead";
 import { Loading } from "../Loading/Loading";
 import { BotHomeCards, BotHomeChip } from "./BotHomeCards";
@@ -313,6 +314,7 @@ function BotHomeRead({
 
   // Where each card works: the Bot's needs, working, planned and closed cards, one worktree per card.
   const groupCards = (id: string) => groups.find((g) => g.id === id)?.cards ?? [];
+  const { review } = useCardKeys(groupCards("needs"), ready?.bodies);
   const worktrees = work
     ? cardWorktrees({
         groups: work.groups,
@@ -400,9 +402,21 @@ function BotHomeRead({
     const askingRun = askingRefs.has(card.ref) ? runs.get(card.ref) : undefined;
     const worktree = work ? worktrees.get(card.ref) : undefined;
     const auto = autoWords(card.ref);
+    const read = ready?.bodies.get(card.ref) ?? null;
     return {
       card,
-      read: ready?.bodies.get(card.ref) ?? null,
+      read,
+      review: reviewAssessment(
+        {
+          card,
+          read,
+          modifiedS: ready?.listing.modified.get(card.ref),
+          key: review.get(card.ref) ?? null,
+        },
+        bots,
+        workspaceId,
+        ready?.stale,
+      ),
       ownerTags: null,
       botName: target && "bot" in target ? target.name : null,
       ...(stoppedBot === undefined ? {} : { stopped: { botName: botName(stoppedBot) } }),

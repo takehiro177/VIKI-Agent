@@ -20,6 +20,7 @@ from viki_agent.api_json import json_response as _json
 from viki_agent.api_json import unique_object as _unique
 from viki_agent.conversations.command_runtime import CommandRunner
 from viki_agent.conversations.commands import CommandError, CommandInput
+from viki_agent.conversations.continuation import MAX_CONTINUATION_BYTES, Continuation
 from viki_agent.conversations.turn_parts import part_data
 from viki_agent.session import CommandDispatchRejected
 
@@ -189,17 +190,19 @@ def command_routes(
             return _failure(
                 "invalid_representation", "Send the submission as uncompressed JSON.", 415
             )
+        continuing = request.url.path.endswith("/commands/continue")
+        budget = MAX_CONTINUATION_BYTES if continuing else MAX_COMMAND_BODY_BYTES
         length = request.headers.get("content-length")
         if length is not None:
             if not length.isascii() or not length.isdecimal() or len(length) > 10:
                 return _failure("invalid_body", "Check the submission.", 400)
-            if int(length) > MAX_COMMAND_BODY_BYTES:
+            if int(length) > budget:
                 return _failure("too_large", "The submitted data is too large.", 413)
         body = bytearray()
         try:
             with anyio.fail_after(COMMAND_BODY_TIMEOUT_S):
                 async for chunk in request.stream():
-                    if len(chunk) > MAX_COMMAND_BODY_BYTES - len(body):
+                    if len(chunk) > budget - len(body):
                         return _failure("too_large", "The submitted data is too large.", 413)
                     body.extend(chunk)
         except TimeoutError:
@@ -208,6 +211,14 @@ def command_routes(
             value = json.loads(body.decode("utf-8"), object_pairs_hook=_unique)
         except ValueError, RecursionError:
             value = None
+        continuation = None
+        if continuing:
+            try:
+                continuation = Continuation.parse(
+                    value.pop("continuation", None) if isinstance(value, dict) else None
+                )
+            except ValueError:
+                return _failure("invalid_input", "Check the conversation context.", 400)
         if (
             not isinstance(value, dict)
             or set(value) != {"command_id", "session_id", "generation", "draft_revision"}
@@ -216,7 +227,11 @@ def command_routes(
             or not 1 <= value["draft_revision"] < (1 << 53)
         ):
             return _failure("invalid_input", "Check the submission.", 400)
-        record, created = await runner.submit(CommandInput(**value))
+        command = CommandInput(**value)
+        if continuation is None:
+            record, created = await runner.submit(command)
+        else:
+            record, created = await runner.submit(command, continuation=continuation)
         receipt = asdict(record)
         receipt.pop("text")
         receipt.pop("attachments", None)
@@ -227,6 +242,7 @@ def command_routes(
         Route("/api/v2/sessions/{session_id}/target", endpoint, methods=["GET"]),
         Route("/api/v2/sessions/{session_id}/draft-command", endpoint, methods=["GET"]),
         Route("/api/v2/commands", endpoint, methods=["GET", "POST"]),
+        Route("/api/v2/commands/continue", endpoint, methods=["POST"]),
         Route("/api/v2/commands/{command_id}", endpoint, methods=["GET"]),
         Route("/api/v2/commands/{command_id}/submission", endpoint, methods=["GET"]),
     ]

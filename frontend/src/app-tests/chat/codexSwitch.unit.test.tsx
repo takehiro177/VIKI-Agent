@@ -81,7 +81,7 @@ test("a Codex draft uses the selected model's effort choices even when Claude is
   const { container, socket, durable } = mount(
     {
       status: async () => status,
-      weeklyLimit: async () => null,
+      limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
       startLogin,
       cancelLogin: vi.fn(),
     },
@@ -94,6 +94,9 @@ test("a Codex draft uses the selected model's effort choices even when Claude is
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
 
+  expect(screen.getByRole("textbox", { name: "Message" }).getAttribute("placeholder")).toBe(
+    "Talk to VIKI… $skill-name",
+  );
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: "Use GPT" },
   });
@@ -135,16 +138,19 @@ test("a Codex draft uses the selected model's effort choices even when Claude is
   expect([...durable.commands.values()][0]?.text).toBe("Use GPT");
 });
 
-test("the status bar follows the chosen engine and clears unreported Codex weekly usage", async () => {
+test("the status bar follows the chosen engine and clears both Codex windows when no longer reported", async () => {
   const reset = Math.floor(Date.now() / 1000) + 1200;
-  const weeklyLimit = vi
-    .fn<CodexProviderApi["weeklyLimit"]>()
-    .mockResolvedValueOnce({ used_percent: 0, resets_at: reset })
-    .mockResolvedValue(null);
+  const limits = vi
+    .fn<CodexProviderApi["limits"]>()
+    .mockResolvedValueOnce({
+      five_hour_limit: { used_percent: 37, resets_at: reset },
+      weekly_limit: { used_percent: 0, resets_at: reset + 86400 },
+    })
+    .mockResolvedValue({ five_hour_limit: null, weekly_limit: null });
   const { container } = mount(
     {
       status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
-      weeklyLimit,
+      limits,
       startLogin: vi.fn(),
       cancelLogin: vi.fn(),
     },
@@ -161,31 +167,35 @@ test("the status bar follows the chosen engine and clears unreported Codex weekl
       }),
     },
   );
-  await screen.findByText(/5-hour window · 29%/);
-  expect(weeklyLimit).not.toHaveBeenCalled();
+  await screen.findByText("29% used");
+  expect(limits).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("New session"));
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
 
-  await screen.findByText("Codex weekly · 0% used ·");
+  await screen.findByText("0% used");
+  expect(screen.getByText("37% used")).toBeTruthy();
+  expect(container.querySelectorAll(".statusbar-limit time")[1]?.getAttribute("datetime")).toBe(
+    new Date((reset + 86400) * 1000).toISOString(),
+  );
   expect(container.querySelector(".statusbar-limit time")?.getAttribute("datetime")).toBe(
     new Date(reset * 1000).toISOString(),
   );
-  expect(screen.queryByText(/5-hour window · 29%/)).toBeNull();
+  expect(screen.queryByText("29% used")).toBeNull();
 
   await act(async () => {
     window.dispatchEvent(new Event("focus"));
   });
-  expect(weeklyLimit).toHaveBeenCalledTimes(2);
-  expect(screen.queryByText(/Codex weekly/)).toBeNull();
-  expect(screen.queryByText(/5-hour window · 29%/)).toBeNull();
+  expect(limits).toHaveBeenCalledTimes(2);
+  expect(container.querySelector(".statusbar-limit")).toBeNull();
+  expect(screen.queryByText("29% used")).toBeNull();
 });
 
-test("a reopened chat keeps its Codex binding and creates an editable handoff to Claude", async () => {
+test("a reopened chat preserves its Codex binding and draft until sending with Claude", async () => {
   const { container, socket, durable, viki } = mount(
     {
       status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
-      weeklyLimit: async () => null,
+      limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
       startLogin: vi.fn(),
       cancelLogin: vi.fn(),
     },
@@ -251,12 +261,15 @@ test("a reopened chat keeps its Codex binding and creates an editable handoff to
   );
   expect(container.querySelector(".model-chip")?.textContent).toContain("GPT B · medium");
 
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "What changed?" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Agent: Codex" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Continue with Claude Code/ }));
   await screen.findByRole("button", { name: "Agent: Claude Code" });
   const draft = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
-  expect(draft.value).toContain("Find the report");
-  expect(draft.value).toContain("The report is in the project.");
+  expect(draft.value).toBe("What changed?");
+  expect(screen.getAllByText("The report is in the project.").length).toBeGreaterThan(0);
   expect(draft.value).not.toContain("Internal reasoning");
   expect(durable.submissions).toEqual([]);
   expect(viki.store.getSnapshot().sessions[ID]?.provider).toBe("codex");

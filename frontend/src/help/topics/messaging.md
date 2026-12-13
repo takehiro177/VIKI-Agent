@@ -53,6 +53,12 @@ Open **Work** in a Bot chat to see recent tasks, worktrees and pull requests. In
 it shows the members and recent handoffs. Select **Daily totals** for the last seven days of recorded
 token use in the Bot or thread.
 
+For a vault-wide comparison, open **Usage** on the Bots page. Choose the last 7, 30 or
+90 days. The bars beside **Daily tokens** compare cache reads with input including cache
+reads and writes. The other bars compare each amount with all recorded tokens. A large
+conversation can include subagent calls, so these shares can overlap. **About these numbers**
+explains retention. If conversations are still being read, select **Refresh**.
+
 ### Chat or Chief?
 
 Use a regular chat for questions, discussion or work you want to guide directly. Use Chief
@@ -89,6 +95,14 @@ message Kanban would send the card's Bot, naming the card and your answer: **Sen
 it as your message and saves nothing in the vault, and **Cancel** sends nothing. **Send message**
 turns on a moment after the message appears. Select a card to open its note. Open a routine's
 result with **Open session**; it is separate from the Bot's regular conversation.
+
+**Needs you** puts waiting chats and blocked cards first. While a Bot checks or fixes a
+review card, follow it on the board. It returns to **Needs you** when it needs a decision.
+Expand **Checklist and check notes** to read what the card records. A verdict in the note
+alone does not establish that Checker ran on this handoff. Even with a matching run, the
+findings are the Bot's report. VIKI Agent asks Checker to verify each item and describe
+what it saw. If evidence is missing, **Request evidence…** prepares a note for the worker.
+Edit it and choose **Send back** to proceed. You can still **Approve** the card yourself.
 
 A todo card with one `project/<slug>` tag naming a registered, trusted project, whose owner seat has a Bot of the vault, shows **Start**. It makes one worktree for the card, and the Engineer and the Checker share it. On a review card the Checker passed, **Publish** asks first, then pushes the card's branch and opens a draft pull request. A push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises (a guard rail, so protect important branches on GitHub too); VIKI Agent publishes from the card on your click. In a project with **Bots work on their own** on, the card's Engineer, Checker and fix sessions run in auto mode (Claude Code's auto mode decides most of their commands instead of you, unless the Bot's profile pins a mode); a card whose chat still waits for you shows under **Needs you** with **Open chat**. While a VIKI Agent window is open on the vault, such a project's todo code cards that have never started also start by themselves, at most 2 at once, and show "Started by itself"; a stopped card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for you. In that project a card the Checker passed also publishes by itself: within about a minute, once per check, VIKI Agent pushes the checked commit and opens a draft pull request without asking you, and the card shows "Draft PR opened by itself". This holds for every code card there, including ones you started; connected services such as preview deploys can run on it, and a public repository makes the work public. Stop all, the plan-usage pause, a branch that moved after the check, a change under `.github/` and workflows that run on a push or pull request hold it, and so does an app restart: the card then waits for your **Publish**. **Merge** on the card's worktree page also finishes the card ("The card is done."); a queued merge or one made on GitHub shows "Merged — Approve to finish" instead, and you **Approve** the card. Switching the project off stops the card's auto chat at its next start or resume, unless your default mode is Auto. A card chat's process closes when its run ends, and your next message reopens it. A second session of the card is refused until the first has fully closed; it doesn't wait or queue. **Approve** or **Cancel** releases the worktree, and the card asks for the release only then. Cleanup then removes it once its work is proven merged, keeps it while its pull request is open, and otherwise archives it with its branch kept. After a release, while the worktree is still on disk (for example kept for its open pull request), a reopened card's **Start** continues on the same worktree and branch.
 

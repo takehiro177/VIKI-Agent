@@ -252,7 +252,8 @@ a local or cloud endpoint you connect directly.
 Choose **Claude Code** or **Codex** beside the message box in a new chat. Both use the same
 conversation view, vault and project controls, and tool activity. To take recent messages to the other
 agent, open the agent menu in an existing chat and choose **Continue with Codex** or
-**Continue with Claude Code**. Review the editable draft in the new chat before sending it.
+**Continue with Claude Code**. Your next send includes up to six recent exchanges as context.
+Your draft stays unchanged and you continue in the same tab.
 
 In a terminal tab, you can start your shell or any of these 19 installed coding agents.
 
@@ -288,8 +289,9 @@ through Magpie or directly through a Chat Completions, Responses API or Anthropi
 endpoint. A local model server keeps inference on your computer.
 
 Codex uses the installed Codex CLI. Open **Settings › Providers › Codex** and select
-**Sign in with ChatGPT** to use its separate profile in VIKI Agent. In a writable vault, **Ask to
-edit** lets you review and approve a Markdown change from the chat. You can also start a Codex
+**Sign in with ChatGPT** to use its separate profile in VIKI Agent. New Codex chats in an
+ordinary writable vault save notes in **Auto**. Choose **Manual** to review every note change
+or **Plan** to keep the vault unchanged. You can also start a Codex
 chat in a trusted project or worktree. See the [chat and permission guide](docs/using-the-app.md#chat-and-approve-work).
 
 ## Download

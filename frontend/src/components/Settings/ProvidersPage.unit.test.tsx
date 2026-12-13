@@ -429,3 +429,43 @@ test("the page has no Add an MCP server panel; the chat's MCP dialog keeps it", 
   expect(screen.queryByRole("region", { name: "Add an MCP server" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Where to put .mcp.json" })).toBeNull();
 });
+
+test("both agents share the same facts and their own checks above the Git card", () => {
+  const check = vi.fn();
+  const signIn = vi.fn();
+  const { container } = render(
+    <ProvidersPage
+      store={fakeStore(vi.fn())}
+      snapshot={snapshotFixture()}
+      onOpenUrl={vi.fn()}
+      codexAccount={{
+        status: { state: "ready", models: [], login_pending: false, version: "0.166.0" },
+        busy: false,
+        error: null,
+        check,
+        signIn,
+        cancel: vi.fn(),
+      }}
+    />,
+  );
+  const cards = container.querySelectorAll(".provider-pair .settings-card");
+  expect(Array.from(cards, (card) => card.querySelector("h3")?.textContent?.trim())).toEqual([
+    "Claude Code",
+    "Codex",
+  ]);
+  for (const card of cards) {
+    expect(Array.from(card.querySelectorAll("dt"), (row) => row.textContent).slice(0, 3)).toEqual([
+      "Version",
+      "Installation",
+      "Login",
+    ]);
+  }
+  expect(cards[1]?.textContent).toContain("0.166.0");
+  expect(cards[1]?.textContent).toContain("Signed in");
+  expect(container.querySelector(".provider-pair + .settings-card h3")?.textContent).toBe("Git");
+  fireEvent.click(screen.getByRole("button", { name: "Check Codex" }));
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(signIn).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+  expect(signIn).toHaveBeenCalledTimes(1);
+});

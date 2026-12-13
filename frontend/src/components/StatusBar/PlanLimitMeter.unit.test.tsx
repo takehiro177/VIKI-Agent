@@ -26,6 +26,14 @@ function fakeApi(get: LimitsApi["get"]): LimitsApi {
   return { get };
 }
 
+function windows(container: HTMLElement) {
+  return Array.from(container.querySelectorAll(".statusbar-window"), (node) => ({
+    label: node.firstChild?.textContent,
+    used: node.querySelector(".statusbar-used")?.textContent ?? null,
+    reset: node.querySelector("time")?.textContent ?? null,
+  }));
+}
+
 function limit(container: HTMLElement): HTMLElement | null {
   return container.querySelector(".statusbar-limit");
 }
@@ -66,7 +74,7 @@ test("shows the 5-hour window's percentage and a future reset time", async () =>
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(limit(container)?.textContent).toBe("5-hour window · 42% · resets 18:00");
+  expect(windows(container)[0]).toEqual({ label: "5h", used: "42% used", reset: "resets 18:00" });
 });
 
 test("falls back to the top-level reading when windows.five_hour is absent", async () => {
@@ -82,7 +90,7 @@ test("falls back to the top-level reading when windows.five_hour is absent", asy
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(limit(container)?.textContent).toBe("5-hour window · 10% · resets 18:00");
+  expect(windows(container)[0]).toEqual({ label: "5h", used: "10% used", reset: "resets 18:00" });
 });
 
 test("shows the weekly window when there is no five-hour data", async () => {
@@ -95,9 +103,11 @@ test("shows the weekly window when there is no five-hour data", async () => {
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(limit(container)?.textContent).toMatch(
-    /^Weekly window · 50% · resets [A-Za-z]{3} \d{2}:\d{2}$/,
-  );
+  expect(windows(container)).toEqual([
+    { label: "5h", used: null, reset: null },
+    { label: "Weekly", used: "50% used", reset: "resets Mon 09:00" },
+  ]);
+  expect(container.querySelector('[title="Usage unavailable"]')).toBeTruthy();
 });
 
 test("falls back to a bare plan-limit line when neither window matches what is limiting", async () => {
@@ -112,7 +122,7 @@ test("falls back to a bare plan-limit line when neither window matches what is l
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(limit(container)?.textContent).toBe("Plan limit · resets 18:00");
+  expect(windows(container)).toEqual([{ label: "Plan limit", used: null, reset: "resets 18:00" }]);
 });
 
 test("drops the percentage and switches to past tense once the reset has passed", async () => {
@@ -125,7 +135,7 @@ test("drops the percentage and switches to past tense once the reset has passed"
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(limit(container)?.textContent).toBe("5-hour window · reset at 09:00");
+  expect(windows(container)[0]).toEqual({ label: "5h", used: null, reset: "reset at 09:00" });
 });
 
 test("appends the weekly percentage when the weekly reset is also in the future", async () => {
@@ -141,10 +151,13 @@ test("appends the weekly percentage when the weekly reset is also in the future"
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(limit(container)?.textContent).toBe("5-hour window · 30% · resets 18:00 · weekly 20%");
+  expect(windows(container)).toEqual([
+    { label: "5h", used: "30% used", reset: "resets 18:00" },
+    { label: "Weekly", used: "20% used", reset: "resets Mon 09:00" },
+  ]);
 });
 
-test("omits the weekly append once the weekly window has already reset", async () => {
+test("expires only the weekly percentage once its reset has passed", async () => {
   const api = fakeApi(
     vi.fn().mockResolvedValue(
       reading({
@@ -157,7 +170,10 @@ test("omits the weekly append once the weekly window has already reset", async (
   );
   const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
   await flush();
-  expect(limit(container)?.textContent).toBe("5-hour window · 30% · resets 18:00");
+  expect(windows(container)).toEqual([
+    { label: "5h", used: "30% used", reset: "resets 18:00" },
+    { label: "Weekly", used: null, reset: "reset at 09:00" },
+  ]);
 });
 
 test("refetches and aborts the fetch in flight when refreshKey changes, and again on unmount", () => {
@@ -182,11 +198,19 @@ test("a failed refresh keeps the last reading", async () => {
   const api = fakeApi(get);
   const view = render(<PlanLimitMeter api={api} refreshKey={0} nowMs={NOW} />);
   await flush();
-  expect(limit(view.container)?.textContent).toBe("5-hour window · 50% · resets 18:00");
+  expect(windows(view.container)[0]).toEqual({
+    label: "5h",
+    used: "50% used",
+    reset: "resets 18:00",
+  });
 
   view.rerender(<PlanLimitMeter api={api} refreshKey={1} nowMs={NOW} />);
   await flush();
-  expect(limit(view.container)?.textContent).toBe("5-hour window · 50% · resets 18:00");
+  expect(windows(view.container)[0]).toEqual({
+    label: "5h",
+    used: "50% used",
+    reset: "resets 18:00",
+  });
 });
 
 test("data-status carries the reading's status, and a warning title suffix", async () => {
@@ -237,4 +261,46 @@ test("an allowed status carries no title suffix", async () => {
   const span = limit(view.container);
   expect(span?.getAttribute("data-status")).toBe("allowed");
   expect(span?.getAttribute("title")).toBe("Reported by Claude Code at 10:00");
+});
+
+test("expires the 5h reading while idle and preserves a reported zero without a reset", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(NOW);
+    const api = fakeApi(async () =>
+      reading({
+        windows: {
+          five_hour: { utilization: 0.7, resets_at: NOW / 1000 + 60 },
+          seven_day: { utilization: 0, resets_at: null },
+        },
+      }),
+    );
+    const { container } = render(<PlanLimitMeter api={api} />);
+    await flush();
+    expect(windows(container)[0]?.used).toBe("70% used");
+    act(() => vi.advanceTimersByTime(60000));
+    expect(windows(container)).toEqual([
+      { label: "5h", used: null, reset: "reset at 10:01" },
+      { label: "Weekly", used: "0% used", reset: null },
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a bad reset cannot invalidate its percentage or revive an expired warning", async () => {
+  const api = fakeApi(async () =>
+    reading({
+      status: "allowed_warning",
+      limiting: "five_hour",
+      windows: {
+        five_hour: { utilization: 0.98, resets_at: PAST },
+        seven_day: { utilization: 0.14, resets_at: Number.MAX_SAFE_INTEGER },
+      },
+    }),
+  );
+  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  await flush();
+  expect(windows(container)[1]).toEqual({ label: "Weekly", used: "14% used", reset: null });
+  expect(limit(container)?.getAttribute("data-status")).toBeNull();
 });

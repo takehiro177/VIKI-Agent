@@ -1,11 +1,13 @@
 .statusbar {
   flex: none;
   /* border-box; see the note on .topbar in TopBar.css — 26px + the 1px hairline. */
-  height: 27px;
+  min-height: 27px;
+  flex-wrap: wrap;
+  row-gap: 0;
   border-top: 1px solid var(--hair);
   display: flex;
   align-items: center;
-  gap: 16px;
+  column-gap: 16px;
   padding: 0 16px;
   font-size: 11px;
   color: var(--t3);
@@ -18,8 +20,50 @@
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px 12px;
+  flex-wrap: wrap;
   min-width: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--t2);
+}
+
+.statusbar-limit > [role="img"],
+.statusbar-window {
+  display: inline-flex;
+  align-items: center;
+}
+
+.statusbar-window {
+  white-space: nowrap;
+  gap: 6px;
+}
+
+.statusbar-window + .statusbar-window {
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 12px;
+}
+
+.statusbar-window time {
+  color: var(--t3);
+}
+
+.statusbar-track {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.statusbar-track > span {
+  display: block;
+  height: 100%;
+  background: currentColor;
+}
+
+.statusbar-limit:not([data-status]) .statusbar-used,
+.statusbar-limit[data-status="allowed"] .statusbar-used {
+  color: var(--t0);
 }
 
 .statusbar-limit[data-status="allowed_warning"] {
@@ -116,20 +160,44 @@
   overflow-y: auto;
 }
 
-/* S (below 800px). Every field stays — the counts, the last commit, a notice, and the CLI
-   version are all short, and dropping one would be the app deciding which
-   truth the user may have. They wrap instead, so the bar grows by a line rather than clipping,
-   and its 27px stays the minimum rather than the height. */
+/* Keep the percentages and local reset times readable when the chip and a notice share a row. */
 @media not all and (min-width: 800px) {
   .statusbar {
     height: auto;
     min-height: 27px;
     flex-wrap: wrap;
-    row-gap: 0;
     padding: 4px 12px;
   }
 
-  .statusbar > span {
-    white-space: nowrap;
+  .statusbar-limit {
+    font-family: var(--font-sans);
+    column-gap: 6px;
+  }
+
+  .statusbar-track {
+    width: 18px;
+  }
+
+  .statusbar-window {
+    gap: 4px;
+  }
+
+  .statusbar-window + .statusbar-window {
+    padding-inline-start: 8px;
+  }
+}
+
+/* The bars repeat the adjacent numbers. Keep both percentages and times together. */
+@media (max-width: 460px) {
+  .statusbar-track {
+    display: none;
+  }
+
+  .statusbar-window {
+    gap: 3px;
+  }
+
+  .statusbar-window + .statusbar-window {
+    padding-inline-start: 6px;
   }
 }

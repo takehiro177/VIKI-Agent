@@ -1023,3 +1023,77 @@ async def test_turn_running_and_storage_busy_answer_different_statuses(
     assert storage_locked.json()["error"]["code"] == "busy"
     monkeypatch.undo()
     assert app.state.commands.service.list().commands == []
+
+
+def continuation_pair(manager, drafts, text="What should we change?"):
+    source = manager.open(ASSET)
+    source.provider = "codex"
+    target = manager.create(SID)
+    draft = drafts.save(SID, 0, text)
+    return (
+        source,
+        target,
+        {
+            "command_id": CID,
+            "session_id": SID,
+            "generation": target.generation,
+            "draft_revision": draft.revision,
+            "continuation": {
+                "session_id": source.session_id,
+                "generation": source.generation,
+                "provider": "codex",
+                "messages": [{"user": "Review the summary.", "assistant": "Three tasks remain."}],
+            },
+        },
+    )
+
+
+async def test_continuation_is_quoted_once_and_not_in_saved_message(rig) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    _, _, body = continuation_pair(manager, drafts)
+    assert (await client.post(PATH, headers=WRITE, json=body)).status_code == 400
+    first = await client.post(PATH + "/continue", headers=WRITE, json=body)
+    assert first.status_code == 202
+    await settle(app.state.commands)
+    assert (await client.post(PATH + "/continue", headers=WRITE, json=body)).status_code == 200
+    sent = [call for call in drivers[0].calls if call.startswith("send ")]
+    assert len(sent) == 1
+    assert sent[0].startswith("send What should we change?")
+    assert sent[0].count("Three tasks remain.") == 1 and ASSET not in sent[0]
+    sealed = await client.get(PATH + "/" + CID + "/submission", headers=AUTH)
+    assert sealed.json()["text"] == "What should we change?"
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["stale", "closed", "same", "profile", "resume", "multi", "slash", "malformed", "too_long"],
+)
+async def test_continuation_refuses_before_consuming_draft(rig, case) -> None:
+    _, client, _, manager, drivers, drafts = rig
+    text = "/clear" if case == "slash" else "Follow up"
+    source, target, body = continuation_pair(manager, drafts, text)
+    if case == "stale":
+        body["continuation"]["generation"] = str(uuid.uuid4())
+    elif case == "closed":
+        await manager.close(ASSET)
+    elif case == "same":
+        source.provider = "claude"
+        body["continuation"]["provider"] = "claude"
+    elif case == "profile":
+        source._profile = True
+    elif case == "resume":
+        target._resumed_codex = True
+    elif case == "multi":
+
+        async def extra(sid):
+            return "restricted context" if sid == ASSET else None
+
+        manager._root_context = extra
+    elif case == "malformed":
+        body["continuation"]["messages"][0]["tool"] = "extra"
+    elif case == "too_long":
+        body["continuation"]["messages"][0]["user"] = "x" * 1601
+    result = await client.post(PATH + "/continue", headers=WRITE, json=body)
+    assert result.status_code in {400, 404, 409}
+    assert drafts.get(SID).text == text
+    assert not any(call.startswith("send ") for driver in drivers for call in driver.calls)

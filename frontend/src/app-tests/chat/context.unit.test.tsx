@@ -1,11 +1,4 @@
-/**
- * App-level wiring for the context clients, the composer's context ring, the status bar's vault
- * counts and the Context & loadout page: a turn.done's context_percent puts the ring in the
- * composer (a button with a context client, a read-only image without one); opening the ring
- * fetches the report once, and its own Open button reaches the Context & loadout page; a limits
- * reading shows the plan meter; the status bar never carries a context field and shows the counts
- * unless the right panel's Work tab is on screen.
- */
+/** The composer owns context use, Work owns vault counts, and the footer shows plan usage. */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
@@ -320,13 +313,11 @@ test("a limits reading shows the plan meter", async () => {
   const rest = fakeRest();
   const { viki } = fakeViki();
   render(<App viki={viki} rest={rest} durable={fakeDurable()} limitsApi={limitsApi} />);
-  expect(await screen.findByText(/5-hour window/)).toBeTruthy();
+  expect(await screen.findByText("42% used")).toBeTruthy();
   viki.client.close();
 });
 
-/** The status bar carries the vault counts unless the right panel's Work tab is on screen (docked,
- * or open as the drawer): the Work tab shows them in its own tiles, never both places at once.
- * It never carries a context field: the ring lives in the composer. */
+/** The Work tab owns vault counts. The context ring lives in the composer. */
 function statusbar(): HTMLElement {
   const found = document.querySelector<HTMLElement>('[data-region="statusbar"]');
   if (!found) throw new Error("no status bar");
@@ -337,7 +328,7 @@ function rightSidebarTab(name: string): HTMLElement {
   return within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", { name });
 }
 
-test("at 1100, with no context client, the status bar carries the counts and no context field", async () => {
+test("at 1100, with no context client, the status bar omits counts and context", async () => {
   stubViewport(1100);
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
@@ -346,14 +337,14 @@ test("at 1100, with no context client, the status bar carries the counts and no 
   await waitFor(() => expect(rest.calls).toContain("rails"));
   const sessionId = openSession(socket);
   act(() => socket.receive(turnDone(sessionId, 2, 37)));
-  expect(statusbar().textContent).toContain("knowledge");
+  expect(statusbar().textContent).not.toContain("knowledge");
   expect(statusbar().querySelector(".statusbar-context")).toBeNull();
   expect(within(statusbar()).queryByLabelText(/^Context window:/)).toBeNull();
   expect(statusbar().textContent).not.toContain("context");
   viki.client.close();
 });
 
-test("at 1100, a context client's ring stays in the composer and the status bar keeps the counts", async () => {
+test("at 1100, a context client's ring stays in the composer and the status bar omits the counts", async () => {
   stubViewport(1100);
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
@@ -363,7 +354,7 @@ test("at 1100, a context client's ring stays in the composer and the status bar 
   await waitFor(() => expect(rest.calls).toContain("rails"));
   const sessionId = openSession(socket);
   act(() => socket.receive(turnDone(sessionId, 2, 37)));
-  expect(statusbar().textContent).toContain("knowledge");
+  expect(statusbar().textContent).not.toContain("knowledge");
   expect(within(statusbar()).queryByLabelText(/^Context window:/)).toBeNull();
   expect(
     within(composerActions()).getByRole("button", { name: "Context window: 37% used" }),
@@ -371,7 +362,7 @@ test("at 1100, a context client's ring stays in the composer and the status bar 
   viki.client.close();
 });
 
-test("with the VIKI panel drawer open at 1100, the counts leave the status bar only on the Work tab", async () => {
+test("with the VIKI panel drawer open at 1100, the status bar omits counts on every tab", async () => {
   stubViewport(1100);
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
@@ -381,18 +372,18 @@ test("with the VIKI panel drawer open at 1100, the counts leave the status bar o
   await waitFor(() => expect(rest.calls).toContain("rails"));
   const sessionId = openSession(socket);
   act(() => socket.receive(turnDone(sessionId, 2, 37)));
-  expect(statusbar().textContent).toContain("knowledge");
+  expect(statusbar().textContent).not.toContain("knowledge");
   fireEvent.click(screen.getByRole("button", { name: "VIKI panel" }));
   // The drawer opens on Home, which does not show the counts.
   expect(rightSidebarTab("Home").getAttribute("aria-selected")).toBe("true");
-  expect(statusbar().textContent).toContain("knowledge");
+  expect(statusbar().textContent).not.toContain("knowledge");
   fireEvent.click(rightSidebarTab("Work"));
   expect(statusbar().textContent).not.toContain("knowledge");
   expect(within(statusbar()).queryByLabelText(/^Context window:/)).toBeNull();
   viki.client.close();
 });
 
-test("docked (the default width), the counts show on Home and leave the status bar on the Work tab", async () => {
+test("docked (the default width), the status bar omits counts on Home and Work", async () => {
   const rest = fakeRest();
   const { viki, socket } = fakeViki();
   const get = vi.fn().mockResolvedValue(contextReport());
@@ -402,7 +393,7 @@ test("docked (the default width), the counts show on Home and leave the status b
   const sessionId = openSession(socket);
   act(() => socket.receive(turnDone(sessionId, 2, 37)));
   expect(rightSidebarTab("Home").getAttribute("aria-selected")).toBe("true");
-  expect(statusbar().textContent).toContain("knowledge");
+  expect(statusbar().textContent).not.toContain("knowledge");
   fireEvent.click(rightSidebarTab("Work"));
   expect(statusbar().textContent).not.toContain("knowledge");
   expect(within(statusbar()).queryByLabelText(/^Context window:/)).toBeNull();

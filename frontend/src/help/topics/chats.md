@@ -12,7 +12,9 @@ VIKI Agent runs up to 30 sessions at once by default, including chats from eithe
 
 ## Resume a chat or change agents
 
-Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Review and edit the recent messages in the new draft, then send it. Each conversation keeps its own history.
+Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent completed exchanges with the selected agent in the same tab. Each message is limited to 1,600 characters. Use plain text for that first message. Choose **New chat** to start without earlier messages.
+
+Open **Connectors** to see this chat's MCP servers and skills. Expand a server to inspect its tools. Codex reports the inventory for the active thread and folder.
 
 ## Send, steer and stop
 
@@ -28,13 +30,13 @@ Choose the plus button, drop a file or paste it. Select **Insert into message** 
 
 ## Review changes and check usage
 
-Expand a tool group to inspect the agent's activity. When the chat asks for permission, review the request and choose **Allow once** or **Deny**. In an ordinary writable vault, **Ask to edit** means Codex can request a Markdown save. Check the path and the proposed text in the conversation.
+Expand a tool group to inspect the agent's activity. New Codex chats in an ordinary writable vault start in **Auto**, which saves ordinary notes without a prompt. Choose **Manual** to review every change or **Plan** to turn off note edits. When the chat asks for permission, check the path and proposed text, then choose **Allow once** or **Deny**.
 
 In a registered protected vault, open the Codex chat's **Read-only** chip and select **Allow vault edits**. Send a message to activate native write access. The chip shows **Vault write** when Codex is running with access to edit files there directly. The choice is saved for this chat. Clear it to stop any running turn and make the next one read-only.
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, review the save, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 
-In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. The status bar shows a weekly usage figure and reset time when Codex reports them.
+In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. The status bar shows the five-hour and weekly percentages used and the local reset times that each agent reports.
 
 ## Reply actions
 

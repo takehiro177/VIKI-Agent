@@ -545,6 +545,7 @@ export interface SessionSynced {
     provider?: "codex";
     model?: string | null;
     effort?: string | null;
+    mode?: "auto" | "default" | "plan";
     vault_access?: CodexVaultAccess;
   };
 }

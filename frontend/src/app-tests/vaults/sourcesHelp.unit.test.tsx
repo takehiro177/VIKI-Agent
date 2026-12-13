@@ -324,7 +324,7 @@ test.each(["ordinary", "protected", "existing_readonly"] as const)(
       );
     });
 
-    expect(screen.getByText(policy === "ordinary" ? "Ask to edit" : "Read-only")).toBeTruthy();
+    expect(screen.getByText(policy === "ordinary" ? "Auto" : "Read-only")).toBeTruthy();
     if (policy !== "ordinary") {
       expect(screen.queryByRole("button", { name: "Draft in vault" })).toBeNull();
       expect(createNote).not.toHaveBeenCalled();
@@ -360,7 +360,7 @@ test.each([true, false])(
       socket.receive(
         frame(1, "session.started", {
           model: "gpt-x",
-          mode: "read-only",
+          mode: enabled ? "default" : "read-only",
           effort: "medium",
           commands: [],
           agents: [],
@@ -372,9 +372,43 @@ test.each([true, false])(
       );
     });
 
-    expect(screen.getByText(enabled ? "Ask to edit" : "Read-only")).toBeTruthy();
+    expect(screen.getByText(enabled ? "Manual" : "Read-only")).toBeTruthy();
   },
 );
+
+test("Codex offers only supported note modes and follows the server's saved choice", async () => {
+  const { shell } = workspaceShell({ policy: "ordinary", root_physical_id: "12:34" });
+  const { socket } = await openChat({ shell, provider: "codex" });
+  act(() =>
+    socket.receive({
+      v: 2,
+      type: "session.synced",
+      session_id: SID,
+      generation: GENERATION,
+      request_id: "",
+      seq: 0,
+      data: { provider: "codex", mode: "plan" },
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Mode: Plan/ }));
+  const menu = within(screen.getByRole("menu"));
+  expect(menu.getAllByRole("menuitem")).toHaveLength(3);
+  expect(menu.queryByText("Accept edits")).toBeNull();
+  fireEvent.click(menu.getByText("Auto"));
+  await waitFor(() =>
+    expect(socket.sent).toContainEqual(
+      expect.objectContaining({ type: "session.set_mode", session_id: SID, mode: "auto" }),
+    ),
+  );
+  expect(screen.getByRole("button", { name: /^Mode: Plan/ })).toBeTruthy();
+  act(() => {
+    socket.receive(frame(1, "status", { state: "idle", mode: "auto" }));
+    socket.receive(frame(2, "turn.started", { turn_id: "t1" }));
+  });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Mode: Auto/ }).disabled).toBe(
+    true,
+  );
+});
 
 test("a protected vault's Save as note drops a chat draft instead of the Vault editor", async () => {
   const { shell } = workspaceShell({ policy: "protected", root_physical_id: "12:34" });

@@ -194,7 +194,7 @@ import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
 import { ConfirmDialog } from "./components/Dialog/ConfirmDialog";
-import { HeaderTrail, type ToolsToggle } from "./components/Header/HeaderTrail";
+import { HeaderTrail, type ModeChoice, type ToolsToggle } from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
 import { HelpCenter } from "./components/Help/HelpCenter";
 import { Icon } from "./components/Icon/Icon";
@@ -300,7 +300,7 @@ import { SHARED_FOLD, SharedProjects } from "./components/RightRail/SharedProjec
 import { SkillActivity } from "./components/RightRail/SkillActivity";
 import { SkillsSummary } from "./components/RightRail/SkillsSummary";
 import { NOTES_FOLD, VaultChanges } from "./components/RightRail/VaultChanges";
-import { VaultTiles } from "./components/RightRail/VaultTiles";
+import { VaultWork } from "./components/RightRail/VaultWork";
 import { WorkBranch } from "./components/RightRail/WorkBranch";
 import { WorkPullRequest } from "./components/RightRail/WorkPullRequest";
 import { WorkTab } from "./components/RightRail/WorkTab";
@@ -344,7 +344,7 @@ import { ChatSources } from "./components/Sources/ChatSources";
 import { usePublishSources } from "./components/Sources/publishSources";
 import type { NoteDraft } from "./components/Sources/saveAsNote";
 import { useSourcesEnv } from "./components/Sources/sourcesEnv";
-import { CodexWeeklyLimitMeter } from "./components/StatusBar/CodexWeeklyLimitMeter";
+import { CodexLimitMeter } from "./components/StatusBar/CodexLimitMeter";
 import { GitChip } from "./components/StatusBar/GitChip";
 import { notReadyNotice } from "./components/StatusBar/notReady";
 import { PlanLimitMeter } from "./components/StatusBar/PlanLimitMeter";
@@ -411,7 +411,7 @@ import {
   sessionAgent,
   useAgentDrafts,
 } from "./state/chatAgents";
-import { chatHandoff } from "./state/chatHandoff";
+import { canChangeAgent, chatHandoff } from "./state/chatHandoff";
 import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
 import { useCodexProvider } from "./state/codexProvider";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
@@ -484,6 +484,7 @@ import {
   groups as paneGroups,
   pinTab,
   rebindTerminal,
+  replaceChatTab,
   resize as resizePane,
   retainTabs,
   splitFile,
@@ -525,8 +526,8 @@ import { useCardArrivals, useRunNotifications } from "./state/runNotifications";
 import {
   isArchiveOnly,
   missingRecords,
+  sessionLabel as nativeSessionLabel,
   organizedSessions,
-  sessionLabel,
 } from "./state/sessionOrganization";
 import {
   codeFolderOf,
@@ -2361,7 +2362,29 @@ export function App({
     if (!normalMode) return;
     routinesStore?.refresh();
   }, [liveKey, routinesStore, normalMode]);
-  const restSnapshot = useSnapshot(restStore);
+  // Native histories remain independently resumable. Keep the same display title while
+  // the first turn is starting, including before the new native transcript has been listed.
+  const [continuations, setContinuations] = useState<
+    ReadonlyMap<string, { parent: string; title: string; generation: string; seq: number }>
+  >(() => new Map());
+  const nativeSnapshot = useSnapshot(restStore);
+  const restSnapshot = useMemo(() => {
+    if (!continuations.size) return nativeSnapshot;
+    const sessions = nativeSnapshot.sessions.map((row) => {
+      const link = continuations.get(row.session_id);
+      return link ? { ...row, title: link.title } : row;
+    });
+    return { ...nativeSnapshot, sessions };
+  }, [nativeSnapshot, continuations]);
+  const sessionLabel = useCallback<typeof nativeSessionLabel>(
+    (id, rows, labels) => {
+      const title = continuations.get(id)?.title;
+      return title && !labels.some((item) => item.session_id === id && item.title)
+        ? title
+        : nativeSessionLabel(id, rows, labels);
+    },
+    [continuations],
+  );
   const rails = restSnapshot.rails;
 
   // Session roots: read at mount, and again each time the sessions listing settles (it goes to
@@ -2507,6 +2530,8 @@ export function App({
   const scrollBySession = useRef(new Map<string, SavedScroll>());
   const [newEditorId, setNewEditorId] = useState<string>(() => crypto.randomUUID());
   const agentDrafts = useAgentDrafts();
+  const [nextAgents, setNextAgents] = useState<ReadonlyMap<string, ChatAgent>>(() => new Map());
+  const [switching, setSwitching] = useState<ReadonlySet<string>>(() => new Set());
   // New-chat keys this window minted and has not yet started: seeded with that initial id,
   // joined by each key restoreText mints, and left by handleSend's new-chat branch once it hands
   // the key to viki.actions.newSession (it has started). The pre-start chip's `enabled` offers
@@ -3162,7 +3187,9 @@ export function App({
     : undefined;
   const codexAccount = useCodexProvider(
     codexEnabled ? codexProviderApi : undefined,
-    (nav.view === "settings" && nav.page === "providers") || (nav.view === "chat" && selectedCodex),
+    (nav.view === "settings" && nav.page === "providers") ||
+      (nav.view === "chat" &&
+        (selectedCodex || (selectedId !== null && nextAgents.get(selectedId) === "codex"))),
     codexAuthError,
   );
   // One list of saved connections for the marks and tooltips of every open chat; the Composer
@@ -5145,7 +5172,35 @@ export function App({
   if (chatOnScreen === null) livePin.current = null;
   else if (livePin.current?.sessionId !== chatOnScreen)
     livePin.current = { sessionId: chatOnScreen, live: lastLiveNowIds.current.has(chatOnScreen) };
-  const liveNowSessions = liveNowOf(appSnapshot, lookups, livePin.current);
+  // Keep the single conversation in the list while its earlier messages are visible.
+  // A change in another window or a draft makes that earlier session a separate row again.
+  const earlierRows = new Set<string>();
+  let segment = chatOnScreen;
+  while (segment && !earlierRows.has(segment)) {
+    const link = continuations.get(segment);
+    if (!link || !appSnapshot.sessions[segment]?.turns.some((turn) => turn.earlier)) break;
+    const before = appSnapshot.sessions[link.parent];
+    const draft = editorSnapshot.editors[link.parent];
+    if (
+      !before ||
+      before.generation !== link.generation ||
+      before.seq !== link.seq ||
+      before.cards.length ||
+      before.background ||
+      before.error ||
+      before.turns.at(-1)?.status === "running" ||
+      draft?.text ||
+      draft?.attachments.length ||
+      draft?.pendingCommand ||
+      archivedIds.has(link.parent)
+    )
+      break;
+    earlierRows.add(link.parent);
+    segment = link.parent;
+  }
+  const liveNowSessions = liveNowOf(appSnapshot, lookups, livePin.current).filter(
+    (row) => !earlierRows.has(row.sessionId),
+  );
   const liveNowIds = new Set(liveNowSessions.map((session) => session.sessionId));
   lastLiveNowIds.current = liveNowIds;
   // What SessionList's own colour bar reads (`organization.colorOf`): none without organization.
@@ -5178,9 +5233,13 @@ export function App({
       : groupSessions(rows, now);
   const allGrouped = grouping(sidebarSessions);
   const listGrouped =
-    liveNowIds.size === 0
+    liveNowIds.size === 0 && earlierRows.size === 0
       ? allGrouped
-      : grouping(sidebarSessions.filter((row) => !liveNowIds.has(row.session_id)));
+      : grouping(
+          sidebarSessions.filter(
+            (row) => !liveNowIds.has(row.session_id) && !earlierRows.has(row.session_id),
+          ),
+        );
   // One object identity for as long as both clients live: `VaultBrowser` keys its listing,
   // bookmark and note reads on `api`, so a fresh object per render would re-read on every render.
   const vaultBrowserApi = useMemo(
@@ -5425,7 +5484,12 @@ export function App({
   // for a closed or not-yet-live selection. An armed fork's editor writes to its own key
   // (`editorKey`) instead; the column still follows the selected source chat.
   const chatKey = selectedId ?? (selectedIdState === null ? newEditorId : null);
-  const chatBinding = chatKey === null ? undefined : bindings.get(chatKey);
+  const chatBinding =
+    chatKey === null
+      ? undefined
+      : selectedId !== null && selectedCodex
+        ? "unbound"
+        : bindings.get(chatKey);
   // The chat column's own identity. With no profile client, no key, or an unbound key: the same
   // `identity` object, so the nested provider below changes nothing. A bound identity replaces
   // the assistant name and adds the `profile` chip data. Unknown, or bound with no identity:
@@ -7134,18 +7198,162 @@ export function App({
   }
 
   function continueWithAgent(id: string, agent: ChatAgent): void {
-    if (selectionRef.current !== id || !codexWorkspaceReady) return;
+    if (selectionRef.current !== id || !codexWorkspaceReady || sendingKeys.current.has(id)) return;
     const source = viki.store.getSnapshot().sessions[id];
-    if (!source?.synced || source.closed) return;
+    if (
+      !source?.synced ||
+      source.closed ||
+      !canChangeAgent(source.turns.at(-1), source.cards.length)
+    )
+      return;
     const place = continuationPlace(source, roots, Boolean(rootsApi));
-    if (place.kind === "vault") restoreText(chatHandoff(source.turns), [], agent);
-    else if (place.kind === "project") {
-      void startSessionInRef
-        .current(place.root, chatHandoff(source.turns), true, agent)
-        .then((code) => {
-          if (code && selectionRef.current === id)
-            setSendRefusals((current) => ({ ...current, [id]: refusalText(code) }));
+    if (place.kind !== "vault" && place.kind !== "project") return;
+    setNextAgents((previous) => {
+      const next = new Map(previous);
+      if (agent === chatAgentOf(id)) next.delete(id);
+      else next.set(id, agent);
+      return next;
+    });
+    setSendRefusals((current) => ({ ...current, [id]: null }));
+  }
+
+  /** Change the native session only on an explicit send. The visible tab, title and the
+   * source's unsent text stay in place until the destination accepts the message. */
+  async function sendContinuation(id: string, agent: ChatAgent, text: string): Promise<boolean> {
+    const source = viki.store.getSnapshot().sessions[id];
+    const refused = (note: string) => {
+      setSendRefusals((current) => ({ ...current, [id]: note }));
+      return false;
+    };
+    if (
+      !source?.synced ||
+      source.closed ||
+      !codexWorkspaceReady ||
+      source.cards.length ||
+      source.turns.at(-1)?.status === "running" ||
+      (bindings.get(id) !== "unbound" && !chatUsesCodex(id))
+    )
+      return refused(t("chat.agent.wait"));
+    const place = continuationPlace(source, roots, Boolean(rootsApi));
+    if (place.kind !== "vault" && place.kind !== "project")
+      return refused(t("chat.agent.continue.unavailable"));
+    const existing = editors.getSnapshot().editors[id];
+    if (existing?.pendingCommand || existing?.conflictRevision != null || existing?.submitting)
+      return false;
+    if (existing?.attachments.length || excerptsByEditor[id]?.length || text.startsWith("/"))
+      return refused(t("chat.agent.text_only"));
+    const continuation = chatHandoff(source, chatAgentOf(id));
+    if (source.turns.length && !continuation) return refused(t("chat.agent.no_context"));
+    if (agent === "codex") {
+      const block = codexSendBlocked(id, false);
+      if (block) return refused(block);
+    } else if (sessionsBlocked) return refused(readinessSentence());
+    if (liveIds.size >= maxLiveSessions) {
+      setToastOpen(true);
+      return false;
+    }
+    if (new TextEncoder().encode(text).byteLength > (1 << 20) - 65536)
+      return refused(TOO_LONG_NOTE);
+    const targetId = crypto.randomUUID();
+    if (!editors.capacityAvailable(targetId)) return refused(t("chat.agent.failed"));
+    const stillHere = () => {
+      const liveSource = viki.store.getSnapshot().sessions[id];
+      return (
+        composerTargetMatches(id, id) &&
+        liveSource?.generation === source.generation &&
+        liveSource?.seq === source.seq &&
+        !liveSource?.closed &&
+        !archivingNow.current.has(id)
+      );
+    };
+    sendingKeys.current.add(id);
+    setSwitching((current) => new Set(current).add(id));
+    try {
+      if (place.kind === "project") {
+        if (!rootsApi) return refused(t("chat.agent.continue.unavailable"));
+        const recorded = await rootsApi.record({
+          session_id: targetId,
+          workspace_id: place.root.workspace_id,
+          worktree_id: place.root.worktree_id,
         });
+        if (
+          recorded.session_id !== targetId ||
+          recorded.workspace_id !== place.root.workspace_id ||
+          recorded.worktree_id !== place.root.worktree_id
+        )
+          return refused(t("chat.agent.continue.unavailable"));
+        noteRoot(recorded);
+      }
+      if (!stillHere()) return false;
+      handleUnboundSession(targetId);
+      if (agent === "codex") viki.actions.newSession(targetId, null, "codex");
+      else viki.actions.newSession(targetId);
+      const target = await viki.actions.prepareTarget(targetId);
+      if (!target || !stillHere()) return refused(t("chat.agent.failed"));
+      // Do not silently escalate Manual or Plan when the other provider has Auto as its default.
+      if (
+        place.kind === "vault" &&
+        writeScope &&
+        ["auto", "default", "plan"].includes(source.mode) &&
+        viki.store.getSnapshot().sessions[targetId]?.mode !== source.mode
+      ) {
+        const outcome = await viki.actions.setMode(targetId, source.mode);
+        if (
+          outcome !== "applied" &&
+          (outcome !== "unknown" ||
+            viki.store.getSnapshot().sessions[targetId]?.mode !== source.mode)
+        )
+          return refused(t("chat.agent.mode_failed"));
+      }
+      await editors.ensure(targetId);
+      if (!stillHere()) return false;
+      editors.edit(targetId, text);
+      const receipt = await editors.submit(
+        targetId,
+        target.generation,
+        text,
+        [],
+        [],
+        stillHere,
+        continuation ? { continuation } : {},
+      );
+      const pending = editors.getSnapshot().editors[targetId]?.pendingCommand;
+      if (!receipt && !pending) return refused(t("chat.agent.failed"));
+      // An uncertain result belongs to its target. Never create a second attempt on the source.
+      startedHereRef.current.add(targetId);
+      const original = editors.getSnapshot().editors[id];
+      if (original?.text === existing?.text && original && !original.attachments.length) {
+        editors.edit(id, "");
+        void editors.flush(id);
+      }
+      setNextAgents((current) => {
+        const next = new Map(current);
+        next.delete(id);
+        return next;
+      });
+      const title = sessionLabel(id, restSnapshot.sessions, metadata.sessions);
+      setContinuations((current) =>
+        new Map(current).set(targetId, {
+          parent: id,
+          title,
+          generation: continuation?.generation ?? target.generation,
+          seq: source.seq,
+        }),
+      );
+      if (selectionRef.current === id) {
+        updatePanes((layout) => replaceChatTab(layout, id, targetId));
+        select(targetId);
+      }
+      return Boolean(receipt);
+    } catch {
+      return refused(t("chat.agent.failed"));
+    } finally {
+      sendingKeys.current.delete(id);
+      setSwitching((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
     }
   }
 
@@ -7166,7 +7374,11 @@ export function App({
     viki.actions.newSession(key, pick?.model ?? null, "codex", pick?.effort);
   }
 
-  async function changeCodexVaultAccess(key: string, isDraft: boolean, allow: boolean) {
+  async function changeCodexVaultAccess(
+    key: string,
+    isDraft: boolean,
+    choice: boolean | ModeChoice,
+  ) {
     if (sendingKeys.current.has(key) || vaultAccessPending.has(key)) return;
     setVaultAccessPending((current) => new Set(current).add(key));
     setSendRefusals((current) => ({ ...current, [key]: null }));
@@ -7177,10 +7389,13 @@ export function App({
         startCodexChat(key);
         select(key);
       }
-      if (
-        !(await viki.actions.prepareTarget(key)) ||
-        (await viki.actions.setVaultEdits(key, allow)) !== "applied"
-      ) {
+      const ready = await viki.actions.prepareTarget(key);
+      const result = ready
+        ? await (typeof choice === "boolean"
+            ? viki.actions.setVaultEdits(key, choice)
+            : viki.actions.setMode(key, choice))
+        : null;
+      if (result !== "applied") {
         setSendRefusals((current) => ({
           ...current,
           [key]: t("codex.access.vault_write_change_failed"),
@@ -7295,6 +7510,8 @@ export function App({
       return false;
     }
     if (!composerTargetMatches(key, id)) return false;
+    const nextAgent = id === key ? nextAgents.get(key) : undefined;
+    if (nextAgent && !sendingKeys.current.has(key)) return sendContinuation(key, nextAgent, text);
     const excerptParts = excerptsByEditor[key] ?? [];
     const attachments = (editors.getSnapshot().editors[key]?.attachments ?? []).map((item) => ({
       ...item,
@@ -7873,6 +8090,14 @@ export function App({
           <Conversation
             key={view.sessionId}
             view={view}
+            onOpenPrevious={
+              continuations.has(sid)
+                ? () => {
+                    const previous = continuations.get(sid)?.parent;
+                    if (previous) openSidebarSession(previous);
+                  }
+                : undefined
+            }
             readAloud={readAloudSettings}
             historyGap={
               main && historyGap?.session === sid && historyGap.generation === view.generation
@@ -10293,14 +10518,10 @@ export function App({
       </section>
     ) : null;
 
-  // The right panel (docked, or open as the drawer) shows the vault counts in its Work tab's
-  // tiles; the status bar carries them unless that tab is on screen, so neither place
-  // duplicates the other. The context ring lives in the composer, not here.
   const rightPanelShown = view === "chat" && (layout.rightDocked || drawer === "right");
 
   // The Work tab's code slot: the chat's worktree (`chatTree`) with its stage, main button and
-  // branch. Above the status bar, which keeps the vault counts in a worktree chat (the tab draws no
-  // tiles).
+  // branch.
   const workRow = projectRowOf(chatTree?.worktreeId ?? null);
 
   // The Work tab reads GitHub and git only while someone can see it: tab selected, sidebar on
@@ -10363,7 +10584,7 @@ export function App({
   // A reply re-reads the rails (the changed notes) only while the vault Work tab is shown; the ref
   // keeps the first render, and a render with the same reply, from reading.
   // A vault chat keeps its vault slots beside a worktree it made (`chatTreeMade`); a worktree chat's
-  // tab draws none, and the status bar keeps the vault counts.
+  // tab draws none.
   const vaultSlots = workRow === null || chatTreeMade;
   const vaultWork = vaultSlots && !chatCodeFolder && vaultSurfaces(shellSnapshot);
   const vaultWorkShown = workShown && vaultWork;
@@ -10390,15 +10611,6 @@ export function App({
             {...(workspaceName ? { vaultName: workspaceName } : {})}
           />
         }
-        {...(rails &&
-        railThreadId === null &&
-        (!selectedId || !botChatIds.has(selectedId)) &&
-        !chatCodeFolder &&
-        !workRow &&
-        vaultSurfaces(shellSnapshot) &&
-        (!rightPanelShown || rightRailPanel !== "work" || !vaultSlots)
-          ? { vaultCounts: rails.counts }
-          : {})}
         {...(notice !== undefined ? { notice } : {})}
         planLimit={
           normalMode && nav.view === "chat" && selectedCodex ? (
@@ -10407,19 +10619,12 @@ export function App({
             !codexAccount.status.login_pending &&
             !codexAccount.busy &&
             !codexAccount.error ? (
-              <CodexWeeklyLimitMeter
-                key={`${selectedId ?? ""}:${replyLanded}`}
-                api={codexProviderApi}
-              />
+              <CodexLimitMeter key={`${selectedId ?? ""}:${replyLanded}`} api={codexProviderApi} />
             ) : undefined
           ) : limitsApi && normalMode ? (
             // The reading is account-wide, but a reply that landed in another chat may have moved
             // it, so a chat switch reads again too.
-            <PlanLimitMeter
-              api={limitsApi}
-              refreshKey={`${selectedId ?? ""}:${replyLanded}`}
-              nowMs={now}
-            />
+            <PlanLimitMeter api={limitsApi} refreshKey={`${selectedId ?? ""}:${replyLanded}`} />
           ) : undefined
         }
       />
@@ -11812,25 +12017,24 @@ export function App({
   // changed list is missing keeps the "N uncommitted" line the tab falls back to.
   const vaultChanges =
     vaultWork && rails && gitObservation.state === "known" ? rails.changes : undefined;
-  // A write alone can be an edit. Only count new Git paths that also appear in
-  // this chat's tool history, excluding directory rollups and unrelated changes.
-  const addedNotes = useMemo(() => {
-    const touched = new Set(chatChangedPaths.map((path) => path.replaceAll("\\", "/")));
-    return (
-      vaultRows(vaultChanges, [])
-        ?.rows.filter(
+  // Only Git knows whether a file this chat edited is new or has since been deleted.
+  const vaultActivity = useMemo(() => {
+    const rows = vaultRows(vaultChanges, chatChangedPaths)?.rows ?? [];
+    return {
+      listed: rows.length,
+      added: rows
+        .filter(
           (row) =>
+            row.mine &&
             (row.change === "added" || row.change === "untracked") &&
-            touched.has(row.path) &&
             /\.md$/i.test(row.path),
         )
-        .map((row) => row.path) ?? []
-    );
+        .map((row) => row.path),
+      deleted: new Set(rows.filter((row) => row.change === "deleted").map((row) => row.path)),
+    };
   }, [vaultChanges, chatChangedPaths]);
   const vaultNotes =
-    vaultChanges !== undefined &&
-    (gitObservation.dirty ?? 0) > 0 &&
-    (vaultRows(vaultChanges, chatChangedPaths)?.rows.length ?? 0) > 0 ? (
+    vaultChanges !== undefined && (gitObservation.dirty ?? 0) > 0 && vaultActivity.listed > 0 ? (
       <VaultChanges
         changes={vaultChanges}
         dirty={gitObservation.dirty}
@@ -12160,11 +12364,23 @@ export function App({
               {...(rails && vaultSurfaces(shellSnapshot) && vaultSlots
                 ? {
                     tiles: (
-                      <VaultTiles
-                        counts={rails.counts}
-                        additions={addedNotes}
+                      <VaultWork
+                        name={workspaceName}
+                        git={gitObservation}
+                        nowMs={now}
+                        counts={
+                          restSnapshot.railsStatus === "error" ||
+                          rails.counts_state === "error" ||
+                          rails.counts_state === "unknown"
+                            ? null
+                            : rails.counts
+                        }
+                        additions={vaultActivity.added}
+                        deleted={vaultActivity.deleted}
+                        digest={workShown && vaultWork && selectedInVault ? selectedDigest : null}
                         {...(vaultApi && !recovery && shellSnapshot.workspaces?.chat_only === false
                           ? {
+                              onOpenNote: openVaultNote,
                               onOpen: (folder: string) =>
                                 folder === "00-inbox" && capturesApi
                                   ? openTriage()
@@ -12199,64 +12415,62 @@ export function App({
           )
         }
         connectors={
-          selectedCodex && railThreadId === null ? (
-            <RailSection title={agentLabel("codex")}>
-              <button
-                type="button"
-                className="btn txt sm"
-                onClick={() => navigate({ view: "settings", page: "providers" })}
-              >
-                {t("codex.account.manage")}
-              </button>
-            </RailSection>
-          ) : (
-            <ConnectorsTab
-              active={rightRailPanel === "connectors"}
-              subject={railSubject(selectedId, botHere?.botId ?? null, railThreadId)}
-              inventoryApi={inventoryApi}
-              refreshKey={liveTurn}
-              {...(railThreadId !== null ? { thread: true } : {})}
-              {...(frontBotId && railThreadId === null
-                ? {
-                    bot: {
-                      off: readBotMcpOff(botMcpOffMap, frontBotId),
-                      ...(botsAvailable && !recovery && frontBotProfileId
-                        ? { onOpenSettings: () => openBotSettings(frontBotProfileId) }
-                        : {}),
-                    },
-                  }
-                : {})}
-              skills={
-                nativeAssetsApi ? (
-                  <>
-                    <SkillsSummary
-                      compact
-                      api={nativeAssetsApi}
-                      contextKey={activeWorkspaceId ?? "none"}
-                      {...(profileApi && !recovery ? { onOpen: openSkills } : {})}
-                      {...(railThreadId === null
-                        ? {
-                            activity: (
-                              <SkillActivity
-                                view={nav.view === "chat" ? selectedView : undefined}
-                              />
-                            ),
-                          }
-                        : {})}
-                    />
-                    {!profileApi ? <p>Profile client is not connected.</p> : null}
-                  </>
-                ) : (
-                  <RailSection title="Skills" className="skills-summary">
-                    <p>Skills catalog unavailable.</p>
-                    {railThreadId === null ? (
-                      <SkillActivity view={nav.view === "chat" ? selectedView : undefined} />
-                    ) : null}
-                  </RailSection>
-                )
-              }
-            />
-          )
+          <ConnectorsTab
+            codex={selectedCodex && railThreadId === null}
+            manage={
+              selectedCodex && railThreadId === null ? (
+                <button
+                  type="button"
+                  className="btn txt sm"
+                  onClick={() => navigate({ view: "settings", page: "providers" })}
+                >
+                  {t("codex.account.manage")}
+                </button>
+              ) : null
+            }
+            active={rightRailPanel === "connectors"}
+            subject={railSubject(selectedId, botHere?.botId ?? null, railThreadId)}
+            inventoryApi={inventoryApi}
+            refreshKey={liveTurn}
+            {...(railThreadId !== null ? { thread: true } : {})}
+            {...(frontBotId && railThreadId === null
+              ? {
+                  bot: {
+                    off: readBotMcpOff(botMcpOffMap, frontBotId),
+                    ...(botsAvailable && !recovery && frontBotProfileId
+                      ? { onOpenSettings: () => openBotSettings(frontBotProfileId) }
+                      : {}),
+                  },
+                }
+              : {})}
+            skills={
+              nativeAssetsApi ? (
+                <>
+                  <SkillsSummary
+                    compact
+                    api={nativeAssetsApi}
+                    contextKey={activeWorkspaceId ?? "none"}
+                    {...(profileApi && !recovery ? { onOpen: openSkills } : {})}
+                    {...(railThreadId === null
+                      ? {
+                          activity: (
+                            <SkillActivity view={nav.view === "chat" ? selectedView : undefined} />
+                          ),
+                        }
+                      : {})}
+                  />
+                  {!profileApi ? <p>Profile client is not connected.</p> : null}
+                </>
+              ) : (
+                <RailSection title="Skills" className="skills-summary">
+                  <p>Skills catalog unavailable.</p>
+                  {railThreadId === null ? (
+                    <SkillActivity view={nav.view === "chat" ? selectedView : undefined} />
+                  ) : null}
+                </RailSection>
+              )
+            }
+          />
         }
         files={
           <FilesTab
@@ -12680,18 +12894,33 @@ export function App({
         : trailView?.mode === "workspace-write"
           ? "workspace-write"
           : writableVault
-            ? trailView?.info && !trailView.info.vault_edits
+            ? trailView?.info && !trailView.info.vault_edits && trailView.info.mode !== "plan"
               ? "vault-edits-unavailable"
               : "vault-edits"
             : trailView?.mode === "read-only" || !inProject
               ? "read-only"
               : undefined;
+    const noteMode = codex && codexAccess === "vault-edits";
+    const mode = trailView?.mode;
+    const vaultMode =
+      mode === "plan" || mode === "default" || mode === "auto"
+        ? mode
+        : trailView?.info?.vault_edits
+          ? "default"
+          : "auto";
     return (
       <HeaderTrail
         running={id === null ? 0 : (runningBySession.get(id) ?? 0)}
         onShowRuns={showRuns}
-        mode={codex ? "" : (trailView?.mode ?? "")}
-        modeLocked={binding !== undefined && binding !== "unbound"}
+        mode={noteMode ? vaultMode : codex ? "" : (mode ?? "")}
+        modeLocked={
+          (binding !== undefined && binding !== "unbound") ||
+          (noteMode &&
+            (appSnapshot.status !== "open" ||
+              vaultAccessPending.has(id ?? newEditorId) ||
+              (id !== null && (!trailView?.synced || trailView.closed)) ||
+              trailView?.turns.at(-1)?.status === "running"))
+        }
         codexAccess={codex ? codexAccess : undefined}
         vaultAccessControl={
           codex && vaultControlKey !== null
@@ -12708,7 +12937,8 @@ export function App({
             : undefined
         }
         onMode={(mode) => {
-          if (id !== null) void viki.actions.setMode(id, mode);
+          if (noteMode) void changeCodexVaultAccess(id ?? newEditorId, id === null, mode);
+          else if (id !== null) void viki.actions.setMode(id, mode);
         }}
         {...(tools ? { tools } : {})}
       >
@@ -13045,7 +13275,8 @@ export function App({
     const editorKey = key;
     const editor = editorSnapshot.editors[key];
     const forkArmed = id === forkArmedFrom && key === forkEditorId;
-    const agent = id ? chatAgentOf(id) : agentDrafts.agent(editorKey);
+    const switchingTo = id && !forkArmed ? nextAgents.get(id) : undefined;
+    const agent = switchingTo ?? (id ? chatAgentOf(id) : agentDrafts.agent(editorKey));
     const codex = agent === "codex";
     // The same bound/unbound/unknown read `headerTrail`'s `modeLocked` uses, and the value
     // SessionMediaComposer's own model-chip gating reads below. A profile chat steers like any
@@ -13079,12 +13310,15 @@ export function App({
     const draftAgentChoice = id === null && mintedRef.current.has(editorKey) && !forkArmed;
     const place = selectedView ? continuationPlace(selectedView, roots, Boolean(rootsApi)) : null;
     const continuationBlocked =
-      place?.kind === "multiple_folders" || place?.kind === "unavailable"
-        ? t(`chat.agent.continue.${place.kind}`)
-        : undefined;
+      selectedView && !canChangeAgent(selectedView.turns.at(-1), selectedView.cards.length)
+        ? t("chat.agent.wait")
+        : place?.kind === "multiple_folders" || place?.kind === "unavailable"
+          ? t(`chat.agent.continue.${place.kind}`)
+          : undefined;
     const showAgentControl =
       codexWorkspaceReady &&
-      (binding === "unbound" || codex) &&
+      (binding === "unbound" || (id !== null && chatUsesCodex(id))) &&
+      !forkArmed &&
       (draftAgentChoice || (id !== null && selectedView?.synced && !selectedView.closed));
     const paneRefusal = sendRefusals[key] ?? null;
     const owner = `${region}:${key}`;
@@ -13124,7 +13358,7 @@ export function App({
     return (
       <IdentityContext.Provider value={focused ? chatIdentity : id ? identityFor(id) : identity}>
         {hasHistoryTurn ? <HistoryNote resumed={resumedHere} /> : null}
-        {!codex && focused && profileLaunchApi && selectedId && !forkArmed ? (
+        {!(id && chatUsesCodex(id)) && focused && profileLaunchApi && selectedId && !forkArmed ? (
           <ProfileSessionReview
             api={profileLaunchApi}
             sessionId={selectedId}
@@ -13250,19 +13484,33 @@ export function App({
             onOpen={(sessionId) => openSession(sessionId, true)}
           />
         ) : null}
+        {switchingTo && (
+          <div className="agent-switch-note" role="status">
+            {tf("chat.agent.next", { agent: t(`chat.agent.${switchingTo}`) })}
+          </div>
+        )}
         <SessionMediaComposer
           sessionId={selectedId}
-          sessionView={selectedView}
+          sessionView={switchingTo ? undefined : selectedView}
           binding={binding}
           newChat={mintedRef.current.has(editorKey)}
-          prefsApi={sessionPrefsApi}
+          prefsApi={switchingTo ? undefined : sessionPrefsApi}
           modelCatalog={prestartModels}
           refreshKey={shellSnapshot.settings?.revision ?? null}
           actions={viki.actions}
           prestarts={prestarts}
           accounts={extraAccounts(shellSnapshot.capabilities)}
           api={assets}
-          textOnly={codex}
+          textOnly={codex || Boolean(switchingTo)}
+          {...(switchingTo
+            ? { placeholder: tf("chat.agent.message", { assistant: identity.assistantName }) }
+            : codex
+              ? {
+                  placeholder: tf("codex.message.placeholder", {
+                    assistant: identity.assistantName,
+                  }),
+                }
+              : {})}
           {...(showAgentControl
             ? {
                 agentControl: (
@@ -13272,7 +13520,9 @@ export function App({
                     carriesContext={
                       selectedView?.turns.some((turn) => turn.status !== "running") ?? false
                     }
-                    disabled={Boolean(editor?.submitting || editor?.pendingCommand)}
+                    disabled={Boolean(
+                      editor?.submitting || editor?.pendingCommand || switching.has(editorKey),
+                    )}
                     {...(continuationBlocked ? { continuationBlocked } : {})}
                     onChoose={(agent) => {
                       if (id === null) chooseDraftAgent(editorKey, agent);
@@ -13282,9 +13532,8 @@ export function App({
                 ),
               }
             : {})}
-          {...(codex
+          {...(codex && !switchingTo
             ? {
-                placeholder: t("codex.message.placeholder"),
                 codex: {
                   model: codexModel,
                   effort: codexEffort,
@@ -13340,7 +13589,9 @@ export function App({
                 : "Claude · New conversation"
           }
           blockedReason={
-            codexBlocked ?? composerBlockedReason(editor) ?? (splitRunning ? "Sending…" : undefined)
+            codexBlocked ??
+            composerBlockedReason(editor) ??
+            (splitRunning || switching.has(editorKey) ? "Sending…" : undefined)
           }
           key={editorKey}
           running={runningComposer}

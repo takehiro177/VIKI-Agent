@@ -237,7 +237,7 @@ describe("resumeThreadMessage", () => {
 
 describe("checkThreadMessage", () => {
   it("builds the check-thread message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card. Never push or open a pull request; VIKI Agent publishes from the card.
+    const expected = `A Kanban card is ready for review. The next line names it as a JSON string. Independently check each Done when item within your permissions. Replace only the contents of ## Check. For each item, record what you tested and the result or what prevented verification. Name any decision only the owner can make. End with Verdict: PASS only for a nonempty list you fully verified. Otherwise end with Verdict: FAIL. Never push or open a pull request; VIKI Agent publishes from the card.
 "kanban/b.md"`;
     const text = checkThreadMessage("kanban/b.md");
     expect(text).toBe(expected);

@@ -7,6 +7,7 @@ import {
   DurableApiError,
 } from "../clients/conversations/durableApi";
 import type { Attachment } from "../turnInput";
+import type { ChatContinuation } from "./chatHandoff";
 import type { VaultExcerptPart } from "./excerptApi";
 
 export type EditorStatus = "loading" | "saving" | "saved" | "conflict" | "unavailable";
@@ -67,7 +68,7 @@ export interface EditorStore {
     attachments?: readonly Attachment[],
     parts?: readonly VaultExcerptPart[],
     admit?: () => boolean,
-    options?: { keepReceipt?: boolean },
+    options?: { keepReceipt?: boolean; continuation?: ChatContinuation },
   ): Promise<CommandReceipt | null>;
   /** GET only: never creates another native attempt, even when the receipt is missing. */
   recoverPending(key: string): Promise<CommandReceipt | null>;
@@ -237,6 +238,8 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
   const storage = options.storage === undefined ? defaultStorage : options.storage;
   const delay = options.saveDelayMs ?? 400;
   const records = new Map<string, RecordState>();
+  // Retry the same accepted intent in this window. Context never enters browser storage.
+  const pendingContexts = new WeakMap<CommandInput, ChatContinuation>();
   /** The stored revision of each record dropped to make room, oldest first and at most
    * `MAX_EDITORS` of them, until `entry` brings that key back. */
   const evicted = new Map<string, { revision: number; savedAt: string | null }>();
@@ -634,9 +637,12 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
     record: RecordState,
     input: CommandInput,
     keptReceipt: CommandReceipt | null = null,
+    continuation?: ChatContinuation,
   ): Promise<CommandReceipt | null> {
     try {
-      const receipt = await api.submitCommand(input);
+      const receipt = await (continuation
+        ? api.submitCommand(input, continuation)
+        : api.submitCommand(input));
       await finalize(record, receipt);
       return receipt;
     } catch (error) {
@@ -861,6 +867,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
           return null;
         }
         const input: CommandInput = {
+          ...(sendOptions?.continuation ? { continued: true as const } : {}),
           command_id: crypto.randomUUID(),
           session_id: key,
           generation,
@@ -871,6 +878,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
         record.acceptedUncleared = false;
         record.dispatchRefusal = null;
         record.pendingCommand = input;
+        if (sendOptions?.continuation) pendingContexts.set(input, sendOptions.continuation);
         // Programmatic sends (for example wrap-up) must never clear different text the user typed.
         record.pendingSerial =
           (record.text === text || trimTrailingNewlines(record.text) === text) &&
@@ -890,7 +898,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
           if (!unchanged(record)) schedule(record);
           return null;
         }
-        return postNow(record, input, keptReceipt);
+        return postNow(record, input, keptReceipt, sendOptions?.continuation);
       });
     },
     recoverPending(key) {
@@ -904,7 +912,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       const input = record.pendingCommand;
       record.submitting = true;
       publish(record);
-      return queue(key, () => postNow(record, input));
+      return queue(key, () => postNow(record, input, null, pendingContexts.get(input)));
     },
     releaseAccepted(key) {
       const record = entry(key);

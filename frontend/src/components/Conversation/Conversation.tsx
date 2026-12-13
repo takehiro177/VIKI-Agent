@@ -17,7 +17,7 @@ import { timeLabel } from "../../state/rows";
 import type { Block, NoticeBlock, SessionView, ToolBlock, Turn } from "../../state/view";
 import { NoticeRow, RoutingRow, ThoughtRow, ToolBlockRows } from "./Blocks";
 import "./Conversation.css";
-import { t } from "../../i18n/t";
+import { t, tf } from "../../i18n/t";
 import { withoutSpokenAnswerRequest } from "../../voice/spokenAnswer";
 import { Avatar } from "../Avatar/Avatar";
 import { useIdentity } from "../Avatar/identity";
@@ -219,6 +219,46 @@ export interface ReplyProps {
  *
  * Deliberately NOT on the `.turn` wrapper below: that one also renders `UserTurn`, which takes
  * `nowMs` — `Date.now()` at every App render — so a memo there would never bail out. */
+function EarlierConversation({
+  context,
+  userLabel,
+  onOpenUrl,
+  onOpenPrevious,
+}: {
+  onOpenPrevious: (() => void) | undefined;
+  onOpenUrl: (url: string) => void;
+  context: NonNullable<Turn["earlier"]>;
+  userLabel: string | undefined;
+}) {
+  const identity = useIdentity();
+  return (
+    <details className="earlier-conversation" open>
+      <summary>{tf("chat.agent.earlier", { agent: t(`chat.agent.${context.provider}`) })}</summary>
+      {onOpenPrevious && (
+        <button type="button" className="earlier-open" onClick={onOpenPrevious}>
+          {t("chat.agent.full_history")}
+        </button>
+      )}
+      {context.messages.map((item, index) => (
+        <div className="earlier-pair" key={String(index) + item.user.slice(0, 12)}>
+          {item.user && (
+            <div className="earlier-user">
+              <span className="sr-only">{userLabel ?? DEFAULT_USER_LABEL} </span>
+              {item.user}
+            </div>
+          )}
+          {item.assistant && (
+            <div className="earlier-answer">
+              <span className="reply-name">{identity.assistantName}</span>
+              <MemoizedMarkdown text={item.assistant} onOpenUrl={onOpenUrl} />
+            </div>
+          )}
+        </div>
+      ))}
+    </details>
+  );
+}
+
 export const Reply = memo(function Reply({
   turn,
   onOpenUrl,
@@ -479,6 +519,7 @@ export interface ConversationProps {
    * short to scroll at all, since then they never could; viki.ts refuses a second request while
    * one is in flight, so this needs no throttle of its own. */
   onLoadOlder?: () => void;
+  onOpenPrevious?: (() => void) | undefined;
   /** Passed straight to every UserTurn; "You" when the shell has no display name. */
   userLabel?: string;
   /** Passed to every UserTurn so a sent excerpt shows as a citation; see UserTurnProps. */
@@ -508,6 +549,7 @@ export function Conversation({
   nowMs,
   onOpenUrl,
   onLoadOlder,
+  onOpenPrevious,
   userLabel,
   excerptApi,
   workspaceId,
@@ -861,6 +903,14 @@ export function Conversation({
                 omitted.
               </p>
             ) : null}
+            {turn.earlier && (
+              <EarlierConversation
+                onOpenPrevious={onOpenPrevious}
+                context={turn.earlier}
+                userLabel={userLabel}
+                onOpenUrl={onOpenUrl}
+              />
+            )}
             {turn.user ? (
               <UserTurn
                 user={turn.user}

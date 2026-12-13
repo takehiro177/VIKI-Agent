@@ -5,10 +5,10 @@ import { StatusBar } from "./StatusBar";
 
 afterEach(cleanup);
 
-test("the status bar's declared height folds in the hairline (border-box, jsdom applies no CSS)", () => {
+test("the status bar's minimum height folds in the hairline (border-box, jsdom applies no CSS)", () => {
   const css = readCss(import.meta.url, "StatusBar.css");
   const rule = css.match(/\.statusbar\s*\{[^}]*\}/)?.[0];
-  expect(rule).toMatch(/height:\s*27px/);
+  expect(rule).toMatch(/min-height:\s*27px/);
 });
 
 test("renders nothing but the region wrapper when every field is absent", () => {
@@ -19,16 +19,14 @@ test("renders nothing but the region wrapper when every field is absent", () => 
 });
 
 test("shows only the fields it is given", () => {
-  const { container } = render(<StatusBar vaultCounts={{ knowledge: 1, sources: 2, inbox: 0 }} />);
+  const { container } = render(<StatusBar notice="offline" />);
   const bar = container.querySelector('[data-region="statusbar"]');
-  expect(bar?.textContent).toContain("1 knowledge");
+  expect(bar?.textContent).toContain("offline");
   expect(bar?.textContent).not.toContain("last commit");
 });
 
 test("renders no context field", () => {
-  const { container } = render(
-    <StatusBar vaultCounts={{ knowledge: 1, sources: 2, inbox: 0 }} notice="offline" />,
-  );
+  const { container } = render(<StatusBar notice="offline" />);
   const bar = container.querySelector('[data-region="statusbar"]');
   expect(bar?.querySelector(".statusbar-context")).toBeNull();
   expect(bar?.textContent?.toLowerCase()).not.toContain("context");

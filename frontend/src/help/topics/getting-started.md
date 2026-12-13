@@ -21,4 +21,4 @@ The right sidebar keeps **Needs you** above four tabs. **Home** shows agent acti
 The question mark and gear at the bottom of the left sidebar open **Help** and the **App menu**. Use the menu for **Settings**, **Switch vault**, **Diagnostics** and data tools. In a narrow window, both controls move to the top.
 
 ## The status bar
-In a chat, the Git chip shows the branch and state of your vault. Click it for details. The status bar shows the active agent's plan usage when available, including a weekly meter for Codex when it reports that window. While the right sidebar is hidden or a tab other than **Work** is showing, the status bar also shows your note counts. Check app readiness in **Diagnostics**.
+In a chat, the Git chip shows the branch and state of your vault. Click it for details. The status bar shows the active agent's five-hour and weekly usage and reset times when available. Open **Work** in the right sidebar for folder counts, notes edited or read in this chat, and changes since the last commit. Check app readiness in **Diagnostics**.

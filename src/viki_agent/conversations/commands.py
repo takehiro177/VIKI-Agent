@@ -332,7 +332,7 @@ class CommandService:
                 (item for item in self._decode(row).attachments if item.asset_id == asset_id), None
             )
 
-    def accept(self, value: CommandInput) -> tuple[CommandRecord, bool]:
+    def accept(self, value: CommandInput, *, context_bytes: int = 0) -> tuple[CommandRecord, bool]:
         value = _input(value)
         snapshot_refs: tuple[tuple[str, str], ...] = ()
 
@@ -354,6 +354,13 @@ class CommandService:
                 raise CommandError("draft_conflict")
             submitted = decode_draft(self._scope, value.session_id, draft)
             submitted_turn = TurnInput(submitted.text, submitted.attachments, submitted.parts)
+            if context_bytes and (
+                submitted.text.startswith("/")
+                or submitted.attachments
+                or submitted.parts
+                or submitted_turn.text_bytes + context_bytes > MAX_TEXT_BYTES
+            ):
+                raise CommandError("invalid_command")
             if not submitted_turn.sendable:
                 raise CommandError("empty_draft")
             if not claude_accepts(submitted_turn):

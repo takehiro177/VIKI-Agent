@@ -67,7 +67,9 @@ KANBAN_RULE = "\n".join(
         "- This vault keeps team work on Kanban cards in kanban/. Before you create, pick up, "
         "change or hand off a card, load the /kanban skill with the Skill tool, unless this "
         "session already did. Work you hand to another Bot, or that needs my decision, goes on "
-        "a card, even when I asked in a chat or thread.",
+        "a card, even when I asked in a chat or thread. As a worker, test each Done when item, "
+        "fix failures and retest. Record the check and result. If only I can decide, ask one "
+        "question with your recommendation, its effect and the remaining gap.",
         "- The team works through cards, not messages. Hand a card to the seat whose craft the "
         "rest is, or open a card for the one part you need and let yours wait for it; VIKI Agent "
         "or I start the seat a card is ready for, so don't wait in a chat for another Bot. A card "

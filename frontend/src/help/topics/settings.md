@@ -54,7 +54,7 @@ On the **Chat** page, **Default mode**, **Default effort** and **Default model**
 
 In **Providers**, find the **Codex** card and select **Sign in with ChatGPT**. Finish sign-in in your browser. When the card says **Ready**, choose **Codex** in a new chat to see the models reported by the CLI. **Check Codex** refreshes the account status. VIKI Agent uses its own Codex profile for sign-in and conversation history. If VIKI Agent can't find Codex, use **Codex CLI setup** to install it and check again.
 
-In a Codex chat, the bottom status bar shows the account's weekly usage when Codex reports a seven-day window. It shows the reset time when Codex provides it.
+In **Providers**, compare Claude Code and Codex versions, installations and login status side by side. Git has its own check below them. In chat, the status bar shows the active agent's five-hour and weekly usage and local reset times when available. A dash means the agent has no current figure for that window.
 
 ## Connecting your own model
 

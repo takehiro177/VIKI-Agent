@@ -39,14 +39,17 @@ VIKI Agent's data folder. Reopening a Codex chat uses its existing thread.
 
 Codex sends the conversation and the results of its tools to the provider it signs in to.
 VIKI asks Codex to run commands with network access off and declines requests for elevated
-permissions. The chat header shows **Ask to edit** in an ordinary vault with the reviewed
-edit tool available, **Project write** in a trusted project or worktree, and **Read-only**
-when Codex has neither direct write access nor the reviewed edit tool.
+permissions. On start and resume, VIKI asks Codex to check the working folder's applicable
+`AGENTS.md` instructions. VIKI keeps the local Codex project configuration untrusted.
+**Project write** indicates a trusted project or worktree. **Read-only** means Codex has
+neither direct write access nor the note editor.
 
-In an ordinary writable vault, ask Codex to create or edit a Markdown note. VIKI shows the exact path and
-the proposed text in the chat. **Allow once** authorizes that edit. VIKI checks that the vault
-allows the save and that the file matches what the card showed. Codex's commands stay read-only
-in the vault. An approved Markdown skill save can create the missing folders for
+New Codex chats in an ordinary writable vault start in **Auto**. VIKI allows Markdown
+note creation and exact text replacements without a prompt, with a review for hidden paths,
+`SKILL.md`, `memory/` and `system/memory/`. **Manual** requires **Allow once** for
+every change. In either mode VIKI checks the vault registration, write policy and expected
+file hash or absence before saving. **Plan** withholds the note editor. Codex commands
+stay read-only in all three modes. An approved Markdown skill save can create the missing folders for
 `.agents/skills/<name>/SKILL.md`. Skills that include scripts or other non-Markdown files need a
 separate installation step. **Draft in vault** on a Markdown code block still opens the New note
 editor for a manual save.
@@ -61,8 +64,12 @@ VIKI approval card or journal entry. VIKI's own Save and publication services co
 protected vaults. Turning access off closes the Codex process, stops any ongoing turn in it,
 and returns the thread to read-only on the next send.
 
-**Continue with Codex** or **Continue with Claude Code** copies recent messages into an editor
-in a new chat. You can review and change that draft before sending it to the chosen agent.
+Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
+Your next **Send** shares up to six completed exchanges with the other provider. Each message
+is limited to 1,600 characters. This text may contain private information from earlier replies.
+VIKI quotes it as background in the new provider's first request. The provider's history may
+retain it. VIKI excludes tool events, reasoning blocks and image payloads. Choose **New chat**
+to send a message without sharing earlier exchanges.
 
 ## Custom model connections
 

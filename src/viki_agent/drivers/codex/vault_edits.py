@@ -1,4 +1,4 @@
-"""One local MCP tool for a user-reviewed note save in a Codex vault chat."""
+"""One local MCP tool for journalled note saves in an ordinary Codex vault chat."""
 
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 SERVER_NAME = "viki_vault"
 TOOL_NAME = "edit_note"
+VAULT_MODES = ("auto", "default", "plan")
 PATH = "/api/codex/vault-mcp"
 MAX_EDIT_BYTES = 32 << 10
 STARTUP_TIMEOUT_S = 5
@@ -51,11 +52,11 @@ _UNCONFIRMED_SAVE = "VIKI could not confirm the save. Check the note before tryi
 _TOOL = {
     "name": TOOL_NAME,
     "description": (
-        "Ask for permission to save one Markdown note in the current VIKI vault. "
+        "Save one Markdown note in the current VIKI vault. "
         "To edit an existing note, read it first and give the exact text to replace. "
         "To create a note or a Markdown project skill under .agents/skills/, set old_text "
         "to null and give the entire new file. A create may add missing parent folders. "
-        "Use this tool for vault writes. It returns the result of the user's review and save."
+        "Use this tool for vault writes. VIKI handles review when needed. Check the result."
     ),
     "inputSchema": {
         "type": "object",
@@ -84,6 +85,17 @@ class _Edit:
     preview: VaultEditPreview
     content: bytes
     expected_sha256: str | None
+
+    def needs_review(self) -> bool:
+        # Installing instructions for future turns or changing memory deserves a review even
+        # in Auto. The publication service independently denies excluded names and Bot memory.
+        parts = self.ref.casefold().split("/")
+        return (
+            any(part.startswith(".") for part in parts)
+            or parts[-1] == "skill.md"
+            or parts[0] == "memory"
+            or parts[:2] == ["system", "memory"]
+        )
 
 
 @dataclass
@@ -164,8 +176,15 @@ class VaultEditTools:
         return None
 
     async def grant(
-        self, cwd: Path, emit: Callable[[Event], None], turn: Callable[[], object | None]
+        self,
+        cwd: Path,
+        emit: Callable[[Event], None],
+        turn: Callable[[], object | None],
+        *,
+        mode: str,
     ) -> VaultEditConnection | None:
+        if mode not in ("auto", "default"):
+            return None
         try:
             workspace = await run_sync(self._workspace, cwd)
         except WorkspaceError, StateError, OSError:
@@ -173,12 +192,12 @@ class VaultEditTools:
         if workspace is None:
             return None
         token = secrets.token_urlsafe(32)
-        connection = VaultEditConnection(self, workspace, token, emit, turn)
+        connection = VaultEditConnection(self, workspace, token, emit, turn, auto=mode == "auto")
         self._connections[token] = connection
         return connection
 
     async def publish(self, workspace: Workspace, edit: _Edit) -> dict[str, Any]:
-        # After the owner's approval the journalled save owns its lifetime, as for the editor.
+        # Once authorized, the journalled save owns its lifetime, as for the editor.
         task = asyncio.create_task(self._publish(workspace, edit))
         self._workers.add(task)
         task.add_done_callback(self._workers.discard)
@@ -312,6 +331,8 @@ class VaultEditConnection:
         token: str,
         emit: Callable[[Event], None],
         turn: Callable[[], object | None],
+        *,
+        auto: bool,
     ) -> None:
         self._tools = tools
         self._workspace = workspace
@@ -319,6 +340,7 @@ class VaultEditConnection:
         self._listed = asyncio.Event()
         self._emit = emit
         self._turn = turn
+        self._auto = auto
         self._call_id: str | int | None = None
         self._cancelled = False
         self._closed = False
@@ -392,6 +414,8 @@ class VaultEditConnection:
                 return _result("VIKI could not read this chat's vault for review.")
             if not self._current(turn):
                 return _result("The vault edit request ended.")
+            if self._auto and not edit.needs_review():
+                return await self._tools.publish(self._workspace, edit)
             approval = _Approval(
                 str(uuid.uuid4()), turn, asyncio.get_running_loop().create_future()
             )

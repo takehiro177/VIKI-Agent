@@ -184,19 +184,26 @@ export function checkActions({
   return actions;
 }
 
-/** True when the review card's Checker run on its current review key has ended with a counted
- * PASS and no run on the card is live: the window's condition for showing Publish. */
+/** A card's own Check text alone cannot identify a Checker run for this handoff. */
+function currentVerdict(
+  entry: CardCheckEntry,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): CardBody["verdict"] {
+  const { card, read, modifiedS, key } = entry;
+  if (card.status !== "review" || read === null || key === null) return null;
+  const runs = runsForRef(bots, workspaceId, card.ref);
+  if (runs.some((r) => r.run.state === "live")) return null;
+  const check = runs.find((r) => r.run.kind === "check" && r.run.review_key === key);
+  return check ? countedVerdict(check, read, modifiedS) : null;
+}
+
 export function checkPassed(
   entry: CardCheckEntry,
   bots: readonly BotRow[],
   workspaceId: string,
 ): boolean {
-  const { card, read, modifiedS, key } = entry;
-  if (card.status !== "review" || read === null || key === null) return false;
-  const runs = runsForRef(bots, workspaceId, card.ref);
-  if (runs.some((r) => r.run.state === "live")) return false;
-  const check = runs.find((r) => r.run.kind === "check" && r.run.review_key === key);
-  return check !== undefined && countedVerdict(check, read, modifiedS) === "PASS";
+  return currentVerdict(entry, bots, workspaceId) === "PASS";
 }
 
 /** Why a review card with no live or pending action is still waiting, for Kanban's Needs you. */
@@ -206,4 +213,21 @@ export function checkNote(
   workspaceId: string,
 ): CheckNote {
   return decide(entry, bots, workspaceId).note;
+}
+
+/** A potential automatic action is only eligibility. A live run in needsYouSet is the evidence
+ * that a Bot took it, so an eligible but unclaimed card keeps all its owner controls. */
+export function reviewAssessment(
+  entry: CardCheckEntry,
+  bots: readonly BotRow[],
+  workspaceId: string,
+  stale = false,
+) {
+  if (stale || entry.card.status !== "review" || entry.read === null) return null;
+  const { action, note } = decide(entry, bots, workspaceId);
+  return {
+    verdict: currentVerdict(entry, bots, workspaceId),
+    eligible: action?.kind ?? null,
+    note,
+  };
 }

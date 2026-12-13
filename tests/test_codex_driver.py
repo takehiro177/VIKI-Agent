@@ -133,6 +133,7 @@ async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
         _reply(6, {"turn": {"id": "second"}}),
     ]
     spawner = _spawn(monkeypatch, script, tmp_path)
+    (tmp_path / "AGENTS.md").write_text("Synthetic workspace guidance", encoding="utf-8")
     saved: list[str] = []
     events: list[Event] = []
     driver = CodexDriver(
@@ -163,6 +164,10 @@ async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
     child = spawner.children[0]
     seen = child.process.replayer.seen
     assert seen[4]["params"]["sandbox"] == "read-only"
+    guidance = seen[4]["params"]["developerInstructions"]
+    assert "VIKI" in guidance and "AGENTS.md" in guidance
+    assert "Synthetic workspace guidance" not in guidance
+    assert seen[5]["params"]["input"] == [{"type": "text", "text": "hello"}]
     assert seen[4]["params"]["config"]["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
     assert seen[4]["params"]["config"]["features"]["hooks"] is False
     if sys.platform == "win32":

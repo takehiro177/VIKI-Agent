@@ -89,6 +89,7 @@ export interface NoticeBlock {
 export type Block = TextBlock | ThinkingBlock | ToolBlock | RoutingBlock | NoticeBlock;
 
 export interface Turn {
+  earlier?: import("./chatHandoff").EarlierMessages;
   /** turn.started's turn_id; for history turns and before turn.started, a local id. */
   id: string;
   user: import("../protocol").UserMessageData | null;
