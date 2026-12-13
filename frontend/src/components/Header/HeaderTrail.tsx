@@ -16,6 +16,14 @@ import "./HeaderTrail.css";
 import "../Composer/ModelChip.css";
 
 export type ModeChoice = "default" | "acceptEdits" | "auto" | "plan";
+type CodexAccess = "read-only" | "workspace-write" | "vault-edits" | "vault-edits-unavailable";
+
+const CODEX_ACCESS = {
+  "read-only": ["codex.access.read_only", "codex.access.read_only_detail"],
+  "workspace-write": ["codex.access.project_write", "codex.access.project_write_detail"],
+  "vault-edits": ["codex.access.vault_edits", "codex.access.vault_edits_detail"],
+  "vault-edits-unavailable": ["codex.access.read_only", "codex.access.vault_edits_unavailable"],
+} as const;
 
 export interface ToolsToggle {
   open: boolean;
@@ -61,7 +69,7 @@ export function HeaderTrail({
   mode?: string;
   modeLocked?: boolean;
   onMode?: (mode: ModeChoice) => void;
-  codexAccess?: "read-only" | "workspace-write" | undefined;
+  codexAccess?: CodexAccess | undefined;
   tools?: ToolsToggle;
   children?: ReactNode;
 }): ReactElement {
@@ -86,15 +94,8 @@ export function HeaderTrail({
         </button>
       ) : null}
       {codexAccess ? (
-        <span
-          className="mode-chip mode-chip-static"
-          title={t(
-            codexAccess === "read-only"
-              ? "codex.access.read_only_detail"
-              : "codex.access.project_write_detail",
-          )}
-        >
-          {t(codexAccess === "read-only" ? "codex.access.read_only" : "codex.access.project_write")}
+        <span className="mode-chip mode-chip-static" title={t(CODEX_ACCESS[codexAccess][1])}>
+          {t(CODEX_ACCESS[codexAccess][0])}
         </span>
       ) : mode && onMode ? (
         <Dropdown.Root open={open} onOpenChange={setOpen}>

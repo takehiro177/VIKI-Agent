@@ -125,7 +125,7 @@ from viki_agent.code.worker_chats import WorkerChats
 from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktree_reclaim import Reclaimer
 from viki_agent.code.worktrees import SWEEP_INTERVAL_S, WorktreeService, worktree_area
-from viki_agent.config import Config
+from viki_agent.config import PORT, Config
 from viki_agent.conversations.approval_api import approval_routes
 from viki_agent.conversations.approval_runtime import ApprovalDispatchRejected, ApprovalRunner
 from viki_agent.conversations.approvals import (
@@ -192,6 +192,7 @@ from viki_agent.domain import Capabilities, StorageReadiness, Workspace
 from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
+from viki_agent.drivers.codex.vault_edits import VaultEditTools
 from viki_agent.events import ModelOption, OtherSession, SessionStarted, VaultSessions
 from viki_agent.llm.api import connection_routes
 from viki_agent.llm.connections import PREFIX, Connections
@@ -1068,6 +1069,7 @@ def create_app(
     model_connections = Connections(settings) if settings is not None else None
     profile_launch: ProfileLaunchService | None = None
     publications: VaultPublicationService | None = None
+    codex_vault_tools: VaultEditTools | None = None
     session_roots: SessionRoots | None = None
     worktree_service: WorktreeService | None = None
     worktree_ready: WorktreeReady | None = None
@@ -1880,6 +1882,10 @@ def create_app(
             coordinator,
             workspace_gate=lifecycle.require_writable,
         )
+        if codex_enabled:
+            codex_vault_tools = VaultEditTools(
+                workspaces, VaultService(workspaces), publications, vault_workers, port=PORT
+            )
 
     async def sessions(request: Request) -> Response:
         """GET /api/sessions → the SessionsResult as JSON: the rows in the catalog's
@@ -2026,7 +2032,9 @@ def create_app(
                         return root
             raise StartError("bad_request", "Codex needs this chat's trusted project or worktree.")
 
-        return manager.open_codex(binding, root=resolve, home=config.data_dir / "codex")
+        return manager.open_codex(
+            binding, root=resolve, home=config.data_dir / "codex", vault_tools=codex_vault_tools
+        )
 
     async def _actor_for(
         session_id: str,
@@ -3053,6 +3061,8 @@ def create_app(
         Route("/api/rails", rails_route, methods=["GET"]),
         WebSocketRoute("/ws", ws_endpoint),
     ]
+    if codex_vault_tools is not None:
+        routes.extend(codex_vault_tools.routes())
     routes.extend(
         command_routes(
             commands,
@@ -3884,8 +3894,9 @@ def create_app(
             sight=decision_sight,
             ideas=idea_runs,
         )
-        decision_watch.bind_wake(lambda: decision_engine.wake("change"))
-        tasks.bind_cards(lambda: decision_engine.wake("change"))
+        wake_decision = functools.partial(decision_engine.wake, "change")
+        decision_watch.bind_wake(wake_decision)
+        tasks.bind_cards(wake_decision)
         if card_line is not None:
             # A card's automatic Start waits out Stop all and the plan pause, and one admitted
             # before a Stop all (Decision's count) stops; the Bots list marks the cards that

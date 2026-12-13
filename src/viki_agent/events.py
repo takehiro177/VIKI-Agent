@@ -298,6 +298,7 @@ class SessionStarted(Event):
     additional_folders: list[str] = field(default_factory=list)  # this spawn's --add-dir folders
     code_copy: CodeCopy | None = None
     provider: AgentProvider = "claude"
+    vault_edits: bool = False
 
     def data(self) -> dict[str, Any]:
         data = super().data()
@@ -305,6 +306,8 @@ class SessionStarted(Event):
             del data["code_copy"]
         if self.provider == "claude":
             del data["provider"]
+        if not self.vault_edits:
+            del data["vault_edits"]
         return data
 
 
@@ -503,6 +506,12 @@ class QuestionAsked(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class VaultEditPreview:
+    old_text: str | None  # None means a create-only save
+    new_text: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class PermissionRequested(Event):
     TYPE: ClassVar[str] = "permission.requested"
     tool_use_id: str
@@ -518,6 +527,13 @@ class PermissionRequested(Event):
     reason: str = ""
     agent: str = ""  # set when a subagent asks
     plan: str = ""  # markdown, for kind == "plan"
+    vault_edit: VaultEditPreview | None = None
+
+    def data(self) -> dict[str, Any]:
+        data = super().data()
+        if self.vault_edit is None:
+            del data["vault_edit"]
+        return data
 
 
 @dataclass(frozen=True, kw_only=True)

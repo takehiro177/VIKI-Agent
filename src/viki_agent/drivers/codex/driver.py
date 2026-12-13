@@ -11,9 +11,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from viki_agent.drivers.base import Answer, SendError, StartError
+from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError
 from viki_agent.drivers.codex.transport import (
     CALL_TIMEOUT_S,
+    VAULT_TOKEN_ENV,
     CodexRPC,
     CodexRPCError,
     Object,
@@ -21,6 +22,14 @@ from viki_agent.drivers.codex.transport import (
     matches_folder,
     model_option,
     read_account,
+)
+from viki_agent.drivers.codex.vault_edits import (
+    APPROVAL_TIMEOUT_S,
+    SERVER_NAME,
+    STARTUP_TIMEOUT_S,
+    TOOL_NAME,
+    VaultEditConnection,
+    VaultEditTools,
 )
 from viki_agent.events import (
     ContextUpdated,
@@ -117,6 +126,14 @@ def _summary(item: Object) -> str:
     return "\n\n".join(value for value in sections if isinstance(value, str))
 
 
+def _vault_edit_item(item: Object) -> bool:
+    return (
+        item.get("type") == "mcpToolCall"
+        and item.get("server") == SERVER_NAME
+        and item.get("tool") == TOOL_NAME
+    )
+
+
 def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
     kind = _text(item.get("type"))
     tool = _TOOL_TYPES.get(kind)
@@ -133,6 +150,8 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
     description = _text(item.get(detail)) if detail else ""
     if kind == "fileChange" and isinstance(changes := item.get("changes"), list):
         description = ", ".join(_text(_object(change).get("path"))[:160] for change in changes[:3])
+    if _vault_edit_item(item):
+        tool, description = "Edit", _text(_object(item.get("arguments")).get("ref"))
     return ToolStarted(
         block_id=block_id,
         tool=tool,
@@ -153,6 +172,12 @@ def _tool_finish(item: Object, block_id: str) -> ToolDone:
             for value in changes[:8]
             if (change := _object(value)) and (path := _text(change.get("path")))
         )
+    if _vault_edit_item(item):
+        result = _object(item.get("result"))
+        if isinstance(content := result.get("content"), list) and content:
+            preview = _text(_object(content[0]).get("text"))
+        if failed and not preview:
+            preview = "The vault edit did not complete."
     return ToolDone(
         block_id=block_id,
         is_error=failed,
@@ -240,6 +265,7 @@ class _Turn:
     finalized: set[str] = field(default_factory=set)
     usage: Usage = field(default_factory=Usage)
     context_percent: int | None = None
+    stopping: bool = False
 
 
 class CodexDriver:
@@ -255,6 +281,7 @@ class CodexDriver:
         emit: Callable[[Event], None],
         writable: bool = False,
         effort: str | None = None,
+        vault_tools: VaultEditTools | None = None,
     ) -> None:
         self._cwd = cwd
         self._model = model
@@ -265,6 +292,8 @@ class CodexDriver:
         self._save_thread = save_thread
         self._emit = emit
         self._writable = writable
+        self._vault_tools = vault_tools if not writable else None
+        self._vault_edit: VaultEditConnection | None = None
         self._mode = "workspace-write" if writable else "read-only"
         self._turn: _Turn | None = None
         self._last_turn_id = ""
@@ -338,7 +367,26 @@ class CodexDriver:
             # available, while retaining the restricted-token path without a setup step.
             features["prefer_mxc"] = True
             config["windows"] = {"sandbox": "unelevated"}
+        if self._vault_edit is not None and self._vault_tools is not None:
+            config["mcp_servers"] = {
+                SERVER_NAME: {
+                    "url": self._vault_tools.url,
+                    "bearer_token_env_var": VAULT_TOKEN_ENV,
+                    "startup_timeout_sec": STARTUP_TIMEOUT_S,
+                    "tool_timeout_sec": APPROVAL_TIMEOUT_S + 30,
+                    "supports_parallel_tool_calls": False,
+                    "enabled_tools": [TOOL_NAME],
+                    # Permit the RPC to reach VIKI. Only VIKI's approval can authorize a save.
+                    "tools": {TOOL_NAME: {"approval_mode": "approve"}},
+                }
+            }
+            config["mcp_optional_startup_grace_ms"] = 0
+            config["shell_environment_policy"] = {"exclude": [VAULT_TOKEN_ENV]}
         return config
+
+    def _edit_turn(self) -> _Turn | None:
+        turn = self._turn
+        return turn if self.alive and turn is not None and not turn.stopping else None
 
     def _safe_launch(self, data: Object) -> bool:
         sandbox = _object(data.get("sandbox"))
@@ -357,7 +405,11 @@ class CodexDriver:
 
     async def open(self) -> SessionStarted:
         try:
-            await self._rpc.open()
+            if self._vault_tools is not None:
+                self._vault_edit = await self._vault_tools.grant(
+                    self._cwd, self._emit, self._edit_turn
+                )
+            await self._rpc.open(vault_token=self._vault_edit.token if self._vault_edit else None)
             ready, _ = await read_account(self._rpc)
             if not ready:
                 raise StartError("not_logged_in", "Sign in to Codex in Settings, then try again.")
@@ -403,6 +455,11 @@ class CodexDriver:
                     "bad_request", "Codex could not apply this chat's folder and permissions."
                 )
             self._thread_id = thread_id
+            if self._vault_edit is not None and not await self._vault_edit.wait_for_listing():
+                self._vault_edit.close()
+                self._vault_edit = None
+            if not self.alive:
+                raise CodexRPCError("closed")
             self._started = True
             if self._context_percent is not None:
                 self._emit(ContextUpdated(context_percent=self._context_percent))
@@ -416,6 +473,7 @@ class CodexDriver:
                 models=self._models,
                 cli_version=self._rpc.version,
                 resumed=self._saved,
+                vault_edits=self._vault_edit is not None,
             )
         except CodexRPCError as exc:
             await self.close()
@@ -474,6 +532,8 @@ class CodexDriver:
             if turn.settled.is_set() and self.alive:
                 return  # A terminal notification already proved native pickup.
             self._turn = None
+            if self._vault_edit is not None:
+                self._vault_edit.cancel()
             turn.registered.set()
             turn.settled.set()
             raise SendError("provider_disconnected", str(exc)) from None
@@ -482,6 +542,9 @@ class CodexDriver:
         turn = self._turn
         if turn is None:
             return
+        turn.stopping = True
+        if self._vault_edit is not None:
+            self._vault_edit.cancel()
         try:
             async with asyncio.timeout(CALL_TIMEOUT_S):
                 await turn.registered.wait()
@@ -499,10 +562,14 @@ class CodexDriver:
                 )
 
     def respond(self, tool_use_id: str, answer: Answer) -> bool:
-        return False
+        return (
+            self._vault_edit is not None
+            and isinstance(answer, PermissionAnswer)
+            and self._vault_edit.respond(tool_use_id, answer.allow)
+        )
 
     def pending(self) -> list[str]:
-        return []
+        return self._vault_edit.pending() if self._vault_edit is not None else []
 
     async def set_model(self, model: str) -> None:
         option = model_option(self._models, model)
@@ -512,6 +579,8 @@ class CodexDriver:
 
     async def close(self) -> None:
         self._closing = True
+        if self._vault_edit is not None:
+            self._vault_edit.close()
         await self._rpc.close()
         if self._turn is not None:
             self._turn.registered.set()
@@ -519,6 +588,8 @@ class CodexDriver:
             self._turn = None
 
     def _exit(self) -> None:
+        if self._vault_edit is not None:
+            self._vault_edit.close()
         if not self._started or self._closing:
             return
         if self._turn is not None:
@@ -619,6 +690,8 @@ class CodexDriver:
 
     def _finish(self, turn: _Turn, status: TurnStatus, duration_ms: int = 0) -> None:
         self._turn = None
+        if self._vault_edit is not None:
+            self._vault_edit.cancel()
         self._last_turn_id = turn.id
         turn.registered.set()
         turn.settled.set()

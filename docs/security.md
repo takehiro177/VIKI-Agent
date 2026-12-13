@@ -42,17 +42,18 @@ local app-server. SQLite keeps the link between the VIKI chat and its Codex thre
 
 Codex sends the conversation and the results of its tools to the provider it signs in to.
 VIKI asks Codex to run commands with network access off and declines requests for elevated
-permissions. The chat header shows **Read-only** for vault and chat-only sessions and
-**Project write** when Codex launches in a trusted project or worktree with its scoped
-workspace-write sandbox. The native workspace-write policy protects its own metadata and
-cannot enforce the vault writer's per-path and per-operation rules.
+permissions. The chat header shows **Ask to edit** in a writable vault with the edit tool
+available, **Read-only** in a vault without that access or in Chat only, and **Project write**
+in a trusted project or worktree with Codex's scoped workspace-write sandbox.
 
-In a writable vault, **Draft in vault** on a Markdown code block in a Codex reply opens
-the new-note editor. Review the content, enter a relative path, and choose **Create note**.
-For a Markdown-only project skill, enter `.agents/skills/<name>/SKILL.md`. The create-only
-save can make that skill's missing folders through the same journalled publication service.
-Codex discovers valid project skills from this location. Use the vault editor to update an
-existing note or skill.
+In a writable vault, ask Codex to create or edit a Markdown note. VIKI shows the exact path and
+the proposed text in the chat. **Allow once** authorizes that one edit. The journalled publication
+service rechecks the vault policy and identity, verifies the note is unchanged or still absent,
+and applies its normal path and filesystem protections before writing. Codex's commands stay
+read-only in the vault. An approved Markdown skill save can create the missing folders for
+`.agents/skills/<name>/SKILL.md`. Skills that include scripts or other non-Markdown files need a
+separate installation step. **Draft in vault** on a Markdown code block still opens the New note
+editor for a manual save.
 
 **Continue with Codex** or **Continue with Claude Code** copies recent messages into an editor
 in a new chat. You can review and change that draft before sending it to the chosen agent.

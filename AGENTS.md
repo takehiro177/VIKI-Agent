@@ -92,6 +92,16 @@ implemented one.
   Use Codex's denied escalation policy with command network access off and writable roots confined
   to the selected code folder. Resume only the thread bound to the chat. No automatic retries or
   respawns of a chat process, and no Claude launch settings or VIKI Agent CLI keys in Codex.
+  An admitted ordinary vault can expose the single `viki_vault` MCP tool through the thread's
+  app-server configuration, on start and resume. The one `edit_note` dispatch uses the native
+  per-tool `approve` setting to reach VIKI's review card without changing the sandbox or command
+  approval policy. It offers a create-only Markdown note or one
+  exact text replacement. The owner reviews the relative ref and text in the chat and chooses
+  Allow once. Only the journalled publication service writes, with the original vault identity,
+  policy revision and expected SHA-256 or absence. It applies the same folder, ref, filesystem
+  and protection checks as the note editor. An edit pending when its turn stops or closes loses
+  its approval authority. Approval receipts keep the target and choice. Edit text stays in the
+  live review and Codex's native history.
   A Markdown block in a Codex reply can seed the existing New note editor in an admitted ordinary
   vault. The owner chooses the ref and saves through the journalled publication service.
   The create-only Save can create missing parent folders for `.agents/skills/<name>/SKILL.md`
@@ -436,7 +446,12 @@ route or control only once it is implemented and tested. The read and wire contr
    requests carrying an Origin, and accepts no window token; only
    the static bundle is open. The `/api/agent/` surface likewise accepts only a chat process's own
    key, refuses any Origin and accepts no window token; a safety-list change instead waits for
-   Apply at `/api/v2/agent-changes`, which accepts only the window token. TrustedHost
+   Apply at `/api/v2/agent-changes`, which accepts only the window token. `/api/codex/vault-mcp`
+   accepts only the current Codex process's revocable capability, refuses Origin and has no
+   route to answer its own approvals. Codex reads the capability from its process environment
+   for the fixed loopback MCP server, and its shell environment excludes that variable. The
+   owner answers through the window's approval route with the full edit preview in the chat.
+   TrustedHost
    `127.0.0.1:8765`/`localhost:8765`;
    Origin checked before `accept()`; strict CSP. Markdown renders without raw HTML; links only
    http/https/mailto, opened through `open.url`; tool output, hook text, reasons, snippets and

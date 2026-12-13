@@ -305,6 +305,9 @@ def _document(choice: Choice, request: dict[str, Any]) -> bytes:
     """
     if not isinstance(request, dict):
         raise ApprovalError("invalid_input")
+    if isinstance(data := request.get("data"), dict) and "vault_edit" in data:
+        # Keep the choice and exact target in its receipt. Note text is only for live review.
+        request = {**request, "data": {k: v for k, v in data.items() if k != "vault_edit"}}
     try:
         chosen = _blocks(_canonical(choice_to_json(choice)))
         document = _blocks(b'{"choice":' + chosen + b',"request":' + _canonical(request) + b"}")

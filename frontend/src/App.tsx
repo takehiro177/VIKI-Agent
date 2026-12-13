@@ -405,7 +405,7 @@ import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
 import { useCodexProvider } from "./state/codexProvider";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
 import { useDecisionLauncher } from "./state/decisionLoop";
-import { collectDecisions, type NativeDecision } from "./state/decisions";
+import { canAnswerFromSummary, collectDecisions, type NativeDecision } from "./state/decisions";
 import {
   type DecisionsApi,
   isChangeProposalItem,
@@ -5772,7 +5772,15 @@ export function App({
     const card = view?.cards.find(
       (candidate) => candidate.kind === "permission" && candidate.data.tool_use_id === toolUseId,
     );
-    if (!view || !card || !view.synced || snapshot.status !== "open" || !card.nativeRequest) {
+    if (
+      !view ||
+      !card ||
+      card.kind !== "permission" ||
+      !canAnswerFromSummary(card.data) ||
+      !view.synced ||
+      snapshot.status !== "open" ||
+      !card.nativeRequest
+    ) {
       return Promise.reject(new Error("not_ready"));
     }
     return approvals.decide(card, sessionId, view.generation ?? "", { kind: "permission", allow });
@@ -10376,7 +10384,7 @@ export function App({
     const sid = item.origin.session_id;
     const view = snapshot.sessions[sid];
     const card = view?.cards.find((open) => open.nativeRequest?.request_id === item.revision);
-    if (!view || !card) return;
+    if (!view || card?.kind !== "permission" || !canAnswerFromSummary(card.data)) return;
     if (snapshot.status !== "open")
       throw Object.assign(new Error("not_open"), {
         ownerText: "The app is not connected, so nothing was sent. Try again once it reconnects.",
@@ -11748,7 +11756,7 @@ export function App({
       }}
       actions={(row, now) => {
         const { card } = row.item;
-        if (card.kind !== "permission" || card.data.kind !== "tool") return undefined;
+        if (card.kind !== "permission" || !row.item.inline) return undefined;
         const sessionId = row.item.origin.session_id;
         if (sessionId === selectedId || visiblePaneChats.has(sessionId)) return undefined;
         const toolUseId = card.data.tool_use_id;
@@ -12753,12 +12761,18 @@ export function App({
     const trailView = id === null ? undefined : appSnapshot.sessions[id];
     const codex = id === null ? selected && selectedCodex : chatUsesCodex(id);
     const place = chatPlace(id ?? (selected ? newEditorId : null));
+    const inProject = place?.kind === "main" || place?.kind === "worktree";
+    const writableVault = writeScope !== null && !inProject;
     const codexAccess =
       trailView?.mode === "workspace-write"
         ? "workspace-write"
-        : trailView?.mode === "read-only" || (place?.kind !== "main" && place?.kind !== "worktree")
-          ? "read-only"
-          : undefined;
+        : writableVault
+          ? trailView?.info && !trailView.info.vault_edits
+            ? "vault-edits-unavailable"
+            : "vault-edits"
+          : trailView?.mode === "read-only" || !inProject
+            ? "read-only"
+            : undefined;
     return (
       <HeaderTrail
         running={id === null ? 0 : (runningBySession.get(id) ?? 0)}

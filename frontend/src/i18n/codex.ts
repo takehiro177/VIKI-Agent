@@ -8,6 +8,11 @@ export const catalog = defineCatalog({
     "codex.access.project_write": "Project write",
     "codex.access.project_write_detail":
       "Codex tools can write in this trusted project. VIKI declines escalation.",
+    "codex.access.vault_edits": "Ask to edit",
+    "codex.access.vault_edits_detail":
+      "Codex asks for approval before saving vault notes. Its commands stay read-only.",
+    "codex.access.vault_edits_unavailable":
+      "The vault edit tool is unavailable. Reopen this chat to try again.",
     "codex.vault.draft": "Draft in vault",
     "codex.claude": "Claude Code",
     "codex.agent.label": "Agent: {agent}",
