@@ -6,10 +6,10 @@ A walk through the seven parts of the VIKI Agent window, in the order you will u
 Your starting point. **New session** opens a chat, and **Search sessions** finds past chats. Under them, a row of icons opens the areas of the app, such as **Chat**, **Kanban**, **Vault** and **Routines**: hover an icon to read its name, and a number on an icon counts what needs you there. Each icon appears when that part of the app is available. Under the icons, **Live now** lists chats, runs and terminals that need you or are working. It shows only while it has rows. Below that, the **Bots** section lists your Bots; select one to open its main chat, or use its arrow to see its other chats. The “+” button there, **Add or manage Bots**, offers **New Bot** and **Manage Bots**. Your other chats are listed under **Chats**, and the vault name at the bottom opens the vault settings. In a narrow window the left sidebar becomes a drawer: open it with the button at the top left.
 
 ## Start a chat
-Select **New session**, or press `Alt`+`N`. The terminal button beside it opens a terminal in a new tab: pick **Shell** or an installed coding agent. If Claude Code is not ready, the button does nothing and a note above the chat says why.
+Select **New session**, or press `Alt`+`N`. Choose **Claude Code** or **Codex** beside the message box. To sign in, open **Settings** › **Providers**. The terminal button beside **New session** opens a terminal in a new tab. Pick **Shell** or an installed agent.
 
 ## The message box
-Type and press `Enter` to send; `Shift`+`Enter` adds a line. Type `/` for commands and skills, or press `↑` in an empty box to recall your last message. Paste or drop an image to attach it. While VIKI replies, **Stop** or `Esc` interrupts it. Drag the line just above the box to make it taller; double-click that line, or press Enter on it, to reset its height.
+Type and press `Enter` to send. Use `Shift`+`Enter` for a new line and `↑` in an empty box to recall your last message. In a Claude Code chat, use `/` for commands and skills or paste an image onto the message box. Select **Stop** or press `Esc` to interrupt a reply. Drag the line just above the box to make it taller. Double-click that line or press Enter on it to reset its height.
 
 ## The conversation
 VIKI's replies appear here, with tool steps folded into groups you can expand. A request that needs you shows a card with **Allow once** and **Deny**. Under a finished reply, chips show what VIKI read. Open chats are tabs in the conversation header; in a wide window, drag a tab to a pane's edge to see up to four chats side by side.
@@ -21,4 +21,4 @@ The right sidebar keeps **Needs you** above four tabs. **Home** shows the Bot's 
 At the top right, `?` opens this help, and the gear (**App menu**) holds **Settings**, **Switch vault**, **Diagnostics** and your data tools.
 
 ## The status bar
-Along the bottom, the Git chip shows the branch and state of your vault; click it for details. A plan-limit meter and short notices follow when there is something to report, such as Claude Code being signed out or Git missing. While the right sidebar is hidden, or a tab other than **Work** is showing, your note counts show here instead. App readiness and Claude Code's version are in **Diagnostics**.
+Along the bottom, the Git chip shows the branch and state of your vault. Click it for details. The status bar shows the active agent's plan usage when available, including a weekly meter for Codex when it reports that window. While the right sidebar is hidden or a tab other than **Work** is showing, the status bar also shows your note counts. Check app readiness in **Diagnostics**.

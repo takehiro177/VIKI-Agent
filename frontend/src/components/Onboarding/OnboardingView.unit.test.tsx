@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CodexStatus } from "../../clients/app/codexProviderApi";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { t } from "../../i18n/t";
@@ -129,7 +130,46 @@ describe("the first run is a three-step setup guide", () => {
     expect(items[0]?.textContent).toMatch(/^Bots and Kanban:/);
     expect(items[5]?.textContent).toMatch(/^Messaging:/);
     screen.getByText(/Open this guide again from the Help menu/);
-    screen.getByText(/^Steps 1 and 2 let you start chatting/);
+    screen.getByText(/^Set up the agent you want to chat with/);
+  });
+
+  it("can set up Codex with Claude Code missing and keeps the vault step", async () => {
+    const { store, api } = await readyStore({
+      capabilities: capabilitiesFixture({ provider: { cli: "missing", can_start: false } }),
+    });
+    let state: CodexStatus["state"] = "signed_out";
+    const codexProviderApi = {
+      status: vi.fn(
+        async (): Promise<CodexStatus> => ({
+          state,
+          models: [],
+          login_pending: false,
+        }),
+      ),
+      weeklyLimit: vi.fn(async () => null),
+      startLogin: vi.fn(async () => {
+        state = "ready";
+      }),
+      cancelLogin: vi.fn(async () => {}),
+    };
+    const claudeLogin = vi.fn();
+    renderView(store, api, { signIn: { open: claudeLogin }, codexProviderApi });
+    expect(stepNamed("Install Claude Code").getAttribute("data-state")).toBe("needed");
+    expect(codexProviderApi.status).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+    const signInButton = await screen.findByRole("button", { name: "Sign in with ChatGPT" });
+    expect(stepNamed("Install Codex CLI").getAttribute("data-state")).toBe("done");
+    expect(stepNamed("Sign in to Codex").getAttribute("data-state")).toBe("needed");
+    expect(stepNamed("Create or open a vault")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(signInButton);
+    });
+    expect(stepNamed("Sign in to Codex").getAttribute("data-state")).toBe("done");
+    expect(codexProviderApi.startLogin).toHaveBeenCalledTimes(1);
+    expect(claudeLogin).not.toHaveBeenCalled();
   });
 
   it("with Claude Code missing: step 1 needed, guide link and provider setup, step 2 waits", async () => {
@@ -244,7 +284,7 @@ describe("the first run is a three-step setup guide", () => {
     await act(async () => {});
     const model = stepNamed("Sign in to Claude, or connect a model");
     expect(model.getAttribute("data-state")).toBe("done");
-    within(model).getByText("New chats use your model connection.");
+    within(model).getByText("New Claude Code chats use your model connection.");
     expect(within(model).queryByRole("button", { name: "Sign in" })).toBeNull();
   });
 
@@ -276,7 +316,9 @@ describe("the first run is a three-step setup guide", () => {
       const model = stepNamed("Sign in to Claude, or connect a model");
       expect(model.getAttribute("data-state")).toBe(state);
       within(model).getByText(text);
-      expect(within(model).queryByText("New chats use your model connection.")).toBeNull();
+      expect(
+        within(model).queryByText("New Claude Code chats use your model connection."),
+      ).toBeNull();
       fireEvent.click(within(model).getByRole("button", { name: "Set up provider" }));
       expect(onNavigate).toHaveBeenCalledWith({ view: "settings", page: "providers" });
     },
@@ -295,7 +337,7 @@ describe("the first run is a three-step setup guide", () => {
       "2. Sign in to Claude, or connect a model",
       "3. Create or open a vault",
     ]);
-    screen.getByText(/^Steps 1 and 2 let you start chatting. Step 3 is needed/);
+    screen.getByText(/^Set up the agent you want to chat with/);
     within(items[1] as HTMLElement).getByText("After step 1");
   });
 

@@ -1,8 +1,7 @@
 # How VIKI Agent works
 
-VIKI Agent is a local app for proactive coding with Claude Code and the knowledge you
-keep in Markdown. It brings the next action, the agent's work and the evidence for your review
-into one place.
+VIKI Agent is a local app for working with Claude Code, Codex and your Markdown vault.
+It brings the task, the agent's work and the evidence for your review into one window.
 
 You can move from a note or a due task to a conversation, work in a project, inspect the
 result and keep a useful finding for later.
@@ -17,13 +16,13 @@ VIKI Agent's parts form a workflow rather than one automatic authority.
 | Part | What it does | Why it helps |
 |---|---|---|
 | Decision | Evaluates supported signals with a model, current context, history and local gates; falls back to rules | Can raise a suggestion or start eligible work within your grants |
-| Claude Code, run by VIKI Agent | Runs Anthropic's unmodified `claude` executable for each chat and presents its conversation, tools, questions, permissions and status | Keeps execution visible alongside the work it concerns |
+| Chat agent | Uses the installed Claude Code or Codex CLI for the conversation and presents its tool activity and permission requests | Lets you review the work from the chat |
 | Project | Connects a trusted code repository to chat, its worktrees, git health and pull requests | Lets you inspect a change in its project context |
 | Worktree | A separate working folder VIKI Agent makes for a chat, with a git line, pull request buttons and cleanup | Keeps each chat's changes apart from the main checkout |
 | Markdown vault | Holds notes you can read, link, search and attach as explicit excerpts | Keeps decisions and source material in files you can use outside the app |
 | Review and recovery controls | Bind supported actions to the version you reviewed and preserve recoverable state | Help you notice changed inputs and recover interrupted work |
 
-The workflow runs like this:
+This example follows a chat that uses Claude Code.
 
 ![VIKI Agent workflow: notice opportunities, decide when to help, work within your grants and learn from feedback, with grants, daily limits, quiet hours, Needs you and Stop all underneath](assets/brand-workflow.svg)
 
@@ -49,15 +48,15 @@ own meaning.
 
 ## How profiles, Bots and routines fit together
 
-A profile, a Bot and a routine describe different ways to use the agent runtime, which Claude
-Code supplies. VIKI Agent supplies the interface and the surrounding controls: vault and
-project selection, chat state, routines, proactive checks and review.
+A profile, a Bot and a routine describe different ways to run work with Claude Code.
+VIKI Agent supplies the interface and the controls for choosing a vault or project, managing
+chat state, and reviewing work. An ordinary chat can use Claude Code or Codex.
 
 | Part | What it holds or decides | Example |
 |---|---|---|
 | Profile | Saved role instructions and launch configuration | Research's instructions, model and tools |
 | Bot | A profile and persistent vault pair, its reopenable conversation and the routines using that pair | Research in your product vault |
-| Chat/session | One Claude Code conversation, whether you opened it directly, through a Bot or for a run | A follow-up about the research brief |
+| Chat/session | One conversation with an agent. Bots and runs use Claude Code. | A follow-up about the research brief |
 | Routine | A prompt, profile, vault, trigger and run settings; each attempt gets a fresh chat | Pick up Research's oldest `todo` card |
 | Native subagent | A helper called from a chat for one task | The Kanban pack's Checker checks the card's Done when list |
 | Vault | Markdown project overviews, tasks, cards, sources and results | `10-projects/website/website.md` and `kanban/backup-comparison.md` |
@@ -68,7 +67,7 @@ Where things are kept:
 
 - **VIKI's local app data:** profiles, Bot conversation links, routines and Decision records.
   JEV's assessments are Decision records, not new vault notes.
-- **Claude Code:** owns the original chat transcripts.
+- **Chat history.** Claude Code and Codex each store the history for their own conversations.
 - **The vault:** goals, cards and saved results, as Markdown files. A reply becomes a note when
   you or a chat writes it there.
 

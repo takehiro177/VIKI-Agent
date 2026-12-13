@@ -20,9 +20,9 @@ export function chatHandoff(turns: readonly Turn[]): string {
         .join("\n\n")
         .trim();
       return [
-        ...(user ? [`${t("codex.handoff.user")}\n${excerpt(user)}`] : []),
-        ...(assistant ? [`${t("codex.handoff.assistant")}\n${excerpt(assistant)}`] : []),
+        ...(user ? [`${t("chat.handoff.user")}\n${excerpt(user)}`] : []),
+        ...(assistant ? [`${t("chat.handoff.assistant")}\n${excerpt(assistant)}`] : []),
       ];
     });
-  return lines.length ? [t("codex.handoff.intro"), ...lines, ""].join("\n\n") : "";
+  return lines.length ? [t("chat.handoff.intro"), ...lines, ""].join("\n\n") : "";
 }

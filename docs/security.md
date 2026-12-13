@@ -1,13 +1,12 @@
 # Security and privacy
 
-VIKI Agent serves its window from a local loopback address. By default, it starts the installed
-Claude Code CLI on the sign-in Claude Code is set up with, such as your Claude plan or an API
-key. An explicit custom model connection uses VIKI's local gateway to send inference to the
-endpoint you choose.
+VIKI Agent serves its window from a local loopback address. Ordinary chats can use the
+installed Claude Code or Codex CLI. Claude Code uses its own sign-in or a custom model
+connection through VIKI's local gateway. Codex uses a separate sign-in in the app's Codex profile.
 
 > [!IMPORTANT]
-> Claude Code can send prompts, tool results and other conversation data to its provider as part
-> of a chat. Review what you send and which files you let its tools read.
+> The CLI you choose can send prompts, tool results and other conversation data to its
+> provider. Review what you send and which files you let its tools read.
 
 VIKI Agent is independent and is not affiliated with or endorsed by Anthropic.
 **Settings › Diagnostics and About** and the **Your data and privacy** topic in **Help** list
@@ -20,25 +19,23 @@ completes in Claude Code's flow. VIKI does not open Claude Code's credential fil
 copy of your sign-in. Its billing check reads Claude Code's settings files and keeps only the
 names of settings that would bill another account.
 
-Chats VIKI starts on its own, routines and Bot threads run Claude Code on your sign-in the same
-way a chat you start does, so they count against your plan or bill the account your Claude
-Code uses. Anthropic's
+Chats VIKI starts on its own, routines and Bot threads run Claude Code. They count against your
+plan or bill the account your Claude Code uses. Anthropic's
 [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says the
 advertised usage limits for Pro, Max and Ultra plans "assume ordinary, individual usage of
 Claude Code and the Agent SDK". Anthropic sets how a Claude plan may be used with other
 applications and can change it; an API key, a cloud provider or your own model connection is
 billed by usage instead of drawing on plan limits.
 
-To keep chats on your Claude subscription, turn off **Let Claude Code use its other sign-in
-methods** in **Settings › Chat**: a chat then does not start when Claude Code is set up to bill
-another account. See [Configuration](configuration.md#claude-code-environment).
+To keep Claude Code chats on your Claude subscription, turn off **Let Claude Code use its
+other sign-in methods** in **Settings › Chat**. A Claude Code chat refuses to start if its
+settings would bill another account. See [Configuration](configuration.md#claude-code-environment).
 
 ## Codex sign-in and chats
 
-**Settings › Providers › Codex** opens the installed Codex CLI's ChatGPT sign-in in your browser.
-Codex manages that sign-in and its conversation files in a private profile under VIKI Agent's
-data folder. VIKI reads sign-in status, model choices and conversation history through the
-local app-server. SQLite keeps the link between the VIKI chat and its Codex thread.
+Under **Settings › Providers › Codex**, select **Sign in with ChatGPT** to open Codex's sign-in
+in your browser. Codex manages that sign-in and its chat history in a private profile under
+VIKI Agent's data folder. Reopening a Codex chat uses its existing thread.
 
 Codex sends the conversation and the results of its tools to the provider it signs in to.
 VIKI asks Codex to run commands with network access off and declines requests for elevated
@@ -47,10 +44,9 @@ available, **Read-only** in a vault without that access or in Chat only, and **P
 in a trusted project or worktree with Codex's scoped workspace-write sandbox.
 
 In a writable vault, ask Codex to create or edit a Markdown note. VIKI shows the exact path and
-the proposed text in the chat. **Allow once** authorizes that one edit. The journalled publication
-service rechecks the vault policy and identity, verifies the note is unchanged or still absent,
-and applies its normal path and filesystem protections before writing. Codex's commands stay
-read-only in the vault. An approved Markdown skill save can create the missing folders for
+the proposed text in the chat. **Allow once** authorizes that edit. VIKI checks that the vault
+allows the save and that the file matches what the card showed. Codex's commands stay read-only
+in the vault. An approved Markdown skill save can create the missing folders for
 `.agents/skills/<name>/SKILL.md`. Skills that include scripts or other non-Markdown files need a
 separate installation step. **Draft in vault** on a Markdown code block still opens the New note
 editor for a manual save.

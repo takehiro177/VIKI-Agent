@@ -1,18 +1,15 @@
 # VIKI Agent: contributor rules
 
-VIKI Agent is a local chat UI for a VIKI vault (`<vault>`). A
-Python server (Starlette/uvicorn, 127.0.0.1:8765) spawns Anthropic's **unmodified** `claude`
-executable (`claude.exe` on Windows) per chat session over stream-json, maps its frames to a small
-event protocol, and serves a React UI in a Chromium app window (Edge `--app` on Windows; a
-Chromium-family browser's app window on macOS and Linux). The UI can also run in the Electron
-app's own window (`desktop/`, ADR-053), which starts the server itself and needs none of those
-browsers installed. It runs on three platforms
-— Windows 11, macOS on Apple silicon, and desktop Linux with glibc 2.28 or later — on the user's
-Claude subscription login by default: same CLAUDE.md, skills, hooks and permissions as the terminal,
-except that a Bot session skips the vault's own instruction files (hard rule 4).
-An ordinary chat can instead run the installed Codex CLI over its stdio app-server protocol.
-The composer chooses the agent before starting a chat. A continuation with the other agent opens
-a new chat with an editable draft of recent messages.
+VIKI Agent is a local chat UI for a VIKI vault (`<vault>`). Its Python server
+(Starlette/uvicorn, 127.0.0.1:8765) runs stock Claude Code or Codex per ordinary chat. The
+Claude driver uses stream-json, and the Codex driver uses the CLI's stdio app-server protocol.
+Both map their frames to the app's event protocol. The server serves a React UI in a Chromium
+app window (Edge `--app` on Windows, a Chromium-family browser on macOS and Linux) or the
+Electron app's own window (`desktop/`, ADR-053). VIKI Agent supports Windows 11, macOS on
+Apple silicon, and desktop Linux with glibc 2.28 or later.
+The composer selects the agent for a new chat. Continuing with the other agent opens a new chat
+with an editable draft of recent messages. Claude Code uses its own sign-in, instructions,
+skills, hooks and permissions. A Bot session skips the vault's own instruction files (hard rule 4).
 An explicitly selected model connection instead sends Claude Code's inference through the
 capability-authenticated loopback gateway (`llm/gateway.py`) to the user's configured endpoint.
 The gateway supports Chat Completions, Responses API and Anthropic Messages; Claude Code still

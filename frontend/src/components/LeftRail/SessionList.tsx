@@ -288,7 +288,7 @@ export function SessionList({
           <span className="t jp sess-title-chip">
             <span className="t-label">{rowTitle(session)}</span>
             <span className="chip dim">
-              {session.provider === "codex" ? t("codex.agent") : "Started by VIKI"}
+              {session.provider === "codex" ? t("chat.agent.codex") : "Started by VIKI"}
             </span>
           </span>
         ) : (

@@ -4,9 +4,9 @@ What common messages in VIKI Agent mean, and what to do about each one.
 
 ## Claude Code is not ready
 
-When Claude Code cannot start, **New session** turns off: **Claude Code is not ready to start a session.**
-A banner next to it names the exact cause, such as a missing CLI, blocked billing or an app
-store that is not ready, beside a **Set up provider** button.
+If you see **Claude Code is not ready to start a session.**, check the reason beside
+**Set up provider**. It lists problems such as a missing Claude Code CLI or blocked billing.
+If Codex is ready, you can choose it when you open a new chat.
 
 With **Let Claude Code use its other sign-in methods** turned off, blocked billing means Claude Code
 is signed in to, or set up to bill, an account other than your Claude subscription. Sign in with
@@ -26,7 +26,14 @@ does not open on any OS, run `claude auth login` yourself in a terminal.
 
 ## A chat will not start or send
 
-VIKI Agent runs at most 30 Claude Code sessions at once unless you change **Sessions running at once** in Settings › Chat. At the limit, starting or sending shows "You can run at most 30 sessions at the same time. Close one, or raise the limit in Settings › Chat, then send again.", with your limit in place of 30. Close a running chat, or select **Change limit** and raise the number, then try again.
+VIKI Agent runs up to 30 sessions at once, counting chats on either agent, Bots, and routines. Set **Sessions running at once** in Settings › Chat to change the limit. At the limit, close a running chat or select **Change limit** and try again.
+
+## Codex is not ready
+
+Open **Settings** › **Providers**. For a missing CLI, use **Codex CLI setup** to install Codex
+CLI 0.166.0 or later. If Codex shows **Signed out**, select **Sign in with ChatGPT** and
+finish in your browser. Select **Check Codex** to refresh the status. Your terminal Codex
+sign-in uses a separate profile.
 
 ## Connection and windows
 

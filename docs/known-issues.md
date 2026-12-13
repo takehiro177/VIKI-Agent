@@ -34,6 +34,17 @@ model connections.
 | A custom connection encounters a native tool-search result | Chat Completions and Responses connections cannot translate native tool-reference blocks. Start a chat with an Anthropic Messages connection for those results. |
 | Signing in through Magpie inside the desktop app | Some sign-in flows show a popup-blocked notice even after the sign-in page opens in your system browser. Continue in that browser and return to Magpie; it keeps checking for completion. |
 
+## Codex chats
+
+| Situation | What to expect |
+|---|---|
+| You have signed in to Codex in a terminal | The VIKI Agent profile signs in separately. Open **Settings › Providers › Codex** and select **Sign in with ChatGPT**. |
+| A Codex chat shows **Ask to edit** | The agent can request a Markdown save in a writable vault. Review the exact change in its chat. Codex commands in vault chats are read-only. |
+| You share several projects with a vault chat | Start a Codex chat in the one trusted project or worktree you want to use. |
+| You want to send an image or steer a running reply | Image attachments and **Steer** are available in Claude Code chats. For a Codex chat, send text and wait for the current reply or use **Stop**. |
+| You want to find a past Codex conversation | Open it from the sidebar. **Search sessions** searches Claude Code transcripts. |
+| The weekly usage meter is missing | VIKI shows the Codex weekly meter when the account reports a seven-day window. |
+
 ## Vault notes and app data
 
 These rows cover where a vault folder may live, direct note Save and note actions on macOS or

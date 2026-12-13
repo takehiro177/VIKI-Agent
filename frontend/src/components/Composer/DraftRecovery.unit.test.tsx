@@ -74,9 +74,9 @@ test("opening lists metadata only; each exact body requires an explicit recovery
   expect(durable.submitCommand).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByLabelText(`Restore text from draft ${DRAFT_ID}`));
-  await waitFor(() => expect(onRestore).toHaveBeenCalledWith("Saved text"));
+  await waitFor(() => expect(onRestore).toHaveBeenCalledWith("Saved text", DRAFT_ID, undefined));
   fireEvent.click(screen.getByLabelText(`Restore text from send ${COMMAND_ID}`));
-  await waitFor(() => expect(onRestore).toHaveBeenCalledWith("Sent text"));
+  await waitFor(() => expect(onRestore).toHaveBeenCalledWith("Sent text", DRAFT_ID, undefined));
   expect(onRestore).toHaveBeenCalledTimes(2);
   expect(durable.submitCommand).not.toHaveBeenCalled();
 });

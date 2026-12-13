@@ -7,6 +7,7 @@ app; changes take effect on the next launch. Most people can use the defaults.
 |---|---|---|
 | `VIKI_VAULT` | Use a validated vault folder for this launch. | The vault selected in the app, or chat-only mode if none is selected. |
 | `VIKI_CLAUDE_CLI` | Use a specific Claude Code executable. | In a source checkout, the CLI bundled with the installed SDK when it is present; otherwise your own Claude Code installation. |
+| `VIKI_CODEX_CLI` | Use an absolute path to the Codex CLI. On Windows, use a `.exe` path. | Find the installed Codex CLI on the app's PATH. |
 | `VIKI_EDGE` | Use a specific Chromium-family browser executable for the browser window. | Windows: Microsoft Edge. macOS/Linux: the first supported Edge, Chrome or Chromium executable found; Linux skips snap and Flatpak launchers. VIKI Agent's own window does not need a browser. |
 | `VIKI_SERVER` | Start this VIKI Agent server executable from VIKI Agent's own window instead of the checkout's. An installed app ignores it and always runs its bundled server. | `uv run viki-agent` in the checkout. |
 | `VIKI_DATA_DIR` | Choose where VIKI Agent keeps its local app data. | See the platform defaults below. |
@@ -86,9 +87,9 @@ and vault policy.
 
 VIKI Agent uses the normal Claude Code configuration.
 
-- **`CLAUDE_CONFIG_DIR`:** when it names an absolute folder path, every chat runs on the Claude
-  Code home in that folder, and VIKI Agent lists that home's chats. A relative path or a file
-  keeps chats from starting until it is fixed or unset.
+- **`CLAUDE_CONFIG_DIR`.** Set an absolute folder path to use that Claude Code home for Claude
+  Code chats. VIKI Agent lists that home's chats. A relative path or a file blocks Claude Code
+  chats until you fix or unset it.
 - **Claude Code sign-in or your own model:** sign in through Claude Code the same way you do in
   the terminal, with your Claude plan, an API key or a cloud provider, or add a Magpie model or
   routing group under **Chat models** in **Settings › Providers**. Manage provider API keys in
@@ -109,13 +110,12 @@ VIKI Agent uses the normal Claude Code configuration.
 
 ### Sessions running at once
 
-**Sessions running at once** in **Settings › Chat** controls how many sessions can run Claude Code
-at the same time, 30 by default, any whole number from 1 to 999. Chats, routines and Bots all
-count. The setting applies to the next chat you start, with no restart. A lower number stops
-nothing that is running; new sessions can start once enough have closed. Each running session is
-its own Claude Code process and uses memory. The setting is stored as `chat.max_live_sessions` in
-the app settings document. An older VIKI Agent keeps the key but ignores it and runs at its own
-limit of 8.
+**Sessions running at once** in **Settings › Chat** controls how many sessions can run at the
+same time. The default is 30, and you can set any whole number from 1 to 999. Claude Code
+chats, Codex chats, routines and Bots all count. The setting applies to the next chat you
+start. If you lower it, close enough running sessions to start another. Each running session
+uses its own agent process. The setting is stored as `chat.max_live_sessions` in the app
+settings document. Older versions with a fixed limit of 8 keep the setting without using it.
 
 ### Tasks at once per Bot
 
