@@ -1,7 +1,7 @@
 /** Real browser + Python storage/API + synthetic provider. No user data or native model. */
 import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
+import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
 import { type Server, startServer } from "../../server";
 
 let server: Server;
@@ -15,7 +15,7 @@ afterAll(async () => {
   await server?.stop();
 });
 
-test("a saved unsent draft survives reload and is restored only by an explicit choice", async () => {
+test("a saved draft survives reload without repopulating a new chat or sending text", async () => {
   if (!browser) throw new Error("missing browser");
   const page = await browser.newPage();
   await page.goto(appUrl(server.port));
@@ -28,14 +28,15 @@ test("a saved unsent draft survives reload and is restored only by an explicit c
   expect(response.status()).toBe(200);
   const draft = await response.json();
   expect(draft.text).toBe("Unsent note 🥚");
-  await waitForText(page, ".draft-status", "Draft saved");
+  expect(await page.locator(".draft-status").count()).toBe(0);
   await page.reload();
   expect(await page.getByLabel("Message", { exact: true }).inputValue()).toBe("");
-  await page.getByText("Drafts and send history", { exact: true }).click();
-  await page.getByLabel(`Restore text from draft ${draft.key}`, { exact: true }).click();
-  await page.waitForFunction(
-    () => document.querySelector<HTMLTextAreaElement>("textarea")?.value === "Unsent note 🥚",
-  );
+  const stored = await page.request.get(`${server.origin}/api/v2/drafts/${draft.key}`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` },
+  });
+  expect(stored.status()).toBe(200);
+  expect(await stored.json()).toMatchObject({ text: draft.text, revision: draft.revision });
+  expect(await page.getByLabel(`Restore text from draft ${draft.key}`).count()).toBe(0);
   const commands = await page.request.get(`${server.origin}/api/v2/commands`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` },
   });
@@ -72,7 +73,11 @@ test("submission saves its exact revision and survives reload without another PO
   );
   expect((await submission.json()).text).toBe("durable synthetic prompt");
   await page.reload();
-  await page.getByText("Drafts and send history", { exact: true }).click();
+  await page.getByRole("button", { name: /^(Send history|Find, select and export)/ }).click();
+  await page
+    .locator("summary")
+    .filter({ hasText: /^Send history$/ })
+    .click();
   await page.getByLabel(`Restore text from send ${receipt.command_id}`, { exact: true }).click();
   await page.waitForFunction(
     () =>
