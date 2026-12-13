@@ -1427,7 +1427,7 @@ show as before.
 Atop the lanes, **Needs you** puts chats awaiting your answer and blocked cards first.
 Stopped work and failed checks come before routine reviews. A passing review with a complete
 checklist and supporting notes comes last unless the card asks a question or has a publish
-waiting. Live checks and fixes stay on the board and out of this count unless the chat waits
+waiting. Live checks and fixes stay in Kanban and out of this count unless the chat waits
 for you (see [A team using Kanban](#a-team-using-kanban)). Once Kanban has read the whole
 folder without gaps, the heading shows the total and a breakdown.
 

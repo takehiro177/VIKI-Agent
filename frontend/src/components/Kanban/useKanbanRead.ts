@@ -495,7 +495,7 @@ export function useKanbanRead({
     }
   }, [changes, request]);
 
-  // The server pushes card changes. Catch up after the board was backgrounded,
+  // The server pushes card changes. Catch up when Kanban returns to the foreground,
   // including missed desktop notifications while the computer was asleep.
   useEffect(() => {
     function resume() {

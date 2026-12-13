@@ -97,7 +97,7 @@ turns on a moment after the message appears. Select a card to open its note. Ope
 result with **Open session**; it is separate from the Bot's regular conversation.
 
 **Needs you** puts waiting chats and blocked cards first. While a Bot checks or fixes a
-review card, follow it on the board. It returns to **Needs you** when it needs a decision.
+review card, follow it in Kanban. It returns to **Needs you** when it needs a decision.
 Expand **Checklist and check notes** to read what the card records. A verdict in the note
 alone does not establish that Checker ran on this handoff. Even with a matching run, the
 findings are the Bot's report. VIKI Agent asks Checker to verify each item and describe

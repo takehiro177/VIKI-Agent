@@ -6,24 +6,24 @@ interface Position {
   top: number;
 }
 
-/** Compare card positions relative to the board. A scroll or a window resize
- * alone must not animate the board. A new vault owns a fresh set of positions. */
+/** Compare card positions within Kanban so scrolling and resizing alone do not
+ * animate the cards. A new vault owns a fresh set of positions. */
 export function useCardMotion(workspace: string, items: unknown) {
   const host = useRef<HTMLDivElement>(null);
   const prior = useRef<{ workspace: string; positions: Map<string, Position> } | null>(null);
   useLayoutEffect(() => {
-    const board = host.current;
-    if (!board || !items) {
+    const container = host.current;
+    if (!container || !items) {
       prior.current = null;
       return;
     }
     const previous = prior.current?.workspace === workspace ? prior.current.positions : null;
-    const origin = board.getBoundingClientRect();
+    const origin = container.getBoundingClientRect();
     const reduced =
       document.documentElement.dataset.motion === "reduce" ||
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const next = new Map<string, Position>();
-    for (const card of board.querySelectorAll<HTMLElement>("[data-card][data-lane]")) {
+    for (const card of container.querySelectorAll<HTMLElement>("[data-card][data-lane]")) {
       const { card: ref, lane } = card.dataset;
       if (!ref || !lane) continue;
       const rect = card.getBoundingClientRect();

@@ -3,7 +3,7 @@ import { reviewKey } from "./cardChecks";
 import { type CardRead, handoffKeyText } from "./kanbanBody";
 import type { KanbanCard } from "./kanbanCards";
 
-/** The board and Bot Home use the same current handoff, even if its newest line repeats.
+/** Kanban and Bot Home use the same current handoff, even if its newest line repeats.
  * An older digest that arrives late can only match its own exact text. */
 export function useCardKeys(
   cards: readonly KanbanCard[],
