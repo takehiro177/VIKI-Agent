@@ -544,6 +544,20 @@ class SessionActor:
         """Identity of this actor; individual native runtimes and requests have separate IDs."""
         return self._generation
 
+    def mode_for_sync(self) -> str | None:
+        """A resumed chat can supply history before its native process reports its mode."""
+        if self.provider == "codex":
+            return self.codex_vault_mode
+        if self._profile or self.live or not self._launch.resume:
+            return None
+        try:
+            saved = self._state.store.get(self.session_id)
+            mode = saved.get("mode") if saved else None
+            return mode if isinstance(mode, str) and mode in PERMISSION_MODES else None
+        except StateError:
+            # Keep the transcript readable without guessing the permissions of the next turn.
+            return None
+
     def can_continue_to(self, target: SessionActor, context: Continuation) -> bool:
         """The two native sessions stay separate. Only a fresh plain chat may receive context."""
         return (

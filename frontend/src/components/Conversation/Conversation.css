@@ -118,14 +118,6 @@
   animation: none;
 }
 
-/* The reply's own CopyButton: pinned to the far end of the name row, past "VIKI" and its
-   profile chips, rather than a row of its own — a reply that is mostly a couple of sentences has
-   no other use for that space, and a dedicated row under the last block would draw the eye every
-   time whether or not the user ever means to copy. */
-.reply-name-row .copy-btn {
-  margin-left: auto;
-}
-
 .reply-cancelled {
   margin-top: 12px;
   font-size: 13px;
@@ -785,9 +777,9 @@ html[data-motion="reduce"] .routing-target {
   white-space: pre-wrap;
   justify-self: end;
   max-inline-size: 86%;
-  padding: 10px 14px;
+  padding: 12px 16px;
   background: var(--s1);
-  border-radius: 14px;
+  border-radius: 12px;
 }
 .earlier-answer .md {
   margin-block-start: 6px;

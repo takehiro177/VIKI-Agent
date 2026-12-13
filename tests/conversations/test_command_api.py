@@ -20,6 +20,7 @@ from starlette.types import Message, Scope
 from tests.conversations.test_session import GatedDriver
 from viki_agent.catalog import Catalog
 from viki_agent.config import Config
+from viki_agent.conversations import command_runtime
 from viki_agent.conversations import commands as commands_module
 from viki_agent.conversations.command_runtime import CommandRunner
 from viki_agent.conversations.commands import CommandInput, CommandService
@@ -1097,3 +1098,58 @@ async def test_continuation_refuses_before_consuming_draft(rig, case) -> None:
     assert result.status_code in {400, 404, 409}
     assert drafts.get(SID).text == text
     assert not any(call.startswith("send ") for driver in drivers for call in driver.calls)
+
+
+async def test_continuation_rejects_replay_truncation_before_consuming_the_draft(rig) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    _, _, body = continuation_pair(manager, drafts, "a" * 16200)
+    response = await client.post(PATH + "/continue", headers=WRITE, json=body)
+    assert response.status_code == 400
+    assert app.state.commands.service.list().commands == []
+    assert not drivers
+
+
+async def test_continuation_reports_a_prompt_dispatch_refusal(rig, monkeypatch) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    _, target, body = continuation_pair(manager, drafts)
+    monkeypatch.setattr(command_runtime, "CONTINUATION_RECEIPT_WAIT_S", 30)
+
+    async def refuse(**kwargs):
+        return False
+
+    monkeypatch.setattr(target, "_start", refuse)
+    response = await client.post(PATH + "/continue", headers=WRITE, json=body)
+    await settle(app.state.commands)
+    assert response.status_code == 202
+    assert not drivers
+    assert response.json()["state"] == "not_dispatched"
+    assert app.state.commands.service.get(CID).state == "not_dispatched"
+
+
+async def test_slow_continuation_returns_accepted_without_cancelling_or_resending(
+    rig, monkeypatch
+) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    _, _, body = continuation_pair(manager, drafts)
+    sent, release = asyncio.Event(), asyncio.Event()
+    original_send = Driver.send
+
+    async def held_send(self, text):
+        await original_send(self, text)
+        sent.set()
+        await release.wait()
+
+    monkeypatch.setattr(command_runtime, "CONTINUATION_RECEIPT_WAIT_S", 0)
+    monkeypatch.setattr(Driver, "send", held_send)
+    try:
+        async with asyncio.timeout(30):
+            response = await client.post(PATH + "/continue", headers=WRITE, json=body)
+            assert response.status_code == 202 and response.json()["state"] == "accepted"
+            await sent.wait()
+            retry = await client.post(PATH + "/continue", headers=WRITE, json=body)
+            assert retry.status_code == 200 and retry.json()["state"] == "dispatching"
+    finally:
+        release.set()
+    await settle(app.state.commands)
+    assert app.state.commands.service.get(CID).reason == "native_unconfirmed"
+    assert len([entry for entry in drivers[0].calls if entry.startswith("send ")]) == 1

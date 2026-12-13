@@ -12,7 +12,7 @@ VIKI Agent runs up to 30 sessions at once by default, including chats from eithe
 
 ## Resume a chat or change agents
 
-Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent completed exchanges with the selected agent in the same tab. Each message is limited to 1,600 characters. Use plain text for that first message. Choose **New chat** to start without earlier messages.
+Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent completed exchanges with the selected agent in the same tab. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
 
 Open **Connectors** to see this chat's MCP servers and skills. Expand a server to inspect its tools. Codex reports the inventory for the active thread and folder.
 

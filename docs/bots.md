@@ -1109,7 +1109,7 @@ The forget draft asks Claude Code to list the exact files and request your confi
 changing or deleting anything, then delete only the confirmed files within that folder.
 VIKI's note operations do not target the `bot-memory/` folder, and a Bot's write fence refuses
 Claude Code's file-writing tools there, so a change or edit request can't rewrite a note. To
-change one, edit it yourself in VS Code or import it on the Learning card and apply or reject
+change one, edit it yourself or import it on the Learning card and apply or reject
 the proposal.
 
 Removing a Bot keeps its saved history and memory files, and the confirmation for **Remove Bot**

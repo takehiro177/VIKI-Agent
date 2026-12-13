@@ -2400,10 +2400,10 @@ def create_app(
                             }
                             if effort is not None:
                                 synced["data"]["effort"] = effort
-                            if actor.codex_vault_mode is not None:
-                                synced["data"]["mode"] = actor.codex_vault_mode
                             if (access := actor.codex_vault_access()) is not None:
                                 synced["data"]["vault_access"] = access.data()
+                        if (saved_mode := actor.mode_for_sync()) is not None:
+                            synced["data"]["mode"] = saved_mode
                         recovery = actor.recovery(msg.get("generation"), msg.get("after_seq", 0))
                         frames = [{**env, "request_id": request_id} for env in recovery] + [synced]
                         size = sum(len(_dumps(frame)) for frame in frames)

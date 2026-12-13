@@ -111,6 +111,9 @@ agents, open the agent menu and choose **Continue with Codex** or **Continue wit
 Code**. Your draft stays as you typed it. You can change your mind before you send.
 On the next **Send**, VIKI passes up to six recent completed exchanges as background
 to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
+VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs
+short. If even the most recent exchange will not fit, shorten your new message.
+In a writable vault, switching from Claude Code's **Accept edits** to Codex starts in **Manual**.
 The first message after a switch must be plain text. Finish the active turn and handle any
 pending approvals before switching. Both agents must use the same vault or single project
 checkout. Each keeps its own native history. Bots, profiles, and routine runs use Claude Code.

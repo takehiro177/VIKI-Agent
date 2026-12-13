@@ -140,10 +140,10 @@ export class AppStore {
               provider: "codex",
               codexModel: typeof message.data.model === "string" ? message.data.model : null,
               codexEffort: typeof message.data.effort === "string" ? message.data.effort : null,
-              ...(message.data.mode ? { mode: message.data.mode } : {}),
               ...(message.data.vault_access ? { codexVaultAccess: message.data.vault_access } : {}),
             }
           : {}),
+        ...(message.data.mode ? { mode: message.data.mode } : {}),
         seq: message.seq,
         synced: true,
       });

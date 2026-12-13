@@ -54,15 +54,22 @@ describe("Reply read aloud", () => {
     },
   );
 
-  it("keeps the full conversation clear of per-reply speech buttons", () => {
+  it("offers copy on fenced code while keeping the full reply free of copy and speech actions", () => {
+    const withCode: Turn = {
+      ...turn,
+      blocks: [{ kind: "text", id: "b1", text: "Example:\n\n```js\nlet n = 1;\n```", done: true }],
+    };
     render(
-      <Conversation
-        view={{ ...emptyView("s1"), turns: [turn] }}
-        nowMs={0}
-        onOpenUrl={() => {}}
-        readAloud={provider()}
-      />,
+      <ReadAloudContext.Provider value={provider()}>
+        <Conversation
+          view={{ ...emptyView("s1"), turns: [withCode] }}
+          nowMs={0}
+          onOpenUrl={() => {}}
+        />
+      </ReadAloudContext.Provider>,
     );
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy reply" })).toBeNull();
     expect(screen.queryByRole("button", { name: readName() })).toBeNull();
   });
 

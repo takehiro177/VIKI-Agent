@@ -407,11 +407,10 @@ import {
   type ChatAgent,
   codexChoices,
   codexModelOption,
-  continuationPlace,
   sessionAgent,
   useAgentDrafts,
 } from "./state/chatAgents";
-import { canChangeAgent, chatHandoff } from "./state/chatHandoff";
+import { switchBlocked, useChatSwitch } from "./state/chatSwitch";
 import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
 import { useCodexProvider } from "./state/codexProvider";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
@@ -2364,9 +2363,8 @@ export function App({
   }, [liveKey, routinesStore, normalMode]);
   // Native histories remain independently resumable. Keep the same display title while
   // the first turn is starting, including before the new native transcript has been listed.
-  const [continuations, setContinuations] = useState<
-    ReadonlyMap<string, { parent: string; title: string; generation: string; seq: number }>
-  >(() => new Map());
+  const chatSwitch = useChatSwitch(viki, editors, durable);
+  const { continuations, nextAgents, switching } = chatSwitch;
   const nativeSnapshot = useSnapshot(restStore);
   const restSnapshot = useMemo(() => {
     if (!continuations.size) return nativeSnapshot;
@@ -2530,8 +2528,6 @@ export function App({
   const scrollBySession = useRef(new Map<string, SavedScroll>());
   const [newEditorId, setNewEditorId] = useState<string>(() => crypto.randomUUID());
   const agentDrafts = useAgentDrafts();
-  const [nextAgents, setNextAgents] = useState<ReadonlyMap<string, ChatAgent>>(() => new Map());
-  const [switching, setSwitching] = useState<ReadonlySet<string>>(() => new Set());
   // New-chat keys this window minted and has not yet started: seeded with that initial id,
   // joined by each key restoreText mints, and left by handleSend's new-chat branch once it hands
   // the key to viki.actions.newSession (it has started). The pre-start chip's `enabled` offers
@@ -7200,25 +7196,12 @@ export function App({
   function continueWithAgent(id: string, agent: ChatAgent): void {
     if (selectionRef.current !== id || !codexWorkspaceReady || sendingKeys.current.has(id)) return;
     const source = viki.store.getSnapshot().sessions[id];
-    if (
-      !source?.synced ||
-      source.closed ||
-      !canChangeAgent(source.turns.at(-1), source.cards.length)
-    )
-      return;
-    const place = continuationPlace(source, roots, Boolean(rootsApi));
-    if (place.kind !== "vault" && place.kind !== "project") return;
-    setNextAgents((previous) => {
-      const next = new Map(previous);
-      if (agent === chatAgentOf(id)) next.delete(id);
-      else next.set(id, agent);
-      return next;
-    });
+    const cancel = agent === chatAgentOf(id);
+    if (!source || (!cancel && switchBlocked(source, roots, Boolean(rootsApi)))) return;
+    chatSwitch.choose(id, cancel ? null : agent);
     setSendRefusals((current) => ({ ...current, [id]: null }));
   }
 
-  /** Change the native session only on an explicit send. The visible tab, title and the
-   * source's unsent text stay in place until the destination accepts the message. */
   async function sendContinuation(id: string, agent: ChatAgent, text: string): Promise<boolean> {
     const source = viki.store.getSnapshot().sessions[id];
     const refused = (note: string) => {
@@ -7226,24 +7209,19 @@ export function App({
       return false;
     };
     if (
-      !source?.synced ||
-      source.closed ||
+      !source ||
       !codexWorkspaceReady ||
-      source.cards.length ||
-      source.turns.at(-1)?.status === "running" ||
+      agent === chatAgentOf(id) ||
       (bindings.get(id) !== "unbound" && !chatUsesCodex(id))
     )
       return refused(t("chat.agent.wait"));
-    const place = continuationPlace(source, roots, Boolean(rootsApi));
-    if (place.kind !== "vault" && place.kind !== "project")
-      return refused(t("chat.agent.continue.unavailable"));
+    const blocked = switchBlocked(source, roots, Boolean(rootsApi));
+    if (blocked) return refused(blocked);
     const existing = editors.getSnapshot().editors[id];
     if (existing?.pendingCommand || existing?.conflictRevision != null || existing?.submitting)
       return false;
     if (existing?.attachments.length || excerptsByEditor[id]?.length || text.startsWith("/"))
       return refused(t("chat.agent.text_only"));
-    const continuation = chatHandoff(source, chatAgentOf(id));
-    if (source.turns.length && !continuation) return refused(t("chat.agent.no_context"));
     if (agent === "codex") {
       const block = codexSendBlocked(id, false);
       if (block) return refused(block);
@@ -7252,108 +7230,27 @@ export function App({
       setToastOpen(true);
       return false;
     }
-    if (new TextEncoder().encode(text).byteLength > (1 << 20) - 65536)
-      return refused(TOO_LONG_NOTE);
-    const targetId = crypto.randomUUID();
-    if (!editors.capacityAvailable(targetId)) return refused(t("chat.agent.failed"));
-    const stillHere = () => {
-      const liveSource = viki.store.getSnapshot().sessions[id];
-      return (
-        composerTargetMatches(id, id) &&
-        liveSource?.generation === source.generation &&
-        liveSource?.seq === source.seq &&
-        !liveSource?.closed &&
-        !archivingNow.current.has(id)
-      );
-    };
     sendingKeys.current.add(id);
-    setSwitching((current) => new Set(current).add(id));
+    setSendRefusals((current) => ({ ...current, [id]: null }));
     try {
-      if (place.kind === "project") {
-        if (!rootsApi) return refused(t("chat.agent.continue.unavailable"));
-        const recorded = await rootsApi.record({
-          session_id: targetId,
-          workspace_id: place.root.workspace_id,
-          worktree_id: place.root.worktree_id,
-        });
-        if (
-          recorded.session_id !== targetId ||
-          recorded.workspace_id !== place.root.workspace_id ||
-          recorded.worktree_id !== place.root.worktree_id
-        )
-          return refused(t("chat.agent.continue.unavailable"));
-        noteRoot(recorded);
-      }
-      if (!stillHere()) return false;
-      handleUnboundSession(targetId);
-      if (agent === "codex") viki.actions.newSession(targetId, null, "codex");
-      else viki.actions.newSession(targetId);
-      const target = await viki.actions.prepareTarget(targetId);
-      if (!target || !stillHere()) return refused(t("chat.agent.failed"));
-      // Do not silently escalate Manual or Plan when the other provider has Auto as its default.
-      if (
-        place.kind === "vault" &&
-        writeScope &&
-        ["auto", "default", "plan"].includes(source.mode) &&
-        viki.store.getSnapshot().sessions[targetId]?.mode !== source.mode
-      ) {
-        const outcome = await viki.actions.setMode(targetId, source.mode);
-        if (
-          outcome !== "applied" &&
-          (outcome !== "unknown" ||
-            viki.store.getSnapshot().sessions[targetId]?.mode !== source.mode)
-        )
-          return refused(t("chat.agent.mode_failed"));
-      }
-      await editors.ensure(targetId);
-      if (!stillHere()) return false;
-      editors.edit(targetId, text);
-      const receipt = await editors.submit(
-        targetId,
-        target.generation,
+      const result = await chatSwitch.send({
+        source,
+        agent,
+        title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
         text,
-        [],
-        [],
-        stillHere,
-        continuation ? { continuation } : {},
-      );
-      const pending = editors.getSnapshot().editors[targetId]?.pendingCommand;
-      if (!receipt && !pending) return refused(t("chat.agent.failed"));
-      // An uncertain result belongs to its target. Never create a second attempt on the source.
-      startedHereRef.current.add(targetId);
-      const original = editors.getSnapshot().editors[id];
-      if (original?.text === existing?.text && original && !original.attachments.length) {
-        editors.edit(id, "");
-        void editors.flush(id);
-      }
-      setNextAgents((current) => {
-        const next = new Map(current);
-        next.delete(id);
-        return next;
+        roots,
+        rootsApi,
+        writableVault: Boolean(writeScope),
+        current: () => composerTargetMatches(id, id) && !archivingNow.current.has(id),
+        onOpen: handleUnboundSession,
       });
-      const title = sessionLabel(id, restSnapshot.sessions, metadata.sessions);
-      setContinuations((current) =>
-        new Map(current).set(targetId, {
-          parent: id,
-          title,
-          generation: continuation?.generation ?? target.generation,
-          seq: source.seq,
-        }),
-      );
-      if (selectionRef.current === id) {
-        updatePanes((layout) => replaceChatTab(layout, id, targetId));
-        select(targetId);
-      }
-      return Boolean(receipt);
-    } catch {
-      return refused(t("chat.agent.failed"));
+      if ("note" in result) return refused(result.note);
+      startedHereRef.current.add(result.targetId);
+      updatePanes((layout) => replaceChatTab(layout, id, result.targetId));
+      if (selectionRef.current === id) select(result.targetId);
+      return result.accepted;
     } finally {
       sendingKeys.current.delete(id);
-      setSwitching((current) => {
-        const next = new Set(current);
-        next.delete(id);
-        return next;
-      });
     }
   }
 
@@ -7998,6 +7895,7 @@ export function App({
         </div>
       );
     const codex = sid !== null && chatUsesCodex(sid);
+    const previous = sid && continuations.get(sid)?.parent;
     const root = sid === null ? undefined : roots.roots.get(sid);
     const canDraftMarkdown =
       main &&
@@ -8011,6 +7909,7 @@ export function App({
     const hasContent =
       view !== undefined &&
       (view.turns.length > 0 ||
+        previous ||
         view.cards.length > 0 ||
         view.blocked !== null ||
         view.rateLimit !== null ||
@@ -8053,6 +7952,15 @@ export function App({
             inherits the outgoing one's scroll offset and auto-follow state — land mid-transcript
             with follow off and a streaming reply arrives below the fold. BlockedCard's one-shot
             latch leaks the same way, leaving its buttons dead on the next session's card. */}
+        {previous && !view.turns.some((turn) => turn.earlier) && (
+          <button
+            type="button"
+            className="earlier-open"
+            onClick={() => openSidebarSession(previous)}
+          >
+            {t("chat.agent.full_history")}
+          </button>
+        )}
         {view.historyError ? (
           <div className="history-note jp" role="status">
             {historyErrorCopy(view.historyError)}
@@ -8090,15 +7998,7 @@ export function App({
           <Conversation
             key={view.sessionId}
             view={view}
-            onOpenPrevious={
-              continuations.has(sid)
-                ? () => {
-                    const previous = continuations.get(sid)?.parent;
-                    if (previous) openSidebarSession(previous);
-                  }
-                : undefined
-            }
-            readAloud={readAloudSettings}
+            onOpenPrevious={previous ? () => openSidebarSession(previous) : undefined}
             historyGap={
               main && historyGap?.session === sid && historyGap.generation === view.generation
             }
@@ -13309,13 +13209,10 @@ export function App({
       defaultEffort: codexDefaultEffort,
     } = codexChoices(selectedView, agentDrafts.codex.get(key), codexAccount.status?.models ?? []);
     const draftAgentChoice = id === null && mintedRef.current.has(editorKey) && !forkArmed;
-    const place = selectedView ? continuationPlace(selectedView, roots, Boolean(rootsApi)) : null;
     const continuationBlocked =
-      selectedView && !canChangeAgent(selectedView.turns.at(-1), selectedView.cards.length)
-        ? t("chat.agent.wait")
-        : place?.kind === "multiple_folders" || place?.kind === "unavailable"
-          ? t(`chat.agent.continue.${place.kind}`)
-          : undefined;
+      selectedView && !switchingTo
+        ? switchBlocked(selectedView, roots, Boolean(rootsApi))
+        : undefined;
     const showAgentControl =
       codexWorkspaceReady &&
       (binding === "unbound" || (id !== null && chatUsesCodex(id))) &&
@@ -13518,9 +13415,7 @@ export function App({
                   <AgentChip
                     agent={agent}
                     draft={draftAgentChoice}
-                    carriesContext={
-                      selectedView?.turns.some((turn) => turn.status !== "running") ?? false
-                    }
+                    carriesContext={Boolean(selectedView)}
                     disabled={Boolean(
                       editor?.submitting || editor?.pendingCommand || switching.has(editorKey),
                     )}

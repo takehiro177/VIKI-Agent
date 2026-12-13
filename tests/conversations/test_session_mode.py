@@ -229,3 +229,25 @@ async def test_a_failed_save_without_a_process_shows_no_status(
     await actor.set_mode("plan")
     assert seen.types == ["error"]  # A failed save shows no change
     assert actor._state.prefs(SID).mode == "auto"
+
+
+@pytest.mark.parametrize("mode", ["default", "manual", "plan", "acceptEdits"])
+def test_reopening_an_ordinary_chat_syncs_its_saved_mode_before_a_turn(
+    tmp_path: Path, mode: str
+) -> None:
+    drivers = ModeDrivers()
+    with running(tmp_path, make_driver=drivers) as app, connected(app.client) as (ws, _):
+        app.manager.app_state.remember(NEW, mode=mode)
+        app.manager.open(NEW)
+        target = subscribe(ws)[-1]
+        assert target["data"]["mode"] == mode
+        assert not drivers.made
+
+
+def test_reopening_without_saved_permissions_does_not_advertise_the_default(tmp_path: Path) -> None:
+    drivers = ModeDrivers()
+    with running(tmp_path, make_driver=drivers) as app, connected(app.client) as (ws, _):
+        app.manager.open(NEW)
+        target = subscribe(ws)[-1]
+        assert "mode" not in target["data"]
+        assert not drivers.made

@@ -68,8 +68,9 @@ Selecting **Continue with Codex** or **Continue with Claude Code** leaves your d
 Your next **Send** shares up to six completed exchanges with the other provider. Each message
 is limited to 1,600 characters. This text may contain private information from earlier replies.
 VIKI quotes it as background in the new provider's first request. The provider's history may
-retain it. VIKI excludes tool events, reasoning blocks and image payloads. Choose **New chat**
-to send a message without sharing earlier exchanges.
+retain it. VIKI leaves out tool events, reasoning blocks, images and attached vault excerpts.
+A reply can still quote a note. Choose **New chat** to send a message without sharing earlier
+exchanges.
 
 ## Custom model connections
 
@@ -399,18 +400,12 @@ outside terminal window, is removed: no route, module or process start for it ex
 See [Using VIKI Agent](using-the-app.md#terminals) for what a tab's state mark means and how to start
 one.
 
-### Open in VS Code for a worktree
+### Files and transcripts
 
-The window's **Open in VS Code** on a worktree page sends the `open.code` event with the project's id
-and the worktree's id and an empty path. The server opens a folder only when all of these hold:
-
-- the project passes the same trusted-folder check as a terminal start;
-- the worktree belongs to that project and is ready;
-- the worktree is not a Bot's: a worktree a Bot made (its `origin` is `bot`) and a Bot's worktree in any state are both refused, so the Bot worktree area stays closed;
-- the folder resolves to a directory with no link or junction in its path.
-
-Otherwise nothing opens and no reply is sent. A request with a worktree id and a non-empty path opens nothing.
-The status bar's Git chip reads your vault only, never a project folder.
+Use the project and worktree views to inspect changes in the app. Read a conversation
+from its history or use **Find, select and export** to save a copy. Older windows may send
+requests to open a vault, worktree, Bot memory or transcript in an external editor. The server
+ignores those requests. The Git chip in the status bar reports the vault’s repository.
 
 ### GitHub issues and pull requests
 

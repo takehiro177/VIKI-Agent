@@ -5,7 +5,6 @@ import {
   memo,
   type ReactElement,
   type ReactNode,
-  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -27,7 +26,6 @@ import { SourcesStrip } from "../Sources/SourcesStrip";
 import { AttachmentImages } from "./AttachmentImages";
 import { ExcerptText } from "./ExcerptText";
 import { Markdown } from "./Markdown";
-import { ReadAloudContext, type ReadAloudSettings } from "./ReadAloud";
 
 /** What the name row over a sent message says when no display name is configured. */
 const DEFAULT_USER_LABEL = "You";
@@ -527,9 +525,6 @@ export interface ConversationProps {
   workspaceId?: string;
   onOpenVault?: (ref: string, start: number) => void;
   onDraftMarkdown?: (content: string) => void;
-  /** Read-aloud settings for every reply (ReadAloud.tsx); absent, the replies keep the context
-   * they inherit. */
-  readAloud?: ReadAloudSettings;
 }
 
 export function Conversation({
@@ -555,9 +550,7 @@ export function Conversation({
   workspaceId,
   onOpenVault,
   onDraftMarkdown,
-  readAloud,
 }: ConversationProps): ReactElement {
-  const inheritedReadAloud = useContext(ReadAloudContext);
   const listRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(initialScroll?.following ?? true);
   // The pill needs a render when following changes; the ref alone cannot cause one. Both exist
@@ -922,14 +915,12 @@ export function Conversation({
               />
             ) : null}
             {turn.blocks.length > 0 ? (
-              <ReadAloudContext.Provider value={readAloud ?? inheritedReadAloud}>
-                <Reply
-                  turn={turn}
-                  onOpenUrl={onOpenUrl}
-                  targetBlockId={targetBlockId}
-                  onDraftMarkdown={onDraftMarkdown}
-                />
-              </ReadAloudContext.Provider>
+              <Reply
+                turn={turn}
+                onOpenUrl={onOpenUrl}
+                targetBlockId={targetBlockId}
+                onDraftMarkdown={onDraftMarkdown}
+              />
             ) : null}
             <SourcesStrip turn={turn} sessionId={view.sessionId} />
             {turn.status !== "running" && (menuOffered || retryable || renderTurnActions) ? (

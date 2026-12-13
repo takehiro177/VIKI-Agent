@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { chatHandoff, splitContinuation } from "./chatHandoff";
+import { chatHandoff, fitContinuation, splitContinuation } from "./chatHandoff";
 import { emptyView, type SessionView, type Turn } from "./view";
 
 const marker =
@@ -68,4 +68,44 @@ test("invalid, unrelated or incomplete envelopes are never hidden", () => {
   ]) {
     expect(splitContinuation(text)).toEqual({ text });
   }
+});
+
+test("a sent vault quotation stays in its original chat", () => {
+  const text = [
+    "Summarize.",
+    "",
+    "[vault excerpt] note.md, lines 1-1, sha256 aaaaaaaaaaaa",
+    "```",
+    "private excerpt",
+    "```",
+  ].join("\n");
+  expect(chatHandoff(chat(turn(text)), "codex")?.messages).toEqual([
+    { user: "Summarize.", assistant: "Final answer" },
+  ]);
+});
+
+test("the whole quoted prompt survives a bounded snapshot and a second switch", () => {
+  const full = "\u{1f338}".repeat(1599);
+  const messages = Array.from({ length: 6 }, (_, i) => ({
+    user: String(i) + full,
+    assistant: full,
+  }));
+  const initial = { provider: "codex" as const, generation: "g", session_id: "s", messages };
+  const prompt = "Follow up";
+  const fitted = fitContinuation(initial, prompt);
+  expect(fitted?.messages).toEqual(messages.slice(-5));
+  const serialized =
+    prompt + marker + JSON.stringify({ provider: "codex", messages: fitted?.messages });
+  expect(Array.from(serialized).length).toBeLessThan(16_384);
+  expect(new TextEncoder().encode(JSON.stringify(fitted)).byteLength).toBeLessThan(65_536);
+  const replay = splitContinuation(serialized);
+  expect(replay.text).toBe(prompt);
+  if (!replay.earlier) throw Error("Missing context");
+  const back = chatHandoff(
+    chat({ ...turn(prompt), earlier: replay.earlier }, turn("Latest")),
+    "claude",
+  );
+  expect(back?.messages.slice(0, 4)).toEqual(messages.slice(-4));
+  expect(back?.messages.at(-1)?.user).toBe("Latest");
+  expect(fitContinuation(initial, "x".repeat(15_000))).toBeNull();
 });
