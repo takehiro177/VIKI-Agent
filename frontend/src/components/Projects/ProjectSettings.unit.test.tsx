@@ -499,28 +499,13 @@ describe("ProjectSettings Remove from list", () => {
   });
 });
 
-describe("ProjectSettings Open in VS Code", () => {
-  test("asks the app to open this project", () => {
-    const onOpenInVsCode = vi.fn();
-    setup({ props: { onOpenInVsCode } });
-    fireEvent.click(screen.getByRole("button", { name: "Open in VS Code" }));
-    expect(onOpenInVsCode).toHaveBeenCalledWith("row-a");
-  });
-
-  test("is off for a missing project and a click does nothing", () => {
-    const onOpenInVsCode = vi.fn();
-    setup({ folder: { root_available: false }, props: { onOpenInVsCode } });
-    const button = screen.getByRole("button", { name: "Open in VS Code" });
-    expect(button.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(button);
-    expect(onOpenInVsCode).not.toHaveBeenCalled();
-  });
-
-  test("a window that cannot open VS Code shows no such button", () => {
-    setup();
+test.each([true, false])(
+  "project settings offer no editor handoff (available: %s)",
+  (available) => {
+    setup({ folder: { root_available: available } });
     expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
-  });
-});
+  },
+);
 
 describe("ProjectSettings Claude account", () => {
   test("no extra account this launch: no account select", () => {
@@ -585,12 +570,12 @@ describe("ProjectSettings look", () => {
   test("every button carries a styled variant", async () => {
     setup({
       capabilities: WITH_ACCOUNTS,
-      props: { onOpenInVsCode: vi.fn() },
       folder: { policy: "existing_readonly" },
     });
     await screen.findByRole("button", { name: "Trust this folder" });
     const buttons = Array.from(document.querySelectorAll("button"));
-    expect(buttons.length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByRole("button", { name: "Remove from list" })).toBeTruthy();
+    expect(buttons).toHaveLength(2);
     for (const button of buttons) {
       const classes = button.className.split(/\s+/).filter(Boolean);
       const isBtnVariant =

@@ -1385,7 +1385,7 @@ function durableWithSubmission(): FakeDurable {
 
 /** Restores that one body over and over until the editor store refuses the next editor. */
 async function fillEditors(limit: number): Promise<void> {
-  fireEvent.click(screen.getByText("Drafts and send history"));
+  fireEvent.click(screen.getByText("Send history", { selector: "summary" }));
   const restore = await screen.findByLabelText(`Restore text from send ${CAP_COMMAND}`);
   fillingEditors = true;
   for (let index = 0; index < limit; index++) {
@@ -1693,7 +1693,7 @@ test("an attached excerpt rides the send and its chip goes with it", async () =>
 
 const STALE_CHIP = "The note has changed. Refresh or remove this excerpt before sending.";
 const REFUSED_SENTENCE =
-  "An excerpt could not be used, so this was not sent to Claude Code. Restore the text from Drafts and send history → Send history → Restore text.";
+  "An excerpt could not be used, so this was not sent. Restore the text from Send history → Restore text.";
 
 test("an excerpt refusal on the command record puts the chips back, read again", async () => {
   // The refusal the whole freshness check exists for. The POST that writes the command
@@ -1738,7 +1738,7 @@ test("an excerpt refusal on the command record puts the chips back, read again",
   noteChanged = true;
 
   await act(async () => {
-    fireEvent.click(screen.getByText("Drafts and send history"));
+    fireEvent.click(screen.getByText("Send history", { selector: "summary" }));
   });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);

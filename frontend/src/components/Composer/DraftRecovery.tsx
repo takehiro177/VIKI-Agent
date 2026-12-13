@@ -1,9 +1,8 @@
-/** Explicit reads of saved drafts and submitted turn copies. No action here sends a turn. */
+/** Explicit reads of submitted turn copies. No action here sends a turn. */
 import { type ReactElement, useRef, useState } from "react";
 import type {
   CommandPage,
   CommandReceipt,
-  DraftPage,
   DurableApi,
 } from "../../clients/conversations/durableApi";
 import type { Attachment } from "../../turnInput";
@@ -54,52 +53,31 @@ export function commandState(receipt: CommandReceipt): string {
     case "accepted":
       return "Accepted. The text is saved.";
     case "dispatching":
-      return "Dispatch started. Arrival at Claude Code is unconfirmed.";
+      return "Dispatch started. Delivery is unconfirmed.";
     case "not_dispatched":
       // Acceptance already cleared the draft: for an attachment or excerpt refusal, this
       // submission's own copy (Send history → Restore text) is the only place the turn's text
       // remains.
       if (excerptRefusal(receipt))
-        return "An excerpt could not be used, so this was not sent to Claude Code. Restore the text from Drafts and send history → Send history → Restore text.";
+        return "An excerpt could not be used, so this was not sent. Restore the text from Send history → Restore text.";
       return receipt.reason === "unsupported_attachment" ||
         receipt.reason === "attachment_unavailable"
-        ? "An attached image could not be used, so this was not sent to Claude Code. Restore the text from Drafts and send history → Send history → Restore text."
-        : "Not sent to Claude Code.";
+        ? "An attached image could not be used, so this was not sent. Restore the text from Send history → Restore text."
+        : "Not sent.";
     case "unknown":
-      return "Arrival at Claude Code and the execution result are unconfirmed.";
+      return "Delivery and the execution result are unconfirmed.";
   }
 }
 
 /** Lists are ordered by key/ID, not by time. A page change never erases its prior view on error. */
 export function DraftRecovery({ api, onRestore, onCommandState }: Props): ReactElement {
-  const [draftPage, setDraftPage] = useState<DraftPage | null>(null);
   const [commandPage, setCommandPage] = useState<CommandPage | null>(null);
-  const [draftCursor, setDraftCursor] = useState<string | null>(null);
   const [commandCursor, setCommandCursor] = useState<string | null>(null);
-  const [draftError, setDraftError] = useState(false);
   const [commandError, setCommandError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [draftLoading, setDraftLoading] = useState(false);
   const [commandLoading, setCommandLoading] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const draftRequest = useRef(0);
   const commandRequest = useRef(0);
-
-  async function loadDrafts(after?: string): Promise<void> {
-    const request = ++draftRequest.current;
-    setDraftLoading(true);
-    setDraftError(false);
-    try {
-      const page = await api.listDrafts(after ? { after } : undefined);
-      if (request !== draftRequest.current) return;
-      setDraftPage(page);
-      setDraftCursor(after ?? null);
-    } catch {
-      if (request === draftRequest.current) setDraftError(true);
-    } finally {
-      if (request === draftRequest.current) setDraftLoading(false);
-    }
-  }
 
   async function loadCommands(after?: string): Promise<void> {
     const request = ++commandRequest.current;
@@ -115,24 +93,6 @@ export function DraftRecovery({ api, onRestore, onCommandState }: Props): ReactE
       if (request === commandRequest.current) setCommandError(true);
     } finally {
       if (request === commandRequest.current) setCommandLoading(false);
-    }
-  }
-
-  async function restoreDraft(key: string, listedRevision: number): Promise<void> {
-    if (actionBusy) return;
-    setActionBusy(true);
-    setActionError(null);
-    try {
-      const draft = await api.getDraft(key);
-      if (draft.revision !== listedRevision || (draft.text === "" && !draft.attachments?.length)) {
-        setActionError("The saved draft changed. Refresh the list and select it again.");
-        return;
-      }
-      onRestore(draft.text, draft.key, draft.attachments);
-    } catch {
-      setActionError("Couldn't read the draft text. Your current input is still available.");
-    } finally {
-      setActionBusy(false);
     }
   }
 
@@ -176,12 +136,11 @@ export function DraftRecovery({ api, onRestore, onCommandState }: Props): ReactE
       className="draft-recovery jp"
       onToggle={(event) => {
         if (event.currentTarget.open) {
-          void loadDrafts();
           void loadCommands();
         }
       }}
     >
-      <summary>Drafts and send history</summary>
+      <summary>Send history</summary>
       <div className="draft-recovery-body">
         <p className="draft-recovery-help">
           Restored text opens in a new message box. Your current input stays available.
@@ -192,67 +151,9 @@ export function DraftRecovery({ api, onRestore, onCommandState }: Props): ReactE
           </p>
         ) : null}
 
-        <section aria-label="Saved drafts">
-          <div className="draft-recovery-heading">
-            <h3>Saved drafts</h3>
-            <button
-              type="button"
-              onClick={() => void loadDrafts(draftCursor ?? undefined)}
-              disabled={draftLoading}
-            >
-              Refresh
-            </button>
-          </div>
-          {draftError ? (
-            <p role="alert" className="draft-recovery-error">
-              Couldn't read the saved drafts.
-            </p>
-          ) : null}
-          {draftLoading && !draftPage ? <Loading>Loading…</Loading> : null}
-          {draftPage?.drafts.length === 0 ? <p>No saved drafts.</p> : null}
-          {draftPage?.drafts.length ? (
-            <ul className="draft-recovery-list">
-              {draftPage.drafts.map((draft) => (
-                <li key={draft.key}>
-                  <span className="draft-recovery-id" title={draft.key}>
-                    {draft.key === "new" ? "New conversation" : draft.key.slice(0, 8)}
-                  </span>
-                  <span className="draft-recovery-meta">
-                    {time(draft.saved_at)} · {draft.bytes.toLocaleString("en-US")} B
-                  </span>
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    aria-label={`Restore text from draft ${draft.key}`}
-                    onClick={() => void restoreDraft(draft.key, draft.revision)}
-                  >
-                    Restore text
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <div className="draft-recovery-pages">
-            {draftCursor ? (
-              <button type="button" disabled={draftLoading} onClick={() => void loadDrafts()}>
-                First page
-              </button>
-            ) : null}
-            {draftPage?.next_after ? (
-              <button
-                type="button"
-                disabled={draftLoading}
-                onClick={() => void loadDrafts(draftPage.next_after ?? undefined)}
-              >
-                Next page
-              </button>
-            ) : null}
-          </div>
-        </section>
-
         <section aria-label="Send history">
           <div className="draft-recovery-heading">
-            <h3>Send history</h3>
+            <h3>Submitted messages</h3>
             <button
               type="button"
               onClick={() => void loadCommands(commandCursor ?? undefined)}

@@ -20,6 +20,7 @@ from viki_agent.api_json import failure as _failure
 from viki_agent.api_json import json_response as _json
 from viki_agent.media.assets import AssetDownload, AssetError, AssetService
 from viki_agent.media.avatars import AVATAR_SOURCE_BYTES
+from viki_agent.media.document_text import MAX_DOCUMENT, extract_text
 from viki_agent.turn_input import (
     CLAUDE_MAX_ATTACHMENT_BYTES,
     CLAUDE_MAX_DIMENSION,
@@ -262,6 +263,25 @@ def asset_routes(
 
         return await intake(request, work)
 
+    async def document(request: Request) -> Response:
+        async def work(_permit: _MutationPermit) -> Response:
+            name = _name(request)
+            size = _length(request, MAX_DOCUMENT)
+            data = bytearray()
+            async for chunk in request.stream():
+                if len(data) + len(chunk) > MAX_DOCUMENT:
+                    return _failure("too_large", "Choose a document up to 10 MiB.", 413)
+                data.extend(chunk)
+            if size is not None and size != len(data):
+                raise AssetError("incomplete")
+            try:
+                text = await run_sync(extract_text, name, bytes(data))
+            except ValueError:
+                return _failure("no_text", "No readable text. Try a smaller text export.", 422)
+            return _json({"text": text}, 200)
+
+        return await intake(request, work)
+
     async def relink(request: Request) -> Response:
         async def work(permit: _MutationPermit) -> Response:
             await tracked(
@@ -381,6 +401,7 @@ def asset_routes(
 
     return [
         Route("/api/v2/assets", upload, methods=["POST"]),
+        Route("/api/v2/document-text", document, methods=["POST"]),
         Route("/api/v2/attachment-capabilities", attachment_capabilities, methods=["GET"]),
         Route("/api/v2/assets/{asset_id}", read, methods=["GET"]),
         Route("/api/v2/assets/{asset_id}/remove", remove, methods=["POST"]),

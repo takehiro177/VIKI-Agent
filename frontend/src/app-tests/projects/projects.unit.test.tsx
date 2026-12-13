@@ -813,7 +813,7 @@ test("AC-1, AC-7: the App menu's Switch vault opens Settings › Vault, with no 
   expect(screen.queryByRole("checkbox")).toBeNull();
 });
 
-test("AC-2: the project page's Settings tab holds Trust, Share, Remove and Open in VS Code", async () => {
+test("AC-2: the project page's Settings tab holds Trust, Share and Remove without an editor handoff", async () => {
   const { viki, shell } = mount();
   const openCode = vi.spyOn(viki.actions, "openCode").mockImplementation(() => {});
   await settled();
@@ -832,12 +832,8 @@ test("AC-2: the project page's Settings tab holds Trust, Share, Remove and Open 
     within(screen.getByRole("region", { name: "app" })).getByText("Shared with vault chats"),
   ).toBeTruthy();
 
-  await click(
-    within(screen.getByRole("region", { name: "app" })).getByRole("button", {
-      name: "Open in VS Code",
-    }),
-  );
-  expect(openCode).toHaveBeenCalledWith(CODE_ID, "", null);
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
+  expect(openCode).not.toHaveBeenCalled();
 });
 
 test("AC-2: Trust this project lands on the project's Settings tab with its trust button focused", async () => {
@@ -1055,9 +1051,7 @@ test.each([
     const work = await railTab("Work");
     expect(within(work).queryByRole("region", { name: "fix-login" })).toBeNull();
     const files = await railTab("Files");
-    const project = within(files).getByRole("button", { name: "Project" });
-    expect(project.getAttribute("aria-disabled")).toBe("true");
-    expect(project.getAttribute("title")).toBe("This chat has no project.");
+    expect(within(files).queryByRole("button", { name: "Project" })).toBeNull();
   },
   30_000,
 );
@@ -1111,15 +1105,15 @@ test("AC-10: a main-checkout chat's row offers New chat in main checkout; a vaul
   expect(screen.queryByRole("menuitem", { name: /^New chat in/ })).toBeNull();
 });
 
-test("AC-12: a ready worktree's page opens it in VS Code by its id", async () => {
+test("AC-12: a ready worktree stays in the window", async () => {
   const { viki } = mount();
   const openCode = vi.spyOn(viki.actions, "openCode").mockImplementation(() => {});
   await settled();
   await openWorktreePage();
   focusSkipsInert();
   await click(screen.getByRole("button", { name: "More" }));
-  await click(screen.getByRole("menuitem", { name: "Open in VS Code" }));
-  expect(openCode).toHaveBeenCalledWith(CODE_ID, "", null, WORKTREE_ID);
+  expect(screen.queryByRole("menuitem", { name: "Open in VS Code" })).toBeNull();
+  expect(openCode).not.toHaveBeenCalled();
 });
 
 test("AC-12: a Bot copy worktree's page offers no Open in VS Code", async () => {
@@ -1285,10 +1279,10 @@ test("AC-12: a Bot-made worktree page offers no Open in VS Code, even without a 
   expect(await moreItems()).not.toContain("Open in VS Code");
 });
 
-test("AC-12: a trusted project's ready worktree page still offers Open in VS Code", async () => {
+test("AC-12: a trusted project's ready worktree page omits external editors", async () => {
   mount();
   await settled();
-  expect(await moreItems()).toContain("Open in VS Code");
+  expect(await moreItems()).not.toContain("Open in VS Code");
 });
 
 test("AC-10: a removed worktree's chat row offers no New chat in this worktree", async () => {

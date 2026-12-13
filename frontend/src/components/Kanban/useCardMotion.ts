@@ -1,0 +1,46 @@
+import { useLayoutEffect, useRef } from "react";
+
+interface Position {
+  lane: string;
+  left: number;
+  top: number;
+}
+
+/** Compare card positions relative to the board. A scroll or a window resize
+ * alone must not animate the board. A new vault owns a fresh set of positions. */
+export function useCardMotion(workspace: string, items: unknown) {
+  const host = useRef<HTMLDivElement>(null);
+  const prior = useRef<{ workspace: string; positions: Map<string, Position> } | null>(null);
+  useLayoutEffect(() => {
+    const board = host.current;
+    if (!board || !items) {
+      prior.current = null;
+      return;
+    }
+    const previous = prior.current?.workspace === workspace ? prior.current.positions : null;
+    const origin = board.getBoundingClientRect();
+    const reduced =
+      document.documentElement.dataset.motion === "reduce" ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const next = new Map<string, Position>();
+    for (const card of board.querySelectorAll<HTMLElement>("[data-card][data-lane]")) {
+      const { card: ref, lane } = card.dataset;
+      if (!ref || !lane) continue;
+      const rect = card.getBoundingClientRect();
+      const left = rect.left - origin.left;
+      const top = rect.top - origin.top;
+      next.set(ref, { lane, left, top });
+      const from = previous?.get(ref);
+      if (!from || from.lane === lane || reduced || !card.animate) continue;
+      card.animate(
+        [
+          { transform: `translate(${from.left - left}px, ${from.top - top}px)`, zIndex: 1 },
+          { transform: "translate(0, 0)", zIndex: 1 },
+        ],
+        { duration: 300, easing: "cubic-bezier(.2,.8,.2,1)" },
+      );
+    }
+    prior.current = { workspace, positions: next };
+  }, [items, workspace]);
+  return host;
+}

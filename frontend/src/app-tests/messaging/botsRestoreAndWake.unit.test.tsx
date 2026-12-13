@@ -15,6 +15,7 @@ import {
   fakeShellApi,
   settingsFixture,
 } from "../../testShell";
+import { restoreSend } from "../restoreSend";
 import {
   BOT,
   bot,
@@ -680,12 +681,6 @@ test("a delayed reload handoff cannot replace a different conversation selected 
 test("a deliberate new message box cancels delayed Bot restoration without starting a provider turn", async () => {
   sessionStorage.setItem("viki.selected", SESSION);
   const durable = fakeDurable();
-  durable.drafts.set("new", {
-    key: "new",
-    revision: 1,
-    text: "My new conversation draft",
-    saved_at: STAMP,
-  });
   const { bots, socket } = setup({ durable });
   let resolve!: (value: {
     bot_id: string;
@@ -700,12 +695,7 @@ test("a deliberate new message box cancels delayed Bot restoration without start
   );
   await settled();
   expect(bots.chat).toHaveBeenCalledTimes(1);
-  const drafts = screen
-    .getByText("Drafts and send history")
-    .closest("details") as HTMLDetailsElement;
-  drafts.open = true;
-  await act(async () => fireEvent(drafts, new Event("toggle")));
-  await click("Restore text from draft new");
+  await restoreSend(durable, "My new conversation draft");
   await act(async () => resolve({ bot_id: BOT, state_revision: 1, preview: prepared }));
   expect(sessionStorage.getItem("viki.selected")).toBeNull();
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveProperty(

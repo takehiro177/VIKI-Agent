@@ -100,14 +100,14 @@ export const catalog = defineCatalog({
       "That folder already holds something, or is already registered as a vault.",
     "onboarding.create.open_existing_button": "Open as an existing folder",
 
-    "onboarding.open.path_label": "Folder path",
+    "onboarding.open.path_label": "Vault folder",
     "onboarding.open.submit": "Open",
     "onboarding.open.registered_readonly": "This folder is registered as read-only.",
 
     "onboarding.select.selecting": "Selecting…",
-    "onboarding.select.restart_required": "Switches on the next launch.",
+    "onboarding.select.restart_required": "Switching vaults…",
     "onboarding.select.failed_registered":
-      "The vault is registered. To use it on the next launch, select it from Settings › Vault.",
+      "The vault is registered. Select it in Settings › Vault to try again.",
     "onboarding.select.go_to_workspaces": "Go to the Vault page",
 
     "field.example_path": "D:\\VIKI\\Vaults\\My notes",
@@ -115,13 +115,9 @@ export const catalog = defineCatalog({
     "field.example_path_linux": "/home/you/VIKI/Vaults/My notes",
 
     "onboarding.picker.browse": "Browse…",
-    "onboarding.picker.reason.unsupported":
-      "This computer can't show a folder picker, so type the path.",
-    "onboarding.picker.reason.no_program":
-      "Install zenity or kdialog to pick folders, or type the path.",
-    "onboarding.picker.reason.no_display":
-      "No display is available for a folder picker, so type the path.",
-    "onboarding.picker.reason.unknown":
-      "The folder picker isn't available right now, so type the path.",
+    "onboarding.picker.reason.unsupported": "This computer can't show a folder picker.",
+    "onboarding.picker.reason.no_program": "Install zenity or kdialog to pick folders.",
+    "onboarding.picker.reason.no_display": "No display is available for a folder picker.",
+    "onboarding.picker.reason.unknown": "The folder picker isn't available right now.",
   },
 });

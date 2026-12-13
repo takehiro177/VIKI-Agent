@@ -482,7 +482,12 @@ export function parseLauncher(value: unknown): LauncherView | null {
 
 function heldBackRow(value: unknown): value is HeldBackRow {
   return (
-    exact(value, ["episode_id", "created_at", "candidate", "level", "reason", "why", "feedback"]) &&
+    exactBesides(
+      value,
+      ["episode_id", "created_at", "candidate", "level", "reason", "why", "feedback"],
+      ["context"],
+    ) &&
+    (!("context" in value) || text(value.context, MAX_TEXT)) &&
     uuid(value.episode_id) &&
     stamp(value.created_at) &&
     candidateName(value.candidate) &&
@@ -1377,7 +1382,12 @@ function dataCursor(value: unknown, idIsKey: boolean): boolean {
 
 function dataDecisionRow(value: unknown): value is DataDecisionRow {
   return (
-    exact(value, ["id", "at", "entry", "topic", "level", "policy", "answer", "kept"]) &&
+    exactBesides(
+      value,
+      ["id", "at", "entry", "topic", "level", "policy", "answer", "kept"],
+      ["context"],
+    ) &&
+    (!("context" in value) || text(value.context, MAX_TEXT)) &&
     uuid(value.id) &&
     stamp(value.at) &&
     oneOf(value.entry, ["decision", "report"]) &&
@@ -1391,7 +1401,12 @@ function dataDecisionRow(value: unknown): value is DataDecisionRow {
 
 function dataSuggestionRow(value: unknown): value is DataSuggestionRow {
   return (
-    exact(value, ["id", "at", "created_at", "title", "topic", "state", "level", "kept"]) &&
+    exactBesides(
+      value,
+      ["id", "at", "created_at", "title", "topic", "state", "level", "kept"],
+      ["context"],
+    ) &&
+    (!("context" in value) || text(value.context, MAX_TEXT)) &&
     itemKey(value.id) &&
     stamp(value.at) &&
     stamp(value.created_at) &&

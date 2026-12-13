@@ -353,7 +353,7 @@ test("an idea card shows its quoted note under Why now and one button per step, 
   const { container, onAction } = mount(item);
   expect(container.textContent).toContain(`Why now: ${item.why}`);
   const labels = [...container.querySelectorAll(".dloop-item-action")].map((el) => el.textContent);
-  expect(labels).toEqual(["Open in Code", "Draft it in this chat", "Prepare a plan"]);
+  expect(labels).toEqual(["Open project", "Draft it in this chat", "Prepare a plan"]);
   fireEvent.click(screen.getByRole("button", { name: "Prepare a plan" }));
   expect(onAction).toHaveBeenCalledWith(actions[2]);
 });

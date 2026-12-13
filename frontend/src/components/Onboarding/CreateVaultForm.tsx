@@ -15,7 +15,6 @@ import {
   ShellApiError,
 } from "../../clients/app/shellApi";
 import { errorText, t } from "../../i18n/t";
-import { EXAMPLE_PATH_KEY, platformKind } from "../../platform";
 import type { ShellStore } from "../../state/shell";
 import { isComposingKeydown, PathForm } from "./PathForm";
 import { StarterChoice, type StarterTemplate } from "./StarterChoice";
@@ -356,7 +355,6 @@ export function CreateVaultForm({
         error={
           refusal?.kind === "field" && refusal.field === "folder" ? refusal.message : undefined
         }
-        exampleText={t(EXAMPLE_PATH_KEY[platformKind()])}
         disabled={submitting}
       />
 

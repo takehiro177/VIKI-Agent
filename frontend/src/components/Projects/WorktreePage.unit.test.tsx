@@ -548,12 +548,11 @@ describe("chats", () => {
 
 describe("⋯ More", () => {
   test("offers what the app provided, in order", async () => {
-    setup({ onOpenTerminal: vi.fn(), onOpenInVsCode: vi.fn(), onRemove: vi.fn() });
+    setup({ onOpenTerminal: vi.fn(), onRemove: vi.fn() });
     await settle();
     openMore();
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "Open terminal",
-      "Open in VS Code",
       "Copy path",
       "Update from base",
       "Remove worktree…",
@@ -569,17 +568,14 @@ describe("⋯ More", () => {
 
   test("each item calls its own callback", async () => {
     const onOpenTerminal = vi.fn();
-    const onOpenInVsCode = vi.fn();
     const onRemove = vi.fn();
-    setup({ onOpenTerminal, onOpenInVsCode, onRemove });
+    setup({ onOpenTerminal, onRemove });
     await settle();
     openMore();
     fireEvent.click(screen.getByRole("menuitem", { name: "Open terminal" }));
     expect(onOpenTerminal).toHaveBeenCalledTimes(1);
     openMore();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Open in VS Code" }));
-    expect(onOpenInVsCode).toHaveBeenCalledTimes(1);
-    openMore();
+    expect(screen.queryByRole("menuitem", { name: "Open in VS Code" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "Remove worktree…" }));
     expect(onRemove).toHaveBeenCalledTimes(1);
     expect(onOpenTerminal).toHaveBeenCalledTimes(1);

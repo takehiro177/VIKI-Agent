@@ -21,6 +21,7 @@ import type { Envelope, EventMap, ModelOption } from "../../protocol";
 import { createViki } from "../../state/viki";
 import { fakeDurable } from "../../testDurable";
 import { capabilitiesFixture, fakeShellApi, settingsFixture } from "../../testShell";
+import { restoreSend } from "../restoreSend";
 
 afterEach(() => {
   cleanup();
@@ -126,6 +127,7 @@ function notFound(): Promise<never> {
 /** App with both clients; every chat reads DEFAULTS until a test answers otherwise. */
 function renderApp({
   inspect = notFound,
+  tabs = false,
   sessions = [],
   customDefault = false,
   billingBlocked = false,
@@ -133,6 +135,7 @@ function renderApp({
   accounts = false,
 }: {
   inspect?: ProfileLaunchApi["inspect"];
+  tabs?: boolean;
   sessions?: string[];
   customDefault?: boolean;
   billingBlocked?: boolean;
@@ -192,6 +195,9 @@ function renderApp({
           sessions: sessions.map((session_id) => sessionRow({ session_id, title: session_id })),
         })}
         durable={durable}
+        {...(tabs
+          ? { organization: { list: async () => [], patch: vi.fn(), remove: vi.fn() } }
+          : {})}
         {...(accounts
           ? {
               shell: fakeShellApi({
@@ -574,10 +580,7 @@ test("with nothing held, Send opens the chat at once and writes nothing", async 
   viki.client.close();
 });
 
-/** A closed chat picked from "Other drafts in this window" must not become a held-pick new chat —
- * this window never minted it as new, and its commit could only ever be refused (the server answers 409
- * for an id that already has a transcript). */
-test("a closed chat's key picked from the drafts list offers no chip, and Send opens it at once", async () => {
+test("a closed chat retains its text and stored preference when reopened from the session list", async () => {
   const ROW2 = "44444444-4444-4444-8444-444444444444";
   const stored: ChatPrefs = { model: "sonnet", effort: "max" };
   const { container, viki, socket, get, save } = renderApp({ sessions: [ROW, ROW2] });
@@ -591,109 +594,56 @@ test("a closed chat's key picked from the drafts list offers no chip, and Send o
   });
   await openRow(container, ROW2);
 
-  const draftButton = await waitFor(() => {
-    const found = [...container.querySelectorAll<HTMLButtonElement>(".local-drafts button")].find(
-      (b) => b.textContent?.includes(ROW.slice(0, 8)),
-    );
-    if (!found) throw new Error("no drafts-list entry yet");
-    return found;
-  });
-  fireEvent.click(draftButton);
-
-  // The closed chat is now the new-chat key, but this window never minted it as new: HEAD's
-  // behaviour applies instead — no pre-start chip, and Send just reopens it on its stored prefs.
+  expect(container.querySelector(".local-drafts")).toBeNull();
+  await openRow(container, ROW);
   await waitFor(() => expect(composerBox(container).value).toBe("draft for the closed chat"));
-  expect(chipText(container)).toBeNull();
-
-  const opensBeforeSend = opens(socket, ROW).length; // 1: the original openRow, before it closed
+  await waitFor(() => expect(chipText(container)).toBe("Sonnet · max ▾"));
+  const opened = opens(socket, ROW).length;
   fireEvent.keyDown(composerBox(container), { key: "Enter" });
-  expect(opens(socket, ROW)).toHaveLength(opensBeforeSend + 1); // no await stood before the reopen
+  expect(opens(socket, ROW)).toHaveLength(opened);
   expect(save).not.toHaveBeenCalled();
   viki.client.close();
 });
 
-/** A key this window minted as new and never sent keeps the held-pick chip even after the user
- * moves on to a different chat and picks it again from the drafts list. */
-test("a never-sent key this window minted still shows the pre-start chip when picked again", async () => {
+test("new sessions retain independent pre-start picks without a list of unfinished chats", async () => {
   const { container, viki, get } = renderApp();
   await waitFor(() => expect(chipText(container)).toBe("Default (recommended) · high ▾"));
-  const firstKey = get.mock.calls[0]?.[0] as string;
+  const firstKey = get.mock.calls[0]?.[0];
   fireEvent.change(composerBox(container), { target: { value: "never sent" } });
-
   const newSessionButton = container.querySelector<HTMLButtonElement>(
     '[data-region="new-session"]',
   );
   if (!newSessionButton) throw new Error("no New session button");
-  fireEvent.click(newSessionButton); // opens a second, live chat; the first stays a draft
-
-  const draftButton = await waitFor(() => {
-    const found = [...container.querySelectorAll<HTMLButtonElement>(".local-drafts button")].find(
-      (b) => b.textContent?.includes(firstKey.slice(0, 8)),
-    );
-    if (!found) throw new Error("no drafts-list entry yet");
-    return found;
-  });
-  fireEvent.click(draftButton); // back to the first, never-sent key
-
-  await waitFor(() => expect(composerBox(container).value).toBe("never sent"));
-  await waitFor(() => expect(chipText(container)).toBe("Default (recommended) · high ▾"));
+  fireEvent.click(newSessionButton);
+  await waitFor(() => expect(composerBox(container).value).toBe(""));
+  await waitFor(() => expect(get.mock.calls.at(-1)?.[0]).not.toBe(firstKey));
+  expect(container.querySelector(".local-drafts")).toBeNull();
+  expect(screen.queryByText("never sent")).toBeNull();
   viki.client.close();
 });
 
-/** The other half of the fix above: a key this window minted and then started (handleSend drops
- * it from mintedRef on send) must not regain the held-pick chip if its draft is later picked
- * again from the drafts list — it already has a transcript, so a commit could only be refused. */
-test("a chat this window started gets no held-pick chip when its draft is picked from the drafts list", async () => {
-  const ROW2 = "44444444-4444-4444-8444-444444444444";
-  const { container, viki, get } = renderApp({ sessions: [ROW2] });
+test("a started chat keeps its text on return, without creating a new pre-start pick", async () => {
+  const { container, viki, get, socket } = renderApp({ sessions: [ROW], tabs: true });
   await waitFor(() => expect(chipText(container)).toBe("Default (recommended) · high ▾"));
   const key = get.mock.calls[0]?.[0] as string;
-
   typeAndSend(container, "hi");
   await waitFor(() => expect(composerBox(container).value).toBe(""));
+  act(() => socket.receive(started(key, 1)));
   fireEvent.change(composerBox(container), { target: { value: "second draft" } });
-  await act(async () => {
-    await viki.actions.closeSession(key);
-  });
-  await openRow(container, ROW2);
-
-  const draftButton = await waitFor(() => {
-    const found = [...container.querySelectorAll<HTMLButtonElement>(".local-drafts button")].find(
-      (b) => b.textContent?.includes(key.slice(0, 8)),
-    );
-    if (!found) throw new Error("no drafts-list entry yet");
-    return found;
-  });
-  fireEvent.click(draftButton);
+  await openRow(container, ROW);
+  const tab = container.querySelector<HTMLElement>(`#session-tab-${key}`);
+  if (!tab) throw new Error("missing original tab");
+  fireEvent.click(tab);
   await waitFor(() => expect(composerBox(container).value).toBe("second draft"));
-
-  // A regression that left `key` in mintedRef would re-read its prefs on this tick: flush before
-  // reading the chip so that extra, asynchronous read has its chance to land.
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-  expect(chipText(container)).toBeNull();
+  expect(chipText(container)).toBe("Sonnet 5 · max ▾");
   viki.client.close();
 });
 
-/** restoreText mints a fresh key and marks it held-pick eligible (mintedRef.add): reaching it
- * through the app's own draft-recovery UI must show the pre-start chip on that fresh key. */
-test("a draft restored from Drafts and send history gets a freshly minted key with the pre-start chip", async () => {
+test("text restored from send history gets a freshly minted key with the pre-start chip", async () => {
   const { container, viki, durable } = renderApp();
   await waitFor(() => expect(chipText(container)).toBe("Default (recommended) · high ▾"));
 
-  durable.drafts.set("recovered-draft", {
-    key: "recovered-draft",
-    revision: 1,
-    text: "recovered text",
-    saved_at: "2026-09-14T00:00:00.000Z",
-  });
-  fireEvent.click(screen.getByText("Drafts and send history"));
-  await waitFor(() => expect(screen.getByLabelText("Saved drafts")).toBeTruthy());
-  const restoreButton = await screen.findByLabelText("Restore text from draft recovered-draft");
-  fireEvent.click(restoreButton);
-
+  await restoreSend(durable, "recovered text");
   await waitFor(() => expect(composerBox(container).value).toBe("recovered text"));
   await waitFor(() => expect(chipText(container)).toBe("Default (recommended) · high ▾"));
   viki.client.close();
@@ -745,15 +695,7 @@ test("a delayed first send preserves a freshly restored new draft", async () => 
     pick(container, "Sonnet");
     typeAndSend(container, "message A");
     await act(async () => Promise.resolve());
-    durable.drafts.set("recovered-draft", {
-      key: "recovered-draft",
-      revision: 1,
-      text: "fresh new draft",
-      saved_at: "2026-09-14T00:00:00.000Z",
-    });
-    await act(async () => fireEvent.click(screen.getByText("Drafts and send history")));
-    const restore = await screen.findByLabelText("Restore text from draft recovered-draft", {});
-    await act(async () => fireEvent.click(restore));
+    await restoreSend(durable, "fresh new draft");
     const current = composerBox(container);
     expect(current.value).toBe("fresh new draft");
     current.focus();

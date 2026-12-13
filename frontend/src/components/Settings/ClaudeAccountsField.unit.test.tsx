@@ -1,7 +1,16 @@
 /** Settings › Chat's Claude accounts: the list, Add with its client-side checks, Remove, Sign in
  * for the accounts this launch runs, and (through DocumentPage) the server's field code under the
  * row. */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render as renderView,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
 import {
@@ -12,9 +21,33 @@ import {
   ShellApiError,
 } from "../../clients/app/shellApi";
 import { settingsFixture } from "../../testShell";
+import { FolderPickerContext } from "../Onboarding/FolderPicker";
 import { ClaudeAccountsField } from "./ClaudeAccountsField";
 import { ACCOUNTS_KEY } from "./claudeAccounts";
 import { DocumentPage } from "./DocumentPage";
+
+let selectedFolder = "";
+function render(view: ReactElement) {
+  return renderView(view, {
+    wrapper: ({ children }) => (
+      <FolderPickerContext.Provider
+        value={{
+          status: { available: true, multiple: false, reason: null },
+          pick: async () => [selectedFolder],
+        }}
+      >
+        {children}
+      </FolderPickerContext.Provider>
+    ),
+  });
+}
+
+async function chooseFolder(path: string) {
+  selectedFolder = path;
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
+  });
+}
 
 afterEach(() => {
   cleanup();
@@ -60,9 +93,9 @@ function written(
   return JSON.parse(update(current));
 }
 
-function fill(label: string, folder: string): void {
+async function fill(label: string, folder: string): Promise<void> {
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: label } });
-  fireEvent.change(screen.getByLabelText("Folder"), { target: { value: folder } });
+  await chooseFolder(folder);
   fireEvent.click(screen.getByRole("button", { name: "Add account" }));
 }
 
@@ -83,10 +116,10 @@ test("Remove writes the list without that account, in order", () => {
   expect(written(onChange)).toEqual([SAVED[1]]);
 });
 
-test("Add appends the account with a fresh id and clears once the list holds it", () => {
+test("Add appends the account with a fresh id and clears once the list holds it", async () => {
   vi.spyOn(crypto, "randomUUID").mockReturnValue(NEW_ID);
   const { onChange, rerender } = renderField();
-  fill("  Side project ", "D:\\claude-side");
+  await fill("  Side project ", "D:\\claude-side");
   expect(written(onChange)).toEqual([
     ...SAVED,
     { id: NEW_ID, label: "Side project", folder: "D:\\claude-side" },
@@ -108,24 +141,22 @@ test("Add appends the account with a fresh id and clears once the list holds it"
 
 test.each([
   ["", "D:\\claude", "Enter a name."],
-  ["Side", "claude\\side", "Enter the folder's full path, starting with its drive letter."],
-  ["Side", "/home/me/claude", "Enter the folder's full path, starting with its drive letter."],
+  ["Side", "claude\\side", "Choose a folder for this account."],
+  ["Side", "/home/me/claude", "Choose a folder for this account."],
   ["Side", "c:\\CLAUDE\\WORK", "This folder is already listed."],
-])("Add refuses %j / %j before anything is sent", (label, folder, message) => {
+])("Add refuses %j / %j before anything is sent", async (label, folder, message) => {
   const { onChange } = renderField();
-  fill(label, folder);
+  await fill(label, folder);
   expect(onChange).not.toHaveBeenCalled();
   expect(screen.getByRole("alert").textContent).toBe(message);
 });
 
-test("a POSIX desktop wants a path that starts with a slash", () => {
+test("a POSIX desktop wants a path that starts with a slash", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   const { onChange } = renderField("[]");
-  fill("Side", "C:\\claude");
-  expect(screen.getByRole("alert").textContent).toBe(
-    "Enter the folder's full path, starting with /.",
-  );
-  fill("Side", "/home/me/.claude-side");
+  await fill("Side", "C:\\claude");
+  expect(screen.getByRole("alert").textContent).toBe("Choose a folder for this account.");
+  await fill("Side", "/home/me/.claude-side");
   expect(written(onChange, "[]")).toEqual([
     expect.objectContaining({ label: "Side", folder: "/home/me/.claude-side" }),
   ]);

@@ -42,7 +42,7 @@ function file(path: string, text: string, over: Partial<CodeFile> = {}): CodeFil
 }
 
 function setup(value: CodeFile) {
-  const props = { canQuote: true, onQuote: vi.fn(), onOpen: vi.fn() };
+  const props = { canQuote: true, onQuote: vi.fn() };
   return { ...render(<FileView file={value} {...props} />), props };
 }
 
@@ -145,9 +145,8 @@ test("clicking tokens and line keys retain exact quote/editor arguments without 
     [...container.querySelectorAll(".code-line-selected")].map((row) => row.textContent),
   ).toEqual(["1def greet(name):", '2\tmessage = "hello"', "3\treturn message"]);
   fireEvent.click(screen.getByRole("button", { name: "Quote in chat" }));
-  fireEvent.click(screen.getByRole("button", { name: "Open in VS Code" }));
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
   expect(props.onQuote).toHaveBeenCalledExactlyOnceWith("src/greet.py", 1, 3);
-  expect(props.onOpen).toHaveBeenCalledExactlyOnceWith(1);
   await colored();
   expect(highlight).toHaveBeenCalledTimes(1);
   expect(container.querySelector(".tok-function")).toBe(token);
@@ -155,7 +154,7 @@ test("clicking tokens and line keys retain exact quote/editor arguments without 
 });
 
 test("an inactive folder still cannot quote colored lines", async () => {
-  const props = { canQuote: false, onQuote: vi.fn(), onOpen: vi.fn() };
+  const props = { canQuote: false, onQuote: vi.fn() };
   const { container } = render(
     <FileView file={file("greet.py", "def greet(): pass")} {...props} />,
   );
@@ -238,5 +237,4 @@ test("unmount aborts pending coloring and ignores its later result", async () =>
   });
   expect(container.childNodes).toHaveLength(0);
   expect(props.onQuote).not.toHaveBeenCalled();
-  expect(props.onOpen).not.toHaveBeenCalled();
 });

@@ -10,19 +10,13 @@
   min-inline-size: 0;
   margin-inline: 0;
   display: grid;
-  /* auto, not 1fr: equal quarters of the 207px container cut "This chat" to "This …". */
-  grid-template-columns: repeat(4, minmax(0, auto));
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
   gap: 2px;
   margin-top: 16px;
   padding: 1px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--g1);
-}
-
-.explorer-seg-cell {
-  display: block;
-  min-width: 0;
 }
 
 .explorer-seg {
@@ -50,17 +44,6 @@
 .explorer-seg[aria-pressed="true"] {
   background: var(--fill-hi);
   color: var(--t0);
-}
-
-/* Dimmed, not `disabled`: the button keeps hover and focus, so its reason (the title) still shows. */
-.explorer-seg[aria-disabled="true"] {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-/* The words behind a dimmed view, shown while it is hovered or focused. */
-.explorer-reason {
-  color: var(--t3);
 }
 
 .explorer-tools {
@@ -231,7 +214,8 @@ button.explorer-row:disabled {
   box-sizing: border-box;
   width: 7px;
   height: 7px;
-  border: 1.5px solid var(--t2);
+  --read-mark: var(--label-blue);
+  border: 1.5px solid var(--read-mark);
   border-radius: 50%;
 }
 

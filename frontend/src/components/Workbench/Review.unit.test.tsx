@@ -572,7 +572,7 @@ describe("the entries", () => {
     ]);
     expect(screen.getAllByText("Modified")).toHaveLength(2);
     expect(screen.getByText("Added")).toBeTruthy();
-    expect(screen.getByText("Binary file: commit it in a terminal or VS Code.")).toBeTruthy();
+    expect(screen.getByText("Binary file: commit it in a terminal.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "src/a.ts" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "logo.png" })).toBeNull();
   });

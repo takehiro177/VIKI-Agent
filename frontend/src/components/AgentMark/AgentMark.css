@@ -90,3 +90,8 @@
     border: 1px solid CanvasText;
   }
 }
+
+/* Codex ships a single light-on-black icon. Give its edge contrast on dark surfaces. */
+html:not([data-theme="light"]) .agent-icon[src$="/codex.svg"] {
+  filter: invert(1);
+}

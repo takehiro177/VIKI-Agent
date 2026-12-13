@@ -60,6 +60,7 @@ interface HandsFreeFinal {
 
 export interface ComposerProps {
   activity?: ComposerActivity;
+  quietWhenIdle?: boolean;
   /** Rendered in `.composer-activity`, in place of the `ActivityOrb`. Omitted, the orb renders
    * as it always has. */
   activityLead?: ReactNode;
@@ -107,6 +108,14 @@ export interface ComposerProps {
   /** Rendered first inside `.composer-actions`, ahead of `mcpControl`. Omitted, nothing renders
    * here. */
   recipient?: ReactNode;
+  suggestions?:
+    | {
+        id: string;
+        activeId: string;
+        menu: ReactNode;
+        onKey(key: string): boolean;
+      }
+    | undefined;
   /** The ordinary chat's agent chooser, ahead of provider-specific controls. */
   agentControl?: ReactNode;
   /** Rendered inside `.composer-actions`, ahead of the model chip and after `recipient` (if
@@ -213,6 +222,7 @@ function Elapsed({ since }: { since: number }): ReactElement | null {
 
 export function Composer({
   activity,
+  quietWhenIdle,
   activityLead,
   attachmentControl,
   attachmentStrip,
@@ -239,6 +249,7 @@ export function Composer({
   lastPrompt,
   commands,
   recipient,
+  suggestions,
   agentControl,
   mcpControl,
   mcpStart,
@@ -853,6 +864,19 @@ export function Composer({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    if (
+      suggestions &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !isComposingEvent(event) &&
+      suggestions.onKey(event.key)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     // No `slashMenuOpen` guard here: when the menu is open and wants this key, SlashMenu's own
     // capture-phase listener already stopped it from reaching this handler at all (see the
     // docstring above) — so whatever arrives here is this box's to read, menu or no menu.
@@ -932,6 +956,7 @@ export function Composer({
           Waiting for the send response…
         </div>
       ) : null}
+      {suggestions?.menu}
       {slashMenuOpen && commands && (
         <SlashMenu
           commands={commands}
@@ -947,7 +972,11 @@ export function Composer({
       ) : null}
       {dictationApi ? <DictationStrip view={dictation} controls={dictationControls} /> : null}
       <div
-        className="composer-activity"
+        className={
+          quietWhenIdle && presence.state === "idle"
+            ? "composer-activity sr-only"
+            : "composer-activity"
+        }
         role="status"
         aria-label="Chat activity"
         aria-atomic="true"
@@ -1009,6 +1038,9 @@ export function Composer({
           )}
           <textarea
             ref={textareaRef}
+            aria-autocomplete={suggestions ? "list" : undefined}
+            aria-controls={suggestions?.id}
+            aria-activedescendant={suggestions?.activeId}
             className="composer-box jp"
             rows={1}
             maxLength={maxLength}

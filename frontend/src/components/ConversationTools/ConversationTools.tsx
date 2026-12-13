@@ -18,8 +18,7 @@ export interface ArchiveToolsProps {
   readonly onImport: (archive: ReadOnlyConversationArchive) => void;
   readonly api: ChatArchivesApi;
   readonly assets: AssetsApi;
-  /** The view's history read answered `transcript_missing`: the cut-selection line then leaves out
-   * Open conversation record, whose record is gone. */
+  /** Whether the current chat has already reported a missing transcript. */
   readonly recordMissing?: boolean;
 }
 
@@ -147,7 +146,7 @@ export function ArchiveTools({
       </label>
       {cutSelection ? (
         <p role="status">
-          {`A selected turn's prompt is cut short in this window, so this selection cannot be exported. Unselect that turn, or open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app${recordMissing ? "." : ", Open conversation record for an earlier conversation."}`}
+          {`A selected prompt is incomplete. Unselect that turn to export the rest. For messages sent from this app, choose Send history → Restore text${recordMissing ? "." : ". Earlier chats may be missing from Send history."}`}
         </p>
       ) : null}
       {busy ? <p role="status">Processing…</p> : null}

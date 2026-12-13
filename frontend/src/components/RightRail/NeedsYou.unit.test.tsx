@@ -308,7 +308,7 @@ test("a thread row with a resolved bot reads '<bot> needs you in <thread>'", () 
   );
   const button = container.querySelector('[data-need="thread"]') as HTMLElement;
   expect(button.querySelector(".need-title")?.textContent).toBe(
-    "Researcher needs you in Ship the rail section",
+    "Researcher needs you in # Ship the rail section",
   );
 });
 
@@ -325,7 +325,7 @@ test("a thread row with no resolved bot reads the plain fallback", () => {
   );
   const button = container.querySelector('[data-need="thread"]') as HTMLElement;
   expect(button.querySelector(".need-title")?.textContent).toBe(
-    "A Bot thread needs you: Ship the rail section",
+    "A Bot thread needs you: # Ship the rail section",
   );
 });
 
@@ -342,7 +342,7 @@ test("an empty thread title falls back to the thread view's own 'New thread'", (
   );
   const button = container.querySelector('[data-need="thread"]') as HTMLElement;
   expect(button.querySelector(".need-title")?.textContent).toBe(
-    "Researcher needs you in New thread",
+    "Researcher needs you in # New thread",
   );
 });
 

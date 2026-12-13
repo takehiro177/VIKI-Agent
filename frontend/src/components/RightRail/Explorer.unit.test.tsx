@@ -166,39 +166,10 @@ describe("the view switch", () => {
     ]);
   });
 
-  test("a view that does not apply is aria-disabled with its reason as title and description, and a click changes nothing", async () => {
-    const onChoice = vi.fn();
-    await mount({
-      views: explorerViews({ ...CHAT_ALL, bot: false }),
-      onChoice,
-    });
-    const bot = screen.getByRole("button", { name: "Bot" });
-    expect(bot.getAttribute("aria-disabled")).toBe("true");
-    expect(bot.getAttribute("title")).toBe("Only a Bot's chat has a Bot view.");
-    expect(bot).toHaveProperty("disabled", false);
-    expect(
-      screen.getByRole("button", { name: "Bot", description: "Only a Bot's chat has a Bot view." }),
-    ).toBe(bot);
-    await user.click(bot);
-    expect(onChoice).not.toHaveBeenCalled();
-  });
-
-  test("a dimmed view says its reason in words under the switch while it is hovered or focused", async () => {
-    const { container } = await mount({ views: explorerViews({ ...CHAT_ALL, bot: false }) });
-    const reason = () => container.querySelector(".explorer-reason")?.textContent ?? null;
-    expect(reason()).toBeNull();
-    const bot = screen.getByRole("button", { name: "Bot" });
-    await user.hover(bot);
-    expect(reason()).toBe("Only a Bot's chat has a Bot view.");
-    await user.unhover(bot);
-    expect(reason()).toBeNull();
-    act(() => bot.focus());
-    expect(reason()).toBe("Only a Bot's chat has a Bot view.");
-    act(() => bot.blur());
-    expect(reason()).toBeNull();
-    // A view that applies has no reason to show.
-    await user.hover(screen.getByRole("button", { name: "Vault" }));
-    expect(reason()).toBeNull();
+  test("the switch offers only views this conversation can open", async () => {
+    await mount({ views: explorerViews({ ...CHAT_ALL, bot: false }) });
+    expect(screen.queryByRole("button", { name: "Bot" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Vault" })).toBeTruthy();
   });
 
   test("a view that applies reports the choice", async () => {
@@ -361,7 +332,8 @@ describe("marks", () => {
     await mount();
     expect(screen.getByText("changed in this chat")).toBeTruthy();
     expect(screen.getByText("read")).toBeTruthy();
-    expect(screen.getByText("M A = git")).toBeTruthy();
+    expect(screen.getByText("Modified")).toBeTruthy();
+    expect(screen.getByText("Added")).toBeTruthy();
   });
 });
 

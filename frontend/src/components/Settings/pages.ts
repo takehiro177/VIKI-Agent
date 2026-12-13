@@ -81,11 +81,10 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
   "voice.model": "chat",
   "voice.backend": "chat",
   "voice.pause_s": "chat",
-  "privacy.hide_previews": "privacy",
   "privacy.diagnostics_include_paths": "privacy",
 };
 
-/** `onboarding.completed` is written by "Set up later" and cleared by General's own button; a
+/** `onboarding.completed` is written by "Set up later"; a
  * checkbox for it would offer the user a third, contradictory way to say the same thing. The
  * routines keys belong to the Routines view; the shared notification key is controlled there and
  * by Needs you in the right rail, so no settings page shows them. The
@@ -99,8 +98,8 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
  * card, so no settings page shows them either. `updates.check` is switched on Diagnostics and
  * About's Updates card, so no settings page shows it either. `chat.claude_account_picks` is
  * written by the per-folder select on the Vault settings page, Bot settings' select and the new
- * chat's select, so no settings page shows it as a row either. `bots.manual_vaults` is switched on
- * Settings › Vault's Bots work on their own card, so no settings page shows it as a row either. */
+ * chat's select, so no settings page shows it as a row either. Legacy vault opt-outs and
+ * preview privacy preferences remain effective without controls. */
 export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "chat.llm_connections",
   "bots.hues",
@@ -110,6 +109,7 @@ export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "bots.auto_dream",
   "bots.auto_projects",
   "bots.manual_vaults",
+  "privacy.hide_previews",
   "updates.check",
   "layout.left_rail_width",
   "layout.right_rail_width",

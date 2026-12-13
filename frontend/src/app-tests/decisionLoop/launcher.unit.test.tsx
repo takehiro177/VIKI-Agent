@@ -75,6 +75,7 @@ function readySettings(effective: Record<string, unknown> = {}, read_only = fals
 function mount(
   options: {
     decisionApi?: FakeDecisionLoopApi;
+    withProjects?: boolean;
     shell?: FakeShellApi;
     contextApi?: ContextApi;
     sessions?: SessionRow[];
@@ -95,6 +96,29 @@ function mount(
       shell={shell}
       profileApi={profiles}
       {...(options.decisionApi ? { decisionApi: options.decisionApi } : {})}
+      {...(options.withProjects
+        ? {
+            codeApi: {
+              tree: pending,
+              file: pending,
+              search: pending,
+              changes: pending,
+              diff: pending,
+              save: pending,
+            },
+            rootsApi: {
+              roots: async () => ({ roots: [], truncated: false }),
+              worktrees: async () => ({ worktrees: [], truncated: false }),
+              record: pending,
+              create: pending,
+              done: pending,
+              remove: pending,
+              archives: pending,
+              cleanup: pending,
+              restore: pending,
+            },
+          }
+        : {})}
       {...(options.contextApi ? { contextApi: options.contextApi } : {})}
       {...(options.vaultApi ? { vaultApi: options.vaultApi } : {})}
       {...(options.capturesApi ? { capturesApi: options.capturesApi } : {})}
@@ -480,22 +504,19 @@ test("Open Messaging changes nothing in a build without Messaging", async () => 
   expect(pageHeading()).toBeNull();
 });
 
-test("a code_look item: Open in Code sends open.code for its folder, Take a look starts the mission", async () => {
+test("a code_look item: Open project stays inside VIKI, Take a look starts the mission", async () => {
   const api = createFakeDecisionLoopApi();
-  const { socket } = mount({ decisionApi: api });
+  const { socket } = mount({ decisionApi: api, withProjects: true });
   await settled();
   await openPanel();
   const item = examples().items.find((found) => found.candidate === "code_look");
   const open = item?.actions.find((action) => action.type === "open_code");
   if (!item || !open?.workspace_id)
     throw new Error("the example launcher lacks the code_look item");
-  await click(within(card(item.what)).getByRole("button", { name: "Open in Code" }));
+  await click(within(card(item.what)).getByRole("button", { name: "Open project" }));
   await settled();
-  expect(socket.sent).toContainEqual({
-    type: "open.code",
-    workspace_id: open.workspace_id,
-    path: "",
-  });
+  expect(socket.sent.some((frame) => frame.type === "open.code")).toBe(false);
+  expect(screen.getByRole("heading", { name: "Projects", level: 1 })).toBeTruthy();
   // The panel closes on a navigation; reopen it for the second action.
   await openPanel();
   await click(within(card(item.what)).getByRole("button", { name: "Take a look" }));
@@ -859,53 +880,41 @@ test("the weekly check card's Skip this week posts review_seen, keeps the panel 
   expect(screen.queryByText("Skip this week")).toBeNull();
 });
 
-test("VIKI's chat: the first send starts a chat, saves it and sends; Open in main window selects it", async () => {
-  const { socket, shell } = mount({ decisionApi: createFakeDecisionLoopApi() });
+test("Decision answers locally, keeps one conversation across opens and never resumes a legacy chat", async () => {
+  const savedId = "7d3b1c52-5c1e-4a43-9d55-2f0c4a1f6e10";
+  const shell = fakeShellApi({ settings: readySettings({ "decision.launcher_session": savedId }) });
+  const { socket } = mount({ decisionApi: createFakeDecisionLoopApi(), shell });
   await settled();
   const dialog = await openPanel();
-  expect(dialog.getByText("Ask VIKI anything.")).toBeTruthy();
   const box = dialog.getByRole("textbox", { name: "Message VIKI" });
   fireEvent.change(box, { target: { value: "What is due today?" } });
   await act(async () => void fireEvent.keyDown(box, { key: "Enter" }));
   await settled();
-
-  const saved = patches(shell).find((changes) =>
-    Object.hasOwn(changes as object, "decision.launcher_session"),
-  ) as Record<string, string> | undefined;
-  const id = saved?.["decision.launcher_session"] ?? "";
-  expect(id).toMatch(UUID);
+  expect(dialog.getByRole("log").textContent).toContain("10-projects/garden-planner/tasks.md");
+  act(() => {
+    fireEvent.keyDown(window, { key: "Escape" });
+  });
+  const reopened = await openPanel();
+  expect(reopened.getByRole("log").textContent).toContain("What is due today?");
   expect(
-    socket.sent.some((frame) => frame.type === "session.open" && frame.session_id === id),
-  ).toBe(true);
-  expect(socket.sent).toContainEqual(
-    expect.objectContaining({ type: "turn.send", session_id: id, text: "What is due today?" }),
-  );
-  expect(dialog.queryByText("Ask VIKI anything.")).toBeNull();
-  expect(dialog.queryByRole("alert")).toBeNull();
-
-  await click(dialog.getByRole("button", { name: "Open in main window" }));
-  await settled();
-  expect(panel()).toBeNull();
-  expect(sessionStorage.getItem("viki.selected")).toBe(id);
+    socket.sent.some((frame) => frame.type === "turn.send" || frame.type === "session.open"),
+  ).toBe(false);
+  expect(patches(shell)).toEqual([]);
 });
 
-test("VIKI's chat reopens the saved chat, and New conversation clears it", async () => {
-  const savedId = "7d3b1c52-5c1e-4a43-9d55-2f0c4a1f6e10";
-  const shell = fakeShellApi({
-    settings: readySettings({ "decision.launcher_session": savedId }),
-  });
-  const { socket } = mount({ decisionApi: createFakeDecisionLoopApi(), shell });
+test("Decision's local conversation proposes a real setting and opens its controls", async () => {
+  const { shell } = mount({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
-  expect(socket.sent.some((frame) => frame.session_id === savedId)).toBe(false);
   const dialog = await openPanel();
-  expect(
-    socket.sent.some((frame) => frame.type === "session.open" && frame.session_id === savedId),
-  ).toBe(true);
-  expect(dialog.queryByText("Ask VIKI anything.")).toBeNull();
-  await click(dialog.getByRole("button", { name: "New conversation" }));
+  await click(dialog.getByRole("button", { name: "Fewer nudges" }));
+  expect(patches(shell)).toEqual([]);
+  await click(dialog.getByRole("button", { name: "Apply change" }));
+  expect(patches(shell)).toEqual([{ "decision.nudges_per_hour": 1 }]);
+  await click(dialog.getByRole("button", { name: "Notification settings" }));
   await settled();
-  expect(patches(shell)).toEqual([{ "decision.launcher_session": "" }]);
-  expect(dialog.getByText("Ask VIKI anything.")).toBeTruthy();
+  expect(panel()).toBeNull();
+  expect(pageHeading()).toBeTruthy();
+  expect(document.querySelector("#reach-body")?.hasAttribute("hidden")).toBe(false);
 });
 
 test("See what was sent opens Context & loadout on its Decision tab", async () => {
@@ -1307,7 +1316,7 @@ test("moving the launcher saves layout.launcher, and only while settings are wri
   expect(patches(readOnly)).toEqual([]);
 });
 
-// --- the 100px launcher, the panel's saved size, and Alt+V wired into App ---
+// --- the 56px launcher, the panel's saved size, and Alt+V wired into App ---
 
 test("the launcher carries aria-keyshortcuts for Alt+V", async () => {
   mount({ decisionApi: createFakeDecisionLoopApi() });
@@ -1315,7 +1324,7 @@ test("the launcher carries aria-keyshortcuts for Alt+V", async () => {
   expect(launcher()?.getAttribute("aria-keyshortcuts")).toBe("Alt+V");
 });
 
-test("the panel opens beside the 100px launcher at its default position and size", async () => {
+test("the panel opens beside the 56px launcher at its default position and size", async () => {
   vi.stubGlobal("innerWidth", 1024);
   vi.stubGlobal("innerHeight", 900);
   mount({ decisionApi: createFakeDecisionLoopApi() });
@@ -1324,7 +1333,7 @@ test("the panel opens beside the 100px launcher at its default position and size
   const dialog = panel();
   if (!dialog) throw new Error("no panel");
   expect(dialog.style.left).toBe("624px");
-  expect(dialog.style.top).toBe("136px");
+  expect(dialog.style.top).toBe("180px");
   expect(dialog.style.width).toBe("380px");
   expect(dialog.style.height).toBe("480px");
 });
@@ -1339,7 +1348,7 @@ test("a saved layout.launcher_panel size places and sizes the panel", async () =
   const dialog = panel();
   if (!dialog) throw new Error("no panel");
   expect(dialog.style.left).toBe("504px");
-  expect(dialog.style.top).toBe("56px");
+  expect(dialog.style.top).toBe("100px");
   expect(dialog.style.width).toBe("500px");
   expect(dialog.style.height).toBe("560px");
 });

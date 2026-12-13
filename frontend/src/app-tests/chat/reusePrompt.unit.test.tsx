@@ -151,7 +151,7 @@ test("Edit in a new chat refuses a cut prompt and says where the full text is", 
   expect(composerBox().value).toBe("");
   const sent = new Date(AT).toLocaleString("en-US");
   expect(document.querySelector(".composer-refusal")?.textContent).toBe(
-    `Only this window's copy of this prompt was cut short (sent ${sent}). Drafts and send history → Send history → Restore text opens the full text in a new conversation's message box.`,
+    `Only this window's copy of this prompt was cut short (sent ${sent}). Send history → Restore text opens the full text in a new conversation's message box.`,
   );
 });
 
@@ -228,7 +228,7 @@ test("Edit in a new chat refuses a cut history prompt, naming both routes with n
   fireEvent.click(screen.getByRole("menuitem", { name: "Edit in a new chat" }));
   expect(composerBox().value).toBe("");
   expect(document.querySelector(".composer-refusal")?.textContent).toBe(
-    "Only this window's copy of this prompt was cut short. Open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app, Open conversation record for an earlier conversation.",
+    "Only this window's copy of this prompt was cut short. For messages sent from this app, choose Send history → Restore text. Earlier chats may be missing from Send history.",
   );
 });
 
@@ -260,9 +260,10 @@ async function historyWholeTurn(): Promise<ReturnType<typeof fakeViki>["socket"]
   return socket;
 }
 
-test("App shows Open conversation record for a view holding a cut history turn", async () => {
+test("a cut history turn stays in the app and keeps Send history available", async () => {
   await historyCutTurn();
-  expect(screen.getByRole("button", { name: "Open conversation record" })).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Open conversation record" })).toBeNull();
+  expect(screen.getByText("Send history", { selector: "summary" })).toBeTruthy();
 });
 
 test("App shows no Open conversation record for a view whose history turn is not cut", async () => {
@@ -365,7 +366,7 @@ test("Edit in a new chat on a cut history turn drops Open conversation record on
   openTurnMenu();
   fireEvent.click(screen.getByRole("menuitem", { name: "Edit in a new chat" }));
   expect(document.querySelector(".composer-refusal")?.textContent).toBe(
-    "Only this window's copy of this prompt was cut short. Open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app.",
+    "Only this window's copy of this prompt was cut short. For messages sent from this app, choose Send history → Restore text.",
   );
 });
 
@@ -412,7 +413,7 @@ test("selecting a cut history turn for export drops Open conversation record onc
   fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Select for export" }));
   expect(
     screen.getByText(
-      "A selected turn's prompt is cut short in this window, so this selection cannot be exported. Unselect that turn, or open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app.",
+      "A selected prompt is incomplete. Unselect that turn to export the rest. For messages sent from this app, choose Send history → Restore text.",
     ),
   ).not.toBeNull();
   expect(screen.queryByText(/Open conversation record for an earlier conversation/)).toBeNull();
@@ -434,15 +435,14 @@ test("selecting another session clears a cut-prompt refusal (a live cut turn sho
   expect(document.querySelector(".composer-refusal")).toBeNull();
 });
 
-test("clicking a cut history page's Open conversation record opens that session's transcript", async () => {
+test("inspecting a cut history prompt never asks an external editor to open it", async () => {
   const socket = await historyCutTurn();
-  fireEvent.click(screen.getByRole("button", { name: "Open conversation record" }));
-  expect(
-    socket.sent.some((frame) => frame.type === "open.transcript" && frame.session_id === "s1"),
-  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /^(Send history|Find, select and export)/ }));
+  fireEvent.click(screen.getByText("Send history", { selector: "summary" }));
+  expect(socket.sent.some((frame) => frame.type === "open.transcript")).toBe(false);
 });
 
-test("a truncated snapshot plus a cut history page shows one button and no cut-prompt note", async () => {
+test("a truncated snapshot plus a cut history page keeps one history control and no duplicate cut-prompt note", async () => {
   // The cut history page lands first (as in historyCutTurn): a snapshot resets historyRequestId,
   // which would drop a history.page sent for an earlier request.
   const socket = await historyCutTurn();
@@ -456,13 +456,14 @@ test("a truncated snapshot plus a cut history page shows one button and no cut-p
       state: IDLE_STATE,
     } as unknown as Parameters<typeof socket.synchronize>[3]),
   );
-  expect(screen.getAllByRole("button", { name: "Open conversation record" })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Open conversation record" })).toBeNull();
+  expect(screen.getAllByText("Send history", { selector: "summary" })).toHaveLength(1);
   expect(
     screen.queryByText("This window cuts off part of a long sent message partway through."),
   ).toBeNull();
 });
 
-test("a cut history page then a busy older page still shows one Open conversation record button", async () => {
+test("a cut history page then a busy older page keeps one in-app history control", async () => {
   const { viki, socket } = await openSessionWithViki();
   const first = socket.sent.find((f) => f.type === "history.more") as {
     generation: string;
@@ -501,5 +502,6 @@ test("a cut history page then a busy older page still shows one Open conversatio
       data: { events: [], next_before_uuid: null, error: "busy" },
     }),
   );
-  expect(screen.getAllByRole("button", { name: "Open conversation record" })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Open conversation record" })).toBeNull();
+  expect(screen.getAllByText("Send history", { selector: "summary" })).toHaveLength(1);
 });

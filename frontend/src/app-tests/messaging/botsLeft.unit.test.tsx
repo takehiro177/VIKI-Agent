@@ -449,7 +449,7 @@ test("unfolding a Bot, its older rows and the section makes no Bots request", as
     expect(call).not.toHaveBeenCalled();
 });
 
-test("the list is read on mount, focus, a vault change and a Bot-owned row change, and never on a timer", async () => {
+test("the list is read on mount, focus, a vault change and a Bot-owned row change, and on a visible timer", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   const app = setup();
   await settled();
@@ -489,25 +489,25 @@ test("the list is read on mount, focus, a vault change and a Bot-owned row chang
     });
     await settled();
   };
-  // A new row that no Bot owns does not read the list; a Bot-owned row and a new owner each do.
+  // Twice a minute while visible, plus an extra read when a Bot owner changes.
   const plain = sessionRow({ session_id: PLAIN, title: "Plain", modified: recently() });
   app.held.rows = [plain];
   await poll();
-  expect(reads()).toBe(5);
+  expect(reads()).toBe(7);
   app.held.rows = [plain, botRow(CHAT)];
   await poll();
-  expect(reads()).toBe(6);
+  expect(reads()).toBe(10);
   app.held.rows = [{ ...plain, title: "Plain, renamed" }, botRow(CHAT)];
   await poll();
-  expect(reads()).toBe(6);
+  expect(reads()).toBe(12);
   app.held.rows = [plain, botRow(CHAT, { bot_id: SECOND })];
   await poll();
-  expect(reads()).toBe(7);
+  expect(reads()).toBe(15);
   await act(async () => {
     vi.advanceTimersByTime(600_000);
   });
   await settled();
-  expect(reads()).toBe(7);
+  expect(reads()).toBe(35);
 });
 
 test("with 64 Bots each trigger is still one request", async () => {
@@ -564,7 +564,7 @@ test("New Bot in the + menu opens the Bots page with its form, once per request"
   expect(screen.getByRole("region", { name: "New Bot" })).toBeTruthy();
 });
 
-test("the right rail has no team strip but keeps Needs you and the agents list", async () => {
+test("a Bot keeps Needs you and omits the global agents list", async () => {
   const app = setup();
   await settled();
   await openBot("Planner");
@@ -594,7 +594,7 @@ test("the right rail has no team strip but keeps Needs you and the agents list",
   await settled();
   expect(app.container.querySelector(".rail-team")).toBeNull();
   expect(app.container.querySelector(".need-open")).toBeTruthy();
-  expect(app.container.querySelector(".rail-agents")).toBeTruthy();
+  expect(app.container.querySelector(".rail-agents")).toBeNull();
 });
 
 test("the dated list holds no Bot chat, and folding Chats hides it and brings it back", async () => {
@@ -688,12 +688,17 @@ test("opening the Bots page and selecting a Bot there adds the page's own read a
   expect(app.bots.list.mock.calls.length - mounted).toBe(1);
 });
 
-test("a change on the Bots page reaches the rail's list without a focus event", async () => {
+test("a changed list reaches the Bot rail on focus", async () => {
   const app = setup();
   await settled();
   await menu("Manage Bots");
   expect(section().queryByRole("button", { name: "Open Newcomer" })).toBeNull();
-  const refresh = () => clickIn(within(window.document.body), "Refresh Bots");
+  const refresh = async () => {
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await settled();
+  };
   const before = app.bots.list.mock.calls.length;
   // An unchanged list is the page's read alone.
   await refresh();
@@ -705,19 +710,24 @@ test("a change on the Bots page reaches the rail's list without a focus event", 
   expect(app.bots.list.mock.calls.length - before).toBe(3);
 });
 
-test("with the Bots page open the rail reads on no timer and no loop", async () => {
+test("the visible Bots page supplies updates without duplicate rail polling", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   const app = setup();
   await settled();
   await menu("Manage Bots");
   app.held.bots = [planner, researcher, newcomer];
-  await clickIn(within(window.document.body), "Refresh Bots");
   const reads = app.bots.list.mock.calls.length;
   await act(async () => {
-    vi.advanceTimersByTime(600_000);
+    vi.advanceTimersByTime(30_000);
   });
   await settled();
-  expect(app.bots.list.mock.calls.length).toBe(reads);
+  expect(section().getByRole("button", { name: "Open Newcomer" })).toBeTruthy();
+  expect(app.bots.list.mock.calls.length).toBe(reads + 2);
+  await act(async () => {
+    vi.advanceTimersByTime(30_000);
+  });
+  await settled();
+  expect(app.bots.list.mock.calls.length).toBe(reads + 3);
 });
 
 test("an unavailable Bot's row opens the Bots page at that Bot and asks for no chat", async () => {

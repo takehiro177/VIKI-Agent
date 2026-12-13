@@ -141,33 +141,25 @@ def _open(app: App, ws: Any, **fields: Any) -> None:
     )
 
 
-def _resolved(app: App) -> str:
-    return (app.root / "src" / "pkg" / "a.py").resolve().as_posix()
+def _only_web_link(app: App, ws: Any) -> None:
+    ws.send_json({"type": "open.url", "url": "https://good.example"})
+    assert app.opened.get(timeout=30) == "https://good.example"
+    assert app.opened.empty()
 
 
-def test_open_code_opens_vscode_at_the_line(tmp_path: Path) -> None:
+def test_open_code_keeps_files_and_roots_in_the_app(tmp_path: Path) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
         _open(app, ws, line=12)
-        assert app.opened.get(timeout=3) == f"vscode://file/{_resolved(app)}:12"
         _open(app, ws)
-        assert app.opened.get(timeout=3) == f"vscode://file/{_resolved(app)}"
-        assert app.opened.empty()
-
-
-def test_open_code_with_an_empty_path_opens_the_root(tmp_path: Path) -> None:
-    with running(tmp_path) as app, authed(app.client) as ws:
         _open(app, ws, path="")
-        assert app.opened.get(timeout=3) == f"vscode://file/{app.root.resolve().as_posix()}"
-        assert app.opened.empty()
+        _only_web_link(app, ws)
 
 
 @pytest.mark.parametrize("line", [0, -1, 10_000_000, True, "12", 1.5])
 def test_a_bad_line_opens_nothing(tmp_path: Path, line: object) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
         _open(app, ws, line=line)
-        _open(app, ws, line=9_999_999)  # barrier
-        assert app.opened.get(timeout=3) == f"vscode://file/{_resolved(app)}:9999999"
-        assert app.opened.empty()
+        _only_web_link(app, ws)
 
 
 def test_a_refused_target_opens_nothing(tmp_path: Path) -> None:
@@ -178,9 +170,7 @@ def test_a_refused_target_opens_nothing(tmp_path: Path) -> None:
         _open(app, ws, workspace_id=app.vault_id)
         _open(app, ws, workspace_id=str(uuid.uuid4()))
         _open(app, ws, workspace_id="not-a-uuid")
-        _open(app, ws, line=3)  # barrier
-        assert app.opened.get(timeout=3) == f"vscode://file/{_resolved(app)}:3"
-        assert app.opened.empty()
+        _only_web_link(app, ws)
 
 
 def test_open_code_without_code_services_opens_nothing(tmp_path: Path) -> None:
@@ -206,33 +196,22 @@ def test_a_vault_read_route_does_not_know_a_code_folder(tmp_path: Path) -> None:
         assert response.json()["error"]["code"] == "unknown_workspace"
 
 
-def test_open_code_escapes_what_a_vscode_url_parses_specially(tmp_path: Path) -> None:
-    # VS Code splits the URL at the first "?" or "#" and percent-decodes the path, so a
-    # resolved path holding "#", "?" or "%" must reach it escaped.
+def test_open_code_does_not_resolve_even_an_existing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def record(*args: Any) -> None:
+        calls.append(args)
+
+    monkeypatch.setattr(CodeFiles, "open_target", record)
     with running(tmp_path, "C#proj") as app, authed(app.client) as ws:
         (app.root / "q#frag.txt").write_text("a\n", encoding="utf-8")
         (app.root / "x%41y.txt").write_text("b\n", encoding="utf-8")
         _open(app, ws, path="q#frag.txt", line=3)
-        first = app.opened.get(timeout=3)
         _open(app, ws, path="x%41y.txt")
-        second = app.opened.get(timeout=3)
-    assert first.endswith("C%23proj/q%23frag.txt:3")
-    assert second.endswith("C%23proj/x%2541y.txt")
-    assert "#" not in first.removeprefix("vscode://file/")
-    assert "#" not in second.removeprefix("vscode://file/")
-
-
-def test_open_code_escapes_a_question_mark_whatever_the_platform(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Resolution is stubbed (no Windows file can hold "?"), so this pins only the escaping."""
-    monkeypatch.setattr(
-        CodeFiles, "open_target", lambda self, workspace_id, ref: Path("C:/repo/a?b#c%d.txt")
-    )
-    with running(tmp_path) as app, authed(app.client) as ws:
-        _open(app, ws, line=2)
-        assert app.opened.get(timeout=3) == "vscode://file/C:/repo/a%3Fb%23c%25d.txt:2"
-        assert app.opened.empty()
+        _only_web_link(app, ws)
+    assert calls == []
 
 
 def test_the_rails_read_for_a_vault_takes_exactly_two_arguments(
@@ -273,24 +252,16 @@ def _open_tree(app: App, ws: Any, worktree_id: str, **fields: Any) -> None:
     )
 
 
-def _tree_url(app: App, worktree_id: str) -> str:
-    return f"vscode://file/{app.path(worktree_id).resolve().as_posix()}"
-
-
-def test_a_ready_worktree_of_the_project_opens_its_folder(tmp_path: Path) -> None:
+def test_a_ready_worktree_remains_in_the_app(tmp_path: Path) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
-        tree = app.worktree()
-        _open_tree(app, ws, tree)
-        assert app.opened.get(timeout=3) == _tree_url(app, tree)
-        _open(app, ws, path="")  # no worktree: the project's own folder, as before
-        assert app.opened.get(timeout=3) == f"vscode://file/{app.root.resolve().as_posix()}"
-        assert app.opened.empty()
+        _open_tree(app, ws, app.worktree())
+        _open(app, ws, path="")
+        _only_web_link(app, ws)
 
 
 @pytest.fixture
 def gate(monkeypatch: pytest.MonkeyPatch) -> queue.Queue[Path | None]:
-    """Each answer of the worktree gate: the socket dispatches messages concurrently, so a
-    refusal is proved by its own `None` here, not by a later open arriving first."""
+    """Record any unexpected attempt to resolve a legacy editor request."""
     answers: queue.Queue[Path | None] = queue.Queue()
     real = server._worktree_target  # pyright: ignore[reportPrivateUsage]
 
@@ -304,13 +275,10 @@ def gate(monkeypatch: pytest.MonkeyPatch) -> queue.Queue[Path | None]:
 
 
 def _refused(app: App, ws: Any, gate: queue.Queue[Path | None], send: list[dict[str, Any]]) -> None:
-    """Each message reaches the gate and is refused there, and nothing opens."""
     for fields in send:
         ws.send_json({"type": "open.code", "workspace_id": app.code_id, "path": "", **fields})
-        assert gate.get(timeout=3) is None, fields
-    _open(app, ws, line=4)  # nothing else was opened before this
-    assert app.opened.get(timeout=3) == f"vscode://file/{_resolved(app)}:4"
-    assert app.opened.empty()
+    _only_web_link(app, ws)
+    assert gate.empty()
 
 
 def test_another_projects_worktree_opens_nothing(
@@ -388,9 +356,7 @@ def test_a_worktree_open_names_no_file_inside_it(
             {"worktree_id": None},
         ):
             ws.send_json({"type": "open.code", "workspace_id": app.code_id, "path": "", **fields})
-        # None of those reaches the gate or the opener: the next open is the first either sees.
         _open_tree(app, ws, other)
-        assert gate.get(timeout=3) == app.path(other).resolve()
-        assert app.opened.get(timeout=3) == _tree_url(app, other)
+        _only_web_link(app, ws)
         assert gate.empty()
         assert app.opened.empty()

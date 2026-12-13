@@ -256,41 +256,18 @@ export function LearningRow({
       }
     >
       <p>
-        VIKI learns from Useful, Not useful, Stop these, opening or acting on an item, and your
-        weekly check answers. It adjusts when and how prominently suggestions appear. Your quiet
-        hours, nudges per hour, alerts, muted topics and choices about what VIKI may do stay as you
-        set them.
+        {learning.enabled
+          ? "Mark a reminder Useful to help VIKI recognize similar suggestions. Stop these mutes that topic."
+          : "Turn on learning to adjust suggestions based on your feedback."}
       </p>
-      <p>{`Learning which questions and topics matter to you requires feedback on at least ${formatNumber(
-        learning.min_labels,
-      )} Decision model decisions, including at least 3 positive and 3 negative results. Until then, VIKI adjusts only timing and how prominently suggestions appear.`}</p>
+      <p className="dloop-hint">Your quiet hours, alert limits and permissions stay as set.</p>
       {learning.since !== null ? (
         <p className="dloop-hint">{`Learning since ${calendarDate(learning.since)}`}</p>
       ) : null}
-      <div className="dloop-feedback-guide">
-        <h3>How to give feedback</h3>
-        <dl>
-          <div>
-            <dt>Useful</dt>
-            <dd>The suggestion helped you.</dd>
-          </div>
-          <div>
-            <dt>Not useful</dt>
-            <dd>Tell VIKI why: the topic, timing or information was wrong.</dd>
-          </div>
-          <div>
-            <dt>Stop these</dt>
-            <dd>Stop suggestions about that topic. You can unmute it in How VIKI may reach you.</dd>
-          </div>
-        </dl>
-      </div>
       <details className="dloop-details">
         <summary>Learning details and statistics</summary>
-        <p className="dloop-hint">
-          A feedback result records whether a decision was useful. It can come from your feedback
-          buttons, weekly check answers, or opening or acting on an item. The statistics below show
-          how these results affect suggestions.
-        </p>
+        <p>VIKI learns from your feedback, weekly reviews and the reminders you open or act on.</p>
+        <p>{`Timing can adjust first. Topic preferences need at least ${formatNumber(learning.min_labels)} model decisions with feedback, including 3 positive and 3 negative results.`}</p>
         <WhatChanged learning={learning} nowMs={nowMs} />
         <button
           type="button"
@@ -302,17 +279,19 @@ export function LearningRow({
           {showNumbers ? "Hide all numbers" : "Show all numbers"}
         </button>
         {showNumbers ? <AllNumbers learning={learning} /> : null}
+      </details>
+      <details className="dloop-details">
+        <summary>Prediction accuracy</summary>
         <h3>How well it matches you</h3>
         <CalibrationPart calibration={learning.calibration} />
         <h3>Each question</h3>
         <QuestionsPart questions={learning.questions} />
-        <h3>Second looks</h3>
+      </details>
+      <details className="dloop-details">
+        <summary>Second looks</summary>
         <p>
-          VIKI continues each kind of second look while you approve at least 1 in 4, after 10 have
-          been answered. A look that finds nothing does not count. Keep planning counts as turned
-          down only if that chat then ends without an approval. VIKI stops showing a kind of finding
-          after you turn it down 5 times in a row. Your permission setting, daily limit and quiet
-          hours stay as you set them.
+          After 10 answers, VIKI pauses a review type if you approve fewer than 1 in 4. Empty
+          reviews don’t count. Five rejections in a row pause that kind of finding.
         </p>
         {learning.second_looks.triggers.map((trigger) =>
           yieldBlock(trigger, TRIGGER_LABELS[trigger.candidate]),
@@ -337,46 +316,43 @@ export function LearningRow({
               ) : null}
             </div>
           ))}
-        <h3>Project plans</h3>
+      </details>
+      <details className="dloop-details">
+        <summary>Project plans</summary>
         <p>
-          VIKI keeps making a kind of project plan only while you approve at least 1 in 4, counted
-          once 10 are answered, and a plan that finds nothing to propose counts as not approved.
-          Keep planning counts as turned down only if that chat then ends without an approval. Your
-          permission setting, daily limit and quiet hours stay as you set them.
+          After 10 results, VIKI pauses plans with fewer than 1 in 4 approved. An empty plan counts
+          as unapproved.
         </p>
         {learning.project_plans.map((plan) => yieldBlock(plan, PLAN_LABELS[plan.candidate]))}
-        <h3>Message drafts</h3>
+      </details>
+      <details className="dloop-details">
+        <summary>Message drafts</summary>
         <p>
-          VIKI keeps offering a kind of message draft only while you use at least 1 in 4, counted
-          once 10 are used, turned down or closed unused; selecting a draft's button counts as using
-          it. Your permission setting, daily limit and quiet hours stay as you set them.
+          VIKI pauses a draft type if you use fewer than 1 in 4 after 10 offers. Selecting the draft
+          counts as using it.
         </p>
         {learning.message_drafts.map((draft) =>
           yieldBlock(draft, DRAFT_LABELS[draft.candidate], DRAFT_WORDS),
         )}
-        <h3>Inbox suggestions</h3>
+      </details>
+      <details className="dloop-details">
+        <summary>Inbox suggestions</summary>
         <p>
-          VIKI keeps running inbox suggestions only while you use at least 1 in 4, counted once 10
-          are used, turned down or found nothing; selecting Triage inbox or Suggest destinations on
-          the item, or Useful, counts as using one, and an item you leave unanswered counts toward
-          neither. Your permission setting, daily limit and quiet hours stay as you set them.
+          VIKI pauses inbox suggestions if you use fewer than 1 in 4 after 10 results. Opening
+          triage or choosing Useful counts as use. Unanswered offers don’t count.
         </p>
         {learning.inbox_triage.map((entry) => yieldBlock(entry, "Before you triage", TRIAGE_WORDS))}
-        {page.missions.checks !== null ? (
-          <>
-            <h3>Saved checks</h3>
-            <p>
-              VIKI keeps offering or running your saved checks on new commits only while you use at
-              least 1 in 4 of them, counted once 10 are used or turned down; selecting Run checks or
-              Useful counts as using one, and an item you leave unanswered counts toward neither.
-              Your permission setting, daily limit and quiet hours stay as you set them.
-            </p>
-            {learning.saved_checks.map((check) =>
-              yieldBlock(check, "On a new commit", CHECK_WORDS),
-            )}
-          </>
-        ) : null}
       </details>
+      {page.missions.checks !== null ? (
+        <details className="dloop-details">
+          <summary>Saved checks</summary>
+          <p>
+            After 10 answers, VIKI pauses checks if you choose Run checks or Useful fewer than 1 in
+            4 times. Unanswered offers don’t count.
+          </p>
+          {learning.saved_checks.map((check) => yieldBlock(check, "On a new commit", CHECK_WORDS))}
+        </details>
+      ) : null}
       {resetConfirming ? (
         <ConfirmLine
           text="Reset VIKI's learned values to their starting values? Your recorded decisions and feedback stay."

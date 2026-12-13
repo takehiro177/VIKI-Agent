@@ -18,7 +18,13 @@ Select a conversation in the sidebar to resume it with its agent and history. To
 
 Type a message and press `Enter`. Press `Shift`+`Enter` for a new line or `↑` in an empty box to recall your last message. Both agents accept text and reviewed vault excerpts. In a Claude Code chat, type `/` to choose a command or skill, or paste or drop an image onto the chat bar.
 
-Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, send the next message after the reply finishes or you stop it. After an error, a stop or a restart, check **Drafts and send history** before sending again.
+Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, send the next message after the reply finishes or you stop it. After an error, a stop or a restart, check **Send history** before sending again.
+
+Open the search button in the chat header and expand **Send history** to check delivery or recover the message text. Restoring text opens it in a new message box.
+
+## Add files
+
+Choose the plus button, drop a file or paste it. Select **Insert into message** to add the text of a Markdown or plain text file. For a DOCX, PPTX or text PDF up to 10 MiB, VIKI extracts a text excerpt locally. Check the words and reading order before sending. Images, layout, scanned pages and some PDF fonts cannot be recovered. For an older DOC or PPT, export to DOCX, PPTX or plain text first. Both Claude Code and Codex receive only the text you send.
 
 ## Review changes and check usage
 
@@ -32,11 +38,11 @@ In a Codex chat, the model menu shows the reasoning levels and the default for t
 
 ## Reply actions
 
-**Copy** and **Read aloud** sit on each reply. Under a finished turn, **More actions** (⋯) offers **Quote into draft**, **New chat with this turn**, **Edit in a new chat** and **Select for export**.
+Select text to copy it. Under a finished turn, **More actions** (⋯) offers **Quote into draft**, **New chat with this turn**, **Edit in a new chat** and **Select for export**.
 
 ## Tabs and panes
 
-Tabs sit in the conversation header. A tab shows a state mark after its title while its chat needs you, is working, has failed, or finished since you last opened it; a Bot's chat also shows the Bot's icon before the title. A chat's tab leads with VIKI's mark, or with the first letter of its saved model connection's name when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon. Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
+Tabs sit in the conversation header. A tab shows a state mark after its title while its chat needs you, is working, has failed, or finished since you last opened it; a Bot's chat also shows the Bot's icon before the title. A chat's tab leads with its provider's logo, or with the first letter of its saved model connection's name when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon. Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
 
 A terminal opens as a tab beside your chats, from the terminal button next to **New session** or with `Alt`+`Shift`+`N`. Its tab has no pin, and it splits and moves like a chat tab. Closing the tab keeps the terminal running; **End terminal** in the tab's menu stops it. **Open in terminal** on a chat's menu starts a shell in that chat's folder.
 

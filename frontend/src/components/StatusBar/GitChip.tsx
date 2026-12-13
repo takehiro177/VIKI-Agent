@@ -3,6 +3,7 @@
  * Renders nothing without a vault status to report on.
  */
 import { type FocusEvent, useEffect, useId, useRef, useState } from "react";
+import { GitMark } from "../Brand/GitMark";
 import "./StatusBar.css";
 
 export interface GitStatus {
@@ -98,7 +99,7 @@ export function GitChip({ vault, lastCommit, vaultName }: GitChipProps) {
         aria-describedby={descriptionText !== null ? descId : undefined}
         onClick={() => setOpen((shown) => !shown)}
       >
-        <span className="git-dot" aria-hidden="true" />
+        <GitMark />
         <span>{vaultLabel(vault)}</span>
       </button>
       {descriptionText !== null ? (

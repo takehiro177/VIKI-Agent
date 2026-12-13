@@ -337,11 +337,35 @@ export function Review({
       )}
       {review && (
         <>
-          <p id={headId} className="review-reason">
-            {review.branch === null
-              ? reviewRefusal("detached_head")
-              : copy.branchAt(review.branch, oid12(review.head_oid))}
-          </p>
+          <div id={headId} className="review-head">
+            {review.branch === null ? (
+              reviewRefusal("detached_head")
+            ) : (
+              <>
+                <span className="sr-only">
+                  {copy.branchAt(review.branch, oid12(review.head_oid))}
+                </span>
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  aria-hidden="true"
+                >
+                  <circle cx="4" cy="3" r="1.8" />
+                  <circle cx="4" cy="13" r="1.8" />
+                  <circle cx="12" cy="4" r="1.8" />
+                  <path d="M4 5v6M12 6c0 4-8 1-8 5" />
+                </svg>
+                <strong aria-hidden="true">{review.branch}</strong>
+                <code aria-hidden="true" title={review.head_oid}>
+                  HEAD {oid12(review.head_oid)}
+                </code>
+              </>
+            )}
+          </div>
           {review.in_progress && (
             <p id={progressId} className="review-reason">
               {reviewRefusal("in_progress")}
@@ -376,6 +400,10 @@ export function Review({
               ) : (
                 <>
                   <div className="review-tools">
+                    <strong>
+                      Changes ({entries.length}
+                      {review.truncated ? "+" : ""})
+                    </strong>
                     <button
                       type="button"
                       className="btn txt sm"
@@ -419,7 +447,21 @@ export function Review({
                         ) : (
                           <span className="review-path">{entry.path}</span>
                         )}
-                        <span className="chip">{changeWords(entry.change)}</span>
+                        <span className="review-stats">
+                          {entry.added != null && (
+                            <span className="review-added">+{entry.added}</span>
+                          )}
+                          {entry.deleted != null && (
+                            <span className="review-deleted">−{entry.deleted}</span>
+                          )}
+                          <span
+                            className={`review-letter review-${entry.change}`}
+                            title={changeWords(entry.change)}
+                          >
+                            <span className="sr-only">{changeWords(entry.change)}</span>
+                            <span aria-hidden="true">{entry.change[0]?.toUpperCase()}</span>
+                          </span>
+                        </span>
                         {entry.kind !== "text" && (
                           <span className="review-reason">{kindWords(entry.kind)}</span>
                         )}

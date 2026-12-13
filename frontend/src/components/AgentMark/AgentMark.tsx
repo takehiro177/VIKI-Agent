@@ -69,9 +69,7 @@ export function VikiMark({ size = 16 }: { size?: MarkSize }): ReactElement {
   );
 }
 
-/** What a VIKI chat runs on: VIKI's sphere on the Claude Code sign-in (and while the model is not
- * known yet), a letter tile named after the saved connection on a custom model. `connection` is
- * that connection's name when the caller has it; without it the tile takes the model's own id. */
+/** Ordinary chats use their provider mark. A custom model uses the saved connection's initial. */
 export function ChatMark({
   model,
   connection,
@@ -88,5 +86,5 @@ export function ChatMark({
     const tail = model.split("/").slice(2).join("/");
     return <LetterTile name={connection || tail} size={size} />;
   }
-  return <VikiMark size={size} />;
+  return <AgentIcon agent="claude" size={size} />;
 }

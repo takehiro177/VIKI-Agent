@@ -311,7 +311,7 @@ function BotHomeRead({
   const stoppedRefs = new Set(set.stopped.map((card) => card.ref));
   const askingRefs = new Set(set.asking.map((card) => card.ref));
 
-  // Where each card works: the Bot's needs, working and closed cards, one worktree per card.
+  // Where each card works: the Bot's needs, working, planned and closed cards, one worktree per card.
   const groupCards = (id: string) => groups.find((g) => g.id === id)?.cards ?? [];
   const worktrees = work
     ? cardWorktrees({
@@ -320,7 +320,9 @@ function BotHomeRead({
         ...(work.health === undefined ? {} : { health: work.health }),
         vaultId: workspaceId,
         refs: new Set(
-          ["needs", "working", "closed"].flatMap((id) => groupCards(id).map((c) => c.ref)),
+          ["needs", "working", "planned", "closed"].flatMap((id) =>
+            groupCards(id).map((c) => c.ref),
+          ),
         ),
       })
     : NO_WORKTREES;
@@ -339,9 +341,10 @@ function BotHomeRead({
   // Projects asked for health and pull requests: Needs you and In progress first, so the cap
   // keeps them; a closed card's project joins only while its row is drawn.
   const liveRefs = new Set(["needs", "working"].flatMap((id) => groupCards(id).map((c) => c.ref)));
+  const planned = new Set(groupCards("planned").map((card) => card.ref));
   const drawnClosed = new Set(closedOpen ? closedRefs : []);
   const asked = new Map<string, CardWorktree>();
-  for (const wanted of [liveRefs, drawnClosed]) {
+  for (const wanted of [liveRefs, planned, drawnClosed]) {
     for (const [ref, w] of worktrees) if (wanted.has(ref)) asked.set(ref, w);
   }
   const projects = homeProjects(asked);

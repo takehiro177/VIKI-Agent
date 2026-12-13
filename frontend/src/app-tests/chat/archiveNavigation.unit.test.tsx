@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
@@ -10,6 +10,7 @@ import { serializeLayout } from "../../state/paneFormat";
 import { focusGroup, moveTab, openTab, singlePane } from "../../state/panes";
 import { PANES_STORAGE_KEY } from "../../state/usePanes";
 import { fakeDurable } from "../../testDurable";
+import { restoreSend } from "../restoreSend";
 
 const ARCHIVED = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SECOND = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -39,12 +40,6 @@ test("late archive metadata preserves a draft restored beside an independently t
     remove: async () => true,
   };
   const durable = fakeDurable();
-  durable.drafts.set("recovered-draft", {
-    key: "recovered-draft",
-    revision: 1,
-    text: "recovered text",
-    saved_at: "2026-09-14T00:00:00.000Z",
-  });
   const { viki, socket } = fakeViki();
   const opened = vi.spyOn(viki.actions, "openExistingSession");
   const { container } = render(
@@ -71,16 +66,7 @@ test("late archive metadata preserves a draft restored beside an independently t
   });
   expect(opened).not.toHaveBeenCalled();
   expect(sessionStorage.getItem("viki.selected")).toBeNull();
-  const drafts = screen.getByText("Drafts and send history").closest("details");
-  expect(drafts).not.toBeNull();
-  if (!drafts) throw new Error("Draft recovery is unavailable");
-  drafts.open = true;
-  await act(async () => {
-    fireEvent(drafts, new Event("toggle"));
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByLabelText("Restore text from draft recovered-draft"));
-  });
+  await restoreSend(durable, "recovered text");
   expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("recovered text");
   await act(async () => {
     resolveMetadata([

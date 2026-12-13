@@ -24,7 +24,6 @@ export interface BotMemoryAccess {
   workspacePolicy: string;
   onOpenInVault?(ref: string): void;
   onOpenUrl(url: string): void;
-  onOpenInEditor?(ref: string): void;
   onDraftReplacement?(request: string): Promise<boolean>;
 }
 
@@ -171,7 +170,6 @@ export function BotHomeHeader({
             ? { onOpenInVault: memory.onOpenInVault }
             : {})}
           onOpenUrl={memory.onOpenUrl}
-          {...(memory.onOpenInEditor ? { onOpenInEditor: memory.onOpenInEditor } : {})}
           {...(memory.onDraftReplacement ? { onDraftReplacement: memory.onDraftReplacement } : {})}
         />
       ) : null}

@@ -178,8 +178,8 @@ A profile chat steers too, only on Claude Code 2.1.281 or 2.1.332. On
 any other version, newer ones included, its message stays in the box with a note.
 
 > [!IMPORTANT]
-> After an error, stop, disconnect, window close or restart, check **Drafts and send history**
-> before sending again. Use the recovery controls to reopen a failed chat or send a draft again.
+> After an error, stop, disconnect, window close or restart, check **Send history**
+> in the chat header’s search panel before resending. **Restore text** opens the message for review.
 
 ### Activity and colors
 
@@ -243,17 +243,22 @@ while a reply runs, and **Close session**.
 Below 800 px wide, where the list is a drawer, the top bar's button for it shows a dot and how many
 rows wait for you (`frontend/src/state/liveNow.ts` `liveNowOf`).
 
-### Drafts, attachments and turn actions
+### Attachments and turn actions
 
-Paste or drop an image onto the message box to attach it. A draft's save status tells you whether
-its text and attachment reference reached local app storage.
+Use the plus button or drop a document on the message box. Select **Insert into message** to
+review its text before sending to Claude Code or Codex. Markdown and other text files use UTF-8.
+VIKI can also extract up to 256 KiB of text from DOCX, PPTX and simple text PDFs up to 10 MiB.
+Extraction runs locally and can miss text or change the reading order. It omits images, layout
+and scanned pages. Convert DOC and PPT files to a supported format first.
+
+A Claude Code chat also accepts images. VIKI saves in-progress messages locally. It shows a
+warning if your changes cannot be saved.
 
 > [!WARNING]
 > If saving fails, keep the window open and copy important text elsewhere before closing it.
 
 - **Dictation:** when available, puts recognized words into the box for review. It does not send
   them.
-- **Read aloud:** a finished reply can offer it when the browser has a local speech voice.
 - **More actions (⋯):** under each finished turn, holds **Quote into draft**,
   **New chat with this turn**, **Edit in a new chat** and **Select for export**. A selected turn
   shows Selected for export.
@@ -262,7 +267,7 @@ its text and attachment reference reached local app storage.
 
 ### Read replies aloud
 
-In **Settings › Chat**, **Read replies aloud with** chooses how a finished reply is read aloud:
+Use **Settings › Chat** to choose how hands-free conversations read replies aloud.
 
 - **System voices:** this computer's own.
 - **Natural voices:** a voice pack VIKI installs, on Windows PCs with an NVIDIA graphics card.
@@ -338,8 +343,8 @@ Qwen voices in Voicebox take model size 0.6B or 1.7B; 0.6B suits a GPU with 8 GB
 
 #### Fallback to a system voice
 
-**Read aloud** on a reply speaks through the chosen engine for a language it covers. It falls back
-to a system voice:
+Hands-free playback uses the chosen engine for supported languages. It falls back
+to a system voice in these cases.
 
 - when one is installed for a language the engine does not cover
 - when natural voices or Voicebox cannot answer
@@ -857,8 +862,8 @@ you added; its **Worktrees** are the separate working folders VIKI Agent makes f
 main button.
 
 **Add project…** on **Projects** opens a dialog over the view. Pick a folder with your system's
-folder picker (`Ctrl` (⌘ on macOS) or `Shift` selects several at once) or type a path instead; an
-untrusted folder then offers **Trust…**. **Browse…** opens the same picker beside a folder field,
+folder picker (use `Ctrl`, `⌘` or `Shift` for multiple selection where available).
+For an untrusted folder, select **Trust…** after reviewing it. **Browse…** opens the same picker beside a folder field,
 such as a new vault's parent folder or an export, backup or restore destination.
 
 Each project shows **Trusted** or **Not trusted**. Until you trust one, VIKI Agent starts no
@@ -897,7 +902,7 @@ Select a project's name, then **Settings**. It holds:
   change, it waits for your **Apply**. **Remove from list…** also drops it.
 - **Claude account:** new chats in this project run on the account chosen here, unless the chat or
   its Bot chooses another.
-- **Open in VS Code** and **Remove from list…**. **Remove from list…** asks you to confirm and
+- **Remove from list…** asks you to confirm and
   leaves nothing on disk changed.
 
 > [!WARNING]
@@ -996,8 +1001,7 @@ tree and quick open; a file opens read-only), **Issues** and **Settings** (see
 A worktree's page shows its stage, one line of why, the main button, its branch and base, and the
 chats there with **New chat**. Its tabs are **Changes**, **Checks**, **Pull request** and
 **Previews**. **⋯ More** has **Open terminal**, **Copy path**, **Update from base**, **Abort merge…** (while a
-merge is stopped) and **Remove worktree…**, and **Open in VS Code**, which opens the worktree's
-folder once it is ready. A Bot's worktree has no **Open in VS Code**.
+merge is stopped) and **Remove worktree…**.
 
 #### Changes, ahead and behind
 
@@ -1867,8 +1871,8 @@ of the vault that works its owner seat, shows **Start**.
 
 **Vault cards.** A todo or working card with no `project/<slug>` tag, and a Bot of the vault that
 works its owner seat, shows **Start**. It opens that Bot's task chat in the vault, with no
-worktree. In a vault with **Bots work on their own** on (**Settings › Vault**, on by default), a vault card
-starts by itself under the same rules, and its chats run in auto mode.
+worktree. Vault cards start automatically in eligible vaults under the same rules. VIKI
+respects previous opt-outs. The task, check and fix chats run in auto mode.
 
 In a project with **Bots work on their own** on (project **Settings**), the card's Engineer,
 Checker and fix sessions run in auto mode: Claude Code's auto mode decides most of their commands
@@ -2063,13 +2067,10 @@ the note or chat behind it, and its own actions.
 
 #### Message VIKI
 
-At the panel's foot sits VIKI's own chat, a **Message VIKI** box kept separate from your regular
-chats.
-
-- **New conversation:** clears it.
-- **Open in main window:** continues the same chat there.
-- **With dictation available:** it also offers the microphone and the round **Hands-free** button.
-  Opening the panel ends a voice conversation running in your main chat.
+Ask **Message VIKI** which suggestions need attention or type “Fewer nudges” to review a
+change to your reminder limit. Select **Apply change** to save it. The panel keeps this
+local Decision conversation while you work in the same vault and window. With dictation
+available, **Hands-free** lets you ask out loud.
 
 ### Decision settings
 

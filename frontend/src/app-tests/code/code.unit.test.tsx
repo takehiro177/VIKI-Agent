@@ -359,11 +359,7 @@ test("a code folder is active: the Files tab shows its tree; a vault is active: 
   // The Explorer shows the vault; This chat has no folder, so no code tree is drawn.
   const vault = explorer();
   expect(vault).toBeTruthy();
-  expect(
-    within(vault as HTMLElement)
-      .getByRole("button", { name: "This chat" })
-      .getAttribute("aria-disabled"),
-  ).toBe("true");
+  expect(within(vault as HTMLElement).queryByRole("button", { name: "This chat" })).toBeNull();
   expect(screen.queryByRole("button", { name: "a.ts" })).toBeNull();
 });
 
@@ -439,15 +435,13 @@ test("a quote into an empty draft adds no leading newline", async () => {
   expect(draftOf()).toBe("`a.ts:1`\n");
 });
 
-test("open in the editor sends open.code with the line", async () => {
+test("selecting a line offers no external editor", async () => {
   const { socket } = mount();
   await settled();
   await openFile();
   fireEvent.click(within(codeContent()).getByText("1"));
-  await click(screen.getByRole("button", { name: "Open in VS Code" }));
-  expect(socket.sent.filter((message) => message.type === "open.code")).toEqual([
-    { type: "open.code", workspace_id: CODE_ID, path: "a.ts", line: 1 },
-  ]);
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
+  expect(socket.sent.filter((message) => message.type === "open.code")).toEqual([]);
 });
 
 test("Settings Back returns to the calling Projects view with its unsaved buffer", async () => {

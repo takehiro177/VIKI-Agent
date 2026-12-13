@@ -59,6 +59,8 @@ def app_at(
     pick: Callable[[str, bool], list[str] | None] | None = None,
     picker_status: Callable[[], PickerStatus] | None = None,
     workers: set[asyncio.Task[Any]] | None = None,
+    switch_busy: Callable[[], bool] | None = None,
+    switch_vault: Callable[[], None] | None = None,
 ) -> tuple[Any, WorkspaceService]:
     workspaces = service if service is not None else service_at(tmp_path)
     bootstrap = VaultBootstrap(workspaces, resources=RESOURCES, home=tmp_path / "home")
@@ -74,6 +76,8 @@ def app_at(
         workers=set() if workers is None else workers,
         pick=pick,
         picker_status=picker_status,
+        switch_busy=switch_busy,
+        switch_vault=switch_vault,
     )
     return Starlette(routes=routes), workspaces
 
@@ -871,7 +875,7 @@ def test_a_picker_that_cannot_show_or_fails_answers_503_and_logs_no_path(
         assert answer.status_code == 503, name
         assert answer.json()["error"] == {
             "code": "picker_unavailable",
-            "message": "This computer can't show a folder picker. Type the path instead.",
+            "message": "This computer can't show a folder picker. Try again.",
         }, name
     assert dialog.asked == []
 
@@ -886,7 +890,7 @@ def test_a_picker_that_cannot_show_or_fails_answers_503_and_logs_no_path(
     assert failed.status_code == 503
     assert failed.json()["error"] == {
         "code": "picker_failed",
-        "message": "The folder picker couldn't open. Type the path instead.",
+        "message": "The folder picker couldn't open. Try again.",
     }
     logged = [record for record in caplog.records if record.name == workspace_api.__name__]
     assert [record.levelno for record in logged] == [logging.WARNING]
@@ -1019,3 +1023,80 @@ def test_remove_drops_only_a_free_code_folder_s_registration(
     monkeypatch.setattr(service, "remove", worktrees_present)
     assert _refusal(remove(selected)) == (409, "worktrees_present")
     assert len(service.list(kind=None)) == 2
+
+
+def test_switch_requests_fresh_launch_after_validation_only(tmp_path: Path) -> None:
+    requests = []
+    busy = True
+    app, service = app_at(
+        tmp_path, switch_busy=lambda: busy, switch_vault=lambda: requests.append(True)
+    )
+    client = TestClient(app, base_url=BASE)
+    root = tmp_path / "new-vault"
+    root.mkdir()
+    opened = client.post(
+        "/api/v2/vaults/open", headers=MUTATION, json={"command_id": COMMAND, "path": str(root)}
+    )
+    target = opened.json()["workspace"]["workspace_id"]
+    payload = {
+        "command_id": OTHER_COMMAND,
+        "workspace_id": target,
+        "acknowledged": opened.json()["inspection"]["acknowledgements_required"],
+    }
+    url = "/api/v2/workspaces/select"
+    assert client.post(url, headers=MUTATION, json=payload).status_code == 409
+    assert service.selected_id() is None
+    busy = False
+    assert client.post(url, headers=MUTATION, json=dict(payload, workspace_id=None)).is_success
+    assert client.post(url, headers=AUTH, json=payload).status_code == 403
+    assert requests == []
+    assert client.post(url, headers=MUTATION, json=payload).status_code == 200
+    assert service.selected_id() == target
+    assert (
+        client.post(url, headers=MUTATION, json=dict(payload, workspace_id=None)).status_code == 409
+    )
+    assert service.selected_id() == target
+    assert requests == [True]
+    assert service_at(tmp_path).resolve_active().workspace.workspace_id == target
+
+
+def test_switch_checks_again_after_inspection(tmp_path: Path) -> None:
+    checks = iter((False, True))
+    app, service = app_at(
+        tmp_path,
+        switch_busy=lambda: next(checks),
+        switch_vault=lambda: pytest.fail("busy window reopened"),
+    )
+    client = TestClient(app, base_url=BASE)
+    root = tmp_path / "vault"
+    root.mkdir()
+    opened = client.post(
+        "/api/v2/vaults/open", headers=MUTATION, json={"command_id": COMMAND, "path": str(root)}
+    ).json()
+    answer = client.post(
+        "/api/v2/workspaces/select",
+        headers=MUTATION,
+        json={
+            "command_id": OTHER_COMMAND,
+            "workspace_id": opened["workspace"]["workspace_id"],
+            "acknowledged": opened["inspection"]["acknowledgements_required"],
+        },
+    )
+    assert _refusal(answer) == (409, "vault_busy")
+    assert service.selected_id() is None
+
+
+def test_switch_respects_an_environment_override(tmp_path: Path) -> None:
+    root = tmp_path / "pinned"
+    root.mkdir()
+    pinned = service_at(tmp_path, env={"VIKI_VAULT": str(root)})
+    app, _ = app_at(tmp_path, pinned, switch_vault=lambda: pytest.fail("pinned launch reopened"))
+    assert pinned.resolve_active().selected_by == "environment"
+    client = TestClient(app, base_url=BASE)
+    answer = client.post(
+        "/api/v2/workspaces/select",
+        headers=MUTATION,
+        json={"command_id": COMMAND, "workspace_id": None},
+    )
+    assert _refusal(answer) == (409, "vault_override")
+    assert pinned.selected_id() is None

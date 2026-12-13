@@ -140,7 +140,7 @@ function reduceEnvelope(
                   `steer-${envelope.data.steer_id}`,
                   "error",
                   "not_sent",
-                  "This message didn't reach Claude Code. Find its text in Drafts and send history.",
+                  "This message didn't reach Claude Code. Find its text in Send history.",
                 ),
               )
             : view.turns,

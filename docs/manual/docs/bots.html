@@ -146,7 +146,7 @@ routine. It then names the Bots it added, the seats that already had one and eac
 not add, with the reason.</div></li>
 <li><strong class="label-term">Kanban skills</strong><div class="label-body"><strong>Core team</strong> checks for the optional <code>.claude/skills/kanban/SKILL.md</code> in the
 active vault. A missing skill or an incomplete or failed check does not prevent
-<strong>Open conversation</strong>. <strong>Refresh Bots</strong> checks the skills again. See
+<strong>Open conversation</strong>. Returning to the Bots page checks the skills again. See
 <a href="#a-team-using-kanban">A team using Kanban</a> to add the Kanban workflow.</div></li>
 <li><strong class="label-term">Shared profile</strong><div class="label-body">a seat&#x27;s profile is shared by every vault, so editing it changes that
 seat&#x27;s next conversations everywhere.</div></li>
@@ -189,7 +189,7 @@ Bots in team order: the seats Chief, Ops, Research, Writer, Engineer, Desk and C
 Bot, then every other Bot. The heading folds the section and shows how many Bots it lists. The
 list is read again when the app window regains focus, when the active vault changes, when a Bot
 gains or loses a chat, when a Bot is made, removed or changed on the Bots page, and when you leave
-the Bots page.</p>
+the Bots page. A visible window also checks the list every 30 seconds.</p>
 <p>Each Bot is one row:</p>
 <ul class="label-list">
 <li><strong class="label-term">Arrow</strong><div class="label-body">folds and unfolds the Bot&#x27;s chats.</div></li>
@@ -203,10 +203,10 @@ time for today, a date for an earlier day.</div></li>
 the Bot&#x27;s icon before its title (see <a href="using-the-app.html#tabs-and-panes">Tabs and panes</a>). Selecting
 the row does not fold or unfold it; use the arrow for that. The Bot whose chat is in front starts unfolded. The window keeps the folds
 you set in memory only, so a reload starts fresh.</p>
-<p>Under an unfolded Bot, <strong>Main chat</strong> comes first. Chats that need you or failed come next, then
+<p>Under an unfolded Bot, its main chat comes first. The row uses the chat title when available. Chats that need you or failed come next, then
 chats that are working, then the rest, each group with the newest first. A chat with a state shows
-that state&#x27;s mark, the same mark as in <strong>Live now</strong>. The main chat shows a home symbol when it has
-no state. Chats that settled more than a day ago fold under <strong>Show N older</strong> when there are two or
+that state&#x27;s mark, the same mark as in <strong>Live now</strong>. A provider icon identifies the agent. A session linked to a recent card run shows its task type,
+worktree and pull request number when known. Chats that settled more than a day ago fold under <strong>Show N older</strong> when there are two or
 more of them; a chat that is in front stays in the list. <strong>Hide older</strong> folds them again.</p>
 <p>A chat that cannot be opened, because its Bot chat is archived or its transcript is missing, is
 dimmed and gives the reason. Selecting it opens that Bot on the Bots page. So does the row of a
@@ -216,7 +216,7 @@ archived: the Bots page says what blocks it.</p>
 <strong>Live now</strong> while they are live. A task thread that a Bot works a Kanban card in is one of its
 chats and is listed with them.</p>
 <p>Under the Bots, the section lists this vault&#x27;s shared threads, one row each. A row shows the
-thread&#x27;s title, a dim &quot;· thread&quot; where it fits beside the whole title, a working or needs-you mark
+thread name prefixed with <strong>#</strong>, a working or needs-you mark
 while it has one, and its age. A thread with no title reads &quot;New thread&quot; until its first message
 names it. Select a row to open the thread as a tab (see <a href="#shared-bot-threads">Shared Bot threads</a>).</p>
 <p>The <strong>Add or manage Bots</strong> button (+) in the section&#x27;s heading holds these items:</p>
@@ -236,6 +236,14 @@ be read.&quot; with <strong>Retry</strong>.</p>
 it. In a Bot&#x27;s chat or task thread, the right sidebar shows <strong>Needs you</strong> and the Bot&#x27;s <strong>Home</strong> (see
 <a href="#task-threads">Task threads</a>).</p>
 <h3 id="token-usage">Token usage</h3>
+<p>Open <strong>Work</strong> in a Bot chat to see its recent card runs, linked worktrees and pull requests.
+On a task, <strong>Card history</strong> shows the latest known run by each Bot on the same card. A shared
+thread shows its participants and recent handoffs. <strong>Recorded tokens</strong> covers the past seven local
+dates, including cache reads and writes. Open <strong>Daily totals</strong> for individual dates. The Bot view
+counts its sessions. A shared thread counts only the chats of that thread&#x27;s members.</p>
+<p>The Work tab reads the turn-end usage log through <code>GET /api/v2/bot-usage/work</code> without opening
+transcripts. The report covers up to 512 recent sessions in the active vault and marks partial
+totals when older sessions fall outside that limit.</p>
 <p>Open <strong>Usage</strong> on the Bots page to see token usage for the active vault&#x27;s Bots. It counts every call from
 a Bot&#x27;s main chat, task threads, Bot thread turns and routine runs, and the subagents each one
 calls, on whichever model connection carried it. A model connection that uses Chat Completions
@@ -292,7 +300,7 @@ no Bot chat or routine of its own. Which to use:</p>
 <li><strong class="label-term">Skill</strong><div class="label-body">for a repeatable procedure.</div></li>
 </ul>
 <p>A Bot uses a native Claude model by default. In Bot settings it can instead pin one of your saved
-model connections (see below); a chat started with <strong>Try it in a chat</strong> in Bot settings, and inbox suggestions, use native models.</p>
+model connections (see below); a chat started with <strong>Try it in a chat</strong> in Agents › Profiles, and inbox suggestions, use native models.</p>
 <p>How each place uses the profile:</p>
 <ul class="label-list">
 <li><strong class="label-term">Roster</strong><div class="label-body">shows the current profile&#x27;s identity.</div></li>
@@ -349,7 +357,7 @@ may have been given when created. Nothing reassigns colors after a reset.</div><
 </ul>
 <h3 id="edit-a-profile">Edit a profile</h3>
 <p>Bot settings groups profile fields under <strong>Identity</strong>, <strong>Instructions</strong>, <strong>Model and permissions</strong>,
-<strong>What it can use</strong> and <strong>Advanced</strong>. Changes to the profile are drafts until you select <strong>Save
+<strong>What it can use</strong> and <strong>Manage profile</strong>. Changes to the profile are drafts until you select <strong>Save
 revision</strong>. Existing Bot conversations keep the revision they started with; a new conversation or
 routine run uses the current profile.</p>
 <p><strong>Model</strong> uses the Claude Code model list. <strong>App default</strong> follows the app&#x27;s default model when it
@@ -359,7 +367,7 @@ follow later changes to the app&#x27;s default model. A saved model missing from
 remains visible and is marked unavailable.</p>
 <p>A Bot&#x27;s main chat, its task threads and its turns in Bot threads use the pinned connection. Its
 routine runs use the native default model, and the routine preview says so. A profile chat on that profile
-(<strong>Try it in a chat</strong> in Bot settings) is refused; start the chat from its Bot.
+(<strong>Try it in a chat</strong> in Agents › Profiles) is refused; start the chat from its Bot.
 If the saved connection is removed or unreadable, the Bot refuses to start rather than fall back
 to <strong>Claude Code sign-in</strong>. The endpoint can receive the whole conversation, including prompts,
 attachments and earlier replies, plus the Bot&#x27;s profile instructions, memory rule and Bot rules,
@@ -377,7 +385,10 @@ explains any blocker. <strong>Clear</strong> removes that group&#x27;s values; <
 restores the defaults for all six groups. These edits also need <strong>Save revision</strong>.</p>
 <p>With more than one Claude account set up, Bot settings also shows <strong>Claude account</strong>. A Bot&#x27;s new chats run on
 the account you pick there, and its choice comes before its project&#x27;s.</p>
-<p>For a saved profile, <strong>Try it in a chat</strong> shows the saved model, effort and permission choice. It
+<p>If Codex is enabled in this vault, <strong>Use this role in Codex</strong> opens a separate ordinary chat.
+Review the saved name, purpose and instructions in the composer before sending. The chat uses
+Codex&#x27;s own model and permissions. Bot memory, tools, scheduling and task routing stay in Claude Code.</p>
+<p>In Agents › Profiles, <strong>Try it in a chat</strong> shows the saved model, effort and permission choice. It
 explains blockers such as an unavailable model or provider, an unresolved vault, or a setting
 Claude Code cannot apply. Save the profile first, select an active vault, and resolve the
 listed blockers before starting a chat. When a launch fails, the message names the problem and
@@ -467,7 +478,7 @@ MCP servers.</div></li>
 </ul>
 <h4 id="vaults">Vaults</h4>
 <p>A Bot&#x27;s own servers start in ordinary, read-only and protected vaults, because a Bot&#x27;s sessions run
-the write fence and the MCP gate. A plain profile chat (<strong>Try it in a chat</strong> in Bot settings, no Bot) still starts
+the write fence and the MCP gate. A plain profile chat (<strong>Try it in a chat</strong> in Agents › Profiles, no Bot) still starts
 its own servers in ordinary vaults only (<code>mcp_policy_blocked</code> in <code>profile_launch.py</code>).</p>
 <p>The profile form in <strong>Bot settings</strong> shows one read-only <strong>MCP servers</strong> row. When the profile has servers of its
 own, the row names them and offers <strong>Remove all</strong>. The profile form no longer has Transport, Note,
@@ -479,15 +490,14 @@ settings</strong> (<code>McpServers.tsx</code>).</p>
 shared thread opens as a tab beside your chat tabs; <strong>Task threads</strong> lists one Bot&#x27;s individual
 chats.</p>
 <p>The left sidebar&#x27;s <strong>Bots</strong> section lists this vault&#x27;s shared threads under the Bots (see
-<a href="#bots-in-the-left-sidebar">Bots in the left sidebar</a>). A row shows the thread&#x27;s title, &quot;· thread&quot;
-where it fits beside the title, a working or needs-you mark and its age. Select a row to open the
+<a href="#bots-in-the-left-sidebar">Bots in the left sidebar</a>). A row shows <strong>#</strong> before the thread name, its state and its age. Select a row to open the
 thread&#x27;s tab. A row under <strong>Needs you</strong> for a thread that waits for your answer opens the same tab.</p>
 <h3 id="start-a-bot-thread">Start a Bot thread</h3>
 <ol>
 <li>Open the <strong>Bots</strong> section&#x27;s <strong>+</strong> menu in the left sidebar.</li>
 <li>Choose <strong>New shared thread</strong>. It creates a thread with Chief and Checker and opens its tab.
 Creating a thread sends no message.</li>
-<li>Choose the first Bot with <strong>To</strong> in the message box.</li>
+<li>Type <strong>@</strong> to choose the first Bot. Use the arrow keys and Enter or select a name.</li>
 <li>Write the shared outcome and press Enter or choose <strong>Send to team</strong>. Attached files go with
 that Bot&#x27;s first turn.</li>
 </ol>
@@ -495,12 +505,12 @@ that Bot&#x27;s first turn.</li>
 thread exists (see <a href="#participants-and-pauses">Participants and pauses</a>).</p>
 <p>Handoffs carry the result, not the files.</p>
 <h3 id="the-threads-tab">The thread&#x27;s tab</h3>
-<p>The tab holds the thread&#x27;s log and the message box with its <strong>To</strong> picker. Like a chat tab, you
+<p>The tab holds the thread&#x27;s log and the message box with its <strong>@</strong> recipient. Like a chat tab, you
 can drag it, move it to another pane or split it beside a chat (see
 <a href="using-the-app.html#tabs-and-panes">Tabs and panes</a>). It cannot be pinned and has no window of its
 own. Its menu (⋯) has <strong>Rename thread</strong> and <strong>Remove thread…</strong>. <strong>Remove thread…</strong> asks first, and
 is off with its reason while the thread runs. Until its first message, a new thread&#x27;s tab says how
-to start: write to the team below, and the Bot under <strong>To</strong> answers first.</p>
+to start: write to the team below, and the Bot named after <strong>@</strong> answers first.</p>
 <p>One thread is live at a time. With two thread tabs on screen, the one in front loads its history
 and has the message box. A thread tab that has not yet been in front says &quot;Select this tab to load
 its history.&quot; One thread runs at a time.</p>
@@ -936,8 +946,7 @@ memory dialog. The dialog lists files; <strong>Open in
 Vault</strong> (shown only for memory kept in the vault), <strong>Refresh memory</strong> and <strong>Close</strong> act on that
 list. It shows exact paths and may show partial coverage or
 unreadable file and title details.</p>
-<p>The dialog also has <strong>Open in VS Code</strong>, which opens the selected file there; VS Code edits the
-file directly, and Claude Code may change it while the Bot works. <strong>Edit</strong> opens an in-app editor
+<p><strong>Edit</strong> opens the in-app editor
 for the selected file. Its <strong>Save</strong> does not write the file: it prepares an unsent request asking
 the Bot to replace the file with the edited text, but only if the file&#x27;s SHA-256 still matches the
 file you were shown. From a Bot chat, the request is appended to that chat&#x27;s unsent draft and is never sent; from
@@ -1081,7 +1090,7 @@ like any other run.</li>
 <p>Scheduled runs require an ordinary vault and a permission mode that asks first or Claude
 Code&#x27;s <code>auto</code> mode; resolve the displayed blockers.</p>
 <p>If Bot details cannot be refreshed, your routine draft stays editable. Saving and routine
-actions wait until <strong>Refresh Bots</strong> succeeds.</p>
+actions wait until the next successful refresh. Choose <strong>Retry</strong> to check again.</p>
 <h3 id="conditions-for-a-scheduled-time">Conditions for a scheduled time</h3>
 <p>Under <strong>Scheduled runs</strong>, choose one:</p>
 <ul>
@@ -1192,8 +1201,7 @@ own: VIKI Agent checks the folder about once a second, and when a note directly 
 changed, renamed or removed, Kanban reads the cards and the Bots again. It also reads them again
 when the window reconnects. While it reads, the lanes, <strong>Needs you</strong>, an answer you are typing and
 the control you are on stay where they are. Kanban checks for the Kanban skill each time you open
-it, and <strong>Refresh Bots</strong> on the Bots page (<strong>Manage Bots</strong> under <strong>Add or manage Bots</strong> in the
-left sidebar) checks too. Kanban saves a card only when you answer it under
+it. The Bots page also checks when the window regains focus. Kanban saves a card only when you answer it under
 <strong>Needs you</strong>; otherwise Bots move cards with <code>/kanban</code>, and you can open a card from Kanban, or ask
 a Bot, to change it another way.</p>
 <p>Cards kept in another folder do not appear. Move them into <code>kanban/</code> yourself or ask a chat in that
@@ -1348,9 +1356,8 @@ itself. While a VIKI Agent window is open on the vault, a To do code card with e
 <code>project/&lt;slug&gt;</code> tag of that project, starts within about a minute. At most 2 such
 cards run at once; <strong>Start</strong> clicks of your own don&#x27;t count toward the 2. Only a card that has never
 started does this, apart from the retry and the hand to Ops described above: a stopped or failed card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn&#x27;t unstick, or any once Ops has had 6 cards that day, waits for your <strong>Start</strong>, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A Bot-thread turn that names
-the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In a vault switched to <strong>Bots
-work on their own</strong> (<strong>Settings › Vault</strong>, on by default), a To do vault card starts by itself the
-same way, and its task, check and fix chats run in auto mode. Code and vault cards share the limit
+the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In eligible vaults, To do vault cards start automatically unless the vault was previously opted out.
+Their task, check and fix chats run in auto mode. Code and vault cards share the limit
 of 2.
 <strong>Stop all</strong> in Decision stops the cards that started by themselves and holds new automatic starts,
 and the Checker&#x27;s checks and fixes, for one check interval, and the pause at Claude plan usage holds

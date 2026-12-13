@@ -18,6 +18,8 @@ import { errorText, t, tf } from "../../i18n/t";
 import { type PlatformKind, platformKind } from "../../platform";
 import type { CodexAccount } from "../../state/codexProvider";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
+import { AgentIcon } from "../AgentMark/AgentMark";
+import { GitMark } from "../Brand/GitMark";
 import { CopyButton } from "../Conversation/Copy";
 import { CLAUDE_SETUP_URL } from "../Onboarding/setupSteps";
 import { CodexAccountCard } from "./CodexAccount";
@@ -214,8 +216,6 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
         {t("settings.tab.providers")}
       </h2>
 
-      <p className="settings-page-intro">{t("settings.page.providers.desc")}</p>
-
       {CHECKS.map((check) => {
         const isProvider = check === "provider_cli";
         const state = commandFor("diagnostics.check", snapshot, undefined, { check });
@@ -228,6 +228,7 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
           <div key={check} className="settings-card">
             <div className="settings-card-head">
               <h3 className="settings-card-title">
+                {isProvider ? <AgentIcon agent="claude" /> : <GitMark />}
                 {isProvider ? t("workspaces.provider.cli") : "Git"}
               </h3>
               {isProvider && provider !== null ? (

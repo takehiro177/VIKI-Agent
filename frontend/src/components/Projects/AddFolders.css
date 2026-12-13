@@ -37,10 +37,3 @@
   font-weight: 400;
   color: var(--t3);
 }
-
-/* The typed-path submit button defaults to a full-width stretched bar: `.onboarding-form` is a
-   column flex container (Onboarding.css) with the default `align-items: stretch`, which the
-   PathForm field above it wants but the button does not. */
-.ws-add .onboarding-form > button {
-  align-self: flex-start;
-}

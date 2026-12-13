@@ -7,7 +7,6 @@ export interface OrganizedSessionMenuProps {
   onPin: () => void;
   onArchive: () => void;
   onFork?: () => void;
-  onOpenTranscript?: () => void;
   onClose?: () => void;
   unread?: boolean;
   color?: SessionColor | null;
@@ -30,7 +29,6 @@ export function OrganizedSessionMenu({
   onPin,
   onArchive,
   onFork,
-  onOpenTranscript,
   onClose,
   unread = false,
   color = null,
@@ -141,12 +139,7 @@ export function OrganizedSessionMenu({
                 Fork
               </Dropdown.Item>
             )}
-            {onOpenTranscript && (
-              <Dropdown.Item className="mi" onSelect={onOpenTranscript}>
-                <Icon name="transcript" size={14} />
-                Open transcript in VS Code
-              </Dropdown.Item>
-            )}
+
             {onExport && (
               <Dropdown.Item className="mi" onSelect={() => onExport()}>
                 <Icon name="export" size={14} />

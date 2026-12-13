@@ -55,6 +55,8 @@ class _Usage(Protocol):
 class _Views(Protocol):
     """The `UsageViews` surface the routes and the turn-end scheduler call."""
 
+    def work(self) -> dict[str, Any]: ...
+
     def summary(self, days: int) -> dict[str, Any]: ...
 
     def trace(self, session_id: str) -> dict[str, Any]: ...
@@ -97,6 +99,10 @@ class UsageViews:
                 "SELECT session_id FROM bot_usage_sessions WHERE workspace_id=?", (workspace_id,)
             ).fetchall()
         return frozenset(row[0] for row in rows)
+
+    def work(self) -> dict[str, Any]:
+        """Read recorded token totals only, without capturing transcript files."""
+        return bot_usage_report.work(self.store, self.active(), now=self.now())
 
     def summary(self, days: int) -> dict[str, Any]:
         """The active vault's usage dashboard. Repeats the capture while it leaves sessions
@@ -170,6 +176,8 @@ def bot_usage_routes(
         days = request.path_params.get("days")
         if days is not None:
             return _bounded(await run_sync(views.summary, _DAYS[days]))
+        if "session_id" not in request.path_params:
+            return _bounded(await run_sync(views.work))
         return _bounded(await run_sync(views.trace, request.path_params["session_id"]))
 
     async def safe_perform(request: Request) -> Response:
@@ -222,6 +230,7 @@ def bot_usage_routes(
         return response
 
     return [
+        Route(BASE + "/work", endpoint, methods=["GET"]),
         Route(BASE + "/summary/{days}", endpoint, methods=["GET"]),
         Route(BASE + "/sessions/{session_id}", endpoint, methods=["GET"]),
     ]

@@ -372,7 +372,7 @@ const savedThread: SavedBotThread = {
   },
 };
 
-test("a shared thread tab in front of a Bot's chat shows Participants, not the Bot's Home, and keeps Up next", async () => {
+test("a shared thread tab in front of a Bot's chat shows Participants, not the Bot's Home, and hides global routines", async () => {
   // Wide enough to dock both rails, so the tab strip and the thread's tab are drawn.
   vi.stubGlobal("matchMedia", (query: string) => ({
     media: query,
@@ -406,9 +406,7 @@ test("a shared thread tab in front of a Bot's chat shows Participants, not the B
   await settled();
   expect(screen.getByText("Participants")).toBeTruthy();
   expect(activity()).toBeNull();
-  // Up next stays beside a thread: only a Bot's chat without a thread tab drops it for Home, and
-  // this is the line that tells `botHomeShown` apart from a thread (Participants win either way).
-  expect(app.container.querySelector(".rail-up-next")).not.toBeNull();
+  expect(app.container.querySelector(".rail-up-next")).toBeNull();
 });
 
 const OTHER = "00000000-0000-4000-8000-000000000009";
@@ -465,9 +463,7 @@ test("a Bot's chat Home has no status card, Outline or shell row, with a shell r
   await openBotChat();
   expect(activity()).not.toBeNull();
   expect(chatHomeParts(app)).toEqual({ card: null, shell: null, outline: null });
-  // The order a Bot's Home always had: its activity, then its agents; no Up next.
-  const rail = app.container.querySelector(".rail-agents") as Element;
-  expect((activity() as Node).compareDocumentPosition(rail)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(app.container.querySelector(".rail-agents")).toBeNull();
   expect(app.container.querySelector(".rail-up-next")).toBeNull();
 });
 
@@ -502,16 +498,8 @@ test("a thread's Home has no status card, Outline or shell row, even with a shel
   await settled();
   expect(screen.getByText("Participants")).toBeTruthy();
   expect(chatHomeParts(app)).toEqual({ card: null, shell: null, outline: null });
-  // Participants lead, then agents, then Up next: the order before the chat slot existed.
-  const parts = [
-    screen.getByText("Participants"),
-    app.container.querySelector(".rail-agents") as Element,
-    app.container.querySelector(".rail-up-next") as Element,
-  ];
-  for (let i = 1; i < parts.length; i++)
-    expect((parts[i - 1] as Node).compareDocumentPosition(parts[i] as Node)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
+  expect(app.container.querySelector(".rail-agents")).toBeNull();
+  expect(app.container.querySelector(".rail-up-next")).toBeNull();
 });
 
 /** The vault reads a window makes from the moment `panel` is selected until a Bot's chat is in

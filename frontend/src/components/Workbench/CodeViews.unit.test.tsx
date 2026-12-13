@@ -21,11 +21,8 @@ function file(over: Partial<CodeFile> = {}): CodeFile {
 
 function setup(over: Partial<CodeFile> = {}, canQuote = true) {
   const onQuote = vi.fn();
-  const onOpen = vi.fn();
-  const view = render(
-    <FileView file={file(over)} canQuote={canQuote} onQuote={onQuote} onOpen={onOpen} />,
-  );
-  return { onQuote, onOpen, view };
+  const view = render(<FileView file={file(over)} canQuote={canQuote} onQuote={onQuote} />);
+  return { onQuote, view };
 }
 
 const line = (n: number) => screen.getByText(String(n));
@@ -38,20 +35,18 @@ test("header, three numbered lines, no phantom last line", () => {
   expect(view.container.querySelectorAll(".code-line").length).toBe(3);
 });
 
-test("click selects, shift-click extends, quote and open use it", () => {
-  const { onQuote, onOpen } = setup();
+test("click selects, shift-click extends, quote uses it", () => {
+  const { onQuote } = setup();
   fireEvent.click(line(3));
   fireEvent.click(line(1), { shiftKey: true });
   fireEvent.click(screen.getByText("Quote in chat"));
   expect(onQuote).toHaveBeenCalledWith("a.py", 1, 3);
-  fireEvent.click(screen.getByText("Open in VS Code"));
-  expect(onOpen).toHaveBeenCalledWith(1);
+  expect(screen.queryByText("Open in VS Code")).toBeNull();
 });
 
-test("open without a selection passes null; quote is disabled with its hint", () => {
-  const { onQuote, onOpen } = setup();
-  fireEvent.click(screen.getByText("Open in VS Code"));
-  expect(onOpen).toHaveBeenCalledWith(null);
+test("without a selection quote is disabled with its hint", () => {
+  const { onQuote } = setup();
+  expect(screen.queryByText("Open in VS Code")).toBeNull();
   const quote = screen.getByText("Quote in chat");
   expect(quote.getAttribute("aria-disabled")).toBe("true");
   expect(quote.getAttribute("title")).toBe("Select the lines to quote first");
@@ -70,7 +65,7 @@ test("cannot-quote hint wins and blocks the click", () => {
 
 test("a different file clears the selection", () => {
   const onQuote = vi.fn();
-  const props = { canQuote: true, onQuote, onOpen: vi.fn() };
+  const props = { canQuote: true, onQuote };
   const { rerender } = render(<FileView file={file()} {...props} />);
   fireEvent.click(line(2));
   rerender(<FileView file={file({ path: "b.py" })} {...props} />);

@@ -80,7 +80,7 @@ test("EmptyState unresolved with a profile set too: the exact neutral sentence, 
   expect(container.textContent).not.toContain("VIKI");
 });
 
-test("Reply unresolved with a profile set too: no .reply-name, no chip; the copy button still renders", () => {
+test("Reply unresolved with a profile set too: no .reply-name, no chip; no reply controls", () => {
   const identity = withUnresolved({ profile: PROFILE });
   const { container } = render(
     <IdentityContext.Provider value={identity}>
@@ -92,7 +92,7 @@ test("Reply unresolved with a profile set too: no .reply-name, no chip; the copy
   );
   expect(container.querySelector(".reply-name")).toBeNull();
   expect(container.querySelector(".chip")).toBeNull();
-  expect(container.querySelector("button")).not.toBeNull();
+  expect(container.querySelector("button")).toBeNull();
 });
 
 test("Composer unresolved: the exact neutral placeholder", () => {

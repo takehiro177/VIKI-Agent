@@ -116,8 +116,8 @@ test("the selected tab, standing in as the title, reads in full while the row ha
   expect(css).toMatch(
     /\.conversation-header \.session-tab\[data-selected="true"\]\s*,\s*\.conversation-header \.session-tab\[data-active="true"\]/,
   );
-  expect(rule).toMatch(/flex:\s*0 1 auto;/);
-  expect(rule).toMatch(/max-width:\s*min\(480px, 100%\);/);
+  expect(rule).toMatch(/flex:\s*0 0 auto;/);
+  expect(rule).toMatch(/max-width:\s*min\(380px, 100%\);/);
 });
 
 test("Conversation.css no longer defines a participants rule", () => {

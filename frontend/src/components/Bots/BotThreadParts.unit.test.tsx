@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ProfileIdentityV1 } from "../../clients/profiles/profileApi";
-import { BotRecipient, BotTag, BotThreadStrip, type ThreadBot } from "./BotThreadParts";
+import { BotRecipient, BotTag, BotThreadStrip, botMention, type ThreadBot } from "./BotThreadParts";
 import { BotHuesContext } from "./botHues";
 
 afterEach(cleanup);
@@ -57,41 +57,30 @@ it("dims every strip face while no Bot works", () => {
   expect(faces.map((face) => face.getAttribute("data-lit"))).toEqual(["false", "false"]);
 });
 
-it("renders nothing for no Bots", () => {
-  const { container } = render(
-    <BotRecipient label="Send to" bots={[]} value="" onChange={() => {}} />,
-  );
-  expect(container.firstChild).toBeNull();
-});
-
-it("names the select from the label and lists each Bot as an option", () => {
-  const bots = [bot("a", "Alpha"), bot("b", "Beta")];
-  render(<BotRecipient label="Send to" bots={bots} value="a" onChange={() => {}} />);
-  const select = screen.getByRole("combobox", { name: "Send to" }) as HTMLSelectElement;
-  expect(select.value).toBe("a");
-  expect(Array.from(select.options).map((option) => option.text)).toEqual(["Alpha", "Beta"]);
-  expect(select.disabled).toBe(false);
-});
-
-it("fires the change callback with the picked Bot's key", () => {
-  const bots = [bot("a", "Alpha"), bot("b", "Beta")];
-  const onChange = vi.fn();
-  render(<BotRecipient label="Send to" bots={bots} value="a" onChange={onChange} />);
-  fireEvent.change(screen.getByRole("combobox", { name: "Send to" }), {
-    target: { value: "b" },
+it("matches unique, enabled names and leaves the message intact after the address", () => {
+  const a = bot("a", "Code Review");
+  const b = bot("b", "Beta");
+  expect(botMention("@code review Check plans", [a, b])).toMatchObject({
+    target: a,
+    body: "Check plans",
   });
-  expect(onChange).toHaveBeenCalledWith("b");
+  expect(botMention("@Beta check", [a])).toMatchObject({ incomplete: true });
+  expect(botMention("@Beta check", [b, bot("c", "Beta")])).toMatchObject({ incomplete: true });
+  expect(botMention("name@example", [a, b]).matches).toEqual([]);
+  expect(botMention("Please check @b", [a, b])).toMatchObject({
+    matches: [b],
+    rest: "Please check ",
+  });
 });
 
-it("colours the recipient by the chosen Bot's provider-assigned hue, and can disable the select", () => {
-  const bots = [bot("a", "Alpha"), bot("b", "Beta")];
+it("colours the recipient by the chosen Bot's hue and opens the chooser on click", () => {
+  const onPick = vi.fn();
   const { container } = render(
     <BotHuesContext.Provider value={{ hues: { b: "amber" }, icons: {} }}>
-      <BotRecipient label="Send to" bots={bots} value="b" disabled onChange={() => {}} />
+      <BotRecipient bot={bot("b", "Beta")} disabled={false} onPick={onPick} />
     </BotHuesContext.Provider>,
   );
   expect(container.querySelector(".bot-recipient")?.getAttribute("data-bot-hue")).toBe("amber");
-  expect((screen.getByRole("combobox", { name: "Send to" }) as HTMLSelectElement).disabled).toBe(
-    true,
-  );
+  fireEvent.click(screen.getByRole("button", { name: "To @Beta" }));
+  expect(onPick).toHaveBeenCalledTimes(1);
 });

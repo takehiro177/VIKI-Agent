@@ -1,7 +1,7 @@
 /** A worktree's page: its name and stage, why, the one main button, the git facts,
  * its chats, a ⋯ More menu, and the tabs Changes, Checks, Pull request and Previews.
  *
- * The page owns nothing the app owns: opening or starting a chat, trust, retry, a terminal, VS Code
+ * The page owns nothing the app owns: opening or starting a chat, trust, retry, a terminal
  * and removal are callbacks. Git actions (Update from base, Pull, Sync, Push, Abort merge) run
  * through `runSyncAction` and wait while a chat's turn runs here (Changes is switched off, not
  * hidden); a Bot's copy shows its health and offers none. Facts come from the worktree's health
@@ -253,7 +253,6 @@ export interface WorktreePageProps {
   onTrust?(): void;
   onRetry?(): void;
   onOpenTerminal?(): void;
-  onOpenInVsCode?(): void;
   onRemove?(): void;
   /** `done` removed or archived the worktree, or a merge removed it. `sentence` is the card's
    * words after a card copy's merge (see `onCardMerged`), for the place that stays on screen once
@@ -301,7 +300,6 @@ export function WorktreePage({
   onTrust,
   onRetry,
   onOpenTerminal,
-  onOpenInVsCode,
   onRemove,
   onFinished,
   onGitChanged,
@@ -920,11 +918,6 @@ export function WorktreePage({
               {onOpenTerminal ? (
                 <Dropdown.Item className="mi" onSelect={() => onOpenTerminal()}>
                   {t("projects.more.open_terminal")}
-                </Dropdown.Item>
-              ) : null}
-              {onOpenInVsCode ? (
-                <Dropdown.Item className="mi" onSelect={() => onOpenInVsCode()}>
-                  {t("projects.more.open_in_vs_code")}
                 </Dropdown.Item>
               ) : null}
               {path !== null ? (

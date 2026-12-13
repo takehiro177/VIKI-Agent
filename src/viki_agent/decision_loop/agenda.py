@@ -411,6 +411,16 @@ def _record(
     )
 
 
+def _item_context_line(body: ItemBody) -> str:
+    """A preview from this page's already opened body. Keep full refs in the detail view."""
+    parts = [body.why]
+    if body.what and body.what != body.title:
+        parts.insert(0, body.what)
+    if body.evidence and body.evidence[0].label != body.title:
+        parts.append(body.evidence[0].label)
+    return " · ".join(dict.fromkeys(part for part in parts if part))
+
+
 def _item_record(scope: str, row: Sequence[Any]) -> ItemRecord | None:
     """The record of a row read as `_ITEM_COLUMNS` and its body, or None when the body does not
     open."""
@@ -599,6 +609,7 @@ class DecisionAgenda:
                     "at": at,
                     "created_at": created_at,
                     "title": found[0].title if found else "",
+                    "context": _item_context_line(found[0]) if found else "",
                     "topic": topic,
                     "state": state,
                     "level": level,

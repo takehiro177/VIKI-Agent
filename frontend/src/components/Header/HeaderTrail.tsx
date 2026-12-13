@@ -40,6 +40,7 @@ const CODEX_ACCESS = {
 } as const;
 
 export interface ToolsToggle {
+  historyOnly?: boolean;
   open: boolean;
   panelId: string;
   onToggle: () => void;
@@ -94,7 +95,9 @@ export function HeaderTrail({
   // "default"; folding it in here makes both the checkmark and the label fall out of one lookup.
   const current = mode === "manual" ? "default" : mode;
   const label = MODE_ITEMS.find((item) => item.value === current)?.label ?? mode;
-  const findLabel = `Find, select and export (${isMac() ? "⌘F" : "Ctrl+F"})`;
+  const findLabel = tools?.historyOnly
+    ? "Send history"
+    : `Find, select and export (${isMac() ? "⌘F" : "Ctrl+F"})`;
 
   return (
     <div className="header-trail">
@@ -201,7 +204,7 @@ export function HeaderTrail({
           className="header-tools-button"
           ref={tools.buttonRef}
           aria-label={findLabel}
-          title={findLabel}
+          title={tools.historyOnly ? findLabel : `${findLabel} · Send history`}
           aria-expanded={tools.open}
           aria-controls={tools.panelId}
           onClick={tools.onToggle}

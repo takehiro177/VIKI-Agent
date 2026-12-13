@@ -608,3 +608,11 @@ def test_verdict_is_frozen() -> None:
     verdict = Verdict("inbox", {}, "silent", "muted_by_owner", None)
     with pytest.raises(AttributeError):
         verdict.attention = "notify"  # type: ignore[misc]
+
+
+def test_recorded_context_only_formats_recognised_counts_and_times() -> None:
+    assert rules.recorded_context("routine", '{"paused":true}') == "Routines were paused."
+    assert rules.recorded_context("inbox", '{"count":false,"oldest":"junk"}') == ""
+    assert rules.recorded_context("tasks_due", '{"today":2,"secret":"text"}') == "2 due that day"
+    assert rules.recorded_context("approvals", "bad data") == ""
+    assert rules.recorded_context("routine", "[]") == ""

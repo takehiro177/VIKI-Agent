@@ -153,12 +153,12 @@ MSG_NOT_SENT = (
 MSG_TURN_TOO_LARGE = "This message is too long, so nothing was sent. Shorten it, then send again."
 MSG_ATTACHMENT_UNAVAILABLE = (
     "Couldn't load the attached image, so nothing was sent. "
-    "You can review the text in Drafts and send history → Send history → Restore text. "
+    "You can review the text in Send history → Restore text. "
     "Remove that image, then send again."
 )
 MSG_ATTACHMENT_BUSY = (
     "Couldn't load the attached image right now, so nothing was sent. "
-    "You can review the text in Drafts and send history → Send history → Restore text. "
+    "You can review the text in Send history → Restore text. "
     "Wait a moment, then send again."
 )
 MSG_MODEL = "Couldn't switch to this model."

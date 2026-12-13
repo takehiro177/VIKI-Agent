@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { KeySpec, SettingSource } from "../../clients/app/shellApi";
 import { settingsFixture } from "../../testShell";
+import { FolderPickerContext } from "../Onboarding/FolderPicker";
 import { SettingRow } from "./SettingRow";
 
 afterEach(cleanup);
@@ -48,7 +49,7 @@ test("each kind renders its control, and the row meta follows source and applies
   ]);
   expect(select.value).toBe("dark");
   // `appearance.theme` is set here and applies now: the meta names only the source, no chips.
-  expect(document.querySelector(".settings-row-meta")?.textContent).toBe("Set here");
+  expect(document.querySelector(".settings-row-meta")).toBeNull();
   cleanup();
 
   renderRow("privacy.hide_previews", { value: true });
@@ -354,4 +355,31 @@ test("a wheel over the focused bounded field blurs it instead of changing its va
   expect(document.activeElement).not.toBe(input);
   expect(input.value).toBe("30");
   expect(onChange).not.toHaveBeenCalled();
+});
+
+test("Work home saves a native folder selection and resets to the inherited folder", async () => {
+  const onChange = vi.fn();
+  const pick = vi.fn().mockResolvedValue(["/chosen"]);
+  render(
+    <FolderPickerContext.Provider
+      value={{ status: { available: true, multiple: false, reason: null }, pick }}
+    >
+      <SettingRow
+        settingKey="code.work_home"
+        spec={DOCUMENT.keys["identity.display_name"] as KeySpec}
+        value="/previous"
+        source="setting"
+        readOnlyNoticeId={null}
+        status={null}
+        error={null}
+        onChange={onChange}
+      />
+    </FolderPickerContext.Provider>,
+  );
+  expect((screen.getByLabelText("Work home") as HTMLInputElement).readOnly).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /Browse/ }));
+  expect(pick).toHaveBeenCalledWith("Work home", false);
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("code.work_home", "/chosen"));
+  fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+  expect(onChange).toHaveBeenLastCalledWith("code.work_home", null);
 });

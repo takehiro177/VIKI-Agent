@@ -560,8 +560,8 @@ test("the Bot chat header Memory button opens the memory dialog with the editor 
   await click("Memory");
   await settled();
   expect(screen.getByRole("dialog", { name: "Bot memory" })).toBeTruthy();
-  await click("Open in VS Code");
-  expect(socket.sent).toContainEqual(
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
+  expect(socket.sent).not.toContainEqual(
     expect.objectContaining({ type: "open.vault", path: MEMORY_FILE }),
   );
 });
@@ -595,7 +595,7 @@ test("Save from a Bot chat appends the replacement request to that chat's unsent
   expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
 });
 
-test("the Bots page memory viewer offers Open in VS Code", async () => {
+test("the Bots page memory viewer omits external editors", async () => {
   const { socket } = setup({ vaultApi: memoryFilesApi() });
   await settled();
   await openBots();
@@ -603,8 +603,8 @@ test("the Bots page memory viewer offers Open in VS Code", async () => {
   await settled();
   await click("View memory");
   await settled();
-  await click("Open in VS Code");
-  expect(socket.sent).toContainEqual(
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
+  expect(socket.sent).not.toContainEqual(
     expect.objectContaining({ type: "open.vault", path: MEMORY_FILE }),
   );
 });
@@ -817,8 +817,8 @@ test.each(["protected", "existing_readonly"] as const)(
     );
     expect(vaultApi.note).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Open in Vault" })).toBeNull();
-    await click("Open in VS Code");
-    expect(socket.sent).toContainEqual(expect.objectContaining(OPEN_APP_MEMORY));
+    expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
+    expect(socket.sent).not.toContainEqual(expect.objectContaining(OPEN_APP_MEMORY));
     expect(socket.sent.some((message) => message.type === "open.vault")).toBe(false);
     expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
   },
@@ -833,8 +833,8 @@ test("a protected vault's Bot chat header Memory reads the app-kept area, opened
   await settled();
   expect(screen.getByRole("dialog", { name: "Bot memory" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Open in Vault" })).toBeNull();
-  await click("Open in VS Code");
-  expect(socket.sent).toContainEqual(expect.objectContaining(OPEN_APP_MEMORY));
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
+  expect(socket.sent).not.toContainEqual(expect.objectContaining(OPEN_APP_MEMORY));
   await click("Close");
   await click("Memory");
   await settled();
@@ -858,8 +858,8 @@ test("an ordinary vault keeps reading memory through the vault client", async ()
   await settled();
   expect(vaultApi.entries).toHaveBeenCalled();
   expect(appMemoryApi.entries).not.toHaveBeenCalled();
-  await click("Open in VS Code");
-  expect(socket.sent).toContainEqual(
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
+  expect(socket.sent).not.toContainEqual(
     expect.objectContaining({ type: "open.vault", path: MEMORY_FILE }),
   );
 });

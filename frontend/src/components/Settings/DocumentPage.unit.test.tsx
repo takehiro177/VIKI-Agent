@@ -67,6 +67,7 @@ function renderPage(
     settings?: SettingsView;
     patch?: (changes: Record<string, unknown>) => Promise<SettingsPatchResult>;
     readOnly?: boolean;
+    onSetup?: () => void;
   } = {},
 ): {
   patch: (changes: Record<string, unknown>) => Promise<SettingsPatchResult>;
@@ -78,6 +79,7 @@ function renderPage(
   render(
     <DocumentPage
       page={page}
+      onSetup={options.onSetup ?? vi.fn()}
       settings={settings}
       headingId="heading"
       readOnlyNoticeId={options.readOnly === true ? "notice" : null}
@@ -103,9 +105,10 @@ test("a change saves and a refusal stays on its row", async () => {
     },
   });
   await act(async () => {
-    fireEvent.click(screen.getByLabelText("Hide instruction previews"));
+    fireEvent.click(screen.getByLabelText("Include folder paths in diagnostics"));
   });
-  expect(calls).toEqual([{ "privacy.hide_previews": true }]);
+  expect(screen.queryByLabelText("Hide instruction previews")).toBeNull();
+  expect(calls).toEqual([{ "privacy.diagnostics_include_paths": true }]);
   expect(screen.getByRole("status").textContent).toBe("Saved");
   cleanup();
 
@@ -229,32 +232,12 @@ test("a key the backend added and no page claims is rendered on General under Ot
   expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
 });
 
-test("the first-run setup row patches the key to null and is refused while read-only", async () => {
-  const calls: Record<string, unknown>[] = [];
-  const settings = settingsFixture();
-  renderPage("general", {
-    settings,
-    patch: async (changes) => {
-      calls.push(changes);
-      return patchResult(settings);
-    },
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Show first-run setup on next launch" }));
-  });
-  expect(calls).toEqual([{ "onboarding.completed": null }]);
-  cleanup();
-
-  renderPage("general", { settings, readOnly: true });
-  const button = screen.getByRole("button", { name: "Show first-run setup on next launch" });
-  expect(button.getAttribute("aria-disabled")).toBe("true");
-  expect(button.getAttribute("aria-describedby")).toBe("notice");
-  await act(async () => {
-    fireEvent.click(button);
-  });
-  expect(calls).toHaveLength(1);
-  // The key is never a control of its own: "Set up later" and this button are its only writers.
-  expect(document.querySelector('[data-setting-key="onboarding.completed"] input')).toBeNull();
+test("setup opens directly and leaves the first-run setting alone", () => {
+  const onSetup = vi.fn();
+  const { patch } = renderPage("general", { onSetup });
+  fireEvent.click(screen.getByRole("button", { name: "Open setup" }));
+  expect(onSetup).toHaveBeenCalledOnce();
+  expect(patch).not.toHaveBeenCalled();
 });
 
 test("the page says it is busy while a save is in flight, and stops saying so when it settles", async () => {
@@ -270,7 +253,7 @@ test("the page says it is busy while a save is in flight, and stops saying so wh
   const region = document.querySelector(".settings-page") as HTMLElement;
   expect(region.hasAttribute("aria-busy")).toBe(false);
   await act(async () => {
-    fireEvent.click(screen.getByLabelText("Hide instruction previews"));
+    fireEvent.click(screen.getByLabelText("Include folder paths in diagnostics"));
   });
   expect(region.getAttribute("aria-busy")).toBe("true");
   await act(async () => {
@@ -450,7 +433,7 @@ test("each avatar row shows one visible label, and its buttons name that row", (
   expect(labelId).toBeTruthy();
   const button = within(userRow).getByRole("button", { name: SET_RE });
   expect(button.getAttribute("aria-describedby")).toBe(labelId);
-  expect(within(userRow).getByText("Excluded from exports by default.")).not.toBeNull();
+  expect(screen.getAllByText("Excluded from exports by default.")).toHaveLength(1);
 });
 
 const VOICE_STATUS: VoiceStatus = {

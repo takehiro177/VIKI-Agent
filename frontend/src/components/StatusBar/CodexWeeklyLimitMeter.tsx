@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CodexProviderApi, CodexWeeklyLimit } from "../../clients/app/codexProviderApi";
 import { tf } from "../../i18n/t";
+import { AgentIcon } from "../AgentMark/AgentMark";
 import { formatT } from "./PlanLimitMeter";
 
 const REFRESH_MS = 60_000;
@@ -42,6 +43,7 @@ export function CodexWeeklyLimitMeter({ api }: { api: CodexProviderApi }) {
   if (limit === null || (resetMs !== null && resetMs <= nowMs)) return null;
   return (
     <span className="statusbar-limit">
+      <AgentIcon agent="codex" size={14} />
       {tf("codex.limit.weekly", { percent: limit.used_percent })}
       {resetMs !== null && (
         <>

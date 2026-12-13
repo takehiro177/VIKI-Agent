@@ -1,15 +1,6 @@
-/** The Bots work on their own switch of Settings › Vault: on by default for the open vault; the
- * list `bots.manual_vaults` names the vaults switched off. The switch needs the open vault to be
- * registered, persistent, not mid-setup and ordinary or protected; any other vault shows it off
- * and disabled. It shows on only when `vaultAutoOn` says so, as App's card line and Settings ›
- * Bots do. */
-import { type ReactElement, useId, useState } from "react";
-import { ShellApiError, type WorkspaceJson } from "../../clients/app/shellApi";
-import type { CommandState } from "../../commands";
-import { errorText, t } from "../../i18n/t";
-import type { ShellSnapshot, ShellStore } from "../../state/shell";
-import { describedBy, ReasonHint, reasonTitle } from "./ReasonHint";
-import "./Settings.css";
+/** Keep existing opt-outs effective when deciding whether to auto-start a vault card. */
+import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { ShellSnapshot } from "../../state/shell";
 
 const MANUAL_KEY = "bots.manual_vaults";
 
@@ -50,81 +41,4 @@ export function vaultAutoOn(snapshot: VaultAutoSnapshot, vaultId: string | undef
   if (snapshot.settings === null || snapshot.settings.read_only) return false;
   const listed = manualIds(snapshot.settings.effective[MANUAL_KEY]);
   return listed !== null && !listed.includes(row.workspace_id);
-}
-
-export function VaultAutoSwitch({
-  store,
-  snapshot,
-}: {
-  store: ShellStore;
-  snapshot: ShellSnapshot;
-}): ReactElement | null {
-  const ids = useId();
-  const [writing, setWriting] = useState(false);
-  const [error, setError] = useState<ShellApiError | null>(null);
-
-  const activeId = snapshot.capabilities?.workspace.active?.id;
-  const row = snapshot.workspaces?.workspaces.find(
-    (workspace) => workspace.workspace_id === activeId && workspace.kind === "vault",
-  );
-  if (row === undefined) return null;
-
-  const eligible = eligibleVault(snapshot, row);
-  // An unreadable list shows the switch off; switching on replaces it with a readable one.
-  const stored = manualIds(snapshot.settings?.effective[MANUAL_KEY]) ?? [];
-  const checked = vaultAutoOn(snapshot, row.workspace_id);
-  const reason =
-    writing || snapshot.settings === null || snapshot.settings.read_only
-      ? "error.read_only"
-      : !eligible
-        ? "settings.vault.auto_why"
-        : null;
-  const state: CommandState = { enabled: reason === null, reason };
-  const reasonId = `${ids}-reason`;
-  const titleId = `${ids}-title`;
-  const descId = `${ids}-desc`;
-
-  async function toggle(): Promise<void> {
-    if (!state.enabled) return;
-    const rest = stored.filter((other) => other !== row?.workspace_id);
-    const next = checked ? [...rest, row?.workspace_id ?? ""] : rest;
-    setWriting(true);
-    setError(null);
-    try {
-      await store.patch({ [MANUAL_KEY]: JSON.stringify(next.sort()) });
-    } catch (caught) {
-      setError(caught instanceof ShellApiError ? caught : new ShellApiError(0, "unavailable"));
-    } finally {
-      setWriting(false);
-    }
-  }
-
-  return (
-    <section className="settings-card">
-      <div className="settings-card-head">
-        <h3 id={titleId}>{t("settings.vault.auto")}</h3>
-        <input
-          type="checkbox"
-          role="switch"
-          className="settings-switch"
-          checked={checked}
-          aria-checked={checked}
-          aria-disabled={!state.enabled}
-          aria-labelledby={titleId}
-          aria-describedby={[descId, describedBy(reasonId, state)].filter(Boolean).join(" ")}
-          title={reasonTitle(state)}
-          onChange={() => void toggle()}
-        />
-      </div>
-      <ReasonHint id={reasonId} state={state} />
-      <p className="settings-row-desc" id={descId}>
-        {t("settings.vault.auto_desc")}
-      </p>
-      {error !== null ? (
-        <p className="settings-error" role="alert">
-          {errorText(error)}
-        </p>
-      ) : null}
-    </section>
-  );
 }

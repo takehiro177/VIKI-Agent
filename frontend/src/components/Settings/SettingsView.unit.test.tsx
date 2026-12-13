@@ -5,7 +5,6 @@ import {
   type SettingsView as SettingsDocument,
   ShellApiError,
 } from "../../clients/app/shellApi";
-import { t } from "../../i18n/t";
 import { createShellStore, type ShellStore } from "../../state/shell";
 import { AppStore } from "../../state/store";
 import { type FakeShellApi, fakeShellApi, settingsFixture } from "../../testShell";
@@ -243,7 +242,7 @@ test("a settings read that failed does not take the other lanes' pages down with
   expect(screen.getByRole("status").textContent).toBe("The operation could not be completed.");
 });
 
-test("the settings header holds the title and intro in a page head", async () => {
+test("the settings header has a compact title", async () => {
   const { store } = await storeWith();
   render(
     <SettingsView store={store} page="providers" onPage={vi.fn()} onNavigate={vi.fn()}>
@@ -255,7 +254,7 @@ test("the settings header holds the title and intro in a page head", async () =>
   const head = heading.closest(".page-head") as HTMLElement;
   expect(head).not.toBeNull();
   expect(head.closest("header")).not.toBeNull();
-  expect(head.querySelector("p.page-intro")?.textContent).toBe(t("settings.intro"));
+  expect(head.querySelector("p.page-intro")).toBeNull();
 });
 
 test("a supplied Back replaces the header button and uses its current navigation wrapper", async () => {

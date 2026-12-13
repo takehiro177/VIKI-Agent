@@ -4,7 +4,7 @@ Change how VIKI looks, sounds and behaves, and review what each vault and projec
 
 ## Opening Settings
 
-Select **Settings** from the gear (**App menu**) in the top bar, or press `Ctrl`+`,` (`⌘`+`,` on macOS).
+Select **Settings** from the gear (**App menu**) at the bottom of the left sidebar, or press `Ctrl`+`,` (`⌘`+`,` on macOS).
 
 ## Settings pages
 
@@ -14,10 +14,10 @@ Settings opens on these pages, in this order:
 - **Appearance and Accessibility** — theme, display size, spacing and motion.
 - **Chat** — defaults for new chats, voice input and reading replies aloud.
 - **Providers** — Claude Code setup, Codex sign-in, Magpie routing and chat models.
-- **Vault** — your notes folder, **Bots work on their own** for the open vault, the other vaults, and each vault's Claude account. A project's trust, sharing and Claude account are on its page in **Projects**.
-- **Bots** — the three rules for a Kanban card to start by itself, whether this vault is switched on, and each project switched on with its **Card tag**: `project/<slug>`; links to each place.
+- **Vault** — your notes folder, the other vaults, and each vault's Claude account. A project's trust, sharing and Claude account are on its page in **Projects**.
+- **Bots** — Bot profiles, team instructions and project routing.
 - **Instructions and Persona** — shows this vault's `AGENTS.md` and `CLAUDE.md` in full, with their paths. In an Ordinary vault you can edit either file here: **Save** replaces the file, and **Discard changes** goes back to the saved text. Each agent loads instructions according to its own rules when you start or reopen the chat. Bots use their profile instructions. If the file changed on disk after you opened it, saving stops, your edit stays and the version on disk is shown: select **Replace the version on disk** to save your edit over it, or **Discard changes** to use it. Text-direction marks, zero-width characters and other characters that draw nothing are written as their code, such as `<U+202E>`, with a warning, and the editor lists the lines that hold them; the file itself keeps them. A character the file can't hold, a control character or a broken one, stops **Save** and is selected in the text. A protected vault, or a file with control characters or line endings the editor can't keep (a lone CR, or a mix of kinds), is shown read-only. A missing file can't be edited here. The Persona form drafts a change to the Persona section in a new chat for Claude Code.
-- **Privacy and Storage** — instruction previews and folder paths in diagnostics.
+- **Privacy and Storage** — folder paths in diagnostics.
 - **Diagnostics and About** — the app's version, where your data goes, and a diagnostics report.
 
 ## Finding a setting
@@ -94,7 +94,7 @@ Adding a model does not change your default. Select **Use for new chats** beside
 or choose it under **Default model** on **Chat**. New Claude Code chats use that default, including chats
 started by automation.
 Before starting a chat, its model menu also offers saved connections for that chat alone.
-Inbox suggestions and chats started with **Try it in a chat** in Bot settings use Claude Code's native models. In
+Inbox suggestions and chats started with **Try it in a chat** in Agents › Profiles use Claude Code's native models. In
 **Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), a Bot can pin a saved connection for its chats, task threads and
 Bot-thread turns; its routine runs use the native default. The endpoint can receive the prompts, attachments, earlier
 replies, recalled Bot memory records, project instructions, skills, tool results and files a chat reads. Changing
@@ -210,7 +210,7 @@ automatic compaction starts. Request compaction before that limit is reached.
 
 ## Switching vaults
 
-On the **Vault** page, **Change vault…** opens your system's folder picker on a different vault, and **New vault…** creates one; switching applies at the next launch, not immediately. **Other vaults** lists every vault you have registered besides the active one, each with **Use this vault** to switch to it.
+On the **Vault** page, choose **Change vault…** to pick a folder or **New vault…** to create one. After you select a different vault, VIKI Agent reopens with that vault. Save your edits, finish active turns and checks, and close extra windows, terminals and previews before switching. A session pinned with `VIKI_VAULT` stays in its configured folder. **Other vaults** lists every vault you have registered besides the active one, each with **Use this vault** to switch to it.
 
 ## Names and avatars
 
@@ -221,10 +221,9 @@ use their own pictures.
 
 ## Vault and project details
 
-The vault card's **Details** shows the vault named on the card, including while another vault
-is selected for the next launch.
+In **General**, choose **Open setup** to step through agent and vault setup in the current window.
 
-**Details** on your vault shows what VIKI Agent found in the folder, with a preview of its `CLAUDE.md` and `AGENTS.md` unless **Hide instruction previews** is on under **Privacy and Storage**. **Git identity** and **Git root commits found** show whether VIKI Agent could read the folder's Git history. With the instruction files' contents, that is how it recognises a copy of a protected vault, and **Inherits from** names the protected vault a copy came from. **Overlapping folders** lists other registered folders that sit inside or around the folder, and **Paths note saves never write** lists `CLAUDE.md`, `.claude/` and `.git/`.
+**Details** on your vault shows what VIKI Agent found in the folder, with a collapsed **Preview** for each available instruction file. **Git identity** and **Git root commits found** show whether VIKI Agent could read the folder's Git history. With the instruction files' contents, that is how it recognises a copy of a protected vault, and **Inherits from** names the protected vault a copy came from. **Overlapping folders** lists other registered folders that sit inside or around the folder, and **Paths note saves never write** lists `CLAUDE.md`, `.claude/` and `.git/`.
 
 On a project's **Settings** tab in **Projects**, the **Trust** card lists
 **Files the Code editor won't save**, protected paths such as

@@ -64,9 +64,8 @@ export interface BotMemoryDialogProps {
   onOpenInVault?: (ref: string) => void;
   /** Where the memory lives: the vault's `bot-memory/` (default) or the app's own data folder. */
   kept?: "vault" | "app";
+  initialRef?: string;
   onOpenUrl: (url: string) => void;
-  /** Hands one existing file to VS Code; the button is absent without it. */
-  onOpenInEditor?: (ref: string) => void;
   /**
    * Prepares an unsent message asking the Bot to replace a file; resolves false when it could not.
    * The app writes nothing in `bot-memory/`. The Edit button is absent without this.
@@ -187,8 +186,8 @@ export function BotMemoryDialog({
   onClose,
   onOpenInVault,
   kept = "vault",
+  initialRef = "",
   onOpenUrl,
-  onOpenInEditor,
   onDraftReplacement,
 }: BotMemoryDialogProps): ReactElement {
   const [editing, setEditing] = useState<{ ref: string; sha256: string; value: string } | null>(
@@ -202,7 +201,7 @@ export function BotMemoryDialog({
   // The `refresh` whose scan last settled: while a newer one runs, the shown file may be replaced.
   const [scanned, setScanned] = useState(0);
   const [listing, setListing] = useState<ListingState>({ phase: "loading" });
-  const [selectedRef, setSelectedRef] = useState("");
+  const [selectedRef, setSelectedRef] = useState(initialRef);
   const [selectedNote, setSelectedNote] = useState<ReadNote | null>(null);
   const [listingGeneration, setListingGeneration] = useState(0);
   const [noteError, setNoteError] = useState(false);
@@ -468,16 +467,6 @@ export function BotMemoryDialog({
               {t("bots.memory.openInVault")}
             </button>
           ) : null}
-          {onOpenInEditor ? (
-            <button
-              type="button"
-              className="btn alt sm"
-              disabled={!selectedRow}
-              onClick={() => selectedRow && onOpenInEditor(selectedRow.ref)}
-            >
-              {t("bots.memory.openInEditor")}
-            </button>
-          ) : null}
           {onDraftReplacement && (kept === "vault" || folder) ? (
             <button
               ref={editRef}
@@ -506,7 +495,6 @@ export function BotMemoryDialog({
             {t("bots.memory.refresh")}
           </button>
         </div>
-        {onOpenInEditor ? <p className="bots-note">{t("bots.memory.editorHint")}</p> : null}
         {draftState === "prepared" ? (
           <p role="status">{tf("bots.memory.edit.prepared", { name: bot.name })}</p>
         ) : null}

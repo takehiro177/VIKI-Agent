@@ -14,7 +14,6 @@ import type { BotRow, BotsApi } from "./clients/messaging/botsApi";
 import type { ProfileApi } from "./clients/profiles/profileApi";
 import { STARTER_KANBAN_FILE } from "./components/Bots/seatBots";
 import { TEAM } from "./components/Bots/team";
-import { WRAP_UP_PROMPT } from "./components/Header/wrapUp";
 import type { Envelope, EventMap } from "./protocol";
 import { fakeDurable } from "./testDurable";
 import {
@@ -49,10 +48,7 @@ async function openRow(container: HTMLElement): Promise<void> {
   fireEvent.click(row);
 }
 
-// frontend-3: Wrap up goes through handleSend, which refuses while a turn runs — so pressing it
-// mid-turn wrote the convention into the composer and sent nothing, and the box then read as if
-// it had. m4d's frozen test only ever presses it on an idle session.
-test("Wrap up pressed while a turn runs leaves the composer alone and says why", async () => {
+test("a running conversation has no automatic commit action", async () => {
   const rest = fakeRest({ sessions: [sessionRow({ session_id: "s-1", title: "vault" })] });
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
@@ -75,19 +71,12 @@ test("Wrap up pressed while a turn runs leaves the composer alone and says why",
   );
   act(() => socket.receive(frame(2, "turn.started", { turn_id: "t1" })));
 
-  fireEvent.click(screen.getByLabelText("Session actions"));
-  await act(async () => {
-    fireEvent.click(screen.getByRole("menuitem"));
-  });
-
+  expect(screen.queryByLabelText("Session actions")).toBeNull();
   const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
   expect(box.value).toBe("");
-  expect(box.value).not.toBe(WRAP_UP_PROMPT);
   expect(durable.submissions).toEqual([]);
   expect(socket.sent.filter((message) => message.type === "turn.send")).toEqual([]);
-  expect(container.querySelector(".composer-refusal")?.textContent).toContain(
-    "A reply is in progress. Wait for it to finish, then wrap up.",
-  );
+  expect(container.querySelector(".composer-refusal")).toBeNull();
 });
 
 // Onboarding's Open form must hand PolicyPanel the `workspaces` listing: without it the panel
@@ -101,6 +90,8 @@ test("onboarding's Open form shows the editing sentence for an existing ordinary
   const shell = fakeShellApi({
     workspaces: listingFixture([workspaceFixture()]),
     inspection: inspectionFixture({ policy: "ordinary" }),
+    picker: { available: true, multiple: false, reason: null },
+    picked: [workspaceFixture().root],
   });
   render(<App viki={viki} rest={rest} durable={durable} shell={shell} />);
   await act(async () => {
@@ -110,17 +101,12 @@ test("onboarding's Open form shows the editing sentence for an existing ordinary
   });
 
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "App menu" }));
+    fireEvent.click(screen.getByRole("button", { name: "Help" }));
   });
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Setup guide" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /Open a folder/ })));
   await act(async () => {
-    fireEvent.click(screen.getByRole("menuitem", { name: /Switch vault/ }));
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
-  });
-
-  fireEvent.change(screen.getByLabelText("Folder path"), {
-    target: { value: workspaceFixture().root },
+    fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
   });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Open" }));

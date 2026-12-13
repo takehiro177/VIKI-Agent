@@ -218,13 +218,17 @@ test("retry reads exactly once", async () => {
   expect(calls).toHaveLength(2);
 });
 
-test("no timer is set after mount or after a refresh", async () => {
+test("refreshes a visible list, skipping hidden windows and dropping the timer on unmount", async () => {
   const { api, calls } = fakeApi();
-  renderHook(() => useRailBots(api, "v1", "k"));
-  expect(vi.getTimerCount()).toBe(0);
+  const { unmount } = renderHook(() => useRailBots(api, "v1", "k"));
   await settle(() => calls[0]?.resolve([bot("a")]));
-  await settle(() => window.dispatchEvent(new Event("focus")));
-  await settle(() => calls[1]?.resolve([bot("a")]));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  vi.advanceTimersByTime(30000);
+  expect(calls).toHaveLength(1);
+  hidden.mockRestore();
+  vi.advanceTimersByTime(30000);
+  expect(calls).toHaveLength(2);
+  unmount();
   expect(vi.getTimerCount()).toBe(0);
 });
 

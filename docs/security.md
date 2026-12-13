@@ -1658,10 +1658,9 @@ Claude Code's effective settings.
   change) for the earlier notes; its **View memory** opens the file dialog. The
   **Memory** button in a Bot chat's Home header opens the same dialog when the
   active vault's policy matches the Bot's. The dialog lists exact paths; **Open in Vault** (only
-  for vault-kept memory), **Open in VS Code**, **Edit**, **Refresh memory** and **Close** act on
+  for vault-kept memory), **Edit**, **Refresh memory** and **Close** act on
   that list. It marks an incomplete list and file or title details it could not read.
-- **Editing:** **Open in VS Code** hands the file to VS Code, which edits it directly. **Save** in
-  the dialog's in-app editor writes nothing: it prepares an unsent request, appended to the chat's
+- **Editing** uses the in-app editor. When you select **Save**, it prepares an unsent request, appended to the chat's
   unsent draft or as a new task thread's draft. It is never sent for you, and the write fence
   refuses the Bot's own file-writing tools in that folder.
 - **Location and exports:** memory records are vault notes and go with vault backups; earlier

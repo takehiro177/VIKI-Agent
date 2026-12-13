@@ -379,3 +379,50 @@ def test_hosted_windows_hold_the_app_pid(
 def test_the_desktop_app_trusts_exactly_the_server_origin() -> None:
     policy = (launcher._REPO / "desktop" / "policy.mjs").read_text(encoding="utf-8")
     assert f'APP_ORIGIN = "http://{config.HOST}:{config.PORT}"' in policy
+
+
+def test_switch_drains_the_host_before_requesting_relaunch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hosted: list[HostedLink]
+) -> None:
+    calls = _reaching_the_server(monkeypatch, _cfg(tmp_path))
+
+    def run(self: FakeServer, sockets: list[socket.socket] | None = None) -> None:
+        self.ran = True
+        windows = calls["create_app"]["windows"]
+        (link,) = hosted
+
+        async def scenario() -> None:
+            await windows.start()
+            await _line(link.sent)
+            calls["create_app"]["switch_vault"]()
+            assert self.should_exit
+            assert not await windows.open()
+            await windows.stop()
+
+        asyncio.run(scenario())
+
+    monkeypatch.setattr(FakeServer, "run", run)
+    assert launcher.main([f"{launcher.WINDOW_HOST_FLAG}{HOST_PID}"]) == launcher.VAULT_SWITCH_EXIT
+    assert len(hosted) == 1
+
+
+def test_browser_switch_rebuilds_the_manager_and_rotates_the_window_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _reaching_the_server(monkeypatch, _cfg(tmp_path))
+    launches = []
+
+    def run(self: FakeServer, sockets: list[socket.socket] | None = None) -> None:
+        self.ran = True
+        services = calls["create_app"]
+        launches.append(services)
+        if len(launches) == 1:
+            services["switch_vault"]()
+            assert self.should_exit
+
+    monkeypatch.setattr(FakeServer, "run", run)
+    assert launcher.main([]) == 0
+    first, second = launches
+    assert first["token"] != second["token"]
+    for name in ("manager", "catalog", "workspaces", "windows"):
+        assert first[name] is not second[name]

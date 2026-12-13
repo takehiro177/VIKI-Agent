@@ -64,6 +64,9 @@ function host() {
     running = false;
     for (const win of [...windows.values()]) win.destroy();
     if (!quitting) {
+      // The server drains the old vault first and exits with this code only after
+      // explicit selection. A normal close, signal or crash must not reopen the app.
+      if (code === 20 && !signal && !error) app.relaunch();
       // Exit codes 2 to 9 have shown the server's own box already.
       if (error) dialog.showErrorBox("VIKI Agent", MSG_NOT_RUN);
       else if (signal || code === 1) dialog.showErrorBox("VIKI Agent", MSG_CRASHED);

@@ -829,7 +829,11 @@ test("a chat keeps its view and Changed only across a chat switch and back", asy
 
   await openListedChat(PLAIN);
   expect(viewButton("Vault").getAttribute("aria-pressed")).toBe("true");
-  expect(viewButton("Bot").getAttribute("aria-disabled")).toBe("true");
+  expect(
+    within(screen.getByRole("group", { name: "Explorer view" })).queryByRole("button", {
+      name: "Bot",
+    }),
+  ).toBeNull();
   expect(screen.getByRole("button", { name: "Changed only" }).getAttribute("aria-pressed")).toBe(
     "false",
   );

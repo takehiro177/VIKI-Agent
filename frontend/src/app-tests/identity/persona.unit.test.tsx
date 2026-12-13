@@ -177,9 +177,7 @@ test("unmarked heading drafts conversion from the active vault, not the selected
   expect(api.note).toHaveBeenCalledWith(active.workspace_id, "AGENTS.md");
   expect(api.note).toHaveBeenCalledWith(active.workspace_id, "CLAUDE.md");
   expect(api.note).not.toHaveBeenCalledWith(selected.workspace_id, expect.any(String));
-  expect(
-    screen.getByText("Selected for next launch: Next vault. Restart VIKI Agent to switch."),
-  ).toBeTruthy();
+  expect(screen.getByText("Selected vault: Next vault.")).toBeTruthy();
   expect(
     screen.getByText("These are the instruction files in the running vault, My notes."),
   ).toBeTruthy();

@@ -495,6 +495,16 @@ export function useKanbanRead({
     }
   }, [changes, request]);
 
+  // The server pushes card changes. Catch up after the board was backgrounded,
+  // including missed desktop notifications while the computer was asleep.
+  useEffect(() => {
+    function resume() {
+      if (online && document.visibilityState === "visible") request();
+    }
+    document.addEventListener("visibilitychange", resume);
+    return () => document.removeEventListener("visibilitychange", resume);
+  }, [online, request]);
+
   // Reconnecting (false -> true only) re-reads once.
   const lastOnlineRef = useRef(online);
   useEffect(() => {

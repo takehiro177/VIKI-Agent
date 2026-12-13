@@ -349,7 +349,7 @@ test("a search hit for a terminal shows its agent's icon before the program chip
   expect(hit?.querySelector(".chip")?.textContent).toBe("Codex");
 });
 
-test("an ordinary chat's tab leads with VIKI's mark and names what it runs on", async () => {
+test("an ordinary chat's tab leads with Claude Code and names what it runs on", async () => {
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(openTab(singlePane(), PLAIN)));
   const app = setup();
   await settled();
@@ -357,7 +357,7 @@ test("an ordinary chat's tab leads with VIKI's mark and names what it runs on", 
   app.socket.synchronize(PLAIN, GENERATION);
   await receive(app, PLAIN, started("sonnet"));
   await settled();
-  expect(lead(PLAIN)?.querySelector(".viki-mark")).toBeTruthy();
+  expect(lead(PLAIN)?.querySelector('img[src="/logos/agents/claude.svg"]')).toBeTruthy();
   expect(tab(PLAIN)?.getAttribute("title")).toBe("VIKI · Powered by Claude · Sonnet · low");
 });
 
@@ -419,7 +419,7 @@ test("a Bot chat's tab keeps its face and names the Bot with what it runs on", a
   expect(tab(SESSION)?.getAttribute("title")).toBe("Planner · Powered by Claude · Sonnet · low");
 });
 
-test("a chat's Live now row leads with VIKI's sphere", async () => {
+test("a chat's Live now row leads with Claude Code", async () => {
   const rows = [
     sessionRow({ session_id: CUSTOM, title: "Other talk", modified: recently() }),
     sessionRow({ session_id: PLAIN, title: "Plain talk", modified: recently() }),
@@ -429,7 +429,7 @@ test("a chat's Live now row leads with VIKI's sphere", async () => {
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
   const app = setup({}, rows);
   await workingInBackground(app, CUSTOM, "sonnet", PLAIN);
-  expect(liveKind(CUSTOM)?.querySelector(".viki-mark")).toBeTruthy();
+  expect(liveKind(CUSTOM)?.querySelector('img[src="/logos/agents/claude.svg"]')).toBeTruthy();
 });
 
 test("a chat's Home names the model it runs on", async () => {

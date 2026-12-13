@@ -11,6 +11,7 @@ import type {
   PlanLimitReading,
   PlanWindow,
 } from "../../clients/conversations/limitsApi";
+import { AgentIcon } from "../AgentMark/AgentMark";
 
 export interface PlanLimitMeterProps {
   api: LimitsApi;
@@ -121,6 +122,9 @@ export function PlanLimitMeter({ api, refreshKey, nowMs = Date.now() }: PlanLimi
 
   return (
     <span className="statusbar-limit" data-status={reading.status} title={title}>
+      <span role="img" aria-label="Claude Code">
+        <AgentIcon agent="claude" size={14} />
+      </span>
       {text}
     </span>
   );

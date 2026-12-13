@@ -6,7 +6,7 @@ import { EmptyState } from "./States";
 
 afterEach(cleanup);
 
-const BOUND: Identity = {
+const BOUND = {
   ...DEFAULT_IDENTITY,
   assistantName: "Planner",
   profile: {
@@ -16,7 +16,7 @@ const BOUND: Identity = {
     shape: "circle",
     revision: 3,
   },
-};
+} satisfies Identity;
 
 test("new-chat app branding keeps the greeting and omits the old portrait", () => {
   const { container, getByRole, getByText } = render(<EmptyState />);
@@ -25,7 +25,7 @@ test("new-chat app branding keeps the greeting and omits the old portrait", () =
   expect(container.querySelector(".empty-wordmark")?.textContent).toBe("VIKIAGENT");
   expect(getByRole("img", { name: "VIKI Agent" }).className).toBe("empty-wordmark");
   expect(container.querySelector(".empty-wordmark svg.tile-wordmark-large")).not.toBeNull();
-  expect(getByText("Virtual Interactive Kinetic Intelligence")).toBeTruthy();
+  expect(container.querySelector(".empty-acronym")).toBeNull();
   expect(container.querySelector(".face")).toBeNull();
   expect(container.querySelector(".empty-title")?.textContent).toBe("New conversation");
   expect(container.querySelector(".empty-sub")?.textContent).toBe(
@@ -59,7 +59,7 @@ test("a Bot chat shows its face in the mark's slot inside the full brand", () =>
     <IdentityContext.Provider
       value={{
         ...BOUND,
-        profile: { ...BOUND.profile!, botProfileId: "p1" },
+        profile: { ...BOUND.profile, botProfileId: "p1" },
       }}
     >
       <EmptyState />
@@ -76,9 +76,7 @@ test("a Bot chat shows its face in the mark's slot inside the full brand", () =>
   expect(getByText("VIKI").closest(".empty-brand")).not.toBeNull();
   expect(getByText("AGENT").closest(".empty-brand")).not.toBeNull();
   expect(brand?.querySelector(".empty-wordmark")?.textContent).toBe("VIKIAGENT");
-  expect(brand?.querySelector(".empty-acronym")?.textContent).toBe(
-    "Virtual Interactive Kinetic Intelligence",
-  );
+  expect(brand?.querySelector(".empty-acronym")).toBeNull();
   expect(container.querySelector(".chip")).toBeNull();
   expect(container.querySelector(".empty-sub")?.textContent).toBe(
     "Talk to Planner. Use / to call a skill.",
@@ -185,8 +183,8 @@ test("wide landing rules apply only to the interactive main landing; compact til
   expect(css).toContain(".message-column:has(> .empty.empty-interactive > .empty-brand");
   expect(css).toContain('html[data-density="compact"] .empty-session-desk');
   expect(ruleIn(css, ".empty-brand:has(> .empty-brand-face)::before")).toMatch(/display:\s*none/);
-  expect(ruleIn(css, ".empty-brand-face")).toMatch(/width:\s*clamp\(96px, 16cqi, 160px\)/);
-  expect(ruleIn(css, ".empty-brand-face")).toMatch(/height:\s*clamp\(96px, 16cqi, 160px\)/);
+  expect(ruleIn(css, ".empty-brand-face")).toMatch(/width:\s*clamp\(56px, 9cqi, 88px\)/);
+  expect(ruleIn(css, ".empty-brand-face")).toMatch(/height:\s*clamp\(56px, 9cqi, 88px\)/);
   expect(ruleIn(css, ".empty-brand-face .face, .empty-brand-face .avatar")).toMatch(
     /max-width:\s*100%/,
   );

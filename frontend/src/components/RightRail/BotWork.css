@@ -1,0 +1,139 @@
+.bot-work {
+  display: grid;
+  gap: 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bot-work-head,
+.bot-work-figures,
+.bot-work-day,
+.bot-work-member {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.bot-work-head {
+  color: var(--t2);
+}
+.bot-work-head strong {
+  color: var(--t0);
+  font-size: 14px;
+}
+.bot-work-figures strong {
+  color: var(--t0);
+  font-size: 16px;
+  display: block;
+}
+.bot-work-figures,
+.bot-work-day,
+.bot-work-tokens {
+  font-variant-numeric: tabular-nums;
+}
+.bot-work time,
+.bot-work-tokens,
+.bot-work p,
+.bot-work-figures {
+  color: var(--t2);
+}
+.bot-work time {
+  display: block;
+}
+.bot-work > .rail-section {
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.bot-work .rail-section-body {
+  margin-top: 8px;
+}
+.bot-work-day {
+  font-size: 12px;
+  display: grid;
+  grid-template-columns: minmax(46px, auto) minmax(24px, 1fr) minmax(52px, auto);
+  align-items: center;
+  text-align: end;
+}
+.bot-work-day time {
+  text-align: start;
+}
+.bot-work-day meter {
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: 4px;
+  background: var(--fill-hi);
+  appearance: none;
+}
+.bot-work-day meter::-webkit-meter-bar {
+  background: var(--fill-hi);
+  border: none;
+}
+.bot-work-day meter::-webkit-meter-optimum-value {
+  background: var(--t2);
+}
+.bot-work-day meter::-moz-meter-bar {
+  background: var(--t2);
+}
+.bot-work .worktree-chip {
+  margin-top: 6px;
+}
+.bot-work summary {
+  cursor: pointer;
+  margin: 8px 0;
+}
+.bot-work ol {
+  list-style: none;
+  padding: 0 0 0 6px;
+  margin: 0;
+}
+.bot-work li {
+  position: relative;
+  padding: 0 0 12px 12px;
+  border-left: 1px solid var(--b1);
+}
+.bot-work li:last-child {
+  padding-bottom: 0;
+  border-color: transparent;
+}
+.bot-work li::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--t2);
+}
+.bot-work-member {
+  margin: 4px 0;
+}
+.bot-work article {
+  padding: 8px 0;
+  border-top: 1px solid var(--b1);
+}
+.bot-work article[data-current="true"] {
+  border-inline-start: 2px solid var(--or);
+  padding-left: 8px;
+}
+.bot-work button:not(.btn):not(.worktree-chip) {
+  background: none;
+  border: 0;
+  color: var(--t0);
+  text-align: left;
+  padding: 2px 0;
+  font: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.bot-work button:hover {
+  text-decoration: underline;
+}
+.bot-work article button > strong {
+  display: block;
+  font-weight: 500;
+}

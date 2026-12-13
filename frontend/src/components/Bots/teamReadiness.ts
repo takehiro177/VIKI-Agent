@@ -11,8 +11,7 @@ export const READINESS_TEXT: Record<Exclude<TeamReadiness, "ready">, string> = {
   loading: "Checking optional Kanban skills…",
   missing:
     "This vault has no Kanban skill. Team conversations can work without it. To add the Kanban workflow, see Help → Bots and messaging.",
-  unknown:
-    "Optional Kanban skills could not be checked. You can open team conversations; Refresh Bots checks the skills again.",
+  unknown: "Optional Kanban skills could not be checked. You can still open team conversations.",
   no_vault: "Open a vault to start your team.",
 };
 

@@ -5,15 +5,6 @@
   line-height: 1.6;
   padding: clamp(16px, 3vw, 40px);
 }
-.capabilities-eyebrow {
-  display: block;
-  margin: 0 0 8px;
-  color: var(--t3);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0;
-}
 .page-back:has(~ .capabilities-view) {
   padding-inline: clamp(16px, 3vw, 40px);
 }

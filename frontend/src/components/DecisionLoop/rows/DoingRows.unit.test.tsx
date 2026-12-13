@@ -1084,9 +1084,7 @@ test("HowRow's collapsed row says what it is, what it asks and what the answers 
   // The example's weekly check has one unanswered row and one already labelled.
   expect(section.getByRole("status").textContent).toBe("1 to check");
   expect(
-    screen.getByText(
-      "A record of what VIKI showed you and what it held back. Once a week, tell VIKI whether holding things back was right; your answers help tune when it speaks up.",
-    ),
+    screen.getByText("Review last week’s skipped suggestions and tune future reminders."),
   ).toBeTruthy();
 });
 
@@ -1099,19 +1097,17 @@ test("HowRow's status says nothing is needed once the weekly check has no unansw
   expect(section.getByText("All answered. No action needed until next week.")).toBeTruthy();
 });
 
-test("each part of the opened row says whether it needs the user", () => {
+test("the weekly review shows recorded facts and the reason before each response", () => {
   mountHowRow();
-  const section = within(screen.getByRole("region", { name: "How VIKI is doing" }));
-  expect(
-    section.getByText(
-      /^Only two parts here need you: the Weekly check, and Report a missing suggestion/,
-    ),
-  ).toBeTruthy();
-  expect(section.getByText(/^Read only\. How many suggestions VIKI showed you/)).toBeTruthy();
-  expect(section.getByText(/^Needs you, once a week\./)).toBeTruthy();
-  expect(section.getByText(/While Learning is on, it uses your answers/)).toBeTruthy();
-  expect(section.getByText("Something VIKI missed")).toBeTruthy();
-  expect(section.getByText(/^Optional, any time\./)).toBeTruthy();
+  const row = screen.getByText(/Scheduled 2026-10-21/).closest("li") as HTMLElement;
+  expect(row.querySelector("time")?.dateTime).toBe("2026-10-20T18:30:00.000Z");
+  expect(row.textContent).toContain("The next run was more than 12 hours away.");
+  expect(row.textContent).not.toContain("routine_later");
+  expect(row.textContent?.indexOf("Scheduled")).toBeLessThan(
+    row.textContent?.indexOf("Right to hold") ?? 0,
+  );
+  expect(screen.getByText(/2 in the inbox/)).toBeTruthy();
+  expect(screen.getByText("Something VIKI missed")).toBeTruthy();
 });
 
 test("HowRow opens the Data answers and decisions headings", () => {
@@ -1121,15 +1117,11 @@ test("HowRow opens the Data answers and decisions headings", () => {
   expect(onOpenData.mock.calls).toEqual([["answers"], ["decisions"]]);
 });
 
-test("the weekly check carries its heading and says what each answer means", () => {
+test("the weekly check invites a rating without requiring an answer", () => {
   mountHowRow();
-  const section = within(screen.getByRole("region", { name: "How VIKI is doing" }));
-  expect(section.getByText("Weekly check")).toBeTruthy();
-  expect(
-    section.getByText(
-      /Up to 10 things VIKI kept quiet about last week, picked at random\. Choose Right to hold if staying quiet was right, or Should have told me if you wanted to see it\./,
-    ),
-  ).toBeTruthy();
+  expect(screen.getByText("Weekly check")).toBeTruthy();
+  expect(screen.getByText(/Would you have wanted a reminder at the time/)).toBeTruthy();
+  expect(screen.getByText(/Skip any/)).toBeTruthy();
 });
 
 test("a held-back row names the candidate and why, with no dash when why is empty", () => {

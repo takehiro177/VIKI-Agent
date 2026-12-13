@@ -14,6 +14,7 @@ from dataclasses import asdict, replace
 from typing import Any, Literal, cast
 
 import anyio
+from anyio.from_thread import run_sync as on_loop
 from anyio.to_thread import run_sync
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
@@ -68,8 +69,8 @@ _STATUS = {
     "unsupported_location": 422,
 }
 _INVALID_BODY = "The request was malformed."
-_PICKER_UNAVAILABLE = "This computer can't show a folder picker. Type the path instead."
-_PICKER_FAILED = "The folder picker couldn't open. Type the path instead."
+_PICKER_UNAVAILABLE = "This computer can't show a folder picker. Try again."
+_PICKER_FAILED = "The folder picker couldn't open. Try again."
 _PROTECTION_MESSAGE = (
     "Couldn't protect the save data. Check the save location's access rights and "
     + ACCOUNT_HINT
@@ -156,6 +157,8 @@ def workspace_routes(
     workers: set[asyncio.Task[Any]],
     pick: Callable[[str, bool], list[str] | None] | None = None,
     picker_status: Callable[[], PickerStatus] | None = None,
+    switch_busy: Callable[[], bool] | None = None,
+    switch_vault: Callable[[], None] | None = None,
 ) -> list[Route]:
     # Admission covers intake and blocking work alike, with no queue of waiting requests;
     # the shielded worker owns the permit once storage or the filesystem starts.
@@ -166,6 +169,14 @@ def workspace_routes(
     # until it closes: the user closes it, or off Windows folder_dialog.PICK_TIMEOUT_S does.
     # This lock bounds that to one permit; every other pick is refused at once as busy.
     picking = threading.Lock()
+    selecting = False
+    switching = False
+
+    def check_idle() -> None:
+        if switching or (switch_busy is not None and switch_busy()):
+            raise _Refused(
+                _failure("vault_busy", "Finish active work before switching vaults.", 409)
+            )
 
     async def endpoint(request: Request) -> Response:
         if not authorized(request):
@@ -292,7 +303,29 @@ def workspace_routes(
             )
         if path.endswith("/select"):
             raw = await body(request, {"command_id", "workspace_id"}, {"acknowledged"})
-            return await run(lambda: _select(raw))
+            nonlocal selecting, switching
+            if switch_vault is None:
+                return await run(lambda: _select(raw))
+            if selecting or switching:
+                return _failure("vault_busy", "A vault selection is already underway.", 409)
+            # The launcher resolved the workspace before starting the window.
+            active = workspaces.resolve_active()
+            current = None if active.chat_only else active.workspace.workspace_id
+            changing = current != raw["workspace_id"]
+            if changing and active.selected_by == "environment":
+                return _failure("vault_override", "VIKI_VAULT pins the current vault.", 409)
+            if changing:
+                check_idle()
+            selecting = True
+            try:
+                result = await run(lambda: _select(raw, changing=changing))
+                if changing:
+                    check_idle()
+                    switching = True
+                    switch_vault()
+                return result
+            finally:
+                selecting = False
         if path.endswith("/create"):
             raw = await body(
                 request,
@@ -346,7 +379,7 @@ def workspace_routes(
         parent, folder = bootstrap.suggestion(query.get("name", ""))
         return _json({"parent": str(parent), "folder": folder, "path": str(parent / folder)})
 
-    def _select(raw: dict[str, Any]) -> Response:
+    def _select(raw: dict[str, Any], *, changing: bool = False) -> Response:
         command_id = _command_id(raw)
         target = raw["workspace_id"]
         if target is not None and not isinstance(target, str):
@@ -354,10 +387,23 @@ def workspace_routes(
         acknowledged = _acknowledged(raw.get("acknowledged", []))
         if target is not None and len(target) != 36:
             raise WorkspaceError("unknown_workspace")
-        workspaces.select(command_id, target, acknowledged)
+        if switch_vault is not None and target is not None:
+            destination = workspaces.get(target, kind=None)
+            if destination.bootstrap == "pending" or workspaces.current_root(destination) is None:
+                raise WorkspaceError("root_unavailable")
+        # Inspection can take time. Recheck the loop's live work after acknowledgement
+        # validation, just before recording the choice, and once more before shutdown.
+        workspaces.select(
+            command_id,
+            target,
+            acknowledged,
+            before_commit=(lambda: on_loop(check_idle)) if changing else None,
+        )
         # What the store now holds, never what the caller asked for; and the same restart rule
         # `/api/v2/capabilities` applies to it, so re-selecting the running workspace says no.
         active = replace(workspaces.resolve_active(), selected_id=workspaces.selected_id())
+        if changing and active.selected_id != target:
+            raise WorkspaceError("stale_revision")
         capabilities = _capabilities_workspace_json(active, root_available=True)
         return _json(
             {

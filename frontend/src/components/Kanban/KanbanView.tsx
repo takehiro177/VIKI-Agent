@@ -61,6 +61,7 @@ import {
   wakeThreadMessage,
 } from "./kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "./useCardAnswer";
+import { useCardMotion } from "./useCardMotion";
 import { useKanbanRead } from "./useKanbanRead";
 
 /** Everything the Publish confirm shows and the server pins, read in one fresh health read of
@@ -430,6 +431,7 @@ export function KanbanView({
   }, [notice, request]);
 
   const ready = state.phase === "ready" && state.workspaceId === workspaceId ? state : null;
+  const laneHost = useCardMotion(workspaceId, ready?.items);
   const lanes = ready ? kanbanLanes(ready.listing, ready.items, nowMs ?? Date.now()) : [];
   // This workspace's Bots' newest run per card ref; used for the lane tile's run
   // label, for leaving a Checker-held review card out of Needs you, and for Resume's target Bot.
@@ -1014,7 +1016,6 @@ export function KanbanView({
         <h1 className="page-title" id={`${id}-title`} tabIndex={-1} ref={focusHeading}>
           {t("kanban.title")}
         </h1>
-        <p className="page-intro">{t("kanban.intro")}</p>
       </header>
       {state.phase === "loading" || (state.phase === "ready" && !ready) ? (
         <Loading>{t("kanban.loading")}</Loading>
@@ -1101,7 +1102,7 @@ export function KanbanView({
               ) : null}
             </div>
           ) : null}
-          <div className="kanban-lanes">
+          <div ref={laneHost} className="kanban-lanes">
             {lanes.map((lane) => {
               const name = t(LANE_NAME[lane.id]);
               return (
@@ -1150,7 +1151,12 @@ export function KanbanView({
                               );
                         const chatId = runView?.run.session_id;
                         return (
-                          <li key={card.ref} className="kanban-card">
+                          <li
+                            key={card.ref}
+                            className="kanban-card"
+                            data-card={card.ref}
+                            data-lane={lane.id}
+                          >
                             <button
                               type="button"
                               className="btn txt"

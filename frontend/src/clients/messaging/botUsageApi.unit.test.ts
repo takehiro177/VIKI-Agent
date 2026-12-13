@@ -403,3 +403,18 @@ describe("Bot usage API", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 });
+
+it("reads only a bounded series of recorded token counts for the Work tab", async () => {
+  const session = { bot_id: BOT, session_id: SESSION, days: [1, 2, 3, 4, 5, 6, 7] };
+  const body = { workspace_id: WORKSPACE, dates: dates(7), sessions: [session], omitted: 0 };
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(ok(body))
+    .mockResolvedValueOnce(ok({ ...body, sessions: [{ ...session, days: [1] }] }))
+    .mockResolvedValueOnce(ok({ ...body, sessions: Array(513).fill(session) }));
+  const api = createBotUsageApi("secret", request);
+  expect(await api.work?.()).toEqual(body);
+  expect(request.mock.calls[0]?.[0]).toBe("/api/v2/bot-usage/work");
+  await expect(api.work?.()).rejects.toMatchObject({ code: "invalid_response" });
+  await expect(api.work?.()).rejects.toMatchObject({ code: "invalid_response" });
+});

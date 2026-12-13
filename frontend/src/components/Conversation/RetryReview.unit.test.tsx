@@ -229,7 +229,7 @@ test("a truncated window's turn shows the incomplete notice even with 255 tool r
   );
   const dialog = screen.getByRole("dialog");
   expect(dialog.textContent).toContain(
-    "This list may be incomplete: this window holds only part of the conversation. Open conversation record for the full record.",
+    "This list only includes the part of the conversation loaded here.",
   );
   expect(dialog.textContent).not.toContain("No tools ran in this turn.");
 });
@@ -241,7 +241,7 @@ test("an incomplete window with no tool rows shows the incomplete notice, never 
   render(<RetryReview turn={turn} editorEmpty incomplete onFill={vi.fn()} onClose={vi.fn()} />);
   const dialog = screen.getByRole("dialog");
   expect(dialog.textContent).toContain(
-    "This list may be incomplete: this window holds only part of the conversation. Open conversation record for the full record.",
+    "This list only includes the part of the conversation loaded here.",
   );
   expect(dialog.textContent).not.toContain("No tools ran in this turn.");
 });
@@ -292,7 +292,7 @@ test("a turn replayed from a cut snapshot item disables the fill and names the s
   expect(button.disabled).toBe(true);
   const sent = new Date(AT).toLocaleString("en-US");
   expect(screen.getByRole("dialog").textContent).toContain(
-    `Only this window's copy of this prompt was cut short (sent ${sent}). Drafts and send history → Send history → Restore text opens the full text in a new conversation's message box; copy it from there into this one to retry here.`,
+    `Only this window's copy of this prompt was cut short (sent ${sent}). Send history → Restore text opens the full text in a new conversation's message box; copy it from there into this one to retry here.`,
   );
   fireEvent.click(button);
   expect(onFill).not.toHaveBeenCalled();
@@ -311,23 +311,23 @@ function historyCutTurn(at: string): Turn {
 test("cutPromptNotice names both routes for a cut history turn, with a send time", () => {
   const sent = new Date(AT).toLocaleString("en-US");
   expect(cutPromptNotice(historyCutTurn(AT), true)).toBe(
-    `Only this window's copy of this prompt was cut short (sent ${sent}). Open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app, Open conversation record for an earlier conversation.`,
+    `Only this window's copy of this prompt was cut short (sent ${sent}). For messages sent from this app, choose Send history → Restore text. Earlier chats may be missing from Send history.`,
   );
 });
 
 test("cutPromptNotice names both routes for a cut history turn, with no send time", () => {
   expect(cutPromptNotice(historyCutTurn(""), true)).toBe(
-    "Only this window's copy of this prompt was cut short. Open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app, Open conversation record for an earlier conversation.",
+    "Only this window's copy of this prompt was cut short. For messages sent from this app, choose Send history → Restore text. Earlier chats may be missing from Send history.",
   );
 });
 
 test("cutPromptNotice drops Open conversation record for a cut history turn while the record is missing", () => {
   const sent = new Date(AT).toLocaleString("en-US");
   expect(cutPromptNotice(historyCutTurn(AT), false, true)).toBe(
-    `Only this window's copy of this prompt was cut short (sent ${sent}). Open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app.`,
+    `Only this window's copy of this prompt was cut short (sent ${sent}). For messages sent from this app, choose Send history → Restore text.`,
   );
   expect(cutPromptNotice(historyCutTurn(""), false, true)).toBe(
-    "Only this window's copy of this prompt was cut short. Open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app.",
+    "Only this window's copy of this prompt was cut short. For messages sent from this app, choose Send history → Restore text.",
   );
 });
 
@@ -344,7 +344,7 @@ test("an empty send time drops the (sent …) clause instead of an invalid date"
     />,
   );
   expect(screen.getByRole("dialog").textContent).toContain(
-    "Only this window's copy of this prompt was cut short. Drafts and send history → Send history → Restore text opens the full text in a new conversation's message box; copy it from there into this one to retry here.",
+    "Only this window's copy of this prompt was cut short. Send history → Restore text opens the full text in a new conversation's message box; copy it from there into this one to retry here.",
   );
 });
 
@@ -391,7 +391,7 @@ test("a two-turn snapshot fills the whole first prompt; a cut tool result there 
   expect(button.disabled).toBe(true);
   const sent = new Date(secondAt).toLocaleString("en-US");
   expect(screen.getByRole("dialog").textContent).toContain(
-    `Only this window's copy of this prompt was cut short (sent ${sent}). Drafts and send history → Send history → Restore text opens the full text in a new conversation's message box; copy it from there into this one to retry here.`,
+    `Only this window's copy of this prompt was cut short (sent ${sent}). Send history → Restore text opens the full text in a new conversation's message box; copy it from there into this one to retry here.`,
   );
 });
 

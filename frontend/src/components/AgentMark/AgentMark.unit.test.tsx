@@ -79,10 +79,10 @@ describe("LetterTile", () => {
 });
 
 describe("ChatMark", () => {
-  test("VIKI's sphere on the Claude Code sign-in and while the model is unknown", () => {
+  test("Claude Code on the default sign-in and while the model is unknown", () => {
     for (const model of ["claude-sonnet-5", "default", "opus[1m]", null, undefined, ""]) {
       const { container, unmount } = render(<ChatMark model={model} />);
-      expect(container.querySelector(".viki-mark")).not.toBeNull();
+      expect(container.querySelector('img[src="/logos/agents/claude.svg"]')).not.toBeNull();
       expect(container.querySelector(".mark-tile")).toBeNull();
       unmount();
     }

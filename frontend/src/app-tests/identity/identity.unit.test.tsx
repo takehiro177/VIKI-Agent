@@ -129,7 +129,7 @@ test("identity.assistant_name renders at the top bar, the rail's agents heading 
   act(() => socket.receive(userMessage(opened.session_id, 1)));
   act(() => socket.receive(textDelta(opened.session_id, 2)));
 
-  expect(container.querySelector('[data-region="wordmark"]')?.textContent).toBe("Aoi");
+  expect(container.querySelector('[data-region="wordmark"]')).toBeNull();
   expect(container.querySelector(".right-rail .rail-agents-head .lbl")?.textContent).toBe(
     "Aoi and subagents",
   );
@@ -157,7 +157,7 @@ test("identity.assistant_avatar_id with a fake avatars client shows the object U
 test("with neither identity key set, the built-in name renders without the old portrait", async () => {
   const { container } = mount();
   await settled();
-  expect(container.querySelector('[data-region="wordmark"]')?.textContent).toBe("VIKI Agent");
+  expect(container.querySelector('[data-region="wordmark"]')).toBeNull();
   expect(container.querySelector(".face-img")).toBeNull();
   expect(container.querySelector('img[src^="/api/face/"]')).toBeNull();
 });
@@ -165,7 +165,7 @@ test("with neither identity key set, the built-in name renders without the old p
 test("a settings change back to null restores the built-in name", async () => {
   const { container } = mount({ settings: { "identity.assistant_name": "Aoi" } });
   await settled();
-  expect(container.querySelector('[data-region="wordmark"]')?.textContent).toBe("Aoi");
+  expect(container.querySelector(".empty-sub")?.textContent).toContain("Aoi");
 
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "App menu" }));
@@ -182,7 +182,10 @@ test("a settings change back to null restores the built-in name", async () => {
     await Promise.resolve();
   });
 
-  expect(container.querySelector('[data-region="wordmark"]')?.textContent).toBe("VIKI Agent");
+  expect(
+    container.querySelector<HTMLInputElement>('[data-setting-key="identity.assistant_name"] input')
+      ?.value,
+  ).toBe("VIKI");
 });
 
 test("resetting the custom avatar removes it without restoring the old portrait", async () => {

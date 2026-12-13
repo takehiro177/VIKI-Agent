@@ -26,7 +26,6 @@ export function BotThreads({
   memoryApi,
   onOpenUrl,
   onAskInMainChat,
-  onOpenInEditor,
   runMemoryAction,
   memoryPending = false,
   learningApi,
@@ -53,7 +52,6 @@ export function BotThreads({
   memoryApi?: Pick<VaultApi, "entries" | "note" | "metadata">;
   onOpenUrl?(url: string): void;
   onAskInMainChat?(bot: BotRow): Promise<void>;
-  onOpenInEditor?(ref: string): void;
   runMemoryAction?(action: () => Promise<void>): Promise<void>;
   /** A memory request of this page is still running, possibly from a card since unmounted. */
   memoryPending?: boolean;
@@ -314,7 +312,6 @@ export function BotThreads({
                 });
                 return drafted;
               },
-              ...(onOpenInEditor ? { onOpenInEditor } : {}),
               ...(onAskInMainChat
                 ? {
                     onAskInMainChat: (currentBot: BotRow) =>

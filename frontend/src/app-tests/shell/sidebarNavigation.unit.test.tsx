@@ -162,14 +162,12 @@ async function dirtyVault() {
 
 test("sidebar navigation remains reachable across every available view without duplicate top-bar controls", async () => {
   const { container } = await mount();
-  const top = container.querySelector('[data-region="topbar"]') as HTMLElement;
   const assertSidebar = () => {
     expect(sidebar()).toBeTruthy();
     expect(within(sidebar()).queryByText("VIKI Agent")).toBeNull();
-    expect(within(top).queryByRole("tablist", { name: "Primary" })).toBeNull();
-    expect(within(top).queryByRole("combobox", { name: "Primary view" })).toBeNull();
-    expect(within(top).queryByRole("button", { name: "New session" })).toBeNull();
-    expect(within(top).queryByRole("button", { name: "New task" })).toBeNull();
+    expect(container.querySelector('[data-region="topbar"]')).toBeNull();
+    expect(sidebar().querySelector(".rail-footer .app-menu-toggle")).toBeTruthy();
+    expect(sidebar().querySelector(".rail-footer .help-menu-toggle")).toBeTruthy();
   };
   assertSidebar();
   expect(action("Chat").getAttribute("aria-current")).toBe("page");

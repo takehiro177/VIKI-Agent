@@ -149,15 +149,13 @@ export function SkillsSummary({
   return (
     <>
       <RailSection title="Skills" className={compact ? "skills-summary" : ""}>
+        {activity}
         {overview ? (
           <>
-            <p>
+            <p className="skill-catalog-status">
               <span>Skills returned: {count ?? "unknown"}</span> ·{" "}
               {catalog ? (
-                <>
-                  {source?.scope === "workspace" ? "Folder" : "User"} ·{" "}
-                  <span>Catalog coverage: {catalog.partial ? "partial" : "complete"}</span>
-                </>
+                <span>Catalog coverage: {catalog.partial ? "partial" : "complete"}</span>
               ) : pending ? (
                 "Read pending."
               ) : current.stage === "error" ? (
@@ -174,66 +172,55 @@ export function SkillsSummary({
               </details>
             )}
             {compact && !detailsHost && catalog && (
-              <>
-                <ul className="skills-preview" aria-label="Skill previews">
-                  {skills?.slice(0, 3).map((item) => (
-                    <li
-                      className="skills-preview-row"
-                      key={JSON.stringify([item.source_id, item.relative_id])}
-                      title={item.name}
-                    >
-                      <span className="skills-preview-dot" aria-hidden="true" />
-                      <span className="skills-preview-name">{item.name}</span>
-                    </li>
-                  ))}
-                </ul>
-                <details className="skills-browser">
-                  <summary>Browse Skills ({count})</summary>
-                  <div className="skills-browser-body">
-                    <label>
-                      Search Skills
-                      <input
-                        type="search"
-                        className="skills-browser-search"
-                        value={query}
-                        onChange={(event) => setQuery(event.target.value)}
-                      />
-                    </label>
-                    <p className="skills-browser-count">
-                      Skills shown: {shown?.length ?? 0} of {count} returned
-                    </p>
-                    {shown?.length === 0 ? (
-                      count === 0 ? null : (
-                        <p>No returned Skills match this search.</p>
-                      )
-                    ) : (
-                      <ul aria-label="Returned native Skills">
-                        {shown?.map((item) => (
-                          <li
-                            className="skills-browser-row"
-                            key={JSON.stringify([item.source_id, item.relative_id])}
-                          >
-                            <p>{item.name}</p>
-                            {item.description && <p>{item.description}</p>}
+              <details className="skills-browser">
+                <summary>Browse Skills ({count})</summary>
+                <div className="skills-browser-body">
+                  <label>
+                    Search Skills
+                    <input
+                      type="search"
+                      className="skills-browser-search"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                  </label>
+                  <p className="skills-browser-count">
+                    Skills shown: {shown?.length ?? 0} of {count} returned
+                  </p>
+                  {shown?.length === 0 ? (
+                    count === 0 ? null : (
+                      <p>No returned Skills match this search.</p>
+                    )
+                  ) : (
+                    <ul aria-label="Returned native Skills">
+                      {shown?.map((item) => (
+                        <li
+                          className="skills-browser-row"
+                          key={JSON.stringify([item.source_id, item.relative_id])}
+                        >
+                          <p>{item.name}</p>
+                          {item.description && <p>{item.description}</p>}
+                          <details>
+                            <summary>Location</summary>
                             <p>Ref: {item.relative_id}</p>
                             <p>Source: {item.source_id}</p>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </details>
-              </>
+                          </details>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </details>
             )}
           </>
         ) : (
           readDetails
         )}
-        {activity}
-        <button type="button" className="btn txt sm" disabled={!onOpen} onClick={onOpen}>
-          Open Skills
-        </button>
-        {!onOpen && <p>Skills browser unavailable.</p>}
+        {onOpen && (
+          <button type="button" className="btn txt sm" onClick={onOpen}>
+            Open Skills
+          </button>
+        )}
         {canRetry && (
           <button
             type="button"
@@ -276,8 +263,11 @@ export function SkillsSummary({
                   <li key={JSON.stringify([item.source_id, item.relative_id])}>
                     <p>{item.name}</p>
                     {item.description && <p>{item.description}</p>}
-                    <p style={{ overflowWrap: "anywhere" }}>Ref: {item.relative_id}</p>
-                    <p style={{ overflowWrap: "anywhere" }}>Source: {item.source_id}</p>
+                    <details style={{ overflowWrap: "anywhere" }}>
+                      <summary>Location</summary>
+                      <p>Ref: {item.relative_id}</p>
+                      <p>Source: {item.source_id}</p>
+                    </details>
                   </li>
                 ))}
               </ul>

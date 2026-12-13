@@ -238,7 +238,7 @@ describe("the search button", () => {
     const button = container.querySelector(".header-tools-button") as HTMLButtonElement;
     expect(button.type).toBe("button");
     expect(button.getAttribute("aria-label")).toBe("Find, select and export (Ctrl+F)");
-    expect(button.getAttribute("title")).toBe("Find, select and export (Ctrl+F)");
+    expect(button.getAttribute("title")).toBe("Find, select and export (Ctrl+F) · Send history");
     expect(button.getAttribute("aria-controls")).toBe("p-9");
     expect(ref.current).toBe(button);
   });
@@ -249,7 +249,7 @@ describe("the search button", () => {
       const { container } = render(<HeaderTrail tools={tools()} />);
       const button = container.querySelector(".header-tools-button") as HTMLButtonElement;
       expect(button.getAttribute("aria-label")).toBe("Find, select and export (⌘F)");
-      expect(button.getAttribute("title")).toBe("Find, select and export (⌘F)");
+      expect(button.getAttribute("title")).toBe("Find, select and export (⌘F) · Send history");
     } finally {
       delete (window.navigator as { platform?: string }).platform;
     }
@@ -340,8 +340,9 @@ describe("HeaderTrail.css", () => {
     expect(css).not.toMatch(/outline:\s*none/);
   });
 
-  test("HeaderMenu's wrap no longer fights the trail for the row's one auto margin", () => {
-    const headerMenuCss = readCss(import.meta.url, "HeaderMenu.css");
-    expect(ruleIn(headerMenuCss, ".header-menu-wrap")).not.toMatch(/margin-left/);
+  test("the trail owns the row margin", () => {
+    expect(ruleIn(readCss(import.meta.url, "HeaderTrail.css"), ".header-trail")).toContain(
+      "margin-left: auto",
+    );
   });
 });

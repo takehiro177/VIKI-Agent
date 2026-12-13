@@ -11,8 +11,15 @@
   color: var(--t3);
 }
 
+.statusbar:empty {
+  display: none;
+}
 .statusbar-limit {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .statusbar-limit[data-status="allowed_warning"] {

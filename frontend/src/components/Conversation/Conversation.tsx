@@ -14,7 +14,7 @@ import {
 import type { TurnStatus } from "../../protocol";
 import type { ExcerptApi } from "../../state/excerptApi";
 import { timeLabel } from "../../state/rows";
-import type { Block, NoticeBlock, SessionView, TextBlock, ToolBlock, Turn } from "../../state/view";
+import type { Block, NoticeBlock, SessionView, ToolBlock, Turn } from "../../state/view";
 import { NoticeRow, RoutingRow, ThoughtRow, ToolBlockRows } from "./Blocks";
 import "./Conversation.css";
 import { t } from "../../i18n/t";
@@ -25,10 +25,9 @@ import { Face } from "../Face/Face";
 import { Icon } from "../Icon/Icon";
 import { SourcesStrip } from "../Sources/SourcesStrip";
 import { AttachmentImages } from "./AttachmentImages";
-import { CopyButton } from "./Copy";
 import { ExcerptText } from "./ExcerptText";
 import { Markdown } from "./Markdown";
-import { ReadAloudContext, type ReadAloudSettings, useReadAloudReply } from "./ReadAloud";
+import { ReadAloudContext, type ReadAloudSettings } from "./ReadAloud";
 
 /** What the name row over a sent message says when no display name is configured. */
 const DEFAULT_USER_LABEL = "You";
@@ -203,17 +202,6 @@ function renderPanel(item: PanelItem): ReactElement {
   );
 }
 
-/** What the reply's own CopyButton puts on the clipboard: every text block's own words, in
- * arrival order, joined by a blank line — never a tool row, a thought, or "VIKI" itself. Read off
- * `turn` at click time (a plain field read, not a DOM query, so there is nothing to memoize): by
- * the time the user clicks, `turn` is whatever Reply's latest render received. */
-function replyText(turn: Turn): string {
-  return turn.blocks
-    .filter((block): block is TextBlock => block.kind === "text")
-    .map((block) => block.text)
-    .join("\n\n");
-}
-
 export interface ReplyProps {
   turn: Turn;
   onOpenUrl: (url: string) => void;
@@ -243,9 +231,6 @@ export const Reply = memo(function Reply({
   const running = turn.status === "running";
   const lastIndex = turn.blocks.length - 1;
   const items = groupBlocks(turn.blocks);
-  const hasWords = turn.blocks.some((block) => block.kind === "text");
-  const readAloudUi = useReadAloudReply(turn);
-
   return (
     <div className={running ? "reply reply-has-activity" : "reply"}>
       <Face size={36} presence={running} />
@@ -258,10 +243,7 @@ export const Reply = memo(function Reply({
               <span className="chip">Profile</span>
             </>
           ) : null}
-          {hasWords ? <CopyButton label="Copy reply" getText={() => replyText(turn)} /> : null}
-          {readAloudUi.controls}
         </div>
-        {readAloudUi.note}
         {items.map((item) =>
           item.kind === "panel"
             ? renderPanel(item)

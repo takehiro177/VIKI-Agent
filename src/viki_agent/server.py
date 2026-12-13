@@ -570,14 +570,6 @@ def _valid_open_url(value: str) -> bool:
     return value.lower().startswith(_URL_SCHEMES)
 
 
-def _vscode_file_url(path: Path, line: str = "") -> str:
-    """The `vscode://file` URL that opens `path`. VS Code ends the path at "?" or "#" and
-    percent-decodes it, so each of those reaches it escaped, "%" first: unescaped, a name
-    holding one opens another path than the one checked."""
-    escaped = path.as_posix().replace("%", "%25").replace("#", "%23").replace("?", "%3F")
-    return f"vscode://file/{escaped}{line}"
-
-
 def _worktree_target(
     store: SessionStore, workspaces: WorkspaceService, workspace_id: str, worktree_id: str
 ) -> Path | None:
@@ -983,6 +975,7 @@ def create_app(
     update_check_s: tuple[float, float] = (UPDATE_FIRST_S, UPDATE_EVERY_S),
     accounts: ClaudeAccounts | None = None,
     codex_login: CodexLogin | None = None,
+    switch_vault: Callable[[], None] | None = None,
 ) -> Starlette:
     """The app. The services for settings, workspaces and bootstrap, readiness, checks,
     diagnostics and data are optional and keyword-only, and each registers its route list only
@@ -2630,41 +2623,9 @@ def create_app(
                 elif type_ == "updates.check":
                     if window_host is not None:
                         window_host.ask_update_check(msg["ui"], manual=True)
-                elif type_ == "open.vault":
-                    target = await asyncio.to_thread(_vault_target, vault, msg["path"])
-                    if target is not None:
-                        await asyncio.to_thread(opener, _vscode_file_url(target))
-                elif type_ == "open.code":
-                    if code_files is not None:
-                        if "worktree_id" not in msg:
-                            target = await asyncio.to_thread(
-                                code_files.open_target, msg["workspace_id"], msg["path"]
-                            )
-                        elif msg["path"] == "" and workspaces is not None:
-                            # A worktree opens only as a whole folder, never a file in it.
-                            target = await asyncio.to_thread(
-                                _worktree_target,
-                                manager.app_state.store,
-                                workspaces,
-                                msg["workspace_id"],
-                                msg["worktree_id"],
-                            )
-                        else:
-                            target = None
-                        if target is not None:
-                            line = f":{msg['line']}" if "line" in msg else ""
-                            await asyncio.to_thread(opener, _vscode_file_url(target, line))
-                elif type_ == "open.bot_memory":
-                    if memory_area is not None:
-                        target = await asyncio.to_thread(
-                            memory_area.open_target, msg["workspace_id"], msg["path"]
-                        )
-                        if target is not None:
-                            await asyncio.to_thread(opener, _vscode_file_url(target))
-                elif type_ == "open.transcript":
-                    record = await asyncio.to_thread(catalog.transcript_path, msg["session_id"])
-                    if record is not None:
-                        await asyncio.to_thread(opener, _vscode_file_url(record))
+                elif type_ in {"open.vault", "open.code", "open.bot_memory", "open.transcript"}:
+                    # An older window may still send these. Never hand local files to an editor.
+                    return
             except CommandDispatchRejected as exc:
                 if "command_id" in msg:
                     result = receipt(msg, "rejected", exc.code)
@@ -4126,6 +4087,17 @@ def create_app(
                     folder_dialog.owner_window(windows.holds() if windows is not None else ()),
                 ),
                 picker_status=folder_dialog.status,
+                switch_vault=switch_vault,
+                switch_busy=lambda: (
+                    windows is None
+                    or windows.admitted_count != 1
+                    or any(actor.busy or actor.waiting for actor in manager.live())
+                    or bool(background or command_workers or draft_workers or approval_workers)
+                    or bool(window_workers or data_workers or settings_workers)
+                    or (terminals is not None and terminals.has_live_work())
+                    or (previews is not None and previews.has_live_work())
+                    or (check_runner is not None and check_runner.has_live_work())
+                ),
             )
         )
     if checks is not None and readiness is not None and diagnostics_document is not None:

@@ -214,9 +214,7 @@ test("Retry offers no silent fill for a snapshot-replayed prompt cut at the serv
     name: "Put the prompt back in the message box",
   }) as HTMLButtonElement;
   expect(fill.disabled).toBe(true);
-  expect(screen.getByRole("dialog").textContent).toContain(
-    "Drafts and send history → Send history → Restore text",
-  );
+  expect(screen.getByRole("dialog").textContent).toContain("Send history → Restore text");
 });
 
 test("Retry names the incomplete notice when App's own view is truncated", async () => {

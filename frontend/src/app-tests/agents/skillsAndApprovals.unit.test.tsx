@@ -283,9 +283,7 @@ test.each(["native", "profile"] as const)(
     } else {
       expect(screen.getByText("Skills returned: 1")).toBeTruthy();
       expect(screen.getByText("Profile client is not connected.")).toBeTruthy();
-      expect(
-        (screen.getByRole("button", { name: "Open Skills" }) as HTMLButtonElement).disabled,
-      ).toBe(true);
+      expect(screen.queryByRole("button", { name: "Open Skills" })).toBeNull();
     }
   },
 );
@@ -840,8 +838,7 @@ test("Skills shows only the selected chat's Skill calls, without implying catalo
   });
   await settled();
   expect(rail().querySelector(".skill-activity-name")?.textContent).toBe("review");
-  expect(rail().querySelector(".skills-preview-name")?.textContent).toBe("review");
-  expect(rail().querySelector(".skills-preview-row")?.className).toBe("skills-preview-row");
+  expect(rail().querySelector(".skills-preview-row")).toBeNull();
   expect(rail().querySelectorAll(".skill-activity-call")).toHaveLength(1);
   expect(within(rail()).getByText("Calling")).toBeTruthy();
   act(() => {
@@ -860,7 +857,7 @@ test("Skills shows only the selected chat's Skill calls, without implying catalo
     client.socket.receive(frame(7, "tool.done", { block_id: "skill-2", is_error: true }));
   });
   expect(within(rail()).getByText("Failed")).toBeTruthy();
-  expect(rail().querySelector(".skills-preview-row")?.className).toBe("skills-preview-row");
+  expect(rail().querySelector(".skills-preview-row")).toBeNull();
 
   act(() => {
     fireEvent.click(screen.getByRole("button", { name: "Other chat" }));

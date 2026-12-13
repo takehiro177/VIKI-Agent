@@ -25,7 +25,7 @@ vi.mock("./codemirror", async (importOriginal) => ({
 }));
 
 type HarnessProps = Pick<CodeSidebarProps, "api" | "folders" | "activeId"> &
-  Pick<CodePreviewProps, "onQuote" | "onOpenInEditor" | "fontSize" | "lineWrap">;
+  Pick<CodePreviewProps, "onQuote" | "fontSize" | "lineWrap">;
 
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
@@ -137,7 +137,6 @@ function setup(over: Partial<CodeApi> = {}, extra: Partial<HarnessProps> = {}) {
     folders: [folder(A, "Alpha"), folder(B, "Beta")],
     activeId: A,
     onQuote: vi.fn(),
-    onOpenInEditor: vi.fn(),
     fontSize: 13,
     lineWrap: false,
     ...extra,
@@ -239,14 +238,12 @@ test("exact nested refs and selected lines reach the existing quote and editor a
   fireEvent.click(screen.getByRole("button", { name: "a b.ts" }));
   await settle();
   expect(within(content()).getByRole("heading", { name: "src/a b.ts" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Open in VS Code" }));
-  expect(props.onOpenInEditor).toHaveBeenLastCalledWith(A, "src/a b.ts", null);
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
   fireEvent.click(within(content()).getByText("2"));
   fireEvent.click(within(content()).getByText("3"), { shiftKey: true });
   fireEvent.click(screen.getByRole("button", { name: "Quote in chat" }));
   expect(props.onQuote).toHaveBeenLastCalledWith({ workspaceId: A, text: "`src/a b.ts:2-3`" });
-  fireEvent.click(screen.getByRole("button", { name: "Open in VS Code" }));
-  expect(props.onOpenInEditor).toHaveBeenLastCalledWith(A, "src/a b.ts", 2);
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
 });
 
 test("inactive folders cannot quote and a changed active ID revokes quoting", async () => {
@@ -574,12 +571,8 @@ test("explicit Edit opens the existing editor in center without saving", async (
 test.each([
   [{ policy: "existing_readonly" }, {}, "Trust this folder to edit its files."],
   [{ aliased: true }, {}, "This folder can't be saved to now."],
-  [
-    {},
-    { newline: "mixed" },
-    "This file mixes line endings, so it opens read-only. Edit it in VS Code.",
-  ],
-  [{}, { sha256: null }, "This file can't be edited here. Open it in VS Code."],
+  [{}, { newline: "mixed" }, "This file mixes line endings, so it opens read-only."],
+  [{}, { sha256: null }, "This file can't be edited here."],
 ] as const)("Edit explains a refused gate (%j, %j)", async (registration, metadata, reason) => {
   const { props } = setup(
     { file: vi.fn().mockResolvedValue(file("a.ts", "first", metadata)) },
@@ -613,7 +606,6 @@ test("the preview refuses a request from an old API before starting any read", a
         withDiff: true,
       }}
       onQuote={vi.fn()}
-      onOpenInEditor={vi.fn()}
       onClose={vi.fn()}
       fontSize={13}
       lineWrap={false}
@@ -644,7 +636,6 @@ test("a reused registration row cannot retarget an already selected preview", as
     activeId: A,
     request,
     onQuote: vi.fn(),
-    onOpenInEditor: vi.fn(),
     onClose: vi.fn(),
     fontSize: 13,
     lineWrap: false,
@@ -719,7 +710,6 @@ async function previewOf(keepable = true, readFile?: Partial<CodeFile>) {
       activeId={A}
       request={request}
       onQuote={vi.fn()}
-      onOpenInEditor={vi.fn()}
       onClose={vi.fn()}
       fontSize={13}
       lineWrap={false}

@@ -524,7 +524,9 @@ const tabMark = (id: string) =>
     .querySelector(".session-tab-label + .session-tab-mark .state-mark")
     ?.getAttribute("data-state") ?? null;
 const rowByTitle = (title: string) =>
-  screen.getByRole("button", { name: new RegExp(`${title} · thread`) });
+  within(screen.getByRole("region", { name: "Bots and their chats" })).getByRole("button", {
+    name: new RegExp(`# ${title}`),
+  });
 
 async function click(element: Element): Promise<void> {
   await act(async () => {
@@ -574,7 +576,7 @@ test("a restored thread tab in front opens no chat and selects none; its tab rea
 
   expect(tabIds()).toEqual([A, TAB]);
   expect(focusedGroup(stored()).active).toBe(TAB);
-  expect(tabButton(TAB).querySelector(".session-tab-label")?.textContent).toBe("Shared thread");
+  expect(tabButton(TAB).querySelector(".session-tab-label")?.textContent).toBe("# Shared thread");
   expect(document.querySelector(`[data-pin-for="${TAB}"]`)).toBeNull();
   expect(document.querySelector(`[data-pin-for="${A}"]`)).not.toBeNull();
   expect(threadBody()).not.toBeNull();
@@ -588,7 +590,7 @@ test("a thread tab reads its thread's title once the thread store holds the thre
   const sinks = await mount(threadClients("Plan the launch").props);
   await settled();
 
-  expect(tabButton(TAB).querySelector(".session-tab-label")?.textContent).toBe("Plan the launch");
+  expect(tabButton(TAB).querySelector(".session-tab-label")?.textContent).toBe("# Plan the launch");
   expect(threadBody()).not.toBeNull();
   // The thread draws its own message box, never a chat's.
   expect(messageBoxes()).toHaveLength(0);
@@ -828,7 +830,7 @@ test("a thread row in the Bots section opens the thread's tab and shows its pane
   await click(rowByTitle("Plan the launch"));
 
   expect(tabIds()).toEqual([TAB]);
-  expect(tabLabel(TAB)).toBe("Plan the launch");
+  expect(tabLabel(TAB)).toBe("# Plan the launch");
   // A thread with no message yet draws its empty-thread line where the log is.
   expect(screen.getByText(t("bots.thread.empty"))).not.toBeNull();
   expect(stored().threads).toEqual({ [TAB]: T });
@@ -851,7 +853,7 @@ test("New shared thread creates a thread with Chief and Checker and opens its ta
   expect(minted).toMatch(/^[0-9a-f-]{36}$/);
   expect(minted).not.toBe(T);
   expect(tabIds()).toEqual([TAB]);
-  expect(tabLabel(TAB)).toBe(t("bots.thread.untitled"));
+  expect(tabLabel(TAB)).toBe(`# ${t("bots.thread.untitled")}`);
   expect(threadBoxes()).toHaveLength(1);
   const saved = clients.bots.saveGroup.mock.calls.find((call) => call[1] === minted);
   expect(saved?.[3].members.map((member) => member.key)).toEqual(["chief", "checker"]);
@@ -904,7 +906,7 @@ test("Rename thread from the tab menu saves the title; the tab and the row read 
   seed(onePane(TAB));
   const clients = threadClients("");
   const sinks = await mount(clients.props);
-  expect(tabLabel(TAB)).toBe(t("bots.thread.untitled"));
+  expect(tabLabel(TAB)).toBe(`# ${t("bots.thread.untitled")}`);
 
   await openTabMenu(TAB);
   await click(screen.getByRole("menuitem", { name: t("bots.thread.renameTab") }));
@@ -921,14 +923,14 @@ test("Rename thread from the tab menu saves the title; the tab and the row read 
     1,
     expect.objectContaining({ title: "Launch plan" }),
   );
-  expect(tabLabel(TAB)).toBe("Launch plan");
+  expect(tabLabel(TAB)).toBe("# Launch plan");
   expect(rowByTitle("Launch plan")).not.toBeNull();
 
   await sendToThread(document.body, "Ship the resume fix");
 
   expect(sinks.durable.commands.size).toBe(1);
   for (const call of clients.bots.saveGroup.mock.calls) expect(call[3].title).toBe("Launch plan");
-  expect(tabLabel(TAB)).toBe("Launch plan");
+  expect(tabLabel(TAB)).toBe("# Launch plan");
   expectNoChatSink(sinks, { sent: true });
 });
 
@@ -945,7 +947,7 @@ test("a rename the server refuses shows the dialog's failure line and keeps the 
   await click(within(dialog).getByRole("button", { name: "Save" }));
 
   expect(within(dialog).getByRole("alert").textContent).toContain(t("bots.thread.renameFailed"));
-  expect(tabLabel(TAB)).toBe("Plan the launch");
+  expect(tabLabel(TAB)).toBe("# Plan the launch");
   expectNoChatSink(sinks);
 });
 
@@ -971,7 +973,7 @@ test("Remove thread… asks, removes the thread and closes its tab", async () =>
   expect(clients.bots.chat).not.toHaveBeenCalled();
   expect(tabIds()).toEqual([A]);
   expect(stored().threads).toEqual({});
-  expect(screen.queryByRole("button", { name: /Plan the launch · thread/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /# Plan the launch/ })).toBeNull();
   expectNoChatSink(sinks);
 });
 
@@ -1019,7 +1021,7 @@ test("after a reload the tab comes back from the stored layout, with its thread 
   const second = await mount(threadClients("Plan the launch").props);
 
   expect(tabIds()).toEqual([A, TAB]);
-  expect(tabLabel(TAB)).toBe("Plan the launch");
+  expect(tabLabel(TAB)).toBe("# Plan the launch");
   expect(threadBody()?.textContent).toContain(t("bots.thread.restored"));
   expect(threadBoxes()).toHaveLength(1);
   expectNoChatSink(second);
@@ -1031,7 +1033,7 @@ test("after a restart the tab comes back from the layout.panes setting, with its
   );
 
   expect(tabIds()).toEqual([A, TAB]);
-  expect(tabLabel(TAB)).toBe("Plan the launch");
+  expect(tabLabel(TAB)).toBe("# Plan the launch");
   expect(threadBody()?.textContent).toContain(t("bots.thread.restored"));
   expect(selectedChat()).toBeUndefined();
   expectNoChatSink(sinks);
@@ -1126,11 +1128,11 @@ test("the thread in front is shown to the store only while the chat is on screen
     durable.getSubmission = () => new Promise(() => {});
   });
   const reads = () => sinks.calls.filter((call) => call.startsWith("getSubmission ")).length;
-  const rail = within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
+  const rail = () => within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
   expect(reads()).toBe(1);
 
-  await click(rail.getByRole("button", { name: /^Kanban/ }));
-  await click(rail.getByRole("button", { name: "Chat" }));
+  await click(rail().getByRole("button", { name: /^Kanban/ }));
+  await click(rail().getByRole("button", { name: "Chat" }));
 
   expect(reads()).toBe(2);
   expectNoChatSink(sinks);
@@ -1272,7 +1274,7 @@ test("closing the front thread's tab beside a second thread pane hands the box a
   expect(tabIds()).toEqual([TAB2]);
   expect(reads(sinks)).toEqual(['getSubmission ["command-1"]', 'getSubmission ["command-2"]']);
   expect(threadBoxes()).toHaveLength(1);
-  expect(tabLabel(TAB2)).toBe("Second");
+  expect(tabLabel(TAB2)).toBe("# Second");
   expect(stored().threads).toEqual({ [TAB2]: T2 });
   expectNoChatSink(sinks, { also: [TAB2, T2] });
 });
@@ -1300,10 +1302,10 @@ test("a view change away and back with two thread panes keeps the box with the f
   seed(twoThreadPanes());
   const sinks = await mount(twoThreadClients().props);
   await click(tabButton(TAB2));
-  const rail = within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
+  const rail = () => within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
 
-  await click(rail.getByRole("button", { name: /^Kanban/ }));
-  await click(rail.getByRole("button", { name: "Chat" }));
+  await click(rail().getByRole("button", { name: /^Kanban/ }));
+  await click(rail().getByRole("button", { name: "Chat" }));
 
   expect(threadBoxes(pane(0))).toHaveLength(0);
   expect(threadBoxes(pane(1))).toHaveLength(1);
@@ -1361,7 +1363,7 @@ test("a restored thread tab in front reads its history only once the connection 
   );
 
   // The saved threads are loaded and the tab is in front, but the socket has not opened.
-  expect(tabLabel(TAB)).toBe("Plan the launch");
+  expect(tabLabel(TAB)).toBe("# Plan the launch");
   expect(reads(sinks)).toEqual([]);
   expect(threadBoxes()).toHaveLength(1);
   expectNoChatSink(sinks);
@@ -1610,7 +1612,7 @@ test("Rename thread cannot save an empty name", async () => {
 
   expect(clients.bots.saveGroup).not.toHaveBeenCalled();
   expect(screen.getByRole("dialog", { name: "Rename thread" })).toBe(dialog);
-  expect(tabLabel(TAB)).toBe("Plan the launch");
+  expect(tabLabel(TAB)).toBe("# Plan the launch");
   expectNoChatSink(sinks);
 });
 

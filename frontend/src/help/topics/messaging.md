@@ -49,6 +49,10 @@ Routine runs and the turns of a shared Bot thread are not listed under a Bot. Wh
 
 Each routine the Bot runs opens in its own separate chat. Select **Remove Bot** once you no longer need it; if it filled a seat, the seat shows **Not started** again. Opening that seat or sending to it in a shared thread creates its missing Bot.
 
+Open **Work** in a Bot chat to see recent tasks, worktrees and pull requests. In a shared thread
+it shows the members and recent handoffs. Select **Daily totals** for the last seven days of recorded
+token use in the Bot or thread.
+
 ### Chat or Chief?
 
 Use a regular chat for questions, discussion or work you want to guide directly. Use Chief
@@ -99,13 +103,13 @@ when installed in the vault.
 
 A shared thread opens as a tab beside your chat tabs; **Task threads** lists one Bot's own chats.
 The left sidebar's **Bots** section lists this vault's threads under the Bots. A row shows the
-thread's title, "· thread" where it fits beside the title, a working or needs-you mark and its
+thread name prefixed with **#**, a working or needs-you mark and its
 age. Select a row to open its tab. A thread without a title reads "New thread" until its first
 message names it.
 
 Choose **New shared thread** in the **Bots** section's **+** menu to start one. It has Chief and
 Checker and opens its tab; the item is off, with its reason, without a persistent vault, while
-threads load, or at 20 threads. Pick the first Bot with **To**, write the outcome and
+threads load, or at 20 threads. Type **@** to pick the first Bot, write the outcome and
 press Enter or choose **Send to team**. Files you attach go to that Bot.
 
 The tab can be dragged, moved to another pane or split beside a chat; it cannot be pinned. Its
@@ -162,7 +166,7 @@ To use the Kanban workflow, take these from a vault made with **Start with VIKI*
 Create `kanban/`, `60-calendar/` and `system/` folders if missing. Create `system/log.md` with a
 `# Operation log` heading if it does not exist; keep an existing log. Have Claude Code load the
 merged instructions, for example with an `@AGENTS.md` import in `CLAUDE.md`. You can do this
-by hand, or ask VIKI in a chat in that vault. Afterward, choose **Refresh Bots** on the Bots page.
+by hand, or ask VIKI in a chat in that vault. Afterward, reopen the Bots page.
 Use `/kanban` for cards.
 
 ## Privacy

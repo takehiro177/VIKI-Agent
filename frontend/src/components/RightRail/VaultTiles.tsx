@@ -18,6 +18,7 @@ import { RollingNumber } from "../Loading/RollingNumber";
 
 export interface VaultTilesProps {
   counts: VaultCounts;
+  additions?: readonly string[];
   onOpen?: (folder: string) => void;
 }
 
@@ -27,10 +28,11 @@ const TILES: ReadonlyArray<{ key: keyof VaultCounts; label: string; folder: stri
   { key: "inbox", label: "inbox", folder: "00-inbox" },
 ];
 
-export function VaultTiles({ counts, onOpen }: VaultTilesProps): ReactElement {
+export function VaultTiles({ counts, additions = [], onOpen }: VaultTilesProps): ReactElement {
   return (
     <div className="tiles">
       {TILES.map(({ key, label, folder }) => {
+        const added = additions.filter((ref) => ref.startsWith(`${folder}/`));
         const hot = key === "inbox" && counts.inbox > 0;
         return (
           <button
@@ -38,6 +40,7 @@ export function VaultTiles({ counts, onOpen }: VaultTilesProps): ReactElement {
             type="button"
             className={hot ? "tile tile-hot" : "tile"}
             data-tile={key}
+            title={added.length ? added.join("\n") : undefined}
             disabled={!onOpen}
             onClick={() => onOpen?.(folder)}
           >
@@ -45,6 +48,12 @@ export function VaultTiles({ counts, onOpen }: VaultTilesProps): ReactElement {
               <RollingNumber value={counts[key]} />
             </div>
             <div className="tile-l">{label}</div>
+            {added.length > 0 && (
+              <span className="tile-added mono">
+                +{added.length}
+                <span className="sr-only"> new in Git, touched in this chat</span>
+              </span>
+            )}
           </button>
         );
       })}

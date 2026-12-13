@@ -3,7 +3,10 @@
  * changes) so a tab's own state survives a switch.
  */
 import { type KeyboardEvent, type ReactElement, type ReactNode, useRef } from "react";
+import { Icon } from "../Icon/Icon";
 import "./RailTabs.css";
+
+const tabIcons = { home: "home", work: "work", connectors: "plug", files: "folder" } as const;
 
 export type RailTabId = "home" | "work" | "connectors" | "files";
 
@@ -71,10 +74,13 @@ export function RailTabs({
             aria-selected={tab === selected}
             tabIndex={tab === selected ? 0 : -1}
             data-tab={tab}
+            title={label}
+            aria-label={label}
             onClick={() => onSelect(tab)}
             onKeyDown={(event) => onKeyDown(event, index)}
           >
-            {label}
+            <span className="rail-tab-label">{label}</span>
+            <Icon name={tabIcons[tab]} size={16} />
             {marks?.[tab] ? <span className="rail-tab-mark">{marks[tab]}</span> : null}
           </button>
         ))}

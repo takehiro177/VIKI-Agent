@@ -13,6 +13,8 @@ import {
   ACCEPTED_MEDIA_TYPES,
   type AttachmentLimits,
   type AttachmentSource,
+  DOCUMENT_EXTENSIONS,
+  TEXT_INSERT_EXTENSIONS,
   type TurnAttachment,
   type UploadedAttachment,
   validateAttachmentFiles,
@@ -145,11 +147,15 @@ function failureFrom(cause: unknown): { code: string; retryable: boolean } {
 export interface AttachmentPickerProps {
   onFiles: (files: readonly File[], source?: AttachmentSource) => void;
   disabled?: boolean;
+  documents?: boolean;
+  textOnly?: boolean;
 }
 
 export function AttachmentPicker({
   onFiles,
   disabled = false,
+  documents = false,
+  textOnly = false,
 }: AttachmentPickerProps): ReactElement {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -190,7 +196,11 @@ export function AttachmentPicker({
         ref={inputRef}
         className="attachment-picker-input"
         type="file"
-        accept={ACCEPTED_MEDIA_TYPES.join(",")}
+        accept={[
+          ...(textOnly ? [] : ACCEPTED_MEDIA_TYPES),
+          ...TEXT_INSERT_EXTENSIONS,
+          ...(documents ? DOCUMENT_EXTENSIONS : []),
+        ].join(",")}
         multiple
         onChange={files}
         disabled={disabled}
@@ -199,6 +209,7 @@ export function AttachmentPicker({
       <button
         type="button"
         className="attachment-picker-button"
+        title={textOnly ? "Insert document text" : "Attach an image or insert document text"}
         onClick={() => inputRef.current?.click()}
         disabled={disabled}
         aria-label={labels.add}

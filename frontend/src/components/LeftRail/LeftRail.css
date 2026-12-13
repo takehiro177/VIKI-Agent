@@ -138,9 +138,11 @@
 .rail-footer {
   flex: none;
   display: grid;
-  gap: 8px;
-  padding-top: 12px;
-  margin-top: 12px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px;
+  padding-top: 8px;
+  margin-top: 8px;
   border-top: 1px solid var(--hair);
 }
 
@@ -172,15 +174,41 @@ button.rail-workspace {
   font-weight: 500;
 }
 
-.rail-workspace small,
-.rail-local {
+.rail-workspace small {
   display: block;
   font-size: 11px;
   color: var(--t3);
 }
 
-.rail-local {
-  padding-inline: 6px;
+.rail-workspace strong,
+.rail-workspace small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-footer .app-menu-panel,
+.rail-footer .help-menu-panel {
+  inset: auto auto 68px 12px;
+  width: min(270px, calc(100vw - 24px));
+  max-height: calc(100dvh - 84px);
+  z-index: 20;
+}
+@supports (bottom: anchor(top)) {
+  .rail-footer .app-menu-panel,
+  .rail-footer .help-menu-panel {
+    bottom: calc(anchor(top) + 6px);
+    max-height: calc(anchor(top) - 18px);
+  }
+}
+.rail-save-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-inline: 12px;
+  color: var(--t2);
+  font-size: 13px;
 }
 
 .rail-nav-button:focus-visible,
@@ -422,11 +450,16 @@ html[data-motion="reduce"] .rail-fold .ico {
   white-space: nowrap;
 }
 
-/* A row started by VIKI carries this extra class on `.t` alongside the plain rule above,
-   and only then — every other row keeps the plain block title that rule pins. The chip must
-   stay readable rather than being squeezed by the title, so only `.t-label` (not `.t` itself)
-   keeps the ellipsis, as a shrinkable flex item; the chip (shared `.chip`, sized for this line by
-   `.sess .t .chip` below) never shrinks. */
+/* Preserve two lines for long titles. Status chips retain their own width. */
+.sess .t:not(.sess-title-chip),
+.sess .t.sess-title-chip .t-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .sess .t.sess-title-chip {
   display: flex;
   align-items: center;
@@ -437,7 +470,6 @@ html[data-motion="reduce"] .rail-fold .ico {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .sess .t .chip {
@@ -497,4 +529,13 @@ html[data-motion="reduce"] .rail-fold .ico {
   .rail-fold:focus-visible {
     outline: 2px solid Highlight;
   }
+}
+
+.session-provider {
+  float: inline-start;
+  margin: 4px 6px 0 0;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
 }

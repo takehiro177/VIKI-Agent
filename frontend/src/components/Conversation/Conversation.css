@@ -451,8 +451,8 @@ html[data-motion="reduce"] .routing-target {
 /* When used as the title, the selected or active (unfocused) tab reads in full up to 480px. */
 .conversation-header .session-tab[data-selected="true"],
 .conversation-header .session-tab[data-active="true"] {
-  flex: 0 1 auto;
-  max-width: min(480px, 100%);
+  flex: 0 0 auto;
+  max-width: min(380px, 100%);
 }
 
 /* --- markdown prose (Markdown.tsx's `.md`) ---------------------------------------------------- */

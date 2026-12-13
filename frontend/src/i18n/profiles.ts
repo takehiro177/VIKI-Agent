@@ -113,7 +113,7 @@ export const catalog = defineCatalog({
     "profiles.chat.launch_changed": "The launch details changed. Reload the profile and try again.",
     "profiles.chat.auto_off":
       "Bots work on their own is off for this card's project or vault, so this auto-mode chat can't continue. Turn it back on in the project's Settings or in Settings › Vault, or start the card again.",
-    "profiles.chat.unavailable": "The Bot chat is unavailable. Refresh Bots and try again.",
+    "profiles.chat.unavailable": "The Bot chat is unavailable. Try again.",
     "profiles.chat.app_closing": "VIKI Agent is closing. Try again after it restarts.",
     "profiles.chat.provider_unavailable":
       "Claude Code is unavailable. Check its setup and try again.",
@@ -121,11 +121,10 @@ export const catalog = defineCatalog({
     "profiles.chat.workspace_missing": "The Bot's vault is missing. Choose another vault.",
     "profiles.chat.session_exists":
       "A chat already exists for this Bot. Open it or create a new chat.",
-    "profiles.chat.corrupt": "The saved Bot chat could not be read. Refresh Bots to try again.",
-    "profiles.chat.profile_changed": "The profile changed. Refresh Bots and try again.",
-    "profiles.chat.conflict": "The Bot changed elsewhere. Refresh Bots and try again.",
-    "profiles.chat.command_conflict":
-      "This Bot action conflicts with a recent change. Refresh Bots and try again.",
+    "profiles.chat.corrupt": "The saved Bot chat could not be read.",
+    "profiles.chat.profile_changed": "The profile changed. Try again.",
+    "profiles.chat.conflict": "The Bot changed elsewhere. Try again.",
+    "profiles.chat.command_conflict": "This Bot action conflicts with a recent change. Try again.",
     "profiles.chat.capacity": "VIKI Agent has reached its Bot limit.",
     "profiles.chat.delivery_unavailable":
       "The Bot reply could not be delivered. Check the chat and try again.",

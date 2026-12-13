@@ -3,12 +3,12 @@ import { reasonText } from "./botReasons";
 import "./BotsView.css";
 
 export function botErrorText(error: unknown): string {
-  if (!(error instanceof BotsApiError)) return "Bots are unavailable. Refresh Bots to try again.";
+  if (!(error instanceof BotsApiError)) return "Bots are unavailable.";
   switch (error.code) {
     case "conflict":
     case "command_conflict":
     case "profile_changed":
-      return "This Bot changed. Refresh Bots before trying again.";
+      return "This Bot changed. Try again.";
     case "busy":
       return "This conversation is busy. Wait or stop its current turn before trying again.";
     case "workspace_restart_required":
@@ -18,15 +18,15 @@ export function botErrorText(error: unknown): string {
     case "profile_archived":
       return "This Bot's profile is archived. Restore it in Bot settings on the Bots page to continue.";
     case "profile_missing":
-      return "This Bot's profile is unavailable. Refresh Bots or choose another profile.";
+      return "This Bot's profile is unavailable. Choose another profile.";
     case "delivery_unavailable":
-      return "Mattermost delivery is unavailable. Refresh Bots and check Messaging.";
+      return "Mattermost delivery is unavailable. Check Messaging.";
     case "capacity":
       return "The Bot limit was reached. Remove a Bot before creating another.";
     case "intake_timeout":
-      return "The request timed out. Refresh Bots before trying again.";
+      return "The request timed out. Try again.";
     default:
-      return "Bots are unavailable. Refresh Bots to try again.";
+      return "Bots are unavailable.";
   }
 }
 
