@@ -1012,11 +1012,13 @@ export function ProfilesView({
             <dt>{t("profiles.runtime.runsOn")}</dt>
             <dd>
               {document.runtime.provider === "claude" ? (
-                <AgentIcon agent="claude" size={14} />
-              ) : null}{" "}
-              {document.runtime.provider === "claude"
-                ? t("profiles.runtime.claudeCode")
-                : document.runtime.provider}
+                <>
+                  <AgentIcon agent="claude" size={14} />
+                  {t("profiles.runtime.claudeCode")}
+                </>
+              ) : (
+                document.runtime.provider
+              )}
             </dd>
           </div>
           <div>

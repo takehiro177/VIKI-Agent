@@ -132,6 +132,10 @@
   line-height: 1.5;
 }
 
+.profile-overview :is(h2, p, dt, dd, button) {
+  scroll-margin-block: 4px;
+}
+
 .profile-overview-identity {
   display: flex;
   align-items: flex-start;
@@ -176,6 +180,9 @@
 }
 
 .profile-overview-configuration dd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin: 0;
   color: var(--t0);
   font-size: 13px;
