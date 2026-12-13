@@ -149,7 +149,7 @@
 @container usage (width < 620px) {
   .bot-usage > .page-head {
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    gap: 8px;
   }
   .bot-usage .page-head > .bot-usage-period {
     grid-column: 1;
@@ -159,14 +159,14 @@
     gap: 4px;
   }
   .bot-usage-period .btn {
-    padding-inline: 5px;
+    padding-inline: 4px;
     white-space: normal;
   }
   .bot-usage-stats {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: baseline;
-    gap: 14px 10px;
+    gap: 16px 8px;
     overflow-wrap: anywhere;
   }
   .bot-usage-tiles {
@@ -176,7 +176,7 @@
     font-size: 28px;
   }
   .bot-usage-tile-value {
-    font-size: 22px;
+    font-size: 20px;
   }
 }
 

@@ -760,21 +760,25 @@ test("closing Approvals reads the proposals again, and the rail follows the answ
   expect(needsCount()).toBe("1");
 });
 
-test("the Work tab holds the tiles and the uncommitted count, and Connectors holds Skills, nothing more", async () => {
+test("Work groups vault counts and uncommitted changes, and Connectors distinguishes missing MCP data from skills", async () => {
   await mount({
     shell: vaultShell(),
     decisions: proposalApi(),
     rest: vaultRest(),
   });
   const work = railPanel("work");
-  expect([...work.children].map((child) => child.className)).toEqual(["tiles", "rail-uncommitted"]);
+  const activity = within(work).getByLabelText("Vault activity");
+  expect(within(activity).getByText("knowledge")).toBeTruthy();
+  expect(within(activity).getByText("sources")).toBeTruthy();
+  expect(within(activity).getByText("inbox")).toBeTruthy();
   expect(within(work).getByText("2 uncommitted").getAttribute("title")).toBe(
     "Vault changes not yet committed to git",
   );
   const connectors = railPanel("connectors");
-  expect([...connectors.children].map((child) => child.className)).toEqual([
-    "rail-section skills-summary",
-  ]);
+  expect(within(connectors).getByText("MCP servers")).toBeTruthy();
+  expect(
+    within(connectors).getByText("Server information is unavailable in this window."),
+  ).toBeTruthy();
   expect(within(connectors).getByText("Skills returned: 1")).toBeTruthy();
   // This chat waits for a chat that reports its context.
   expect(screen.queryByText("This chat")).toBeNull();

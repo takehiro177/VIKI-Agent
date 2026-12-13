@@ -66,12 +66,12 @@
 .bot-usage-share meter::-webkit-meter-bar {
   background: var(--line);
   border: none;
-  border-radius: 2px;
+  border-radius: 4px;
 }
 
 .bot-usage-share meter::-webkit-meter-optimum-value {
   background: var(--usage-series);
-  border-radius: 2px;
+  border-radius: 4px;
 }
 
 .bot-usage-coverage summary {

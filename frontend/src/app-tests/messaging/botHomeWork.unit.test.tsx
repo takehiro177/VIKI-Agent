@@ -497,7 +497,8 @@ test("a Bot's Home shows a chip with facts, the usage line, a lesson with Apply 
   expect(readOf(DONE_REF)).toBe(0);
   await click(home().getByRole("button", { name: new RegExp(`^${t("bots.home.group.closed")}`) }));
   expect(readOf(DONE_REF)).toBe(1);
-  expect(home().getByText(t("kanban.card.checker_pass"))).toBeTruthy();
+  expect(home().getByText(t("kanban.card.reported_pass"))).toBeTruthy();
+  expect(home().queryByText(t("kanban.card.checker_pass"))).toBeNull();
 });
 
 test("the chip opens the worktree's page", async () => {

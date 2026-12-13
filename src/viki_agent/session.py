@@ -290,7 +290,7 @@ def _live(entries: list[dict[str, Any]], own_pids: set[int], platform: str) -> l
     so its pid means nothing here and it counts as live, as the CLI counts it. The cost, which
     the CLI pays too: until its file is deleted, a stale entry of that kind blocks resuming its
     one session and, when its cwd is the vault, stays in the vault's other-sessions list, so the
-    vault banner names it, its row reads as open elsewhere and Wrap up stays disabled."""
+    vault banner names it and its row reads as open elsewhere."""
     here = _pid_domain() if platform == "linux" else None
     foreign = [
         here is not None and isinstance(e.get("pidDomain"), str) and e["pidDomain"] != here

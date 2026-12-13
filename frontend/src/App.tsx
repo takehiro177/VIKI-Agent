@@ -13922,6 +13922,7 @@ export function App({
             {backTarget.context ? renderBack(goBack) : null}
             {organization && tabs.length > 0 && !stripInHeader ? sessionTabs : null}
             <ReconnectBanner status={appSnapshot.status} everOpen={everOpenRef.current} />
+            <VaultBanner others={appSnapshot.others} />
             {!recovery ? (
               <section
                 className="conversation-tools"
@@ -14048,7 +14049,6 @@ export function App({
                 </button>
               </div>
             ) : null}
-            <VaultBanner others={appSnapshot.others} />
             <ChatOnlyBanner snapshot={shellSnapshot} onCommand={onCommand} />
             {!selectedCodex && <ReadinessBanner snapshot={shellSnapshot} onCommand={onCommand} />}
             {agentChangesApi ? (

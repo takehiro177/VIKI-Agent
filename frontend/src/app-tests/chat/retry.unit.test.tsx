@@ -249,7 +249,9 @@ test("Retry names the incomplete notice when App's own view is truncated", async
 
   fireEvent.click(screen.getByRole("button", { name: "Retry…" }));
   const dialog = screen.getByRole("dialog");
-  expect(dialog.textContent).toContain("This list may be incomplete");
+  expect(dialog.textContent).toContain(
+    "This list only includes the part of the conversation loaded here.",
+  );
   expect(dialog.textContent).not.toContain("No tools ran in this turn.");
 });
 
@@ -284,7 +286,7 @@ test("an open Retry review keeps the incomplete flag it captured when it opened"
   act(() => socket.synchronize("s1", GENERATION, 2, replay(false)));
 
   fireEvent.click(screen.getByRole("button", { name: "Retry…" }));
-  const notice = "This list may be incomplete";
+  const notice = "This list only includes the part of the conversation loaded here.";
   expect(screen.getByRole("dialog").textContent).not.toContain(notice);
 
   act(() => socket.synchronize("s1", GENERATION, 2, replay(true)));

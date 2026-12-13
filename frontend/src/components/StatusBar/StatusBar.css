@@ -183,21 +183,6 @@
   }
 
   .statusbar-window + .statusbar-window {
-    padding-inline-start: 8px;
-  }
-}
-
-/* The bars repeat the adjacent numbers. Keep both percentages and times together. */
-@media (max-width: 460px) {
-  .statusbar-track {
-    display: none;
-  }
-
-  .statusbar-window {
-    gap: 3px;
-  }
-
-  .statusbar-window + .statusbar-window {
     padding-inline-start: 6px;
   }
 }

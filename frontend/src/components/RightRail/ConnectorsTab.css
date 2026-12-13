@@ -38,7 +38,7 @@
   border-bottom: 1px solid var(--b1);
 }
 .rail-mcp-name {
-  font-weight: 520;
+  font-weight: 500;
 }
 .rail-server-tools {
   min-inline-size: 0;
@@ -71,7 +71,7 @@
   margin-block-start: 6px;
 }
 .rail-codex-list li {
-  padding-block: 5px;
+  padding-block: 4px;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
