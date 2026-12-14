@@ -1,11 +1,8 @@
 /**
- * Acceptance (frozen): copying a reply and copying a code block.
+ * Acceptance (frozen): copying a selected code block inside a reply.
  *
- * The whole value of this feature is that what lands on the clipboard is what the user meant to
- * take. So these tests are about the TEXT, not the button: a code block's control must copy the
- * code and nothing around it, and a reply's control must copy the reply's own words and not the
- * tool rows, the thinking, or VIKI's name. A test that only checked "writeText was called" would
- * pass on a control that copies the whole document.
+ * Each fenced block has its own control. Prose is selected normally. What reaches the
+ * clipboard must exclude other blocks, tool rows, surrounding words and VIKI's name.
  *
  * The clipboard can refuse — it is a permission-gated API and the page may not be focused — so
  * the refusal is part of the contract, not an edge case: the control says so and never throws.
@@ -72,17 +69,19 @@ function tools(id: string, tool: string, head: string, rest: string): Block {
   };
 }
 
-test("the reply's control copies the reply's own words, and nothing else in the row", async () => {
+test("only the chosen fence is copied from a reply with multiple blocks and tools", async () => {
   const blocks: Block[] = [
-    text("b1", "Yes, there are 132."),
+    text("b1", "First example:\n\n```js\nconst a = 1;\n```"),
     tools("b2", "Bash", "ls", "30-knowledge"),
-    text("b3", "Shall I go on?"),
+    text("b3", "Second example:\n\n```js\nconst b = 2;\n```\n\nShall I go on?"),
   ];
   render(<Reply turn={turn(blocks)} onOpenUrl={vi.fn()} />);
-  fireEvent.click(screen.getByLabelText("Copy reply"));
-  await vi.waitFor(() => expect(written).toHaveLength(1));
-  // Both text blocks, in order, separated by a blank line — and not "VIKI", not the tool row.
-  expect(written[0]).toBe("Yes, there are 132.\n\nShall I go on?");
+  expect(screen.queryByLabelText("Copy reply")).toBeNull();
+  expect(screen.getByText("Shall I go on?")).toBeTruthy();
+  const buttons = screen.getAllByLabelText("Copy code");
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[1] as HTMLElement);
+  await vi.waitFor(() => expect(written).toEqual(["const b = 2;\n"]));
 });
 
 test("a reply with no words of its own offers nothing to copy", () => {
@@ -108,14 +107,21 @@ test("a fenced block copies the code alone, and inline code is not a block", asy
   expect(written[0]).not.toContain("inline");
 });
 
+function codeButton(): HTMLElement {
+  const blocks = [text("b1", "Example:\n\n```txt\nok\n```")];
+  render(<Reply turn={turn(blocks)} onOpenUrl={vi.fn()} />);
+  expect(screen.queryByLabelText("Copy reply")).toBeNull();
+  return screen.getByLabelText("Copy code");
+}
+
 test("a copy says so, and goes quiet again on its own", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    render(<Reply turn={turn([text("b1", "ok")])} onOpenUrl={vi.fn()} />);
-    const button = screen.getByLabelText("Copy reply");
+    const button = codeButton();
     expect(button.textContent).toBe("Copy");
     fireEvent.click(button);
     await vi.waitFor(() => expect(button.textContent).toBe("Copied"));
+    expect(written).toEqual(["ok\n"]);
     vi.advanceTimersByTime(3_000);
     expect(button.textContent).toBe("Copy");
   } finally {
@@ -125,19 +131,20 @@ test("a copy says so, and goes quiet again on its own", async () => {
 
 test("a refused clipboard is reported, not thrown", async () => {
   refuse = true;
-  render(<Reply turn={turn([text("b1", "ok")])} onOpenUrl={vi.fn()} />);
-  const button = screen.getByLabelText("Copy reply");
+  const button = codeButton();
   fireEvent.click(button);
   // The promise rejects; the reply must still be standing and the user must be told why the
   // paste they are about to attempt will not have their text in it.
   await vi.waitFor(() => expect(button.textContent).toBe("Copy failed"));
+  expect(written).toEqual([]);
   expect(screen.getByText("ok")).toBeTruthy();
 });
 
 test("no clipboard at all is the same as a refusal", async () => {
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
-  render(<Reply turn={turn([text("b1", "ok")])} onOpenUrl={vi.fn()} />);
-  const button = screen.getByLabelText("Copy reply");
+  const button = codeButton();
   fireEvent.click(button);
   await vi.waitFor(() => expect(button.textContent).toBe("Copy failed"));
+  expect(written).toEqual([]);
+  expect(screen.getByText("ok")).toBeTruthy();
 });

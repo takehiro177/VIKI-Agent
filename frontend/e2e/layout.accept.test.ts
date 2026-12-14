@@ -46,17 +46,16 @@ describe("the mock's 1440x900 layout", () => {
   test("regions have the mock's box metrics", async () => {
     const { page } = await open(1440);
     expect(await box(page, "shell")).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
-    // The mock sized its bars content-box, so each bar is its declared height plus the
-    // hairline: 48+1, 52+1, 26+1.
-    expect((await box(page, "topbar")).height).toBe(49);
-    expect((await box(page, "statusbar")).height).toBe(27);
+    // Docked navigation leaves the full height above the status bar for all three columns.
+    expect(await page.locator('[data-region="topbar"]').count()).toBe(0);
+    expect(await box(page, "statusbar")).toEqual({ x: 0, y: 873, width: 1440, height: 27 });
 
     const left = await box(page, "left-rail");
-    expect(left).toMatchObject({ x: 0, y: 49, width: 272, height: 824 });
+    expect(left).toMatchObject({ x: 0, y: 0, width: 272, height: 873 });
     const right = await box(page, "right-rail");
-    expect(right).toMatchObject({ x: 1120, y: 49, width: 320, height: 824 });
+    expect(right).toMatchObject({ x: 1120, y: 0, width: 320, height: 873 });
     const conversation = await box(page, "conversation");
-    expect(conversation).toMatchObject({ x: 272, width: 848 });
+    expect(conversation).toMatchObject({ x: 272, y: 0, width: 848, height: 873 });
 
     expect((await box(page, "conversation-header")).height).toBe(53);
     const column = await box(page, "message-column");
@@ -73,7 +72,10 @@ describe("the mock's 1440x900 layout", () => {
     expect(await style(page, "shell", "background-color")).toBe("rgb(11, 11, 11)");
     expect(await style(page, "conversation", "background-color")).toBe("rgb(13, 13, 13)");
     expect(await style(page, "new-session", "background-color")).toBe("rgb(248, 248, 255)");
-    expect(await page.locator('[data-region="wordmark"] svg.tile-wordmark').count()).toBe(1);
+    expect(await page.locator('[data-region="wordmark"]').count()).toBe(0);
+    const brand = page.getByRole("img", { name: "VIKI Agent", exact: true });
+    expect(await brand.locator("svg.tile-wordmark-large").isVisible()).toBe(true);
+    expect(await brand.textContent()).toBe("VIKIAGENT");
     expect(await style(page, "shell", "font-family")).toContain("IBM Plex Sans");
     // Each family must have a face that loads (from the app origin; see the next test).
     const facesLoaded = await page.evaluate(async () => {

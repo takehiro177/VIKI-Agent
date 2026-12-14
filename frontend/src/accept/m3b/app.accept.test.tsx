@@ -202,16 +202,16 @@ test("with the socket down and every REST call failing, the shell still renders"
   const rest = failingRest(new RestError(401, "unauthorized"));
   const { container } = mount(rest);
   await waitFor(() => expect(rest.calls).toContain("rails"));
-  for (const region of [
-    "shell",
-    "topbar",
-    "left-rail",
-    "conversation",
-    "right-rail",
-    "statusbar",
-  ]) {
+  for (const region of ["shell", "left-rail", "conversation", "right-rail", "statusbar"]) {
     expect(container.querySelector(`[data-region="${region}"]`)).not.toBeNull();
   }
+  // On desktop the sidebar owns navigation even before the first successful connection.
+  expect(container.querySelector('[data-region="topbar"]')).toBeNull();
+  const rail = container.querySelector('[data-region="left-rail"]');
+  expect(rail?.querySelector('[data-region="new-session"]')?.textContent).toBe("New session");
+  expect(rail?.querySelector('[data-region="app-menu"]')?.getAttribute("aria-label")).toBe(
+    "App menu",
+  );
   await waitFor(() =>
     expect(container.querySelector(".git-chip")?.textContent).toContain("status unknown"),
   );
