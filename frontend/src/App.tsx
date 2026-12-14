@@ -2733,7 +2733,9 @@ export function App({
   // Arming creates an independent editor; its first send admits the fork target before
   // saving and submitting the exact text through the durable service.
   const [forkArmedFrom, setForkArmedFrom] = useState<string | null>(null);
-  const [forkEditorId, setForkEditorId] = useState<string | null>(null);
+  const [lastForkEditorId, setLastForkEditorId] = useState<string | null>(null);
+  // Empty panes have a null session id, which also matches a disarmed fork's source.
+  const forkEditorId = forkArmedFrom === null ? null : lastForkEditorId;
   const currentForkEditor = useRef(forkEditorId);
   currentForkEditor.current = forkEditorId;
   // Each session's profile binding, as far as this window knows it: bound (the identity it runs
@@ -7151,7 +7153,7 @@ export function App({
     // The server refuses to fork a profile session (profile_locked), so a fork is always plain.
     handleUnboundSession(forkId);
     openSession(sourceId);
-    setForkEditorId(forkId);
+    setLastForkEditorId(forkId);
     setForkArmedFrom(sourceId);
   }
 

@@ -424,8 +424,7 @@ test("quote actions focus the selected pane's box instead of the first textarea"
   expect(leftFocus).not.toHaveBeenCalled();
 });
 
-test("an independent fork draft stays in its source pane while another pane edits", async () => {
-  const { socket } = await mount();
+async function armAlphaFork(socket: ReturnType<typeof fakeViki>["socket"]) {
   act(() =>
     socket.receive({
       v: 2,
@@ -443,6 +442,11 @@ test("an independent fork draft stays in its source pane while another pane edit
   await act(async () => {
     fireEvent.click(within(pane(0)).getByRole("button", { name: "Continue in a fork" }));
   });
+}
+
+test("an independent fork draft stays in its source pane while another pane edits", async () => {
+  const { socket } = await mount();
+  await armAlphaFork(socket);
   const forkBox = box(0);
   fireEvent.change(forkBox, { target: { value: "fork Alpha" } });
   const betaBox = box(1);
@@ -454,6 +458,25 @@ test("an independent fork draft stays in its source pane while another pane edit
   await activate(forkBox);
   expect(forkBox.value).toBe("fork Alpha");
   expect(betaBox.value).toBe("keep Beta");
+});
+
+test("closing an unsent fork restores the other pane's new-chat draft", async () => {
+  sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(clearActive(twoPanes())));
+  const durable = fakeDurable();
+  const { socket } = await mount({ durable });
+  await activate(box(1));
+  fireEvent.change(box(1), { target: { value: "keep Beta" } });
+  await armAlphaFork(socket);
+  fireEvent.change(box(0), { target: { value: "fork Alpha" } });
+  fireEvent.click(screen.getByRole("button", { name: "Close: Alpha" }));
+  const remaining = screen.getByLabelText<HTMLTextAreaElement>("Message");
+  expect(remaining.value).toBe("keep Beta");
+  await act(async () => {
+    fireEvent.keyDown(remaining, { key: "Enter" });
+  });
+  expect(durable.submissions).toHaveLength(1);
+  expect([...durable.commands.values()]).toMatchObject([{ text: "keep Beta" }]);
+  expect([A, B]).not.toContain(durable.submissions[0]?.session_id);
 });
 
 test("the original inactive attachment picker works on its first click and a late upload stays in its editor", async () => {
