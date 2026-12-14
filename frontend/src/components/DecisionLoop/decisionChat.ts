@@ -1,6 +1,6 @@
-/** The launcher answers from its current Decision snapshot. Free text never becomes a
- * command, a provider prompt, a settings key or the value of a preference. */
-import { useState } from "react";
+/** The launcher answers from local settings and, for suggestion questions, a fresh view.
+ * Free text never becomes a command, a provider prompt, a settings key or a preference value. */
+import { createRef, useState } from "react";
 import type { DecisionCandidate, ItemView, LauncherView } from "../../clients/decisionLoop/types";
 import { t } from "../../i18n/t";
 import { emptyView, type SessionView } from "../../state/view";
@@ -111,7 +111,20 @@ export function answerDecision(
   view: LauncherView,
   values: Settings,
   previous?: DecisionAnswer,
-): DecisionAnswer {
+): DecisionAnswer;
+/** A missing view leaves questions about suggestions and weekly feedback in the editor. */
+export function answerDecision(
+  question: string,
+  view: LauncherView | null,
+  values: Settings,
+  previous?: DecisionAnswer,
+): DecisionAnswer | null;
+export function answerDecision(
+  question: string,
+  view: LauncherView | null,
+  values: Settings,
+  previous?: DecisionAnswer,
+): DecisionAnswer | null {
   const query = question.toLowerCase().replace(/[’']/g, "").trim();
   const topics = WATCH_ITEMS.filter((item) => TOPICS[item.key]?.words.test(query));
   const negative =
@@ -168,7 +181,7 @@ export function answerDecision(
         : topic.key === "decision.watch.pulls" && !negative
           ? " VIKI uses the GitHub CLI to read pull requests and check results."
           : "";
-    const paused = view.state !== "on" ? ` Proactive VIKI is ${view.state}.` : "";
+    const paused = view && view.state !== "on" ? ` Proactive VIKI is ${view.state}.` : "";
     const ambiguous =
       reverse ||
       /\b(only|except|unless|without|not|less|no)\b/.test(
@@ -229,9 +242,8 @@ export function answerDecision(
     const watched = WATCH_ITEMS.filter((item) => watching(item, values)).map((item) => item.label);
     return {
       text:
-        "Proactive VIKI is " +
-        view.state +
-        ".\nTopics turned on · " +
+        (view ? `Proactive VIKI is ${view.state}.\n` : "") +
+        "Topics turned on · " +
         (watched.join(", ") || "None") +
         "\nName one topic to change.",
       choices: [
@@ -259,6 +271,7 @@ export function answerDecision(
     };
   }
   if (/\b(weekly|held back|feedback|missed)\b/.test(query)) {
+    if (!view) return null;
     return {
       text: view.review.due
         ? `Suggestions waiting for review · ${view.review.count}`
@@ -269,6 +282,7 @@ export function answerDecision(
   if (/\b(automatic|automatically|grants?|start work)\b/.test(query)) {
     return { text: "Review what VIKI can start and which tasks need your approval.", link: "do" };
   }
+  if (!view) return null;
   if (view.state === "off")
     return {
       text: "Proactive VIKI is off. Turn it on to check for suggestions.",
@@ -306,24 +320,31 @@ export function answerDecision(
   };
 }
 
+function newThread(scope: string) {
+  // Keep an unsent question across outside clicks without re-rendering App on every keystroke.
+  return { scope, turns: [] as Exchange[], draft: createRef<string>() };
+}
+
 /** Kept by App while the panel is closed. A vault switch discards the previous scope,
  * including any pending proposal and the short answer the voice loop was reading. */
 export function useDecisionChat(scope: string) {
-  const [thread, setThread] = useState<{ scope: string; turns: Exchange[] }>({ scope, turns: [] });
+  const [thread, setThread] = useState(() => newThread(scope));
   const turns = thread.scope === scope ? thread.turns : [];
-  if (thread.scope !== scope) setThread({ scope, turns: [] });
+  if (thread.scope !== scope) setThread(newThread(scope));
   const last = turns.at(-1);
-  function ask(question: string, view: LauncherView, values: Settings) {
+  function ask(question: string, view: LauncherView | null, values: Settings): boolean {
     const reply = answerDecision(question, view, values, last);
+    if (!reply) return false;
     const next = { id: crypto.randomUUID(), question, ...reply };
-    setThread({ scope, turns: [...turns.slice(-29), next] });
+    setThread({ ...thread, turns: [...turns.slice(-29), next] });
+    return true;
   }
   function saved(id: string) {
     setThread((current) =>
       current.scope !== scope
         ? current
         : {
-            scope,
+            ...current,
             turns: current.turns.map((turn) => (turn.id === id ? { ...turn, saved: true } : turn)),
           },
     );
@@ -342,5 +363,5 @@ export function useDecisionChat(scope: string) {
       blocks: [{ kind: "text", id: last.id, text: last.text, done: true }],
     });
   }
-  return { scope, turns, last, ask, saved, voiceView };
+  return { scope, turns, last, ask, saved, voiceView, draft: thread.draft };
 }

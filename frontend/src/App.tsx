@@ -1326,8 +1326,7 @@ function launcherButton(): HTMLElement | null {
   return document.querySelector<HTMLElement>("button.dloop-launcher");
 }
 
-/** The open launcher panel, as `navigate`'s modal origin: a Vault view admits leaving from under
- * it (VaultBrowser's `canLeave`). */
+/** Only the full-window launcher needs a modal origin for VaultBrowser's canLeave. */
 function launcherPanelOrigin(): HTMLElement | undefined {
   return document.querySelector<HTMLElement>('.dloop-panel[aria-modal="true"]') ?? undefined;
 }
@@ -1462,7 +1461,7 @@ function DecisionLauncher({
   }
 
   /** Alt+V/Alt+T opening the panel: unlike the click's own toggle() above, the focus stays
-   * wherever it already was — useModalFocus then restores it there on close — since the panel's
+   * wherever it already was — the panel then restores it there on close — since the panel's
    * own initialFocus="message" (below) sends the very first focus into Message VIKI instead. */
   function openFromKey(): void {
     setKeyOpened(true);
@@ -1615,6 +1614,7 @@ function DecisionLauncher({
         <LauncherPanel
           view={view}
           onRetry={launcher.open}
+          loadError={launcher.error}
           feedbackFailed={view !== null && launcher.error !== null}
           checking={checking}
           anchor={{ right: position.right, bottom: position.bottom, size: LAUNCHER_SIZE }}
@@ -3056,7 +3056,8 @@ export function App({
           return;
         // The app menu is a menu, not a dialog, so the modal guard above does not cover it; it
         // closes itself on Escape and the view must not move out from under that.
-        if (document.querySelector('[role="menu"]')) return;
+        if (document.querySelector('[role="menu"], .dloop-panel .resize-handle[data-dragging]'))
+          return;
         if (escapeRef.current()) event.preventDefault();
       }
     }
@@ -7876,7 +7877,7 @@ export function App({
           thread={launcherThread}
           view={view}
           checking={checking}
-          values={effectiveSettings ?? {}}
+          values={decisionSettings?.values != null ? decisionSettings.effective : null}
           writable={decisionWritable}
           patch={async (changes) => {
             await shellStore.patch(changes);
@@ -11011,7 +11012,7 @@ export function App({
   const decisionLauncher =
     launcherShown && decisionApi ? (
       <DecisionLauncher
-        key={launcherThread.scope}
+        key={`decision-${launcherThread.scope}`}
         api={decisionApi}
         windowId={decisionWindowId}
         chat={view === "chat" ? selectedId : null}
@@ -12587,7 +12588,7 @@ export function App({
     online &&
     checkerVaults.has(lineScope.workspaceId) ? (
       <CardCheckRunner
-        key={lineScope.workspaceId}
+        key={`check-${lineScope.workspaceId}`}
         api={vaultApi}
         workspaceId={lineScope.workspaceId}
         botsApi={botsApi}

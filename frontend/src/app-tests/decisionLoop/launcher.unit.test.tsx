@@ -956,6 +956,26 @@ test("Decision answers locally, keeps one conversation across opens and never re
   expect(patches(shell)).toEqual([]);
 });
 
+test("applying a proposal preserves the separate unsent question across panel opens", async () => {
+  const { shell } = mount({ decisionApi: createFakeDecisionLoopApi() });
+  await settled();
+  const dialog = await openPanel();
+  const box = dialog.getByRole("textbox", { name: "Message VIKI" });
+  fireEvent.change(box, { target: { value: "What needs me?" } });
+  await click(dialog.getByRole("button", { name: "Fewer nudges" }));
+  await click(dialog.getByRole("button", { name: "Apply change" }));
+  expect(patches(shell)).toEqual([{ "decision.nudges_per_hour": 1 }]);
+  await click(dialog.getByRole("button", { name: "Close Decision" }));
+  const reopened = await openPanel();
+  const draft = reopened.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" });
+  expect(draft.value).toBe("What needs me?");
+  await act(async () => void fireEvent.keyDown(draft, { key: "Enter" }));
+  await click(reopened.getByRole("button", { name: "Close Decision" }));
+  const sent = await openPanel();
+  expect(sent.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" }).value).toBe("");
+  expect(sent.getByRole("log").textContent).toContain("What needs me?");
+});
+
 test("Decision's local conversation proposes a real setting and opens its controls", async () => {
   const { shell } = mount({ decisionApi: createFakeDecisionLoopApi() });
   await settled();

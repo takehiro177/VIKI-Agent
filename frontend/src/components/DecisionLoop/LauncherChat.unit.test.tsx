@@ -160,6 +160,75 @@ test("the launcher composer does not advertise the main window's attachment and 
   expect(container.querySelector(".composer-icon")).toBeNull();
 });
 
+test.each([true, false])(
+  "settings questions work without a fresh view, checking=%s",
+  async (checking) => {
+    const { patch } = mount({ checking, view: checking ? decisionLoopExamples().launcher : null });
+    expect(screen.queryByText("Send unavailable")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "What do you watch?" }));
+    expect(screen.getByText(/Topics turned on/)).toBeTruthy();
+    expect(screen.queryByText(/Proactive VIKI is/)).toBeNull();
+    await ask("Fewer nudges");
+    expect(screen.getByText(/from 2 to 1/)).toBeTruthy();
+    expect(patch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ "decision.nudges_per_hour": 1 });
+  },
+);
+
+test("a re-check neither answers from stale items nor guesses weekly feedback", async () => {
+  mount({ checking: true });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" });
+  for (const question of ["What needs me?", "Any weekly feedback?"]) {
+    await ask(question);
+    expect(box.value).toBe(question);
+    expect(screen.getByRole("alert").textContent).toContain("Still checking suggestions");
+    expect(screen.queryByText(/tasks.md|No weekly check|waiting for review/)).toBeNull();
+  }
+  await ask("How often do you check?");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(box.value).toBe("");
+  expect(screen.getByText(/VIKI checks all watched topics/)).toBeTruthy();
+});
+
+test("unreadable settings cannot supply made-up defaults or a proposal", async () => {
+  const props: Partial<LauncherChatProps> = { values: null };
+  const { patch, Host, rerender } = mount(props);
+  await ask("Fewer nudges");
+  expect(screen.getByRole("alert").textContent).toContain("settings are unavailable");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" }).value).toBe(
+    "Fewer nudges",
+  );
+  expect(screen.queryByRole("button", { name: "Apply change" })).toBeNull();
+  expect(patch).not.toHaveBeenCalled();
+  props.values = { "decision.nudges_per_hour": 1 };
+  rerender(<Host scope="vault" />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await ask("Fewer nudges");
+  expect(screen.getByText(/from 1 to 0/)).toBeTruthy();
+});
+
+test("trying to ask during Apply keeps the draft and clears the notice when saving finishes", async () => {
+  const { patch } = mount();
+  let finish = () => {};
+  patch.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({});
+      }),
+  );
+  await ask("Fewer nudges");
+  fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
+  await ask("What needs me?");
+  expect(screen.getByRole("alert").textContent).toContain("Still saving");
+  await act(async () => finish());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" }).value).toBe(
+    "What needs me?",
+  );
+});
+
 test("an unavailable snapshot keeps the question editable until suggestions load", async () => {
   const props: Partial<LauncherChatProps> = { view: null };
   const { Host, rerender, patch } = mount(props);
@@ -172,11 +241,22 @@ test("an unavailable snapshot keeps the question editable until suggestions load
   );
   props.view = decisionLoopExamples().launcher;
   rerender(<Host scope="vault" />);
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(box.value).toBe("What needs me?");
   await act(async () => void fireEvent.keyDown(box, { key: "Enter" }));
   expect(screen.getByText(/10-projects.*tasks.md/).textContent).toContain("Draft a plan");
   expect(box.value).toBe("");
   expect(patch).not.toHaveBeenCalled();
+});
+
+test("switching vaults discards unsent questions even on a return to the first vault", () => {
+  const { Host, rerender } = mount();
+  const editor = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" });
+  fireEvent.change(editor(), { target: { value: "Question for vault one" } });
+  rerender(<Host scope="other" />);
+  expect(editor().value).toBe("");
+  rerender(<Host scope="vault" />);
+  expect(editor().value).toBe("");
 });
 
 test("a changed preference makes a pending request stale and switching vaults drops the whole exchange", async () => {

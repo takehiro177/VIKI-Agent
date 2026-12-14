@@ -10,11 +10,10 @@
  *   response only replaces `view` while its own number is still the newest one claimed, so a
  *   slow plain read started before `open()` can never overwrite the re-check it raced — the
  *   newer call's own answer always wins, whichever settles first. `checking` instead follows
- *   `open()` calls alone (its own counter), so a plain read that finishes after it never clears a
- *   still-pending re-check's flag, and an `open()` superseded by a second one never clears it out
- *   from under the newer call either.
- * - At most one plain read is ever in flight. A becoming-visible transition or a 15 s tick that
- *   lands while one is still running is simply skipped, not queued; the next trigger tries again.
+ *   the latest `open()` controller and any refresh requested by a write during the re-check.
+ * - A background read skips a tick while a plain read or a re-check is in flight. Otherwise
+ *   a visibility change or heartbeat can supersede an explicit re-check with older data.
+ *   Refreshes after writes during pending reads share a new GET after those reads settle.
  *   `open()` carries no such guard — it always runs, concurrently with whatever plain read happens
  *   to be going.
  * - A failed read clears stale suggestions. The draft stays editable while the user retries.
@@ -125,8 +124,9 @@ export function useDecisionLauncher(
   const seqRef = useRef(0);
   const appliedRef = useRef(0);
   // `open()` calls race only against each other for `checking`, never against a plain read.
-  const openIdRef = useRef(0);
+  const openRef = useRef<AbortController | null>(null);
   const plainInFlightRef = useRef<AbortController | null>(null);
+  const refreshPending = useRef(false);
   // "shown" de-dup, reset to empty every time `view` is replaced (one epoch per view).
   const shownRef = useRef<Set<string>>(new Set());
   // Every AbortController for a plain read or an `open()` call still outstanding; unmount aborts
@@ -145,41 +145,48 @@ export function useDecisionLauncher(
     [],
   );
 
-  const plainRead = useCallback(async (): Promise<void> => {
-    if (plainInFlightRef.current) return;
-    const controller = new AbortController();
-    plainInFlightRef.current = controller;
-    controllersRef.current.add(controller);
-    const mySeq = ++seqRef.current;
-    try {
-      const result = await api.launcher(controller.signal);
-      if (!controller.signal.aborted && mySeq === seqRef.current) applyView(mySeq, result);
-    } catch (err) {
-      if (!controller.signal.aborted && mySeq === seqRef.current)
-        applyView(mySeq, null, codeOf(err));
-    } finally {
-      controllersRef.current.delete(controller);
-      if (plainInFlightRef.current === controller) plainInFlightRef.current = null;
-    }
-  }, [api, applyView]);
+  const readLauncher = useCallback(
+    async function read(mode: "poll" | "refresh" | "open"): Promise<void> {
+      if (!isMountedRef.current) return;
+      const opening = mode === "open";
+      if (!opening && (plainInFlightRef.current || openRef.current)) {
+        if (mode === "refresh") refreshPending.current = true;
+        return;
+      }
+      // A newly started request includes the changes from any earlier write.
+      refreshPending.current = false;
+      const controller = new AbortController();
+      const owner = opening ? openRef : plainInFlightRef;
+      owner.current = controller;
+      if (opening) setChecking(true);
+      controllersRef.current.add(controller);
+      const mySeq = ++seqRef.current;
+      try {
+        const result = opening
+          ? await api.openLauncher(controller.signal)
+          : await api.launcher(controller.signal);
+        if (!controller.signal.aborted && mySeq === seqRef.current) applyView(mySeq, result);
+      } catch (err) {
+        if (!controller.signal.aborted && mySeq === seqRef.current)
+          applyView(mySeq, null, codeOf(err));
+      } finally {
+        controllersRef.current.delete(controller);
+        if (owner.current === controller) {
+          owner.current = null;
+          if (!openRef.current) {
+            if (refreshPending.current) {
+              if (!plainInFlightRef.current) void read("refresh");
+            } else {
+              setChecking(false);
+            }
+          }
+        }
+      }
+    },
+    [api, applyView],
+  );
 
-  const open = useCallback(async (): Promise<void> => {
-    const id = ++openIdRef.current;
-    const mySeq = ++seqRef.current;
-    const controller = new AbortController();
-    controllersRef.current.add(controller);
-    setChecking(true);
-    try {
-      const result = await api.openLauncher(controller.signal);
-      if (!controller.signal.aborted && mySeq === seqRef.current) applyView(mySeq, result);
-    } catch (err) {
-      if (!controller.signal.aborted && mySeq === seqRef.current)
-        applyView(mySeq, null, codeOf(err));
-    } finally {
-      controllersRef.current.delete(controller);
-      if (!controller.signal.aborted && id === openIdRef.current) setChecking(false);
-    }
-  }, [api, applyView]);
+  const open = useCallback(() => readLauncher("open"), [readLauncher]);
 
   const feedback = useCallback(
     async (
@@ -252,8 +259,8 @@ export function useDecisionLauncher(
   );
 
   const refresh = useCallback((): void => {
-    void plainRead();
-  }, [plainRead]);
+    void readLauncher("refresh");
+  }, [readLauncher]);
 
   // Unmount: abort every plain read and `open()` call still outstanding.
   useEffect(() => {
@@ -262,6 +269,8 @@ export function useDecisionLauncher(
       isMountedRef.current = false;
       for (const controller of controllersRef.current) controller.abort();
       controllersRef.current.clear();
+      refreshPending.current = false;
+      openRef.current = null;
       plainInFlightRef.current = null;
     };
   }, []);
@@ -269,16 +278,16 @@ export function useDecisionLauncher(
   // Reads once whenever the launcher is or becomes visible (mount included, when already visible
   // then); a transition to hidden fires nothing of its own.
   useEffect(() => {
-    if (visible) void plainRead();
-  }, [visible, plainRead]);
+    if (visible) void readLauncher("poll");
+  }, [visible, readLauncher]);
 
   // The 15 s heartbeat: only ticks while visible, and restarts counting from scratch every time
   // visibility resumes.
   useEffect(() => {
     if (!visible) return;
-    const id = setInterval(() => void plainRead(), POLL_MS);
+    const id = setInterval(() => void readLauncher("poll"), POLL_MS);
     return () => clearInterval(id);
-  }, [visible, plainRead]);
+  }, [visible, readLauncher]);
 
   return { view, error, checking, open, feedback, observe, refresh };
 }

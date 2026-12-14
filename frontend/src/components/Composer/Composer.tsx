@@ -75,6 +75,8 @@ export interface ComposerProps {
   /** The caller admits capture for this editor, independently of its first focus gesture. */
   dictationAllowed?: boolean;
   value?: string;
+  /** Starting text of an uncontrolled editor, available on its very first paint. */
+  defaultValue?: string;
   onEdit?: (text: string, start: number, end: number) => void;
   selection?: { start: number; end: number };
   onSelection?: (start: number, end: number) => void;
@@ -235,6 +237,7 @@ export function Composer({
   focused = true,
   dictationAllowed = true,
   value,
+  defaultValue = "",
   onEdit,
   selection,
   onSelection,
@@ -283,7 +286,7 @@ export function Composer({
   };
   const beamRef = useRef<HTMLDivElement>(null);
   const presentation = useActivityPresentation(beamRef);
-  const [localText, setLocalText] = useState("");
+  const [localText, setLocalText] = useState(defaultValue);
   const text = value ?? localText;
   const onEditRef = useRef(onEdit);
   onEditRef.current = onEdit;
