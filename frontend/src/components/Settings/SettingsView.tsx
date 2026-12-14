@@ -132,6 +132,7 @@ export function SettingsView({
         headingId={pageHeadingId}
         readOnlyNoticeId={readOnlyNoticeId}
         patch={store.patch}
+        onSetup={() => onNavigate({ view: "onboarding", onboardingMode: "choose" })}
         onConflict={(error, changes) => setConflict({ error, changes })}
         accounts={snapshot.capabilities?.provider.claude.accounts}
         signIn={signIn}
@@ -155,7 +156,6 @@ export function SettingsView({
           <h1 className="settings-title page-title" tabIndex={-1} ref={headingRef}>
             {t("settings.title")}
           </h1>
-          <p className="page-intro">{t("settings.intro")}</p>
         </div>
         {settings !== null && (
           <SettingsSearch

@@ -155,7 +155,6 @@ def test_refused_refs_never_touch_the_filesystem(monkeypatch: pytest.MonkeyPatch
             assert code(files.resolve, workspace_id, ref, want="dir") == expected, ref
             assert code(files.tree, workspace_id, ref) == expected, ref
             assert code(files.read, workspace_id, ref) == expected, ref
-            assert files.open_target(workspace_id, ref) is None, ref
 
 
 # --- workspace --------------------------------------------------------------------------
@@ -171,14 +170,14 @@ def test_unknown_ids_and_vault_ids_are_unknown(tmp_path: Path) -> None:
     for workspace_id in (str(uuid.uuid4()), vault.workspace_id):
         assert code(files.read, workspace_id, "note.md") == "unknown_workspace"
         assert code(files.tree, workspace_id) == "unknown_workspace"
-        assert files.open_target(workspace_id, "note.md") is None
+        assert code(files.resolve, workspace_id, "note.md", want="file") == "unknown_workspace"
 
 
 def test_a_vanished_root_is_unavailable(repo: Repo) -> None:
     files, workspace_id, root = repo
     root.rename(root.with_name("moved"))
     assert code(lambda: files.tree(workspace_id)) == "root_unavailable"
-    assert files.open_target(workspace_id, "a.py") is None
+    assert code(files.read, workspace_id, "a.py") == "root_unavailable"
 
 
 # --- tree -------------------------------------------------------------------------------
@@ -251,9 +250,7 @@ def test_links_are_listed_as_links_and_an_outside_link_is_refused(
     )
     assert code(lambda: files.read(workspace_id, "out/secret.txt")) == "invalid_path"
     assert code(lambda: files.tree(workspace_id, "out")) == "invalid_path"
-    assert files.open_target(workspace_id, "out/secret.txt") is None
     assert code(lambda: files.read(workspace_id, "gitlink/config")) == "private_path"
-    assert files.open_target(workspace_id, "gitlink/config") is None
     assert files.read(workspace_id, "inner/a.py").text == "print(1)\n"
 
 
@@ -454,16 +451,14 @@ def test_read_at_accepts_the_same_root_with_different_case_on_macos(tmp_path: Pa
     assert code_files.read_at(alternate, "mixedcasedir/file.txt").text == "same file\n"
 
 
-# --- open_target ------------------------------------------------------------------------
-
-
-def test_open_target_is_the_resolved_file_or_none(repo: Repo) -> None:
+def test_resolve_checks_the_file_and_folder_kind(repo: Repo) -> None:
     files, workspace_id, root = repo
     (root / "src").mkdir()
     (root / "src" / "a.py").write_bytes(b"")
     (root / ".env").write_bytes(b"secret")
-    target = files.open_target(workspace_id, "src/a.py")
+    _, target = files.resolve(workspace_id, "src/a.py", want="file")
     assert target == (root / "src" / "a.py").resolve(strict=True)
-    assert files.open_target(workspace_id, "") == root.resolve(strict=True)
+    assert files.resolve(workspace_id, "", want="dir")[1] == root.resolve(strict=True)
     for ref in ("src", ".env", "missing.py", "../repo/src/a.py", "C:/x.py"):
-        assert files.open_target(workspace_id, ref) is None, ref
+        with pytest.raises(CodeError):
+            files.resolve(workspace_id, ref, want="file")

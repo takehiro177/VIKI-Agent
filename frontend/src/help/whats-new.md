@@ -4,7 +4,10 @@
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
-- **Codex chats.** Choose Claude Code or Codex in a regular chat. Continue with the other agent in an editable draft, or reopen the same chat with its own history. In a writable vault, approve a Codex note or Markdown skill edit in the conversation. Codex shows its model's reasoning levels, reported context use, and weekly account usage when available.
+- **Switch agents in a chat.** Choose Claude Code or Codex for your next message. VIKI keeps the tab and your draft. Your next send shares up to six recent exchanges as context.
+- **Codex vault edits.** Auto saves ordinary notes in a writable vault. Manual asks first. Plan leaves files unchanged. Skill changes still need review.
+- **Usage and tools.** Both agents show five-hour and weekly usage and reset times when available. Open **Connectors** to see MCP servers, their tools and active skills.
+- **Bot review.** Check daily usage and token breakdowns in **Usage**. **Needs you** shows waiting questions, blockers and the evidence behind a review.
 - **Stopped cards heal.** A card whose Bot stopped tries once more by itself, unless you stopped it yourself; one that still stalls, loops or has no Bot goes to your Ops Bot, and a healing card leaves Needs you.
 - **Sentence-case labels.** Section labels such as **Live now**, **Today** and **Bots** read in sentence case in the same small mono style.
 - **Chat rows show their state with the Live now marks.** A chat that is working, needs you or has finished shows the same glyphs as Live now, in place of a moving edge.

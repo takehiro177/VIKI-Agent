@@ -666,8 +666,8 @@ class BackgroundChanged(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class VaultSessions(Event):
-    """Who is live in the vault: other claude sessions whose cwd is the vault (the banner and
-    Wrap up), and this app's own live sessions (a reloaded page opens any it does not track)."""
+    """Report other Claude sessions in the vault for the banner and this app's live sessions
+    so a reloaded page can reopen chats it does not track."""
 
     TYPE: ClassVar[str] = "vault.sessions"
     others: list[OtherSession] = field(default_factory=list)

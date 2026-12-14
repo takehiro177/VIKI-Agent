@@ -7,8 +7,9 @@ Both map their frames to the app's event protocol. The server serves a React UI 
 app window (Edge `--app` on Windows, a Chromium-family browser on macOS and Linux) or the
 Electron app's own window (`desktop/`, ADR-053). VIKI Agent supports Windows 11, macOS on
 Apple silicon, and desktop Linux with glibc 2.28 or later.
-The composer selects the agent for a new chat. Continuing with the other agent opens a new chat
-with an editable draft of recent messages. Claude Code uses its own sign-in, instructions,
+The composer selects the agent. In an ordinary chat, continuing with the other agent keeps the
+tab and sends recent conversation text with the next explicit message. Each agent owns its own
+native session. Claude Code uses its own sign-in, instructions,
 skills, hooks and permissions. A Bot session skips the vault's own instruction files (hard rule 4).
 An explicitly selected model connection instead sends Claude Code's inference through the
 capability-authenticated loopback gateway (`llm/gateway.py`) to the user's configured endpoint.
@@ -104,12 +105,15 @@ implemented one.
   requests. Reopening a closed chat starts restricted. Resume only the thread bound to the chat.
   No automatic retries or
   respawns of a chat process, and no Claude launch settings or VIKI Agent CLI keys in Codex.
-  An admitted ordinary vault can expose the single `viki_vault` MCP tool through the thread's
-  app-server configuration, on start and resume. The one `edit_note` dispatch uses the native
-  per-tool `approve` setting to reach VIKI's review card without changing the sandbox or command
-  approval policy. It offers a create-only Markdown note or one
-  exact text replacement. The owner reviews the relative ref and text in the chat and chooses
-  Allow once. Only the journalled publication service writes, with the original vault identity,
+  Start and resume send fixed VIKI guidance asking Codex to check applicable `AGENTS.md`
+  instructions. Keep local project configuration untrusted and file text out of developer
+  instructions. Only an admitted ordinary vault may expose the single `viki_vault` MCP tool.
+  The native per-tool `approve` setting routes `edit_note` to VIKI for a create-only Markdown
+  note or one exact text replacement. New ordinary vault chats start in Auto. Manual keeps
+  the existing Allow once review for every edit. Auto still requires that review for hidden
+  paths, `SKILL.md`, `memory/` and `system/memory/`. Plan grants no tool capability. Changing
+  mode between turns retires the current process, with the saved mode applied on the next send.
+  Only the journalled publication service writes, with the original vault identity,
   policy revision and expected SHA-256 or absence. It applies the same folder, ref, filesystem
   and protection checks as the note editor. An edit pending when its turn stops or closes loses
   its approval authority. Approval receipts keep the target and choice. Edit text stays in the

@@ -43,6 +43,7 @@ from claude_agent_sdk import CLIConnectionError, ProcessError
 from viki_agent import winproc
 from viki_agent.app.agent_grants import AgentGrants
 from viki_agent.app.diagnostics import Readiness
+from viki_agent.conversations.continuation import Continuation
 from viki_agent.conversations.stream_state import MAX_STEERS, STEER_TEXT_CHARS, StreamState
 from viki_agent.drivers.base import (
     AgentDriver,
@@ -74,7 +75,7 @@ from viki_agent.drivers.claude.no_tools import hooks as deny_every_tool
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.codex.transport import find_cli as find_codex_cli
 from viki_agent.drivers.codex.transport import model_option
-from viki_agent.drivers.codex.vault_edits import VaultEditTools
+from viki_agent.drivers.codex.vault_edits import VAULT_MODES, VaultEditTools
 from viki_agent.events import (
     AgentProvider,
     BackgroundChanged,
@@ -154,12 +155,12 @@ MSG_NOT_SENT = (
 MSG_TURN_TOO_LARGE = "This message is too long, so nothing was sent. Shorten it, then send again."
 MSG_ATTACHMENT_UNAVAILABLE = (
     "Couldn't load the attached image, so nothing was sent. "
-    "You can review the text in Drafts and send history → Send history → Restore text. "
+    "You can review the text in Send history → Restore text. "
     "Remove that image, then send again."
 )
 MSG_ATTACHMENT_BUSY = (
     "Couldn't load the attached image right now, so nothing was sent. "
-    "You can review the text in Drafts and send history → Send history → Restore text. "
+    "You can review the text in Send history → Restore text. "
     "Wait a moment, then send again."
 )
 MSG_MODEL = "Couldn't switch to this model."
@@ -290,7 +291,7 @@ def _live(entries: list[dict[str, Any]], own_pids: set[int], platform: str) -> l
     so its pid means nothing here and it counts as live, as the CLI counts it. The cost, which
     the CLI pays too: until its file is deleted, a stale entry of that kind blocks resuming its
     one session and, when its cwd is the vault, stays in the vault's other-sessions list, so the
-    vault banner names it, its row reads as open elsewhere and Wrap up stays disabled."""
+    vault banner names it and its row reads as open elsewhere."""
     here = _pid_domain() if platform == "linux" else None
     foreign = [
         here is not None and isinstance(e.get("pidDomain"), str) and e["pidDomain"] != here
@@ -452,6 +453,7 @@ class SessionActor:
         worker_resolver: WorkerResolver | None = None,
         provider: AgentProvider = "claude",
         codex_history_thread: str | None = None,
+        codex_vault_mode: str | None = None,
         codex_vault_identity: Callable[[], str | None] | None = None,
         codex_vault_write: str | None = None,
         codex_host_scope: Callable[[str], Awaitable[CodexHostScope]] | None = None,
@@ -459,6 +461,8 @@ class SessionActor:
         self.session_id = session_id
         self.provider: AgentProvider = provider
         self.codex_history_thread = codex_history_thread
+        self._resumed_codex = codex_history_thread is not None
+        self.codex_vault_mode = codex_vault_mode
         self._codex_vault_identity = codex_vault_identity
         self._codex_vault_write = codex_vault_write
         self._codex_host_scope = codex_host_scope
@@ -553,6 +557,45 @@ class SessionActor:
     def generation(self) -> str:
         """Identity of this actor; individual native runtimes and requests have separate IDs."""
         return self._generation
+
+    def mode_for_sync(self) -> str | None:
+        """A resumed chat can supply history before its native process reports its mode."""
+        if self.provider == "codex":
+            return self.codex_vault_mode
+        if self._profile or self.live or not self._launch.resume:
+            return None
+        try:
+            saved = self._state.store.get(self.session_id)
+            mode = saved.get("mode") if saved else None
+            return mode if isinstance(mode, str) and mode in PERMISSION_MODES else None
+        except StateError:
+            # Keep the transcript readable without guessing the permissions of the next turn.
+            return None
+
+    def can_continue_to(self, target: SessionActor, context: Continuation) -> bool:
+        """The two native sessions stay separate. Only a fresh plain chat may receive context."""
+        return (
+            self is not target
+            and self.provider == context.provider
+            and self.provider != target.provider
+            and self.generation == context.generation
+            and not self._profile
+            and not target._profile
+            and not self._closed
+            and not target._closed
+            and not self.busy
+            and not target.busy
+            and not self.waiting
+            and not target.waiting
+            and not self._launch.read_only_tools
+            and not target._launch.read_only_tools
+            and not self._launch.no_tools
+            and not target._launch.no_tools
+            and not target._sent
+            and not target._resumed_codex
+            and not target._launch.resume
+            and target._launch.fork_of is None
+        )
 
     def command_context(self) -> dict[str, str | bool]:
         """Read-only descriptor for the guarded REST consumer; never creates a process."""
@@ -1657,6 +1700,32 @@ class SessionActor:
             self._emit(Status(model=shown_model or "", effort=effective or ""))
             return None
 
+    async def set_codex_vault_mode(
+        self, mode: str, *, expected_generation: str, current: Callable[[], bool]
+    ) -> str | None:
+        """Change the next turn's note policy. Tool capabilities belong to a single process."""
+        async with self._lock:
+            self._guard(expected_generation, current)
+            if self.codex_vault_mode is None or self._codex_host_grant is not None:
+                return "invalid_command"
+            if mode not in VAULT_MODES:
+                return "invalid_mode"
+            if self.busy:
+                return "turn_running"
+            if mode == self.codex_vault_mode:
+                return None
+            try:
+                self._state.store.save_codex_vault_mode(self.session_id, mode)
+            except StateError as exc:
+                self.report_state_error(exc)
+                return "storage_unavailable"
+            self.codex_vault_mode = mode
+            self._configuration_revision += 1
+            await self._retire(finish_cleanup=True)
+            self.started = None
+            self._emit(Status(mode=mode))
+            return None
+
     def codex_vault_access(self) -> CodexVaultAccess | None:
         if self._codex_vault_identity is None and self._codex_vault_write is None:
             return None
@@ -1750,6 +1819,7 @@ class SessionActor:
             self._configuration_revision += 1
             await self._retire(finish_cleanup=True)
             self._guard(expected_generation, current)
+            self.started = None
             self._codex_host_grant = grant
             if was_busy:
                 self._emit(TurnDone(status="cancelled", usage=Usage()))
@@ -1936,6 +2006,7 @@ class SessionActor:
         had_driver = self._driver is not None
         self._driver = self._token = None
         if had_driver and self._codex_host_grant is not None:
+            self.started = None
             self._codex_host_grant = None
             self._emit(CodexHostAccess(root=None))
         if self.started is not None and self.started.mode == "vault-write":
@@ -2082,7 +2153,7 @@ class SessionActor:
     def _track(self, event: Event) -> None:
         if isinstance(event, ToolStarted) and event.tool in WRITE_TOOLS:
             self.wrote = True
-        elif isinstance(event, Status) and event.mode:
+        elif isinstance(event, Status) and event.mode and self.provider == "claude":
             self._remember_mode(event.mode)
         elif isinstance(event, Error) and self._driver is not None and not self._driver.alive:
             driver = self._driver
@@ -2290,6 +2361,16 @@ class SessionManager:
             return None
         return await self._mcp_resolver(session_id)
 
+    async def same_chat_root(self, source: str, target: str) -> bool:
+        """Recheck the source and destination against the current workspace before acceptance."""
+        try:
+            for sid in (source, target):
+                if await self._resolve_folders(sid) or await self._resolve_root_context(sid):
+                    return False
+            return await self._resolve_root(source) == await self._resolve_root(target)
+        except StartError, StateError, OSError:
+            return False
+
     async def _resolve_root(self, session_id: str) -> Path | None:
         if self._root_resolver is None:
             return None
@@ -2450,6 +2531,7 @@ class SessionManager:
         root: RootResolver,
         home: Path,
         vault_tools: VaultEditTools | None = None,
+        vault_mode: str | None = None,
         vault_identity: Callable[[], str | None] | None = None,
         host_scope: Callable[[str], Awaitable[CodexHostScope]] | None = None,
     ) -> SessionActor:
@@ -2494,8 +2576,9 @@ class SessionManager:
                 emit=emit,
                 writable=binding["rooted"],
                 vault_tools=vault_tools,
+                vault_mode=codex_actor.codex_vault_mode,
+                check_vault=check_vault if identity is not None else None,
                 check_host=check_host if grant is not None else None,
-                **({"check_vault": check_vault} if identity is not None else {}),
             )
 
         async def check_root(target: str) -> None:
@@ -2519,6 +2602,7 @@ class SessionManager:
             active_vault_id=self._active_vault_id,
             provider="codex",
             codex_history_thread=binding["thread_id"],
+            codex_vault_mode=vault_mode,
             codex_vault_identity=vault_identity,
             codex_vault_write=binding["vault_write_identity"],
             codex_host_scope=host_scope,

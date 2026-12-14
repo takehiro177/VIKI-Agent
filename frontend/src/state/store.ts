@@ -144,6 +144,7 @@ export class AppStore {
               ...(message.data.host_access ? { codexHostAccess: message.data.host_access } : {}),
             }
           : {}),
+        ...(message.data.mode ? { mode: message.data.mode } : {}),
         seq: message.seq,
         synced: true,
       });
@@ -164,9 +165,10 @@ export class AppStore {
       const startedSince = new Set(report.startedSince).add(message.session_id);
       next.live = { ids: report.ids, startedSince };
     } else if (
+      report &&
       (message.type === "session.codex_vault_access" ||
-        message.type === "session.codex_host_access") &&
-      report
+        message.type === "session.codex_host_access" ||
+        (message.type === "status" && after.provider === "codex" && message.data.mode))
     ) {
       // Access changes retire the runtime without closing the chat.
       const ids = new Set(report.ids);

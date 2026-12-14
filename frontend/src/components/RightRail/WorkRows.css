@@ -101,14 +101,18 @@ button.work-row:hover {
 .work-row-letter {
   /* Local names, as LineDiff.css does: the palette test reads a colour word in a colour
      declaration as a literal, and the accent tokens are named after their hue. */
-  --work-add: var(--accent-green);
-  --work-del: var(--accent-red);
+  --work-add: var(--label-green);
+  --work-del: var(--label-red);
   flex: none;
   width: 12px;
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 500;
   color: var(--t2);
+}
+
+.work-row-letter.is-modified {
+  color: var(--file-modify);
 }
 
 .work-row-letter.is-added {
@@ -137,7 +141,7 @@ button.work-row:hover {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--or);
+  background: var(--file-chat);
 }
 
 /* Keeps "↑3 ↓1" in one piece when the branch line wraps. */

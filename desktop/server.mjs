@@ -13,6 +13,21 @@ import { createInterface } from "node:readline";
 
 import { allowsMagpieOpenUrl, magpieOrigin, parseMagpieView } from "./policy.mjs";
 
+/** @typedef {{ code: number | null, signal: NodeJS.Signals | null, error?: Error }} ServerExit */
+
+/**
+ * The server returns VAULT_SWITCH_EXIT after draining a vault the owner switched away from.
+ * A pending Quit takes precedence. Startup refusals (2–9) already have a server dialog.
+ * @param {ServerExit} result
+ * @param {boolean} quitting
+ */
+export function serverExitAction({ code, signal, error }, quitting) {
+  if (quitting) return "quit";
+  if (error) return "not-run";
+  if (signal || code === 1) return "crashed";
+  return code === 20 ? "relaunch" : "quit";
+}
+
 /**
  * @param {{
  *   env: NodeJS.ProcessEnv,
@@ -106,7 +121,7 @@ export function parseServerLine(line) {
  *   onMagpie?: (id: number, url: string, view?: import("./policy.mjs").MagpieView) => void,
  *   onMagpieView?: (id: number, view: import("./policy.mjs").MagpieView) => void,
  *   onMagpieClose?: (id: number, viewId?: string) => void,
- *   onExit: (result: { code: number | null, signal: NodeJS.Signals | null, error?: Error }) => void,
+ *   onExit: (result: ServerExit) => void,
  *   stopGraceMs?: number,
  * }} args
  * @returns {{ closed(id: number): void, wake(): void, stop(): void,
@@ -144,7 +159,7 @@ export function startServer({
   /** @type {NodeJS.Timeout | null} */
   let graceTimer = null;
 
-  /** @param {{ code: number | null, signal: NodeJS.Signals | null, error?: Error }} result */
+  /** @param {ServerExit} result */
   function finish(result) {
     if (exited) {
       return;

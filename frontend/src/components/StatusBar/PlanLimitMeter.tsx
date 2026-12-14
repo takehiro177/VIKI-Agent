@@ -1,16 +1,10 @@
-/**
- * The status bar's plan-limit meter: fetches the newest plan-limit reading and
- * shows the 5-hour window's use (then the weekly window's, if also reported), or a bare
- * "Plan limit · resets …" when neither named window matches what is currently limiting.
- * Renders nothing until a reading has landed, and nothing when the reading carries no window
- * or reset data worth showing.
- */
 import { useEffect, useState } from "react";
 import type {
   LimitsApi,
   PlanLimitReading,
   PlanWindow,
 } from "../../clients/conversations/limitsApi";
+import { AgentIcon } from "../AgentMark/AgentMark";
 
 export interface PlanLimitMeterProps {
   api: LimitsApi;
@@ -37,18 +31,6 @@ export function formatT(ms: number, nowMs: number): string {
   return Math.abs(ms - nowMs) > DAY_MS ? `${DAYS[d.getDay()]} ${hhmm}` : hhmm;
 }
 
-/** The "· NN% · resets T" / "· reset at T" suffix for one window. */
-function windowPhrase(w: PlanWindow, nowMs: number): { text: string; future: boolean } {
-  const future = w.resets_at !== null && w.resets_at * 1000 > nowMs;
-  let text = "";
-  if (w.utilization !== null && future) text += ` · ${pct(w.utilization)}%`;
-  if (w.resets_at !== null) {
-    const t = formatT(w.resets_at * 1000, nowMs);
-    text += future ? ` · resets ${t}` : ` · reset at ${t}`;
-  }
-  return { text, future };
-}
-
 /** The five-hour and weekly windows of a reading, each falling back to the reading's own
  * numbers when that window is the limiting one; Bot Home's usage line shares this choice. */
 export function planWindows(reading: PlanLimitReading): {
@@ -68,26 +50,124 @@ export function planWindows(reading: PlanLimitReading): {
   return { five, week };
 }
 
-function buildText(reading: PlanLimitReading, nowMs: number): string | null {
-  const { five, week } = planWindows(reading);
-  if (five !== null) {
-    let out = `5-hour window${windowPhrase(five, nowMs).text}`;
-    if (week !== null) {
-      const weekly = windowPhrase(week, nowMs);
-      if (week.utilization !== null && weekly.future) out += ` · weekly ${pct(week.utilization)}%`;
-    }
-    return out;
-  }
-  if (week !== null) return `Weekly window${windowPhrase(week, nowMs).text}`;
-  if (reading.resets_at !== null) {
-    return `Plan limit · resets ${formatT(reading.resets_at * 1000, nowMs)}`;
-  }
-  return null;
+function resetTime(seconds: number | null | undefined): number | null {
+  if (!seconds) return null;
+  const ms = seconds * 1000;
+  // Claude accepts safe-integer seconds beyond the representable Date range.
+  return Number.isFinite(new Date(ms).getTime()) ? ms : null;
+}
+
+function UsageWindow({
+  label,
+  window: reading,
+  nowMs,
+}: {
+  label: string;
+  window: PlanWindow | null;
+  nowMs: number;
+}) {
+  const reset = resetTime(reading?.resets_at);
+  const expired = reset !== null && reset <= nowMs;
+  const used = expired || reading?.utilization == null ? null : pct(reading.utilization);
+  return (
+    <span className="statusbar-window">
+      {label}
+      {used === null ? (
+        <span title="Usage unavailable">
+          <span aria-hidden="true">—</span>
+          <span className="sr-only">Usage unavailable</span>
+        </span>
+      ) : (
+        <>
+          <span className="statusbar-track" aria-hidden="true">
+            <span style={{ width: `${used}%` }} />
+          </span>
+          <span className="statusbar-used">{used}% used</span>
+        </>
+      )}
+      {reset !== null && (
+        <time
+          dateTime={new Date(reset).toISOString()}
+          title={new Date(reset).toLocaleString("en-US")}
+        >
+          {expired ? "reset at" : "resets"} {formatT(reset, nowMs)}
+        </time>
+      )}
+    </span>
+  );
+}
+
+/** Each provider reports these windows independently. Never infer one from the other. */
+export function UsageWindows({
+  agent,
+  five,
+  week,
+  reading,
+  nowMs = Date.now(),
+}: {
+  agent: "claude" | "codex";
+  five: PlanWindow | null;
+  week: PlanWindow | null;
+  reading?: PlanLimitReading;
+  nowMs?: number;
+}) {
+  // Expire the previous percentage even when the window is idle and no new reply arrives.
+  const [, refresh] = useState(0);
+  const limiting =
+    reading?.limiting === "five_hour" ? five : reading?.limiting === "seven_day" ? week : null;
+  const statusReset = resetTime(reading?.resets_at ?? limiting?.resets_at);
+  const nextReset = Math.min(
+    ...[resetTime(five?.resets_at), resetTime(week?.resets_at), statusReset].filter(
+      (reset): reset is number => reset !== null && reset > nowMs,
+    ),
+  );
+  useEffect(() => {
+    if (!Number.isFinite(nextReset)) return;
+    const timer = window.setTimeout(
+      () => refresh((n) => n + 1),
+      Math.min(nextReset - nowMs, DAY_MS),
+    );
+    return () => window.clearTimeout(timer);
+  }, [nextReset, nowMs]);
+  const provider = agent === "claude" ? "Claude Code" : "Codex";
+  const observed = reading?.observed_at ? Date.parse(reading.observed_at) : Number.NaN;
+  const stamp = Number.isFinite(observed) ? ` at ${formatT(observed, nowMs)}` : "";
+  const status = statusReset !== null && statusReset <= nowMs ? undefined : reading?.status;
+  const warning =
+    status === "rejected"
+      ? ". The limit is reached."
+      : status === "allowed_warning"
+        ? ". Close to the limit."
+        : "";
+  if (!five && !week && statusReset === null) return null;
+  return (
+    <span
+      className="statusbar-limit"
+      data-status={status}
+      title={`Reported by ${provider}${stamp}${warning}`}
+    >
+      <span role="img" aria-label={provider}>
+        <AgentIcon agent={agent} size={14} />
+      </span>
+      {!five && !week && reading?.resets_at ? (
+        <UsageWindow
+          label="Plan limit"
+          window={{ utilization: null, resets_at: reading.resets_at }}
+          nowMs={nowMs}
+        />
+      ) : (
+        <>
+          <UsageWindow label="5h" window={five} nowMs={nowMs} />
+          <UsageWindow label="Weekly" window={week} nowMs={nowMs} />
+        </>
+      )}
+    </span>
+  );
 }
 
 /** Fetches on mount and on every `refreshKey` change, aborting the fetch in flight. A failed
  * (or aborted) fetch keeps whatever reading is already shown. */
-export function PlanLimitMeter({ api, refreshKey, nowMs = Date.now() }: PlanLimitMeterProps) {
+export function PlanLimitMeter({ api, refreshKey, nowMs }: PlanLimitMeterProps) {
   const [reading, setReading] = useState<PlanLimitReading | null | undefined>(undefined);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey is the caller's reload signal, not a value this effect's body reads.
@@ -109,19 +189,12 @@ export function PlanLimitMeter({ api, refreshKey, nowMs = Date.now() }: PlanLimi
   }, [api, refreshKey]);
 
   if (reading === undefined || reading === null) return null;
-  const text = buildText(reading, nowMs);
-  if (text === null) return null;
-
-  const warning = reading.status === "allowed_warning";
-  const rejected = reading.status === "rejected";
-  const observedMs = reading.observed_at !== null ? Date.parse(reading.observed_at) : Number.NaN;
-  const title =
-    `Reported by Claude Code at ${formatT(Number.isNaN(observedMs) ? nowMs : observedMs, nowMs)}` +
-    (rejected ? ". The limit is reached." : warning ? ". Close to the limit." : "");
-
   return (
-    <span className="statusbar-limit" data-status={reading.status} title={title}>
-      {text}
-    </span>
+    <UsageWindows
+      agent="claude"
+      {...planWindows(reading)}
+      reading={reading}
+      {...(nowMs === undefined ? {} : { nowMs })}
+    />
   );
 }

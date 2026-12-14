@@ -3,6 +3,7 @@
  * chips would refuse each other with 429). Nothing is refreshed unless the user clicks Refresh: a
  * silent refresh would change what is about to be sent. Every server string is a text node. */
 import { type ReactElement, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { ChatAgent } from "../../state/chatAgents";
 import type { ExcerptApi, VaultExcerpt, VaultExcerptPart } from "../../state/excerptApi";
 import "./ExcerptChips.css";
 
@@ -14,6 +15,7 @@ interface Check {
 
 export interface ExcerptChipsProps {
   parts: readonly VaultExcerptPart[];
+  agent?: ChatAgent | null;
   api: ExcerptApi;
   workspaceId: string;
   onRemove: (index: number) => void;
@@ -86,6 +88,7 @@ function relativeModified(iso: string): string {
 
 export function ExcerptChips({
   parts,
+  agent = "claude",
   api,
   workspaceId,
   onRemove,
@@ -165,7 +168,7 @@ export function ExcerptChips({
   const overBudget = total > EXCERPT_BLOCK_CHARS;
   // The dispatch refuses `excerpts_too_large` over the same budget, after accepting the send and
   // clearing the draft: holding Send here keeps that turn from being written at all.
-  const sendable = allFresh && !overBudget;
+  const sendable = agent !== null && allFresh && !overBudget;
   useLayoutEffect(() => {
     onFreshChange?.(sendable);
   }, [sendable, onFreshChange]);
@@ -203,8 +206,12 @@ export function ExcerptChips({
     }
   }
 
+  const destination = agent ? ` · To be sent to ${agent === "codex" ? "Codex" : "Claude"}` : "";
   return (
-    <section className="excerpt-chips jp" aria-label="Excerpts to send">
+    <section
+      className="excerpt-chips jp"
+      aria-label={agent ? "Excerpts to send" : "Excerpts in this draft"}
+    >
       <ul className="excerpt-chip-list">
         {parts.map((part, index) => {
           const check = checks[partKey(part)];
@@ -243,7 +250,7 @@ export function ExcerptChips({
                 {state === "checking" && "Checking…"}
                 {state === "fresh" &&
                   check?.result &&
-                  `${check.result.block.length.toLocaleString("en-US")} characters · To be sent to Claude`}
+                  `${check.result.block.length.toLocaleString("en-US")} characters${destination}`}
                 {state === "stale" &&
                   "The note has changed. Refresh or remove this excerpt before sending."}
                 {state === "missing" && "This note cannot be read. Remove the excerpt."}
@@ -285,9 +292,13 @@ export function ExcerptChips({
         </div>
       ) : null}
       <div className="excerpt-chips-footer">{`App-added content: ${allFresh ? total.toLocaleString("en-US") : "—"} characters in total (limit: ${BUDGET} characters)`}</div>
-      <div className="excerpt-chips-footer">
-        Content Claude Code loads automatically, such as CLAUDE.md, is not shown here.
-      </div>
+      {agent && (
+        <div className="excerpt-chips-footer">
+          {agent === "codex"
+            ? "This count excludes instructions Codex reads, such as AGENTS.md."
+            : "Content Claude Code loads automatically, such as CLAUDE.md, is not shown here."}
+        </div>
+      )}
     </section>
   );
 }

@@ -68,7 +68,7 @@ through VIKI Agent, open **Providers** and enter the endpoint and any key it req
 Choose **Set up later**. You can keep chatting and pick a vault another time.
 
 ### Where are my Bots?
-Bots need an active vault. **Start with VIKI (recommended)** adds the team when you create the vault. The Bots appear in the **Bots** section of the left sidebar after the restart that starts using the vault.
+Bots need an active vault. **Start with VIKI (recommended)** adds the team when you create the vault. The Bots appear in the **Bots** section of the left sidebar when the vault opens.
 
 ### Is anything VIKI Agent does sandboxed?
 Codex can request a Markdown edit for you to review in an ordinary vault. A protected-vault

@@ -9,12 +9,7 @@ const FOCUS_RULES: [string, string, string][] = [
   ["./base.css", ".btn:focus-visible", "button"],
   ["../components/Composer/Composer.css", ".composer-box:focus-visible", "composer"],
   ["../components/Conversation/Conversation.css", ".jump-pill:focus-visible", "jump pill"],
-  [
-    "../components/Header/HeaderMenu.css",
-    ".header-menu .mi:focus-visible:not(:disabled)",
-    "menu item",
-  ],
-  ["../components/Header/HeaderMenu.css", ".header-menu-button:focus-visible", "menu button"],
+  ["../components/TopBar/AppMenu.css", ".app-menu-panel .mi:focus-visible", "menu item"],
   ["../components/LeftRail/rowState.css", ".sess .m .sess-menu:focus-visible", "row menu"],
   ["../components/Onboarding/Onboarding.css", ".onboarding-card:focus-visible", "onboarding card"],
   ["../components/Search/SearchPalette.css", ".palette-input:focus", "palette input"],

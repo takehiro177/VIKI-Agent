@@ -1,13 +1,12 @@
 /**
  * The "Open a folder" form: one path field, registered `existing_readonly`. On success the
  * inspection is rendered through the `renderInspection` render prop the Settings PolicyPanel
- * supplies — this form never imports a Settings file — then the folder is selected for the
- * next launch, exactly like Create.
+ * supplies — this form never imports a Settings file — then the folder is selected through the
+ * same guarded switch as Create.
  */
 import { type ReactElement, type ReactNode, useRef, useState } from "react";
 import { type PolicyInspection, type ShellApi, ShellApiError } from "../../clients/app/shellApi";
 import { errorText, t } from "../../i18n/t";
-import { EXAMPLE_PATH_KEY, platformKind } from "../../platform";
 import type { ShellStore } from "../../state/shell";
 import { PathForm } from "./PathForm";
 import { UseAcknowledgement } from "./UseAcknowledgement";
@@ -162,7 +161,6 @@ export function OpenVaultForm({
         onEnter={() => void submit(false)}
         browse
         error={refusal?.kind === "field" ? refusal.message : undefined}
-        exampleText={t(EXAMPLE_PATH_KEY[platformKind()])}
         disabled={submitting}
       />
 

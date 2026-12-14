@@ -1,10 +1,4 @@
-/**
- * The Bots page. It says when a Kanban card starts by itself, which registered projects are switched
- * to Bots work on their own (with the card tag each one takes), and which Bots can't start a chat
- * and why. Each setting is changed where it lives, through the open buttons. The one write is the
- * owner's click on "Switch to {model}": it re-reads the profile and saves a new revision with only
- * `runtime.model` changed, and only when the revision and the pinned model are still the ones listed.
- */
+/** Team instructions, launch problems and active project routes. */
 import { useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { BotLaunch, BotRow, BotsApi } from "../../clients/messaging/botsApi";
@@ -97,7 +91,9 @@ export function BotsPage({
           ]
         : [],
     );
-    const stuck = rows.bots.flatMap((bot) => (bot.launch ? [{ bot, launch: bot.launch }] : []));
+    const here = rows.bots.filter((bot) => bot.workspace_id === vaultId);
+    const profiles = here.filter((bot) => bot.profile && !bot.profile.archived);
+    const stuck = here.flatMap((bot) => (bot.launch ? [{ bot, launch: bot.launch }] : []));
     return (
       <>
         {stuck.length === 0 ? null : (
@@ -148,62 +144,79 @@ export function BotsPage({
             })}
           </div>
         )}
+        {onOpenProfile && profiles.length > 0 ? (
+          <div className="settings-card">
+            <div className="settings-card-head">
+              <h3 className="settings-card-title">Bot profiles</h3>
+            </div>
+            {profiles.map((bot) => (
+              <div className="settings-row" key={bot.bot_id}>
+                <div className="settings-row-label">
+                  <span>{botName(bot)}</span>
+                  {bot.profile?.identity.purpose ? (
+                    <p className="settings-row-desc">{bot.profile.identity.purpose}</p>
+                  ) : null}
+                </div>
+                <div className="settings-row-control">
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    aria-label={`Edit ${botName(bot)} profile`}
+                    onClick={() => onOpenProfile(bot.profile_id)}
+                  >
+                    Edit profile
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {!here.length && !projects.length && (
+          <p className="settings-note">Add a Bot from the Bots menu in the sidebar.</p>
+        )}
         {profileApi ? (
           <TeamTextCard
-            bots={rows.bots}
+            bots={here}
             profileApi={profileApi}
             {...(onOpenProfile ? { onOpenProfile } : {})}
           />
         ) : null}
-        <div className="settings-card">
-          <div className="settings-card-head">
-            <h3 className="settings-card-title">{t("settings.bots.vault_title")}</h3>
-          </div>
+        {!vaultAuto && onOpenVault && (
           <div className="settings-row">
-            <div className="settings-row-label">
-              <span>{t(vaultAuto ? "settings.bots.vault_on" : "settings.bots.vault_off")}</span>
+            <span>Automatic vault tasks are paused.</span>
+            <button type="button" className="btn alt sm" onClick={onOpenVault}>
+              {t("settings.bots.open_vault")}
+            </button>
+          </div>
+        )}
+        {projects.length > 0 && (
+          <div className="settings-card">
+            <div className="settings-card-head">
+              <h3 className="settings-card-title">{t("settings.bots.projects_title")}</h3>
             </div>
-            {onOpenVault ? (
-              <div className="settings-row-control">
-                <button type="button" className="btn alt sm" onClick={onOpenVault}>
-                  {t("settings.bots.open_vault")}
-                </button>
-              </div>
-            ) : null}
-          </div>
-        </div>
-        <div className="settings-card">
-          <div className="settings-card-head">
-            <h3 className="settings-card-title">{t("settings.bots.projects_title")}</h3>
-          </div>
-          {projects.length === 0 ? (
-            <p className="settings-note">{t("settings.bots.projects_empty")}</p>
-          ) : (
-            <>
-              {projects.map((project) => {
-                return (
-                  <div className="settings-row" key={project.workspace_id}>
-                    <div className="settings-row-label">
-                      <span>{project.name}</span>
-                      <p className="settings-row-desc">
-                        {tf("settings.bots.project_tag", { slug: project.slug })}
-                      </p>
-                    </div>
-                    <div className="settings-row-control">
-                      <button
-                        type="button"
-                        className="btn alt sm"
-                        onClick={() => onOpenProject(project.workspace_id)}
-                      >
-                        {tf("settings.bots.open_project", { project: project.name })}
-                      </button>
-                    </div>
+            {projects.map((project) => {
+              return (
+                <div className="settings-row" key={project.workspace_id}>
+                  <div className="settings-row-label">
+                    <span>{project.name}</span>
+                    <p className="settings-row-desc">
+                      {tf("settings.bots.project_tag", { slug: project.slug })}
+                    </p>
                   </div>
-                );
-              })}
-            </>
-          )}
-        </div>
+                  <div className="settings-row-control">
+                    <button
+                      type="button"
+                      className="btn alt sm"
+                      onClick={() => onOpenProject(project.workspace_id)}
+                    >
+                      {tf("settings.bots.open_project", { project: project.name })}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </>
     );
   }
@@ -213,31 +226,17 @@ export function BotsPage({
       <h2 className="settings-page-title" id="bots-page-title">
         {t("settings.tab.bots")}
       </h2>
-      <p className="settings-page-intro">{t("settings.page.bots.desc")}</p>
-
-      <div className="settings-card">
-        <div className="settings-card-head">
-          <h3 className="settings-card-title">{t("settings.bots.rules_title")}</h3>
-        </div>
-        <ol>
-          <li>{t("settings.bots.rule_switch")}</li>
-          <li>{t("settings.bots.rule_bot")}</li>
-          <li>{t("settings.bots.rule_tag")}</li>
-        </ol>
-        <p className="settings-note">{t("settings.bots.rules_note")}</p>
-        {helpAvailable ? (
-          <button
-            type="button"
-            className="btn txt sm"
-            style={{ marginInlineStart: -14 }}
-            onClick={() => openHelp({ kind: "topic", id: "agents" })}
-          >
-            {t("settings.bots.guide")}
-          </button>
-        ) : null}
-      </div>
-
       {body()}
+      {helpAvailable ? (
+        <button
+          type="button"
+          className="btn txt sm"
+          style={{ marginInlineStart: -14 }}
+          onClick={() => openHelp({ kind: "topic", id: "agents" })}
+        >
+          {t("settings.bots.guide")}
+        </button>
+      ) : null}
     </section>
   );
 }

@@ -139,6 +139,14 @@ describe("OPTION_RE", () => {
 });
 
 describe("parseCardBody", () => {
+  it("keeps checklist details and observed results without template comments", () => {
+    const body = parseCardBody(
+      "## Done when\n- [x] Read it\n## Check\n<!-- hint -->\nRead file A\nVerdict: PASS\n## Handoff\nPrivate",
+    );
+    expect(body.criteria).toBe("- [x] Read it");
+    expect(body.findings).toBe("Read file A");
+    expect(body.verdict).toBe("PASS");
+  });
   it("parses the blank template: comment-only Needs you is empty, not missing", () => {
     const body = parseCardBody(BLANK_CARD);
     expect(body.what).toBe("<what this card is for, in one plain sentence>");

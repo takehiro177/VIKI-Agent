@@ -569,3 +569,11 @@ test("a window resize that leaves less room than the saved size clamps the rende
   expect(screen.getByRole("dialog").style.width).toBe("520px");
   expect(onSaveSize).not.toHaveBeenCalled();
 });
+
+test("a full-window sheet can be closed without a keyboard or a backdrop", () => {
+  vi.stubGlobal("innerWidth", 420);
+  const onClose = vi.fn();
+  renderPanel({ onClose });
+  fireEvent.click(screen.getByRole("button", { name: "Close Decision" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

@@ -46,16 +46,8 @@ export interface Actions {
     expected?: { generation: string; turnId: string },
   ): Promise<ControlOutcome>;
   openUrl(url: string): void;
+  /** Compatibility with older windows. The server ignores this message. */
   openVault(path: string): void;
-  /** `worktreeId` targets one worktree: sent as the optional `worktree_id` field, never in `path`. */
-  openCode(
-    workspaceId: string,
-    path: string,
-    line: number | null,
-    worktreeId?: string | null,
-  ): void;
-  openBotMemory(workspaceId: string, path: string): void;
-  openTranscript(sessionId: string): void;
   /** True proves browser socket handoff only, same as `send`: never durable or native
    * acceptance. Reads the window's `ui` nonce from `location.search` itself (`MagpiePanel`'s own
    * pattern) and sends nothing for a missing or malformed one. */
@@ -558,21 +550,6 @@ export function createViki(options: VikiOptions): Viki {
     },
     openVault(path) {
       client.send({ type: "open.vault", path });
-    },
-    openCode(workspace_id, path, line, worktreeId) {
-      client.send({
-        type: "open.code",
-        workspace_id,
-        path,
-        ...(line === null ? {} : { line }),
-        ...(worktreeId ? { worktree_id: worktreeId } : {}),
-      });
-    },
-    openBotMemory(workspace_id, path) {
-      client.send({ type: "open.bot_memory", workspace_id, path });
-    },
-    openTranscript(session_id) {
-      client.send({ type: "open.transcript", session_id });
     },
     checkForUpdates() {
       const ui = new URLSearchParams(window.location.search).get("ui");

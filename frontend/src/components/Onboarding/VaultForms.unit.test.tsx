@@ -4,7 +4,8 @@
  * open-existing hints, the select-after-success POST and its own failure path, and the CSP rule
  * that nothing here ever submits natively.
  */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderView, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CreateVaultInput,
@@ -15,8 +16,32 @@ import { createShellStore, type ShellStore } from "../../state/shell";
 import { AppStore } from "../../state/store";
 import type { FakeShellApi } from "../../testShell";
 import { FAKE_WORKSPACE_ID, fakeShellApi, inspectionFixture } from "../../testShell";
+import { FolderPickerContext } from "../Onboarding/FolderPicker";
 import { CreateVaultForm } from "./CreateVaultForm";
 import { OpenVaultForm } from "./OpenVaultForm";
+
+let selectedFolder = "";
+function render(view: ReactElement) {
+  return renderView(view, {
+    wrapper: ({ children }) => (
+      <FolderPickerContext.Provider
+        value={{
+          status: { available: true, multiple: false, reason: null },
+          pick: async () => [selectedFolder],
+        }}
+      >
+        {children}
+      </FolderPickerContext.Provider>
+    ),
+  });
+}
+
+async function chooseFolder(path: string) {
+  selectedFolder = path;
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
+  });
+}
 
 async function flush(): Promise<void> {
   await act(async () => {
@@ -97,7 +122,7 @@ describe("the suggestion fills only untouched fields", () => {
     // pending). Dirtying the parent in this window must still beat the answer when it lands.
     act(() => void vi.advanceTimersByTime(150));
     expect(api.calls.some((call) => call.method === "vaultSuggestion")).toBe(true);
-    fireEvent.change(screen.getByLabelText("Parent folder"), { target: { value: "E:\\Mine" } });
+    await chooseFolder("E:\\Mine");
     await flush();
     expect((screen.getByLabelText("Parent folder") as HTMLInputElement).value).toBe("E:\\Mine");
   });
@@ -203,7 +228,7 @@ describe("every backend code is a field error with a retry", () => {
         renderInspection={() => null}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
     expect(screen.getByRole("alert").textContent).toBe("Not a usable path.");
@@ -223,7 +248,7 @@ describe("every backend code is a field error with a retry", () => {
         renderInspection={() => null}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
     expect(screen.getByRole("alert").textContent).toContain(
@@ -265,7 +290,7 @@ describe("every backend code is a field error with a retry", () => {
         renderInspection={() => null}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
     expect(screen.getByRole("alert").textContent).toBe(text);
@@ -290,7 +315,7 @@ describe("every backend code is a field error with a retry", () => {
           renderInspection={() => null}
         />,
       );
-      fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "/x" } });
+      await chooseFolder("/x");
       fireEvent.click(screen.getByText("Open"));
       await flush();
       expect(screen.getByRole("alert").textContent).toBe(
@@ -320,7 +345,7 @@ describe("every backend code is a field error with a retry", () => {
           renderInspection={() => null}
         />,
       );
-      fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "/x" } });
+      await chooseFolder("/x");
       fireEvent.click(screen.getByText("Open"));
       await flush();
       expect(screen.getByRole("alert").textContent).toBe(
@@ -351,7 +376,7 @@ describe("every backend code is a field error with a retry", () => {
             renderInspection={() => null}
           />,
         );
-        fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "/x" } });
+        await chooseFolder("/x");
         fireEvent.click(screen.getByText("Open"));
         await flush();
         expect(screen.getByRole("alert").textContent).toBe("Network folders cannot hold a vault.");
@@ -379,7 +404,7 @@ describe("every backend code is a field error with a retry", () => {
         renderInspection={() => null}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
     expect(screen.getByRole("alert").textContent).toBe("This volume cannot hold a vault.");
@@ -563,10 +588,10 @@ describe("a transport failure is form-level, not a false field refusal", () => {
         renderInspection={() => null}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
-    expect(screen.getByLabelText("Folder path").getAttribute("aria-invalid")).toBe("false");
+    expect(screen.getByLabelText("Vault folder").getAttribute("aria-invalid")).toBe("false");
     expect(screen.getByRole("alert").textContent).toContain("The server could not be reached.");
 
     fireEvent.click(screen.getByText("Retry"));
@@ -591,7 +616,7 @@ describe("a transport failure is form-level, not a false field refusal", () => {
         renderInspection={() => null}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
     fireEvent.click(screen.getByText("Open"));
@@ -747,7 +772,7 @@ describe("opening a folder shows it registered read-only", () => {
         renderInspection={renderInspection}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
     screen.getByText("This folder is registered as read-only."); // throws if absent
@@ -756,8 +781,8 @@ describe("opening a folder shows it registered read-only", () => {
   });
 });
 
-describe("a new vault is selected for the next launch", () => {
-  it("POSTs select with the new id after create, then shows the restart sentence", async () => {
+describe("a new vault starts switching immediately", () => {
+  it("POSTs select with the new id after create, then shows switch progress", async () => {
     const api = fakeShellApi();
     const store = makeStore(api);
     render(
@@ -783,7 +808,7 @@ describe("a new vault is selected for the next launch", () => {
     expect(selectIndex).toBeGreaterThan(createIndex);
     const selectCall = api.calls[selectIndex];
     expect(selectCall?.args[1]).toBe(FAKE_WORKSPACE_ID);
-    screen.getByText("Switches on the next launch."); // throws if absent
+    screen.getByText("Switching vaults…"); // throws if absent
     screen.getByText("Back to chat"); // throws if absent
   });
 });
@@ -810,9 +835,7 @@ describe("a failed select leaves the vault registered and says how to select it"
     fireEvent.click(screen.getByText("Create"));
     await flush();
 
-    screen.getByText(
-      "The vault is registered. To use it on the next launch, select it from Settings › Vault.",
-    ); // throws if absent
+    screen.getByText("The vault is registered. Select it in Settings › Vault to try again."); // throws if absent
     screen.getByText("The operation could not be completed."); // the select's own error, throws if absent
     fireEvent.click(screen.getByText("Go to the Vault page"));
     expect(onGoToWorkspaces).toHaveBeenCalledTimes(1);
@@ -832,7 +855,7 @@ describe("a failed select leaves the vault registered and says how to select it"
         renderInspection={() => null}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
     screen.getByText("This folder is registered as read-only."); // throws if absent
@@ -870,7 +893,7 @@ describe("Open: a vault select's 409 acknowledgement_required shows the checklis
         renderInspection={() => null}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
 
@@ -886,7 +909,7 @@ describe("Open: a vault select's 409 acknowledgement_required shows the checklis
 
     expect(selectCalls).toHaveLength(2);
     expect(selectCalls[1]?.[2]).toEqual(["hooks_present", "git_present"]);
-    screen.getByText("Switches on the next launch."); // the done state, throws if absent
+    screen.getByText("Switching vaults…"); // the done state, throws if absent
     screen.getByText("Back to chat"); // throws if absent
   });
 
@@ -926,7 +949,7 @@ describe("Open: a vault select's 409 acknowledgement_required shows the checklis
         renderInspection={() => null}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "D:\\x" } });
+    await chooseFolder("D:\\x");
     fireEvent.click(screen.getByText("Open"));
     await flush();
 
@@ -949,7 +972,7 @@ describe("Open: a vault select's 409 acknowledgement_required shows the checklis
     expect(selectCalls).toHaveLength(3);
     expect(selectCalls[1]?.[2]).toEqual(["instructions_present"]);
     expect(selectCalls[2]?.[2]).toEqual(["instructions_present", "claude_config_present"]);
-    screen.getByText("Switches on the next launch."); // the done state, throws if absent
+    screen.getByText("Switching vaults…"); // the done state, throws if absent
     screen.getByText("Back to chat"); // throws if absent
   });
 });
@@ -1044,9 +1067,7 @@ describe("onCreated fires exactly once per successful create", () => {
     await flush();
 
     expect(onCreated).toHaveBeenCalledTimes(1);
-    screen.getByText(
-      "The vault is registered. To use it on the next launch, select it from Settings › Vault.",
-    ); // throws if absent
+    screen.getByText("The vault is registered. Select it in Settings › Vault to try again."); // throws if absent
   });
 });
 
@@ -1069,9 +1090,7 @@ describe("the example path and open_existing join follow the platform", () => {
         onOpenExisting={onOpenExisting}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Parent folder"), {
-      target: { value: "/home/you/VIKI/Vaults" },
-    });
+    await chooseFolder("/home/you/VIKI/Vaults");
     fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "Trip" } });
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Trip" } });
     fireEvent.click(screen.getByText("Create"));
@@ -1098,9 +1117,7 @@ describe("the example path and open_existing join follow the platform", () => {
         onOpenExisting={onOpenExisting}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Parent folder"), {
-      target: { value: "D:\\VIKI\\Vaults" },
-    });
+    await chooseFolder("D:\\VIKI\\Vaults");
     fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "Trip" } });
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Trip" } });
     fireEvent.click(screen.getByText("Create"));
@@ -1109,7 +1126,7 @@ describe("the example path and open_existing join follow the platform", () => {
     expect(onOpenExisting).toHaveBeenCalledWith("D:\\VIKI\\Vaults\\Trip");
   });
 
-  it("shows the mac example path on macOS", async () => {
+  it("omits the mac example path on macOS", async () => {
     const restore = setPlatform("MacIntel");
     try {
       const api = fakeShellApi();
@@ -1124,13 +1141,13 @@ describe("the example path and open_existing join follow the platform", () => {
           onOpenExisting={vi.fn()}
         />,
       );
-      screen.getByText("/Users/you/VIKI/Vaults/My notes"); // throws if absent
+      expect(screen.queryByText("/Users/you/VIKI/Vaults/My notes")).toBeNull();
     } finally {
       restore();
     }
   });
 
-  it("shows the linux example path on Linux, in the Open form too", async () => {
+  it("omits the linux example path on Linux, in the Open form too", async () => {
     const restore = setPlatform("Linux x86_64");
     try {
       const api = fakeShellApi();
@@ -1145,13 +1162,13 @@ describe("the example path and open_existing join follow the platform", () => {
           renderInspection={() => null}
         />,
       );
-      screen.getByText("/home/you/VIKI/Vaults/My notes"); // throws if absent
+      expect(screen.queryByText("/home/you/VIKI/Vaults/My notes")).toBeNull();
     } finally {
       restore();
     }
   });
 
-  it("shows the Windows example path on the default jsdom platform", async () => {
+  it("omits the Windows example path on the default jsdom platform", async () => {
     const api = fakeShellApi();
     const store = makeStore(api);
     render(
@@ -1164,7 +1181,7 @@ describe("the example path and open_existing join follow the platform", () => {
         onOpenExisting={vi.fn()}
       />,
     );
-    screen.getByText("D:\\VIKI\\Vaults\\My notes"); // throws if absent
+    expect(screen.queryByText("D:\\VIKI\\Vaults\\My notes")).toBeNull();
   });
 });
 

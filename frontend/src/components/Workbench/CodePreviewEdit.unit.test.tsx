@@ -150,7 +150,6 @@ function setup(over: Partial<CodePreviewProps> = {}, readFile = file()) {
     activeId: A,
     request: request(),
     onQuote: vi.fn(),
-    onOpenInEditor: vi.fn(),
     onClose: vi.fn(),
     fontSize: 13,
     lineWrap: false,
@@ -318,9 +317,9 @@ test.each(["API", "registration", "root", "policy"])(
 test.each([
   [{ persistent: false }, {}, "This folder can't be saved to now."],
   [{ root_physical_id: "" }, {}, "This folder can't be saved to now."],
-  [{}, { encoding: null }, "This file can't be edited here. Open it in VS Code."],
-  [{}, { newline: null }, "This file can't be edited here. Open it in VS Code."],
-  [{}, { reason: "too_large" }, "This file can't be edited here. Open it in VS Code."],
+  [{}, { encoding: null }, "This file can't be edited here."],
+  [{}, { newline: null }, "This file can't be edited here."],
+  [{}, { reason: "too_large" }, "This file can't be edited here."],
 ] as const)(
   "ineligible metadata %j / %j refuses Edit without an editor or save",
   async (registration, metadata, reason) => {

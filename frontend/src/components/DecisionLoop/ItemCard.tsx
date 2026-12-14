@@ -31,7 +31,7 @@ import {
   type ItemEvidence,
   type ItemView,
 } from "../../clients/decisionLoop/types";
-import { ACTION_LABELS, KIND_LABELS, REASON_LABELS } from "./wording";
+import { itemActionLabel, KIND_LABELS, REASON_LABELS } from "./wording";
 import "./ItemCard.css";
 
 export interface ItemCardProps {
@@ -215,7 +215,7 @@ export function ItemCard({ item, onAction, onFeedback }: ItemCardProps): ReactEl
               disabled={pending.has(actionKey(action))}
               onClick={() => act(action)}
             >
-              {action.label || ACTION_LABELS[action.type]}
+              {itemActionLabel(action)}
             </button>
           ))}
         </div>

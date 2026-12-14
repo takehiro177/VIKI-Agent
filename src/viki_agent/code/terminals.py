@@ -238,6 +238,9 @@ class TerminalService:
 
         return remove
 
+    def has_live_work(self) -> bool:
+        return bool(self._opening or self._terminals)
+
     def in_worktree(self, worktree_id: str) -> bool:
         """Whether a terminal uses the worktree: from its start's reservation to its close."""
         return worktree_id in self._reserved.values() or any(

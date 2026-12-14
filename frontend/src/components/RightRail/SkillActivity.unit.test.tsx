@@ -56,7 +56,7 @@ function view(turns: Turn[], extra: Partial<SessionView> = {}): SessionView {
   return { ...emptyView("chat"), synced: true, turns, ...extra };
 }
 
-test("latest distinct Skill rows include nested calls and stop after three labels", () => {
+test("latest distinct Skill rows include nested calls and preserve older labels for the disclosure", () => {
   const selected = view([
     turn("old", [{ kind: "tools", id: "a0", rows: [tool("a0", " Alpha ", { done: true })] }], {
       status: "success",
@@ -79,6 +79,7 @@ test("latest distinct Skill rows include nested calls and stop after three label
     { id: "d0", label: "Delta", status: "calling" },
     { id: "ignored", label: "Beta", status: "calling" },
     { id: "c0", label: "Gamma", status: "calling" },
+    { id: "a1", label: "Alpha", status: "failed" },
   ]);
 });
 
@@ -93,7 +94,7 @@ test("latest duplicate retains failed result across top-level and nested rows", 
     { id: "latest", label: "Alpha", status: "failed" },
   ]);
   const { container } = render(<SkillActivity view={selected} />);
-  expect(screen.getByText("Recent Skill calls · loaded chat")).toBeTruthy();
+  expect(screen.getByText("In this chat · 1")).toBeTruthy();
   expect(screen.getByText("Failed")).toBeTruthy();
   expect(container.querySelector(".skill-activity-call--calling")).toBeNull();
 });
@@ -181,6 +182,7 @@ test("actual event order wins when a nested Skill appends behind a later top-lev
     "newest",
     "old-route-latest",
     "later-top",
+    "top",
   ]);
 });
 

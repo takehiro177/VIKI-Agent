@@ -66,7 +66,12 @@ export const catalog = defineCatalog({
     "botUsage.tables.empty": "No usage in this period.",
 
     // UsageNotes (measured facts and coverage notes).
-    "botUsage.notes.measuredFacts": "Measured facts",
+    "botUsage.notes.measuredFacts": "Token breakdown",
+    "botUsage.notes.tokenCounts": "{part} / {whole}",
+    "botUsage.notes.avgLabel": "Context tokens per call",
+    "botUsage.notes.cachedInput": "Cache reads / input",
+    "botUsage.notes.largestLabel": "Largest conversation",
+    "botUsage.notes.empty": "No recorded tokens to compare.",
     "botUsage.notes.cacheReadShare": "Cache reads were {share} of input-side tokens.",
     "botUsage.notes.avgContext": "An average call carried {count} tokens of context.",
     "botUsage.notes.routineShare": "Routine runs used {share} of all tokens.",

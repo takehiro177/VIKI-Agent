@@ -32,7 +32,7 @@ export function EmptyState({ landingSessions, onOpenSession }: EmptyStateProps):
   return (
     <div className={`empty${interactive ? " empty-interactive" : ""}`}>
       {bound ? null : <Face size={40} presence />}
-      <div className="empty-title jp">New conversation</div>
+      <div className="empty-title sr-only">New conversation</div>
       <div className="empty-sub jp">
         {unresolved
           ? "Start talking. Use / to call a skill."
@@ -51,7 +51,6 @@ export function EmptyState({ landingSessions, onOpenSession }: EmptyStateProps):
             <span className="sr-only">VIKI</span>
             <span className="sr-only">AGENT</span>
           </div>
-          <div className="empty-acronym">Virtual Interactive Kinetic Intelligence</div>
         </div>
       ) : null}
       {sessions.length > 0 ? (

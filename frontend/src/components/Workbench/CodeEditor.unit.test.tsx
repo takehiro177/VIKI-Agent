@@ -706,7 +706,7 @@ describe("refusals", () => {
     ],
     [
       ["unsafe_target", "unsafe_parent"],
-      "VIKI can't save this file safely (it is a link or has other names). Edit it in VS Code.",
+      "VIKI can't save this file safely (it is a link or has other names).",
     ],
     [["missing_target"], "This file was moved or deleted. Your edit is kept."],
     [

@@ -100,8 +100,10 @@ def _response(value: object, status: int = 200, *, budget: int = MAX_RESPONSE) -
     return response
 
 
-def _headers(request: Request) -> bool:
-    if request.scope.get("query_string") or len(request.headers.getlist("content-encoding")) > 1:
+def _headers(request: Request, *, allowed_query: bytes = b"") -> bool:
+    if request.scope.get("query_string", b"") not in (b"", allowed_query):
+        return False
+    if len(request.headers.getlist("content-encoding")) > 1:
         return False
     if request.headers.get("content-encoding", "identity").strip().lower() != "identity":
         return False

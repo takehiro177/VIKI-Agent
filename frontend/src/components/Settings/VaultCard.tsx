@@ -3,17 +3,13 @@
  * matching the active id, to the capabilities summary when that id is active but not (yet) a row
  * (an unregistered override), to "Chat only" when the active summary is itself the shared
  * scratch (`kind === "scratch"`, `OtherVaults.tsx`'s own test for the same fact). Change vault…
- * prefers the OS folder picker (ADR-050) when one is available, reusing the same openVault +
- * select-after-action flow CreateVaultForm/OpenVaultForm already run; otherwise, and for "Type a
- * path instead", it hands off to the page's own `workspace.open` command. Details toggles
- * PolicyPanel for the displayed active vault; with no active vault, it shows the selection
- * for the next launch. */
+ * uses the same native dialog and selection checks as the setup guide. */
 import { type ReactElement, useEffect, useState } from "react";
 import type { ActiveSummary, ShellApi, WorkspaceJson } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { CommandArg, CommandId } from "../../commands";
 import { commandFor } from "../../commands";
-import { errorText, t, tf } from "../../i18n/t";
+import { errorText, t } from "../../i18n/t";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { useFolderPicker } from "../Onboarding/FolderPicker";
 import { UseAcknowledgement } from "../Onboarding/UseAcknowledgement";
@@ -99,15 +95,10 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
   }, [api, activeId]);
 
   const selectedId = listing?.selected_id ?? null;
-  const selectedRow =
-    selectedId !== null
-      ? workspaces.find((workspace) => workspace.workspace_id === selectedId)
-      : undefined;
   const inspectedId = source === null ? selectedId : activeId;
 
   const openState = commandFor("workspace.open", snapshot);
   const createState = commandFor("workspace.create", snapshot);
-  const showPicker = picker?.status.available === true;
   const busy = picking || select.outcome?.kind === "pending";
   // Bound to a local const so the narrowing holds inside the onUse closure below: a property
   // access through `select.outcome` would not (the same reason OpenVaultForm does this).
@@ -115,10 +106,7 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
 
   async function changeVault(): Promise<void> {
     if (api === null) return;
-    if (picker === null || picker.status.available !== true) {
-      onCommand("workspace.open");
-      return;
-    }
+    if (picker === null) return;
     setOpenError(null);
     setPicking(true);
     try {
@@ -196,31 +184,10 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
           >
             {t("workspaces.vault.details")}
           </button>
-          {showPicker ? (
-            <>
-              <button
-                type="button"
-                className="btn txt sm"
-                aria-disabled={!openState.enabled}
-                aria-describedby={describedBy("vault-type-path-reason", openState)}
-                title={reasonTitle(openState)}
-                onClick={() => {
-                  if (openState.enabled) onCommand("workspace.open");
-                }}
-              >
-                {t("workspaces.type_path")}
-              </button>
-              <ReasonHint id="vault-type-path-reason" state={openState} />
-            </>
-          ) : null}
         </div>
 
-        {capabilities?.workspace.restart_required === true && selectedRow !== undefined ? (
-          <p className="settings-note" role="status">
-            {tf("workspaces.vault.next_launch", { name: selectedRow.name })}
-          </p>
-        ) : null}
-        {select.outcome?.kind === "pending" ? (
+        {select.outcome?.kind === "pending" ||
+        (select.outcome?.kind === "done" && select.outcome.restartRequired) ? (
           <p role="status">{t("onboarding.select.selecting")}</p>
         ) : null}
         {select.outcome?.kind === "done" && !select.outcome.restartRequired ? (

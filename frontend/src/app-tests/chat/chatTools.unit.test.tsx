@@ -247,10 +247,7 @@ test("two panes: the focused pane's header gets the search button before Session
     within(paneLeft).queryByRole("button", { name: "Find, select and export (Ctrl+F)" }),
   ).toBeNull();
 
-  const sessionActions = within(paneRight).getByRole("button", { name: "Session actions" });
-  expect(
-    button.compareDocumentPosition(sessionActions) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+  expect(within(paneRight).queryByRole("button", { name: "Session actions" })).toBeNull();
 
   const panel = panelOf(container);
   fireEvent.click(button);

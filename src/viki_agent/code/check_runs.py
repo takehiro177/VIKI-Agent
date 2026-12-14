@@ -349,6 +349,9 @@ class CheckRunner:
     def running(self, check_id: str) -> bool:
         return any(run.check_id == check_id for run in self._live.values())
 
+    def has_live_work(self) -> bool:
+        return bool(self._live)
+
     def in_worktree(self, worktree_id: str) -> bool:
         """Whether a live or reserved run uses the worktree (the removal's `in_use`)."""
         return any(run.worktree_id == worktree_id for run in self._live.values())

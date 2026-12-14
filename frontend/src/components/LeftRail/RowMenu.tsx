@@ -5,19 +5,12 @@ import "./RowMenu.css";
 
 export interface RowMenuProps {
   onFork?: () => void;
-  onOpenTranscript?: () => void;
   onClose: () => void;
   onArchive?: () => void;
   archived?: boolean;
 }
 
-export function RowMenu({
-  onFork,
-  onOpenTranscript,
-  onClose,
-  onArchive,
-  archived,
-}: RowMenuProps): ReactElement {
+export function RowMenu({ onFork, onClose, onArchive, archived }: RowMenuProps): ReactElement {
   return (
     <div className="row-menu menu-panel" role="menu">
       {onFork && (
@@ -26,12 +19,7 @@ export function RowMenu({
           Fork
         </button>
       )}
-      {onOpenTranscript && (
-        <button type="button" className="mi" role="menuitem" onClick={onOpenTranscript}>
-          <Icon name="transcript" size={14} />
-          Open transcript in VS Code
-        </button>
-      )}
+
       {onArchive && (
         <button type="button" className="mi" role="menuitem" onClick={onArchive}>
           <Icon name={archived ? "unarchive" : "archive"} size={14} />

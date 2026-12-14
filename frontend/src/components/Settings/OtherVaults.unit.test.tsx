@@ -54,7 +54,7 @@ function fakeStore(): ShellStore {
   };
 }
 
-test("Use this vault shows the restart sentence", async () => {
+test("Use this vault shows switch progress", async () => {
   const workspace = workspaceFixture({ name: "My notes" });
   const listing = listingFixture([workspace]);
   const capabilities = capabilitiesFixture({ workspace: { chat_only: true } });
@@ -65,10 +65,10 @@ test("Use this vault shows the restart sentence", async () => {
   expect(screen.getByText("Other vaults:")).toBeTruthy();
   const row = screen.getByText("My notes").closest(".other-vault-row") as HTMLElement;
   fireEvent.click(within(row).getByRole("button", { name: "Use this vault" }));
-  await waitFor(() => expect(screen.getByText("Switches on the next launch.")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("Switching vaults…")).toBeTruthy());
   const call = api.calls.find((c) => c.method === "selectWorkspace");
   expect(call?.args[1]).toBe(workspace.workspace_id);
-  expect(screen.getByText("· Switching vaults applies after a restart.")).toBeTruthy();
+  expect(screen.queryByText(/after a restart/)).toBeNull();
 });
 
 test("a 409 acknowledgement_required shows the checklist in that row, gates Use this folder, and the retry carries exactly the required items", async () => {
@@ -106,7 +106,7 @@ test("a 409 acknowledgement_required shows the checklist in that row, gates Use 
   fireEvent.click(use);
   await waitFor(() => expect(selectCalls).toHaveLength(2));
   expect(selectCalls[1]?.[2]).toEqual(["hooks_present", "git_present"]);
-  await waitFor(() => expect(within(row).getByText("Switches on the next launch.")).toBeTruthy());
+  await waitFor(() => expect(within(row).getByText("Switching vaults…")).toBeTruthy());
 });
 
 test("a 409 acknowledgement_required carries the union across two rounds, so a newly-missing item never drops one already ticked (R3)", async () => {
@@ -158,7 +158,7 @@ test("a 409 acknowledgement_required carries the union across two rounds, so a n
   await waitFor(() => expect(selectCalls).toHaveLength(3));
   expect(selectCalls[1]?.[2]).toEqual(["instructions_present"]);
   expect(selectCalls[2]?.[2]).toEqual(["instructions_present", "claude_config_present"]);
-  await waitFor(() => expect(within(row).getByText("Switches on the next launch.")).toBeTruthy());
+  await waitFor(() => expect(within(row).getByText("Switching vaults…")).toBeTruthy());
 });
 
 test("an unavailable other vault shows the not-found chip", () => {
@@ -334,7 +334,6 @@ test("the line has one space after the label and a middot between items, not dou
   );
   const line = screen.getByText("Other vaults:").closest("p");
   expect(line?.textContent).toBe(
-    "Other vaults: My notesUse this vault · Chat only (no folder)Use this vault" +
-      " · Switching vaults applies after a restart.",
+    "Other vaults: My notesUse this vault · Chat only (no folder)Use this vault",
   );
 });

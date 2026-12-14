@@ -1531,7 +1531,7 @@ _MCP_WHAT_WITHOUT_SERVER = "An MCP server fills a large part of a chat's context
         (
             _look("send_uncertain"),
             "A message you sent may not have reached Claude Code.",
-            "Check the chat before you send it again; Drafts and send history keeps its text.",
+            "Check the chat before resending. Find the message in Send history.",
         ),
         (
             _look("mcp_context", server="github"),

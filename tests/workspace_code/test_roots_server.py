@@ -246,7 +246,10 @@ def test_a_session_recorded_in_a_code_folder_follows_it_across_a_restart(tmp_pat
         listing = client.get("/api/sessions", headers=BEARER).json()
         assert [row["title"] for row in listing["sessions"] if row["session_id"] == SID] == [TITLE]
         ws.send_json({"type": "open.transcript", "session_id": SID})
-        assert built.opened.get(timeout=3) == f"vscode://file/{record.as_posix()}"
+        ws.send_json({"type": "open.url", "url": "https://good.example"})
+        assert built.opened.get(timeout=30) == "https://good.example"
+        assert built.opened.empty()
+        assert record.is_file()
         _, target = _open_v2(ws, SID)
         _send(ws, target)
     assert [(launch.session_id, launch.resume, launch.cwd) for launch in built.launches] == [

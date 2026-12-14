@@ -516,6 +516,17 @@ export function openTab(l: PaneLayout, tab: string): PaneLayout {
   return finish(l, evictOverCap({ ...l, root, focused: targetId }));
 }
 
+/** A provider change keeps the active conversation in its original pinned position. */
+export function replaceChatTab(l: PaneLayout, source: string, target: string): PaneLayout {
+  const owner = groupOf(l, source);
+  if (!owner || groupOf(l, target)) return l;
+  const replace = (id: string) => (id === source ? target : id);
+  const root = mapGroup(l.root, owner.id, (g) =>
+    group(g.id, g.tabs.map(replace), g.active === source ? target : g.active),
+  );
+  return finish(l, { ...l, root, pinned: l.pinned.map(replace) });
+}
+
 export function focusGroup(l: PaneLayout, id: string): PaneLayout {
   const target = groups(l).find((g) => g.id === id);
   if (!target) return l;

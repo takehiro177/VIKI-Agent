@@ -525,6 +525,8 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         writable: bool,
         effort: str | None,
         vault_tools: VaultEditTools | None,
+        vault_mode: str | None,
+        check_vault: Callable[[], None] | None,
         check_host: object,
     ) -> FakeCodex:
         assert exe == tmp_path / "codex.exe"
@@ -532,6 +534,7 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         assert not writable
         assert effort is None
         assert vault_tools is not None
+        assert vault_mode is None and check_vault is None
         assert check_host is None
         driver = FakeCodex(model, thread_id, save_thread, emit)
         actors.append(driver)

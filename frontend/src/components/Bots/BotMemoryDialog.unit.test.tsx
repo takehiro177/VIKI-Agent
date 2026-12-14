@@ -377,15 +377,7 @@ describe("BotMemoryDialog", () => {
     expect(document.querySelector("pre.bot-memory-frontmatter")).toBeNull();
   });
 
-  it("opens the selected file in VS Code only with the callback", async () => {
-    const onOpenInEditor = vi.fn();
-    const first = renderDialog(vault(), vi.fn(), vi.fn(), { onOpenInEditor });
-    await screen.findByRole("navigation");
-    expect(screen.getByText(/VS Code edits the file directly/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open in VS Code" }));
-    expect(onOpenInEditor).toHaveBeenCalledExactlyOnceWith(`${folder}/MEMORY.md`);
-    first.unmount();
-
+  it("keeps memory reading in the window", async () => {
     renderDialog(vault());
     await screen.findByRole("navigation");
     expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();

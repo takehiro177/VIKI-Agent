@@ -90,7 +90,7 @@ describe("PathForm", () => {
     expect(container.querySelector('input[type="file"]')).toBeNull();
   });
 
-  it("browse without an available picker leaves the markup unchanged", async () => {
+  it("a missing picker gives guidance and no editable path", async () => {
     const { unmount } = render(
       <PathForm id="p" label="Path" value="" onChange={() => {}} onEnter={() => {}} browse />,
     );
@@ -106,7 +106,9 @@ describe("PathForm", () => {
       </FolderPickerProvider>,
     );
     await flush();
-    expect(screen.queryByRole("button", { name: "Browse…" })).toBeNull();
+    expect((screen.getByLabelText("Path") as HTMLInputElement).readOnly).toBe(true);
+    expect(screen.getByRole("button", { name: "Browse…" })).toBeTruthy();
+    expect(screen.getByText("No display is available for a folder picker.")).toBeTruthy();
   });
 
   it("Browse… fills the field", async () => {
@@ -155,11 +157,11 @@ describe("PathForm", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Browse…" }));
     await flush();
     expect(screen.getByRole("alert").textContent).toBe(
-      "The folder picker couldn't open. Type the path instead.",
+      "The folder picker couldn't open. Try again.",
     );
   });
 
-  it("aria-disabled on Browse… while a pick is in flight", async () => {
+  it("disabled on Browse… while a pick is in flight", async () => {
     const api = fakeShellApi({ picker: { available: true, multiple: false, reason: null } });
     render(
       <FolderPickerProvider api={api}>
@@ -168,8 +170,8 @@ describe("PathForm", () => {
     );
     const button = await screen.findByRole("button", { name: "Browse…" });
     fireEvent.click(button);
-    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(true);
     await flush();
-    expect(button.getAttribute("aria-disabled")).toBe("false");
+    expect(button.hasAttribute("disabled")).toBe(false);
   });
 });

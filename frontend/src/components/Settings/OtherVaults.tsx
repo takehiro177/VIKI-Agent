@@ -1,14 +1,14 @@
 /** The "Other vaults" line beneath the vault card on Settings › Vault: every registered
  * vault besides the one active now, plus a one-tap switch back to Chat only unless that is
  * already the active launch folder. Renders nothing when neither applies. */
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { ShellApi, WorkspaceJson } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { commandFor } from "../../commands";
 import { errorText, t } from "../../i18n/t";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { UseAcknowledgement } from "../Onboarding/UseAcknowledgement";
-import { unionAcknowledgements } from "../Onboarding/useVaultAction";
+import { unionAcknowledgements, VaultSwitchBlocked } from "../Onboarding/useVaultAction";
 import { describedBy, ReasonHint, reasonTitle } from "./ReasonHint";
 
 export interface OtherVaultsProps {
@@ -42,6 +42,7 @@ function isStringArray(value: unknown): value is string[] {
 }
 
 export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
+  const blocked = useContext(VaultSwitchBlocked);
   const [feedback, setFeedback] = useState<SelectFeedback | null>(null);
   const [selectError, setSelectError] = useState<ShellApiError | null>(null);
   const [needsAck, setNeedsAck] = useState<AckNeeded | null>(null);
@@ -63,6 +64,7 @@ export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
     setSelectError(null);
     if (acknowledged !== undefined) setAcking(true);
     try {
+      if (blocked) throw new ShellApiError(409, "vault_unsaved");
       const result = await api.selectWorkspace(crypto.randomUUID(), workspaceId, acknowledged);
       setNeedsAck(null);
       setFeedback({ workspaceId, restartRequired: result.restart_required });
@@ -189,16 +191,12 @@ export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
         {errorText(selectError)}
       </span>
     ) : null;
-  // Every item but the restart note is joined to the previous one with " · "; the note gets
-  // only a single leading space instead, because its own catalog text already starts with
-  // "· " and a second separator would double the dot.
   const rows = [...otherVaults.map(vaultRow), chatOnlyRow, errorRow].filter((row) => row !== null);
   const line = rows.flatMap((row, index) => (index === 0 ? [row] : [" · ", row]));
 
   return (
     <p className="settings-note">
-      <span>{t("workspaces.other.label")}</span> {line}{" "}
-      <span>{t("workspaces.other.restart_note")}</span>
+      <span>{t("workspaces.other.label")}</span> {line}
     </p>
   );
 }

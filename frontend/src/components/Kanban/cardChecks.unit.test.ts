@@ -8,6 +8,7 @@ import {
   checkActions,
   checkNote,
   checkPassed,
+  reviewAssessment,
   reviewKey,
   runsForRef,
   workerRun,
@@ -513,6 +514,23 @@ describe("checkPassed", () => {
 
   it("is true for a review card whose Checker run on this review key ended with a PASS", () => {
     expect(passed(fresh(), [checkerWithRun()])).toBe(true);
+  });
+
+  it("withholds an unmatched verdict, stale view and previous check from the review queue", () => {
+    const bots = [checkerWithRun()];
+    expect(reviewAssessment(fresh(), bots, WORKSPACE)?.verdict).toBe("PASS");
+    expect(reviewAssessment(fresh(), bots, WORKSPACE, true)).toBeNull();
+    expect(reviewAssessment(fresh(), [CHECKER_BOT], WORKSPACE)?.verdict).toBeNull();
+    expect(reviewAssessment(fresh({ key: "other" }), bots, WORKSPACE)).toEqual({
+      verdict: null,
+      eligible: "check",
+      note: null,
+    });
+    expect(reviewAssessment(fresh({ modifiedS: STALE_MODIFIED_S }), bots, WORKSPACE)).toEqual({
+      verdict: null,
+      eligible: null,
+      note: "missing",
+    });
   });
 
   it("is false for a FAIL or a missing verdict", () => {

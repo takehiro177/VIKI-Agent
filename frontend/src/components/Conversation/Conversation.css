@@ -118,14 +118,6 @@
   animation: none;
 }
 
-/* The reply's own CopyButton: pinned to the far end of the name row, past "VIKI" and its
-   profile chips, rather than a row of its own — a reply that is mostly a couple of sentences has
-   no other use for that space, and a dedicated row under the last block would draw the eye every
-   time whether or not the user ever means to copy. */
-.reply-name-row .copy-btn {
-  margin-left: auto;
-}
-
 .reply-cancelled {
   margin-top: 12px;
   font-size: 13px;
@@ -454,8 +446,8 @@ html[data-motion="reduce"] .routing-target {
 /* When used as the title, the selected or active (unfocused) tab reads in full up to 480px. */
 .conversation-header .session-tab[data-selected="true"],
 .conversation-header .session-tab[data-active="true"] {
-  flex: 0 1 auto;
-  max-width: min(480px, 100%);
+  flex: 0 0 auto;
+  max-width: min(380px, 100%);
 }
 
 /* --- markdown prose (Markdown.tsx's `.md`) ---------------------------------------------------- */
@@ -765,4 +757,55 @@ html[data-motion="reduce"] .routing-target {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+}
+
+.earlier-conversation {
+  margin-block-end: 20px;
+  border-bottom: 1px solid var(--b1);
+  padding-block-end: 12px;
+}
+.earlier-conversation summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--t2);
+}
+.earlier-pair {
+  display: grid;
+  gap: 12px;
+  margin-block: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.earlier-user {
+  white-space: pre-wrap;
+  justify-self: end;
+  max-inline-size: 86%;
+  padding: 12px 16px;
+  background: var(--s1);
+  border-radius: 12px;
+}
+.earlier-answer .md {
+  margin-block-start: 6px;
+}
+.agent-switch-note {
+  font-size: 12px;
+  color: var(--t2);
+  line-height: 1.45;
+  padding: 4px 12px;
+  text-align: center;
+}
+
+.earlier-open {
+  background: transparent;
+  color: var(--t2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-block-start: 6px;
+  font-size: 12px;
+  padding: 4px;
+  border: 0;
+  cursor: pointer;
+}
+.earlier-open:hover {
+  color: var(--t1);
 }

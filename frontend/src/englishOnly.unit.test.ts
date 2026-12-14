@@ -142,10 +142,9 @@ describe("frontend English-only guard", () => {
 describe("avatar and code-folder trust copy", () => {
   it("pins the approved catalog wording", () => {
     expect(settingsCatalog.en).toMatchObject({
-      "settings.key.identity_user_avatar_id.desc":
-        "Shown next to your messages. Leave it unset to show no picture.",
+      "settings.key.identity_user_avatar_id.desc": "Optional.",
       "settings.key.identity_assistant_avatar_id.desc":
-        "Shown beside the assistant's replies and at the top of the right panel in ordinary chats. Bot and profile replies use their own pictures.",
+        "Bots and profiles keep their own pictures.",
     });
     expect(workspacesCatalog.en).toMatchObject({
       "workspaces.code.trusted_note":

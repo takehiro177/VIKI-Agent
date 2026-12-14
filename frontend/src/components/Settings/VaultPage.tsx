@@ -12,7 +12,6 @@ import { ClaudeAccountPicks } from "./ClaudeAccountPicks";
 import { accountPicking } from "./claudeAccounts";
 import { OtherVaults } from "./OtherVaults";
 import "./Pages.css";
-import { VaultAutoSwitch } from "./VaultAutoSwitch";
 import { VaultCard } from "./VaultCard";
 
 export interface VaultPageProps {
@@ -55,7 +54,6 @@ export function VaultPage({ api, store, snapshot, onCommand }: VaultPageProps) {
         <>
           <section className="ws-page-section">
             <VaultCard api={api} store={store} snapshot={snapshot} onCommand={onCommand} />
-            <VaultAutoSwitch store={store} snapshot={snapshot} />
             <OtherVaults api={api} store={store} snapshot={snapshot} />
             {canRefresh ? (
               <button type="button" className="btn txt sm ws-page-refresh" onClick={refresh}>

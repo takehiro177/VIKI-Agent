@@ -81,9 +81,7 @@ test("startup leaves Bot chats closed and waits to read saved thread sources unt
   expect(app.launch.inspect).not.toHaveBeenCalled();
   expect(reads).not.toHaveBeenCalled();
   expect(app.socket.sent.some((message) => message.type === "session.open")).toBe(false);
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: /Saved team task · thread/ })),
-  );
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /# Saved team task/ })));
   await settled();
   expect(reads).toHaveBeenCalledWith(SECOND);
   expect(app.bots.chat).not.toHaveBeenCalled();

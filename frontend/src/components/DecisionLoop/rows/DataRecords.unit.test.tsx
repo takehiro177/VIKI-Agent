@@ -618,3 +618,17 @@ test("unmount aborts a pending next page", async () => {
   view.unmount();
   expect(signal?.aborted).toBe(true);
 });
+
+test("suggestion history shows the reason without fetching each record", async () => {
+  const { fake } = setup("suggestions");
+  const context = await screen.findByText(/due today; linked to one of your goals/);
+  expect(context.closest("li")?.textContent).toContain("Two garden planner tasks");
+  expect(fake.requests.some((request) => request.method === "dataRecord")).toBe(false);
+  const detail = within(context.closest("li") as HTMLElement).getByRole("button", {
+    name: "Details",
+  });
+  fake.fail("dataRecord", "unavailable");
+  fireEvent.click(detail);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByText(/30-knowledge\/seedlings.md/)).toBeTruthy();
+});

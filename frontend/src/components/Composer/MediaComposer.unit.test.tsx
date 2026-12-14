@@ -58,12 +58,19 @@ function Parent({
 
 /** A controlled editor, as App wires it: `value`/`onEdit` own the text, so a document-insert
  * append is visible in the textbox. */
-function ControlledParent({ api }: { api: AssetsApi }): ReactElement {
+function ControlledParent({
+  api,
+  textOnly = false,
+}: {
+  api: AssetsApi;
+  textOnly?: boolean;
+}): ReactElement {
   const [value, setValue] = useState("");
   const [attachments, setAttachments] = useState<readonly Attachment[]>([]);
   return (
     <MediaComposer
       api={api}
+      textOnly={textOnly}
       attachments={attachments}
       onAttachments={setAttachments}
       destinationLabel="Session"
@@ -213,7 +220,7 @@ test("two uploads preserve order and do not duplicate when parent rerenders", as
   );
 });
 
-test("shows the hidden-context note once an attachment is added", async () => {
+test("identifies the attachment destination without repeating provider boilerplate", async () => {
   const api: AssetsApi = {
     upload: vi.fn(async (_file, _options) => uploaded(1)),
     read: vi.fn(async () => new Blob()),
@@ -225,11 +232,8 @@ test("shows the hidden-context note once an attachment is added", async () => {
     fireEvent.change(input, { target: { files: [file(1)] } });
     await Promise.resolve();
   });
-  expect(
-    screen.getByText(
-      "Instruction files such as CLAUDE.md, hooks and tool results are handled by the provider and are not shown here.",
-    ),
-  ).toBeTruthy();
+  expect(screen.getByText("Send to: Session")).toBeTruthy();
+  expect(screen.queryByText(/handled by the provider/)).toBeNull();
 });
 
 test("removing a ready local asset stays removed and retry keeps its position", async () => {
@@ -463,8 +467,8 @@ test("a .md file inserts its text into the editor and makes no chip", async () =
     await flush();
   });
   expect(api.upload).not.toHaveBeenCalled();
-  expect(screen.getByText('"notes.md" can be inserted into the message as text.')).toBeTruthy();
-  expect(screen.queryByText("notes.md")).toBeNull(); // no chip: only the offer names the file
+  expect(screen.getByText("notes.md")).toBeTruthy();
+  expect(screen.getByText("notes.md").closest(".attachment-document-offers")).toBeTruthy();
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Insert into message" }));
     await flush();
@@ -472,7 +476,7 @@ test("a .md file inserts its text into the editor and makes no chip", async () =
   expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
     "hello world",
   );
-  expect(screen.queryByText('"notes.md" can be inserted into the message as text.')).toBeNull();
+  expect(screen.queryByText("notes.md")).toBeNull();
 });
 
 test("a non-UTF-8 .txt is offered, then refused only once the insert is attempted", async () => {
@@ -739,7 +743,7 @@ test("document insertion keeps a Japanese filename and text, without interpretin
   const { container } = render(<ControlledParent api={api} />);
   const input = container.querySelector("input[type=file]") as HTMLInputElement;
   fireEvent.change(input, { target: { files: [doc.file] } });
-  expect(screen.getByText('"資料.md" can be inserted into the message as text.')).toBeTruthy();
+  expect(screen.getByText("資料.md")).toBeTruthy();
   expect(doc.arrayBuffer).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Insert into message" }));
   await act(async () => doc.resolve());
@@ -760,11 +764,60 @@ test("a refusal keeps a Japanese filename literal and Dismiss does not upload it
   const input = container.querySelector("input[type=file]") as HTMLInputElement;
   fireEvent.change(input, { target: { files: [pdf] } });
   expect(screen.getByRole("alert").textContent).toContain(
-    `"${name}" can't be attached (images must be PNG, JPEG or WebP). Copy the part you need and paste it into the message.`,
+    `"${name}" can't be read. Choose a PDF, DOCX or PPTX up to 10 MiB.`,
   );
   expect(container.querySelector("img")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(api.upload).not.toHaveBeenCalled();
   expect(api.read).not.toHaveBeenCalled();
+});
+
+test.each(["report.pdf", "plan.docx", "deck.pptx"])(
+  "%s is inserted as editable text only after confirmation in a Codex chat",
+  async (name) => {
+    const api: AssetsApi = {
+      upload: vi.fn(),
+      read: vi.fn(),
+      capabilities: vi.fn(),
+      documentText: vi.fn(async () => "A proposal"),
+    };
+    const { container } = render(<ControlledParent api={api} textOnly />);
+    const input = container.querySelector("input[type=file]") as HTMLInputElement;
+    expect(input.accept).toContain(name.slice(name.indexOf(".")));
+    const source = new File(["file"], name);
+    fireEvent.change(input, { target: { files: [source] } });
+    expect(api.documentText).not.toHaveBeenCalled();
+    expect(screen.getByText(name)).toBeTruthy();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Insert into message" })),
+    );
+    expect(api.documentText).toHaveBeenCalledWith(source);
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveProperty("value", "A proposal");
+    expect(api.upload).not.toHaveBeenCalled();
+    expect(api.capabilities).not.toHaveBeenCalled();
+  },
+);
+
+test("removing a document cancels insertion of a late extraction", async () => {
+  let done!: (text: string) => void;
+  const api: AssetsApi = {
+    upload: vi.fn(),
+    read: vi.fn(),
+    documentText: () =>
+      new Promise((resolve) => {
+        done = resolve;
+      }),
+  };
+  const { container } = render(<ControlledParent api={api} />);
+  const input = container.querySelector("input[type=file]") as HTMLInputElement;
+  const box = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(box, { target: { value: "Keep me" } });
+  fireEvent.change(input, { target: { files: [new File(["file"], "plan.docx")] } });
+  fireEvent.click(screen.getByRole("button", { name: "Insert into message" }));
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await act(async () => done("discarded"));
+  expect(box).toHaveProperty("value", "Keep me");
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false);
 });

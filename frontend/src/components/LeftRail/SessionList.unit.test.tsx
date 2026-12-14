@@ -230,13 +230,11 @@ test("a row rowContext calls plain falls back to M3-b's rule rather than going b
 function menuProps(): SessionRowMenu & { spies: Record<string, ReturnType<typeof vi.fn>> } {
   const spies = {
     fork: vi.fn(),
-    transcript: vi.fn(),
     close: vi.fn(),
   };
   return {
     spies,
     onFork: spies.fork,
-    onOpenTranscript: spies.transcript,
     onCloseSession: spies.close,
   };
 }
@@ -252,13 +250,9 @@ test("the ⋯ opens the row menu without opening the session, and each item name
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
   const items = [...container.querySelectorAll(".row-menu .mi")] as HTMLElement[];
-  expect(items.map((item) => item.textContent)).toEqual([
-    "Fork",
-    "Open transcript in VS Code",
-    "Close session",
-  ]);
+  expect(items.map((item) => item.textContent)).toEqual(["Fork", "Close session"]);
   fireEvent.click(items[1] as HTMLElement);
-  expect(menu.spies.transcript).toHaveBeenCalledWith("s1");
+  expect(menu.spies.close).toHaveBeenCalledWith("s1");
   // Picking an item closes the menu, and still does not open the session underneath it.
   expect(container.querySelector(".row-menu")).toBeNull();
   expect(onOpen).not.toHaveBeenCalled();
@@ -280,7 +274,7 @@ test("menu keys do not open the session", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(toggle);
 
-    const actions = [menu.spies.fork, menu.spies.transcript, menu.spies.close];
+    const actions = [menu.spies.fork, menu.spies.close];
     for (const [index, action] of actions.entries()) {
       if (index > 0) fireEvent.click(toggle);
       const item = container.querySelectorAll<HTMLElement>(".row-menu .mi")[index];
@@ -424,13 +418,8 @@ test("RowMenu gets onArchive and archived when archive is passed, as a fourth it
   const { container } = mount({ menu: menuProps(), archive });
   fireEvent.click(container.querySelector(".sess-menu") as HTMLElement);
   const items = [...container.querySelectorAll(".row-menu .mi")] as HTMLElement[];
-  expect(items.map((item) => item.textContent)).toEqual([
-    "Fork",
-    "Open transcript in VS Code",
-    "Unarchive",
-    "Close session",
-  ]);
-  fireEvent.click(items[2] as HTMLElement);
+  expect(items.map((item) => item.textContent)).toEqual(["Fork", "Unarchive", "Close session"]);
+  fireEvent.click(items[1] as HTMLElement);
   expect(archive.onToggle).toHaveBeenCalledExactlyOnceWith("s1");
   // Picking it closes the menu, like every other item.
   expect(container.querySelector(".row-menu")).toBeNull();
@@ -458,11 +447,7 @@ test("without archive RowMenu gets no onArchive, so it keeps its three-item form
   const { container } = mount({ menu: menuProps() });
   fireEvent.click(container.querySelector(".sess-menu") as HTMLElement);
   const items = [...container.querySelectorAll(".row-menu .mi")] as HTMLElement[];
-  expect(items.map((item) => item.textContent)).toEqual([
-    "Fork",
-    "Open transcript in VS Code",
-    "Close session",
-  ]);
+  expect(items.map((item) => item.textContent)).toEqual(["Fork", "Close session"]);
 });
 
 test("rowState.css floats the archive button over the row's corner, hidden until asked for", () => {

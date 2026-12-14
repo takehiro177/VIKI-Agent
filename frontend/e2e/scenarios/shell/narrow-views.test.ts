@@ -416,7 +416,7 @@ test("document heights under root zoom", async () => {
 
   const box = page.getByLabel("Message");
   await page.evaluate(() => document.fonts.ready);
-  expect(await page.locator(".draft-status").textContent()).not.toContain("Can't save");
+  expect(await page.locator(".draft-status").count()).toBe(0);
   await box.fill(Array.from({ length: 80 }, (_, i) => `line ${i}`).join("\n"));
   const capped = await composerGeometry(page);
   // The slot's other controls can cap a short window before the window fraction does. The
@@ -431,7 +431,7 @@ test("the window height cap divides by root scale when the composer has room", a
   try {
     await setFontScale(page, 1.5);
     await page.evaluate(() => document.fonts.ready);
-    expect(await page.locator(".draft-status").textContent()).not.toContain("Can't save");
+    expect(await page.locator(".draft-status").count()).toBe(0);
     await page
       .getByLabel("Message")
       .fill(Array.from({ length: 80 }, (_, i) => `line ${i}`).join("\n"));

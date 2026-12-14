@@ -312,16 +312,18 @@ test("a fourth live session is refused by name, and the toast closes nothing its
 
 // --- the row menu ------------------------------------------------------------------------------
 
-test("the row menu asks the server to open that session's own transcript", async () => {
+test("the row menu closes just that session without opening its transcript externally", async () => {
   const { container, socket } = mount();
   await openFirstRow(container, socket);
   const menuButton = container.querySelector('[data-session-id="s-1"] .sess-menu') as HTMLElement;
   expect(menuButton).not.toBeNull();
   fireEvent.click(menuButton);
-  fireEvent.click(screen.getByText("Open transcript in VS Code"));
-  expect(sentOf(socket, "open.transcript")).toEqual([
-    { type: "open.transcript", session_id: "s-1" },
+  expect(screen.queryByText("Open transcript in VS Code")).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Close session" }));
+  expect(sentOf(socket, "session.close")).toEqual([
+    expect.objectContaining({ session_id: "s-1", generation: expect.any(String) }),
   ]);
+  expect(sentOf(socket, "open.transcript")).toEqual([]);
 });
 
 test("the rail's rows read their state from the app, not from liveIds alone", async () => {

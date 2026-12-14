@@ -1,41 +1,11 @@
-/**
- * The copy affordance, for a reply and for a code block.
- *
- * Contract is frozen in src/accept/m4s/copy.accept.test.tsx; read that first, it is the
- * specification.
- *
- * Shape, so the two callers can share one control:
- * - `getText` is read at CLICK time, not at render time. That is what lets a code block pass
- *   `() => element.textContent` and copy exactly what is on screen, rather than reconstructing
- *   the source from react-markdown's node tree — which would have to track remark's shapes
- *   forever and would still disagree with the rendering the user is looking at.
- * - `label` is the accessible name ("Copy reply"/"Copy code"). The VISIBLE text is
- *   always the short "Copy", because a code block's own control must not shout over the code.
- *   `aria-label` overrides the accessible name outright, so the label stays fixed while the
- *   visible text below moves through its three states — a screen reader announces the control by
- *   what it does, not by which state it happens to be in.
- *
- * Never throws or rejects out of the click handler (the clipboard is a permission-gated API and
- * can refuse at any time): `getText` itself is called inside a try/catch, and the write's
- * rejection is caught by a second `.then` argument rather than left to become an unhandled
- * rejection.
- *
- * Every status change here happens inside a promise callback or a timer callback — never inside
- * React's own click-event dispatch — so React has no reason to treat it as urgent and will only
- * get around to painting it on its own schedule. `flushSync` forces the paint through at the
- * point each change actually happens, which is what lets a reset that fires under advanced fake
- * timers be visible to a synchronous assertion the instant it fires, with no `act()` of the
- * caller's own required.
- *
- * The design does not draw this surface, so its wording and its states follow the design's own
- * grammar.
- */
+/** Shared clipboard control. Its accessible name stays fixed while the visible button reports
+ * success or failure. Fenced code blocks read the rendered code at click time. */
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import "./Copy.css";
 
 export interface CopyButtonProps {
-  /** Read at click time. See the header: a code block passes the rendered element's textContent. */
+  /** Read at click time so streaming content stays current. */
   getText: () => string;
   /** The accessible name. The visible label stays "Copy". */
   label: string;
@@ -64,8 +34,7 @@ export function CopyButton({
   const [status, setStatus] = useState<Status>("idle");
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  // Unmounting mid-flight (the turn's reply scrolls out and React tears it down) must not fire a
-  // setState on a gone component.
+  // The control can unmount before its status resets.
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
   function settle(next: Status): void {

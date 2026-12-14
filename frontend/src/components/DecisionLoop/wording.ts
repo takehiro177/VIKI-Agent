@@ -14,6 +14,7 @@ import {
   type ActionType,
   type DecisionKind,
   type FeedbackReason,
+  type ItemAction,
   isActionName,
   type LauncherView,
   type ModelState,
@@ -30,9 +31,7 @@ export const KIND_LABELS: Readonly<Record<DecisionKind, string>> = {
   report: "Report",
 };
 
-/** Fallback text for an action whose server-sent `label` is empty, matching the backend's own
- * default wording for each action type one-for-one. The server's `label` is used first; this is
- * only the safety net so a button is never shown blank. */
+/** Fallbacks for empty action labels. Saved items may still name an external editor. */
 export const ACTION_LABELS: Readonly<Record<ActionType, string>> = {
   open_chat: "Open chat",
   open_note: "Open note",
@@ -43,7 +42,7 @@ export const ACTION_LABELS: Readonly<Record<ActionType, string>> = {
   open_context: "See why",
   open_vault: "Open vault",
   open_messaging: "Open Messaging",
-  open_code: "Open in Code",
+  open_code: "Open project",
   open_triage: "Triage inbox",
   start_prepare: "Prepare a plan",
   start_run: "Start a chat to do it",
@@ -56,6 +55,12 @@ export const ACTION_LABELS: Readonly<Record<ActionType, string>> = {
   draft_chat: "Draft it in this chat",
   draft_new: "Draft it in a new chat",
 };
+
+export function itemActionLabel(action: ItemAction): string {
+  return action.type === "open_code"
+    ? ACTION_LABELS.open_code
+    : action.label || ACTION_LABELS[action.type];
+}
 
 /** The item card's "⋯" menu: the four reasons behind "Not useful". */
 export const REASON_LABELS: Readonly<Record<FeedbackReason, string>> = {

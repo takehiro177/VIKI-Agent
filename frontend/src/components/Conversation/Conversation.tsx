@@ -5,7 +5,6 @@ import {
   memo,
   type ReactElement,
   type ReactNode,
-  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -14,10 +13,10 @@ import {
 import type { TurnStatus } from "../../protocol";
 import type { ExcerptApi } from "../../state/excerptApi";
 import { timeLabel } from "../../state/rows";
-import type { Block, NoticeBlock, SessionView, TextBlock, ToolBlock, Turn } from "../../state/view";
+import type { Block, NoticeBlock, SessionView, ToolBlock, Turn } from "../../state/view";
 import { NoticeRow, RoutingRow, ThoughtRow, ToolBlockRows } from "./Blocks";
 import "./Conversation.css";
-import { t } from "../../i18n/t";
+import { t, tf } from "../../i18n/t";
 import { withoutSpokenAnswerRequest } from "../../voice/spokenAnswer";
 import { Avatar } from "../Avatar/Avatar";
 import { useIdentity } from "../Avatar/identity";
@@ -25,10 +24,8 @@ import { Face } from "../Face/Face";
 import { Icon } from "../Icon/Icon";
 import { SourcesStrip } from "../Sources/SourcesStrip";
 import { AttachmentImages } from "./AttachmentImages";
-import { CopyButton } from "./Copy";
 import { ExcerptText } from "./ExcerptText";
 import { Markdown } from "./Markdown";
-import { ReadAloudContext, type ReadAloudSettings, useReadAloudReply } from "./ReadAloud";
 
 /** What the name row over a sent message says when no display name is configured. */
 const DEFAULT_USER_LABEL = "You";
@@ -203,17 +200,6 @@ function renderPanel(item: PanelItem): ReactElement {
   );
 }
 
-/** What the reply's own CopyButton puts on the clipboard: every text block's own words, in
- * arrival order, joined by a blank line — never a tool row, a thought, or "VIKI" itself. Read off
- * `turn` at click time (a plain field read, not a DOM query, so there is nothing to memoize): by
- * the time the user clicks, `turn` is whatever Reply's latest render received. */
-function replyText(turn: Turn): string {
-  return turn.blocks
-    .filter((block): block is TextBlock => block.kind === "text")
-    .map((block) => block.text)
-    .join("\n\n");
-}
-
 export interface ReplyProps {
   turn: Turn;
   onOpenUrl: (url: string) => void;
@@ -231,6 +217,46 @@ export interface ReplyProps {
  *
  * Deliberately NOT on the `.turn` wrapper below: that one also renders `UserTurn`, which takes
  * `nowMs` — `Date.now()` at every App render — so a memo there would never bail out. */
+function EarlierConversation({
+  context,
+  userLabel,
+  onOpenUrl,
+  onOpenPrevious,
+}: {
+  onOpenPrevious: (() => void) | undefined;
+  onOpenUrl: (url: string) => void;
+  context: NonNullable<Turn["earlier"]>;
+  userLabel: string | undefined;
+}) {
+  const identity = useIdentity();
+  return (
+    <details className="earlier-conversation" open>
+      <summary>{tf("chat.agent.earlier", { agent: t(`chat.agent.${context.provider}`) })}</summary>
+      {onOpenPrevious && (
+        <button type="button" className="earlier-open" onClick={onOpenPrevious}>
+          {t("chat.agent.full_history")}
+        </button>
+      )}
+      {context.messages.map((item, index) => (
+        <div className="earlier-pair" key={String(index) + item.user.slice(0, 12)}>
+          {item.user && (
+            <div className="earlier-user">
+              <span className="sr-only">{userLabel ?? DEFAULT_USER_LABEL} </span>
+              {item.user}
+            </div>
+          )}
+          {item.assistant && (
+            <div className="earlier-answer">
+              <span className="reply-name">{identity.assistantName}</span>
+              <MemoizedMarkdown text={item.assistant} onOpenUrl={onOpenUrl} />
+            </div>
+          )}
+        </div>
+      ))}
+    </details>
+  );
+}
+
 export const Reply = memo(function Reply({
   turn,
   onOpenUrl,
@@ -243,9 +269,6 @@ export const Reply = memo(function Reply({
   const running = turn.status === "running";
   const lastIndex = turn.blocks.length - 1;
   const items = groupBlocks(turn.blocks);
-  const hasWords = turn.blocks.some((block) => block.kind === "text");
-  const readAloudUi = useReadAloudReply(turn);
-
   return (
     <div className={running ? "reply reply-has-activity" : "reply"}>
       <Face size={36} presence={running} />
@@ -258,10 +281,7 @@ export const Reply = memo(function Reply({
               <span className="chip">Profile</span>
             </>
           ) : null}
-          {hasWords ? <CopyButton label="Copy reply" getText={() => replyText(turn)} /> : null}
-          {readAloudUi.controls}
         </div>
-        {readAloudUi.note}
         {items.map((item) =>
           item.kind === "panel"
             ? renderPanel(item)
@@ -497,6 +517,7 @@ export interface ConversationProps {
    * short to scroll at all, since then they never could; viki.ts refuses a second request while
    * one is in flight, so this needs no throttle of its own. */
   onLoadOlder?: () => void;
+  onOpenPrevious?: (() => void) | undefined;
   /** Passed straight to every UserTurn; "You" when the shell has no display name. */
   userLabel?: string;
   /** Passed to every UserTurn so a sent excerpt shows as a citation; see UserTurnProps. */
@@ -504,9 +525,6 @@ export interface ConversationProps {
   workspaceId?: string;
   onOpenVault?: (ref: string, start: number) => void;
   onDraftMarkdown?: (content: string) => void;
-  /** Read-aloud settings for every reply (ReadAloud.tsx); absent, the replies keep the context
-   * they inherit. */
-  readAloud?: ReadAloudSettings;
 }
 
 export function Conversation({
@@ -526,14 +544,13 @@ export function Conversation({
   nowMs,
   onOpenUrl,
   onLoadOlder,
+  onOpenPrevious,
   userLabel,
   excerptApi,
   workspaceId,
   onOpenVault,
   onDraftMarkdown,
-  readAloud,
 }: ConversationProps): ReactElement {
-  const inheritedReadAloud = useContext(ReadAloudContext);
   const listRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(initialScroll?.following ?? true);
   // The pill needs a render when following changes; the ref alone cannot cause one. Both exist
@@ -879,6 +896,14 @@ export function Conversation({
                 omitted.
               </p>
             ) : null}
+            {turn.earlier && (
+              <EarlierConversation
+                onOpenPrevious={onOpenPrevious}
+                context={turn.earlier}
+                userLabel={userLabel}
+                onOpenUrl={onOpenUrl}
+              />
+            )}
             {turn.user ? (
               <UserTurn
                 user={turn.user}
@@ -890,14 +915,12 @@ export function Conversation({
               />
             ) : null}
             {turn.blocks.length > 0 ? (
-              <ReadAloudContext.Provider value={readAloud ?? inheritedReadAloud}>
-                <Reply
-                  turn={turn}
-                  onOpenUrl={onOpenUrl}
-                  targetBlockId={targetBlockId}
-                  onDraftMarkdown={onDraftMarkdown}
-                />
-              </ReadAloudContext.Provider>
+              <Reply
+                turn={turn}
+                onOpenUrl={onOpenUrl}
+                targetBlockId={targetBlockId}
+                onDraftMarkdown={onDraftMarkdown}
+              />
             ) : null}
             <SourcesStrip turn={turn} sessionId={view.sessionId} />
             {turn.status !== "running" && (menuOffered || retryable || renderTurnActions) ? (

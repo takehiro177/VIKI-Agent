@@ -219,3 +219,9 @@
     outline-offset: -2px;
   }
 }
+
+.dloop-panel--full .dloop-panel-close,
+.dloop-panel--full .dloop-panel-menu-toggle {
+  min-width: 40px;
+  min-height: 40px;
+}

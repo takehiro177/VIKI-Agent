@@ -1,22 +1,15 @@
 /**
- * Acceptance (frozen): Wrap up and the other-VIKI banner reach the screen.
+ * Acceptance (frozen): the conversation header and the other-session banner.
  *
- * Both components are tested in isolation (Header.unit.test.tsx pins their wording and their
- * disabled state; wrapUp.accept.test.ts pins the sentences themselves), but those tests never
- * mount them in App, the same gap m4b/app.accept.test.tsx closes for the conversation body.
- * This file pins the seam and only the seam: that App mounts them, what it feeds them, and
- * what a click puts on the wire.
- *
- * It does not re-assert the wording — wrapUp.ts owns those words and its own frozen test pins
- * them. What it does assert is that the text the menu sends is WRAP_UP_PROMPT itself, because
- * the whole point of the item is that the user does not retype the convention.
+ * The header exposes send history. It must not substitute a log-and-commit prompt
+ * for the owner's draft, even when the user opens a chat or another session holds the vault.
+ * Only an explicit send should submit the message to the chosen chat.
  *
  * Same harness as m4b: the m3b fakes, real timers, a pinned clock.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { WRAP_UP_PROMPT } from "../../components/Header/wrapUp";
 import type { Envelope, EventMap, OtherSession, Rails } from "../../protocol";
 import { fakeDurable } from "../../testDurable";
 import { fakeRest, fakeViki, localIso, sessionRow } from "../m3b/fakes";
@@ -111,29 +104,35 @@ async function openFirstRow(container: HTMLElement, socket: ReturnType<typeof mo
   socket.sent.length = 0;
 }
 
-const menuButton = () => screen.getByLabelText("Session actions");
-const wrapUpItem = () => screen.getByRole("menuitem") as HTMLButtonElement;
+const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const sentOf = (socket: ReturnType<typeof mount>["socket"], type: string) =>
   socket.sent.filter((message) => message.type === type);
 
-// --- the menu -------------------------------------------------------------------------------
-
-test("the header carries the ⋯ menu, and it opens the one item the gate's banner refers to", () => {
-  const { container } = mount();
-  const header = container.querySelector(".conversation-header") as HTMLElement;
-  expect(header.querySelector(".header-menu-wrap")).not.toBeNull();
-  expect(screen.queryByRole("menu")).toBeNull();
-  fireEvent.click(menuButton());
-  expect(screen.getByRole("menu")).not.toBeNull();
-  expect(wrapUpItem().textContent).toContain("Wrap up");
-});
-
-test("Wrap up sends the convention as an ordinary turn on the open session", async () => {
+test("the header opens send history without submitting or replacing the draft", async () => {
   const { container, socket, durable } = mount();
   await openFirstRow(container, socket);
-  fireEvent.click(menuButton());
+  fireEvent.change(message(), { target: { value: "Still drafting" } });
+  expect(screen.queryByLabelText("Session actions")).toBeNull();
+  const tools = screen.getByRole("button", { name: "Send history" });
+  expect(tools.closest(".conversation-header")).not.toBeNull();
+  const panel = document.getElementById(tools.getAttribute("aria-controls") ?? "");
+  expect(panel?.hidden).toBe(true);
+  fireEvent.click(tools);
+  expect(tools.getAttribute("aria-expanded")).toBe("true");
+  expect(panel?.hidden).toBe(false);
+  expect(message().value).toBe("Still drafting");
+  expect(durable.submissions).toEqual([]);
+  expect(sentOf(socket, "turn.send")).toEqual([]);
+});
+
+test("an open session submits only the owner's explicit message", async () => {
+  const { container, socket, durable } = mount();
+  await openFirstRow(container, socket);
+  expect(screen.queryByLabelText("Session actions")).toBeNull();
+  fireEvent.change(message(), { target: { value: "Review my changes" } });
+  expect(durable.submissions).toEqual([]);
   await act(async () => {
-    fireEvent.click(wrapUpItem());
+    fireEvent.keyDown(message(), { key: "Enter" });
   });
   expect(sentOf(socket, "turn.send")).toEqual([]);
   expect(durable.submissions).toEqual([
@@ -144,33 +143,41 @@ test("Wrap up sends the convention as an ordinary turn on the open session", asy
       draft_revision: expect.any(Number),
     },
   ]);
-  expect([...durable.commands.values()][0]?.text).toBe(WRAP_UP_PROMPT);
-  // The menu closes behind it, like every other menu in this app.
-  expect(screen.queryByRole("menu")).toBeNull();
+  expect([...durable.commands.values()].map((command) => command.text)).toEqual([
+    "Review my changes",
+  ]);
+  expect(message().value).toBe("");
 });
 
-test("with nothing selected it starts a session and sends into that", async () => {
+test("with nothing selected, only Send opens a chat and submits the draft to it", async () => {
   const { socket, durable } = mount();
-  fireEvent.click(menuButton());
+  expect(screen.queryByLabelText("Session actions")).toBeNull();
+  fireEvent.change(message(), { target: { value: "Start a new review" } });
+  expect(sentOf(socket, "session.open")).toEqual([]);
+  expect(durable.submissions).toEqual([]);
   await act(async () => {
-    fireEvent.click(wrapUpItem());
+    fireEvent.click(screen.getByLabelText("Send"));
   });
   expect(sentOf(socket, "turn.send")).toEqual([]);
+  const opened = sentOf(socket, "session.open");
+  expect(opened).toHaveLength(1);
   const sends = [...durable.commands.values()];
   expect(sends).toHaveLength(1);
-  expect(sends[0]?.text).toBe(WRAP_UP_PROMPT);
-  expect(typeof sends[0]?.session_id).toBe("string");
+  expect(sends[0]?.text).toBe("Start a new review");
+  expect(opened[0]).toMatchObject({ session_id: sends[0]?.session_id });
 });
 
-test("while another VIKI holds the vault the item refuses and names who to finish first", async () => {
+test("another session is named without offering to commit its unfinished work", async () => {
   const { container, socket, durable } = mount();
   await openFirstRow(container, socket);
+  fireEvent.change(message(), { target: { value: "Keep this draft" } });
   vaultSessions(socket, [other()]);
-  fireEvent.click(menuButton());
-  const item = wrapUpItem();
-  expect(item.disabled).toBe(true);
-  expect(item.title).toContain("VS Code: retro H1–H4");
-  fireEvent.click(item);
+  expect(container.querySelector(".vault-banner")?.textContent).toBe(
+    "Also using this vault: retro H1–H4",
+  );
+  expect(screen.queryByLabelText("Session actions")).toBeNull();
+  expect(screen.queryByText(/Wrap up/)).toBeNull();
+  expect(message().value).toBe("Keep this draft");
   expect(sentOf(socket, "turn.send")).toEqual([]);
   expect(durable.submissions).toEqual([]);
 });

@@ -243,6 +243,30 @@ describe("ProfilesView", () => {
     expect(screen.queryByText(new RegExp(note))).toBeNull();
   });
 
+  it("opens only the saved role as editable Codex context from Bot settings", async () => {
+    const source = definition();
+    source.document.instructions = "Review the acceptance criteria.";
+    source.document.runtime.model = "a-pinned-model";
+    const onCodexRole = vi.fn();
+    render(
+      <ProfilesView
+        api={api({ get: vi.fn(async () => source) })}
+        botSettings
+        initialSelectedId={A}
+        onCodexRole={onCodexRole}
+      />,
+    );
+    await settle();
+    expect(screen.queryByText("Try it in a chat")).toBeNull();
+    expect(screen.queryByText("Advanced")).toBeNull();
+    expect(screen.queryByText(/Profile ID:/)).toBeNull();
+    fireEvent.click(screen.getByText("Use this role in Codex"));
+    fireEvent.click(screen.getByRole("button", { name: "Open Codex chat" }));
+    expect(onCodexRole).toHaveBeenCalledWith(
+      "Role: Alpha\n\nSynthetic purpose\n\nReview the acceptance criteria.",
+    );
+  });
+
   it("preselects the profile named by initialSelectedId", async () => {
     const profiles = api({ list: vi.fn(async () => [summary(A, "Alpha"), summary(B, "Beta")]) });
     render(<ProfilesView api={profiles} initialSelectedId={B} />);
@@ -425,7 +449,7 @@ describe("ProfilesView", () => {
     const overview = screen.getByRole("region", { name: "Profile overview" });
     const look = screen.getByRole("region", { name: "Look" });
     const intro = container.querySelector(".bot-settings-catalog-head .page-intro");
-    if (!intro) throw new Error("Bot settings catalog intro is missing");
+    expect(intro).toBeNull();
     const catalog = screen.getByRole("heading", { name: "Profiles", level: 2 });
     const list = screen.getByRole("navigation", { name: "Active profiles" });
     const color = screen.getByRole("group", { name: "Bot color" });
@@ -435,8 +459,7 @@ describe("ProfilesView", () => {
     expect(follows(title, overview)).toBe(true);
     expect(follows(overview, look)).toBe(true);
     expect(follows(look, catalog)).toBe(true);
-    expect(follows(catalog, intro)).toBe(true);
-    expect(follows(intro, list)).toBe(true);
+    expect(follows(catalog, list)).toBe(true);
     expect(follows(list, color)).toBe(true);
     expect(screen.getByRole("button", { name: "New profile" })).toBeTruthy();
     expect(screen.getByLabelText("Show archived")).toBeTruthy();

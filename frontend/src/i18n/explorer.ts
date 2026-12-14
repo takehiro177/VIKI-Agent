@@ -15,7 +15,6 @@ export const catalog = defineCatalog({
     "explorer.changed_only": "Changed only",
     "explorer.legend.mine": "changed in this chat",
     "explorer.legend.read": "read",
-    "explorer.legend.git": "M A = git",
     "explorer.hint": "Click previews a file as a tab. Double-click keeps it.",
     "explorer.letter.renamed": "Renamed",
     "explorer.mine": "Changed in this chat",

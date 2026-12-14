@@ -308,6 +308,9 @@ class PreviewService:
         part = preview.buffer.read(after)
         return view, part, view.ended_at is not None and part.next == preview.buffer.end
 
+    def has_live_work(self) -> bool:
+        return any(p.ended_at is None for p in self._previews.values())
+
     def in_worktree(self, worktree_id: str) -> bool:
         """Whether a live or reserved preview uses the worktree (the removal's `in_use`); it
         answers on every OS, since the removal asks everywhere."""

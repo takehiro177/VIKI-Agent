@@ -146,7 +146,7 @@ describe("the first run is a three-step setup guide", () => {
           login_pending: false,
         }),
       ),
-      weeklyLimit: vi.fn(async () => null),
+      limits: vi.fn(async () => ({ five_hour_limit: null, weekly_limit: null })),
       startLogin: vi.fn(async () => {
         state = "ready";
       }),

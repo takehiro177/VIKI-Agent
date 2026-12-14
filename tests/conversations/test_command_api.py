@@ -20,6 +20,7 @@ from starlette.types import Message, Scope
 from tests.conversations.test_session import GatedDriver
 from viki_agent.catalog import Catalog
 from viki_agent.config import Config
+from viki_agent.conversations import command_runtime
 from viki_agent.conversations import commands as commands_module
 from viki_agent.conversations.command_runtime import CommandRunner
 from viki_agent.conversations.commands import CommandInput, CommandService
@@ -1023,3 +1024,134 @@ async def test_turn_running_and_storage_busy_answer_different_statuses(
     assert storage_locked.json()["error"]["code"] == "busy"
     monkeypatch.undo()
     assert app.state.commands.service.list().commands == []
+
+
+def continuation_pair(manager, drafts, text="What should we change?"):
+    source = manager.open(ASSET)
+    source.provider = "codex"
+    target = manager.create(SID)
+    draft = drafts.save(SID, 0, text)
+    return (
+        source,
+        target,
+        {
+            "command_id": CID,
+            "session_id": SID,
+            "generation": target.generation,
+            "draft_revision": draft.revision,
+            "continuation": {
+                "session_id": source.session_id,
+                "generation": source.generation,
+                "provider": "codex",
+                "messages": [{"user": "Review the summary.", "assistant": "Three tasks remain."}],
+            },
+        },
+    )
+
+
+async def test_continuation_is_quoted_once_and_not_in_saved_message(rig) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    _, _, body = continuation_pair(manager, drafts)
+    assert (await client.post(PATH, headers=WRITE, json=body)).status_code == 400
+    for query in ("?continue=0", "?continue=1&continue=1", "?continue=1&extra=1"):
+        assert (await client.post(PATH + query, headers=WRITE, json=body)).status_code == 400
+    first = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+    assert first.status_code == 202
+    await settle(app.state.commands)
+    assert (await client.post(PATH + "?continue=1", headers=WRITE, json=body)).status_code == 200
+    sent = [call for call in drivers[0].calls if call.startswith("send ")]
+    assert len(sent) == 1
+    assert sent[0].startswith("send What should we change?")
+    assert sent[0].count("Three tasks remain.") == 1 and ASSET not in sent[0]
+    sealed = await client.get(PATH + "/" + CID + "/submission", headers=AUTH)
+    assert sealed.json()["text"] == "What should we change?"
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["stale", "closed", "same", "profile", "resume", "multi", "slash", "malformed", "too_long"],
+)
+async def test_continuation_refuses_before_consuming_draft(rig, case) -> None:
+    _, client, _, manager, drivers, drafts = rig
+    text = "/clear" if case == "slash" else "Follow up"
+    source, target, body = continuation_pair(manager, drafts, text)
+    if case == "stale":
+        body["continuation"]["generation"] = str(uuid.uuid4())
+    elif case == "closed":
+        await manager.close(ASSET)
+    elif case == "same":
+        source.provider = "claude"
+        body["continuation"]["provider"] = "claude"
+    elif case == "profile":
+        source._profile = True
+    elif case == "resume":
+        target._resumed_codex = True
+    elif case == "multi":
+
+        async def extra(sid):
+            return "restricted context" if sid == ASSET else None
+
+        manager._root_context = extra
+    elif case == "malformed":
+        body["continuation"]["messages"][0]["tool"] = "extra"
+    elif case == "too_long":
+        body["continuation"]["messages"][0]["user"] = "x" * 1601
+    result = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+    assert result.status_code in {400, 404, 409}
+    assert drafts.get(SID).text == text
+    assert not any(call.startswith("send ") for driver in drivers for call in driver.calls)
+
+
+async def test_continuation_rejects_replay_truncation_before_consuming_the_draft(rig) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    _, _, body = continuation_pair(manager, drafts, "a" * 16200)
+    response = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+    assert response.status_code == 400
+    assert app.state.commands.service.list().commands == []
+    assert not drivers
+
+
+async def test_continuation_reports_a_prompt_dispatch_refusal(rig, monkeypatch) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    _, target, body = continuation_pair(manager, drafts)
+    monkeypatch.setattr(command_runtime, "CONTINUATION_RECEIPT_WAIT_S", 30)
+
+    async def refuse(**kwargs):
+        return False
+
+    monkeypatch.setattr(target, "_start", refuse)
+    response = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+    await settle(app.state.commands)
+    assert response.status_code == 202
+    assert not drivers
+    assert response.json()["state"] == "not_dispatched"
+    assert app.state.commands.service.get(CID).state == "not_dispatched"
+
+
+async def test_slow_continuation_returns_accepted_without_cancelling_or_resending(
+    rig, monkeypatch
+) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    _, _, body = continuation_pair(manager, drafts)
+    sent, release = asyncio.Event(), asyncio.Event()
+    original_send = Driver.send
+
+    async def held_send(self, text):
+        await original_send(self, text)
+        sent.set()
+        await release.wait()
+
+    monkeypatch.setattr(command_runtime, "CONTINUATION_RECEIPT_WAIT_S", 0)
+    monkeypatch.setattr(Driver, "send", held_send)
+    try:
+        async with asyncio.timeout(30):
+            response = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+            assert response.status_code == 202 and response.json()["state"] == "accepted"
+            await sent.wait()
+            retry = await client.post(PATH + "?continue=1", headers=WRITE, json=body)
+            assert retry.status_code == 200 and retry.json()["state"] == "dispatching"
+    finally:
+        release.set()
+    await settle(app.state.commands)
+    assert app.state.commands.service.get(CID).reason == "native_unconfirmed"
+    assert len([entry for entry in drivers[0].calls if entry.startswith("send ")]) == 1

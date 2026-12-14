@@ -148,6 +148,9 @@ class FakeDriver:
 
 
 class Rig:
+    # A newly created empty vault can still inherit these from a checkout containing tmp_path.
+    parent_markers = ("instructions_present", "git_present")
+
     def __init__(self, tmp_path: Path) -> None:
         self.data = tmp_path / "data"
         self.vault = tmp_path / "vault"
@@ -173,7 +176,7 @@ class Rig:
         )
         workspace, _ = self.workspaces.register_existing(ident(), str(self.vault))
         self.workspace_id = workspace.workspace_id
-        self.workspaces.select(ident(), workspace.workspace_id)
+        self.workspaces.select(ident(), workspace.workspace_id, acknowledged=self.parent_markers)
         self.settings = SettingsService(
             self.state.store,
             provider_defaults=lambda: Prefs(),
@@ -743,7 +746,7 @@ def mcp_rig(tmp_path: Path) -> Rig:
     """A Rig whose profile lists one app server (revision 2) in an ordinary workspace."""
     rig = Rig(tmp_path)
     ProfileService(rig.state.store).revise(rig.profile_id, ident(), 1, with_servers(_server()))
-    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "ordinary", [])
+    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "ordinary", rig.parent_markers)
     return rig
 
 

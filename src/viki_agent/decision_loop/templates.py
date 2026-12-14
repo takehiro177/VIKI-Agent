@@ -829,7 +829,7 @@ _CHAT_WAITING_WHAT: Mapping[str, str] = {
 _CHAT_WAITING_WHY = "Claude Code pauses that chat until you answer."
 _SEND_UNCERTAIN_SENTENCES = (
     "A message you sent may not have reached Claude Code.",
-    "Check the chat before you send it again; Drafts and send history keeps its text.",
+    "Check the chat before resending. Find the message in Send history.",
 )
 _MCP_CONTEXT_WHY = (
     "Its loaded tools take a tenth or more of that chat's context. Turn it off with the "

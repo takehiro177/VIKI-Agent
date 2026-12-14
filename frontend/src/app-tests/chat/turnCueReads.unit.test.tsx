@@ -112,7 +112,7 @@ async function mount() {
   return { ...fake, get, limits };
 }
 
-test("the context page and the plan meter read once when a reply lands, never on older history or a started turn", async () => {
+test("the context page updates when a reply lands and the hidden plan meter stays idle", async () => {
   const app = await mount();
   const more = app.socket.sent.find(
     (item) => item.type === "history.more" && item.session_id === CHAT,
@@ -161,11 +161,11 @@ test("the context page and the plan meter read once when a reply lands, never on
   expect(app.get).toHaveBeenCalledTimes(contextBefore);
   expect(app.limits).toHaveBeenCalledTimes(limitsBefore);
 
-  // (c) its finish is the cue: one more read each.
+  // Only the visible context page refreshes when the turn ends.
   act(() => app.socket.receive(turnDone(5)));
   await settled();
   expect(app.get).toHaveBeenCalledTimes(contextBefore + 1);
-  expect(app.limits).toHaveBeenCalledTimes(limitsBefore + 1);
+  expect(app.limits).toHaveBeenCalledTimes(limitsBefore);
 });
 
 test("the plan meter reads once on a switch between two chats that have no live reply", async () => {

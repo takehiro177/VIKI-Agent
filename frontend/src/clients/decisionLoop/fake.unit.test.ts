@@ -136,6 +136,7 @@ const DATA_EVIDENCE: Shape = arrayOf({
   "session_id?": "uuid",
 });
 const DATA_DECISION_ROW: Shape = {
+  context: "string",
   id: "uuid",
   at: "stamp",
   entry: oneOf(["decision", "report"]),
@@ -146,6 +147,7 @@ const DATA_DECISION_ROW: Shape = {
   kept: orNull(oneOf(["open_suggestion"])),
 };
 const DATA_SUGGESTION_ROW: Shape = {
+  context: "string",
   id: "hex64",
   at: "stamp",
   created_at: "stamp",
@@ -200,6 +202,7 @@ const VIEWS: Record<string, Shape> = {
     },
     muted: arrayOf(oneOf(CANDIDATES)),
     held_back: arrayOf({
+      context: "string",
       episode_id: "uuid",
       created_at: "stamp",
       candidate: oneOf(CANDIDATES),

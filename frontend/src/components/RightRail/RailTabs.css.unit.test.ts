@@ -9,18 +9,13 @@ test("the tab row's parent is a size container, so the tabs follow the sidebar's
   expect(ruleIn(railCss, ".right-rail-workspace")).toMatch(/container-type:\s*inline-size/);
 });
 
-test("below 293px of sidebar the tabs narrow their padding and the row its gap", () => {
-  // Four labels measure 159.5px at 13px IBM Plex Sans; the default 28px of padding per tab
-  // plus 3 gaps of 4px needs 283.5px, more than the 287px row at a 320px sidebar leaves room for
-  // with a margin, and far more than the 207px row at 240px.
-  const block = tabsCss.slice(tabsCss.indexOf("@container (max-width: 292px)"));
-  expect(block).toMatch(/\.rail-tabs\s*\{[^}]*gap:\s*2px/);
-  expect(block).toMatch(/\.rail-tab\.btn\s*\{[^}]*padding:\s*0 8px/);
+test("the icons stay visible when labels no longer fit", () => {
+  const block = tabsCss.slice(tabsCss.indexOf("@container (max-width: 345px)"));
+  expect(block).toMatch(/\.rail-tab-label\s*\{[^}]*display:\s*none/);
 });
 
-test("below 239px of row the padding narrows once more so the row fits the 240px sidebar", () => {
-  const block = tabsCss.slice(tabsCss.indexOf("@container (max-width: 238px)"));
-  expect(block).toMatch(/\.rail-tab\.btn\s*\{[^}]*padding:\s*0 4px/);
+test("tabs keep room for their icon and mark", () => {
+  expect(ruleIn(tabsCss, ".rail-tabs .rail-tab.btn")).toContain("height: 36px");
 });
 
 test("a marked tab adds at most the 9.5px the 240px row has to spare", () => {

@@ -481,7 +481,7 @@ export function LauncherPanel({
       >
         <header className="dloop-panel-header">
           <div className="dloop-panel-heading">
-            <h2 className="dloop-panel-title">VIKI</h2>
+            <h2 className="dloop-panel-title">Decision</h2>
             <div className="dloop-panel-menu-wrap" ref={menuWrapRef}>
               <button
                 type="button"
@@ -516,6 +516,24 @@ export function LauncherPanel({
                 </div>
               ) : null}
             </div>
+            {full && (
+              <button
+                type="button"
+                className="btn txt sm dloop-panel-close"
+                aria-label="Close Decision"
+                onClick={onClose}
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <path
+                    d="M4 4l8 8m0-8-8 8"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
+            )}
           </div>
           <p className="dloop-panel-status">{statusLine(view, nowMs)}</p>
           {view.state === "off" ? (

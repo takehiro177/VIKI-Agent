@@ -20,7 +20,7 @@ from viki_agent.domain import SCRATCH_WORKSPACE_ID
 from viki_agent.messaging.bot_memory import app_memory_area
 from viki_agent.messaging.bot_memory_api import BotMemoryArea, bot_memory_routes
 from viki_agent.state import AppState, Prefs
-from viki_agent.vaults.vault import MAX_NOTE_BYTES
+from viki_agent.vaults.vault import MAX_NOTE_BYTES, VaultError
 from viki_agent.workspaces import WorkspaceService
 
 AUTH = {"Authorization": "Bearer secret"}
@@ -312,10 +312,10 @@ def test_a_note_over_the_cap_is_413_and_a_read_note_can_be_renamed_at_once(rig: 
         assert rig.metadata(client, [f"{BOT}/renamed.md"]).status_code == 200
 
 
-def test_open_target_names_only_a_readable_note_in_the_area(rig: Rig) -> None:
-    path = rig.write(f"{BOT}/MEMORY.md", INDEX.encode())
+def test_read_requires_a_readable_note_in_the_area(rig: Rig) -> None:
+    rig.write(f"{BOT}/MEMORY.md", INDEX.encode())
     area = BotMemoryArea(rig.spaces, rig.data)
-    assert area.open_target(rig.vault_id, f"{BOT}/MEMORY.md") == path.resolve()
+    assert area.read(rig.vault_id, f"{BOT}/MEMORY.md").ref == f"{BOT}/MEMORY.md"
     for workspace_id, ref in (
         (rig.vault_id, f"{BOT}/gone.md"),
         (rig.vault_id, f"{BOT}/../{BOT}/MEMORY.md"),
@@ -323,7 +323,8 @@ def test_open_target_names_only_a_readable_note_in_the_area(rig: Rig) -> None:
         (rig.code_id, f"{BOT}/MEMORY.md"),
         ("x" * 36, f"{BOT}/MEMORY.md"),
     ):
-        assert area.open_target(workspace_id, ref) is None
+        with pytest.raises(VaultError):
+            area.read(workspace_id, ref)
 
 
 def test_exports_carry_no_memory_text(tmp_path: Path) -> None:

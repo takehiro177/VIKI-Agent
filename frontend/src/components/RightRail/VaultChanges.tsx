@@ -97,7 +97,8 @@ export function VaultChanges({
 }): ReactElement | null {
   const read = vaultRows(changes, mine);
   if (dirty === null || dirty <= 0 || read === null || read.rows.length === 0) return null;
-  const { rows } = read;
+  // Keep this chat's work visible even if other changes fill the first five rows.
+  const rows = read.rows.sort((a, b) => Number(b.mine) - Number(a.mine));
   const commitAt = git.committed_at ? Date.parse(git.committed_at) : Number.NaN;
   const lastCommit =
     git.branch !== "" && !Number.isNaN(commitAt)

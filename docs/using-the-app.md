@@ -108,9 +108,15 @@ Codex uses that model's default.
 
 Open an existing chat from the sidebar to resume its history on the same agent. To change
 agents, open the agent menu and choose **Continue with Codex** or **Continue with Claude
-Code**. VIKI opens a new draft with recent messages for you to review and edit before
-sending. Each conversation has its own history. A Codex project chat uses one trusted
-project or worktree. Bots, profiles, and routine runs use Claude Code.
+Code**. Your draft stays as you typed it. You can change your mind before you send.
+On the next **Send**, VIKI passes up to six recent completed exchanges as background
+to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
+VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs
+short. If even the most recent exchange will not fit, shorten your new message.
+In a writable vault, switching from Claude Code's **Accept edits** to Codex starts in **Manual**.
+The first message after a switch must be plain text. Finish the active turn and handle any
+pending approvals before switching. Both agents must use the same vault or single project
+checkout. Each keeps its own native history. Bots, profiles, and routine runs use Claude Code.
 
 ### Send a message
 
@@ -134,17 +140,21 @@ The chat header shows the controls for the selected agent.
 - **Profile chats:** a profile chat keeps the mode its profile sets.
 - **Running agents:** while a Claude Code chat's agents run, its header shows how many. Select
   that to see their runs in the VIKI panel.
-- In a Codex chat, **Ask to edit** means the chat can request Markdown saves in an ordinary
-  vault. **Read-only** means Codex has read-only access. **Vault write** and **Project write**
-  mean native write access is active in that protected vault or trusted project or worktree.
-  **Host approval** appears when Codex can ask to run commands with your account's access.
+- New Codex chats in an ordinary writable vault start in **Auto**. Change the mode between
+  turns. **Manual** asks you to review each note change. **Plan** lets Codex investigate and
+  propose a plan with the note editor disabled. Reopening the chat keeps its saved mode.
+- **Read-only** means Codex has read-only access. **Vault write** and **Project write** mean
+  native write access is active in that protected vault or trusted project or worktree.
+  **Host approval** appears when Codex can ask to run a command with your account’s access.
 
 ### Review a Codex vault edit
 
-Ask Codex to create or edit a Markdown note in an ordinary writable vault. The permission card shows
-the exact path and text for review. Choose **Allow once** to save that change or **Deny** to
-decline it. VIKI checks that the note is still in the state you reviewed before saving. A save
-can fail if the note changes on disk first.
+Ask Codex to create or edit a Markdown note in an ordinary writable vault. **Auto** saves
+ordinary notes directly through VIKI. It still asks you to review skills, hidden paths and
+memory files. **Manual** shows a card with the exact path and text for every note change.
+Choose **Allow once** to save that change or **Deny** to decline it. In either mode VIKI
+checks that the file has not changed on disk since the edit was prepared. Codex's shell
+commands stay read-only.
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md` and
 review the save. Mention `$<name>` in a Codex message to use the skill. A skill with scripts
@@ -168,8 +178,8 @@ command in the chat. Choose **Allow once** or **Deny**. An approved host command
 OS account's GitHub sign-in, remote Git, Docker and development services.
 
 Clear **Ask for host access** to stop a running turn and return to the restricted defaults
-on the next send. The choice lasts while the chat is open. Return to **Ask to edit** to review
-individual vault note saves through VIKI.
+on the next send. The choice lasts while the chat is open. In a writable vault, your saved note mode returns.
+Choose **Manual** to review individual note saves.
 
 ### Send while a reply runs
 
@@ -190,8 +200,8 @@ A profile chat steers too, only on Claude Code 2.1.281 or 2.1.332. On
 any other version, newer ones included, its message stays in the box with a note.
 
 > [!IMPORTANT]
-> After an error, stop, disconnect, window close or restart, check **Drafts and send history**
-> before sending again. Use the recovery controls to reopen a failed chat or send a draft again.
+> After an error, stop, disconnect, window close or restart, check **Send history**
+> in the chat header’s search panel before resending. **Restore text** opens the message for review.
 
 ### Activity and colors
 
@@ -255,17 +265,22 @@ while a reply runs, and **Close session**.
 Below 800 px wide, where the list is a drawer, the top bar's button for it shows a dot and how many
 rows wait for you (`frontend/src/state/liveNow.ts` `liveNowOf`).
 
-### Drafts, attachments and turn actions
+### Attachments and turn actions
 
-Paste or drop an image onto the message box to attach it. A draft's save status tells you whether
-its text and attachment reference reached local app storage.
+Use the plus button or drop a document on the message box. Select **Insert into message** to
+review its text before sending to Claude Code or Codex. Markdown and other text files use UTF-8.
+VIKI can also extract up to 256 KiB of text from DOCX, PPTX and simple text PDFs up to 10 MiB.
+Extraction runs locally and can miss text or change the reading order. It omits images, layout
+and scanned pages. Convert DOC and PPT files to a supported format first.
+
+A Claude Code chat also accepts images. VIKI saves in-progress messages locally. It shows a
+warning if your changes cannot be saved.
 
 > [!WARNING]
 > If saving fails, keep the window open and copy important text elsewhere before closing it.
 
 - **Dictation:** when available, puts recognized words into the box for review. It does not send
   them.
-- **Read aloud:** a finished reply can offer it when the browser has a local speech voice.
 - **More actions (⋯):** under each finished turn, holds **Quote into draft**,
   **New chat with this turn**, **Edit in a new chat** and **Select for export**. A selected turn
   shows Selected for export.
@@ -274,7 +289,7 @@ its text and attachment reference reached local app storage.
 
 ### Read replies aloud
 
-In **Settings › Chat**, **Read replies aloud with** chooses how a finished reply is read aloud:
+Use **Settings › Chat** to choose how hands-free conversations read replies aloud.
 
 - **System voices:** this computer's own.
 - **Natural voices:** a voice pack VIKI installs, on Windows PCs with an NVIDIA graphics card.
@@ -350,8 +365,8 @@ Qwen voices in Voicebox take model size 0.6B or 1.7B; 0.6B suits a GPU with 8 GB
 
 #### Fallback to a system voice
 
-**Read aloud** on a reply speaks through the chosen engine for a language it covers. It falls back
-to a system voice:
+Hands-free playback uses the chosen engine for supported languages. It falls back
+to a system voice in these cases.
 
 - when one is installed for a language the engine does not cover
 - when natural voices or Voicebox cannot answer
@@ -467,8 +482,8 @@ and the card says so; a card whose text runs past its box says that part of it i
 a tool VIKI Agent has no summary for, such as an MCP tool, the card lists every argument, and says so
 first when they were shortened to fit.
 
-Claude Code's mode, rules and hooks can settle tool calls without an app card. Each Codex
-vault edit needs your approval in the chat.
+Claude Code's mode, rules and hooks can settle tool calls without an app card. Codex's
+**Auto** mode can save ordinary notes without a card.
 
 #### Proposal cards
 
@@ -484,7 +499,11 @@ Retros run in a chat: ask VIKI for `/retro` and answer its proposals there.
 
 ### MCP servers
 
-The chat bar's **MCP** button opens the **MCP servers** dialog for the current chat. The dialog
+In **Connectors**, expand an MCP server to see the tool names it reports. You can also
+see the skills available to this chat. For Codex, this is a read-only view of the current
+thread and folder. Missing inventory appears as unavailable.
+
+In a Claude Code chat, the chat bar's **MCP** button opens the **MCP servers** dialog for the current chat. The dialog
 opens above the chat bar; press **Esc** or click outside it to close it.
 
 - **On or off:** switch a server on or off there. A server shown as **Won't start** offers **Retry**.
@@ -868,8 +887,8 @@ you added; its **Worktrees** are the separate working folders VIKI Agent makes f
 main button.
 
 **Add project…** on **Projects** opens a dialog over the view. Pick a folder with your system's
-folder picker (`Ctrl` (⌘ on macOS) or `Shift` selects several at once) or type a path instead; an
-untrusted folder then offers **Trust…**. **Browse…** opens the same picker beside a folder field,
+folder picker (use `Ctrl`, `⌘` or `Shift` for multiple selection where available).
+For an untrusted folder, select **Trust…** after reviewing it. **Browse…** opens the same picker beside a folder field,
 such as a new vault's parent folder or an export, backup or restore destination.
 
 Each project shows **Trusted** or **Not trusted**. Until you trust one, VIKI Agent starts no
@@ -908,7 +927,7 @@ Select a project's name, then **Settings**. It holds:
   change, it waits for your **Apply**. **Remove from list…** also drops it.
 - **Claude account:** new chats in this project run on the account chosen here, unless the chat or
   its Bot chooses another.
-- **Open in VS Code** and **Remove from list…**. **Remove from list…** asks you to confirm and
+- **Remove from list…** asks you to confirm and
   leaves nothing on disk changed.
 
 > [!WARNING]
@@ -1007,8 +1026,7 @@ tree and quick open; a file opens read-only), **Issues** and **Settings** (see
 A worktree's page shows its stage, one line of why, the main button, its branch and base, and the
 chats there with **New chat**. Its tabs are **Changes**, **Checks**, **Pull request** and
 **Previews**. **⋯ More** has **Open terminal**, **Copy path**, **Update from base**, **Abort merge…** (while a
-merge is stopped) and **Remove worktree…**, and **Open in VS Code**, which opens the worktree's
-folder once it is ready. A Bot's worktree has no **Open in VS Code**.
+merge is stopped) and **Remove worktree…**.
 
 #### Changes, ahead and behind
 
@@ -1146,9 +1164,13 @@ on screen and the window is visible; after a failed read the app waits longer, a
 at once. Reads use your own `gh`, and the card says so when `gh` is missing or signed out. Nothing
 is written to GitHub from here. The tab's name carries a mark while the stage is **Needs you**. The project's Git status is read when the tab shows and after a reply; in a main-checkout chat the project's pull requests are read then too.
 
-For a plain vault chat, the **Work** tab shows the tiles, then **Uncommitted changes**: the notes
-and files changed since the last commit, with a letter per row, a dot on those **Changed in this
-chat**, five rows then **Show all**. A note opens in **Vault**, a folder opens the folder, and a
+In a vault chat, **Work** opens the active vault or its inbox and shows three folder counts.
+A dash means the count is unavailable. **Notes in this chat** links to up to three notes,
+starting with recent edits and then recent reads. The **Files** tab has the full list.
+
+**Uncommitted changes** lists notes and files changed since the last commit, with this chat's
+changes first. A letter identifies each change and a dot marks **Changed in this chat**.
+**Show all** expands the first five rows. A note opens in **Vault**, a folder opens the folder, and a
 deleted note is not a link. The list holds at most 200 names. Names the app treats as private, such
 as `.env` files, keys and credentials, are counted but not listed, and a staged rename counts as two
 changes. The list appears only when the vault folder is the top of its own Git repository; otherwise
@@ -1878,8 +1900,8 @@ of the vault that works its owner seat, shows **Start**.
 
 **Vault cards.** A todo or working card with no `project/<slug>` tag, and a Bot of the vault that
 works its owner seat, shows **Start**. It opens that Bot's task chat in the vault, with no
-worktree. In a vault with **Bots work on their own** on (**Settings › Vault**, on by default), a vault card
-starts by itself under the same rules, and its chats run in auto mode.
+worktree. Vault cards start automatically in eligible vaults under the same rules. VIKI
+respects previous opt-outs. The task, check and fix chats run in auto mode.
 
 In a project with **Bots work on their own** on (project **Settings**), the card's Engineer,
 Checker and fix sessions run in auto mode: Claude Code's auto mode decides most of their commands
@@ -2006,11 +2028,12 @@ The status bar starts with the Git chip, which shows your vault's branch and sta
 
 - **Clicking the chip:** shows the repository, branch, HEAD and last commit. A project's changes
   are on the chat's **Work** tab and on its worktree page in **Projects**.
-- The status bar shows the selected agent's reported usage. In a Codex chat, it shows the
-  weekly window when Codex reports one and includes the reset time when available. It also
-  shows notices such as missing Git.
+- Claude Code and Codex can each report the percentage used in a five-hour window and a weekly
+  window. The status bar shows the selected agent's readings and each available reset time in
+  local time. A dash means the percentage is unavailable. The bar also shows notices such as
+  missing Git.
 
-While the right panel is off screen or its **Work** tab is not selected, the status bar also shows the note counts.
+Open **Work** in the right panel for note counts.
 
 App readiness and the Claude Code version are in **Settings › Diagnostics**.
 
@@ -2074,13 +2097,10 @@ the note or chat behind it, and its own actions.
 
 #### Message VIKI
 
-At the panel's foot sits VIKI's own chat, a **Message VIKI** box kept separate from your regular
-chats.
-
-- **New conversation:** clears it.
-- **Open in main window:** continues the same chat there.
-- **With dictation available:** it also offers the microphone and the round **Hands-free** button.
-  Opening the panel ends a voice conversation running in your main chat.
+Ask **Message VIKI** which suggestions need attention or type “Fewer nudges” to review a
+change to your reminder limit. Select **Apply change** to save it. The panel keeps this
+local Decision conversation while you work in the same vault and window. With dictation
+available, **Hands-free** lets you ask out loud.
 
 ### Decision settings
 

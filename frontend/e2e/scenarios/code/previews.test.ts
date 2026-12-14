@@ -196,7 +196,7 @@ test.runIf(WINDOWS)(
     writeFileSync(join(WORKTREE, "a.txt"), "changed\n", "utf-8");
     await worktree.getByRole("tab", { name: "Changes", exact: true }).click();
     const entry = page.locator(".review-entry", { hasText: "a.txt" });
-    await entry.locator(".chip", { hasText: /^Modified$/ }).waitFor();
+    await entry.getByTitle("Modified", { exact: true }).waitFor();
     await entry.locator("button.review-path-button").click();
     await waitForText(page, ".review-view .code-diff", "changed");
     const downloading = page.waitForEvent("download");

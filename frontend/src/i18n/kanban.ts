@@ -7,8 +7,6 @@ export const catalog = defineCatalog({
     "kanban.empty":
       "No cards yet. A card is a note directly in this vault's kanban/ folder with type: card, status: todo, working, blocked, review, done or cancelled, and an owner/<seat> tag.",
     "kanban.title": "Kanban",
-    "kanban.intro":
-      "Cards from this vault's kanban/ folder, by status. Answer what needs you on top; Bots move cards with /kanban. Select a card to open its note.",
     "kanban.loading": "Loading Kanban…",
     "kanban.error": "Kanban couldn't read the cards. It tries again on its own.",
     "kanban.coverage": "The vault listing may be incomplete, so some cards may be missing.",
@@ -47,6 +45,8 @@ export const catalog = defineCatalog({
     "kanban.card.done_of": "{done} of {total} done",
     "kanban.card.checker_pass": "Checker passed",
     "kanban.card.checker_fail": "Checker failed",
+    "kanban.card.reported_pass": "Card reports PASS",
+    "kanban.card.reported_fail": "Card reports FAIL",
     "kanban.card.waiting": "Waiting for {card}",
     "kanban.card.handed": "Handed to {bot}",
     "kanban.unread.unsupported": "The front matter uses a form Kanban cannot read.",
@@ -60,13 +60,12 @@ export const catalog = defineCatalog({
     "kanban.no_vault": "Open a vault to view Kanban.",
     "kanban.needs.title": "Needs you",
     "kanban.needs.title_count": "Needs you · {count}",
-    "kanban.needs.summary": "{blocked} blocked and {review} to review, oldest first",
-    "kanban.needs.summary_stopped":
-      "{blocked} blocked, {review} to review and {stopped} stopped, oldest first",
+    "kanban.needs.summary": "{blocked} blocked · {review} to review",
+    "kanban.needs.summary_stopped": "{blocked} blocked · {review} to review · {stopped} stopped",
     "kanban.needs.summary_asking":
-      "{blocked} blocked, {review} to review and {asking} waiting in a chat, oldest first",
+      "{asking} waiting in a chat · {blocked} blocked · {review} to review",
     "kanban.needs.summary_stopped_asking":
-      "{blocked} blocked, {review} to review, {stopped} stopped and {asking} waiting in a chat, oldest first",
+      "{asking} waiting in a chat · {blocked} blocked · {stopped} stopped · {review} to review",
     "kanban.needs.no_write":
       "This vault doesn't take saves from VIKI Agent, so answer in the card's note.",
     "kanban.needs.unread": "Kanban couldn't read this card's text. Open the card to answer.",
@@ -94,7 +93,23 @@ export const catalog = defineCatalog({
     "kanban.needs.review_as_is": "Review as is",
     "kanban.needs.cancel_card": "Cancel card",
     "kanban.needs.check_capped": "Checker failed this card three times. Decide what happens next.",
-    "kanban.needs.check_missing": "Checker ended without a verdict. Check the card yourself.",
+    "kanban.needs.check_missing": "Checker finished without a current result.",
+    "kanban.needs.check_eligible": "This handoff is eligible for a check. No run has started yet.",
+    "kanban.needs.fix_eligible": "The worker can try a fix. No fix has started yet.",
+    "kanban.needs.check_failed": "The check failed. Review the findings before closing.",
+    "kanban.needs.no_check": "No Checker result matches this handoff.",
+    "kanban.needs.no_criteria": "The card has no completion checklist.",
+    "kanban.needs.incomplete": "Some checklist items are still open.",
+    "kanban.needs.no_findings": "Checker recorded a verdict without supporting details.",
+    "kanban.needs.details": "Checklist and check notes",
+    "kanban.needs.unlinked": "The card says {verdict}. No matching check is available.",
+    "kanban.needs.no_question": "This card is blocked, but it doesn’t say what you need to decide.",
+    "kanban.needs.ask_recommendation": "Ask for a recommendation…",
+    "kanban.needs.clarify_note":
+      "Check what you can and record the results. If you still need me, ask one specific question and explain your recommendation and its effect.",
+    "kanban.needs.request_evidence": "Request evidence…",
+    "kanban.needs.evidence_request":
+      "Check each completion criterion and record what you tested and the result. Fix failures and check again. If you need my decision, explain the remaining gap and recommend a next step.",
     "kanban.needs.check_no_worker": "Checker failed this card, and no Bot works its seat.",
     "kanban.notice.saved": "Saved your answer on {title}.",
     "kanban.notice.undo": "Undo",
@@ -139,7 +154,7 @@ export const catalog = defineCatalog({
     "kanban.wake.check_unseated":
       "No Checker Bot is seated here: ask for the check as /kanban says when none is.",
     "kanban.wake.check_thread":
-      "Kanban: a card is ready for review. Check the card named on the next line, a JSON string, against its Done when list. Write your whole verdict under its ## Check in place of any earlier one, ending with one line Verdict: PASS or Verdict: FAIL, and change nothing else on the card. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
+      "A Kanban card is ready for review. The next line names it as a JSON string. Independently check each Done when item within your permissions. Replace only the contents of ## Check. For each item, record what you tested and the result or what prevented verification. Name any decision only the owner can make. End with Verdict: PASS only for a nonempty list you fully verified. Otherwise end with Verdict: FAIL. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
     "kanban.wake.fix_thread":
       "Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again. If a failed item is already met, leave the work as it is: put the proof under that item, then block the card with one question for me. Never push or open a pull request; VIKI Agent publishes from the card.\n{card}",
     "kanban.wake.resume_plain_thread":

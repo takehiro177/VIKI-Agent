@@ -59,7 +59,7 @@ The row **What VIKI sees** shows counts and only the lines that need you, each w
 - Kanban cards: a `blocked` card as a **Question**, a `review` card as **Ready for you**, and a card left `working` for a day or `todo` for three days as a **Report**.
 - Bot runs: a routine run that waits for your OK or your answer, as a **Question** with **Open session**. While **Start Bots' work** is not **Off**, also the runs VIKI started (with **Stop**), the seats it could start (with **Start**) and why it held a start back.
 - Vault, chats and bridges: stopped saves, deleted notes about to expire, a memory that cites a changed note, a chat whose card has waited five minutes or more, and a stopped messaging bridge, each with the place that answers it, such as **Open vault** or **Open chat**.
-- Projects: a trusted project whose uncommitted changes have sat for a day, with **Open in Code** and **Take a look**.
+- Projects: a trusted project whose uncommitted changes have sat for a day, with **Open project** and **Take a look**.
 - Second looks: a reply that finished a long or corrected task and edited notes, with **Take a second look**.
 - Project plans: a project with no changes for two weeks, or tasks three days overdue, with **Open note** and Plan next steps or Check these tasks.
 - Ideas: while the **Ideas** switch is on, a flagged item nothing else covers, after 30 minutes, gets a run with no tools that reads a short digest and may suggest next steps as an Idea card. Each step is a button, and nothing starts until you press one. **Last idea run**, in **Context & loadout**, shows the digest it read. Claude Code keeps its own transcript of each idea run, as for any session.
@@ -73,7 +73,7 @@ The start action, such as **Take a look**, shows while the grant is **Ask first*
 
 ## VIKI's chat
 
-At the bottom of the panel is VIKI's own chat, a **Message VIKI** box kept separate from your regular chats. **New conversation** clears it, and **Open in main window** continues that same chat there. With dictation available, the box also offers the microphone and the round **Hands-free** button (`Alt`+`T`). While talking to VIKI, the first `Esc` ends the conversation and keeps the panel open; the next `Esc` closes the panel.
+Use **Message VIKI** to ask “What's due?” or “What else?” about current suggestions. Try “Watch pull requests” or “Fewer nudges” to preview a change, then choose **Apply change** to save it. This conversation stays in the current window and clears when you switch vaults or reload. With dictation available, use **Hands-free** (`Alt`+`T`) to ask out loud. The first `Esc` ends hands-free mode and the next closes the panel.
 
 ## What leaves this computer
 

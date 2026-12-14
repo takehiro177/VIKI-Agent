@@ -801,3 +801,26 @@ def test_coverage_rows_and_oldest_at_count_every_vault(store: SessionStore) -> N
     assert result["coverage"]["sessions"] == 1
     assert (result["totals"]["calls"], result["totals"]["input"]) == (1, 5)
     assert [bot["bot_id"] for bot in result["bots"]] == [_id(101)]
+
+
+def test_work_scopes_by_vault_and_week_and_includes_cached_tokens(store: SessionStore) -> None:
+    now = datetime(2026, 11, 21, 9, tzinfo=UTC)
+    today = now.astimezone().date()
+    _seed(
+        store,
+        [_session_row(), _session_row(session_id=_id(2), workspace_id=_OTHER_WORKSPACE)],
+        [
+            _call_row(at=_local(today), input_tokens=2, output_tokens=7),
+            _call_row(at=_local(today), message_id="m1", agent=1, cache_read_tokens=11),
+            _call_row(at=_local(today - timedelta(days=6)), message_id="m2", cache_write_tokens=4),
+            _call_row(at=_local(today - timedelta(days=7)), message_id="m3", input_tokens=50),
+            _call_row(at=_local(today), session_id=_id(2), input_tokens=100),
+        ],
+    )
+    result = bot_usage_report.work(store, _WORKSPACE, now=now)
+    assert result["workspace_id"] == _WORKSPACE
+    assert result["dates"][-1] == today.isoformat()
+    assert result["omitted"] == 0
+    assert result["sessions"] == [
+        {"session_id": _id(1), "bot_id": _id(101), "days": [4, 0, 0, 0, 0, 0, 20]}
+    ]

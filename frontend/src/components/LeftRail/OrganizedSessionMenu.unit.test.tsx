@@ -42,7 +42,7 @@ test("unheld rows offer only implemented organization actions in order", () => {
 });
 
 test("held callbacks stay isolated from each other and from opening the row", () => {
-  const callbacks = { onFork: vi.fn(), onOpenTranscript: vi.fn(), onClose: vi.fn() };
+  const callbacks = { onFork: vi.fn(), onClose: vi.fn() };
   const values = props({ pinned: true, archived: true, ...callbacks });
   const onRow = vi.fn();
   render(
@@ -55,7 +55,6 @@ test("held callbacks stay isolated from each other and from opening the row", ()
     ["Rename…", values.onRename],
     ["Unpin", values.onPin],
     ["Fork", callbacks.onFork],
-    ["Open transcript in VS Code", callbacks.onOpenTranscript],
     ["Unarchive", values.onArchive],
     ["Close session", callbacks.onClose],
   ] as const;
@@ -265,7 +264,6 @@ test("every item carries exactly one mapped icon before its text", () => {
     onUnread: vi.fn(),
     onColor: vi.fn(),
     onFork: vi.fn(),
-    onOpenTranscript: vi.fn(),
     onExport: vi.fn(),
     newChatHere: { label: "New chat in this worktree", onSelect: vi.fn() },
     onClose: vi.fn(),
@@ -281,7 +279,6 @@ test("every item carries exactly one mapped icon before its text", () => {
     ["Color label", "color"],
     ["Copy ID", "copy"],
     ["Fork", "fork"],
-    ["Open transcript in VS Code", "transcript"],
     ["Select turns to export", "export"],
     ["New chat in this worktree", "newChat"],
     ["Archive", "archive"],

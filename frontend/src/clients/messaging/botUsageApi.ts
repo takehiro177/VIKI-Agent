@@ -108,7 +108,16 @@ export interface UsageTrace {
   omitted: number;
   calls: UsageCallRow[];
 }
+/** Seven local dates, oldest first. Entries count logged tokens including cache reads/writes. */
+export interface WorkUsage {
+  workspace_id: string;
+  dates: string[];
+  sessions: { session_id: string; bot_id: string; days: number[] }[];
+  omitted: number;
+}
+
 export interface BotUsageApi {
+  work?(signal?: AbortSignal): Promise<WorkUsage>;
   summary(days: UsageDays, signal?: AbortSignal): Promise<UsageSummary>;
   trace(sessionId: string, signal?: AbortSignal): Promise<UsageTrace>;
 }
@@ -509,6 +518,29 @@ export function createBotUsageApi(token: string, fetchImpl: typeof fetch = fetch
     }
   }
   return {
+    async work(signal) {
+      const { status, body } = await request(`${base}/summary/7?view=work`, signal);
+      if (
+        status !== 200 ||
+        !exact(body, ["workspace_id", "dates", "sessions", "omitted"]) ||
+        !uuid(body.workspace_id) ||
+        !datesArray(body.dates, 7) ||
+        !count(body.omitted) ||
+        !Array.isArray(body.sessions) ||
+        body.sessions.length > 512 ||
+        !body.sessions.every(
+          (row) =>
+            exact(row, ["session_id", "bot_id", "days"]) &&
+            uuid(row.session_id) &&
+            uuid(row.bot_id) &&
+            Array.isArray(row.days) &&
+            row.days.length === 7 &&
+            row.days.every(count),
+        )
+      )
+        return invalid("invalid_response");
+      return body as unknown as WorkUsage;
+    },
     async summary(days, signal) {
       if (!isDays(days)) return invalid("invalid_input");
       const { status, body } = await request(`${base}/summary/${days}`, signal);

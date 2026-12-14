@@ -12,17 +12,25 @@ VIKI Agent runs up to 30 sessions at once by default, including chats from eithe
 
 ## Resume a chat or change agents
 
-Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Review and edit the recent messages in the new draft, then send it. Each conversation keeps its own history.
+Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent completed exchanges with the selected agent in the same tab. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
+
+Open **Connectors** to see this chat's MCP servers and skills. Expand a server to inspect its tools. Codex reports the inventory for the active thread and folder.
 
 ## Send, steer and stop
 
 Type a message and press `Enter`. Press `Shift`+`Enter` for a new line or `↑` in an empty box to recall your last message. Both agents accept text and reviewed vault excerpts. In a Claude Code chat, type `/` to choose a command or skill, or paste or drop an image onto the chat bar.
 
-Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, send the next message after the reply finishes or you stop it. After an error, a stop or a restart, check **Drafts and send history** before sending again.
+Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, send the next message after the reply finishes or you stop it. After an error, a stop or a restart, check **Send history** before sending again.
+
+Open the search button in the chat header and expand **Send history** to check delivery or recover the message text. Restoring text opens it in a new message box.
+
+## Add files
+
+Choose the plus button, drop a file or paste it. Select **Insert into message** to add the text of a Markdown or plain text file. For a DOCX, PPTX or text PDF up to 10 MiB, VIKI extracts a text excerpt locally. Check the words and reading order before sending. Images, layout, scanned pages and some PDF fonts cannot be recovered. For an older DOC or PPT, export to DOCX, PPTX or plain text first. Both Claude Code and Codex receive only the text you send.
 
 ## Review changes and check usage
 
-Expand a tool group to inspect the agent's activity. When the chat asks for permission, review the request and choose **Allow once** or **Deny**. In an ordinary writable vault, **Ask to edit** means Codex can request a Markdown save. Check the path and the proposed text in the conversation.
+Expand a tool group to inspect the agent's activity. New Codex chats in an ordinary writable vault start in **Auto**, which saves ordinary notes without a prompt. Choose **Manual** to review every change or **Plan** to turn off note edits. When the chat asks for permission, check the path and proposed text, then choose **Allow once** or **Deny**.
 
 Codex shows **Thinking** during a reasoning step and keeps an expandable **Thought** when Codex supplies a summary. Its tool rows identify reads, file listings, and searches when Codex recognizes the command. Expand a finished row to see the command and available output, the changed paths and diff, or the MCP result.
 
@@ -30,15 +38,15 @@ In a registered protected vault, open the Codex chat's **Read-only** chip and se
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, review the save, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 
-In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. The status bar shows a weekly usage figure and reset time when Codex reports them.
+In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. The status bar shows the five-hour and weekly percentages used and the local reset times that each agent reports.
 
 ## Reply actions
 
-**Copy** and **Read aloud** sit on each reply. Under a finished turn, **More actions** (⋯) offers **Quote into draft**, **New chat with this turn**, **Edit in a new chat** and **Select for export**.
+Select text to copy it. Under a finished turn, **More actions** (⋯) offers **Quote into draft**, **New chat with this turn**, **Edit in a new chat** and **Select for export**.
 
 ## Tabs and panes
 
-Tabs sit in the conversation header. A tab shows a state mark after its title while its chat needs you, is working, has failed, or finished since you last opened it; a Bot's chat also shows the Bot's icon before the title. A chat's tab leads with VIKI's mark, or with the first letter of its saved model connection's name when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon. Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
+Tabs sit in the conversation header. A tab shows a state mark after its title while its chat needs you, is working, has failed, or finished since you last opened it; a Bot's chat also shows the Bot's icon before the title. A chat's tab leads with its provider's logo, or with the first letter of its saved model connection's name when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon. Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
 
 A terminal opens as a tab beside your chats, from the terminal button next to **New session** or with `Alt`+`Shift`+`N`. Its tab has no pin, and it splits and moves like a chat tab. Closing the tab keeps the terminal running; **End terminal** in the tab's menu stops it. **Open in terminal** on a chat's menu starts a shell in that chat's folder.
 

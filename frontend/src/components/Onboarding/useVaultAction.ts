@@ -6,7 +6,7 @@
  *   regardless of whether the select itself lands;
  * - the per-field error text a create/open refusal renders on the field it concerns.
  */
-import { useCallback, useState } from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 import { type ShellApi, ShellApiError } from "../../clients/app/shellApi";
 import type { Key } from "../../i18n/index";
 import { errorText, t } from "../../i18n/t";
@@ -21,6 +21,8 @@ const MOUNT_POINT_KEY: Readonly<Record<PlatformKind, Key>> = {
   mac: "field.unsupported_location.mount_point_posix",
   linux: "field.unsupported_location.mount_point_posix",
 };
+
+export const VaultSwitchBlocked = createContext(false);
 
 export type SelectOutcome =
   | { kind: "pending" }
@@ -67,6 +69,7 @@ export function useSelectAfterVaultAction(
   outcome: SelectOutcome | null;
   run: (workspaceId: string, acknowledged?: string[]) => void;
 } {
+  const blocked = useContext(VaultSwitchBlocked);
   const [outcome, setOutcome] = useState<SelectOutcome | null>(null);
 
   const run = useCallback(
@@ -74,6 +77,7 @@ export function useSelectAfterVaultAction(
       setOutcome({ kind: "pending" });
       void (async () => {
         try {
+          if (blocked) throw new ShellApiError(409, "vault_unsaved");
           const result = await api.selectWorkspace(crypto.randomUUID(), workspaceId, acknowledged);
           await store.afterMutation(["capabilities", "workspaces"]);
           setOutcome({ kind: "done", restartRequired: result.restart_required });
@@ -100,7 +104,7 @@ export function useSelectAfterVaultAction(
         }
       })();
     },
-    [api, store],
+    [api, store, blocked],
   );
 
   return { outcome, run };

@@ -4,7 +4,7 @@
  * and, when the last save said something, the row's own status or error line.
  *
  * Rules the row owns (everything else is `DocumentPage`'s):
- * - The control is chosen by `spec.kind`, never by the key, so a key the backend adds renders
+ * - Work home uses a native folder picker. Other controls follow `spec.kind`, so a key the backend adds renders
  *   with a real control rather than nothing.
  * - A key whose `default` is `null` (the three `chat.*`) can hold "no value of its own", so its
  *   `<select>` carries a first option that means inherit; every other key resets through the
@@ -29,6 +29,7 @@ import { type ReactElement, useId, useState } from "react";
 import type { Applies, KeySpec, SettingSource } from "../../clients/app/shellApi";
 import { t, tf } from "../../i18n/t";
 import { Check, Spinner } from "../Loading/Loading";
+import { PathForm } from "../Onboarding/PathForm";
 import { keyDesc, keyLabel, valueLabel } from "./pages";
 
 /** The character bounds the client can reproduce exactly (`src/viki_agent/app/settings.py`'s `max_len` for the two
@@ -50,7 +51,7 @@ const NONEMPTY_KEYS: ReadonlySet<string> = new Set([
  * label when it is not "now", joined " · " — or "" when neither is worth naming. */
 function rowMeta(source: SettingSource, applies: Applies): string {
   const parts: string[] = [];
-  if (source !== "default") parts.push(t(`common.source.${source}`));
+  if (source !== "default" && source !== "setting") parts.push(t(`common.source.${source}`));
   if (applies !== "now") parts.push(t(`common.applies.${applies}`));
   return parts.join(" · ");
 }
@@ -174,6 +175,20 @@ export function SettingRow({
           onChange={(event) => send(event.target.checked)}
         />
       );
+    if (settingKey === "code.work_home" && !readOnly)
+      return (
+        <PathForm
+          id={controlId}
+          label={keyLabel(settingKey)}
+          externalLabel
+          describedById={describedBy}
+          value={committed}
+          onChange={send}
+          onEnter={() => {}}
+          disabled={status === "saving"}
+          browse
+        />
+      );
     if (spec.kind === "string")
       return (
         <input
@@ -289,7 +304,7 @@ export function SettingRow({
             {desc}
           </p>
         )}
-        {spec.personal && (
+        {spec.personal && !settingKey.startsWith("identity.") && (
           <p className="settings-row-desc">{t("settings.row.personal_excluded")}</p>
         )}
       </div>

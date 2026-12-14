@@ -143,6 +143,39 @@ async function openAgentsRunningWork(): Promise<void> {
   fireEvent.click(await screen.findByRole("tab", { name: "Running work" }));
 }
 
+test("Running work waits for the chat to sync before offering Stop or Close", async () => {
+  const id = "opening";
+  const rest = fakeRest({ sessions: [sessionRow({ session_id: id, title: "New worktree" })] });
+  const { viki, socket } = fakeViki();
+  render(<App viki={viki} rest={rest} durable={fakeDurable()} profileApi={emptyProfileApi()} />);
+  act(() => socket.open());
+  vi.spyOn(socket, "synchronize").mockImplementationOnce(() => {});
+  act(() => socket.receive(vaultSessions(1, [id])));
+  await openAgentsRunningWork();
+
+  const panel = within(screen.getByRole("tabpanel", { name: "Running work" }));
+  await panel.findByText("New worktree");
+  const button = (name: string) => panel.getByRole<HTMLButtonElement>("button", { name });
+  expect(button("Close").disabled).toBe(true);
+  expect(button("Stop").disabled).toBe(true);
+  expect(button("Open").disabled).toBe(false);
+  expect(panel.getByText("syncing")).toBeTruthy();
+  fireEvent.click(button("Close"));
+
+  act(() => {
+    socket.synchronize(id);
+    // The fake's idle snapshot clears the first live report.
+    socket.receive(vaultSessions(2, [id]));
+  });
+  expect(button("Close").disabled).toBe(false);
+  expect(button("Stop").disabled).toBe(true);
+  const closes = () => socket.sent.filter((m) => m.type === "session.close" && m.session_id === id);
+  expect(closes()).toHaveLength(0);
+  fireEvent.click(button("Close"));
+  await waitFor(() => expect(closes()).toHaveLength(1));
+  viki.client.close();
+});
+
 test("a live session lists in Running work, busy; Stop interrupts it and Close ends it", async () => {
   const SESSION = "live-1";
   const rest = fakeRest({ sessions: [sessionRow({ session_id: SESSION, title: "Live chat" })] });

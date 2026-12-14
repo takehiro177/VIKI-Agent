@@ -10,13 +10,11 @@ afterEach(cleanup);
 
 function mount(props?: { onArchive?: () => void; archived?: boolean }) {
   const onFork = vi.fn();
-  const onOpenTranscript = vi.fn();
   const onClose = vi.fn();
   const onArchive = props?.onArchive;
   const archived = props?.archived ?? false;
   const renderProps: ComponentProps<typeof RowMenu> = {
     onFork,
-    onOpenTranscript,
     onClose,
     archived,
   };
@@ -24,56 +22,37 @@ function mount(props?: { onArchive?: () => void; archived?: boolean }) {
     renderProps.onArchive = onArchive;
   }
   const { container } = render(<RowMenu {...renderProps} />);
-  return { container, onFork, onOpenTranscript, onClose, onArchive, archived };
+  return { container, onFork, onClose, onArchive, archived };
 }
 
-test("renders the three actions in the approved order and words (when onArchive is not set)", () => {
+test("renders the two actions in the approved order and words (when onArchive is not set)", () => {
   const { container } = mount();
   const items = [...container.querySelectorAll(".mi")];
-  expect(items.map((el) => el.textContent)).toEqual([
-    "Fork",
-    "Open transcript in VS Code",
-    "Close session",
-  ]);
+  expect(items.map((el) => el.textContent)).toEqual(["Fork", "Close session"]);
 });
 
-test("renders four actions with Archive item in the correct position when onArchive is set", () => {
+test("renders three actions with Archive item in the correct position when onArchive is set", () => {
   const onArchive = vi.fn();
   const { container } = mount({ onArchive, archived: false });
   const items = [...container.querySelectorAll(".mi")];
-  expect(items.map((el) => el.textContent)).toEqual([
-    "Fork",
-    "Open transcript in VS Code",
-    "Archive",
-    "Close session",
-  ]);
+  expect(items.map((el) => el.textContent)).toEqual(["Fork", "Archive", "Close session"]);
 });
 
 test("shows Unarchive when archived is true", () => {
   const onArchive = vi.fn();
   const { container } = mount({ onArchive, archived: true });
   const items = [...container.querySelectorAll(".mi")];
-  expect(items.map((el) => el.textContent)).toEqual([
-    "Fork",
-    "Open transcript in VS Code",
-    "Unarchive",
-    "Close session",
-  ]);
+  expect(items.map((el) => el.textContent)).toEqual(["Fork", "Unarchive", "Close session"]);
 });
 
 test("each action calls its own callback, and only that one", () => {
   const onArchive = vi.fn();
-  const { container, onFork, onOpenTranscript, onClose } = mount({ onArchive });
-  const [fork, openTranscript, archive, close] = [
-    ...container.querySelectorAll(".mi"),
-  ] as HTMLElement[];
+  const { container, onFork, onClose } = mount({ onArchive });
+  const [fork, archive, close] = [...container.querySelectorAll(".mi")] as HTMLElement[];
   fireEvent.click(fork as HTMLElement);
   expect(onFork).toHaveBeenCalledTimes(1);
-  expect(onOpenTranscript).not.toHaveBeenCalled();
   expect(onArchive).not.toHaveBeenCalled();
   expect(onClose).not.toHaveBeenCalled();
-  fireEvent.click(openTranscript as HTMLElement);
-  expect(onOpenTranscript).toHaveBeenCalledTimes(1);
   fireEvent.click(archive as HTMLElement);
   expect(onArchive).toHaveBeenCalledTimes(1);
   fireEvent.click(close as HTMLElement);
@@ -96,7 +75,7 @@ test("each action shows exactly one mapped icon before its text", () => {
   const onArchive = vi.fn();
   const { container } = mount({ onArchive, archived: false });
   const items = [...container.querySelectorAll(".mi")] as HTMLElement[];
-  const expected = ["fork", "transcript", "archive", "close"];
+  const expected = ["fork", "archive", "close"];
   items.forEach((item, index) => {
     const icons = item.querySelectorAll('svg.ico[aria-hidden="true"]');
     expect(icons).toHaveLength(1);
@@ -107,7 +86,7 @@ test("each action shows exactly one mapped icon before its text", () => {
 test("Unarchive keeps the unarchive icon when archived is true", () => {
   const onArchive = vi.fn();
   const { container } = mount({ onArchive, archived: true });
-  const archiveItem = [...container.querySelectorAll(".mi")][2];
+  const archiveItem = [...container.querySelectorAll(".mi")][1];
   expect(archiveItem?.querySelector("svg.ico")?.getAttribute("data-icon")).toBe("unarchive");
 });
 
@@ -118,5 +97,5 @@ test("no row is highlighted by default; Close session carries the warm, warning 
   const { container } = mount({ onArchive });
   const items = [...container.querySelectorAll(".mi")];
   expect(items.every((el) => !el.classList.contains("on"))).toBe(true);
-  expect(items[3]?.classList.contains("row-menu-close")).toBe(true);
+  expect(items[2]?.classList.contains("row-menu-close")).toBe(true);
 });

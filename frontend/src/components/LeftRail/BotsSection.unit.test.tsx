@@ -37,7 +37,7 @@ function botRow(id: string, name: string): BotRow {
 const chat = (id: string, over: Partial<BotTreeChat> = {}): BotTreeChat => ({
   sessionId: id,
   main: false,
-  title: `Chat ${id}`,
+  title: over.main ? "Alpha" : `Chat ${id}`,
   modified: null,
   state: null,
   blocked: null,
@@ -189,9 +189,9 @@ test("only an open Bot lists its chats, and its chevron says so", () => {
   );
 });
 
-test("a chat row's glyph shows its state first, then home for the main chat, else an empty box", () => {
+test("a chat row's glyph shows its state and provider, preserving a useful main title", () => {
   const chats = [
-    chat("main-b1", { main: true, title: "ignored", state: null }),
+    chat("main-b1", { main: true, title: "Fix search", state: null }),
     chat("m2", { main: false, title: "Plan", state: "working" }),
     chat("m3", { main: false, title: "Idle talk", state: null }),
   ];
@@ -201,13 +201,13 @@ test("a chat row's glyph shows its state first, then home for the main chat, els
   const rows = () => [...container.querySelectorAll<HTMLElement>("button.rail-bot-chat")];
   const glyph = (row: HTMLElement) => row.querySelector(".rail-bot-glyph") as HTMLElement;
   const [main, working, plain] = rows() as [HTMLElement, HTMLElement, HTMLElement];
-  expect(main.querySelector(".rail-bot-chat-title")?.textContent).toBe("Main chat");
-  expect(glyph(main).querySelector('svg[data-icon="home"]')).not.toBeNull();
+  expect(main.querySelector(".rail-bot-chat-title")?.textContent).toBe("Fix search");
+  expect(glyph(main).querySelector("img.agent-icon")).not.toBeNull();
   expect(glyph(main).querySelector(".state-mark")).toBeNull();
   expect(glyph(working).querySelector('.state-mark[data-state="working"]')).not.toBeNull();
   expect(glyph(working).querySelector("svg")).toBeNull();
   expect(plain.querySelector(".rail-bot-chat-title")?.textContent).toBe("Idle talk");
-  expect(glyph(plain).children).toHaveLength(0);
+  expect(glyph(plain).querySelector("img.agent-icon")?.getAttribute("src")).toContain("claude.svg");
   // The main chat with a state shows the state, not the house.
   const withState = [chat("main-b1", { main: true, state: "needs" })];
   rerender(
@@ -233,7 +233,7 @@ test("a chat row shows its age, marks the selected one, and opens its chat", () 
   expect(row.hasAttribute("data-blocked")).toBe(false);
   expect(
     container.querySelector("button.rail-bot-chat:not([aria-current])")?.getAttribute("title"),
-  ).toBeNull();
+  ).toBe("Main chat");
   fireEvent.click(row);
   expect(props.onOpenChat).toHaveBeenCalledWith("c1");
   expect(props.onShowBot).not.toHaveBeenCalled();
@@ -592,9 +592,9 @@ const thread = (id: string, over: Partial<ThreadRow> = {}): ThreadRow => ({
 
 test("a thread row opens its thread", () => {
   const { props } = setup({ threads: [thread("b1")], onOpenThread: vi.fn(), onNewThread: vi.fn() });
-  const row = screen.getByRole("button", { name: /Thread b1 · thread/ });
+  const row = screen.getByRole("button", { name: /# Thread b1/ });
   expect(row.querySelector('svg[data-icon="threads"]')).not.toBeNull();
-  expect(row.textContent).toContain("· thread");
+  expect(row.textContent).toContain("#");
   expect(row.textContent).toContain("17:20");
   fireEvent.click(row);
   expect(lastCall(props.onOpenThread)).toEqual(["b1"]);
@@ -605,7 +605,7 @@ test("a thread row in a modal drawer hands the drawer over, and an untitled one 
     { threads: [thread("b2", { title: "" })], onOpenThread: vi.fn(), onNewThread: vi.fn() },
     { drawer: true },
   );
-  fireEvent.click(screen.getByRole("button", { name: /New thread · thread/ }));
+  fireEvent.click(screen.getByRole("button", { name: /# New thread/ }));
   expect(lastCall(props.onOpenThread)).toEqual(["b2", screen.getByRole("dialog")]);
 });
 
@@ -645,11 +645,11 @@ test("the thread row in front carries aria-current, the others do not", () => {
     onOpenThread: vi.fn(),
     onNewThread: vi.fn(),
   });
+  expect(screen.getByRole("button", { name: /# Thread b1/ }).getAttribute("aria-current")).toBe(
+    "true",
+  );
   expect(
-    screen.getByRole("button", { name: /Thread b1 · thread/ }).getAttribute("aria-current"),
-  ).toBe("true");
-  expect(
-    screen.getByRole("button", { name: /Thread b2 · thread/ }).getAttribute("aria-current"),
+    screen.getByRole("button", { name: /# Thread b2/ }).getAttribute("aria-current"),
   ).toBeNull();
 });
 
@@ -659,13 +659,13 @@ test("a working thread row shows the working mark", () => {
     onOpenThread: vi.fn(),
     onNewThread: vi.fn(),
   });
-  const row = screen.getByRole("button", { name: /Thread b1 · thread/ });
+  const row = screen.getByRole("button", { name: /# Thread b1/ });
   expect(row.querySelector('.state-mark[data-state="working"]')).not.toBeNull();
 });
 
 test("a thread row without a state draws no mark", () => {
   setup({ threads: [thread("b1")], onOpenThread: vi.fn(), onNewThread: vi.fn() });
-  const row = screen.getByRole("button", { name: /Thread b1 · thread/ });
+  const row = screen.getByRole("button", { name: /# Thread b1/ });
   expect(row.querySelector(".state-mark")).toBeNull();
   expect(row.querySelector(".rail-bot-glyph")).toBeNull();
 });
@@ -676,7 +676,7 @@ test("a thread row's name carries its state word, its title, the thread tag and 
     onOpenThread: vi.fn(),
     onNewThread: vi.fn(),
   });
-  const row = screen.getByRole("button", { name: /Thread b1 · thread/ });
+  const row = screen.getByRole("button", { name: /# Thread b1/ });
   expect(row.hasAttribute("aria-label")).toBe(false);
   expect(screen.getByRole("button", { name: /Needs you/ })).toBe(row);
   expect(screen.getByRole("button", { name: /17:20/ })).toBe(row);
@@ -685,25 +685,22 @@ test("a thread row's name carries its state word, its title, the thread tag and 
 test("a thread row keeps the tag whole as its own element beside the title, whatever the title's length", () => {
   const long = "Compare the two versions of the onboarding flow and decide which one ships";
   setup({ threads: [thread("b1", { title: long })], onOpenThread: vi.fn(), onNewThread: vi.fn() });
-  const row = screen.getByRole("button", { name: new RegExp(`${long} · thread`) });
+  const row = screen.getByRole("button", { name: new RegExp(`# ${long}`) });
   const name = row.querySelector(".rail-bot-name");
   const title = name?.querySelector(".rail-thread-title");
   const tag = name?.querySelector(".rail-thread-tag");
   expect(title?.textContent).toBe(long);
-  expect(tag?.textContent).toBe("· thread");
+  expect(tag?.textContent).toBe("#");
   // Two siblings inside the name, each one text node, so the ellipsis can take the title alone.
   expect(title?.parentElement).toBe(name);
   expect(tag?.parentElement).toBe(name);
-  expect(title?.nextSibling?.textContent).toBe(" ");
+  expect(tag?.nextSibling?.textContent).toBe(" ");
 });
 
-test("CSS: a thread row's tag shows only when it fits whole beside the whole title, else the title has the row", () => {
+test("CSS: a thread prefix stays visible when its title truncates", () => {
   const name = rule(".rail-thread-name");
   expect(name).toMatch(/display:\s*flex/);
-  // A tag that does not fit drops to a second flex line, and the box is one text line high (the
-  // `.rail-bot-name` line height), so that line is clipped; the tag stays in the DOM.
-  expect(name).toMatch(/flex-wrap:\s*wrap/);
-  expect(name).toMatch(/align-content:\s*flex-start/);
+  expect(name).not.toMatch(/flex-wrap:\s*wrap/);
   expect(name).toMatch(/column-gap:\s*4px/);
   expect(name).toMatch(/height:\s*20px/);
   expect(name).toMatch(/overflow:\s*hidden/);
@@ -715,4 +712,55 @@ test("CSS: a thread row's tag shows only when it fits whole beside the whole tit
   expect(rule(".rail-thread-title")).toMatch(/overflow:\s*hidden/);
   expect(rule(".rail-thread-title")).toMatch(/text-overflow:\s*ellipsis/);
   expect(rule(".rail-thread-tag")).toMatch(/flex:\s*none/);
+});
+
+test("a session with a generic Bot name shows its own card, worktree and verified PR", () => {
+  const bot = botRow("a", "Chief");
+  bot.card_runs = [
+    {
+      ref: "kanban/repair-search.md",
+      session_id: "task-chat",
+      kind: "task",
+      state: "live",
+      fixes: 0,
+      review_key: null,
+      started_at: TODAY,
+      ended_at: null,
+    },
+  ];
+  const tasks = [
+    chat("task-chat", { title: "Chief" }),
+    chat("another", { title: "Another change" }),
+  ];
+  const { container } = setup({
+    tree: tree([node("a", "Chief", { bot, open: true, chats: tasks })]),
+    worktrees: new Map([
+      [
+        "kanban/repair-search.md",
+        {
+          workspaceId: "project",
+          worktreeId: "wt",
+          name: "feat/search",
+          stage: "working" as const,
+          row: {
+            worktreeId: "wt",
+            name: "feat/search",
+            stage: "working" as const,
+            depth: 0 as const,
+            here: false,
+            arrows: "",
+            pull: { kind: "open" as const, number: 249, checks: null },
+            who: null,
+            openChat: null,
+          },
+        },
+      ],
+    ]),
+  });
+  const [own, other] = container.querySelectorAll("button.rail-bot-chat");
+  expect(own?.textContent).toContain("repair-search");
+  expect(own?.textContent).toContain("feat/search");
+  expect(own?.textContent).toContain("#249");
+  expect(own?.querySelector('[data-state="working"]')).not.toBeNull();
+  expect(other?.textContent).not.toContain("#249");
 });

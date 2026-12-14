@@ -341,14 +341,15 @@ test("VIKI's chat in the panel shows no jev or System 1, empty and after a send"
   const dialog = await openPanel();
   const chat = document.querySelector<HTMLElement>(".dloop-chat");
   if (!chat) throw new Error("no chat");
-  expect(dialog.getByText("Ask VIKI anything.")).toBeTruthy();
+  expect(dialog.getByText("Ask about Decision")).toBeTruthy();
   assertNoJev(chat);
 
   const box = dialog.getByRole("textbox", { name: "Message VIKI" });
   fireEvent.change(box, { target: { value: "What is due today?" } });
   await act(async () => void fireEvent.keyDown(box, { key: "Enter" }));
   await settled();
-  expect(socket.sent.some((frame) => frame.type === "session.open")).toBe(true);
+  expect(socket.sent.some((frame) => frame.type === "session.open")).toBe(false);
+  expect(chat.textContent).toContain("What is due today?");
   assertNoJev(chat);
 });
 

@@ -37,6 +37,8 @@ export const ICONS = {
   decision: "M8 2a4 4 0 0 1 2.5 7.1V11h-5V9.1A4 4 0 0 1 8 2 M6 13h4 M7 15h2",
   folder: "M2 3h5l2 2h5v9H2z",
   plus: "M8 2v12 M2 8h12",
+  plug: "M5 2v3m6-3v3M3 5h10v2a5 5 0 0 1-10 0ZM8 12v2",
+  work: "M2 5h12v8H2z M6 5V3h4v2 M2 8h12 M7 8v1h2V8",
   home: "M2.5 7.5 8 3l5.5 4.5 M4 6.5V13h8V6.5 M6.5 13V9.5h3V13",
   // Points right; a list turns it 90 degrees when it opens.
   chevron: "M6 3.5 10.5 8 6 12.5",

@@ -183,7 +183,7 @@ in front.
   not add, with the reason.
 - **Kanban skills:** **Core team** checks for the optional `.claude/skills/kanban/SKILL.md` in the
   active vault. A missing skill or an incomplete or failed check does not prevent
-  **Open conversation**. **Refresh Bots** checks the skills again. See
+  **Open conversation**. Returning to the Bots page checks the skills again. See
   [A team using Kanban](#a-team-using-kanban) to add the Kanban workflow.
 - **Shared profile:** a seat's profile is shared by every vault, so editing it changes that
   seat's next conversations everywhere.
@@ -231,7 +231,7 @@ Bots in team order: the seats Chief, Ops, Research, Writer, Engineer, Desk and C
 Bot, then every other Bot. The heading folds the section and shows how many Bots it lists. The
 list is read again when the app window regains focus, when the active vault changes, when a Bot
 gains or loses a chat, when a Bot is made, removed or changed on the Bots page, and when you leave
-the Bots page.
+the Bots page. A visible window also checks the list every 30 seconds.
 
 Each Bot is one row:
 
@@ -247,10 +247,10 @@ the Bot's icon before its title (see [Tabs and panes](using-the-app.md#tabs-and-
 the row does not fold or unfold it; use the arrow for that. The Bot whose chat is in front starts unfolded. The window keeps the folds
 you set in memory only, so a reload starts fresh.
 
-Under an unfolded Bot, **Main chat** comes first. Chats that need you or failed come next, then
+Under an unfolded Bot, its main chat comes first. The row uses the chat title when available. Chats that need you or failed come next, then
 chats that are working, then the rest, each group with the newest first. A chat with a state shows
-that state's mark, the same mark as in **Live now**. The main chat shows a home symbol when it has
-no state. Chats that settled more than a day ago fold under **Show N older** when there are two or
+that state's mark, the same mark as in **Live now**. A provider icon identifies the agent. A session linked to a recent card run shows its task type,
+worktree and pull request number when known. Chats that settled more than a day ago fold under **Show N older** when there are two or
 more of them; a chat that is in front stays in the list. **Hide older** folds them again.
 
 A chat that cannot be opened, because its Bot chat is archived or its transcript is missing, is
@@ -263,7 +263,7 @@ Routine runs and the turns of a shared Bot thread are not listed under a Bot. Th
 chats and is listed with them.
 
 Under the Bots, the section lists this vault's shared threads, one row each. A row shows the
-thread's title, a dim "· thread" where it fits beside the whole title, a working or needs-you mark
+thread name prefixed with **#**, a working or needs-you mark
 while it has one, and its age. A thread with no title reads "New thread" until its first message
 names it. Select a row to open the thread as a tab (see [Shared Bot threads](#shared-bot-threads)).
 
@@ -287,12 +287,27 @@ it. In a Bot's chat or task thread, the right sidebar shows **Needs you** and th
 
 ### Token usage
 
+Open **Work** in a Bot chat to see its recent card runs, linked worktrees and pull requests.
+On a task, **Card history** shows the latest known run by each Bot on the same card. A shared
+thread shows its participants and recent handoffs. **Recorded tokens** covers the past seven local
+dates, including cache reads and writes. Open **Daily totals** for individual dates. The Bot view
+counts its sessions. A shared thread counts only the chats of that thread's members.
+
+The Work tab reads the turn-end usage log through `GET /api/v2/bot-usage/summary/7?view=work` without opening
+transcripts. The report covers up to 512 recent sessions in the active vault and marks partial
+totals when older sessions fall outside that limit.
+
+
 Open **Usage** on the Bots page to see token usage for the active vault's Bots. It counts every call from
 a Bot's main chat, task threads, Bot thread turns and routine runs, and the subagents each one
 calls, on whichever model connection carried it. A model connection that uses Chat Completions
 or Responses reports input and output tokens only, so its calls show no cache reads or writes.
-Choose **Last 7 days**, **Last 30 days** or **Last 90 days**, then **Trace** a conversation's
-own call log or **Open** it to return to that Bot's chat.
+Choose **Last 7 days**, **Last 30 days** or **Last 90 days**. **Token breakdown** compares
+cache reads with input including cache reads and writes. The other bars show shares of all
+recorded tokens. A conversation can include subagent calls, so these shares can overlap.
+The exact counts appear beside each bar. Coverage gaps stay visible while **About these
+numbers** is closed. Select **Trace** for a conversation's call log or **Open** to return
+to that Bot's chat.
 
 VIKI Agent's own log, separate from the Claude Code transcripts it reads to build this view, keeps
 up to 90 days or the newest 100,000 calls, whichever limit is reached first. It holds token
@@ -350,7 +365,7 @@ no Bot chat or routine of its own. Which to use:
 - **Skill:** for a repeatable procedure.
 
 A Bot uses a native Claude model by default. In Bot settings it can instead pin one of your saved
-model connections (see below); a chat started with **Try it in a chat** in Bot settings, and inbox suggestions, use native models.
+model connections (see below); a chat started with **Try it in a chat** in Agents › Profiles, and inbox suggestions, use native models.
 
 How each place uses the profile:
 
@@ -416,7 +431,7 @@ the wordmark.
 ### Edit a profile
 
 Bot settings groups profile fields under **Identity**, **Instructions**, **Model and permissions**,
-**What it can use** and **Advanced**. Changes to the profile are drafts until you select **Save
+**What it can use** and **Manage profile**. Changes to the profile are drafts until you select **Save
 revision**. Existing Bot conversations keep the revision they started with; a new conversation or
 routine run uses the current profile.
 
@@ -428,7 +443,7 @@ remains visible and is marked unavailable.
 
 A Bot's main chat, its task threads and its turns in Bot threads use the pinned connection. Its
 routine runs use the native default model, and the routine preview says so. A profile chat on that profile
-(**Try it in a chat** in Bot settings) is refused; start the chat from its Bot.
+(**Try it in a chat** in Agents › Profiles) is refused; start the chat from its Bot.
 If the saved connection is removed or unreadable, the Bot refuses to start rather than fall back
 to **Claude Code sign-in**. The endpoint can receive the whole conversation, including prompts,
 attachments and earlier replies, plus the Bot's profile instructions, memory rule and Bot rules,
@@ -450,7 +465,11 @@ restores the defaults for all six groups. These edits also need **Save revision*
 With more than one Claude account set up, Bot settings also shows **Claude account**. A Bot's new chats run on
 the account you pick there, and its choice comes before its project's.
 
-For a saved profile, **Try it in a chat** shows the saved model, effort and permission choice. It
+If Codex is enabled in this vault, **Use this role in Codex** opens a separate ordinary chat.
+Review the saved name, purpose and instructions in the composer before sending. The chat uses
+Codex's own model and permissions. Bot memory, tools, scheduling and task routing stay in Claude Code.
+
+In Agents › Profiles, **Try it in a chat** shows the saved model, effort and permission choice. It
 explains blockers such as an unavailable model or provider, an unresolved vault, or a setting
 Claude Code cannot apply. Save the profile first, select an active vault, and resolve the
 listed blockers before starting a chat. When a launch fails, the message names the problem and
@@ -554,7 +573,7 @@ in a new chat. **Remove** asks first. Chats that already use the server stop and
 #### Vaults
 
 A Bot's own servers start in ordinary, read-only and protected vaults, because a Bot's sessions run
-the write fence and the MCP gate. A plain profile chat (**Try it in a chat** in Bot settings, no Bot) still starts
+the write fence and the MCP gate. A plain profile chat (**Try it in a chat** in Agents › Profiles, no Bot) still starts
 its own servers in ordinary vaults only (`mcp_policy_blocked` in `profile_launch.py`).
 
 The profile form in **Bot settings** shows one read-only **MCP servers** row. When the profile has servers of its
@@ -570,8 +589,7 @@ shared thread opens as a tab beside your chat tabs; **Task threads** lists one B
 chats.
 
 The left sidebar's **Bots** section lists this vault's shared threads under the Bots (see
-[Bots in the left sidebar](#bots-in-the-left-sidebar)). A row shows the thread's title, "· thread"
-where it fits beside the title, a working or needs-you mark and its age. Select a row to open the
+[Bots in the left sidebar](#bots-in-the-left-sidebar)). A row shows **#** before the thread name, its state and its age. Select a row to open the
 thread's tab. A row under **Needs you** for a thread that waits for your answer opens the same tab.
 
 ### Start a Bot thread
@@ -579,7 +597,7 @@ thread's tab. A row under **Needs you** for a thread that waits for your answer 
 1. Open the **Bots** section's **+** menu in the left sidebar.
 2. Choose **New shared thread**. It creates a thread with Chief and Checker and opens its tab.
    Creating a thread sends no message.
-3. Choose the first Bot with **To** in the message box.
+3. Type **@** to choose the first Bot. Use the arrow keys and Enter or select a name.
 4. Write the shared outcome and press Enter or choose **Send to team**. Attached files go with
    that Bot's first turn.
 
@@ -590,12 +608,12 @@ Handoffs carry the result, not the files.
 
 ### The thread's tab
 
-The tab holds the thread's log and the message box with its **To** picker. Like a chat tab, you
+The tab holds the thread's log and the message box with its **@** recipient. Like a chat tab, you
 can drag it, move it to another pane or split it beside a chat (see
 [Tabs and panes](using-the-app.md#tabs-and-panes)). It cannot be pinned and has no window of its
 own. Its menu (⋯) has **Rename thread** and **Remove thread…**. **Remove thread…** asks first, and
 is off with its reason while the thread runs. Until its first message, a new thread's tab says how
-to start: write to the team below, and the Bot under **To** answers first.
+to start: write to the team below, and the Bot named after **@** answers first.
 
 One thread is live at a time. With two thread tabs on screen, the one in front loads its history
 and has the message box. A thread tab that has not yet been in front says "Select this tab to load
@@ -826,8 +844,9 @@ worktree page. The pull request shows only when VIKI Agent knows it; otherwise t
 stage and the counts. When the project is untrusted or no longer on disk, the chip shows the stage
 only. **Started by itself** appears under such a card when its newest run started
 itself, and **Draft PR opened by itself** in its place when the Bot also opened the card's draft
-pull request, as on the Kanban card. A **Closed** card shows how often it was sent back when it was, else the Checker's verdict,
-and its pull request while its worktree is still listed. These parts are read only while that
+pull request, as on the Kanban card. A **Closed** card shows how often it was sent back or,
+when that count is zero or unknown, the verdict recorded on the card. It also shows its
+pull request while its worktree is still listed. These parts are read only while that
 Bot's Home is on screen, and the only thing they write is an answer to a lesson.
 
 **Automations** follows the cards: the Bot's routines with **Run now**, and the latest run's
@@ -1073,8 +1092,7 @@ Vault** (shown only for memory kept in the vault), **Refresh memory** and **Clos
 list. It shows exact paths and may show partial coverage or
 unreadable file and title details.
 
-The dialog also has **Open in VS Code**, which opens the selected file there; VS Code edits the
-file directly, and Claude Code may change it while the Bot works. **Edit** opens an in-app editor
+**Edit** opens the in-app editor
 for the selected file. Its **Save** does not write the file: it prepares an unsent request asking
 the Bot to replace the file with the edited text, but only if the file's SHA-256 still matches the
 file you were shown. From a Bot chat, the request is appended to that chat's unsent draft and is never sent; from
@@ -1091,7 +1109,7 @@ The forget draft asks Claude Code to list the exact files and request your confi
 changing or deleting anything, then delete only the confirmed files within that folder.
 VIKI's note operations do not target the `bot-memory/` folder, and a Bot's write fence refuses
 Claude Code's file-writing tools there, so a change or edit request can't rewrite a note. To
-change one, edit it yourself in VS Code or import it on the Learning card and apply or reject
+change one, edit it yourself or import it on the Learning card and apply or reject
 the proposal.
 
 Removing a Bot keeps its saved history and memory files, and the confirmation for **Remove Bot**
@@ -1236,7 +1254,7 @@ Scheduled runs require an ordinary vault and a permission mode that asks first o
 Code's `auto` mode; resolve the displayed blockers.
 
 If Bot details cannot be refreshed, your routine draft stays editable. Saving and routine
-actions wait until **Refresh Bots** succeeds.
+actions wait until the next successful refresh. Choose **Retry** to check again.
 
 ### Conditions for a scheduled time
 
@@ -1361,8 +1379,7 @@ own: VIKI Agent checks the folder about once a second, and when a note directly 
 changed, renamed or removed, Kanban reads the cards and the Bots again. It also reads them again
 when the window reconnects. While it reads, the lanes, **Needs you**, an answer you are typing and
 the control you are on stay where they are. Kanban checks for the Kanban skill each time you open
-it, and **Refresh Bots** on the Bots page (**Manage Bots** under **Add or manage Bots** in the
-left sidebar) checks too. Kanban saves a card only when you answer it under
+it. The Bots page also checks when the window regains focus. Kanban saves a card only when you answer it under
 **Needs you**; otherwise Bots move cards with `/kanban`, and you can open a card from Kanban, or ask
 a Bot, to change it another way.
 
@@ -1407,23 +1424,28 @@ There, its Done when, Handoff and Check sections sit folded behind closed headin
 their state, such as "Done when · 3 of 5 done" or "Check · PASS"; its title, Summary and Needs you
 show as before.
 
-Atop the lanes, a **Needs you** section lists every Blocked and Ready for review card — other than
-one that VIKI Agent's Checker launcher is currently checking or sending a failed review back for,
-which stays off this list until it needs you again (see
-[A team using Kanban](#a-team-using-kanban)) — oldest changed first, as Kanban first saw it
-waiting, so a card that changes while Kanban is open keeps its place, then every stopped card
-(below), oldest stopped first; a To do card with a **Handed to** or **Waiting for** note is not a stopped card. Its heading adds a count across all of them, "Needs you · N", and a
-one-line summary — naming any stopped cards too — once Kanban has read the whole folder without
-gaps, in place of the count Kanban showed there before. Each item
-shows its title, lane, owners and update time at once, from the listing already read; its done
-count, checker verdict, `What:` and `Now:` lines, and its question wait for Kanban to also read the
+Atop the lanes, **Needs you** puts chats awaiting your answer and blocked cards first.
+Stopped work and failed checks come before routine reviews. A passing review with a complete
+checklist and supporting notes comes last unless the card asks a question or has a publish
+waiting. Live checks and fixes stay in Kanban and out of this count unless the chat waits
+for you (see [A team using Kanban](#a-team-using-kanban)). Once Kanban has read the whole
+folder without gaps, the heading shows the total and a breakdown.
+
+Each item shows its title, lane, owners and update time from the listing. Its checklist
+count, check result, `What:` and `Now:` lines, and its question wait for Kanban to read the
 card's own text. While that read is still running the item shows no actions yet, and if that read
 stops before reaching it, the item says Kanban couldn't read the card and points you to open it
 instead. Kanban tries that read again on its own. A Blocked card shows a tile per lettered option —
 its label, **Recommended.** for the one
 recommended, and its effect — or **Reply in your own words…** when it has none; a section whose
 options don't all read as `- A. <label>: <what happens>` shows its question as free text with the
-reply box open instead. A Ready for review card offers **Approve** or **Send back…** instead.
+reply box open instead. A Ready for review card offers **Approve** or **Send back…**.
+
+Open **Checklist and check notes** to inspect the criteria and the findings. A matching
+Checker run must have finished on the current handoff, with the card updated at or after
+the start of that run. A verdict on the card alone does not establish that link. Where a
+worker is available and supporting details are missing, **Request evidence…** can prepare
+an editable note. Use **Send back** to proceed or **Cancel** to discard it.
 
 A stopped card asks what happens next instead: **Resume** — recommended — opens a fresh task
 thread of the Bot whose run stopped and continues the card from its own newest Handoff line, sent
@@ -1530,9 +1552,8 @@ itself. While a VIKI Agent window is open on the vault, a To do code card with e
 `project/<slug>` tag of that project, starts within about a minute. At most 2 such
 cards run at once; **Start** clicks of your own don't count toward the 2. Only a card that has never
 started does this, apart from the retry and the hand to Ops described above: a stopped or failed card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for your **Start**, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A Bot-thread turn that names
-the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In a vault switched to **Bots
-work on their own** (**Settings › Vault**, on by default), a To do vault card starts by itself the
-same way, and its task, check and fix chats run in auto mode. Code and vault cards share the limit
+the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In eligible vaults, To do vault cards start automatically unless the vault was previously opted out.
+Their task, check and fix chats run in auto mode. Code and vault cards share the limit
 of 2.
 **Stop all** in Decision stops the cards that started by themselves and holds new automatic starts,
 and the Checker's checks and fixes, for one check interval, and the pause at Claude plan usage holds
@@ -1704,8 +1725,10 @@ Checker seat; a read-only vault gets no check at all.
 
 A card a Bot sets to `review` this way (its newest Handoff line names a seat and says `review`)
 gets one check: VIKI Agent starts the Checker Bot in a new task thread naming the card, and the
-tile shows "{bot} is checking it" meanwhile. The Checker writes its verdict under `## Check` and
-changes nothing else:
+tile shows "{bot} is checking it" meanwhile. VIKI Agent asks Checker to verify each Done when
+item, describe its observations or limitations under `## Check`, and report PASS only for
+a nonempty list it fully verified. These are the Bot's findings. The app uses its verdict
+to decide the next step.
 
 - **PASS** leaves the card in review for you.
 - **FAIL** sends the card back to the seat's Bot in a new task thread naming the card, at most

@@ -97,7 +97,7 @@ test("status counts feedback above the floor and keeps the learning requirements
   expect(screen.getByRole("status").textContent).toBe("Learning from 64 feedback results");
   expect(
     screen.getByText(
-      /requires feedback on at least 20 Decision model decisions, including at least 3 positive and 3 negative results/,
+      /need at least 20 model decisions with feedback, including 3 positive and 3 negative results/,
     ),
   ).toBeTruthy();
 });
@@ -128,7 +128,7 @@ test("under the floor: status is honest that reach already moved, and names what
   expect(screen.getByRole("status").textContent).toBe("Learning (5 of 20 feedback results)");
   expect(
     screen.getByText(
-      "Learning which questions and topics matter to you requires feedback on at least 20 Decision model decisions, including at least 3 positive and 3 negative results. Until then, VIKI adjusts only timing and how prominently suggestions appear.",
+      "Timing can adjust first. Topic preferences need at least 20 model decisions with feedback, including 3 positive and 3 negative results.",
     ),
   ).toBeTruthy();
   expect(screen.getByText("Seen in time at Nudge — higher (0.70 → 0.77)")).toBeTruthy();
@@ -139,20 +139,16 @@ test("learning is Off while its requirements remain available as help", () => {
   page.learning = { ...page.learning, enabled: false, labels: 5, min_labels: 20 };
   mountLearningRow({ page });
   expect(screen.getByRole("status").textContent).toBe("Off");
-  expect(
-    screen.getByText(/requires feedback on at least 20 Decision model decisions/),
-  ).toBeTruthy();
+  expect(screen.getByText(/need at least 20 model decisions with feedback/)).toBeTruthy();
 });
 
 // --- body copy and the since date ---------------------------------------------------------------
 
 test("explains what it tunes and what stays a user limit, and names the start date", () => {
   mountLearningRow();
-  expect(screen.getByText(/VIKI learns from Useful, Not useful, Stop these/)).toBeTruthy();
+  expect(screen.getByText(/Mark a reminder Useful/)).toBeTruthy();
   expect(
-    screen.getByText(
-      /Your quiet hours, nudges per hour, alerts, muted topics and choices about what VIKI may do/,
-    ),
+    screen.getByText(/Your quiet hours, alert limits and permissions stay as set/),
   ).toBeTruthy();
   expect(screen.getByText("Learning since Sep 1, 2026")).toBeTruthy();
 });
@@ -260,13 +256,15 @@ function pausedLooks(page: PageView): void {
 
 test("Second looks shows each trigger's counts, its Not useful reasons and a kind's streak", () => {
   mountLearningRow();
-  expect(screen.getByRole("heading", { name: "Second looks" })).toBeTruthy();
+  expect(screen.getByText("Second looks").closest("details")?.open).toBeTruthy();
   expect(
-    screen.getByText(/^VIKI continues each kind of second look while you approve at least 1 in 4/),
+    screen.getByText(
+      /After 10 answers, VIKI pauses a review type if you approve fewer than 1 in 4/,
+    ),
   ).toBeTruthy();
   expect(
     screen.getByText(
-      /A look that finds nothing does not count\. Keep planning counts as turned down only if that chat then ends without an approval\./,
+      /Empty reviews don’t count\. Five rejections in a row pause that kind of finding\./,
     ),
   ).toBeTruthy();
   expect(
@@ -389,10 +387,10 @@ function pausedPlans(page: PageView, both = false): void {
 
 test("Project plans shows each type's counts and Not useful reasons, no Paused line", () => {
   mountLearningRow();
-  expect(screen.getByRole("heading", { name: "Project plans" })).toBeTruthy();
+  expect(screen.getByText("Project plans").closest("details")?.open).toBeTruthy();
   expect(
     screen.getByText(
-      "VIKI keeps making a kind of project plan only while you approve at least 1 in 4, counted once 10 are answered, and a plan that finds nothing to propose counts as not approved. Keep planning counts as turned down only if that chat then ends without an approval. Your permission setting, daily limit and quiet hours stay as you set them.",
+      "After 10 results, VIKI pauses plans with fewer than 1 in 4 approved. An empty plan counts as unapproved.",
     ),
   ).toBeTruthy();
   expect(
@@ -470,10 +468,10 @@ function pausedDrafts(page: PageView, both = false): void {
 
 test("Message drafts shows each type's counts and Not useful reasons, no Paused line", () => {
   mountLearningRow();
-  expect(screen.getByRole("heading", { name: "Message drafts" })).toBeTruthy();
+  expect(screen.getByText("Message drafts").closest("details")?.open).toBeTruthy();
   expect(
     screen.getByText(
-      "VIKI keeps offering a kind of message draft only while you use at least 1 in 4, counted once 10 are used, turned down or closed unused; selecting a draft's button counts as using it. Your permission setting, daily limit and quiet hours stay as you set them.",
+      "VIKI pauses a draft type if you use fewer than 1 in 4 after 10 offers. Selecting the draft counts as using it.",
     ),
   ).toBeTruthy();
   expect(
@@ -543,17 +541,19 @@ test("Saved checks is hidden while checks is null", () => {
   const page = basePage();
   page.missions.checks = null;
   mountLearningRow({ page });
-  expect(screen.queryByRole("heading", { name: "Saved checks" })).toBeNull();
+  expect(screen.queryByText("Saved checks")).toBeNull();
   expect(screen.queryByText(COMMIT_LINE)).toBeNull();
 });
 
 test("Saved checks shows its copy, the counts without a fourth, and the Not useful reasons", () => {
   mountLearningRow();
-  const headings = screen.getAllByRole("heading").map((heading) => heading.textContent);
+  const headings = [...document.querySelectorAll("#learning-body summary")].map(
+    (heading) => heading.textContent,
+  );
   expect(headings.indexOf("Saved checks")).toBe(headings.indexOf("Inbox suggestions") + 1);
   expect(
     screen.getByText(
-      "VIKI keeps offering or running your saved checks on new commits only while you use at least 1 in 4 of them, counted once 10 are used or turned down; selecting Run checks or Useful counts as using one, and an item you leave unanswered counts toward neither. Your permission setting, daily limit and quiet hours stay as you set them.",
+      "After 10 answers, VIKI pauses checks if you choose Run checks or Useful fewer than 1 in 4 times. Unanswered offers don’t count.",
     ),
   ).toBeTruthy();
   const line = screen.getByText(COMMIT_LINE);
@@ -591,11 +591,13 @@ const TRIAGE_LINE = "Before you triage: 4 offered, 1 used, 1 turned down, 1 foun
 
 test("Inbox suggestions follows Message drafts with its copy, counts, reasons and no pause", () => {
   mountLearningRow();
-  const headings = screen.getAllByRole("heading").map((heading) => heading.textContent);
+  const headings = [...document.querySelectorAll("#learning-body summary")].map(
+    (heading) => heading.textContent,
+  );
   expect(headings.indexOf("Inbox suggestions")).toBe(headings.indexOf("Message drafts") + 1);
   expect(
     screen.getByText(
-      "VIKI keeps running inbox suggestions only while you use at least 1 in 4, counted once 10 are used, turned down or found nothing; selecting Triage inbox or Suggest destinations on the item, or Useful, counts as using one, and an item you leave unanswered counts toward neither. Your permission setting, daily limit and quiet hours stay as you set them.",
+      "VIKI pauses inbox suggestions if you use fewer than 1 in 4 after 10 results. Opening triage or choosing Useful counts as use. Unanswered offers don’t count.",
     ),
   ).toBeTruthy();
   const line = screen.getByText(TRIAGE_LINE);

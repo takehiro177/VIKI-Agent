@@ -622,16 +622,15 @@ test("a retained local draft cannot restart its chat during archive save", async
 
   await click(rowArchive(container));
   expect(viki.store.getSnapshot().sessions[ALPHA]).toBeUndefined();
-  await click(screen.getByText(/^Draft aaaaaaaa/));
-  await sendFromComposer("unfinished draft");
+  expect(screen.queryByText(/^Draft aaaaaaaa/)).toBeNull();
+  expect(container.querySelector(".local-drafts")).toBeNull();
   await act(async () => finishPatch());
 
   expect(viki.store.getSnapshot().sessions[ALPHA]).toBeUndefined();
   expect(socket.sent.filter((frame) => frame.type === "session.open")).toHaveLength(opened);
   expect(start).not.toHaveBeenCalled();
   expect(durable.submissions).toEqual([]);
-  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("unfinished draft");
-  expect(screen.getByRole("alert").textContent).toContain("being archived");
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).not.toBe("unfinished draft");
 
   await click(archiveChip(container));
   await openRow(container, ALPHA);
@@ -669,6 +668,6 @@ test("the Decision launcher cannot reopen or send to a chat during archive save"
   expect(viki.store.getSnapshot().sessions[ALPHA]).toBeUndefined();
   expect(socket.sent.filter((frame) => frame.type === "session.open")).toHaveLength(opened);
   expect(send).not.toHaveBeenCalled();
-  expect(box.value).toBe("keep this draft");
-  expect(within(dialog).getByRole("alert")).toBeTruthy();
+  expect(box.value).toBe("");
+  expect(within(dialog).getByRole("log").textContent).toContain("I can explain suggestions");
 });

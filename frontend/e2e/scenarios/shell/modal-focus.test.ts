@@ -38,7 +38,7 @@ test.each([1440, 400])(
       expect(await input.evaluate((e) => e === document.activeElement)).toBe(true);
       expect(
         await page
-          .locator('.topbar button[aria-label="App menu"]')
+          .locator('button[aria-label="App menu"]')
           .evaluate((e) => e.closest("[inert]") !== null),
       ).toBe(true);
       await input.dispatchEvent("keydown", { key: "Escape", isComposing: true });
@@ -55,7 +55,7 @@ test.each([1440, 400])(
       expect(await box.evaluate((e) => e === document.activeElement)).toBe(true);
       expect(
         await page
-          .locator('.topbar button[aria-label="App menu"]')
+          .locator('button[aria-label="App menu"]')
           .evaluate((e) => e.closest("[inert]") === null),
       ).toBe(true);
     } finally {

@@ -2004,7 +2004,7 @@ def git(
 
 
 def open_external(target: str) -> None:
-    """Hand a URL (http, https, mailto, vscode://file) to the user's default handler.
+    """Hand a URL (http, https, mailto) to the user's default handler.
     Callers validate `target`; this only keeps process-starting code in one module."""
     if sys.platform == "win32":
         os.startfile(target)  # ShellExecute: no shell, no console

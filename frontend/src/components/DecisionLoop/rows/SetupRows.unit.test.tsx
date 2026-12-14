@@ -461,17 +461,26 @@ test("a failed comparison save shows the error line and re-enables the choice", 
 
 test("PrivacyRow starts with what goes to the Decision model", () => {
   render(<PrivacyRow {...baseProps()} />);
-  const intro = screen.getByText(/^Titles, note paths/);
-  expect(intro.textContent).toBe(
-    "Titles, note paths, facts in words, and note excerpts cut to your Send level go to the Decision model, so a short note can go whole. Chats go only by their titles; their messages are not sent to that model. You can exclude folders or tags from these requests.",
-  );
+  const intro = screen.getByText(/^The model receives titles/);
+  expect(intro.textContent).toContain("Chat messages stay out.");
+  expect(intro.textContent).toContain("whole short note");
+  const descriptions = screen
+    .getAllByRole("radio")
+    .map(
+      (radio) => document.getElementById(radio.getAttribute("aria-describedby") ?? "")?.textContent,
+    );
+  expect(descriptions).toEqual([
+    expect.stringContaining("Projects/garden.md"),
+    expect.stringContaining("Water the seedlings"),
+    expect.stringContaining("Move tomatoes outside after the last frost."),
+  ]);
   expect(document.querySelector("#privacy-body > :first-child")).toBe(intro);
 });
 
 test("PrivacyRow's never-send hint gives an example of a folder and of a tag", () => {
   render(<PrivacyRow {...baseProps()} />);
   expect(document.getElementById("never-send-hint")?.textContent).toBe(
-    'Add a folder ending in "/" (for example Private/) or a tag starting with "#" (for example #personal).',
+    "Exclude a folder like Private/ or a tag like #personal.",
   );
 });
 
@@ -599,7 +608,7 @@ test("PrivacyRow's held-back count renders in words", () => {
   const { rerender } = render(
     <PrivacyRow {...baseProps({ page: pageWith({ privacy: { held_back_today: 0 } }) })} />,
   );
-  expect(screen.getByText("Nothing has been held back today.")).toBeTruthy();
+  expect(screen.queryByText("Nothing has been held back today.")).toBeNull();
 
   rerender(<PrivacyRow {...baseProps({ page: pageWith({ privacy: { held_back_today: 1 } }) })} />);
   expect(

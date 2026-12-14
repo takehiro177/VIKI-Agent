@@ -246,7 +246,7 @@ describe("IntegrationPanel", () => {
     expect(
       screen.getByText("Uncommitted changes in the worktree are not integrated."),
     ).toBeTruthy();
-    expect(screen.getByText("Binary file: commit it in a terminal or VS Code.")).toBeTruthy();
+    expect(screen.getByText("Binary file: commit it in a terminal.")).toBeTruthy();
     expect(screen.getAllByText(/^Binary file/)).toHaveLength(1);
     expect(screen.getByText("Added")).toBeTruthy();
   });

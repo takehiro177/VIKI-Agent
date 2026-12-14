@@ -94,7 +94,7 @@ test("a dropped steer clears the waiting row and leaves a not-sent notice in the
       id: "steer-s3",
       tone: "error",
       subject: "not_sent",
-      detail: "This message didn't reach Claude Code. Find its text in Drafts and send history.",
+      detail: "This message didn't reach Claude Code. Find its text in Send history.",
     },
   ]);
 });

@@ -45,24 +45,63 @@
   color: var(--t1);
 }
 
-.bot-recipient select {
+.bot-recipient {
   min-width: 0;
-  max-width: 160px;
-  height: 24px;
-  padding: 0 4px;
-  border: 1px solid var(--b1);
+  max-width: min(46%, 180px);
+  border: 0;
+  padding: 2px 6px;
   border-radius: 6px;
-  background: var(--s0);
-  color: var(--t0);
-  font: inherit;
-  font-size: 12px;
+  background: transparent;
+  color: var(--bot-hue);
+}
+.bot-recipient > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-recipient:enabled:hover,
+.bot-mentions [role="option"][aria-selected="true"],
+.bot-mentions [role="option"]:hover {
+  background: var(--g2);
 }
 
-.bot-recipient select:disabled {
-  opacity: 0.5;
+.bot-mentions {
+  position: absolute;
+  z-index: 4;
+  bottom: 100%;
+  left: 0;
+  padding: 4px;
+  width: min(260px, 100%);
+  max-height: min(260px, 40vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--s0);
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+}
+.bot-mention-add {
+  color: var(--t2);
+  font-size: 11px;
+}
+.bot-mentions [role="option"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  text-align: start;
+  background-color: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
 }
 
 @media (forced-colors: active) {
+  .bot-mentions [aria-selected="true"] {
+    outline: 2px solid Highlight;
+  }
   .bot-thread-strip-face[data-lit="true"] .avatar {
     outline: 2px solid Highlight;
   }

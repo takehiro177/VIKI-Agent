@@ -45,6 +45,7 @@ export interface LeftRailProps {
   onWorkspace?: (modalOrigin?: HTMLElement) => void;
   /** The New menu, drawn on New session's row right after it. */
   newMenu?: ReactNode;
+  utilities?: ReactNode;
   /** Live now, between the destinations and the list: it stays in view while the list scrolls. */
   live?: ReactNode;
   /** The Bots section: the first thing inside the scrolling list, above the session list. */
@@ -69,6 +70,7 @@ export function LeftRail({
   workspace,
   onWorkspace,
   newMenu,
+  utilities,
   live,
   bots,
   chatsFold,
@@ -214,7 +216,7 @@ export function LeftRail({
               </span>
             </div>
           )}
-          <small className="rail-local">Local app · Claude permissions</small>
+          {utilities}
         </div>
       ) : null}
     </nav>

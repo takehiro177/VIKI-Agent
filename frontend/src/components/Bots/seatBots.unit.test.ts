@@ -302,14 +302,12 @@ test("seatErrorText maps the seat errors", () => {
     "VIKI Agent cannot store another profile. Add a Bot for one of your profiles with New Bot instead.",
   );
   expect(seatErrorText(new ProfileApiError(500, "unavailable"), ops)).toBe(
-    "The seat's profile could not be created. Refresh Bots to try again.",
+    "The seat's profile could not be created.",
   );
   expect(seatErrorText(new BotsApiError(409, "conflict"), ops)).toBe(
-    "This Bot changed. Refresh Bots before trying again.",
+    "This Bot changed. Try again.",
   );
-  expect(seatErrorText(new Error("x"), ops)).toBe(
-    "Bots are unavailable. Refresh Bots to try again.",
-  );
+  expect(seatErrorText(new Error("x"), ops)).toBe("Bots are unavailable.");
 });
 
 test("fillStarterTeam fills every seat once, in TEAM order, when the starter Kanban is new", async () => {

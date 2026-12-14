@@ -29,7 +29,7 @@ export interface BotHomeCardsProps {
   chatOf: (ref: string) => string | null;
   onOpenChat: (sessionId: string) => void;
   onOpenNote: (ref: string) => void;
-  /** The worktree to show as a chip under a working card, or null for none. */
+  /** The worktree to show as a chip under a working or planned card, or null for none. */
   worktreeOf?: ((ref: string) => CardWorktree | null) | undefined;
   /** The words under a working card that started by itself, or null/empty for none. */
   autoOf?: ((ref: string) => string | null) | undefined;
@@ -110,7 +110,8 @@ function CardRow({
 }): ReactElement {
   const titleId = useId();
   const working = group === "working";
-  const worktree = working && onOpenWorktree ? (worktreeOf?.(card.ref) ?? null) : null;
+  const worktree =
+    (working || group === "planned") && onOpenWorktree ? (worktreeOf?.(card.ref) ?? null) : null;
   const auto = working ? (autoOf?.(card.ref) ?? "") : "";
   const result = group === "closed" ? (resultOf?.(card.ref) ?? "") : "";
   const mark = group === "working" ? "working" : card.status === "done" ? "done" : null;

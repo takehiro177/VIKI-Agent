@@ -14,7 +14,6 @@ export const ACCOUNTS_KEY = "chat.claude_accounts";
 export const PICKS_KEY = "chat.claude_account_picks";
 export const MAX_ACCOUNTS = 8;
 export const MAX_LABEL = 40;
-export const MAX_FOLDER = 512;
 
 export interface SavedAccount {
   id: string;

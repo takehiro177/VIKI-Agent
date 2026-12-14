@@ -21,7 +21,7 @@ function log(entry) {
   appendFileSync(FAKE_LOG, JSON.stringify(entry) + "\n");
 }
 
-log({ argv: process.argv.slice(2) });
+log({ argv: process.argv.slice(2), pid: process.pid });
 
 if (FAKE_MODE === "crash") {
   process.exit(1);

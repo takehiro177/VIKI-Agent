@@ -1,5 +1,5 @@
 /**
- * Acceptance (frozen): what "live" means, and the two features that depend on it.
+ * Acceptance (frozen): what "live" means for the session cap and sibling chats.
  *
  * Both features used a correct-looking expression,
  * `new Set(Object.keys(appSnapshot.sessions))`, every session this
@@ -13,13 +13,9 @@
  *   conversations refused a new one, and the toast named those three as the sessions they had to
  *   close, in an app running zero copies of claude. The server would have admitted a fourth; only
  *   the browser said no.
- * - Wrap up asks the same question with the vault at stake, since its prompt runs `git add -A`.
- *   It was fed `others`, which the server builds by subtracting its own processes — so a sibling
- *   session of the one being wrapped up could not appear in it by construction, while wrapUp.ts's
- *   own docstring promised "another window of this app's" was covered. The one case it could
- *   actually know about was the one case it could not see.
- *
- * A session of ours is not privileged over a VS Code one: both hold the vault, both finish first.
+ * - The original Wrap up command could stage a sibling's work. Its guard is tested in
+ *   isolation. The window keeps live siblings visible and their drafts separate, without
+ *   offering the commit command.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -183,21 +179,22 @@ test("wrapUpState treats our own live session exactly like someone else's", () =
   expect(wrapUpState([], [""]).tooltip).toContain("Untitled session");
 });
 
-test("Wrap up is refused while another session of this app is live, and says which", async () => {
+test("switching between live chats keeps their drafts separate and offers no vault commit", async () => {
   const { container, socket } = mount();
   await openRow(container, "s-1");
   await openRow(container, "s-2");
   started(socket, "s-1");
   started(socket, "s-2");
-  // Looking at s-1; s-2 is live behind it. Wrap up's prompt runs `git add -A`, which would sweep
-  // whatever s-2 has half-written into a commit describing s-1's work.
+  const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  fireEvent.change(message(), { target: { value: "Unfinished retro" } });
   await openRow(container, "s-1");
-
-  fireEvent.click(await waitFor(() => screen.getByLabelText("Session actions")));
-  const item = await waitFor(() => screen.getByText("Wrap up (log + commit)"));
-  const row = item.closest("button") ?? item;
-  expect(row.getAttribute("aria-disabled") ?? String(row.hasAttribute("disabled"))).not.toBe(
-    "false",
-  );
-  expect(row.getAttribute("title") ?? "").toContain("retro H1–H4");
+  const sibling = container.querySelector('[data-session-id="s-2"]');
+  expect(sibling?.textContent).toContain("retro H1–H4");
+  expect(sibling?.querySelector(".m")?.textContent).toContain("live");
+  expect(message().value).toBe("");
+  expect(screen.queryByLabelText("Session actions")).toBeNull();
+  expect(screen.queryByText(/Wrap up/)).toBeNull();
+  await openRow(container, "s-2");
+  expect(message().value).toBe("Unfinished retro");
+  expect(socket.sent.filter((frame) => frame.type === "turn.send")).toEqual([]);
 });

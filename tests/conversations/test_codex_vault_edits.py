@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -17,6 +19,12 @@ from viki_agent import session
 from viki_agent.drivers.codex.transport import VAULT_TOKEN_ENV, CodexRPC, Object
 from viki_agent.drivers.codex.vault_edits import PATH
 from viki_agent.vault_storage import VaultBootstrap
+from viki_agent.vaults.vault_publication import (
+    REQUEST_LEASE_WAIT_S,
+    PublicationOutcome,
+    VaultPublicationService,
+)
+from viki_agent.workspaces import WorkspaceError
 
 BASE = "http://127.0.0.1:8765"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -125,6 +133,11 @@ class _Native:
                 PATH, json=body, headers={"Authorization": f"Bearer {self.tokens[-1]}"}
             )
 
+    def result(self, body: Object) -> Object:
+        assert self.client.portal is not None
+        request = self.client.portal.start_task_soon(self.request, body)
+        return request.result(HANG_GUARD_S).json()["result"]
+
 
 def _approve(client: TestClient, frame: Object, *, allow: bool = True) -> str:
     choice_id = ident()
@@ -145,6 +158,197 @@ def _approve(client: TestClient, frame: Object, *, allow: bool = True) -> str:
     return choice_id
 
 
+@pytest.mark.parametrize("writable_at_launch", [True, False], ids=["disabled", "enabled"])
+def test_new_codex_chat_uses_the_vault_policy_at_creation(
+    tmp_path: Path, writable_at_launch: bool
+) -> None:
+    rig = _ordinary(tmp_path)
+    workspaces, wid = rig.workspaces, rig.workspace_id
+
+    def set_writable(enabled: bool) -> None:
+        policy = workspaces.inspect_policy(wid)
+        workspaces.set_policy(
+            ident(),
+            wid,
+            policy.policy_revision,
+            "ordinary" if enabled else "existing_readonly",
+            policy.acknowledgements_required,
+        )
+
+    if not writable_at_launch:
+        set_writable(False)
+    workspaces.resolve_active()  # The launch keeps its folder while Settings changes policy.
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        set_writable(not writable_at_launch)
+        opened = _open(ws, sid, provider="codex")
+        assert opened["data"].get("mode") == (None if writable_at_launch else "auto")
+
+    if writable_at_launch:
+        set_writable(True)
+    with _client(rig) as client, authed(client) as ws:
+        reopened = _open(ws, sid, existing_only=True)
+        # A chat created while read-only must not inherit Auto after writes return.
+        assert reopened["data"]["mode"] == ("default" if writable_at_launch else "auto")
+
+
+@pytest.mark.parametrize("unavailable", [False, True], ids=["root_changed", "unavailable"])
+def test_codex_does_not_default_to_auto_without_a_matching_vault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unavailable: bool
+) -> None:
+    rig = _ordinary(tmp_path)
+    registered = rig.workspaces.resolve_active().workspace
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        with monkeypatch.context() as patch:
+            lookup = Mock(
+                return_value=replace(registered, root=replace(registered.root, physical_id="other"))
+            )
+            if unavailable:
+                lookup.side_effect = WorkspaceError("unknown_workspace")
+            patch.setattr(rig.workspaces, "get", lookup)
+            opened = _open(ws, sid, provider="codex")
+        assert "mode" not in opened["data"]
+        native = _Native(client, rig, monkeypatch, tmp_path)
+        frames = _mutate(ws, opened, "turn.send", text="Read a note")
+        assert frames[0]["data"]["mode"] == "read-only" and not native.tokens
+        saved = rig.state.store.get(sid)
+        assert saved is not None and saved["mode"] == "default"
+
+
+def test_auto_edits_use_the_note_publisher_without_review_and_fail_closed_on_policy_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _ordinary(tmp_path)
+    original = b"\xef\xbb\xbf# Title\r\n\r\nBefore\r\n"
+    (rig.vault / "note.md").write_bytes(original)
+    workspace = rig.workspaces.get(rig.workspace_id)
+    save = AsyncMock(return_value=PublicationOutcome(ident(), "saved"))
+    monkeypatch.setattr(VaultPublicationService, "save", save)
+    with _client(rig) as client, authed(client) as ws:
+        native = _Native(client, rig, monkeypatch, tmp_path)
+        opened = _open(ws, ident(), provider="codex")
+        assert opened["data"]["mode"] == "auto"
+        frames = _mutate(ws, opened, "turn.send", text="Update my notes")
+        assert frames[0]["data"]["mode"] == "auto"
+        assert native.params[0]["sandbox"] == "read-only"
+        assert native.params[0]["approvalPolicy"] == "never"
+        assert "VIKI" in native.params[0]["developerInstructions"]
+        assert "AGENTS.md" in native.params[0]["developerInstructions"]
+        assert native.params[0]["config"]["projects"][str(rig.vault)] == {
+            "trust_level": "untrusted"
+        }
+        for ref in ("AGENTS.md", ".git/file.md", "../outside.md", "bot-memory/test.md"):
+            assert native.result(_proposal(ref, None, "No"))["isError"]
+        save.assert_not_called()
+        assert not native.result(_proposal("note.md", "Before", "After"))["isError"]
+        save.assert_awaited_once_with(
+            workspace.workspace_id,
+            workspace.policy_revision,
+            workspace.root.physical_id,
+            "note.md",
+            original.replace(b"Before", b"After"),
+            expected_sha256=hashlib.sha256(original).hexdigest(),
+            create_folders=False,
+            wait_s=REQUEST_LEASE_WAIT_S,
+        )
+        save.return_value = PublicationOutcome(ident(), "conflict")
+        create = _proposal("notes/new.md", None, "# New")
+        assert native.result(create)["isError"]
+        save.assert_awaited_with(
+            workspace.workspace_id,
+            workspace.policy_revision,
+            workspace.root.physical_id,
+            "notes/new.md",
+            b"# New",
+            expected_sha256=None,
+            create_folders=True,
+            wait_s=REQUEST_LEASE_WAIT_S,
+        )
+        rig.workspaces.set_policy(
+            ident(), workspace.workspace_id, workspace.policy_revision, "existing_readonly", ()
+        )
+        assert native.result(create)["isError"]
+        assert save.await_count == 2
+
+
+def test_auto_keeps_skills_hidden_paths_and_memory_under_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _ordinary(tmp_path)
+    save = AsyncMock()
+    monkeypatch.setattr(VaultPublicationService, "save", save)
+    with _client(rig) as client, authed(client) as ws:
+        native = _Native(client, rig, monkeypatch, tmp_path)
+        opened = _open(ws, ident(), provider="codex")
+        _mutate(ws, opened, "turn.send", text="Inspect the proposed changes")
+        assert client.portal is not None
+        for ref in (SKILL, "nested/.settings/file.md", "Memory/A.md", "system/memory/name.md"):
+            waiting = client.portal.start_task_soon(native.request, _proposal(ref, None, "Change"))
+            card = recv(ws, HANG_GUARD_S)
+            assert card["type"] == "permission.requested" and card["data"]["summary"] == ref
+            _approve(client, card, allow=False)
+            assert waiting.result(HANG_GUARD_S).json()["result"]["isError"]
+            assert recv(ws, HANG_GUARD_S)["type"] == "request.answered"
+        save.assert_not_called()
+
+
+def test_plan_retires_auto_capability_and_resumes_without_a_write_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _ordinary(tmp_path)
+    sid = ident()
+    with monkeypatch.context() as patched, _client(rig) as client, authed(client) as ws:
+        native = _Native(client, rig, patched, tmp_path)
+        opened = _open(ws, sid, provider="codex", expected_effort="high")
+        invalid = _mutate(ws, opened, "session.set_mode", mode="acceptEdits")
+        assert invalid[-1]["data"] == {"status": "rejected", "reason": "invalid_mode"}
+        _mutate(ws, opened, "turn.send", text="Read the note")
+        token = native.tokens[-1]
+        busy = _mutate(ws, opened, "session.set_mode", mode="plan")
+        assert busy[-1]["data"] == {"status": "rejected", "reason": "turn_running"}
+        _mutate(ws, opened, "turn.interrupt")
+        changed = _mutate(ws, opened, "session.set_mode", mode="plan")
+        assert changed[-1]["data"]["status"] == "applied"
+        assert any(f["type"] == "status" and f["data"]["mode"] == "plan" for f in changed)
+        assert rig.state.store.codex_preferences(sid) == (None, "high")
+        assert client.post(PATH, headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    with monkeypatch.context() as patched, _client(rig) as client, authed(client) as ws:
+        native = _Native(client, rig, patched, tmp_path, resume=True)
+        reopened = _open(ws, sid, existing_only=True)
+        assert reopened["data"]["mode"] == "plan"
+        frames = _mutate(ws, reopened, "turn.send", text="Plan the revision")
+        assert frames[0]["data"]["mode"] == "plan"
+        assert "vault_edits" not in frames[0]["data"]
+        assert native.params[0]["threadId"] == NATIVE_ID
+        assert "Plan mode" in native.params[0]["developerInstructions"]
+        assert "AGENTS.md" in native.params[0]["developerInstructions"]
+        assert native.params[0]["sandbox"] == "read-only"
+        assert not native.tokens and "mcp_servers" not in native.params[0]["config"]
+
+
+def test_host_approval_pauses_note_controls_and_keeps_the_saved_mode(tmp_path: Path) -> None:
+    rig = _ordinary(tmp_path)
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        assert opened["data"]["mode"] == "auto"
+        assert opened["data"]["host_access"] == {"root": None}
+        manual = _mutate(ws, opened, "session.set_mode", mode="default")
+        assert manual[-1]["data"]["status"] == "applied"
+        host = _mutate(ws, opened, "session.set_host_access", allow=True)
+        assert host[-2]["data"] == {"root": str(rig.vault)}
+        refused = _mutate(ws, opened, "session.set_mode", mode="auto")
+        assert refused[-1]["data"]["reason"] == "invalid_command"
+        restricted = _mutate(ws, opened, "session.set_host_access", allow=False)
+        assert restricted[-2]["data"] == {"root": None}
+
+    with _client(rig) as client, authed(client) as ws:
+        reopened = _open(ws, sid, existing_only=True)
+        assert reopened["data"]["mode"] == "default"
+        assert reopened["data"]["host_access"] == {"root": None}
+
+
 def test_codex_asks_before_installing_a_skill_and_reopens_with_the_same_tool(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -157,7 +361,7 @@ def test_codex_asks_before_installing_a_skill_and_reopens_with_the_same_tool(
         opened = _open(ws, sid, provider="codex", expected_model="gpt-x")
         frames = _mutate(ws, opened, "turn.send", text="Install this skill")
         assert frames[0]["data"]["vault_edits"] is True
-        assert frames[0]["data"]["mode"] == "read-only"
+        assert frames[0]["data"]["mode"] == "auto"
         assert native.params[0]["sandbox"] == "read-only"
         assert native.params[0]["approvalPolicy"] == "never"
         config = native.params[0]["config"]
@@ -231,7 +435,10 @@ def test_codex_refuses_protected_refs_and_leaves_unapproved_notes_alone(
     with _client(rig) as client, authed(client) as ws:
         native = _Native(client, rig, monkeypatch, tmp_path)
         opened = _open(ws, ident(), provider="codex")
-        _mutate(ws, opened, "turn.send", text="Edit a note")
+        choice = _mutate(ws, opened, "session.set_mode", mode="default")
+        assert choice[-1]["data"]["status"] == "applied"
+        frames = _mutate(ws, opened, "turn.send", text="Edit a note")
+        assert frames[0]["data"]["mode"] == "default"
         assert client.portal is not None
         for ref in ("AGENTS.md", "a/../escape.md", ".git/file.md", "bot-memory/example.md"):
             response = client.portal.start_task_soon(native.request, _proposal(ref, None, "No"))
@@ -261,6 +468,7 @@ def test_an_approved_replacement_preserves_unedited_bytes_and_rechecks_policy(
     with _client(rig) as client, authed(client) as ws:
         native = _Native(client, rig, monkeypatch, tmp_path)
         opened = _open(ws, ident(), provider="codex")
+        _mutate(ws, opened, "session.set_mode", mode="default")
         _mutate(ws, opened, "turn.send", text="Edit a note")
         assert client.portal is not None
         waiting = client.portal.start_task_soon(
@@ -299,6 +507,9 @@ def test_nonwritable_vault_has_no_codex_write_tool(
     with _client(rig) as client, authed(client) as ws:
         native = _Native(client, rig, monkeypatch, tmp_path)
         opened = _open(ws, ident(), provider="codex")
+        assert "mode" not in opened["data"]
+        denied = _mutate(ws, opened, "session.set_mode", mode="auto")
+        assert denied[-1]["data"] == {"status": "rejected", "reason": "invalid_command"}
         frames = _mutate(ws, opened, "turn.send", text="Read the vault")
         assert frames[0]["data"]["mode"] == "read-only" and "vault_edits" not in frames[0]["data"]
         assert not native.tokens and "mcp_servers" not in native.params[0]["config"]

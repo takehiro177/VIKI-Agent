@@ -55,6 +55,8 @@ class _Usage(Protocol):
 class _Views(Protocol):
     """The `UsageViews` surface the routes and the turn-end scheduler call."""
 
+    def work(self) -> dict[str, Any]: ...
+
     def summary(self, days: int) -> dict[str, Any]: ...
 
     def trace(self, session_id: str) -> dict[str, Any]: ...
@@ -97,6 +99,10 @@ class UsageViews:
                 "SELECT session_id FROM bot_usage_sessions WHERE workspace_id=?", (workspace_id,)
             ).fetchall()
         return frozenset(row[0] for row in rows)
+
+    def work(self) -> dict[str, Any]:
+        """Read recorded token totals only, without capturing transcript files."""
+        return bot_usage_report.work(self.store, self.active(), now=self.now())
 
     def summary(self, days: int) -> dict[str, Any]:
         """The active vault's usage dashboard. Repeats the capture while it leaves sessions
@@ -169,6 +175,10 @@ def bot_usage_routes(
     async def perform(request: Request) -> Response:
         days = request.path_params.get("days")
         if days is not None:
+            # The Work tab needs per-chat totals from the existing seven-day log.
+            # Only a full dashboard request should trigger transcript capture.
+            if request.scope.get("query_string"):
+                return _bounded(await run_sync(views.work))
             return _bounded(await run_sync(views.summary, _DAYS[days]))
         return _bounded(await run_sync(views.trace, request.path_params["session_id"]))
 
@@ -211,7 +221,7 @@ def bot_usage_routes(
         elif len(origins_given) > 1 or (origins_given and origins_given[0] not in origins):
             response = failure("forbidden_origin", "This origin is not allowed.", 403)
         elif (
-            not _headers(request)
+            not _headers(request, allowed_query=b"view=work" if days == "7" else b"")
             or (days is not None and days not in _DAYS)
             or (session_id is not None and not _UUID_RE.match(session_id))
         ):

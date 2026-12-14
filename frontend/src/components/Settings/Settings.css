@@ -218,6 +218,9 @@
 
 .settings-page h3,
 .settings-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-size: 14px;
   font-weight: 500;
@@ -476,9 +479,37 @@ button.settings-pill {
   border-radius: 0;
 }
 
+/* Compare the two agents at the same width. Git remains a separate full-width check. */
+.provider-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 356px), 1fr));
+  column-gap: 16px;
+}
+
+.provider-pair .settings-card {
+  min-width: 0;
+}
+
+.provider-pair .settings-facts {
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+
+.provider-pair .settings-card > :last-child {
+  margin-bottom: 0;
+}
+
+.provider-profile {
+  color: var(--t2);
+}
+
+.provider-pair .providers-command code {
+  overflow-wrap: anywhere;
+}
+
 /* One setup command (ProvidersPage): a method label, its `<code>`, and a Copy button in a row. */
 .providers-command {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }

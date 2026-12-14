@@ -67,8 +67,7 @@ function editorCopy() {
         platformKind() === "windows"
           ? "This file is read-only. Clear Read-only in its Properties, then save again."
           : "This file is read-only or locked. Make it writable, then save again.",
-      unsafe:
-        "VIKI can't save this file safely (it is a link or has other names). Edit it in VS Code.",
+      unsafe: "VIKI can't save this file safely (it is a link or has other names).",
       missing: "This file was moved or deleted. Your edit is kept.",
       busy: "Another app is using this file. Close it, then save again.",
       tooLarge: "The saved file would be over 2 MiB, so it can't be saved.",

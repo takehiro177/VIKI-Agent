@@ -27,13 +27,13 @@ import type {
   UsageTrace as UsageTraceData,
 } from "../../../clients/messaging/botUsageApi";
 import type { Key } from "../../../i18n";
-import { t } from "../../../i18n/t";
+import { t, tf } from "../../../i18n/t";
 import { Loading } from "../../Loading/Loading";
 import { DailyTable, UsageColumns } from "./UsageColumns";
 import { UsageNotes } from "./UsageNotes";
 import { UsageTables } from "./UsageTables";
 import { UsageTrace } from "./UsageTrace";
-import { botLabel, compactCount, tokensOf } from "./usageFormat";
+import { botLabel, compactCount, formatCount, tokensOf } from "./usageFormat";
 import "./BotUsage.css";
 
 export interface BotUsageProps {
@@ -219,6 +219,8 @@ export function BotUsage({ api, onOpenSession }: BotUsageProps) {
   const summary = shown?.summary ?? null;
   const charts = summary ? chartsData(summary) : null;
   const byBotMax = charts ? Math.max(0, ...charts.panels.map((panel) => peak(panel.series))) : 0;
+  const single = charts?.panels.length === 1 ? charts.panels[0] : null;
+  const singleTotal = single?.series.reduce((sum, day) => sum + day.tokens, 0) ?? 0;
 
   return (
     <section className="bot-usage">
@@ -261,53 +263,72 @@ export function BotUsage({ api, onOpenSession }: BotUsageProps) {
           <div className="bot-usage-stats">
             <div className="bot-usage-hero">
               <p className="lbl bot-usage-stat-label">{t("botUsage.dashboard.totalTokens")}</p>
-              <p className="bot-usage-hero-value">{compactCount(tokensOf(summary.totals))}</p>
+              <p className="bot-usage-hero-value" title={formatCount(tokensOf(summary.totals))}>
+                {compactCount(tokensOf(summary.totals))}
+              </p>
             </div>
             <div className="bot-usage-tiles">
               {TILE_FIELDS.map((tile) => (
                 <div className="bot-usage-tile" key={tile.key}>
                   <p className="lbl bot-usage-stat-label">{tile.label}</p>
-                  <p className="bot-usage-tile-value">{compactCount(summary.totals[tile.key])}</p>
+                  <p className="bot-usage-tile-value" title={formatCount(summary.totals[tile.key])}>
+                    {compactCount(summary.totals[tile.key])}
+                  </p>
                 </div>
               ))}
             </div>
           </div>
 
-          <section className="bot-usage-section">
-            <h2>{t("botUsage.dashboard.dailyTokens")}</h2>
-            <UsageColumns
-              title={ALL_BOTS_LABEL}
-              dates={summary.dates}
-              values={charts.allBots}
-              max={peak(charts.allBots)}
-              height={160}
-            />
-          </section>
+          <div className="bot-usage-overview">
+            <section className="bot-usage-section">
+              <h2>{t("botUsage.dashboard.dailyTokens")}</h2>
+              <UsageColumns
+                title={ALL_BOTS_LABEL}
+                dates={summary.dates}
+                values={charts.allBots}
+                max={peak(charts.allBots)}
+                height={160}
+              />
+            </section>
+            <UsageNotes summary={summary} />
+          </div>
 
           <section className="bot-usage-section">
-            <h2>{t("botUsage.dashboard.byBot")}</h2>
-            <div className="bot-usage-bybot-grid">
-              {charts.panels.map((panel) => (
-                <UsageColumns
-                  key={panel.key}
-                  title={panel.title}
-                  dates={summary.dates}
-                  values={panel.series}
-                  max={byBotMax}
-                  height={80}
-                />
-              ))}
+            <div className="bot-usage-comparison-head">
+              <h2>{t("botUsage.dashboard.byBot")}</h2>
+              {single ? (
+                <span>
+                  {single.title} ·{" "}
+                  {tf(
+                    singleTotal === 1 ? "botUsage.count.tokens.one" : "botUsage.count.tokens.many",
+                    { count: formatCount(singleTotal) },
+                  )}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="btn txt sm"
+                aria-expanded={tableShown}
+                onClick={() => setTableShown((current) => !current)}
+              >
+                {t("botUsage.dashboard.showTable")}
+              </button>
             </div>
+            {!single && charts.panels.length > 0 ? (
+              <div className="bot-usage-bybot-grid">
+                {charts.panels.map((panel) => (
+                  <UsageColumns
+                    key={panel.key}
+                    title={panel.title}
+                    dates={summary.dates}
+                    values={panel.series}
+                    max={byBotMax}
+                    height={80}
+                  />
+                ))}
+              </div>
+            ) : null}
           </section>
-
-          <button
-            type="button"
-            className="btn txt sm"
-            aria-expanded={tableShown}
-            onClick={() => setTableShown((current) => !current)}
-          >
-            {t("botUsage.dashboard.showTable")}
-          </button>
           {tableShown ? (
             <DailyTable
               dates={summary.dates}
@@ -325,7 +346,6 @@ export function BotUsage({ api, onOpenSession }: BotUsageProps) {
           {traced ? (
             <UsageTrace trace={traced.trace} botName={traced.botName} onClose={closeTrace} />
           ) : null}
-          <UsageNotes summary={summary} />
         </div>
       ) : null}
     </section>

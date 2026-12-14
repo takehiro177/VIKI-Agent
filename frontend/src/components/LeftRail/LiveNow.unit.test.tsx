@@ -277,7 +277,7 @@ test("a chat row with who draws the chat's mark and has no kind word", () => {
     />,
   );
   const slot = (key: string) => container.querySelector(`[data-live-key="${key}"] .live-now-kind`);
-  expect(slot("chat:a")?.querySelector(".viki-mark")).not.toBeNull();
+  expect(slot("chat:a")?.querySelector('img[src="/logos/agents/claude.svg"]')).not.toBeNull();
   expect(slot("chat:a")?.querySelector(".sr-only")).toBeNull();
   expect(slot("chat:b")?.querySelector(".mark-tile")?.textContent).toBe("L");
   expect(slot("chat:c")).toBeNull();

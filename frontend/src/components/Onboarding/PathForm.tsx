@@ -1,18 +1,8 @@
-/**
- * The one text-path input used by create, open and the Data view's
- * export destination field: a labelled `<input>`, an optional mono example line, and an error
- * line bound with `aria-describedby`/`aria-invalid`. An opt-in `browse` prop (ADR-050) adds a
- * `btn alt sm` "Browse…" button beside the input, calling the OS
- * folder picker through `useFolderPicker` (FolderPicker.tsx), when one is actually available.
- * Opted out, unavailable, or outside a `FolderPickerProvider`, the field is a plain text input
- * with no browse button (the opener still admits http/https/mailto only, and `<input
- * webkitdirectory>` still yields no path on its own) — and no native form submission either way:
- * Enter calls the same handler the submit button does; the caller decides what "submit" means.
- */
+/** Native folder selection. Only a new folder's single name is editable. */
 import { type KeyboardEvent, type ReactElement, useState } from "react";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { errorText, t } from "../../i18n/t";
-import { useFolderPicker } from "./FolderPicker";
+import { pickerReasonText, useFolderPicker } from "./FolderPicker";
 import "./Onboarding.css";
 
 /** React's synthetic `KeyboardEvent` has no `isComposing` of its own — it lives on
@@ -27,6 +17,8 @@ export function isComposingKeydown(event: KeyboardEvent<HTMLElement>): boolean {
 export interface PathFormProps {
   id: string;
   label: string;
+  externalLabel?: boolean;
+  describedById?: string;
   value: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
@@ -34,15 +26,14 @@ export interface PathFormProps {
   error?: string | undefined;
   exampleText?: string | undefined;
   disabled?: boolean;
-  /** Opts into a `Browse…` button beside the input (ADR-050); it only actually renders when a
-   * `FolderPickerProvider` ancestor also reports a picker available — otherwise this prop makes
-   * no difference and the field is the plain input, same as when it is left out entirely. */
   browse?: boolean;
 }
 
 export function PathForm({
   id,
   label,
+  externalLabel = false,
+  describedById,
   value,
   onChange,
   onBlur,
@@ -55,10 +46,10 @@ export function PathForm({
   const picker = useFolderPicker();
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState<string | null>(null);
-  const showBrowse = browse && picker?.status.available === true;
+  const showBrowse = browse && picker !== null;
 
   async function handleBrowse(): Promise<void> {
-    if (picker === null) return;
+    if (picker === null || picking || disabled) return;
     setPicking(true);
     setPickError(null);
     try {
@@ -79,7 +70,7 @@ export function PathForm({
   const errorId = `${id}-error`;
   const exampleId = `${id}-example`;
   const describedBy =
-    error !== undefined ? errorId : exampleText !== undefined ? exampleId : undefined;
+    error !== undefined ? errorId : exampleText !== undefined ? exampleId : describedById;
   const input = (
     <input
       id={id}
@@ -88,28 +79,32 @@ export function PathForm({
       autoComplete="off"
       maxLength={4096}
       value={value}
+      readOnly={browse}
+      placeholder={browse ? "Choose a folder" : undefined}
+      title={browse ? value : undefined}
       disabled={disabled}
       aria-invalid={error !== undefined}
       {...(describedBy !== undefined ? { "aria-describedby": describedBy } : {})}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={browse ? undefined : (event) => onChange(event.target.value)}
       onBlur={onBlur}
       onKeyDown={(event) => {
         if (event.key !== "Enter" || isComposingKeydown(event)) return;
         event.preventDefault();
-        onEnter();
+        if (showBrowse && !value) void handleBrowse();
+        else onEnter();
       }}
     />
   );
   return (
     <div className="path-form-field">
-      <label htmlFor={id}>{label}</label>
+      {!externalLabel && <label htmlFor={id}>{label}</label>}
       {showBrowse ? (
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div className="path-picker">
           {input}
           <button
             type="button"
             className="btn alt sm"
-            aria-disabled={picking}
+            disabled={disabled || picking}
             onClick={() => {
               if (picking) return;
               void handleBrowse();
@@ -121,6 +116,9 @@ export function PathForm({
       ) : (
         input
       )}
+      {browse && picker?.status.reason && !pickError ? (
+        <p className="settings-note">{pickerReasonText(picker.status.reason)}</p>
+      ) : null}
       {exampleText !== undefined ? (
         <p id={exampleId} className="path-example mono">
           {exampleText}

@@ -2,8 +2,8 @@
  * The live-session cap as App actually wires it, not as any one surface renders it in isolation:
  * the settings document (when it carries the key) decides what New session and the new-chat send
  * gate on, ahead of the server's reported snapshot value and the built-in 3; a live PATCH result
- * moves that gate with no remount; and "Change limit" — from the toast, from a too_many_sessions
- * error card, and VIKI's own chat's refusal line — all land on the same Settings › Chat field,
+ * moves that gate with no remount; and "Change limit" — from the toast or a too_many_sessions
+ * error card — opens Settings › Chat at the same field,
  * already focused. The resolver's own rules live in state/live.unit.test.ts, the toast's two
  * frozen sentences in accept/m3c and the frozen 3-with-nothing-set default in accept/m4b; this
  * file is only the seam between App and the document.
@@ -237,55 +237,35 @@ test("a too_many_sessions error card's Change limit opens the same field, focuse
   expect(document.activeElement).toBe(screen.getByLabelText("Sessions running at once"));
 });
 
-test("Message VIKI at the limit shows the full-limit line, not the generic unconfirmed one", async () => {
-  const { socket } = mount({ shell: shellWithLimit(1), decisionApi: createFakeDecisionLoopApi() });
-  await settled();
-  await click(newSessionButton()); // fills the one slot; no VIKI chat exists yet
-  const opensBefore = sessionOpens(socket).length;
+test.each(["open", "reconnecting"])(
+  "Decision can still explain a suggestion at the live chat limit while the socket is %s",
+  async (status) => {
+    const { socket } = mount({
+      shell: shellWithLimit(1),
+      decisionApi: createFakeDecisionLoopApi(),
+    });
+    await settled();
+    await click(newSessionButton());
+    expect(sessionOpens(socket)).toHaveLength(1);
 
-  const launcherButton = document.querySelector<HTMLButtonElement>("button.dloop-launcher");
-  if (!launcherButton) throw new Error("no launcher button");
-  await click(launcherButton);
-  await settled();
-  const dialog = within(screen.getByRole("dialog", { name: "VIKI" }));
-  const box = dialog.getByRole("textbox", { name: "Message VIKI" });
-  fireEvent.change(box, { target: { value: "What is due today?" } });
-  await act(async () => {
-    fireEvent.keyDown(box, { key: "Enter" });
-  });
-  await settled();
+    const launcherButton = document.querySelector<HTMLButtonElement>("button.dloop-launcher");
+    if (!launcherButton) throw new Error("no launcher button");
+    await click(launcherButton);
+    await settled();
+    if (status === "reconnecting") {
+      act(() => socket.onclose?.({ code: 1006 }));
+      await settled();
+    }
 
-  expect(dialog.getByRole("alert").textContent).toBe(t("shell.limit.full"));
-  expect(sessionOpens(socket)).toHaveLength(opensBefore);
-});
+    const dialog = within(screen.getByRole("dialog", { name: "VIKI" }));
+    const box = dialog.getByRole("textbox", { name: "Message VIKI" });
+    fireEvent.change(box, { target: { value: "What is due today?" } });
+    await act(async () => void fireEvent.keyDown(box, { key: "Enter" }));
+    await settled();
 
-// F1: the outer guard above sendToLauncherChat's notice choice also refuses while the socket is
-// not open; the inner choice must agree, or a send that failed for the connection, not the cap,
-// blames the limit instead.
-test("Message VIKI at the limit with the socket not open shows the generic line, not the limit sentence", async () => {
-  const { socket } = mount({ shell: shellWithLimit(1), decisionApi: createFakeDecisionLoopApi() });
-  await settled();
-  await click(newSessionButton()); // fills the one slot
-  const opensBefore = sessionOpens(socket).length;
-
-  const launcherButton = document.querySelector<HTMLButtonElement>("button.dloop-launcher");
-  if (!launcherButton) throw new Error("no launcher button");
-  await click(launcherButton);
-  await settled();
-
-  act(() => socket.onclose?.({ code: 1006 })); // mid-reconnect: status moves off "open"
-  await settled();
-
-  const dialog = within(screen.getByRole("dialog", { name: "VIKI" }));
-  const box = dialog.getByRole("textbox", { name: "Message VIKI" });
-  fireEvent.change(box, { target: { value: "What is due today?" } });
-  await act(async () => {
-    fireEvent.keyDown(box, { key: "Enter" });
-  });
-  await settled();
-
-  expect(dialog.getByRole("alert").textContent).toBe(
-    "VIKI didn't confirm that message. The text stays in the box.",
-  );
-  expect(sessionOpens(socket)).toHaveLength(opensBefore);
-});
+    expect(dialog.getByRole("log").textContent).toContain("10-projects/garden-planner/tasks.md");
+    expect((box as HTMLTextAreaElement).value).toBe("");
+    expect(sessionOpens(socket)).toHaveLength(1);
+    expect(socket.sent.some((frame) => frame.type === "turn.send")).toBe(false);
+  },
+);

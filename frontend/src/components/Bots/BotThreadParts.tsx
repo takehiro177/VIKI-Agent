@@ -1,5 +1,5 @@
 /** The parts a shared Bot thread draws from its members: a name tag (BotTag), a roster-at-a-
- * glance strip (BotThreadStrip) and a native Bot picker (BotRecipient). Each one colours itself
+ * glance strip (BotThreadStrip) and the thread recipient. Each one colours itself
  * by its Bot's assigned hue (botHues.ts), read from BotHuesContext. */
 import { useContext } from "react";
 import type { ThreadMember } from "../../state/botThreads";
@@ -69,47 +69,67 @@ export function BotThreadStrip({
   );
 }
 
-/** A native Bot picker: the chosen Bot's 18px face and hue beside a decorative copy of `label` —
- * the select itself carries the real accessible name, so the two never announce twice. Renders
- * nothing when there is no Bot to choose from. */
+/** The chip identifies the recipient even after a selected mention leaves the message. */
 export function BotRecipient({
-  label,
-  bots,
-  value,
+  bot,
   disabled,
-  onChange,
+  onPick,
 }: {
-  label: string;
-  bots: readonly ThreadBot[];
-  value: string;
-  disabled?: boolean;
-  onChange: (key: string) => void;
+  bot: ThreadBot;
+  disabled: boolean;
+  onPick: () => void;
 }) {
   const { hues } = useContext(BotHuesContext);
-  if (bots.length === 0) return null;
-  const chosen = bots.find((bot) => bot.key === value) ?? (bots[0] as ThreadBot);
   return (
-    <label className="bot-recipient" data-bot-hue={hueOf(chosen, hues)}>
+    <button
+      type="button"
+      className="bot-recipient"
+      data-bot-hue={hueOf(bot, hues)}
+      aria-label={`To @${bot.name}`}
+      title={disabled ? bot.name : "Type @ to choose a Bot"}
+      disabled={disabled}
+      onClick={onPick}
+    >
       <BotFace
-        profileId={chosen.profileId}
-        identity={chosen.identity}
-        name={chosen.name}
+        profileId={bot.profileId}
+        identity={bot.identity}
+        name={bot.name}
         size={18}
         decorative
       />
-      <span aria-hidden="true">{label}</span>
-      <select
-        aria-label={label}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {bots.map((bot) => (
-          <option key={bot.key} value={bot.key}>
-            {bot.name}
-          </option>
-        ))}
-      </select>
-    </label>
+      <span>@{bot.name}</span>
+    </button>
   );
+}
+
+/** A typed address is valid only for a unique enabled member. A selection uses the member
+ * key directly so members with the same name are still addressable. */
+export function botMention<Member extends ThreadBot>(text: string, bots: readonly Member[]) {
+  const query = text.trimStart();
+  const at = text.search(/(?:^|\s)@[^@\s]*$/u);
+  const prefix = query.startsWith("@") ? query.slice(1).toLowerCase() : null;
+  const exact =
+    prefix === null
+      ? []
+      : bots.filter(
+          (bot) =>
+            prefix.startsWith(bot.name.toLowerCase()) && /\s/u.test(prefix.charAt(bot.name.length)),
+        );
+  const target = exact.length === 1 ? exact[0] : undefined;
+  const term = at < 0 ? prefix : text.slice(text.lastIndexOf("@") + 1).toLowerCase();
+  const matches =
+    term === null || target ? [] : bots.filter((bot) => bot.name.toLowerCase().startsWith(term));
+  return {
+    target,
+    matches,
+    body: target ? query.slice(target.name.length + 1).trimStart() : text,
+    incomplete: prefix !== null && !target,
+    rest: target
+      ? query.slice(target.name.length + 1).trimStart()
+      : prefix !== null
+        ? ""
+        : at < 0
+          ? text
+          : text.slice(0, text.lastIndexOf("@")),
+  };
 }

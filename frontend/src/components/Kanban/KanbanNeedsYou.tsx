@@ -1,6 +1,6 @@
 /**
  * The "Needs you" section atop the Kanban page (SN §F): blocked cards waiting on a decision and
- * review cards waiting on an approval, oldest change first. A dumb view only — the caller reads
+ * review cards waiting on an approval. The caller reads
  * each card's body and owner tags and hands them in as `items`; this component renders them and
  * reports the owner's choice back through `onAnswer`/`onUndo`/`onOpenNote`, or, in message mode,
  * through `message.onSend`/`message.onCancel`. It never saves or sends anything itself.
@@ -10,6 +10,7 @@ import { t, tf } from "../../i18n/t";
 import { botName } from "../Bots/team";
 import { Icon, type IconName } from "../Icon/Icon";
 import "./Kanban.css";
+import type { reviewAssessment } from "./cardChecks";
 import type { CardAnswer, CardOption, CardRead } from "./kanbanBody";
 import type { KanbanCard, KanbanNotice } from "./kanbanCards";
 import { CARD_TEXT_CAP } from "./kanbanMessage";
@@ -17,6 +18,8 @@ import { CARD_TEXT_CAP } from "./kanbanMessage";
 export interface NeedsYouItem {
   card: KanbanCard;
   read: CardRead | null;
+  /** Only a run for this exact handoff can supply a current verdict. */
+  review?: ReturnType<typeof reviewAssessment>;
   /** The card's owner tag(s), already rendered (BotTag or plain text), exactly as lanes show them. */
   ownerTags: ReactNode;
   /** The Bot the owner's answer will wake, for the reply/review hint; null when none resolves. */
@@ -185,6 +188,43 @@ function optionEffect(option: CardOption): string {
     .join(" ");
 }
 
+/** A checklist and a sentence on a card are not independent verification. Keep unsupported
+ * results, unfinished items and explicit requests ahead of routine closure decisions. */
+function readyToClose({ review, read, publishWaiting }: NeedsYouItem): boolean {
+  const body = read?.body;
+  return Boolean(
+    review?.verdict === "PASS" &&
+      body?.findings &&
+      body.done &&
+      body.done.total > 0 &&
+      body.done.total === body.done.done &&
+      !body.needs?.question &&
+      !publishWaiting,
+  );
+}
+
+function priority(item: NeedsYouItem): number {
+  if (item.asking) return 0;
+  if (item.card.status === "blocked") return 1;
+  if (item.stopped || item.review?.verdict === "FAIL" || item.review?.note) return 2;
+  return readyToClose(item) ? 4 : 3;
+}
+
+function reviewReason({ review, read }: NeedsYouItem): string | null {
+  if (review?.note === "capped") return t("kanban.needs.check_capped");
+  if (review?.note === "missing") return t("kanban.needs.check_missing");
+  if (review?.note === "no_worker") return t("kanban.needs.check_no_worker");
+  if (review?.eligible === "fix") return t("kanban.needs.fix_eligible");
+  if (review?.verdict === "FAIL") return t("kanban.needs.check_failed");
+  if (review?.eligible === "check") return t("kanban.needs.check_eligible");
+  if (!review?.verdict) return t("kanban.needs.no_check");
+  const body = read?.body;
+  if (!body?.done) return t("kanban.needs.no_criteria");
+  if (body.done.done !== body.done.total) return t("kanban.needs.incomplete");
+  if (!body.findings) return t("kanban.needs.no_findings");
+  return null;
+}
+
 /** How long after the preview mounts Send stays disabled (F11): the preview renders where the
  * control that opened it was, within a frame, so without a delay the second click of a double
  * click on that control would land on Send and send a message the owner never read. */
@@ -262,6 +302,7 @@ function NeedsYouArticle({
   onResume(item: NeedsYouItem): void;
   onOpenChat: ((sessionId: string) => void) | undefined;
 }) {
+  const titleId = useId();
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sendBackOpen, setSendBackOpen] = useState(false);
@@ -283,6 +324,8 @@ function NeedsYouArticle({
   const question = stopped
     ? tf("kanban.needs.stopped_question", { bot: stopped.botName })
     : needs?.question || (isReview ? t("kanban.needs.review_question") : "");
+  const missingQuestion =
+    card.status === "blocked" && !stopped && !asking && !hasOptions && !question;
   const hint = isReview
     ? ownerBotName
       ? tf("kanban.needs.review_hint", { bot: ownerBotName })
@@ -291,6 +334,10 @@ function NeedsYouArticle({
       ? tf("kanban.needs.reply_hint", { bot: ownerBotName })
       : t("kanban.needs.reply_hint_plain");
   const done = read?.body.done ?? null;
+  const reason = isReview ? reviewReason(item) : null;
+  const showRequest = reason !== null && ownerBotName !== null && !item.review?.eligible;
+  const what = read?.body.what;
+  const now = read?.body.now;
   const stage: NeedsStage = isReview
     ? "review"
     : stopped || asking
@@ -299,23 +346,17 @@ function NeedsYouArticle({
         : "todo"
       : "blocked";
 
-  /** The write-mode (and message-mode fallback) actions: unchanged markup, a swappable hint. */
+  /** Preparing a request only opens an editable note. Save and message preview share these controls. */
   function actionsBlock(hintText: string): ReactNode {
     return isReview ? (
       <div className="kanban-needs-actions">
-        <button
-          type="button"
-          className="btn go sm"
-          disabled={disabled}
-          onClick={() => onAnswer(item, { kind: "approve" })}
-        >
-          {t("kanban.needs.approve")}
-        </button>
         {sendBackOpen ? (
           <div className="kanban-needs-reply">
             <label>
               {t("kanban.needs.send_back_label")}
               <textarea
+                ref={focusOnMount}
+                rows={4}
                 value={noteText}
                 disabled={disabled}
                 onChange={(event) => setNoteText(event.target.value)}
@@ -324,7 +365,7 @@ function NeedsYouArticle({
             <div>
               <button
                 type="button"
-                className="btn alt sm"
+                className="btn go sm"
                 disabled={disabled || !/\S/.test(noteText)}
                 onClick={() => onAnswer(item, { kind: "send_back", note: noteText })}
               >
@@ -344,14 +385,37 @@ function NeedsYouArticle({
             </div>
           </div>
         ) : (
-          <button
-            type="button"
-            className="btn alt sm"
-            disabled={disabled}
-            onClick={() => setSendBackOpen(true)}
-          >
-            {t("kanban.needs.send_back_open")}
-          </button>
+          <>
+            <button
+              type="button"
+              className={reason ? "btn alt sm" : "btn go sm"}
+              disabled={disabled}
+              onClick={() => onAnswer(item, { kind: "approve" })}
+            >
+              {t("kanban.needs.approve")}
+            </button>
+            {showRequest ? (
+              <button
+                type="button"
+                className="btn go sm"
+                disabled={disabled}
+                onClick={() => {
+                  setNoteText(t("kanban.needs.evidence_request"));
+                  setSendBackOpen(true);
+                }}
+              >
+                {t("kanban.needs.request_evidence")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn alt sm"
+              disabled={disabled}
+              onClick={() => setSendBackOpen(true)}
+            >
+              {t("kanban.needs.send_back_open")}
+            </button>
+          </>
         )}
         <span className="kanban-needs-hint">{hintText}</span>
       </div>
@@ -396,6 +460,16 @@ function NeedsYouArticle({
               >
                 {t("kanban.needs.reply_send")}
               </button>
+              {missingQuestion && ownerBotName && !replyText ? (
+                <button
+                  type="button"
+                  className="btn txt sm"
+                  disabled={disabled}
+                  onClick={() => setReplyText(t("kanban.needs.clarify_note"))}
+                >
+                  {t("kanban.needs.ask_recommendation")}
+                </button>
+              ) : null}
               {hasOptions ? (
                 <button
                   type="button"
@@ -501,7 +575,7 @@ function NeedsYouArticle({
   }
 
   return (
-    <article className="kanban-needs-item">
+    <article className="kanban-needs-item" aria-labelledby={titleId}>
       <div className="kanban-needs-meta">
         <span className="kanban-chip" data-stage={stage}>
           <Icon name={LANE_GLYPH[stage]} size={14} />
@@ -512,47 +586,64 @@ function NeedsYouArticle({
         {done ? (
           <span>{tf("kanban.card.done_of", { done: done.done, total: done.total })}</span>
         ) : null}
-        {read?.body.verdict === "PASS" ? <span>{t("kanban.card.checker_pass")}</span> : null}
-        {read?.body.verdict === "FAIL" ? <span>{t("kanban.card.checker_fail")}</span> : null}
+        {item.review?.verdict === "PASS" ? <span>{t("kanban.card.checker_pass")}</span> : null}
+        {item.review?.verdict === "FAIL" ? <span>{t("kanban.card.checker_fail")}</span> : null}
         {publishWaiting ? <span>{t("kanban.card.publish_waiting")}</span> : null}
         <button type="button" className="btn txt sm" onClick={() => onOpenNote(card.ref)}>
           {t("kanban.needs.open")}
         </button>
       </div>
-      <h3>{card.title}</h3>
-      {extra}
-      {asking ? (
-        <>
+      <div className="kanban-needs-context">
+        <h3 id={titleId}>{card.title}</h3>
+        {extra}
+        {asking ? (
           <p className="kanban-needs-question">
             {tf("kanban.needs.asking_question", { bot: asking.botName })}
           </p>
-          {onOpenChat ? (
-            <div className="kanban-needs-actions">
-              <button
-                type="button"
-                className="btn go sm"
-                onClick={() => onOpenChat(asking.sessionId)}
-              >
-                {t("kanban.needs.open_chat")}
-              </button>
-            </div>
-          ) : null}
-        </>
+        ) : read ? (
+          <>
+            {what && what !== card.title && what !== question ? <p>{what}</p> : null}
+            {now && now !== what && now !== card.title && now !== question ? <p>{now}</p> : null}
+            {reason ? <p className="kanban-needs-reason">{reason}</p> : null}
+            {missingQuestion ? (
+              <p className="kanban-needs-reason">{t("kanban.needs.no_question")}</p>
+            ) : null}
+            {question ? <p className="kanban-needs-question">{question}</p> : null}
+            {read.body.criteria || read.body.findings || read.body.verdict ? (
+              <details className="kanban-needs-details">
+                <summary>{t("kanban.needs.details")}</summary>
+                {read.body.criteria ? <p>{read.body.criteria}</p> : null}
+                {read.body.findings ? <p>{read.body.findings}</p> : null}
+                {read.body.verdict && !item.review?.verdict ? (
+                  <p>{tf("kanban.needs.unlinked", { verdict: read.body.verdict })}</p>
+                ) : null}
+              </details>
+            ) : null}
+          </>
+        ) : !reading ? (
+          <p className="kanban-needs-unread">{t("kanban.needs.unread")}</p>
+        ) : null}
+      </div>
+      {asking ? (
+        onOpenChat ? (
+          <div className="kanban-needs-actions">
+            <button
+              type="button"
+              className="btn go sm"
+              onClick={() => onOpenChat(asking.sessionId)}
+            >
+              {t("kanban.needs.open_chat")}
+            </button>
+          </div>
+        ) : null
       ) : read ? (
-        <>
-          {read.body.what ? <p>{read.body.what}</p> : null}
-          {read.body.now ? <p>{read.body.now}</p> : null}
-          {question ? <p className="kanban-needs-question">{question}</p> : null}
-          {stopped
-            ? stoppedActionsBlock()
-            : canWrite
-              ? actionsBlock(hint)
-              : message !== undefined
-                ? messageBody(message, read)
-                : null}
-        </>
-      ) : !reading ? (
-        <p className="kanban-needs-unread">{t("kanban.needs.unread")}</p>
+        stopped ? (
+          stoppedActionsBlock()
+        ) : canWrite ? (
+          actionsBlock(hint)
+        ) : message !== undefined ? (
+          messageBody(message, read)
+        ) : null
       ) : null}
     </article>
   );
@@ -594,20 +685,22 @@ export function KanbanNeedsYou({
       ) : null}
     </p>
   ) : null;
-  const articles = items.map((item) => (
-    <NeedsYouArticle
-      key={item.card.ref}
-      item={item}
-      disabled={saving || item.card.ref === lockedRef}
-      canWrite={canWrite}
-      reading={reading}
-      message={message}
-      onAnswer={onAnswer}
-      onOpenNote={onOpenNote}
-      onResume={onResume}
-      onOpenChat={onOpenChat}
-    />
-  ));
+  const articles = [...items]
+    .sort((a, b) => priority(a) - priority(b))
+    .map((item) => (
+      <NeedsYouArticle
+        key={item.card.ref}
+        item={item}
+        disabled={saving || item.card.ref === lockedRef}
+        canWrite={canWrite}
+        reading={reading}
+        message={message}
+        onAnswer={onAnswer}
+        onOpenNote={onOpenNote}
+        onResume={onResume}
+        onOpenChat={onOpenChat}
+      />
+    ));
 
   if (embedded) {
     return (

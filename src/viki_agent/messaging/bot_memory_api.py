@@ -24,7 +24,7 @@ from starlette.routing import Route
 from viki_agent.api_json import failure, json_response
 from viki_agent.domain import CanonicalRoot
 from viki_agent.messaging.bot_memory import app_memory_area
-from viki_agent.vaults.vault import ScanResult, VaultError, VaultService, _is_reparse, safe_ref
+from viki_agent.vaults.vault import ScanResult, VaultError, VaultService, _is_reparse
 from viki_agent.vaults.vault_api import _error, _metadata_refs, _metadata_response
 from viki_agent.workspaces import WorkspaceError, WorkspaceService, canonical_root
 
@@ -66,15 +66,6 @@ class BotMemoryArea(VaultService):
             return canonical_root(str(area), deny=())
         except WorkspaceError as exc:
             raise VaultError("root_unavailable") from exc
-
-    def open_target(self, workspace_id: str, ref: str) -> Path | None:
-        """The path of a readable Markdown note in the area, else None."""
-        try:
-            root = self._root(workspace_id)
-            self._read_root(root, ref)
-        except VaultError:
-            return None
-        return Path(root.display, *safe_ref(ref))
 
 
 def bot_memory_routes(

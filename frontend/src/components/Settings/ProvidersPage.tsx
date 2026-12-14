@@ -1,13 +1,6 @@
-/**
- * The Providers page: the readiness facts `capabilities.provider.claude`
- * and `capabilities.git` already carry, the two non-spawning checks, and the setup instructions —
- * plain text, plus copyable per-OS install/update commands for a missing or outdated CLI and a
- * button to Anthropic's own setup guide. Model connections also provide the bundled Magpie
- * dashboard, which starts its own supervised process when opened or used for inference.
- * A Copy button touches the clipboard, and the guide button calls `onOpenUrl`.
- * On every OS the chat's
- * not-signed-in card offers Claude Code's sign-in console (ADR-052).
- */
+/** Compare Claude Code and Codex account details and checks above the Git check.
+ * CLI setup offers copyable commands and a guide. The optional Magpie dashboard starts
+ * its own supervised process when opened or used for inference. */
 import { useState } from "react";
 import type { CheckName, CheckResult, ProviderReadiness } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
@@ -18,6 +11,8 @@ import { errorText, t, tf } from "../../i18n/t";
 import { type PlatformKind, platformKind } from "../../platform";
 import type { CodexAccount } from "../../state/codexProvider";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
+import { AgentIcon } from "../AgentMark/AgentMark";
+import { GitMark } from "../Brand/GitMark";
 import { CopyButton } from "../Conversation/Copy";
 import { CLAUDE_SETUP_URL } from "../Onboarding/setupSteps";
 import { CodexAccountCard } from "./CodexAccount";
@@ -69,8 +64,6 @@ function readinessTone(state: string): "ready" | "attention" | "error" {
   if (state === "missing" || state === "unusable") return "error";
   return "attention";
 }
-
-const CHECKS: readonly CheckName[] = ["provider_cli", "git"];
 
 interface SetupCommand {
   method: "powershell" | "winget" | "terminal" | "homebrew" | "claude";
@@ -204,6 +197,164 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
     }
   }
 
+  function checkCard(check: CheckName) {
+    const isProvider = check === "provider_cli";
+    const state = commandFor("diagnostics.check", snapshot, undefined, { check });
+    const result = results[check];
+    const error = errors[check];
+    const checkReasonId = `check-reason-${check}`;
+    const providerCase = isProvider && provider !== null ? cliSetupCase(provider) : null;
+
+    return (
+      <div key={check} className="settings-card">
+        <div className="settings-card-head">
+          <h3 className="settings-card-title">
+            {isProvider ? <AgentIcon agent="claude" /> : <GitMark />}
+            {isProvider ? t("workspaces.provider.cli") : "Git"}
+          </h3>
+          {isProvider && provider !== null ? (
+            <span className="settings-pill" data-tone={readinessTone(provider.cli)}>
+              {t(`workspaces.provider.cli.${provider.cli}`)}
+            </span>
+          ) : null}
+          {!isProvider && git !== null ? (
+            <span className="settings-pill" data-tone={readinessTone(git.state)}>
+              {t(`workspaces.git.${git.state}`)}
+            </span>
+          ) : null}
+          <div className="settings-actions">
+            <button
+              type="button"
+              className="btn alt sm"
+              aria-disabled={!state.enabled}
+              aria-describedby={describedBy(checkReasonId, state)}
+              title={reasonTitle(state)}
+              onClick={() => {
+                if (state.enabled) void run(check);
+              }}
+            >
+              {t(`workspaces.check.${check}`)}
+            </button>
+            <ReasonHint id={checkReasonId} state={state} />
+          </div>
+        </div>
+
+        {isProvider && provider !== null ? (
+          <dl className="settings-facts">
+            <div>
+              <dt>{t("workspaces.provider.version")}</dt>
+              <dd className="mono">
+                {provider.version || "—"}
+                {provider.version_status === "older" || provider.version_status === "newer" ? (
+                  <span>
+                    {" · " +
+                      tf(`providers.version.${provider.version_status}`, {
+                        min: provider.tested[0],
+                        max: provider.tested[1],
+                      })}
+                  </span>
+                ) : null}
+              </dd>
+            </div>
+            <div>
+              <dt>{t("providers.source")}</dt>
+              <dd>{provider.source !== "" ? t(`providers.source.${provider.source}`) : "—"}</dd>
+            </div>
+            <div>
+              <dt>{t("workspaces.provider.login")}</dt>
+              <dd>{t(`workspaces.provider.login.${provider.login}`)}</dd>
+            </div>
+            <div>
+              <dt>{t("workspaces.provider.billing")}</dt>
+              <dd>{t(`workspaces.provider.billing.${provider.billing}`)}</dd>
+            </div>
+            <div>
+              <dt>{t("workspaces.provider.last_checked_at")}</dt>
+              <dd>
+                {provider.last_checked_at !== null ? (
+                  <time dateTime={provider.last_checked_at}>
+                    {localTime(provider.last_checked_at)}
+                  </time>
+                ) : (
+                  "—"
+                )}
+              </dd>
+            </div>
+            {provider.problems.length > 0 ? (
+              <div>
+                <dt>{t("workspaces.provider.problems")}</dt>
+                <dd>
+                  <ul>
+                    {provider.problems.map((problem) => (
+                      <li key={problem}>{t(`providers.problem.${problem}` as Key)}</li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+        ) : null}
+
+        {!isProvider && git !== null ? (
+          <dl className="settings-facts">
+            <div>
+              <dt>{t("workspaces.provider.version")}</dt>
+              <dd className="mono">{git.version || "—"}</dd>
+            </div>
+          </dl>
+        ) : null}
+
+        {result !== null ? (
+          <dl className="settings-facts">
+            <div>
+              <dt>{t("workspaces.check.status")}</dt>
+              <dd>{t(`workspaces.check.status.${result.status}`)}</dd>
+            </div>
+            <div>
+              <dt>{t("workspaces.check.version")}</dt>
+              <dd className="mono">{result.result.version}</dd>
+            </div>
+            <div>
+              <dt>{t("workspaces.check.duration")}</dt>
+              <dd>{result.duration_ms} ms</dd>
+            </div>
+            <div>
+              <dt>{t("workspaces.check.checked_at")}</dt>
+              <dd>
+                <time dateTime={result.checked_at}>{localTime(result.checked_at)}</time>
+              </dd>
+            </div>
+          </dl>
+        ) : null}
+
+        {error !== null ? (
+          <p className="settings-error" role="alert">
+            {errorText(error)}
+          </p>
+        ) : null}
+
+        {isProvider &&
+        provider !== null &&
+        (providerCase !== null ||
+          provider.billing === "blocked" ||
+          provider.version_status === "older") ? (
+          <section aria-labelledby="provider-setup-title">
+            <h3 id="provider-setup-title">{t("cmd.provider.setup")}</h3>
+            {providerCase === "missing" ? <MissingSetup onOpenUrl={onOpenUrl} /> : null}
+            {providerCase === "unusable" ? <p>{t("workspaces.setup.unusable")}</p> : null}
+            {providerCase === "config_dir" ? <p>{t("workspaces.setup.config_dir")}</p> : null}
+            {providerCase === "login" ? <p>{t("workspaces.setup.login")}</p> : null}
+            {provider.version_status === "older" ? (
+              <OlderSetup provider={provider} onOpenUrl={onOpenUrl} />
+            ) : null}
+            {provider.billing === "blocked" ? <p>{t("workspaces.setup.billing")}</p> : null}
+            <p>{t("workspaces.setup.terminal_note")}</p>
+          </section>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <section
       className="settings-page"
@@ -214,165 +365,11 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
         {t("settings.tab.providers")}
       </h2>
 
-      <p className="settings-page-intro">{t("settings.page.providers.desc")}</p>
-
-      {CHECKS.map((check) => {
-        const isProvider = check === "provider_cli";
-        const state = commandFor("diagnostics.check", snapshot, undefined, { check });
-        const result = results[check];
-        const error = errors[check];
-        const checkReasonId = `check-reason-${check}`;
-        const providerCase = isProvider && provider !== null ? cliSetupCase(provider) : null;
-
-        return (
-          <div key={check} className="settings-card">
-            <div className="settings-card-head">
-              <h3 className="settings-card-title">
-                {isProvider ? t("workspaces.provider.cli") : "Git"}
-              </h3>
-              {isProvider && provider !== null ? (
-                <span className="settings-pill" data-tone={readinessTone(provider.cli)}>
-                  {t(`workspaces.provider.cli.${provider.cli}`)}
-                </span>
-              ) : null}
-              {!isProvider && git !== null ? (
-                <span className="settings-pill" data-tone={readinessTone(git.state)}>
-                  {t(`workspaces.git.${git.state}`)}
-                </span>
-              ) : null}
-              <div className="settings-actions">
-                <button
-                  type="button"
-                  className="btn alt sm"
-                  aria-disabled={!state.enabled}
-                  aria-describedby={describedBy(checkReasonId, state)}
-                  title={reasonTitle(state)}
-                  onClick={() => {
-                    if (state.enabled) void run(check);
-                  }}
-                >
-                  {t(`workspaces.check.${check}`)}
-                </button>
-                <ReasonHint id={checkReasonId} state={state} />
-              </div>
-            </div>
-
-            {isProvider && provider !== null ? (
-              <dl className="settings-facts">
-                <div>
-                  <dt>{t("workspaces.provider.version")}</dt>
-                  <dd className="mono">
-                    {provider.version}
-                    {provider.version_status === "older" || provider.version_status === "newer" ? (
-                      <span>
-                        {" · " +
-                          tf(`providers.version.${provider.version_status}`, {
-                            min: provider.tested[0],
-                            max: provider.tested[1],
-                          })}
-                      </span>
-                    ) : null}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t("providers.source")}</dt>
-                  <dd>{provider.source !== "" ? t(`providers.source.${provider.source}`) : "—"}</dd>
-                </div>
-                <div>
-                  <dt>{t("workspaces.provider.login")}</dt>
-                  <dd>{t(`workspaces.provider.login.${provider.login}`)}</dd>
-                </div>
-                <div>
-                  <dt>{t("workspaces.provider.billing")}</dt>
-                  <dd>{t(`workspaces.provider.billing.${provider.billing}`)}</dd>
-                </div>
-                <div>
-                  <dt>{t("workspaces.provider.last_checked_at")}</dt>
-                  <dd>
-                    {provider.last_checked_at !== null ? (
-                      <time dateTime={provider.last_checked_at}>
-                        {localTime(provider.last_checked_at)}
-                      </time>
-                    ) : (
-                      "—"
-                    )}
-                  </dd>
-                </div>
-                {provider.problems.length > 0 ? (
-                  <div>
-                    <dt>{t("workspaces.provider.problems")}</dt>
-                    <dd>
-                      <ul>
-                        {provider.problems.map((problem) => (
-                          <li key={problem}>{t(`providers.problem.${problem}` as Key)}</li>
-                        ))}
-                      </ul>
-                    </dd>
-                  </div>
-                ) : null}
-              </dl>
-            ) : null}
-
-            {!isProvider && git !== null ? (
-              <dl className="settings-facts">
-                <div>
-                  <dt>{t("workspaces.provider.version")}</dt>
-                  <dd className="mono">{git.version}</dd>
-                </div>
-              </dl>
-            ) : null}
-
-            {result !== null ? (
-              <dl className="settings-facts">
-                <div>
-                  <dt>{t("workspaces.check.status")}</dt>
-                  <dd>{t(`workspaces.check.status.${result.status}`)}</dd>
-                </div>
-                <div>
-                  <dt>{t("workspaces.check.version")}</dt>
-                  <dd className="mono">{result.result.version}</dd>
-                </div>
-                <div>
-                  <dt>{t("workspaces.check.duration")}</dt>
-                  <dd>{result.duration_ms} ms</dd>
-                </div>
-                <div>
-                  <dt>{t("workspaces.check.checked_at")}</dt>
-                  <dd>
-                    <time dateTime={result.checked_at}>{localTime(result.checked_at)}</time>
-                  </dd>
-                </div>
-              </dl>
-            ) : null}
-
-            {error !== null ? (
-              <p className="settings-error" role="alert">
-                {errorText(error)}
-              </p>
-            ) : null}
-
-            {isProvider &&
-            provider !== null &&
-            (providerCase !== null ||
-              provider.billing === "blocked" ||
-              provider.version_status === "older") ? (
-              <section aria-labelledby="provider-setup-title">
-                <h3 id="provider-setup-title">{t("cmd.provider.setup")}</h3>
-                {providerCase === "missing" ? <MissingSetup onOpenUrl={onOpenUrl} /> : null}
-                {providerCase === "unusable" ? <p>{t("workspaces.setup.unusable")}</p> : null}
-                {providerCase === "config_dir" ? <p>{t("workspaces.setup.config_dir")}</p> : null}
-                {providerCase === "login" ? <p>{t("workspaces.setup.login")}</p> : null}
-                {provider.version_status === "older" ? (
-                  <OlderSetup provider={provider} onOpenUrl={onOpenUrl} />
-                ) : null}
-                {provider.billing === "blocked" ? <p>{t("workspaces.setup.billing")}</p> : null}
-                <p>{t("workspaces.setup.terminal_note")}</p>
-              </section>
-            ) : null}
-          </div>
-        );
-      })}
-      {codexAccount && <CodexAccountCard account={codexAccount} onOpenUrl={onOpenUrl} />}
+      <div className="provider-pair">
+        {checkCard("provider_cli")}
+        {codexAccount && <CodexAccountCard account={codexAccount} onOpenUrl={onOpenUrl} />}
+      </div>
+      {checkCard("git")}
       <ModelConnectionsPanel store={store} snapshot={snapshot} />
     </section>
   );

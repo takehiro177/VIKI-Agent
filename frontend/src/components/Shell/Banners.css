@@ -3,6 +3,18 @@
    so the two never fight over one class's cascade order. Visually the same shape (a full-width
    strip on the tokens.css role token --fill-popover, the fill ReconnectBanner.css and
    StaleWindow.css also use) because both sit in the same banner slot and stack. */
+/* Keep setup and provider status together above the transcript. In short or
+   enlarged windows both prompts share one scroll area, leaving room to type. */
+.chat-setup-notices {
+  flex: none;
+  max-height: 25%;
+  overflow-y: auto;
+}
+
+.chat-setup-notices:empty {
+  display: none;
+}
+
 .chat-only-banner,
 .readiness-banner {
   flex: none;

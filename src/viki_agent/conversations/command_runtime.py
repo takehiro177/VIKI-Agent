@@ -18,10 +18,13 @@ from viki_agent.conversations.commands import (
     CommandSummary,
     TerminalState,
 )
+from viki_agent.conversations.continuation import Continuation
 from viki_agent.session import CommandDispatchRejected, SessionManager
 from viki_agent.turn_input import TurnInput
 
 MAX_COMMAND_RUNS = 64
+# A slow provider must not keep the HTTP response open for its entire startup.
+CONTINUATION_RECEIPT_WAIT_S = 0.75
 
 
 async def storage_call[T](call: Callable[[], T], observe: Callable[[T], None] | None = None) -> T:
@@ -68,18 +71,7 @@ class CommandRunner:
         *,
         admitted: Callable[[], bool] | None = None,
         finished: Callable[[TerminalState], None] | None = None,
-    ) -> tuple[CommandRecord, bool]:
-        return await self._submit(
-            value, lambda: self.service.accept(value), admitted=admitted, finished=finished
-        )
-
-    async def _submit(
-        self,
-        value: CommandInput,
-        accept_record: Callable[[], tuple[CommandRecord, bool]],
-        *,
-        admitted: Callable[[], bool] | None = None,
-        finished: Callable[[TerminalState], None] | None = None,
+        continuation: Continuation | None = None,
     ) -> tuple[CommandRecord, bool]:
         if self._closing:
             raise CommandDispatchRejected("closing")
@@ -89,7 +81,7 @@ class CommandRunner:
             asyncio.get_running_loop().create_future()
         )
         receipt.add_done_callback(_observe_exception)
-        job = asyncio.create_task(self._attempt(value, receipt, accept_record, admitted, finished))
+        job = asyncio.create_task(self._attempt(value, receipt, admitted, finished, continuation))
         self._jobs[job] = value
 
         def done(task: asyncio.Task[None]) -> None:
@@ -106,15 +98,22 @@ class CommandRunner:
 
         job.add_done_callback(done)
         # A vanished HTTP client cannot cancel an accepted send or release its run slot.
-        return await asyncio.shield(receipt)
+        record, created = await asyncio.shield(receipt)
+        if continuation is not None and created:
+            # Return a quick start refusal to the original tab when possible. Waiting on
+            # this job must not cancel it on timeout or on an HTTP disconnect.
+            done_jobs, _ = await asyncio.wait({job}, timeout=CONTINUATION_RECEIPT_WAIT_S)
+            if done_jobs:
+                record = await self.get(value.command_id)
+        return record, created
 
     async def _attempt(
         self,
         value: CommandInput,
         receipt: asyncio.Future[tuple[CommandRecord, bool]],
-        accept_record: Callable[[], tuple[CommandRecord, bool]],
         admitted: Callable[[], bool] | None = None,
         finished: Callable[[TerminalState], None] | None = None,
+        continuation: Continuation | None = None,
     ) -> None:
         accepted = False
         intent = False
@@ -135,9 +134,21 @@ class CommandRunner:
             if self._closing:
                 raise CommandDispatchRejected("closing")
             check_target()
-            record, created = await storage_call(accept_record, accepted_receipt)
+            context = continuation.quoted() if continuation else ""
+
+            def commit() -> tuple[CommandRecord, bool]:
+                if context:
+                    return self.service.accept(value, context=context)
+                return self.service.accept(value)
+
+            record, created = await storage_call(commit, accepted_receipt)
             check_target()
-            return record.turn_input if created else None
+            if not created:
+                return None
+            if not context:
+                return record.turn_input
+            # The exact quotation checked before acceptance goes to the driver only.
+            return replace(record.turn_input, text=record.text + context)
 
         def committed_intent(_record: CommandRecord) -> None:
             nonlocal intent
@@ -160,6 +171,14 @@ class CommandRunner:
         def check_target() -> None:
             if admitted is not None and not admitted():
                 raise CommandDispatchRejected("no_target")
+            if continuation is not None:
+                source = self.manager.get(continuation.session_id)
+                if (
+                    actor is None
+                    or source is None
+                    or not source.can_continue_to(actor, continuation)
+                ):
+                    raise CommandDispatchRejected("stale_generation")
             if self.manager.get(value.session_id) is not actor:
                 raise CommandDispatchRejected("stale_generation")
 
@@ -171,6 +190,11 @@ class CommandRunner:
             actor = self.manager.get(value.session_id)
             if actor is None:
                 raise CommandDispatchRejected("no_target")
+            if continuation is not None:
+                check_target()
+                if not await self.manager.same_chat_root(continuation.session_id, value.session_id):
+                    raise CommandDispatchRejected("no_target")
+                check_target()
             result = await actor.send_command(
                 expected_generation=value.generation,
                 accept=accept,

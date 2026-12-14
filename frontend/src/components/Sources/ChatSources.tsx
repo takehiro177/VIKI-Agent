@@ -24,8 +24,7 @@ export interface ChatSourcesProps {
 }
 
 const TITLE = "Files in this chat";
-const EMPTY_MESSAGE =
-  "No files yet. Files VIKI changes or reads, pages it fetches and searches it runs in this chat show up here.";
+const EMPTY_MESSAGE = "No files yet.";
 
 const GROUPS: { key: DigestGroup; title: string }[] = [
   { key: "changed", title: "Changed" },

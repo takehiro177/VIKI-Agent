@@ -92,10 +92,14 @@ async function open(size: Size): Promise<Page> {
   });
   // These are first-turn cases; a previous viewport may have saved a chat in layout.panes.
   // The explicit action owns the selection and prevents a late settings adoption retargeting it.
-  await newSidebarSession(page);
-  await page.waitForFunction(
-    () => document.querySelector(".draft-status")?.textContent === "Draft saved",
+  const ready = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" && response.url().includes("/api/v2/drafts/"),
   );
+  await newSidebarSession(page);
+  expect((await ready).status()).toBe(200);
+  await page.getByLabel("Message", { exact: true }).waitFor();
+  expect(await page.locator(".draft-status").count()).toBe(0);
   return page;
 }
 

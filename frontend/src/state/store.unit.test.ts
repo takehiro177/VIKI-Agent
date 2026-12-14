@@ -401,3 +401,18 @@ test("createViki hands options.notifier to its store", () => {
   viki.store.dispatch(delta("text.delta", "a", 2, "hel"));
   expect(calls).toEqual([false, true]);
 });
+
+test("a reopened Claude chat has its saved mode before the first native reply", () => {
+  const store = new AppStore();
+  store.update("meeting", (view) => ({ ...view, generation: GEN, requestId: "subscribe" }));
+  store.dispatch({
+    v: 2,
+    type: "session.synced",
+    session_id: "meeting",
+    generation: GEN,
+    request_id: "subscribe",
+    seq: 0,
+    data: { mode: "plan" },
+  });
+  expect(store.getSnapshot().sessions.meeting?.mode).toBe("plan");
+});

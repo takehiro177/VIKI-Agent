@@ -1,11 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { App } from "../../App";
+import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { CodexProviderApi, CodexStatus } from "../../clients/app/codexProviderApi";
 import type { LimitsApi } from "../../clients/conversations/limitsApi";
+import { ProfileLaunchApiError } from "../../clients/profiles/profileLaunchApi";
 import type { Envelope, EventMap, SessionRow } from "../../protocol";
 import { fakeDurable } from "../../testDurable";
+import { HANG_GUARD_MS, TEST_HANG_GUARD_MS } from "../../testing/hangGuard";
 import { capabilitiesFixture, fakeShellApi, settingsFixture } from "../../testShell";
 
 const ID = "33333333-3333-4333-8333-333333333333";
@@ -38,6 +40,7 @@ function mount(
   sessions: SessionRow[] = [],
   claudeReady = true,
   limitsApi?: LimitsApi,
+  tools: Pick<AppProps, "assets" | "inventoryApi" | "mcpServersApi" | "profileLaunchApi"> = {},
 ) {
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
@@ -47,6 +50,7 @@ function mount(
       rest={fakeRest({ sessions })}
       durable={durable}
       codexProviderApi={api}
+      {...tools}
       {...(limitsApi ? { limitsApi } : {})}
       shell={fakeShellApi({
         capabilities: capabilitiesFixture({
@@ -81,7 +85,7 @@ test("a Codex draft uses the selected model's effort choices even when Claude is
   const { container, socket, durable } = mount(
     {
       status: async () => status,
-      weeklyLimit: async () => null,
+      limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
       startLogin,
       cancelLogin: vi.fn(),
     },
@@ -94,6 +98,9 @@ test("a Codex draft uses the selected model's effort choices even when Claude is
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
 
+  expect(screen.getByRole("textbox", { name: "Message" }).getAttribute("placeholder")).toBe(
+    "Talk to VIKI… $skill-name",
+  );
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: "Use GPT" },
   });
@@ -135,16 +142,19 @@ test("a Codex draft uses the selected model's effort choices even when Claude is
   expect([...durable.commands.values()][0]?.text).toBe("Use GPT");
 });
 
-test("the status bar follows the chosen engine and clears unreported Codex weekly usage", async () => {
+test("the status bar follows the chosen engine and clears both Codex windows when no longer reported", async () => {
   const reset = Math.floor(Date.now() / 1000) + 1200;
-  const weeklyLimit = vi
-    .fn<CodexProviderApi["weeklyLimit"]>()
-    .mockResolvedValueOnce({ used_percent: 0, resets_at: reset })
-    .mockResolvedValue(null);
+  const limits = vi
+    .fn<CodexProviderApi["limits"]>()
+    .mockResolvedValueOnce({
+      five_hour_limit: { used_percent: 37, resets_at: reset },
+      weekly_limit: { used_percent: 0, resets_at: reset + 86400 },
+    })
+    .mockResolvedValue({ five_hour_limit: null, weekly_limit: null });
   const { container } = mount(
     {
       status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
-      weeklyLimit,
+      limits,
       startLogin: vi.fn(),
       cancelLogin: vi.fn(),
     },
@@ -161,31 +171,35 @@ test("the status bar follows the chosen engine and clears unreported Codex weekl
       }),
     },
   );
-  await screen.findByText(/5-hour window · 29%/);
-  expect(weeklyLimit).not.toHaveBeenCalled();
+  await screen.findByText("29% used");
+  expect(limits).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("New session"));
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
 
-  await screen.findByText("Codex weekly · 0% used ·");
+  await screen.findByText("0% used");
+  expect(screen.getByText("37% used")).toBeTruthy();
+  expect(container.querySelectorAll(".statusbar-limit time")[1]?.getAttribute("datetime")).toBe(
+    new Date((reset + 86400) * 1000).toISOString(),
+  );
   expect(container.querySelector(".statusbar-limit time")?.getAttribute("datetime")).toBe(
     new Date(reset * 1000).toISOString(),
   );
-  expect(screen.queryByText(/5-hour window · 29%/)).toBeNull();
+  expect(screen.queryByText("29% used")).toBeNull();
 
   await act(async () => {
     window.dispatchEvent(new Event("focus"));
   });
-  expect(weeklyLimit).toHaveBeenCalledTimes(2);
-  expect(screen.queryByText(/Codex weekly/)).toBeNull();
-  expect(screen.queryByText(/5-hour window · 29%/)).toBeNull();
+  expect(limits).toHaveBeenCalledTimes(2);
+  expect(container.querySelector(".statusbar-limit")).toBeNull();
+  expect(screen.queryByText("29% used")).toBeNull();
 });
 
-test("a reopened chat keeps its Codex binding and creates an editable handoff to Claude", async () => {
+test("a reopened chat preserves its Codex binding and draft until sending with Claude", async () => {
   const { container, socket, durable, viki } = mount(
     {
       status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
-      weeklyLimit: async () => null,
+      limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
       startLogin: vi.fn(),
       cancelLogin: vi.fn(),
     },
@@ -251,14 +265,113 @@ test("a reopened chat keeps its Codex binding and creates an editable handoff to
   );
   expect(container.querySelector(".model-chip")?.textContent).toContain("GPT B · medium");
 
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "What changed?" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Agent: Codex" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Continue with Claude Code/ }));
   await screen.findByRole("button", { name: "Agent: Claude Code" });
   const draft = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
-  expect(draft.value).toContain("Find the report");
-  expect(draft.value).toContain("The report is in the project.");
+  expect(draft.value).toBe("What changed?");
+  expect(screen.getAllByText("The report is in the project.").length).toBeGreaterThan(0);
   expect(draft.value).not.toContain("Internal reasoning");
   expect(durable.submissions).toEqual([]);
   expect(viki.store.getSnapshot().sessions[ID]?.provider).toBe("codex");
   expect(socket.sent.filter((message) => message.type === "session.open")).toHaveLength(1);
 });
+
+test.each([
+  { provider: "codex", source: "Codex", target: "Claude Code" },
+  { provider: "claude", source: "Claude Code", target: "Codex" },
+] as const)(
+  "switching from $source hides session controls until Send or cancellation",
+  async ({ provider, source, target }) => {
+    const wait = { timeout: HANG_GUARD_MS };
+    const get = vi.fn();
+    const { socket, durable, viki } = mount(
+      {
+        status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
+        limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+        startLogin: vi.fn(),
+        cancelLogin: vi.fn(),
+      },
+      [sessionRow({ session_id: ID, title: "Notes to review", provider })],
+      true,
+      undefined,
+      {
+        assets: { upload: vi.fn(), read: vi.fn() },
+        inventoryApi: { get },
+        mcpServersApi: { setEnabled: vi.fn(), reconnect: vi.fn() },
+        profileLaunchApi: {
+          capabilities: vi.fn(),
+          models: vi.fn(),
+          prepare: vi.fn(),
+          inspect: async () => {
+            throw new ProfileLaunchApiError(404, "not_found");
+          },
+        },
+      },
+    );
+    fireEvent.click(await screen.findByText("Notes to review", { selector: "span" }, wait));
+    const claude = provider === "claude";
+    act(() => {
+      socket.receive(
+        frame(1, "session.started", {
+          provider,
+          model: claude ? "sonnet" : "gpt-a",
+          models: claude ? [{ value: "sonnet", label: "Sonnet", description: "" }] : MODELS,
+          mode: "default",
+          effort: "low",
+          commands: claude
+            ? [{ name: "review", description: "Review here", argument_hint: "", skill: true }]
+            : [],
+          agents: [],
+          cli_version: claude ? "2.1.332" : "0.177.4",
+          resumed: true,
+        }),
+      );
+      socket.receive(frame(2, "user.message", { text: "Review", command: "", at: "" }));
+      socket.receive(frame(3, "text.done", { block_id: "reply", text: "Ready" }));
+      socket.receive(
+        frame(4, "turn.done", {
+          status: "success",
+          duration_ms: 10,
+          context_percent: 47,
+          usage: {
+            input_tokens: 1,
+            output_tokens: 1,
+            cache_read_tokens: 0,
+            cache_creation_tokens: 0,
+          },
+        }),
+      );
+    });
+    const context = "Context window: 47% used";
+    const servers = () => screen.queryByRole("button", { name: "MCP servers" });
+    await screen.findByLabelText(context, {}, wait);
+    const sourceChip = await screen.findByRole("button", { name: `Agent: ${source}` }, wait);
+    expect(Boolean(servers())).toBe(claude);
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "/review" } });
+    if (claude) expect(screen.getByText("Review here")).toBeTruthy();
+    fireEvent.click(sourceChip);
+    fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`Continue with ${target}`) }));
+    const targetChip = await screen.findByRole("button", { name: `Agent: ${target}` }, wait);
+    expect(screen.getByRole("region", { name: target })).toBeTruthy();
+    expect(servers()).toBeNull();
+    expect(screen.queryByLabelText(context)).toBeNull();
+    expect(screen.queryByText("Review here")).toBeNull();
+    expect(screen.getByText(/Switch with a text message/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
+    expect(get).not.toHaveBeenCalled();
+    fireEvent.click(targetChip);
+    fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`Continue with ${source}`) }));
+    expect(screen.getByLabelText(context)).toBeTruthy();
+    expect(Boolean(servers())).toBe(claude);
+    expect(box.value).toBe("/review");
+    expect(durable.submissions).toEqual([]);
+    expect(socket.sent.filter((message) => message.type === "session.open")).toHaveLength(1);
+    viki.client.close();
+  },
+  TEST_HANG_GUARD_MS,
+);

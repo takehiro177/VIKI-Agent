@@ -377,14 +377,11 @@ test("a settled chat on screen shows no mark", async () => {
   expect(markOf(SESSION)).toBeNull();
 });
 
-test("a tab that leads with a Bot's face asks for more width and stops shrinking sooner", () => {
-  // Beside a chat tab's three buttons, the 18px face and a state mark leave the title four letters
-  // at the plain 190px basis and one at the 150px floor. The strip scrolls instead.
+test("long chat titles have the same readable floor beside Bot faces", () => {
   const css = readCss(import.meta.url, "../../components/Sessions/Sessions.css");
-  const rule = ruleIn(css, ".session-tab:has(.session-tab-lead .bot-face)");
-  expect(rule).toMatch(/flex-basis:\s*230px/);
-  expect(rule).toMatch(/max-width:\s*260px/);
-  expect(rule).toMatch(/min-width:\s*min\(190px, 100%\)/);
+  const rule = ruleIn(css, ".session-tab:not(:has(.session-tab-stem))");
+  expect(rule).toMatch(/flex:\s*0 0 auto/);
+  expect(rule).toMatch(/min-width:\s*min\(220px, 100%\)/);
 });
 
 const TERMINAL = "11111111-1111-4111-8111-111111111111";

@@ -1702,9 +1702,66 @@ def test_audit_rows_carry_why_from_the_agenda(
             "reason": "waiting_on_you",
             "feedback": None,
             "why": "Approvals need you.",
+            "context": "3 approvals are waiting.",
         }
     ]
     assert stats.audit(SCOPE, NOW)[0]["why"] == ""  # no agenda given: ""
+
+
+def test_audit_uses_recorded_facts_when_the_suggestion_has_gone(
+    stats: DecisionLoopStats, store: SessionStore
+) -> None:
+    _seed(
+        store,
+        [
+            _row(
+                level="silent",
+                created_at=stamp(week_start(NOW) - timedelta(days=1)),
+                candidate="inbox",
+                evidence='{"count":2,"oldest":"2026-10-01T12:30:00Z","hidden":"other"}',
+            )
+        ],
+    )
+    result = stats.audit(SCOPE, NOW, agenda=DecisionAgenda(store))
+    assert result[0]["context"] == "2 in the inbox · Oldest 2026-10-01 12:30+00:00"
+    assert result[0]["why"] == ""
+
+
+def test_earlier_decisions_do_not_use_the_text_of_a_newer_item(
+    stats: DecisionLoopStats, store: SessionStore
+) -> None:
+    key = _sha256("inbox" + SCOPE)
+    row = _row(
+        level="silent",
+        created_at=stamp(week_start(NOW) - timedelta(days=1)),
+        candidate="inbox",
+        evidence='{"count":2}',
+        item_key=key,
+    )
+    _seed(store, [row])
+    agenda = DecisionAgenda(store)
+    agenda.upsert(
+        SCOPE,
+        ItemWrite(
+            item_key=key,
+            episode_id=str(uuid.uuid4()),
+            candidate="inbox",
+            kind=None,
+            level="silent",
+            timing="now",
+            defer_until=None,
+            state_hash=None,
+            answers_json=None,
+            mission_id=None,
+            body=ItemBody("Inbox", "Five new notes", "More than three now", (), ()),
+        ),
+        NOW,
+    )
+    page = stats.page_parts(SCOPE, NOW, agenda=agenda)
+    assert page["held_back"][0]["context"] == "2 in the inbox"
+    assert page["held_back"][0]["why"] == page["recent"][0]["why"] == ""
+    detail = stats.decision_record(SCOPE, row["episode_id"], agenda=agenda)
+    assert detail is not None and detail["why"] == "" and detail["evidence"] == ()
 
 
 def test_audit_is_a_stable_weekly_sample(stats: DecisionLoopStats, store: SessionStore) -> None:

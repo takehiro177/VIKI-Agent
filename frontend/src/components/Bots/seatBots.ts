@@ -177,6 +177,6 @@ export function seatErrorText(error: unknown, seat: TeamSeat): string {
   if (error instanceof ProfileApiError)
     return error.code === "capacity"
       ? "VIKI Agent cannot store another profile. Add a Bot for one of your profiles with New Bot instead."
-      : "The seat's profile could not be created. Refresh Bots to try again.";
+      : "The seat's profile could not be created.";
   return botErrorText(error);
 }

@@ -255,7 +255,7 @@ async function openSettingsBots(): Promise<void> {
 test("Settings > Bots lists the switched-on project with its card tag", async () => {
   mount();
   await openSettingsBots();
-  await waitFor(() => expect(screen.getByText("Card tag: project/app")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("project/app")).toBeTruthy());
   expect(screen.queryByText("No Bot of this vault has this project.")).toBeNull();
 });
 

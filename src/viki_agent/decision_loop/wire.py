@@ -575,6 +575,8 @@ def _held_back_row(row: Mapping[str, object]) -> dict[str, Any]:
     built: dict[str, Any] = {name: row[name] for name in _HELD_BACK_MEMBERS if name != "why"}
     built["reason"] = _client_safe(cast(str, built["reason"]), MAX_TEXT)
     built["why"] = _client_safe(cast(str, row.get("why", "")), MAX_WHY)
+    if "context" in row:
+        built["context"] = _client_safe(cast(str, row["context"]), MAX_TEXT)
     return built
 
 
@@ -1013,7 +1015,10 @@ def data_summary_view(
 
 def data_records_view(kind: str, records: Mapping[str, Any]) -> dict[str, Any]:
     """One page of decision or suggestion rows in the store's keyset order."""
-    rows = records["rows"][:MAX_DATA_ROWS]
+    rows = [
+        {**row, "context": _client_safe(row.get("context", ""), MAX_TEXT)}
+        for row in records["rows"][:MAX_DATA_ROWS]
+    ]
     if kind == "suggestions":
         rows = [{**row, "title": _client_safe(row["title"], MAX_TEXT)} for row in rows]
     return {
@@ -2120,7 +2125,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "report",
             "list",
             "A message you sent may not have reached Claude Code.",
-            "Check the chat before you send it again; Drafts and send history keeps its text.",
+            "Check the chat before resending. Find the message in Send history.",
             "2026-10-21T07:30:00.000Z",
             (),
             (
@@ -2517,7 +2522,7 @@ def example_views() -> dict[str, dict[str, Any]]:
         "feedback": "right_to_hold",
     }
     held_back = (
-        held,
+        {**held, "context": "2 in the inbox · Oldest 2026-10-20 10:00+00:00"},
         {
             "episode_id": "3c6418ec-4ce4-42a8-b6f3-a74dde91a050",
             "created_at": "2026-10-20T18:30:00.000Z",
@@ -2525,6 +2530,7 @@ def example_views() -> dict[str, dict[str, Any]]:
             "level": "silent",
             "reason": "routine_later",
             "why": "a routine runs soon",
+            "context": "Scheduled 2026-10-21 08:00+00:00",
             "feedback": None,
         },
     )
@@ -3023,7 +3029,10 @@ def example_views() -> dict[str, dict[str, Any]]:
                 "total": 2,
                 "deletable": 1,
                 "next": {"at": decision_rows[-1]["at"], "id": decision_rows[-1]["id"]},
-                "rows": decision_rows,
+                "rows": [
+                    {**decision_rows[0], "context": "0 overdue · 2 due that day · 1 due soon"},
+                    decision_rows[1],
+                ],
             },
         ),
         "data_suggestions": data_records_view(
@@ -3032,7 +3041,10 @@ def example_views() -> dict[str, dict[str, Any]]:
                 "total": 2,
                 "deletable": 1,
                 "next": {"at": suggestion_rows[-1]["at"], "id": suggestion_rows[-1]["id"]},
-                "rows": suggestion_rows,
+                "rows": [
+                    {**row, "context": items[index].body.why}
+                    for index, row in enumerate(suggestion_rows)
+                ],
             },
         ),
         "data_calls": data_calls_view(calls),

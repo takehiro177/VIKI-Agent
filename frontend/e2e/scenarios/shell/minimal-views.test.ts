@@ -681,9 +681,13 @@ test.each([
     const instructions = profileEditor.getByRole("textbox", { name: "Instructions", exact: true });
     await instructions.focus();
     expect(await instructions.evaluate((el) => el === document.activeElement)).toBe(true);
+    // Bot settings uses the saved Bot. The ad hoc launcher belongs to Profiles.
     expect(
-      await page.getByRole("region", { name: "Try it in a chat", exact: true }).isVisible(),
+      await profileOverview.getByRole("button", { name: "Use as Bot", exact: true }).isVisible(),
     ).toBe(true);
+    expect(await page.getByRole("region", { name: "Try it in a chat", exact: true }).count()).toBe(
+      0,
+    );
     expect(
       await page.getByRole("button", { name: "Save revision", exact: true }).isDisabled(),
     ).toBe(true);

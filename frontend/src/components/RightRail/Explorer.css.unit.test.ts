@@ -4,10 +4,9 @@ import { readCss, ruleIn } from "../../testing/css";
 // jsdom applies no stylesheet, so the 240px rules are pinned by their source.
 const css = readCss(import.meta.url, "Explorer.css");
 
-test("the view switch is a four-column grid sized by its labels, which truncate only when they must", () => {
-  // Equal 1fr columns cut "This chat" at 240px; auto columns give each label the room it needs.
+test("the view switch fits the available views", () => {
   expect(ruleIn(css, ".explorer-switch")).toMatch(
-    /grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*auto\)\)/,
+    /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(64px,\s*1fr\)\)/,
   );
   const seg = ruleIn(css, ".explorer-seg");
   expect(seg).toMatch(/text-overflow:\s*ellipsis/);
@@ -15,15 +14,8 @@ test("the view switch is a four-column grid sized by its labels, which truncate 
   expect(seg).toMatch(/min-width:\s*0/);
 });
 
-test("a view that does not apply is dimmed, never `disabled`, so its reason can show", () => {
-  expect(css).toMatch(/\.explorer-seg\[aria-disabled="true"\]\s*\{[^}]*opacity/);
-  expect(css).not.toMatch(/\.explorer-seg:disabled/);
-});
-
-test("a dimmed view stays readable (opacity .6 or more) and its reason line is muted", () => {
-  const dimmed = css.match(/\.explorer-seg\[aria-disabled="true"\]\s*\{([^}]*)\}/)?.[1] ?? "";
-  expect(Number(dimmed.match(/opacity:\s*([\d.]+)/)?.[1])).toBeGreaterThanOrEqual(0.6);
-  expect(ruleIn(css, ".explorer-reason")).toMatch(/color:\s*var\(--t3\)/);
+test("there is no forbidden cursor", () => {
+  expect(css).not.toContain("not-allowed");
 });
 
 test("in a narrow container the main checkout's note drops its branch and keeps its count", () => {

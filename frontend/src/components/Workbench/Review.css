@@ -79,12 +79,74 @@
 }
 
 .review-entry {
-  padding: 4px 0;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--hair);
+}
+
+.review-head,
+.review-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.review-head {
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--hair);
+  padding-bottom: 12px;
+}
+
+.review-head code {
+  color: var(--t2);
+  margin-left: auto;
+}
+
+.review-tools strong {
+  margin-right: auto;
+}
+
+.review-entries {
+  gap: 0;
+}
+
+.review-entry:hover,
+.review-entry:focus-within {
+  background-color: var(--fill-hi);
+}
+
+.review-stats {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-letter {
+  font-weight: 500;
+  min-width: 1.4em;
+  text-align: center;
+}
+
+.review-added {
+  color: var(--file-add);
+}
+
+.review-deleted {
+  color: var(--file-remove);
+}
+
+.review-modified {
+  color: var(--file-modify);
+}
+
+.review-entry > .review-reason {
+  flex-basis: 100%;
+  font-size: 12px;
 }
 
 .review-path,
 .review-path-button {
+  flex: 1 1 12em;
   min-width: 0;
   font-family: var(--font-mono);
   overflow-wrap: anywhere;

@@ -61,7 +61,7 @@ test("LauncherChat.css's message box grows with the panel instead of a fixed var
   expect(chatCss).not.toMatch(/--dloop-chat-max/);
   const rule = ruleIn(chatCss, ".dloop-chat-messages");
   expect(rule).toMatch(/flex:\s*1 1 0/);
-  expect(rule).toMatch(/min-height:\s*96px/);
+  expect(rule).toMatch(/min-height:\s*124px/);
   expect(rule).toMatch(/overflow-y:\s*auto/);
 });
 

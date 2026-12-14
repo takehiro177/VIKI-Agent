@@ -1,18 +1,4 @@
-/* Item card. One Decision item inside the launcher panel; sized entirely by its caller, so it
-   never grows wider than its container on its own:
-   `.dloop-item` can shrink inside a flex layout (`min-width: 0`, same reasoning as Cards.css's
-   `.card`), the `what`/`why` prose wraps a long unbroken word instead of overflowing
-   (`overflow-wrap: anywhere`, same as Cards.css's `.card-question`), and an evidence or action
-   chip whose text is not ours to size (a note title, the server's action `label`) truncates
-   rather than widening its row (`max-width: 100%` plus `overflow: hidden`, Cards.css's
-   `.card-head .chip` pattern — `.chip`/`.btn` stay `white-space: nowrap` at a fixed height, so
-   wrapping cannot help them and only truncation keeps the row's own width).
-
-   Prefix `dloop-item-`; `.dloop-*` elsewhere belongs to the Decision page (DecisionLoopPage.css)
-   and `dloop-chat-` to the launcher's own chat (LauncherChat.css) — different surfaces reusing
-   the same family of names. `.chip`, `.btn` and `.menu-panel`/`.mi` are base.css's shared
-   primitives, reused as-is; no colour is declared here, only tokens those rules already read. */
-
+/* Allow titles, evidence and actions to wrap in narrow launchers. */
 .dloop-item {
   display: flex;
   flex-direction: column;
@@ -42,9 +28,25 @@
   min-width: 0;
 }
 
-.dloop-item-evidence-chip {
+.dloop-item-kind {
+  align-self: flex-start;
+}
+
+.dloop-item-evidence > li {
+  min-width: 0;
   max-width: 100%;
-  overflow: hidden;
+}
+
+.dloop-item .dloop-item-kind,
+.dloop-item .dloop-item-evidence-chip,
+.dloop-item .dloop-item-action {
+  max-width: 100%;
+  box-sizing: border-box;
+  height: auto;
+  min-height: 22px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .dloop-item-actions {
@@ -54,9 +56,8 @@
   min-width: 0;
 }
 
-.dloop-item-action {
-  max-width: 100%;
-  overflow: hidden;
+.dloop-item .dloop-item-action {
+  min-height: 28px;
 }
 
 .dloop-item-feedback {

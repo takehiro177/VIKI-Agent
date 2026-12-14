@@ -363,7 +363,7 @@ def test_decision_records_filters(
     assert result["next"] is None
     assert {row["id"] for row in result["rows"]} == {ids[number] for number in expected}
     assert all(
-        set(row) == {"id", "at", "entry", "topic", "level", "policy", "answer", "kept"}
+        set(row) == {"id", "at", "entry", "topic", "level", "policy", "answer", "kept", "context"}
         and row["kept"] is None
         for row in result["rows"]
     )

@@ -283,9 +283,7 @@ test.each(["native", "profile"] as const)(
     } else {
       expect(screen.getByText("Skills returned: 1")).toBeTruthy();
       expect(screen.getByText("Profile client is not connected.")).toBeTruthy();
-      expect(
-        (screen.getByRole("button", { name: "Open Skills" }) as HTMLButtonElement).disabled,
-      ).toBe(true);
+      expect(screen.queryByRole("button", { name: "Open Skills" })).toBeNull();
     }
   },
 );
@@ -762,21 +760,25 @@ test("closing Approvals reads the proposals again, and the rail follows the answ
   expect(needsCount()).toBe("1");
 });
 
-test("the Work tab holds the tiles and the uncommitted count, and Connectors holds Skills, nothing more", async () => {
+test("Work groups vault counts and uncommitted changes, and Connectors distinguishes missing MCP data from skills", async () => {
   await mount({
     shell: vaultShell(),
     decisions: proposalApi(),
     rest: vaultRest(),
   });
   const work = railPanel("work");
-  expect([...work.children].map((child) => child.className)).toEqual(["tiles", "rail-uncommitted"]);
+  const activity = within(work).getByLabelText("Vault activity");
+  expect(within(activity).getByText("knowledge")).toBeTruthy();
+  expect(within(activity).getByText("sources")).toBeTruthy();
+  expect(within(activity).getByText("inbox")).toBeTruthy();
   expect(within(work).getByText("2 uncommitted").getAttribute("title")).toBe(
     "Vault changes not yet committed to git",
   );
   const connectors = railPanel("connectors");
-  expect([...connectors.children].map((child) => child.className)).toEqual([
-    "rail-section skills-summary",
-  ]);
+  expect(within(connectors).getByText("MCP servers")).toBeTruthy();
+  expect(
+    within(connectors).getByText("Server information is unavailable in this window."),
+  ).toBeTruthy();
   expect(within(connectors).getByText("Skills returned: 1")).toBeTruthy();
   // This chat waits for a chat that reports its context.
   expect(screen.queryByText("This chat")).toBeNull();
@@ -840,8 +842,7 @@ test("Skills shows only the selected chat's Skill calls, without implying catalo
   });
   await settled();
   expect(rail().querySelector(".skill-activity-name")?.textContent).toBe("review");
-  expect(rail().querySelector(".skills-preview-name")?.textContent).toBe("review");
-  expect(rail().querySelector(".skills-preview-row")?.className).toBe("skills-preview-row");
+  expect(rail().querySelector(".skills-preview-row")).toBeNull();
   expect(rail().querySelectorAll(".skill-activity-call")).toHaveLength(1);
   expect(within(rail()).getByText("Calling")).toBeTruthy();
   act(() => {
@@ -860,7 +861,7 @@ test("Skills shows only the selected chat's Skill calls, without implying catalo
     client.socket.receive(frame(7, "tool.done", { block_id: "skill-2", is_error: true }));
   });
   expect(within(rail()).getByText("Failed")).toBeTruthy();
-  expect(rail().querySelector(".skills-preview-row")?.className).toBe("skills-preview-row");
+  expect(rail().querySelector(".skills-preview-row")).toBeNull();
 
   act(() => {
     fireEvent.click(screen.getByRole("button", { name: "Other chat" }));

@@ -110,7 +110,7 @@ function sentBack(n: number): string {
   return tf("bots.home.result.sentMany", { count: n });
 }
 
-/** A closed card's result: how often it was sent back, else the checker's verdict, then its pull
+/** A closed card's result: how often it was sent back, else the card's own verdict, then its pull
  * request (no arrows). Only what is known; nothing known gives "". */
 export function closedResult(i: {
   read: CardRead | null;
@@ -122,9 +122,9 @@ export function closedResult(i: {
     i.fixes !== null && i.fixes > 0
       ? sentBack(i.fixes)
       : verdict === "PASS"
-        ? t("kanban.card.checker_pass")
+        ? t("kanban.card.reported_pass")
         : verdict === "FAIL"
-          ? t("kanban.card.checker_fail")
+          ? t("kanban.card.reported_fail")
           : "";
   const row = i.worktree?.row ?? null;
   const pull =

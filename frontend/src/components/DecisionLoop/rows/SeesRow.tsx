@@ -26,7 +26,7 @@ import { t, tf } from "../../../i18n/t";
 import { timeLabel } from "../../../state/rows";
 import { StateMark } from "../../LeftRail/StateMark";
 import { DecisionRow, useRowOpen } from "../DecisionRow";
-import { ACTION_LABELS, relativeTime } from "../wording";
+import { itemActionLabel, relativeTime } from "../wording";
 
 export interface SeesRowProps {
   page: PageView;
@@ -225,7 +225,7 @@ export function SeesRow({
                     className="btn alt sm"
                     onClick={() => openLine(line, action)}
                   >
-                    {action.label || ACTION_LABELS[action.type]}
+                    {itemActionLabel(action)}
                   </button>
                 ) : null}
               </li>

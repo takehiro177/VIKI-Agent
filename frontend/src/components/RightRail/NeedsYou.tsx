@@ -96,7 +96,7 @@ function nativeStateWord(kind: NativeKind): string {
 
 /** `bots.thread.untitled`, the same fallback the thread view itself shows, for an empty title. */
 function threadTitle(row: ThreadRow): string {
-  return row.title || t("bots.thread.untitled" as Key);
+  return `# ${row.title.replace(/^#\s*/u, "") || t("bots.thread.untitled" as Key)}`;
 }
 
 /** The row's one sentence, named when `bot` resolves, else the generic fallback. Neither

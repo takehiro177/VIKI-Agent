@@ -1,7 +1,4 @@
-/* CopyButton: a quiet control that must not compete with the code or the reply it sits
-   beside — no border, no fill at rest, dim type. Reuses tokens.css's own greys; no new palette.
-   Placement (right-aligned in the reply's name row; a small bar above a fenced block) is each
-   caller's own CSS, in Conversation.css, so this file only states what the control looks like. */
+/* Each caller places the shared copy control alongside the content it copies. */
 .copy-btn {
   flex: none;
   height: 20px;

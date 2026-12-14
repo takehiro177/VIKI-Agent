@@ -35,6 +35,7 @@ _SETUP_TIMEOUT_S = 20.0
 _LIMITS_TIMEOUT_S = 12.0
 _LOGIN_TIMEOUT_S = 300.0
 _CANCEL_TIMEOUT_S = 3.0
+_FIVE_HOURS = 5 * 60
 _WEEK_MINUTES = 7 * 24 * 60
 _MAX_RESET_S = 253402300799
 _ACCOUNT_PATH = "/api/v2/provider/codex"
@@ -56,15 +57,22 @@ class CodexStatus:
     state: Literal["missing", "signed_out", "ready", "unavailable"]
     models: list[ModelOption] = field(default_factory=list)
     login_pending: bool = False
+    version: str | None = None
 
 
 @dataclass(frozen=True)
-class CodexWeeklyLimit:
+class CodexWindow:
     used_percent: int
     resets_at: int | None
 
 
-def _weekly_limit(result: dict[str, Any]) -> CodexWeeklyLimit | None:
+@dataclass(frozen=True)
+class CodexLimits:
+    five_hour_limit: CodexWindow | None = None
+    weekly_limit: CodexWindow | None = None
+
+
+def _limits(result: dict[str, Any]) -> CodexLimits | None:
     buckets = result.get("rateLimitsByLimitId")
     if isinstance(buckets, dict) and "codex" in buckets:
         bucket = buckets["codex"]
@@ -72,19 +80,23 @@ def _weekly_limit(result: dict[str, Any]) -> CodexWeeklyLimit | None:
         bucket = result.get("rateLimits")
     if not isinstance(bucket, dict) or bucket.get("limitId") not in (None, "codex"):
         return None
-    # The two slots can be swapped, and a different bucket can have its own weekly quota.
+    # Slot order is not a duration. Some plans report only one window.
+    return CodexLimits(_window(bucket, _FIVE_HOURS), _window(bucket, _WEEK_MINUTES))
+
+
+def _window(bucket: dict[str, Any], minutes: int) -> CodexWindow | None:
     for name in ("primary", "secondary"):
         window = bucket.get(name)
         if not isinstance(window, dict):
             continue
         duration = window.get("windowDurationMins")
-        if type(duration) is not int or duration != _WEEK_MINUTES:
+        if type(duration) is not int or duration != minutes:
             continue
         used = window.get("usedPercent")
         if type(used) is not int or not 0 <= used <= 100:
             continue
         reset = window.get("resetsAt")
-        return CodexWeeklyLimit(
+        return CodexWindow(
             used, reset if type(reset) is int and 0 < reset <= _MAX_RESET_S else None
         )
     return None
@@ -164,7 +176,7 @@ class CodexLogin:
     def __init__(self, data_dir: Path) -> None:
         self._cwd = data_dir.absolute()
         self._probe: asyncio.Task[CodexStatus] | None = None
-        self._limits_probes: dict[int, asyncio.Task[CodexWeeklyLimit | None]] = {}
+        self._limits_probes: dict[int, asyncio.Task[CodexLimits | None]] = {}
         self._account_revision = 0
         self._attempt: _SignIn | None = None
         self._closed = False
@@ -191,15 +203,15 @@ class CodexLogin:
                 await rpc.open()
                 ready, _mode = await read_account(rpc)
                 if not ready:
-                    return CodexStatus("signed_out")
-                return CodexStatus("ready", await list_models(rpc))
+                    return CodexStatus("signed_out", version=rpc.version)
+                return CodexStatus("ready", await list_models(rpc), version=rpc.version)
         except CodexRPCError, OSError, protection.ProtectionError, TimeoutError:
             return CodexStatus("unavailable")
         finally:
             if rpc is not None:
                 await rpc.close()
 
-    async def weekly_limit(self) -> CodexWeeklyLimit | None:
+    async def limits(self) -> CodexLimits | None:
         if self._closed or self._attempt is not None:
             return None
         revision = self._account_revision
@@ -208,7 +220,7 @@ class CodexLogin:
             probe = asyncio.create_task(self._check_limits())
             self._limits_probes[revision] = probe
 
-            def remove(done: asyncio.Task[CodexWeeklyLimit | None]) -> None:
+            def remove(done: asyncio.Task[CodexLimits | None]) -> None:
                 if self._limits_probes.get(revision) is done:
                     del self._limits_probes[revision]
 
@@ -217,7 +229,7 @@ class CodexLogin:
         # Another VIKI window can start sign-in while the old account's read is in flight.
         return limit if not self._closed and revision == self._account_revision else None
 
-    async def _check_limits(self) -> CodexWeeklyLimit | None:
+    async def _check_limits(self) -> CodexLimits | None:
         rpc: CodexRPC | None = None
         changed = False
 
@@ -243,7 +255,7 @@ class CodexLogin:
                 usage = await rpc.call(
                     "account/rateLimits/read", {"excludeResetCreditDetails": True}
                 )
-                return None if changed else _weekly_limit(usage)
+                return None if changed else _limits(usage)
         except CodexRPCError, OSError, protection.ProtectionError, TimeoutError:
             return None
         finally:
@@ -353,8 +365,7 @@ def codex_login_routes(
         elif request.url.query:
             code = "invalid_query"
         elif request.url.path == f"{_ACCOUNT_PATH}/limits":
-            limit = await login.weekly_limit()
-            return json_response({"weekly_limit": asdict(limit) if limit is not None else None})
+            return json_response(asdict(await login.limits() or CodexLimits()))
         elif request.method == "GET":
             return json_response(asdict(await login.status()))
         elif request.method == "DELETE":

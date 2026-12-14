@@ -700,7 +700,7 @@ async def test_transient_attachment_unavailable_says_send_again(tmp_path: Path) 
         "code": "bad_request",
         "message": (
             "Couldn't load the attached image right now, so nothing was sent. "
-            "You can review the text in Drafts and send history → Send history → Restore text. "
+            "You can review the text in Send history → Restore text. "
             "Wait a moment, then send again."
         ),
         "recoverable": True,

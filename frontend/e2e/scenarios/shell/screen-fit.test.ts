@@ -172,10 +172,14 @@ async function open(
     (response) => new URL(response.url()).pathname === "/api/v2/capabilities",
   );
   await page.goto(`${ORIGIN}/#token=screen-fit-synthetic`);
-  await page.waitForFunction(
-    (name) => document.querySelector(".wordmark")?.textContent === name,
-    assistantName === "VIKI" ? "VIKI Agent" : assistantName,
-  );
+  await page.waitForFunction((name) => {
+    const brand = document.querySelector(".wordmark");
+    if (brand) return brand.textContent === (name === "VIKI" ? "VIKI Agent" : name);
+    return (
+      document.querySelector(".right-rail .rail-agents-head .lbl")?.textContent ===
+      `${name} and subagents`
+    );
+  }, assistantName);
   // Wait for the capabilities response itself, then one animation frame so the render it
   // triggers has painted.
   await capabilities;
@@ -491,8 +495,13 @@ test("native pane scrolling keeps the session-limit panel reachable", async () =
         );
         await settle(page);
         await focusShellControl(page);
-        await page.getByRole("button", { name: "Session actions", exact: true }).focus();
+        await page.locator('[data-region="conversation-header"] .header-tools-button').focus();
         await settle(page);
+        // A tall draft must leave the vault setup actions reachable.
+        const setupHeight = await pane
+          .locator(".chat-setup-notices")
+          .evaluate((el) => el.clientHeight);
+        expect(setupHeight).toBeGreaterThan(0);
         const before = await pane.evaluate((el) => el.scrollTop);
         const box = await pane.boundingBox();
         const header = await page.locator('[data-region="conversation-header"]').boundingBox();
@@ -503,9 +512,9 @@ test("native pane scrolling keeps the session-limit panel reachable", async () =
         // The visible header gutter avoids the nested composer and message scrollers.
         await page.mouse.move(box.x + 2, (top + bottom) / 2);
         await page.mouse.wheel(0, before > 0 ? -80 : 80);
-        await settle(page);
+        // The browser can deliver the wheel scroll after the next animation frame.
         expect(await pane.evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
-        expect(await pane.evaluate((el) => el.scrollTop)).not.toBe(before);
+        await expect.poll(() => pane.evaluate((el) => el.scrollTop)).not.toBe(before);
         await focusMessage();
       }
 
@@ -628,7 +637,7 @@ test("native pane scrolling keeps the session-limit panel reachable", async () =
         await settle(page);
         await expectTargetFit(selector, true);
       }
-      await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+      await toast.getByRole("button", { name: "Dismiss", exact: true }).click();
       await toast.waitFor({ state: "hidden" });
       if (height >= 900) await message.fill("Continue after dismissing the panel.");
       await focusMessage();

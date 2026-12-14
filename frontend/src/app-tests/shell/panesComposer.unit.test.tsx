@@ -239,13 +239,9 @@ test.each(["focused", "background"] as const)(
 
 test("pane actions and typed sends replace or clear their own refusals while preserving another pane's note", async () => {
   const { viki } = await mount();
-  const wrapUp = () => {
-    fireEvent.click(screen.getByRole("button", { name: "Session actions" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Wrap up (log + commit)" }));
-  };
+  expect(screen.queryByText("Wrap up (log + commit)")).toBeNull();
   fireEvent.change(box(1), { target: { value: "Beta draft" } });
-  wrapUp();
-  expect(within(pane(1)).getByRole("alert").textContent).toContain("draft in progress");
+  expect(screen.queryByText("Wrap up (log + commit)")).toBeNull();
   await act(async () => fireEvent.click(within(pane(1)).getByRole("button", { name: "Send" })));
   expect(within(pane(1)).queryByRole("alert")).toBeNull();
   let finish: (target: null) => void = () => {};
@@ -266,8 +262,7 @@ test("pane actions and typed sends replace or clear their own refusals while pre
   fireEvent.change(box(1), { target: { value: "another Beta draft" } });
   await act(async () => fireEvent.click(within(pane(1)).getByRole("button", { name: "Send" })));
   expect(within(pane(1)).getByRole("alert").textContent).toContain("confirm the destination");
-  wrapUp();
-  expect(within(pane(1)).getByRole("alert").textContent).toContain("draft in progress");
+  expect(screen.queryByText("Wrap up (log + commit)")).toBeNull();
   expect(within(pane(0)).getByRole("alert").textContent).toContain("confirm the destination");
 });
 
@@ -591,9 +586,14 @@ test("excerpts and a late refusal stay with their original editor after another 
   });
   expect(saves.filter((save) => save.parts.length).map((save) => save.key)).toEqual([A]);
   refused = true;
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: /^(Send history|Find, select and export)/ }),
+    );
+  });
   vi.useFakeTimers();
   await act(async () => {
-    fireEvent.click(screen.getByText("Drafts and send history"));
+    fireEvent.click(screen.getByText("Send history", { selector: "summary" }));
   });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
@@ -605,7 +605,13 @@ test("excerpts and a late refusal stay with their original editor after another 
 
 test("64 unresolved excerpt sends preserve the next draft, allow plain sends and release on a settled receipt", async () => {
   // Keep App's composer and submission path; capacity seeding does not need the shell chrome.
-  vi.spyOn(ShellModule, "Shell").mockImplementation(({ composer }) => <>{composer}</>);
+  vi.spyOn(ShellModule, "Shell").mockImplementation(({ composer, banner, header }) => (
+    <>
+      {header}
+      {banner}
+      {composer}
+    </>
+  ));
   const create = EditorModule.createEditorStore;
   const editorListeners = new Set<() => void>();
   let seeding = false;
@@ -725,9 +731,14 @@ test("64 unresolved excerpt sends preserve the next draft, allow plain sends and
     .slice(0, 64)
     .map((command) => command.command_id)
     .sort()[0];
+  await act(async () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: /^(Send history|Find, select and export)/ }),
+    ),
+  );
   vi.useFakeTimers();
   await act(async () => {
-    fireEvent.click(screen.getByText("Drafts and send history"));
+    fireEvent.click(screen.getByText("Send history", { selector: "summary" }));
   });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);

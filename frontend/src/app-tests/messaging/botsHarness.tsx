@@ -394,9 +394,7 @@ export async function mountThreadCards() {
     app.socket.receive(nativePermission(ORDINARY, GENERATION, SELECTED_REQUEST));
     app.socket.receive(nativePermission());
   });
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: /Review work · thread/ })),
-  );
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /# Review work/ })));
   await settled();
   const cards = screen.getByRole("region", { name: "Planner · Needs your answer" });
   return { ...app, durable, posts, cards };

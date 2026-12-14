@@ -36,8 +36,6 @@ export interface BotMemoryCardProps {
   onReview?(): Promise<void>;
   onForget?(): Promise<void>;
   onAskInMainChat?(bot: BotRow): Promise<void>;
-  /** Passed to the viewer, which shows **Open in VS Code** only with it. */
-  onOpenInEditor?(ref: string): void;
   /** Passed to the viewer, which shows **Edit** only with it. */
   onDraftReplacement?(request: string): Promise<boolean>;
 }
@@ -64,7 +62,6 @@ export function BotMemoryCard({
   onReview,
   onForget,
   onAskInMainChat,
-  onOpenInEditor,
   onDraftReplacement,
 }: BotMemoryCardProps) {
   const [listing, setListing] = useState<ReadyListing | null>(null);
@@ -250,7 +247,6 @@ export function BotMemoryCard({
               onClose={() => setDialog(false)}
               {...(kept === "vault" ? { onOpenInVault: onOpenNote } : {})}
               onOpenUrl={onOpenUrl}
-              {...(onOpenInEditor ? { onOpenInEditor } : {})}
               {...(onDraftReplacement ? { onDraftReplacement } : {})}
             />
           ) : null}

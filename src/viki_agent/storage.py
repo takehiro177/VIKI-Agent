@@ -2262,6 +2262,7 @@ class SessionStore:
         created_at: str,
         *,
         effort: str | None = None,
+        mode: str = "default",
     ) -> CodexSessionRow:
         """Bind the VIKI session before a process can create its native thread."""
         with self._connection(write=True) as connection:
@@ -2280,7 +2281,12 @@ class SessionStore:
             )
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
-                (session_id, "default", _CODEX_EFFORT_PREFIX + effort if effort else "", model),
+                (
+                    session_id,
+                    "default" if row["rooted"] else mode,
+                    _CODEX_EFFORT_PREFIX + effort if effort else "",
+                    model,
+                ),
             )
             connection.execute(
                 "INSERT INTO codex_sessions (session_id,scope,rooted,created_at) VALUES (?,?,?,?)",
@@ -2311,6 +2317,18 @@ class SessionStore:
                 (model, _CODEX_EFFORT_PREFIX + effort if effort else "", session_id, session_id),
             )
             if written.rowcount != 1:
+                raise StateError("conflict")
+
+    def save_codex_vault_mode(self, session_id: str, mode: str) -> None:
+        # Codex's prefixed effort must survive a mode change without Claude validation.
+        with self._connection(write=True) as connection:
+            updated = connection.execute(
+                "UPDATE sessions SET mode=? WHERE session_id=? AND EXISTS "
+                "(SELECT 1 FROM codex_sessions WHERE session_id=? AND rooted=0 "
+                "AND vault_write_identity IS NULL)",
+                (mode, session_id, session_id),
+            )
+            if updated.rowcount != 1:
                 raise StateError("conflict")
 
     def save_codex_vault_access(self, session_id: str, identity: str | None) -> None:

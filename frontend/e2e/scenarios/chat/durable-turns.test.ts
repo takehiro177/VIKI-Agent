@@ -31,8 +31,7 @@ function fileBuffer(base64: string): never {
   return nodeBuffer.from(base64, "base64") as never;
 }
 
-/** A tiny valid 1x1 PNG (68 bytes); never actually decoded in this file, since the one test that
- * attaches it holds the upload request open and lets it stall. */
+/** A tiny valid 1x1 PNG (68 bytes) for both completed and interrupted uploads. */
 const PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
@@ -157,16 +156,49 @@ test("a double Enter gives exactly one command POST", async () => {
   await page.close();
 });
 
+test("reopening the same conversation restores its Ready image without sending it", async () => {
+  server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
+  const page = await openComposer(server);
+  const posts = commandPosts(page);
+  const box = page.getByLabel("Message", { exact: true });
+  await box.fill("establish the conversation");
+  await page.locator(".composer-submit:not([disabled])").waitFor();
+  await box.press("Enter");
+  await waitForText(page, ".reply .md", FIRST_REPLY);
+
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      response.url().includes("/api/v2/drafts/") &&
+      response.request().postData()?.includes("follow-up.png") === true,
+  );
+  await page.locator("input.attachment-picker-input").setInputFiles({
+    name: "follow-up.png",
+    mimeType: "image/png",
+    buffer: fileBuffer(PNG_BASE64),
+  });
+  await waitForText(page, ".attachment-item-status", "Ready");
+  expect((await saved).status()).toBe(200);
+  await reloadSettled(page);
+  await waitForText(page, ".reply .md", FIRST_REPLY);
+  await waitForText(page, ".attachment-item-status", "Ready");
+  expect(await page.locator(".attachment-item-name").textContent()).toBe("follow-up.png");
+  expect(await commandCount(page, server)).toBe(1);
+  expect(posts).toHaveLength(1);
+  await page.close();
+});
+
 test("a reload while an attachment upload is held shows no Ready chip and no command", async () => {
   server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
   const page = await openComposer(server);
+  const posts = commandPosts(page);
   const box = page.getByLabel("Message", { exact: true });
   const saved = page.waitForResponse(
     (response) =>
       response.request().method() === "PUT" && response.url().includes("/api/v2/drafts/"),
   );
   await box.fill("held upload prompt");
-  const draft = (await (await saved).json()) as { key: string };
+  const draft = await (await saved).json();
 
   let releaseUpload = () => {};
   await page.route("**/api/v2/assets", async (route) => {
@@ -174,34 +206,40 @@ test("a reload while an attachment upload is held shows no Ready chip and no com
       await route.continue();
       return;
     }
-    // Never forwarded and never resolved: the server never even sees this request, which is
-    // what a stalled upload — not merely a lost response — looks like from the page.
+    // Hold the upload before it reaches the server, then abort it after the reload.
     await new Promise<void>((resolve) => {
       releaseUpload = resolve;
     });
     await route.abort().catch(() => {});
   });
+  const uploading = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().endsWith("/api/v2/assets"),
+  );
   await page.locator("input.attachment-picker-input").setInputFiles({
     name: "held.png",
     mimeType: "image/png",
     buffer: fileBuffer(PNG_BASE64),
   });
-  await waitForText(page, ".attachment-item-status", "Uploading");
+  try {
+    await uploading;
+    await waitForText(page, ".attachment-item-status", "Uploading");
+    await reloadSettled(page);
+    expect(await box.inputValue()).toBe("");
+    expect(await page.locator(".attachment-item").count()).toBe(0);
+    expect(await page.getByLabel(`Restore text from draft ${draft.key}`).count()).toBe(0);
 
-  await reloadSettled(page);
-  expect(await page.locator(".attachment-item").count()).toBe(0);
-  expect(await commandCount(page, server)).toBe(0);
-
-  // The text half of the same draft is still there: a stalled upload never blocked the autosave.
-  await page.getByText("Drafts and send history", { exact: true }).click();
-  await page.getByLabel(`Restore text from draft ${draft.key}`, { exact: true }).click();
-  await page.waitForFunction(
-    () => document.querySelector<HTMLTextAreaElement>("textarea")?.value === "held upload prompt",
-  );
-  // The restore only brought back the text half of the draft: the held upload was never saved
-  // into it as an attachment, so no chip appears once the restored draft is showing either.
-  expect(await page.locator(".attachment-item").count()).toBe(0);
-
-  releaseUpload();
-  await page.close();
+    // Only the text was saved. A stalled upload must never become a stored attachment.
+    const stored = await page.request.get(`${server.origin}/api/v2/drafts/${draft.key}`, {
+      headers: { authorization: `Bearer ${TEST_TOKEN}` },
+    });
+    expect(stored.status()).toBe(200);
+    const savedDraft = await stored.json();
+    expect(savedDraft).toMatchObject({ text: "held upload prompt", revision: draft.revision });
+    expect(savedDraft.attachments ?? []).toEqual([]);
+    expect(await commandCount(page, server)).toBe(0);
+    expect(posts).toHaveLength(0);
+  } finally {
+    releaseUpload();
+    await page.close();
+  }
 });

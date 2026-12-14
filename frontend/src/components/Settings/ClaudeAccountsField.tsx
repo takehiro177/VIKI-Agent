@@ -8,16 +8,17 @@
  * the whole list through the page's own queue, which shows the server's field code under the
  * control; the Add form keeps what was typed until the saved list holds the new account.
  */
+
 import { type FormEvent, type ReactElement, useEffect, useId, useRef, useState } from "react";
 import { type ProviderLoginApi, ProviderLoginApiError } from "../../clients/app/providerLoginApi";
 import type { ClaudeAccountView } from "../../clients/app/shellApi";
 import type { Key } from "../../i18n/index";
 import { t, tf } from "../../i18n/t";
 import { platformKind } from "../../platform";
+import { PathForm } from "../Onboarding/PathForm";
 import {
   looksAbsolute,
   MAX_ACCOUNTS,
-  MAX_FOLDER,
   MAX_LABEL,
   type SavedAccount,
   savedAccounts,
@@ -210,18 +211,15 @@ export function ClaudeAccountsField({
             onChange={(event) => setLabel(event.target.value)}
           />
         </label>
-        <label className="claude-accounts-field">
-          {t("accounts.add.folder")}
-          <input
-            className="settings-text mono"
-            value={folder}
-            maxLength={MAX_FOLDER}
-            disabled={readOnly || full}
-            aria-describedby={`${id}-folder-hint`}
-            spellCheck={false}
-            onChange={(event) => setFolder(event.target.value)}
-          />
-        </label>
+        <PathForm
+          id={`${id}-folder`}
+          label={t("accounts.add.folder")}
+          value={folder}
+          onChange={setFolder}
+          onEnter={() => {}}
+          disabled={readOnly || full}
+          browse
+        />
         <p className="settings-row-desc" id={`${id}-folder-hint`}>
           {t("accounts.add.folder_hint")}
         </p>

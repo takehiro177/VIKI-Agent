@@ -1,6 +1,7 @@
 /** Pure generation-scoped event reduction. Snapshots reconstruct live state separately from
  * transcript history; native request identities prevent stale answers from closing new cards.
  */
+
 import type {
   Envelope,
   HistoryItem,
@@ -9,6 +10,7 @@ import type {
   SessionSnapshot,
   UserMessageData,
 } from "../protocol";
+import { splitContinuation } from "./chatHandoff";
 import type {
   Block,
   Card,
@@ -56,7 +58,12 @@ function reduceEnvelope(
       return {
         ...base,
         info: envelope.data,
-        mode: envelope.data.mode,
+        // A reviewed host process reports its sandbox. It must not replace
+        // the chat's saved note policy when host access ends.
+        mode:
+          view.codexHostAccess?.root && envelope.data.mode === "read-only" && view.mode
+            ? view.mode
+            : envelope.data.mode,
         blocked: null,
         closed: false,
         error: null,
@@ -70,9 +77,9 @@ function reduceEnvelope(
           : {}),
       };
     case "session.codex_vault_access":
-      return { ...base, codexVaultAccess: envelope.data, mode: "read-only" };
+      return { ...base, info: null, codexVaultAccess: envelope.data, mode: "read-only" };
     case "session.codex_host_access":
-      return { ...base, codexHostAccess: envelope.data };
+      return { ...base, info: null, codexHostAccess: envelope.data };
     case "session.blocked":
       return { ...base, blocked: envelope.data };
     case "session.closed":
@@ -142,7 +149,7 @@ function reduceEnvelope(
                   `steer-${envelope.data.steer_id}`,
                   "error",
                   "not_sent",
-                  "This message didn't reach Claude Code. Find its text in Drafts and send history.",
+                  "This message didn't reach Claude Code. Find its text in Send history.",
                 ),
               )
             : view.turns,
@@ -410,11 +417,13 @@ export function answerCard(view: SessionView, toolUseId: string): SessionView {
 }
 
 function newTurn(id: string, user: UserMessageData | null): Turn {
+  const content = splitContinuation(user?.text ?? "");
   return {
+    ...(content.earlier ? { earlier: content.earlier } : {}),
     id,
     user: user
       ? {
-          text: user.text,
+          text: content.text,
           command: user.command,
           at: user.at,
           ...(user.attachments?.length

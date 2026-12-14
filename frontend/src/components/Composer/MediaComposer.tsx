@@ -7,6 +7,8 @@ import {
   type AttachmentSource,
   effectiveLimits,
   type FileRefusal,
+  isDocument,
+  MAX_DOCUMENT_BYTES,
   sortFiles,
   type TurnAttachment,
 } from "../../turnInput";
@@ -16,6 +18,7 @@ import { Composer, type ComposerProps } from "./Composer";
 
 export interface MediaComposerProps extends ComposerProps {
   api?: AssetsApi | undefined;
+  textOnly?: boolean;
   attachments: readonly Attachment[];
   onAttachments: (attachments: readonly Attachment[]) => void;
   destinationLabel: string;
@@ -56,7 +59,12 @@ function mergeRefs(primary: readonly Attachment[], extra: readonly Attachment[])
   return result;
 }
 
-type SortReason = FileRefusal | "capabilities_pending";
+type SortReason =
+  | FileRefusal
+  | "capabilities_pending"
+  | "document_failed"
+  | "text_only"
+  | "text_limit";
 
 interface FileRefusalItem {
   id: number;
@@ -80,6 +88,12 @@ function refusalMessage(
   switch (item.reason) {
     case "capabilities_pending":
       return "Checking the image limits. Wait a moment, then add the image again.";
+    case "document_failed":
+      return `Could not read "${name}". Try a text export or a smaller document.`;
+    case "text_only":
+      return `"${name}" is an image. This conversation accepts text only.`;
+    case "text_limit":
+      return `"${name}" would exceed the message limit. Choose a shorter excerpt.`;
     case "file_too_large":
       return `"${name}" is too large (${Math.floor(cap.maxFileBytes / 1_048_576)} MiB per image).`;
     case "attachment_count":
@@ -87,7 +101,9 @@ function refusalMessage(
     case "turn_too_large":
       return `"${name}" was not added (${Math.floor(cap.maxTurnBytes / 1_048_576)} MiB per message).`;
     default:
-      return `"${name}" can't be attached (images must be PNG, JPEG or WebP). Copy the part you need and paste it into the message.`;
+      return isDocument(name)
+        ? `"${name}" can't be read. Choose a PDF, DOCX or PPTX up to ${MAX_DOCUMENT_BYTES / 1_048_576} MiB.`
+        : `"${name}" can't be attached. Choose a supported image or document, or paste its text.`;
   }
 }
 
@@ -99,6 +115,7 @@ export function MediaComposer(props: MediaComposerProps): ReactElement {
 
 function MediaComposerWithApi({
   api,
+  textOnly = false,
   attachments: persisted,
   onAttachments,
   destinationLabel,
@@ -114,7 +131,7 @@ function MediaComposerWithApi({
     const controller = new AbortController();
     setCapabilities(null);
     setCapabilityFailed(false);
-    if (api.capabilities)
+    if (!textOnly && api.capabilities)
       void api
         .capabilities(controller.signal)
         .then((value) => {
@@ -124,9 +141,9 @@ function MediaComposerWithApi({
           if (!controller.signal.aborted) setCapabilityFailed(true);
         });
     return () => controller.abort();
-  }, [api]);
+  }, [api, textOnly]);
   const effective = limits ?? capabilities ?? undefined;
-  const capabilitiesPending = Boolean(api.capabilities && !capabilities);
+  const capabilitiesPending = Boolean(!textOnly && api.capabilities && !capabilities);
   const persistedRef = useRef(persisted);
   persistedRef.current = persisted;
   const delivered = useRef(new Set(persisted.map((item) => item.asset_id)));
@@ -137,10 +154,17 @@ function MediaComposerWithApi({
   const documentDestination = useRef(props.editorKey);
   const documentGeneration = useRef(0);
   const documentInsertions = useRef(new WeakSet<DocumentOfferItem>());
+  const removed = useRef(new WeakSet<DocumentOfferItem>());
+  const [inserting, setInserting] = useState<ReadonlySet<number>>(new Set());
+  const removeDocument = (offer: DocumentOfferItem) => {
+    removed.current.add(offer);
+    setDocumentOffers((current) => current.filter((item) => item.id !== offer.id));
+  };
   if (documentDestination.current !== props.editorKey) {
     documentDestination.current = props.editorKey;
     documentGeneration.current += 1;
     setDocumentOffers([]);
+    setInserting(new Set());
   }
   useEffect(
     () => () => {
@@ -294,13 +318,13 @@ function MediaComposerWithApi({
   const cap = effectiveLimits(effective);
   const handleFiles = useCallback(
     (files: readonly File[], source: AttachmentSource = "picker") => {
-      if (capabilitiesPending) {
-        addRefusals([{ name: null, reason: "capabilities_pending" }]);
-        return;
-      }
       const bytes = allItems.reduce((sum, item) => sum + item.byteSize, 0);
-      const sorted = sortFiles(files, bytes, allItems.length, effective);
-      if (sorted.images.length) {
+      const sorted = sortFiles(files, bytes, allItems.length, effective, Boolean(api.documentText));
+      if (sorted.images.length && textOnly) {
+        addRefusals(sorted.images.map((file) => ({ name: file.name, reason: "text_only" })));
+      } else if (sorted.images.length && capabilitiesPending) {
+        addRefusals([{ name: null, reason: "capabilities_pending" }]);
+      } else if (sorted.images.length) {
         lastPickerBatch.current = sorted.images;
         picker.addFiles(sorted.images, source);
       }
@@ -311,33 +335,50 @@ function MediaComposerWithApi({
         ]);
       addRefusals(sorted.refused);
     },
-    [capabilitiesPending, allItems, effective, picker, addRefusals],
+    [capabilitiesPending, allItems, effective, picker, addRefusals, textOnly, api.documentText],
   );
   const insertDocument = useCallback(
     async (offer: DocumentOfferItem) => {
       if (documentInsertions.current.has(offer)) return;
       documentInsertions.current.add(offer);
+      setInserting((current) => new Set(current).add(offer.id));
       const owner = documentGeneration.current;
       let text: string;
       try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(await offer.file.arrayBuffer());
+        text =
+          isDocument(offer.file.name) && api.documentText
+            ? await api.documentText(offer.file)
+            : new TextDecoder("utf-8", { fatal: true }).decode(await offer.file.arrayBuffer());
+        if (!text.trim() || text.includes("\u0000")) throw new Error("No readable text");
       } catch {
-        if (owner !== documentGeneration.current) return;
+        if (owner !== documentGeneration.current || removed.current.has(offer)) return;
         setDocumentOffers((current) => current.filter((item) => item.id !== offer.id));
-        addRefusals([{ name: offer.file.name, reason: "unsupported_type" }]);
+        addRefusals([{ name: offer.file.name, reason: "document_failed" }]);
         return;
+      } finally {
+        if (owner === documentGeneration.current)
+          setInserting((current) => {
+            const next = new Set(current);
+            next.delete(offer.id);
+            return next;
+          });
       }
-      if (owner !== documentGeneration.current) return;
+      if (owner !== documentGeneration.current || removed.current.has(offer)) return;
       const editor = editorRef.current;
       const value = editor.value ?? "";
       const separator = value.length > 0 && !value.endsWith("\n") ? "\n\n" : "";
       const inserted = `${value}${separator}${text}`;
+      if (new TextEncoder().encode(inserted).byteLength > 1_048_576) {
+        addRefusals([{ name: offer.file.name, reason: "text_limit" }]);
+        documentInsertions.current.delete(offer);
+        return;
+      }
       // A second file read can finish before the controlled value rerenders.
       editorRef.current = { ...editor, value: inserted };
       editor.onEdit?.(inserted, inserted.length, inserted.length);
       setDocumentOffers((current) => current.filter((item) => item.id !== offer.id));
     },
-    [addRefusals],
+    [addRefusals, api],
   );
   const onSend = useCallback(
     async (text: string): Promise<boolean> => {
@@ -354,15 +395,24 @@ function MediaComposerWithApi({
   );
   const blockedReason = uploading
     ? "Wait for the attachments to finish uploading."
-    : hasFailed
-      ? "Remove or retry the attachments that failed."
-      : outsideLimits
-        ? "The attachments exceed the destination's limits."
-        : props.blockedReason;
+    : inserting.size > 0
+      ? "Reading document…"
+      : hasFailed
+        ? "Remove or retry the attachments that failed."
+        : outsideLimits
+          ? "The attachments exceed the destination's limits."
+          : props.blockedReason;
   return (
     <Composer
       {...props}
-      attachmentControl={<AttachmentPicker onFiles={handleFiles} disabled={capabilitiesPending} />}
+      attachmentControl={
+        <AttachmentPicker
+          onFiles={handleFiles}
+          documents={Boolean(api.documentText)}
+          textOnly={textOnly}
+          disabled={capabilitiesPending && !api.documentText}
+        />
+      }
       attachmentStrip={
         <section aria-label={destinationLabel}>
           {capabilityFailed ? (
@@ -387,19 +437,23 @@ function MediaComposerWithApi({
           {allItems.length ? (
             <p className="attachment-destination">Send to: {destinationLabel}</p>
           ) : null}
-          {allItems.length ? (
-            <p className="attachment-hidden-context">
-              Instruction files such as CLAUDE.md, hooks and tool results are handled by the
-              provider and are not shown here.
-            </p>
-          ) : null}
           {documentOffers.length ? (
             <ul className="attachment-document-offers">
               {documentOffers.map((offer) => (
                 <li key={offer.id}>
-                  <p>{`"${offer.file.name}" can be inserted into the message as text.`}</p>
-                  <button type="button" onClick={() => void insertDocument(offer)}>
-                    Insert into message
+                  <p>{offer.file.name}</p>
+                  {isDocument(offer.file.name) && (
+                    <small>Text only. Check the excerpt before sending.</small>
+                  )}
+                  <button
+                    type="button"
+                    disabled={inserting.has(offer.id)}
+                    onClick={() => void insertDocument(offer)}
+                  >
+                    {inserting.has(offer.id) ? "Reading…" : "Insert into message"}
+                  </button>
+                  <button type="button" onClick={() => removeDocument(offer)}>
+                    Remove
                   </button>
                 </li>
               ))}
@@ -431,6 +485,7 @@ function MediaComposerWithApi({
       hasAttachments={allItems.length > 0}
       submitDisabled={
         props.submitDisabled ||
+        inserting.size > 0 ||
         pending ||
         outsideLimits ||
         hasUnavailable ||

@@ -35,25 +35,33 @@ interface CodexAccessControl {
 const CODEX_ACCESS = {
   "read-only": ["codex.access.read_only", "codex.access.read_only_detail"],
   "workspace-write": ["codex.access.project_write", "codex.access.project_write_detail"],
-  "vault-edits": ["codex.access.vault_edits", "codex.access.vault_edits_detail"],
   "vault-edits-unavailable": ["codex.access.read_only", "codex.access.vault_edits_unavailable"],
   "vault-write": ["codex.access.vault_write", "codex.access.vault_write_detail"],
   "vault-write-pending": ["codex.access.read_only", "codex.access.vault_write_pending"],
 } as const;
 
 export interface ToolsToggle {
+  historyOnly?: boolean;
   open: boolean;
   panelId: string;
   onToggle: () => void;
   buttonRef: Ref<HTMLButtonElement>;
 }
 
-const MODE_ITEMS: ReadonlyArray<{
+interface ModeItem {
   value: ModeChoice;
   label: string;
-  description: string;
+  description?: string;
   descriptionKey?: Key;
-}> = [
+}
+
+const CODEX_MODE_ITEMS: readonly ModeItem[] = [
+  { value: "default", label: "Manual", descriptionKey: "codex.access.manual" },
+  { value: "auto", label: "Auto", descriptionKey: "codex.access.auto" },
+  { value: "plan", label: "Plan", descriptionKey: "codex.access.plan" },
+];
+
+const MODE_ITEMS: readonly ModeItem[] = [
   {
     value: "default",
     label: "Manual",
@@ -95,8 +103,18 @@ export function HeaderTrail({
   // The CLI sometimes reports "manual" for the same choice `session.set_mode` sends as
   // "default"; folding it in here makes both the checkmark and the label fall out of one lookup.
   const current = mode === "manual" ? "default" : mode;
-  const label = MODE_ITEMS.find((item) => item.value === current)?.label ?? mode;
-  const findLabel = `Find, select and export (${isMac() ? "⌘F" : "Ctrl+F"})`;
+  const vaultMode = codexAccess === "vault-edits";
+  const access = codexAccess && codexAccess !== "vault-edits" ? CODEX_ACCESS[codexAccess] : null;
+  const items = vaultMode ? CODEX_MODE_ITEMS : MODE_ITEMS;
+  const label = items.find((item) => item.value === current)?.label ?? mode;
+  const modeTitle = vaultMode
+    ? t(modeLocked ? "codex.access.vault_mode_locked" : "codex.access.vault_edits_detail")
+    : modeLocked
+      ? "Set by the bound profile"
+      : "Permission mode for this chat";
+  const findLabel = tools?.historyOnly
+    ? "Send history"
+    : `Find, select and export (${isMac() ? "⌘F" : "Ctrl+F"})`;
   const host = codexAccessControl?.kind === "host";
   const accessLabel = t(host ? "codex.access.allow_host" : "codex.access.allow_vault_edits");
 
@@ -113,67 +131,23 @@ export function HeaderTrail({
           {running === 1 ? "1 subagent running" : `${running} subagents running`}
         </button>
       ) : null}
-      {codexAccess && codexAccessControl ? (
-        <Dropdown.Root open={open} onOpenChange={setOpen}>
-          <Dropdown.Trigger
-            className="mode-chip"
-            title={codexAccessControl.root ?? t(CODEX_ACCESS[codexAccess][1])}
-            onClick={() => {
-              if (!open) setOpen(true);
-            }}
-          >
-            {t(CODEX_ACCESS[codexAccess][0])}
-            {host && codexAccessControl.enabled ? ` · ${t("codex.access.host_enabled")}` : null}
-            <span aria-hidden="true">▾</span>
-          </Dropdown.Trigger>
-          <Dropdown.Portal>
-            <Dropdown.Content
-              className="chip-menu menu-panel"
-              side="bottom"
-              align="end"
-              sideOffset={6}
-            >
-              <Dropdown.CheckboxItem
-                className="mi"
-                checked={codexAccessControl.enabled}
-                disabled={codexAccessControl.disabled}
-                onCheckedChange={codexAccessControl.onChange}
-                aria-label={accessLabel}
-              >
-                <span className="chip-check">
-                  <Dropdown.ItemIndicator>✓</Dropdown.ItemIndicator>
-                </span>
-                <span className="chip-model-text">
-                  <span className="chip-model-label">{accessLabel}</span>
-                  <span className="d chip-model-desc">
-                    {t(
-                      host ? "codex.access.host_detail" : "codex.access.vault_write_control_detail",
-                    )}
-                  </span>
-                  {codexAccessControl.root ? (
-                    <span className="d mono chip-model-desc">{codexAccessControl.root}</span>
-                  ) : null}
-                </span>
-              </Dropdown.CheckboxItem>
-            </Dropdown.Content>
-          </Dropdown.Portal>
-        </Dropdown.Root>
-      ) : codexAccess ? (
-        <span className="mode-chip mode-chip-static" title={t(CODEX_ACCESS[codexAccess][1])}>
-          {t(CODEX_ACCESS[codexAccess][0])}
+      {access && !codexAccessControl ? (
+        <span className="mode-chip mode-chip-static" title={t(access[1])}>
+          {t(access[0])}
         </span>
-      ) : mode && onMode ? (
+      ) : access || (mode && onMode) ? (
         <Dropdown.Root open={open} onOpenChange={setOpen}>
           <Dropdown.Trigger
             className="mode-chip"
-            disabled={modeLocked}
-            title={modeLocked ? "Set by the bound profile" : "Permission mode for this chat"}
-            aria-label={`Mode: ${label}. Change mode`}
+            disabled={!access && modeLocked}
+            title={access ? (codexAccessControl?.root ?? t(access[1])) : modeTitle}
+            aria-label={access ? undefined : `Mode: ${label}. Change mode`}
             onClick={() => {
               if (!open) setOpen(true);
             }}
           >
-            {label}
+            {access ? t(access[0]) : label}
+            {host && codexAccessControl?.enabled ? ` · ${t("codex.access.host_enabled")}` : null}
             <span aria-hidden="true">▾</span>
           </Dropdown.Trigger>
           <Dropdown.Portal>
@@ -183,24 +157,57 @@ export function HeaderTrail({
               align="end"
               sideOffset={6}
             >
-              <Dropdown.Label className="lbl">Mode</Dropdown.Label>
-              {MODE_ITEMS.map((item) => (
-                <Dropdown.Item
-                  key={item.value}
-                  className={`mi${item.value === current ? " on" : ""}`}
-                  onSelect={() => {
-                    if (item.value !== current) onMode?.(item.value);
-                  }}
-                >
-                  <span className="chip-check">{item.value === current ? "✓" : ""}</span>
-                  <span className="chip-model-text">
-                    <span className="chip-model-label">{item.label}</span>
-                    <span className="d chip-model-desc">
-                      {item.descriptionKey ? t(item.descriptionKey) : item.description}
+              {!access ? (
+                <>
+                  <Dropdown.Label className="lbl">Mode</Dropdown.Label>
+                  {items.map((item) => (
+                    <Dropdown.Item
+                      key={item.value}
+                      className={`mi${item.value === current ? " on" : ""}`}
+                      onSelect={() => {
+                        if (item.value !== current) onMode?.(item.value);
+                      }}
+                    >
+                      <span className="chip-check">{item.value === current ? "✓" : ""}</span>
+                      <span className="chip-model-text">
+                        <span className="chip-model-label">{item.label}</span>
+                        <span className="d chip-model-desc">
+                          {item.descriptionKey ? t(item.descriptionKey) : item.description}
+                        </span>
+                      </span>
+                    </Dropdown.Item>
+                  ))}
+                </>
+              ) : null}
+              {codexAccessControl ? (
+                <>
+                  {!access ? <Dropdown.Separator className="sep" /> : null}
+                  <Dropdown.CheckboxItem
+                    className="mi"
+                    checked={codexAccessControl.enabled}
+                    disabled={codexAccessControl.disabled}
+                    onCheckedChange={codexAccessControl.onChange}
+                    aria-label={accessLabel}
+                  >
+                    <span className="chip-check">
+                      <Dropdown.ItemIndicator>✓</Dropdown.ItemIndicator>
                     </span>
-                  </span>
-                </Dropdown.Item>
-              ))}
+                    <span className="chip-model-text">
+                      <span className="chip-model-label">{accessLabel}</span>
+                      <span className="d chip-model-desc">
+                        {t(
+                          host
+                            ? "codex.access.host_detail"
+                            : "codex.access.vault_write_control_detail",
+                        )}
+                      </span>
+                      {codexAccessControl.root ? (
+                        <span className="d mono chip-model-desc">{codexAccessControl.root}</span>
+                      ) : null}
+                    </span>
+                  </Dropdown.CheckboxItem>
+                </>
+              ) : null}
             </Dropdown.Content>
           </Dropdown.Portal>
         </Dropdown.Root>
@@ -211,7 +218,7 @@ export function HeaderTrail({
           className="header-tools-button"
           ref={tools.buttonRef}
           aria-label={findLabel}
-          title={findLabel}
+          title={tools.historyOnly ? findLabel : `${findLabel} · Send history`}
           aria-expanded={tools.open}
           aria-controls={tools.panelId}
           onClick={tools.onToggle}

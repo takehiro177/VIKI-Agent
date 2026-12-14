@@ -38,15 +38,18 @@ in your browser. Codex manages that sign-in and its chat history in a private pr
 VIKI Agent's data folder. Reopening a Codex chat uses its existing thread.
 
 Codex sends the conversation and the results of its tools to the provider it signs in to.
-By default VIKI asks Codex to run commands with network access off and declines requests for
-elevated permissions. The chat header shows **Ask to edit** in an ordinary vault with the reviewed
-edit tool available, **Project write** in a trusted project or worktree, and **Read-only**
-when Codex has neither direct write access nor the reviewed edit tool.
+By default, VIKI asks Codex to run commands with network access off and declines requests for elevated
+permissions. On start and resume, VIKI asks Codex to check the working folder's applicable
+`AGENTS.md` instructions. VIKI keeps the local Codex project configuration untrusted.
+**Project write** indicates a trusted project or worktree. **Read-only** means Codex has
+neither direct write access nor the note editor.
 
-In an ordinary writable vault, ask Codex to create or edit a Markdown note. VIKI shows the exact path and
-the proposed text in the chat. **Allow once** authorizes that edit. VIKI checks that the vault
-allows the save and that the file matches what the card showed. Codex's commands stay read-only
-in that mode. An approved Markdown skill save can create the missing folders for
+New Codex chats in an ordinary writable vault start in **Auto**. VIKI allows Markdown
+note creation and exact text replacements without a prompt, with a review for hidden paths,
+`SKILL.md`, `memory/` and `system/memory/`. **Manual** requires **Allow once** for
+every change. In either mode VIKI checks the vault registration, write policy and expected
+file hash or absence before saving. **Plan** withholds the note editor. Codex commands
+stay read-only in all three modes. An approved Markdown skill save can create the missing folders for
 `.agents/skills/<name>/SKILL.md`. Skills that include scripts or other non-Markdown files need a
 separate installation step. **Draft in vault** on a Markdown code block still opens the New note
 editor for a manual save.
@@ -73,8 +76,13 @@ Clear **Ask for host access** to close the runtime and cancel pending approvals.
 their effects. Reopening a closed chat uses the restricted defaults until you enable host
 approvals again. [Codex app-server approvals](https://learn.chatgpt.com/docs/app-server#approvals)
 
-**Continue with Codex** or **Continue with Claude Code** copies recent messages into an editor
-in a new chat. You can review and change that draft before sending it to the chosen agent.
+Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
+Your next **Send** shares up to six completed exchanges with the other provider. Each message
+is limited to 1,600 characters. This text may contain private information from earlier replies.
+VIKI quotes it as background in the new provider's first request. The provider's history may
+retain it. VIKI leaves out tool events, reasoning blocks, images and attached vault excerpts.
+A reply can still quote a note. Choose **New chat** to send a message without sharing earlier
+exchanges.
 
 ## Custom model connections
 
@@ -404,18 +412,14 @@ outside terminal window, is removed: no route, module or process start for it ex
 See [Using VIKI Agent](using-the-app.md#terminals) for what a tab's state mark means and how to start
 one.
 
-### Open in VS Code for a worktree
+### Files and transcripts
 
-The window's **Open in VS Code** on a worktree page sends the `open.code` event with the project's id
-and the worktree's id and an empty path. The server opens a folder only when all of these hold:
-
-- the project passes the same trusted-folder check as a terminal start;
-- the worktree belongs to that project and is ready;
-- the worktree is not a Bot's: a worktree a Bot made (its `origin` is `bot`) and a Bot's worktree in any state are both refused, so the Bot worktree area stays closed;
-- the folder resolves to a directory with no link or junction in its path.
-
-Otherwise nothing opens and no reply is sent. A request with a worktree id and a non-empty path opens nothing.
-The status bar's Git chip reads your vault only, never a project folder.
+Use the project and worktree views to inspect changes in the app. Read a conversation
+from its history or use **Find, select and export** to save a copy. Older windows may send
+requests to open a vault, worktree, Bot memory or transcript in an external editor. The server
+ignores those requests. The Git chip in the status bar reports the repository containing the
+vault. A note's history requires a Git repository rooted at the vault itself. If the vault is a
+subfolder of a larger project, the note inspector leaves that project's commits out.
 
 ### GitHub issues and pull requests
 
@@ -1670,10 +1674,9 @@ Claude Code's effective settings.
   change) for the earlier notes; its **View memory** opens the file dialog. The
   **Memory** button in a Bot chat's Home header opens the same dialog when the
   active vault's policy matches the Bot's. The dialog lists exact paths; **Open in Vault** (only
-  for vault-kept memory), **Open in VS Code**, **Edit**, **Refresh memory** and **Close** act on
+  for vault-kept memory), **Edit**, **Refresh memory** and **Close** act on
   that list. It marks an incomplete list and file or title details it could not read.
-- **Editing:** **Open in VS Code** hands the file to VS Code, which edits it directly. **Save** in
-  the dialog's in-app editor writes nothing: it prepares an unsent request, appended to the chat's
+- **Editing** uses the in-app editor. When you select **Save**, it prepares an unsent request, appended to the chat's
   unsent draft or as a new task thread's draft. It is never sent for you, and the write fence
   refuses the Bot's own file-writing tools in that folder.
 - **Location and exports:** memory records are vault notes and go with vault backups; earlier

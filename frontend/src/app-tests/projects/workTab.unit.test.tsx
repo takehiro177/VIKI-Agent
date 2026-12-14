@@ -611,10 +611,10 @@ test("a worktree chat's Work tab shows the card, the pull request, Changes and C
   expect(within(work).getByText("Commits")).toBeTruthy();
   expect(within(work).getByText("2 ahead of origin/main")).toBeTruthy();
 
-  // A worktree chat draws no vault tiles, so the status bar keeps the counts.
+  // Keep the worktree status scoped to the selected project.
   expect(work.querySelector(".tile")).toBeNull();
-  expect(document.querySelector('[data-region="statusbar"]')?.textContent).toContain(
-    "41 knowledge · 7 sources · inbox 3",
+  expect(document.querySelector('[data-region="statusbar"]')?.textContent).not.toContain(
+    "41 knowledge",
   );
 });
 

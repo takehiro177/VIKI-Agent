@@ -660,6 +660,28 @@ test("without the excerpt props the composer shows no chips and Send works as be
   expect(container.querySelector(".excerpt-chips")).toBeNull();
 });
 
+test("a Codex excerpt stays removable without a destination while switching agents", async () => {
+  const props = {
+    running: false,
+    onSend: vi.fn(),
+    onStop: vi.fn(),
+    excerpts: [chipPart],
+    onExcerptsChange: vi.fn(),
+    excerptApi: digestApi(SHA),
+    excerptWorkspaceId: WORKSPACE,
+  };
+  const { rerender } = render(<Composer {...props} excerptAgent="codex" />);
+  await screen.findByText("5 characters · To be sent to Codex");
+  expect(screen.queryByText(/Claude/)).toBeNull();
+  rerender(<Composer {...props} excerptAgent={null} />);
+  expect(screen.getByLabelText("Excerpts in this draft")).toBeTruthy();
+  expect(screen.queryByText(/To be sent to|instruction to send an excerpt/)).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(props.onExcerptsChange).toHaveBeenCalledWith([]);
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
 test("fresh chips let a message go, and onSend still receives the one plain string", async () => {
   const { box, send, onSend } = await mountChips(digestApi(SHA));
   expect(send.disabled).toBe(false);
