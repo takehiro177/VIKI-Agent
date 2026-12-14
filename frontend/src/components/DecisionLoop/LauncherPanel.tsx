@@ -22,21 +22,12 @@
  * ResizeHandle (Shell/ResizeHandle.tsx) per axis, flush with that edge (LauncherPanel.css); a
  * commit sets `wanted` for that axis and calls `onSaveSize` with the pair.
  *
- * `useModalFocus` (Dialog/useModalFocus.ts) gives the focus trap and inert background; closing
- * returns focus to `returnFocus()` (the launcher button). This file's own `onDismiss` gives
- * `onEscape` first look at an Escape keypress (true keeps the panel open; used to end a
- * voice conversation on the first Escape and keep the panel for the second); `initialFocus`
- * `"message"` sends the very first mount's focus into `chat`'s own Message VIKI box instead of
- * the first control. The backdrop is transparent by design (unlike Search/SearchPalette.css's
- * dimmed one): opening the panel must not darken the rest of the window. The header's "⋯" menu
- * copies ItemCard.tsx's own small-menu pattern (itself copied from TopBar/HelpMenu.tsx): a
- * role="menu" of role="menuitem" buttons, Escape/outside-click handled locally so useModalFocus's
- * own Escape (which steps aside whenever a role="menu" is open inside the dialog) reaches the
- * dialog only once this menu has closed.
+ * The floating panel leaves the page and launcher interactive. Only the full-window sheet uses
+ * `useModalFocus` to trap focus and make the background inert. In either layout Escape closes an
+ * open menu or cancels a resize before it reaches voice and finally the panel itself.
  */
 import {
   type CSSProperties,
-  type MouseEvent,
   type ReactElement,
   type ReactNode,
   useEffect,
@@ -82,10 +73,11 @@ export interface LauncherPanelAnchor {
 export interface LauncherPanelProps {
   view: LauncherView | null;
   onRetry: () => void;
+  loadError?: string | null;
   feedbackFailed?: boolean;
   checking: boolean;
   anchor: LauncherPanelAnchor;
-  /** The launcher button to return focus to on close; see useModalFocus's own `restoreFocus`. */
+  /** The launcher button owns its own toggle/drag and receives focus if the opener is gone. */
   returnFocus: () => HTMLElement | null;
   onClose: () => void;
   onAction: (action: ItemAction, item: ItemView) => void;
@@ -105,9 +97,7 @@ export interface LauncherPanelProps {
   /** Escape's first stop: true keeps the panel open (e.g. to end a voice conversation
    * first); anything else (false, or no `onEscape` at all) closes the panel. */
   onEscape?: () => boolean;
-  /** Where the very first mount's focus lands: "message" focuses the Message VIKI textarea
-   * inside `chat`; absent, or "first", leaves focus to useModalFocus's own
-   * first-focusable fallback. Read once, at mount. */
+  /** "message" focuses the Message VIKI textarea inside `chat` on open. Defaults to More. */
   initialFocus?: "first" | "message";
 }
 
@@ -152,9 +142,7 @@ type ResizeIntent = Parameters<ResizeHandleProps["onCommit"]>[1];
 /** Keeps the whole panel inside the window; the same figure useLauncherPosition.ts keeps for the
  * launcher itself. */
 const PANEL_INSET = 8;
-/** Space left between the launcher and the panel when they do not already share an edge
- * (horizontally the panel's near edge aligns flush with the launcher's own, so only the
- * above/below gap needs this). */
+/** Space between the launcher and the panel. */
 const PANEL_GAP = 8;
 /** Preferred size. Only the 560x480 full-window threshold and the 8px inset above are fixed,
  * not these: picked so the panel visibly sits beside the launcher above that threshold. Also the
@@ -215,10 +203,16 @@ function placePanel(
 
   const growX: "left" | "right" = spaceLeft >= spaceRight ? "left" : "right";
   const growY: "up" | "down" = spaceAbove >= spaceBelow ? "up" : "down";
-  // The window fits both minima outside full-window mode. When neither side has enough
-  // room (e.g. the launcher is centered), let the panel overlap the launcher.
-  const maxWidth = Math.max(MIN_PANEL_WIDTH, spaceLeft, spaceRight);
-  const maxHeight = Math.max(MIN_PANEL_HEIGHT, Math.max(spaceAbove, spaceBelow) - PANEL_GAP);
+  // Short windows can fit the panel beside the launcher even when it cannot fit above or
+  // below it. Reserve room for the button at the largest saved or dragged size, too.
+  const verticalRoom = Math.max(spaceAbove, spaceBelow) - PANEL_INSET - PANEL_GAP;
+  const horizontalRoom = Math.max(spaceLeft, spaceRight);
+  const beside = verticalRoom < MIN_PANEL_HEIGHT && horizontalRoom >= MIN_PANEL_WIDTH + PANEL_INSET;
+  const maxWidth = Math.max(
+    MIN_PANEL_WIDTH,
+    horizontalRoom - (beside ? PANEL_INSET + PANEL_GAP : 0),
+  );
+  const maxHeight = Math.max(MIN_PANEL_HEIGHT, verticalRoom);
 
   const height = clampResize(preferred.height, MIN_PANEL_HEIGHT, maxHeight);
   const width = clampResize(preferred.width, MIN_PANEL_WIDTH, maxWidth);
@@ -227,10 +221,12 @@ function placePanel(
     growY === "up"
       ? clampBox(launcherTop - PANEL_GAP - height, height, viewport.height)
       : clampBox(launcherBottom + PANEL_GAP, height, viewport.height);
-  const left =
-    growX === "left"
-      ? clampBox(launcherRight - width, width, viewport.width)
-      : clampBox(launcherLeft, width, viewport.width);
+  const offset = beside ? anchor.size + PANEL_GAP : 0;
+  const left = clampBox(
+    growX === "left" ? launcherRight - width - offset : launcherLeft + offset,
+    width,
+    viewport.width,
+  );
 
   return { left, top, width, height, maxWidth, maxHeight, growX, growY };
 }
@@ -271,9 +267,26 @@ function reviewCardText(count: number): string {
   return `Weekly check: ${heldBackCount(count)} VIKI held back last week. Was it right?`;
 }
 
+function loadFailure(code: string | null | undefined): string {
+  switch (code) {
+    case "busy":
+      return "Decision is busy. Try again shortly.";
+    case "timeout":
+      return "Checking suggestions took too long.";
+    case "invalid_response":
+      return "VIKI couldn't read the suggestions it received.";
+    case "unauthorized":
+    case "forbidden_origin":
+      return "Reopen the window to reconnect to Decision.";
+    default:
+      return "Couldn't load suggestions.";
+  }
+}
+
 export function LauncherPanel({
   view,
   onRetry,
+  loadError,
   feedbackFailed,
   checking,
   anchor,
@@ -293,6 +306,7 @@ export function LauncherPanel({
   const dialogRef = useRef<HTMLDivElement>(null);
   const dialogId = useId();
   const viewport = useLauncherViewport();
+  const full = viewport.compact;
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement>(null);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
@@ -324,17 +338,86 @@ export function LauncherPanel({
     }
   }, []);
 
-  // No preferred initial focus otherwise: `dialogRef`'s own element carries tabIndex={-1}, so
-  // useModalFocus's `items.includes(preferred)` check always excludes it and this falls through
-  // to its natural fallback, the first focusable control inside (the header's "More" toggle, the
-  // "Turn on in Decision" button while off, or the first item/chat control).
   useModalFocus({
-    active: true,
+    active: full,
     dialogRef,
-    initialFocusRef: initialFocus === "message" ? messageFocusRef : dialogRef,
+    initialFocusRef: messageFocusRef,
     onDismiss: handleEscape,
     restoreFocus: returnFocus,
   });
+
+  // Keep the opener and the current focus across chat updates and launcher drags.
+  const handlers = useRef({ onClose, handleEscape, returnFocus });
+  handlers.current = { onClose, handleEscape, returnFocus };
+  useLayoutEffect(() => {
+    const panel = dialogRef.current;
+    if (full || !panel) return;
+    const opener = document.activeElement;
+    let outside = false;
+    const message = messageFocusRef.current;
+    const first =
+      message?.isConnected && !message.matches(":disabled") ? message : menuToggleRef.current;
+    first?.focus({ preventScroll: true });
+
+    const onOutside = (event: PointerEvent | FocusEvent): void => {
+      const target = event.target;
+      if (outside || !(target instanceof Element) || panel.contains(target)) return;
+      if (event.type === "focusin") {
+        // Tab is free to leave the panel. Dismiss when another modal takes focus so a
+        // later compact resize cannot make the two dialogs inert each other.
+        if (!target.closest('[aria-modal="true"]')) return;
+      } else if (
+        handlers.current.returnFocus()?.contains(target) ||
+        document.querySelector('[aria-modal="true"]')
+      ) {
+        // The launcher owns its click and drag. A modal owns its own outside presses.
+        return;
+      }
+      outside = true;
+      handlers.current.onClose();
+    };
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229
+      )
+        return;
+      // Tab can move to the page or a terminal, which then owns its own Escape.
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target !== document.body &&
+        !panel.contains(target) &&
+        !handlers.current.returnFocus()?.contains(target)
+      )
+        return;
+      if (
+        document.querySelector('[aria-modal="true"], [role="menu"], .resize-handle[data-dragging]')
+      )
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      handlers.current.handleEscape();
+    };
+
+    window.addEventListener("pointerdown", onOutside, true);
+    window.addEventListener("focusin", onOutside, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onOutside, true);
+      window.removeEventListener("focusin", onOutside, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      if (outside || !panel.contains(document.activeElement)) return;
+      const target =
+        opener instanceof HTMLElement && opener !== document.body && opener.isConnected
+          ? opener
+          : handlers.current.returnFocus();
+      target?.focus({ preventScroll: true });
+    };
+  }, [full]);
 
   // ResizeHandle cancels a drag by previewing the old clamped size in its layout effect.
   // Clear that preview after the handles update so the panel can use its preferred size again.
@@ -397,13 +480,6 @@ export function LauncherPanel({
     menuToggleRef.current?.focus();
   }
 
-  // A mousedown directly on the transparent backdrop (not on the panel or anything inside it)
-  // dismisses it, the same gesture Search/SearchPalette.tsx and Shell/RailDrawer.tsx use.
-  function handleBackdropMouseDown(event: MouseEvent<HTMLDivElement>): void {
-    if (event.target === event.currentTarget) onClose();
-  }
-
-  const full = viewport.compact;
   const preferred: PanelSize = {
     width: preview.width ?? wanted.width,
     height: preview.height ?? wanted.height,
@@ -442,152 +518,146 @@ export function LauncherPanel({
   }
 
   return (
-    // The backdrop is a dismiss-on-click-outside shield, not a control — the dialog is the panel
-    // below, which already carries role="dialog". It stays a static div (SearchPalette's own
-    // backdrop is the same shape).
-    // biome-ignore lint/a11y/noStaticElementInteractions: see above
-    <div className="dloop-panel-backdrop" onMouseDown={handleBackdropMouseDown}>
-      <div
-        ref={dialogRef}
-        id={resizeRect ? dialogId : undefined}
-        className={full ? "dloop-panel dloop-panel--full" : "dloop-panel"}
-        style={style}
-        role="dialog"
-        aria-modal="true"
-        aria-label="VIKI"
-        tabIndex={-1}
-        data-grow-x={resizeRect?.growX}
-        data-grow-y={resizeRect?.growY}
-      >
-        <header className="dloop-panel-header">
-          <div className="dloop-panel-heading">
-            <h2 className="dloop-panel-title">Decision</h2>
-            <div className="dloop-panel-menu-wrap" ref={menuWrapRef}>
-              <button
-                type="button"
-                ref={menuToggleRef}
-                className="btn txt sm dloop-panel-menu-toggle"
-                aria-label="More"
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((shown) => !shown)}
-              >
-                ⋯
-              </button>
-              {menuOpen ? (
-                <div className="dloop-panel-menu menu-panel" role="menu" aria-label="More">
-                  {entries.map((entry, index) => (
-                    <button
-                      key={entry.choice}
-                      type="button"
-                      role="menuitem"
-                      className="mi"
-                      ref={(el) => {
-                        menuItemRefs.current[index] = el;
-                      }}
-                      onClick={() => {
-                        closeMenu();
-                        onMenu(entry.choice);
-                      }}
-                    >
-                      {entry.label}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+    <div
+      ref={dialogRef}
+      id={resizeRect ? dialogId : undefined}
+      className={full ? "dloop-panel dloop-panel--full" : "dloop-panel"}
+      style={style}
+      role="dialog"
+      aria-modal={full ? true : undefined}
+      aria-label="VIKI"
+      tabIndex={-1}
+      data-grow-x={resizeRect?.growX}
+      data-grow-y={resizeRect?.growY}
+    >
+      <header className="dloop-panel-header">
+        <div className="dloop-panel-heading">
+          <h2 className="dloop-panel-title">Decision</h2>
+          <div className="dloop-panel-menu-wrap" ref={menuWrapRef}>
             <button
               type="button"
-              className="btn txt sm dloop-panel-close"
-              aria-label="Close Decision"
-              title="Close Decision"
-              onClick={onClose}
+              ref={menuToggleRef}
+              className="btn txt sm dloop-panel-menu-toggle"
+              aria-label="More"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((shown) => !shown)}
             >
-              <Icon name="close" size={16} />
+              ⋯
             </button>
+            {menuOpen ? (
+              <div className="dloop-panel-menu menu-panel" role="menu" aria-label="More">
+                {entries.map((entry, index) => (
+                  <button
+                    key={entry.choice}
+                    type="button"
+                    role="menuitem"
+                    className="mi"
+                    ref={(el) => {
+                      menuItemRefs.current[index] = el;
+                    }}
+                    onClick={() => {
+                      closeMenu();
+                      onMenu(entry.choice);
+                    }}
+                  >
+                    {entry.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
-          {view ? <p className="dloop-panel-status">{statusLine(view, nowMs)}</p> : null}
-          {view?.state === "off" ? (
-            <button
-              type="button"
-              className="btn txt sm dloop-panel-turn-on"
-              onClick={() => onMenu("open_decision")}
-            >
-              Turn on in Decision
-            </button>
-          ) : null}
-        </header>
-        <div className="dloop-panel-body">
-          {feedbackFailed ? <p role="alert">Couldn't save your feedback.</p> : null}
-          {checking ? (
-            <Loading>Checking…</Loading>
-          ) : !view ? (
-            <div className="dloop-button-row">
-              <span role="alert">Couldn't load suggestions.</span>
-              <button type="button" className="btn alt sm" onClick={onRetry}>
-                Retry
-              </button>
-            </div>
-          ) : view.items.length > 0 ? (
-            <div className="dloop-panel-items">
-              {view.items.map((item) => (
-                <ItemCard
-                  key={item.item_key}
-                  item={item}
-                  onAction={(action) => onAction(action, item)}
-                  onFeedback={(value, reason) => onFeedback(item, value, reason)}
-                />
-              ))}
-            </div>
-          ) : (
-            <p className="dloop-panel-empty">Nothing needs you right now.</p>
-          )}
+          <button
+            type="button"
+            className="btn txt sm dloop-panel-close"
+            aria-label="Close Decision"
+            title="Close Decision"
+            onClick={onClose}
+          >
+            <Icon name="close" size={16} />
+          </button>
         </div>
-        {view?.review.due ? (
-          <div className="dloop-panel-review">
-            <p className="dloop-panel-review-text">{reviewCardText(view.review.count)}</p>
-            <div className="dloop-panel-review-actions">
-              <button type="button" className="btn go sm" onClick={() => onReview("check")}>
-                Check
-              </button>
-              <button type="button" className="btn alt sm" onClick={() => onReview("skip")}>
-                Skip this week
-              </button>
-            </div>
+        {view ? <p className="dloop-panel-status">{statusLine(view, nowMs)}</p> : null}
+        {view?.state === "off" ? (
+          <button
+            type="button"
+            className="btn txt sm dloop-panel-turn-on"
+            onClick={() => onMenu("open_decision")}
+          >
+            Turn on in Decision
+          </button>
+        ) : null}
+      </header>
+      <div className="dloop-panel-body">
+        {feedbackFailed ? <p role="alert">Couldn't save your feedback.</p> : null}
+        {checking ? (
+          <Loading>Checking…</Loading>
+        ) : !view ? (
+          <div className="dloop-button-row">
+            <span role="alert">{loadFailure(loadError)}</span>
+            <button type="button" className="btn alt sm" onClick={onRetry}>
+              Retry
+            </button>
           </div>
-        ) : null}
-        <div className="dloop-panel-chat">{chat}</div>
-        {resizeRect ? (
-          <>
-            <ResizeHandle
-              label="Resize panel width"
-              controls={dialogId}
-              orientation="vertical"
-              growDirection={resizeRect.growX === "left" ? -1 : 1}
-              value={resizeRect.width}
-              min={MIN_PANEL_WIDTH}
-              max={resizeRect.maxWidth}
-              defaultValue={PANEL_WIDTH}
-              resetAtEqual={wanted.width !== PANEL_WIDTH}
-              onPreview={previewWidth}
-              onCommit={commitWidth}
-            />
-            <ResizeHandle
-              label="Resize panel height"
-              controls={dialogId}
-              orientation="horizontal"
-              growDirection={resizeRect.growY === "up" ? -1 : 1}
-              value={resizeRect.height}
-              min={MIN_PANEL_HEIGHT}
-              max={resizeRect.maxHeight}
-              defaultValue={PANEL_HEIGHT}
-              resetAtEqual={wanted.height !== PANEL_HEIGHT}
-              onPreview={previewHeight}
-              onCommit={commitHeight}
-            />
-          </>
-        ) : null}
+        ) : view.items.length > 0 ? (
+          <div className="dloop-panel-items">
+            {view.items.map((item) => (
+              <ItemCard
+                key={item.item_key}
+                item={item}
+                onAction={(action) => onAction(action, item)}
+                onFeedback={(value, reason) => onFeedback(item, value, reason)}
+              />
+            ))}
+          </div>
+        ) : (
+          <p className="dloop-panel-empty">Nothing needs you right now.</p>
+        )}
       </div>
+      {view?.review.due ? (
+        <div className="dloop-panel-review">
+          <p className="dloop-panel-review-text">{reviewCardText(view.review.count)}</p>
+          <div className="dloop-panel-review-actions">
+            <button type="button" className="btn go sm" onClick={() => onReview("check")}>
+              Check
+            </button>
+            <button type="button" className="btn alt sm" onClick={() => onReview("skip")}>
+              Skip this week
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <div className="dloop-panel-chat">{chat}</div>
+      {resizeRect ? (
+        <>
+          <ResizeHandle
+            label="Resize panel width"
+            controls={dialogId}
+            orientation="vertical"
+            growDirection={resizeRect.growX === "left" ? -1 : 1}
+            value={resizeRect.width}
+            min={MIN_PANEL_WIDTH}
+            max={resizeRect.maxWidth}
+            defaultValue={PANEL_WIDTH}
+            resetAtEqual={wanted.width !== PANEL_WIDTH}
+            onPreview={previewWidth}
+            onCommit={commitWidth}
+          />
+          <ResizeHandle
+            label="Resize panel height"
+            controls={dialogId}
+            orientation="horizontal"
+            growDirection={resizeRect.growY === "up" ? -1 : 1}
+            value={resizeRect.height}
+            min={MIN_PANEL_HEIGHT}
+            max={resizeRect.maxHeight}
+            defaultValue={PANEL_HEIGHT}
+            resetAtEqual={wanted.height !== PANEL_HEIGHT}
+            onPreview={previewHeight}
+            onCommit={commitHeight}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

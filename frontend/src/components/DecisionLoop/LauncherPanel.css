@@ -7,18 +7,7 @@
    Prefix `dloop-panel`; `dloop-item-` and `dloop-chat-` are ItemCard's and LauncherChat's own
    families of the same `dloop-` name (ItemCard.css, LauncherChat.css) for different surfaces.
    `.chip`, `.btn` and `.menu-panel`/`.mi` are base.css's shared primitives, reused as-is; no
-   colour is declared here beyond what tokens already carry.
-
-   z-index 44 for the panel, 43 for its backdrop (see tokens.css's stacking-order comment). */
-
-.dloop-panel-backdrop {
-  position: fixed;
-  inset: 0;
-  /* Transparent by design: unlike the search palette's dimmed scrim, opening the panel
-     must not darken the rest of the window. */
-  background: transparent;
-  z-index: 43;
-}
+   colour is declared here beyond what tokens already carry. */
 
 .dloop-panel {
   position: fixed;
@@ -31,8 +20,6 @@
   background: var(--g1);
   border: 1px solid var(--line);
   border-radius: 12px;
-  /* The one visual cue separating the panel from the page behind it, now that the backdrop
-     itself is transparent (base.css's `.menu-panel` shadow, reused). */
   box-shadow: 0 12px 32px var(--shadow);
   overflow: hidden;
   /* Last resort: the header, the chat region's own floor (its min-height: auto below) and,

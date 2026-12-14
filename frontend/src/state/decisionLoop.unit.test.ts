@@ -272,6 +272,57 @@ test("a slow plain read started before open() never overwrites the re-checked vi
   expect(result.current.view).toEqual(openedView);
 });
 
+test("a heartbeat and a visibility refresh cannot supersede a pending re-check", async () => {
+  const { api, launcherQ, openQ } = createMockApi();
+  const { result, rerender } = renderHook(({ visible }) => useDecisionLauncher(api, { visible }), {
+    initialProps: { visible: true },
+  });
+  launcherQ.next().resolve(launcherView());
+  await settle();
+  act(() => {
+    result.current.open();
+  });
+  rerender({ visible: false });
+  rerender({ visible: true });
+  await advance(POLL_MS);
+  expect(launcherQ.count()).toBe(1);
+  const fresh = launcherView({ items: [item("fresh")] });
+  openQ.next().resolve(fresh);
+  await settle();
+  expect(result.current.view).toEqual(fresh);
+  expect(result.current.checking).toBe(false);
+  await advance(POLL_MS);
+  expect(launcherQ.count()).toBe(2);
+});
+
+test.each([true, false])(
+  "a refresh after skipping review waits for the pending re-check (failed=%s)",
+  async (failed) => {
+    const { api, launcherQ, openQ } = createMockApi();
+    const { result } = renderHook(() => useDecisionLauncher(api, { visible: true }));
+    const due = launcherView({ review: { due: true, count: 2 } });
+    launcherQ.next().resolve(due);
+    await settle();
+    act(() => {
+      result.current.open();
+      result.current.refresh();
+    });
+    expect(launcherQ.count()).toBe(1);
+    if (failed) openQ.next().reject(new DecisionLoopApiError("unavailable", 503));
+    else openQ.next().resolve(due);
+    await settle();
+    expect(result.current.checking).toBe(true);
+    if (failed) expect(result.current.view).toBeNull();
+    expect(launcherQ.count()).toBe(2);
+    const reviewed = launcherView({ review: { due: false, count: 2 } });
+    launcherQ.next().resolve(reviewed);
+    await settle();
+    expect(result.current.view).toEqual(reviewed);
+    expect(result.current.error).toBeNull();
+    expect(result.current.checking).toBe(false);
+  },
+);
+
 test("open() clears checking and records the error on failure", async () => {
   const { api, launcherQ, openQ } = createMockApi();
   const { result } = renderHook(() => useDecisionLauncher(api, { visible: true }));
@@ -580,8 +631,17 @@ test("refresh() forces a plain read, folded into the same in-flight guard", asyn
   expect(launcherQ.count()).toBe(3);
   act(() => {
     result.current.refresh();
+    result.current.refresh();
   });
   expect(launcherQ.count()).toBe(3);
+  launcherQ.next().resolve(refreshed);
+  await settle();
+  expect(launcherQ.count()).toBe(4);
+  const edited = launcherView({ state: "paused" });
+  launcherQ.next().resolve(edited);
+  await settle();
+  expect(result.current.view).toEqual(edited);
+  expect(launcherQ.count()).toBe(4);
 });
 
 test("unmount aborts every outstanding plain read and open() call; their late answers are dropped", async () => {

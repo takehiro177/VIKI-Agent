@@ -20,7 +20,7 @@ const LINKS = {
 export interface LauncherChatProps {
   thread: ReturnType<typeof useDecisionChat>;
   view: LauncherView | null;
-  values: Readonly<Record<string, unknown>>;
+  values: Readonly<Record<string, unknown>> | null;
   writable: boolean;
   checking: boolean;
   patch: (changes: Record<string, unknown>) => Promise<unknown>;
@@ -41,32 +41,51 @@ export function LauncherChat({
   voiceShortcut,
 }: LauncherChatProps): ReactElement {
   const messages = useRef<HTMLDivElement>(null);
+  const [initialDraft] = useState(() => thread.draft.current ?? "");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [issue, setIssue] = useState<"settings" | "view" | "saving" | "save_failed" | null>(null);
   const { last, turns } = thread;
   const proposal = last?.proposal;
-  const stale = proposal && values[proposal.key] !== proposal.before;
-  const disabled = !writable || saving || Boolean(stale);
-  const blockedReason = checking
-    ? "Still checking suggestions. Try again shortly."
-    : !view
-      ? "Retry loading suggestions before sending your question."
-      : undefined;
+  const stale = proposal && values && values[proposal.key] !== proposal.before;
+  const disabled = !values || !writable || saving || Boolean(stale);
+  const fresh = checking ? null : view;
+  const notice =
+    issue &&
+    {
+      settings: "Decision settings are unavailable. Your question is still in the editor.",
+      view: checking
+        ? "Still checking suggestions. Try again shortly."
+        : "Retry loading suggestions before sending your question.",
+      saving: "Still saving your change.",
+      save_failed: "Could not save. Try again.",
+    }[issue];
 
   useLayoutEffect(() => {
     const host = messages.current;
-    if (host && (last || error)) host.scrollTop = host.scrollHeight;
-  }, [last, error]);
+    if (host && (last || notice)) host.scrollTop = host.scrollHeight;
+  }, [last, notice]);
+
+  useLayoutEffect(() => {
+    if (
+      (issue === "view" && fresh) ||
+      (issue === "settings" && values) ||
+      (issue === "saving" && !saving)
+    )
+      setIssue(null);
+  }, [issue, fresh, values, saving]);
 
   async function ask(text: string): Promise<boolean> {
-    if (!view || checking) return false;
-    if (saving) {
-      setError("Still saving your change.");
+    if (!values) {
+      setIssue("settings");
       return false;
     }
-    setError(null);
-    thread.ask(withoutSpokenAnswerRequest(text) ?? text, view, values);
-    return true;
+    if (saving) {
+      setIssue("saving");
+      return false;
+    }
+    const answered = thread.ask(withoutSpokenAnswerRequest(text) ?? text, fresh, values);
+    setIssue(answered ? null : "view");
+    return answered;
   }
 
   function choose(text: string): void {
@@ -80,14 +99,14 @@ export function LauncherChat({
 
   async function apply(): Promise<void> {
     if (disabled || !last || last.saved || !proposal) return;
-    setError(null);
+    setIssue(null);
     focusComposer();
     setSaving(true);
     try {
       await patch({ [proposal.key]: proposal.value });
       thread.saved(last.id);
     } catch {
-      setError("Could not save. Try again.");
+      setIssue("save_failed");
     } finally {
       setSaving(false);
     }
@@ -110,7 +129,7 @@ export function LauncherChat({
                   key={question}
                   type="button"
                   className="btn alt sm"
-                  disabled={checking || !view}
+                  disabled={!values || (question === "What needs me?" && !fresh)}
                   onClick={() => choose(question)}
                 >
                   {question}
@@ -150,7 +169,7 @@ export function LauncherChat({
                 key={label}
                 type="button"
                 className="btn alt sm"
-                disabled={checking || !view}
+                disabled={!values}
                 onClick={() => choose(label)}
               >
                 {label}
@@ -167,9 +186,9 @@ export function LauncherChat({
             ) : null}
           </div>
         ) : null}
-        {error ? (
+        {notice ? (
           <p className="dloop-error" role="alert">
-            {error}
+            {notice}
           </p>
         ) : null}
       </div>
@@ -180,8 +199,11 @@ export function LauncherChat({
         placeholder="Ask about suggestions or change a setting"
         quietWhenIdle
         attachmentControl={false}
-        submitDisabled={checking || !view}
-        blockedReason={blockedReason}
+        defaultValue={initialDraft}
+        onEdit={(text) => {
+          thread.draft.current = text;
+          if (issue !== "save_failed") setIssue(null);
+        }}
         running={false}
         onSend={ask}
         onStop={() => {}}

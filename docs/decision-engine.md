@@ -210,7 +210,8 @@ the top left of the header. Widen the window to return it to its floating positi
   when you release it. Press `Home` to reset it.
 - **Open the panel** by selecting the launcher or pressing `Alt`+`V` while no other dialog is open.
 - **Close the panel** with **Close Decision** in its top corner or with `Esc`. Focus returns to the
-  launcher, or to wherever you were if you opened it with `Alt`+`V`.
+  launcher, or to wherever you were if you opened it with `Alt`+`V`. When the panel floats, you
+  can also click a control outside it to close the panel and use that control in one click.
 - **Resize the panel** by dragging its outer edges. Double-click an edge or press `Enter` on
   it to restore that side's default. The panel fills a small window and returns to its saved
   size when there's room, including when you change the appearance scale.
@@ -224,9 +225,10 @@ The launcher's ring shows what's going on without a sound:
 
 The launcher still opens the panel, dimmed, whenever Decision is off or paused.
 
-If suggestions fail to load, you can still draft a question in **Message VIKI**. Select
-**Retry** to load suggestions before sending. You can also open **Decision** from the
-panel's **More** menu.
+While suggestions load or if the check fails, **Message VIKI** can still answer questions
+about your settings, such as “What do you watch?” Questions about current suggestions or
+your weekly check stay in the editor. If the check failed, select **Retry**, then send the
+question again. You can also open **Decision** from the panel's **More** menu.
 
 While plans that VIKI's chats prepared wait for your answer, the panel's top line says so, right
 after **Watching**. It reads "1 plan waits for you", or "2 plans wait for you" once more than one
@@ -635,8 +637,8 @@ Ask “What do you watch?” to see enabled topics. “Watch pull requests” or
 shows a proposed change. Select **Apply change** to save it.
 
 Decision answers these questions locally using the items in the panel and your settings.
-It does not open a provider chat or run commands. This window keeps the last 30 exchanges
-when you close the panel. Switching vaults or reloading the window clears them.
+It does not open a provider chat or run commands. This window keeps your unsent question and
+the last 30 exchanges when you close the panel. Switching vaults or reloading the window clears them.
 
 With dictation available, the box also offers the microphone and the round **Hands-free** button
 (`Alt`+`T`), and your first words start the chat.
