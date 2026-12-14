@@ -24,6 +24,8 @@ Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Ste
 
 Expand a tool group to inspect the agent's activity. When the chat asks for permission, review the request and choose **Allow once** or **Deny**. In an ordinary writable vault, **Ask to edit** means Codex can request a Markdown save. Check the path and the proposed text in the conversation.
 
+Codex shows **Thinking** during a reasoning step and keeps an expandable **Thought** when Codex supplies a summary. Its tool rows identify reads, file listings, and searches when Codex recognizes the command. Expand a finished row to see the command and available output, the changed paths and diff, or the MCP result.
+
 In a registered protected vault, open the Codex chat's **Read-only** chip and select **Allow vault edits**. Send a message to activate native write access. The chip shows **Vault write** when Codex is running with access to edit files there directly. The choice is saved for this chat. Clear it to stop any running turn and make the next one read-only.
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, review the save, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
@@ -64,7 +66,7 @@ A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark a
 
 ## Chat status and Outline
 
-In a chat that is not a Bot's or a thread's, the right sidebar's **Home** tab opens with the chat's status (needs you, working, done, failed or stopped), how long the turn has run or how long ago it ended when that is known (a chat that needs you, a turn loaded from history and a turn Claude Code started itself show no time), and one line of what it asks, does or finished. **Outline** lists your prompts, with a mark on a turn that changed files or asked you something. With more than six prompts it shows the newest five, and **Show all** lists the rest. Select a prompt to scroll the chat to it. Background commands show under **Working** on the same tab, only in a chat that is not a Bot's or a thread's and only those Claude Code reports.
+In a chat that is not a Bot's or a thread's, the right sidebar's **Home** tab opens with the chat's status (needs you, working, done, failed or stopped), how long the turn has run or how long ago it ended when that is known, and one line of what it asks, does or finished. After a Codex turn ends, **Home** shows the whole turn's elapsed time when Codex reports it. **Outline** lists your prompts, with a mark on a turn that changed files or asked you something. With more than six prompts it shows the newest five, and **Show all** lists the rest. Select a prompt to scroll the chat to it. Background commands show under **Working** on the same tab, only in a chat that is not a Bot's or a thread's and only those Claude Code reports.
 
 ## Between chats
 

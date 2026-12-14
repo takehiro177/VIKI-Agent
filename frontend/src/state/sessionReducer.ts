@@ -526,15 +526,20 @@ function applyToTurns(
       return streamed(turns, "text", item.data.block_id, item.data.text, true, null);
     case "thinking.delta":
       return streamed(turns, "thinking", item.data.block_id, item.data.text, false, null);
-    case "thinking.done":
-      return streamed(
-        turns,
-        "thinking",
-        item.data.block_id,
-        item.data.text,
-        true,
-        history ? null : item.data.duration_ms,
-      );
+    case "thinking.done": {
+      const { block_id, text, duration_ms } = item.data;
+      if (!text && duration_ms === null) {
+        const last = turns.at(-1);
+        if (!last) return turns;
+        const blocks = last.blocks.filter(
+          (block) => block.kind !== "thinking" || block.id !== block_id,
+        );
+        return blocks.length === last.blocks.length
+          ? turns
+          : replaceTurn(turns, turns.length - 1, { ...last, blocks });
+      }
+      return streamed(turns, "thinking", block_id, text, true, history ? null : duration_ms);
+    }
     case "tool.started": {
       const row: ToolRowView = {
         id: item.data.block_id,

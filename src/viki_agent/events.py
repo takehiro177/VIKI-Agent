@@ -398,12 +398,12 @@ class ThinkingDelta(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class ThinkingDone(Event):
-    """Final summarized thinking; `text` may be empty ("Thought · 6s")."""
+    """Final summarized thinking. Without text or a duration, the active row ends quietly."""
 
     TYPE: ClassVar[str] = "thinking.done"
     block_id: str
     text: str
-    duration_ms: int
+    duration_ms: int | None
 
 
 @dataclass(frozen=True, kw_only=True)
