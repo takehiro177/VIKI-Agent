@@ -14,7 +14,7 @@ from dataclasses import asdict, replace
 from typing import Any, Literal, cast
 
 import anyio
-from anyio.from_thread import run_sync as on_loop
+from anyio.from_thread import run as on_loop
 from anyio.to_thread import run_sync
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
@@ -302,7 +302,7 @@ def workspace_routes(
             )
         if path.endswith("/select"):
             raw = await body(request, {"command_id", "workspace_id"}, {"acknowledged"})
-            return await select_workspace(raw, run)
+            return await select_workspace(request, raw, run)
         if path.endswith("/create"):
             raw = await body(
                 request,
@@ -356,7 +356,7 @@ def workspace_routes(
         parent, folder = bootstrap.suggestion(query.get("name", ""))
         return _json({"parent": str(parent), "folder": folder, "path": str(parent / folder)})
 
-    async def select_workspace(raw: dict[str, Any], run: _Run) -> Response:
+    async def select_workspace(request: Request, raw: dict[str, Any], run: _Run) -> Response:
         restart = switch_vault
         if restart is None:
             return await run(lambda: _select(raw))
@@ -372,21 +372,24 @@ def workspace_routes(
         # reservation until that worker exits, and refuse an abandoned inspection.
         pending = True
 
-        def check_selection() -> None:
-            if not pending:
+        async def check_selection() -> None:
+            # The browser may have timed out without cancelling the ASGI task.
+            if await request.is_disconnected() or not pending:
                 raise _Refused(_failure("disconnected", "The request was interrupted.", 400))
             if changing:
                 check_idle()
 
-        def reopen() -> None:
+        async def reopen() -> None:
             nonlocal switching
-            check_selection()
+            await check_selection()
             switching = True
             restart()
 
         def select() -> Response:
             try:
-                result = _select(raw, changing=changing, before_commit=check_selection)
+                result = _select(
+                    raw, changing=changing, before_commit=lambda: on_loop(check_selection)
+                )
                 if changing:
                     on_loop(reopen)
                 return result
@@ -423,7 +426,7 @@ def workspace_routes(
             command_id,
             target,
             acknowledged,
-            before_commit=(lambda: on_loop(before_commit)) if before_commit else None,
+            before_commit=before_commit,
         )
         # What the store now holds, never what the caller asked for; and the same restart rule
         # `/api/v2/capabilities` applies to it, so re-selecting the running workspace says no.

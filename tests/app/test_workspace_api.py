@@ -23,6 +23,7 @@ import pytest
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.testclient import TestClient
+from starlette.types import Message, Receive, Scope, Send
 
 from tests.app.test_workspaces import (
     COMMAND,
@@ -1063,8 +1064,9 @@ def test_switch_requests_fresh_launch_after_validation_only(tmp_path: Path) -> N
     assert service_at(tmp_path).resolve_active().workspace.workspace_id == target
 
 
-async def test_cancelled_selection_cannot_overwrite_a_newer_choice(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("interruption", ["cancel", "disconnect"])
+async def test_interrupted_inspection_cannot_replace_the_selected_vault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interruption: str
 ) -> None:
     entered, release = threading.Event(), threading.Event()
     workers: set[asyncio.Task[Any]] = set()
@@ -1073,7 +1075,21 @@ async def test_cancelled_selection_cannot_overwrite_a_newer_choice(
     root = tmp_path / "vault"
     root.mkdir()
     url = "/api/v2/workspaces/select"
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
+
+    async def interruptible(scope: Scope, receive: Receive, send: Send) -> None:
+        # A browser timeout disconnects the socket without cancelling the ASGI task.
+        first_selection = scope["path"] == url and not entered.is_set()
+
+        async def next_message() -> Message:
+            if first_selection and interruption == "disconnect" and entered.is_set():
+                return {"type": "http.disconnect"}
+            return await receive()
+
+        await app(scope, next_message, send)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=interruptible), base_url=BASE
+    ) as client:
         opened = (
             await client.post(
                 "/api/v2/vaults/open",
@@ -1099,15 +1115,22 @@ async def test_cancelled_selection_cannot_overwrite_a_newer_choice(
         try:
             assert await asyncio.to_thread(entered.wait, HANG_GUARD_S)
             [worker] = workers
-            first.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await first
+            if interruption == "cancel":
+                first.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await first
             again = await client.post(url, headers=MUTATION, json=dict(payload, workspace_id=None))
             assert _refusal(again) == (409, "vault_busy")
         finally:
             release.set()
         await asyncio.wait([worker], timeout=HANG_GUARD_S)
         assert worker.done()
+        if interruption == "disconnect":
+            assert _refusal(await first) == (400, "disconnected")
+        else:
+            refusal = worker.exception()
+            assert isinstance(refusal, workspace_api._Refused)
+            assert json.loads(bytes(refusal.response.body))["error"]["code"] == "disconnected"
         assert service.selected_id() is None
         assert switches == []
         assert (await client.post(url, headers=MUTATION, json=payload)).is_success
