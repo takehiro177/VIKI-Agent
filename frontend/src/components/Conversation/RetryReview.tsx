@@ -24,8 +24,8 @@ export interface RetryToolRow {
 }
 
 function toolFlag(tool: string): RetryToolRow["flag"] {
-  if (writeTools.has(tool)) return "write";
-  if (tool.startsWith("mcp__")) return "mcp";
+  if (tool === "Command" || writeTools.has(tool)) return "write";
+  if (tool === "MCP" || tool.startsWith("mcp__")) return "mcp";
   if (WEB_TOOLS.has(tool)) return "web";
   return null;
 }

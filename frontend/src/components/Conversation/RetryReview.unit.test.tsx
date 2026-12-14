@@ -61,6 +61,25 @@ test("retryFlags flattens tools and routing rows in arrival order, flagging writ
   ]);
 });
 
+test("retry flags Codex commands and MCP calls without marking read-only actions as writes", () => {
+  const turn = view([
+    userMessage("check the project"),
+    turnStarted,
+    toolStarted("a", "Command", { head: "Command", rest: "npm run build" }),
+    toolStarted("b", "MCP", { head: "MCP", rest: "docs/lookup" }),
+    toolStarted("c", "List", { head: "List", rest: "src" }),
+    toolStarted("d", "Search", { head: "Search", rest: "config" }),
+    turnDone("error"),
+  ]).turns[0];
+  if (!turn) throw new Error("no turn");
+  expect(retryFlags(turn).map((row) => [row.tool, row.flag])).toEqual([
+    ["Command", "write"],
+    ["MCP", "mcp"],
+    ["List", null],
+    ["Search", null],
+  ]);
+});
+
 test("lists every tool row with its own flag under the warning sentence", () => {
   render(
     <RetryReview
