@@ -1,5 +1,5 @@
 /* The mark that leads a row or tab (AgentMark.tsx). Size comes from the image's own width and
-   height, or from data-size on a tile, a pair or VIKI's sphere. */
+   height, or from data-size on a tile or a pair. */
 .agent-icon {
   flex: none;
   display: block;
@@ -25,8 +25,7 @@
   display: none;
 }
 
-.mark-tile,
-.viki-mark {
+.mark-tile {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -36,14 +35,12 @@
   height: 16px;
 }
 
-.mark-tile[data-size="14"],
-.viki-mark[data-size="14"] {
+.mark-tile[data-size="14"] {
   width: 14px;
   height: 14px;
 }
 
-.mark-tile[data-size="20"],
-.viki-mark[data-size="20"] {
+.mark-tile[data-size="20"] {
   width: 20px;
   height: 20px;
 }
@@ -66,23 +63,6 @@
 
 .mark-tile[data-size="20"] {
   font-size: 12px;
-}
-
-/* Cut like the launcher's (Launcher.css, .dloop-launcher-mark): the image is drawn 12% larger
-   and the circle keeps its middle, so the sphere fills the disc. */
-.viki-mark {
-  position: relative;
-  overflow: hidden;
-  border-radius: 50%;
-}
-
-.viki-mark > img {
-  position: absolute;
-  top: -6%;
-  left: -6%;
-  width: 112%;
-  height: 112%;
-  max-width: none;
 }
 
 @media (forced-colors: active) {

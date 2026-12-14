@@ -7,8 +7,6 @@ export const catalog = defineCatalog({
     "kanban.empty":
       "No cards yet. A card is a note directly in this vault's kanban/ folder with type: card, status: todo, working, blocked, review, done or cancelled, and an owner/<seat> tag.",
     "kanban.title": "Kanban",
-    "kanban.intro":
-      "Cards from this vault's kanban/ folder, by status. Answer what needs you on top; Bots move cards with /kanban. Select a card to open its note.",
     "kanban.loading": "Loading Kanban…",
     "kanban.error": "Kanban couldn't read the cards. It tries again on its own.",
     "kanban.coverage": "The vault listing may be incomplete, so some cards may be missing.",

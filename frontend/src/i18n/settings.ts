@@ -15,8 +15,6 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "settings.title": "Settings",
-    "settings.intro":
-      "Names, appearance, chat defaults, providers, vault, Bots, Persona, privacy and diagnostics.",
     "settings.nav.label": "Settings sections",
 
     "settings.page.general.hint": "Names, avatars, Projects",
@@ -42,8 +40,6 @@ export const catalog = defineCatalog({
     "settings.page.privacy.desc": "Choose whether diagnostics include folder paths.",
     "settings.page.diagnostics.desc":
       "Check the app's version, see where data goes, and inspect details to help troubleshoot a problem.",
-    "settings.save.automatic":
-      "Changes save automatically. Text fields save when you leave the field or press Enter.",
 
     "settings.tab.general": "General",
     "settings.tab.appearance": "Appearance and Accessibility",
@@ -51,20 +47,8 @@ export const catalog = defineCatalog({
     "settings.tab.providers": "Providers",
     "settings.tab.workspaces": "Vault",
     "settings.tab.bots": "Bots",
-    "settings.bots.rules_title": "When a card starts by itself",
-    "settings.bots.rule_switch":
-      "Vault cards start automatically in eligible vaults. For code cards, turn on Bots work on their own in the project’s Settings.",
-    "settings.bots.rule_tag":
-      "The card is in To do. A code card has exactly one project/<slug> tag naming a registered project; a card with no project tag is worked in the vault.",
-    "settings.bots.rule_bot": "Its owner seat has a Bot.",
-    "settings.bots.rules_note":
-      "A VIKI Agent window has to be open on the vault, and at most 2 such cards run at once. This page only shows these settings; change each one where it lives.",
-    "settings.bots.vault_title": "This vault",
-    "settings.bots.vault_on": "Bots work on their own: on",
-    "settings.bots.vault_off": "Bots work on their own: off",
     "settings.bots.open_vault": "Open Vault settings",
     "settings.bots.projects_title": "Project routing",
-    "settings.bots.projects_empty": "No project is switched to Bots work on their own.",
     "settings.bots.open_project": "Open {project} settings",
     "settings.bots.project_tag": "project/{slug}",
     "settings.bots.no_vault": "Open a vault to see its Bots.",

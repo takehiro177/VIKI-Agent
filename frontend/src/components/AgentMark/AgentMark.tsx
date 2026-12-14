@@ -1,5 +1,5 @@
 /** The mark that leads a row or tab: who does the work. A coding agent's own site icon, the
- * terminal glyph for the plain shell, VIKI's sphere for a VIKI chat, or a letter tile where there
+ * terminal glyph for the plain shell, or a letter tile where there
  * is no icon (an agent without one, a chat on a saved model connection). Every mark is decorative:
  * the name beside it carries the meaning, so it adds nothing to an accessible name. */
 import type { ReactElement } from "react";
@@ -9,9 +9,6 @@ import { isConnectionModel } from "./chatModel";
 import "./AgentMark.css";
 
 export type MarkSize = 14 | 16 | 20;
-
-/** The same file and cache key the launcher draws (`DecisionLoop/Launcher.tsx`). */
-const VIKI_MARK_SRC = "/brand/mark.png?v=8085d423";
 
 function Picture({ file, size, className }: { file: string; size: MarkSize; className: string }) {
   return (
@@ -56,15 +53,6 @@ export function LetterTile({ name, size = 16 }: { name: string; size?: MarkSize 
   return (
     <span className="mark-tile" data-size={size} aria-hidden="true">
       {first.toLocaleUpperCase()}
-    </span>
-  );
-}
-
-/** VIKI's own sphere, cut to a circle like the launcher's. */
-export function VikiMark({ size = 16 }: { size?: MarkSize }): ReactElement {
-  return (
-    <span className="viki-mark" data-size={size} aria-hidden="true">
-      <img src={VIKI_MARK_SRC} alt="" draggable={false} />
     </span>
   );
 }

@@ -617,11 +617,11 @@ async function openSettingsBots(): Promise<void> {
   await click(screen.getByRole("tab", { name: "Bots" }));
 }
 
-test("Settings › Bots says this vault's Bots work on their own with no manual list", async () => {
+test("Settings › Bots shows no redundant status for an automatic vault", async () => {
   mount({ tags: PLAIN });
   await openSettingsBots();
   expect(screen.queryByText("Automatic vault tasks are paused.")).toBeNull();
-  expect(screen.queryByText(t("settings.bots.vault_on"))).toBeNull();
+  expect(screen.queryByText("Bots work on their own: on")).toBeNull();
 });
 
 test.each(VAULT_OFF)(
@@ -630,7 +630,7 @@ test.each(VAULT_OFF)(
     mount({ tags: PLAIN, ...options });
     await openSettingsBots();
     expect(await screen.findByText("Automatic vault tasks are paused.")).toBeTruthy();
-    expect(screen.queryByText(t("settings.bots.vault_on"))).toBeNull();
+    expect(screen.queryByText("Bots work on their own: on")).toBeNull();
   },
   30_000,
 );

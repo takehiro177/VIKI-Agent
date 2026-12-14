@@ -78,5 +78,5 @@ test("the git chip is contained at every width, with a 20px label row (moved fro
   expect(ruleIn(css, ".git-chip")).toMatch(/min-width:\s*0/);
   expect(ruleIn(css, ".git-chip")).toMatch(/overflow:\s*hidden/);
   expect(ruleIn(css, ".git-chip")).toMatch(/height:\s*20px/);
-  expect(css).toMatch(/\.git-chip span:not\(\.git-dot\)\s*\{[^}]*text-overflow:\s*ellipsis/);
+  expect(css).toMatch(/\.git-chip span\s*\{[^}]*text-overflow:\s*ellipsis/);
 });

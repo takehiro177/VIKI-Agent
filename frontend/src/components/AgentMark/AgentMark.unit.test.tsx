@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
-import { AgentIcon, ChatMark, LetterTile, VikiMark } from "./AgentMark";
+import { AgentIcon, ChatMark, LetterTile } from "./AgentMark";
 
 describe("AgentIcon", () => {
   test("draws the agent's bundled file, decorative and at the asked size", () => {
@@ -91,7 +91,7 @@ describe("ChatMark", () => {
   test("a saved connection's chat gets a tile named after the connection", () => {
     const model = "viki-llm/0f8fad5b-d9cb-469f-a165-70867728950e/qwen3-coder";
     const { container, rerender } = render(<ChatMark model={model} connection="Local Qwen" />);
-    expect(container.querySelector(".viki-mark")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector(".mark-tile")?.textContent).toBe("L");
     // Before the connection list is read, the model's own id names it.
     rerender(<ChatMark model={model} connection={null} />);
@@ -99,11 +99,11 @@ describe("ChatMark", () => {
   });
 });
 
-test("VikiMark draws the launcher's own mark file, decorative", () => {
-  const { container } = render(<VikiMark size={14} />);
-  const mark = container.querySelector(".viki-mark");
+test("a Codex chat uses its own decorative icon even with no model", () => {
+  const { container } = render(<ChatMark provider="codex" model={null} size={14} />);
+  const mark = container.querySelector("img");
   expect(mark?.getAttribute("aria-hidden")).toBe("true");
-  expect(mark?.getAttribute("data-size")).toBe("14");
-  expect(mark?.querySelector("img")?.getAttribute("src")).toBe("/brand/mark.png?v=8085d423");
-  expect(mark?.querySelector("img")?.getAttribute("alt")).toBe("");
+  expect(mark?.getAttribute("alt")).toBe("");
+  expect(mark?.getAttribute("width")).toBe("14");
+  expect(mark?.getAttribute("src")).toContain("/logos/agents/codex");
 });

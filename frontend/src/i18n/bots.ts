@@ -124,7 +124,6 @@ export const catalog = defineCatalog({
     "bots.thread.disconnected": "Waiting for VIKI Agent to reconnect before sending.",
     "bots.thread.prompt": "Message the thread",
     "bots.thread.send": "Send to team",
-    "bots.thread.to": "To",
     "bots.thread.talkTo": "Talk to {name}…",
     "bots.thread.log": "Conversation log",
     "bots.thread.latest": "Jump to latest",

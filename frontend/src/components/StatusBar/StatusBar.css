@@ -109,18 +109,10 @@
   outline-offset: 2px;
 }
 
-.git-chip span:not(.git-dot) {
+.git-chip span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.git-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--or);
-  flex: none;
 }
 
 /* Same fixed, toggle-anchored panel as `.context-popover` (ContextMeter.css), at the opposite
