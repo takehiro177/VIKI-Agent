@@ -879,7 +879,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
         record.dispatchRefusal = null;
         record.pendingCommand = input;
         if (sendOptions?.continuation) pendingContexts.set(input, sendOptions.continuation);
-        // Programmatic sends (for example wrap-up) must never clear different text the user typed.
+        // A programmatic send must preserve any different text the user typed.
         record.pendingSerial =
           (record.text === text || trimTrailingNewlines(record.text) === text) &&
           sameAttachments(record.attachments, attachments)

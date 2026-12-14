@@ -1,19 +1,9 @@
 /**
  * Which of this app's sessions actually have a claude process behind them.
  *
- * This exists because the app had no honest answer to that question, and two different features
- * were quietly asking it. Both read `Object.keys(appSnapshot.sessions)` — every session the
- * browser has a VIEW of — which is a different set entirely:
- *
- * - Opening a row to READ it seeds a view here, synchronously, before any request is answered
- *   (viki.ts's openSession → requestHistory → store.update → emptyView). The server does the
- *   opposite: `SessionManager.open()` builds an actor and starts nothing, because "its process
- *   starts on the first send" (session.py). So reading three old conversations filled the
- *   three-session cap, and the toast then named those three as the live sessions the user had
- *   to close — in an app running zero copies of claude. The server would have admitted a fourth
- *   happily; only the browser refused.
- * - Wrap up has the same question with higher stakes, from the other side: its prompt runs
- *   `git add -A`, so any sibling session mid-edit has to finish first.
+ * Opening a saved conversation seeds a view in appSnapshot.sessions immediately. The server
+ * starts its process on the first send. Counting views would fill the live-session limit
+ * just by reading old conversations.
  *
  * The honest test is `info`, which arrives with `session.started` and is therefore a real
  * process reporting itself. `startedHere` covers the only gap that leaves: a brand-new session

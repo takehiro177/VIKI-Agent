@@ -40,13 +40,12 @@ import json
 import logging
 import re
 import secrets
-import sys
 import time
 import unicodedata
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any, Literal
 
 import anyio
@@ -93,10 +92,10 @@ from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.checks_api import check_routes
 from viki_agent.code.code_api import code_routes, code_save_routes
-from viki_agent.code.code_checkout import GitSettings, is_bot_copy
-from viki_agent.code.code_checks import CheckService, CodeRunError, trusted_root
+from viki_agent.code.code_checkout import GitSettings
+from viki_agent.code.code_checks import CheckService
 from viki_agent.code.code_commit import CodeCommitter
-from viki_agent.code.code_files import CodeError, CodeFiles, resolve_at
+from viki_agent.code.code_files import CodeFiles
 from viki_agent.code.code_git import CodeGit
 from viki_agent.code.code_health import CodeHealth
 from viki_agent.code.code_integration import CodeIntegration
@@ -569,47 +568,6 @@ def _valid_open_url(value: str) -> bool:
     if not value or any(ch.isspace() or unicodedata.category(ch) == "Cc" for ch in value):
         return False
     return value.lower().startswith(_URL_SCHEMES)
-
-
-def _worktree_target(
-    store: SessionStore, workspaces: WorkspaceService, workspace_id: str, worktree_id: str
-) -> Path | None:
-    """The resolved folder of a ready worktree of the trusted code folder `workspace_id`
-    (`code_checks.trusted_root`), or None on any refusal. A Bot's copy, bound, released or
-    former, or a tree the app made as one, is refused: its private folder stays closed."""
-    try:
-        if is_bot_copy(store, worktree_id):
-            return None
-        detail = store.worktree_details([worktree_id]).get(worktree_id)
-        if detail is None or detail["origin"] == "bot":
-            return None
-        folder = trusted_root(store, workspaces, workspace_id, worktree_id)
-        return resolve_at(folder, "", want="dir")[1]
-    except CodeRunError, CodeError, StateError:
-        return None
-
-
-def _vault_target(vault: Path, raw: str) -> Path | None:
-    """The existing file inside `vault` that `raw` (vault-relative, "/" or "\\") names, or None
-    when it is absolute, escapes the vault, or does not name a file."""
-    if not raw:
-        return None
-    if PureWindowsPath(raw).anchor:
-        # A drive ("C:\\..."), a bare root ("\\x"), or a UNC share ("\\\\host\\share\\x") must
-        # never reach the filesystem: resolving a UNC path goes out to the SMB redirector, which
-        # can block this call (and, since it runs off-thread but still one at a time, every
-        # other session's stream behind it) for the SMB connect timeout against a remote host.
-        return None
-    if sys.platform != "win32":
-        # The client may send "\" as a separator on every OS, so a POSIX note whose own name
-        # holds a "\" is unreachable here.
-        raw = raw.replace("\\", "/")
-    try:
-        candidate = (vault / raw).resolve()
-        candidate.relative_to(vault.resolve())
-    except OSError, ValueError:
-        return None
-    return candidate if candidate.is_file() else None
 
 
 # --- REST auth --------------------------------------------------------------------------------

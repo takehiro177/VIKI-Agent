@@ -204,7 +204,7 @@ def test_open_code_does_not_resolve_even_an_existing_file(
     def record(*args: Any) -> None:
         calls.append(args)
 
-    monkeypatch.setattr(CodeFiles, "open_target", record)
+    monkeypatch.setattr(CodeFiles, "root", record)
     with running(tmp_path, "C#proj") as app, authed(app.client) as ws:
         (app.root / "q#frag.txt").write_text("a\n", encoding="utf-8")
         (app.root / "x%41y.txt").write_text("b\n", encoding="utf-8")
@@ -252,38 +252,30 @@ def _open_tree(app: App, ws: Any, worktree_id: str, **fields: Any) -> None:
     )
 
 
-def test_a_ready_worktree_remains_in_the_app(tmp_path: Path) -> None:
+def test_a_ready_worktree_remains_in_the_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def record(*args: Any) -> None:
+        calls.append(args)
+
     with running(tmp_path) as app, authed(app.client) as ws:
-        _open_tree(app, ws, app.worktree())
+        tree = app.worktree()
+        monkeypatch.setattr(app.store, "worktree_details", record)
+        _open_tree(app, ws, tree)
         _open(app, ws, path="")
         _only_web_link(app, ws)
+    assert calls == []
 
 
-@pytest.fixture
-def gate(monkeypatch: pytest.MonkeyPatch) -> queue.Queue[Path | None]:
-    """Record any unexpected attempt to resolve a legacy editor request."""
-    answers: queue.Queue[Path | None] = queue.Queue()
-    real = server._worktree_target  # pyright: ignore[reportPrivateUsage]
-
-    def spy(*args: Any) -> Path | None:
-        answer = real(*args)
-        answers.put(answer)
-        return answer
-
-    monkeypatch.setattr(server, "_worktree_target", spy)
-    return answers
-
-
-def _refused(app: App, ws: Any, gate: queue.Queue[Path | None], send: list[dict[str, Any]]) -> None:
+def _refused(app: App, ws: Any, send: list[dict[str, Any]]) -> None:
     for fields in send:
         ws.send_json({"type": "open.code", "workspace_id": app.code_id, "path": "", **fields})
     _only_web_link(app, ws)
-    assert gate.empty()
 
 
-def test_another_projects_worktree_opens_nothing(
-    tmp_path: Path, gate: queue.Queue[Path | None]
-) -> None:
+def test_another_projects_worktree_opens_nothing(tmp_path: Path) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
         (tmp_path / "other").mkdir()
         other = trusted(app.spaces, tmp_path / "other")
@@ -292,7 +284,6 @@ def test_another_projects_worktree_opens_nothing(
         _refused(
             app,
             ws,
-            gate,
             [
                 {"worktree_id": theirs},
                 {"worktree_id": ours, "workspace_id": other},
@@ -302,48 +293,38 @@ def test_another_projects_worktree_opens_nothing(
         )
 
 
-def test_a_worktree_that_is_not_ready_opens_nothing(
-    tmp_path: Path, gate: queue.Queue[Path | None]
-) -> None:
+def test_a_worktree_that_is_not_ready_opens_nothing(tmp_path: Path) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
         setting_up = app.worktree(state="creating")
         missing = app.worktree(folder=False)
         removing = app.worktree(state="removing")
-        _refused(app, ws, gate, [{"worktree_id": tree} for tree in (setting_up, missing, removing)])
+        _refused(app, ws, [{"worktree_id": tree} for tree in (setting_up, missing, removing)])
 
 
 @pytest.mark.parametrize("state", ["bound", "released", "former"])
-def test_a_bot_copy_opens_nothing(
-    tmp_path: Path, gate: queue.Queue[Path | None], state: str
-) -> None:
+def test_a_bot_copy_opens_nothing(tmp_path: Path, state: str) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
-        tree = app.worktree()  # the binding alone refuses it
+        tree = app.worktree()
         app.bot_copy(tree, state)
-        _refused(app, ws, gate, [{"worktree_id": tree}])
+        _refused(app, ws, [{"worktree_id": tree}])
 
 
-def test_a_bot_made_tree_without_its_binding_opens_nothing(
-    tmp_path: Path, gate: queue.Queue[Path | None]
-) -> None:
+def test_a_bot_made_tree_without_its_binding_opens_nothing(tmp_path: Path) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
-        _refused(app, ws, gate, [{"worktree_id": app.worktree(origin="bot")}])
+        _refused(app, ws, [{"worktree_id": app.worktree(origin="bot")}])
 
 
-def test_a_worktree_of_an_untrusted_project_opens_nothing(
-    tmp_path: Path, gate: queue.Queue[Path | None]
-) -> None:
+def test_a_worktree_of_an_untrusted_project_opens_nothing(tmp_path: Path) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
         (tmp_path / "loose").mkdir()
         loose, _ = app.spaces.register_existing(
             str(uuid.uuid4()), str(tmp_path / "loose"), kind="code"
         )
         tree = app.worktree(loose.workspace_id)
-        _refused(app, ws, gate, [{"worktree_id": tree, "workspace_id": loose.workspace_id}])
+        _refused(app, ws, [{"worktree_id": tree, "workspace_id": loose.workspace_id}])
 
 
-def test_a_worktree_open_names_no_file_inside_it(
-    tmp_path: Path, gate: queue.Queue[Path | None]
-) -> None:
+def test_a_worktree_open_names_no_file_inside_it(tmp_path: Path) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
         tree = app.worktree()
         (app.path(tree) / "a.py").write_text("x = 1\n", encoding="utf-8")
@@ -358,5 +339,3 @@ def test_a_worktree_open_names_no_file_inside_it(
             ws.send_json({"type": "open.code", "workspace_id": app.code_id, "path": "", **fields})
         _open_tree(app, ws, other)
         _only_web_link(app, ws)
-        assert gate.empty()
-        assert app.opened.empty()

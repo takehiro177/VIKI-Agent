@@ -1431,10 +1431,8 @@ def _main(argv: Sequence[str] | None, later: list[str]) -> int:
     # hooks) inherits it.
     winproc.prepend_user_bin(os.environ)
     env = winproc.scrub_env(os.environ)
-    # scrub_env returns a copy; the contract is to scrub the launcher's own process environment,
-    # since anything winproc.open_external hands off (open.url's vscode:// handler, for one) or
-    # that reads os.environ directly (the SDK's CLAUDE_CODE_STREAM_CLOSE_TIMEOUT) inherits it,
-    # not this local variable.
+    # scrub_env returns a copy. External URL handlers inherit the launcher's environment,
+    # and the SDK reads CLAUDE_CODE_STREAM_CLOSE_TIMEOUT directly from os.environ.
     for key in set(os.environ) - env.keys():
         del os.environ[key]
     try:

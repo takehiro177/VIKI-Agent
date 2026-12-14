@@ -431,13 +431,25 @@ def test_open_url_opens_an_uppercase_scheme_because_the_renderer_draws_it(tmp_pa
 def test_local_editor_requests_never_reach_the_system_opener(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def forbidden(*_args: Any) -> None:
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
         pytest.fail("a legacy request resolved a local file")
 
-    monkeypatch.setattr(server, "_vault_target", forbidden)
-    monkeypatch.setattr(EmptyCatalog, "transcript_path", forbidden)
-    with running(tmp_path) as app, authed(app.client) as ws:
-        for path in ("30-knowledge/x.md", "../x.md", "a%23b.md", "Z:/x.md"):
+    with running(tmp_path) as app, authed(app.client) as ws, monkeypatch.context() as patch:
+        patch.setattr(EmptyCatalog, "transcript_path", forbidden)
+        # Keep even an anchored path out of the resolver. A UNC name could contact a host.
+        patch.setattr(Path, "resolve", forbidden)
+        for path in (
+            "30-knowledge/x.md",
+            "30-knowledge\\x.md",
+            "30-knowledge\\..\\..\\x.md",
+            "../x.md",
+            "a%23b.md",
+            "Z:/x.md",
+            "\\\\attacker.example\\share\\x.md",
+            "Z:\\nonexistent\\file.md",
+            "C:\\Windows\\win.ini",
+            "\\bare-root.md",
+        ):
             ws.send_json({"type": "open.vault", "path": path})
         ws.send_json({"type": "open.transcript", "session_id": NEW})
         for kind in ("open.code", "open.bot_memory"):
@@ -446,29 +458,6 @@ def test_local_editor_requests_never_reach_the_system_opener(
         ws.send_json({"type": "open.url", "url": "https://example.org/"})
         assert app.opened.get(timeout=30) == "https://example.org/"
         assert app.opened.empty()
-
-
-def test_vault_target_rejects_anchored_paths_before_touching_the_filesystem(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """a UNC path ("\\\\host\\share\\x") must never reach Path.resolve() — on loopback it
-    still goes to the SMB redirector, and against a real remote host that blocks the event loop
-    (every session's stream, not only this command) for the SMB connect timeout. A drive-letter
-    or bare-root path must be rejected the same way, before any filesystem call, not only after
-    resolving it turns out to land outside the vault."""
-
-    def must_not_resolve(self: Path, *a: Any, **k: Any) -> Path:
-        raise AssertionError(f"resolve() must not be called for an anchored path: {self}")
-
-    monkeypatch.setattr(Path, "resolve", must_not_resolve)
-    vault = tmp_path / "vault"
-    for anchored in (
-        "\\\\attacker.example\\share\\x.md",
-        "Z:\\nonexistent\\file.md",
-        "C:\\Windows\\win.ini",
-        "\\bare-root.md",
-    ):
-        assert server._vault_target(vault, anchored) is None
 
 
 # --- malformed frames -------------------------------------------------------------------------
