@@ -229,6 +229,7 @@ export function PermissionCard({
     approval?.refusal === "capacity";
   const isPlan = data.kind === "plan";
   const vaultEdit = data.vault_edit;
+  const hostCommand = data.host_command;
   const note = noteFor(approval, answerState, Boolean(vaultEdit));
   // The box the request is read in, a command or a plan: both scroll past a set height.
   const boxRef = useRef<HTMLDivElement>(null);
@@ -244,9 +245,11 @@ export function PermissionCard({
       data.agent,
       vaultEdit?.old_text,
       vaultEdit?.new_text,
+      hostCommand,
     ].some((text) => text != null && visibleText(text).hidden);
   const described = [
     isPlan ? `${cardId}-outcome` : `${cardId}-target`,
+    hostCommand !== undefined ? `${cardId}-host-command` : "",
     !isPlan && data.reason ? `${cardId}-reason` : "",
     hidden || overflowing ? `${cardId}-notes` : "",
   ];
@@ -307,7 +310,7 @@ export function PermissionCard({
           <div
             id={`${cardId}-target`}
             className="card-tool mono"
-            ref={vaultEdit ? undefined : boxRef}
+            ref={vaultEdit || hostCommand !== undefined ? undefined : boxRef}
           >
             <span className="card-tool-name">
               <DecisionText text={data.tool} />
@@ -335,6 +338,17 @@ export function PermissionCard({
               <div>
                 {vaultEdit.new_text ? <DecisionText text={vaultEdit.new_text} /> : "(empty text)"}
               </div>
+            </section>
+          ) : null}
+          {hostCommand !== undefined ? (
+            <section
+              id={`${cardId}-host-command`}
+              aria-label="Command to run"
+              className="card-tool mono"
+              ref={boxRef}
+              tabIndex={overflowing ? 0 : undefined}
+            >
+              <DecisionText text={hostCommand} />
             </section>
           ) : null}
           {data.reason ? (

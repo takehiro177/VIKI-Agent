@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from viki_agent import protection, winproc
-from viki_agent.drivers.base import StartError
+from viki_agent.drivers.base import PermissionAnswer, StartError
 from viki_agent.drivers.codex.driver import CodexDriver, history_events
 from viki_agent.drivers.codex.transport import (
     MIN_VERSION,
@@ -24,6 +24,9 @@ from viki_agent.events import (
     ContextUpdated,
     Error,
     Event,
+    PermissionRequested,
+    RequestAnswered,
+    RequestCancelled,
     TextDelta,
     TextDone,
     ThinkingDelta,
@@ -38,6 +41,15 @@ from replay import Entry, FakeChild, FakeSpawner, Frame, expect, out
 HANG_GUARD_S = 30
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
 TURN = "018d1234-7777-7999-8aaa-123456789013"
+HOST_POLICY = {
+    "granular": {
+        "sandbox_approval": True,
+        "rules": True,
+        "skill_approval": False,
+        "request_permissions": False,
+        "mcp_elicitations": False,
+    }
+}
 
 
 def _spawn(monkeypatch: pytest.MonkeyPatch, script: list[Entry], root: Path) -> FakeSpawner:
@@ -107,6 +119,24 @@ def _start_result(cwd: Path, sandbox: Frame | None = None) -> Frame:
         "sandbox": {"type": "readOnly", "networkAccess": False} if sandbox is None else sandbox,
         "approvalPolicy": "never",
     }
+
+
+def _command_request(cwd: Path, request_id: str = "command", **overrides: object) -> Entry:
+    return out(
+        {
+            "id": request_id,
+            "method": "item/commandExecution/requestApproval",
+            "params": {
+                "threadId": THREAD,
+                "turnId": TURN,
+                "itemId": "native-command",
+                "kind": "command",
+                "command": "docker version",
+                "cwd": str(cwd),
+                **overrides,
+            },
+        }
+    )
 
 
 async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
@@ -480,7 +510,7 @@ async def test_codex_stops_by_native_turn_id_and_declines_escalation(
             summaryIndex=0,
             delta="Check the folder first.",
         ),
-        out({"id": "req", "method": "item/commandExecution/requestApproval", "params": {}}),
+        _command_request(tmp_path, "req"),
         expect({"id": "req", "result": {"decision": "decline"}}),
         _reply(5, {"turn": {"id": TURN}}),
         _call(6, "turn/interrupt"),
@@ -514,8 +544,138 @@ async def test_codex_stops_by_native_turn_id_and_declines_escalation(
     seen = spawner.children[0].process.replayer.seen
     assert seen[5]["params"]["sandboxPolicy"] == permissions
     assert seen[5]["params"]["approvalPolicy"] == "never"
+    assert "capabilities" not in seen[0]["params"]
     assert seen[6]["result"] == {"decision": "decline"}
     assert seen[7]["params"] == {"threadId": THREAD, "turnId": TURN}
+
+
+@pytest.mark.parametrize("allow,scope_kept", [(True, True), (False, True), (True, False)])
+async def test_codex_host_decision_checks_scope_and_replies_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow: bool, scope_kept: bool
+) -> None:
+    root = tmp_path / "workspace"
+    cwd = root / "nested"
+    cwd.mkdir(parents=True)
+    accepted = allow and scope_kept
+    reported = {**_start_result(root), "approvalPolicy": HOST_POLICY, "approvalsReviewer": "user"}
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, reported),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _command_request(cwd, "wrong-turn", turnId="earlier-turn"),
+            expect({"id": "wrong-turn", "result": {"decision": "decline"}}),
+            _command_request(tmp_path, "outside-root"),
+            expect({"id": "outside-root", "result": {"decision": "decline"}}),
+            _command_request(cwd, "stdin", kind="writeStdin"),
+            expect({"id": "stdin", "result": {"decision": "decline"}}),
+            _command_request(cwd, "network-rule", networkApprovalContext={"host": "example.org"}),
+            expect({"id": "network-rule", "result": {"decision": "decline"}}),
+            _reply(5, {"turn": {"id": TURN}}),
+            _command_request(cwd),
+            expect({"id": "command", "result": {"decision": "accept" if accepted else "decline"}}),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        ],
+        tmp_path,
+    )
+    cards: list[PermissionRequested] = []
+    events: list[Event] = []
+    waiting, finished = asyncio.Event(), asyncio.Event()
+    trusted = True
+
+    async def check_scope() -> None:
+        if not trusted:
+            raise StartError("bad_request", "The folder has changed.")
+
+    def emit(event: Event) -> None:
+        events.append(event)
+        if isinstance(event, PermissionRequested):
+            cards.append(event)
+            waiting.set()
+        if isinstance(event, TurnDone):
+            finished.set()
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        root,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=emit,
+        check_host=check_scope,
+    )
+    try:
+        await driver.open()
+        await driver.send("Check the local Docker service")
+        await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
+        (card,) = cards
+        assert card.host_command == "docker version" and card.summary == str(cwd)
+        assert driver.pending() == [card.tool_use_id]
+        trusted = scope_kept
+        assert driver.respond(card.tool_use_id, PermissionAnswer(allow=allow))
+        assert not driver.respond(card.tool_use_id, PermissionAnswer(allow=True))
+        await asyncio.wait_for(finished.wait(), HANG_GUARD_S)
+        assert not driver.pending()
+        expected = RequestAnswered if scope_kept else RequestCancelled
+        assert any(isinstance(event, expected) for event in events)
+    finally:
+        await driver.close()
+    seen = spawner.children[0].process.replayer.seen
+    assert seen[0]["params"]["capabilities"] == {"experimentalApi": True}
+    assert seen[4]["params"]["approvalPolicy"] == HOST_POLICY
+    assert seen[5]["params"]["approvalPolicy"] == HOST_POLICY
+    assert seen[5]["params"]["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+
+
+@pytest.mark.parametrize(
+    "reported",
+    [
+        {"approvalPolicy": "never"},
+        {"approvalsReviewer": "auto_review"},
+        {"sandbox": {"type": "dangerFullAccess"}},
+    ],
+)
+async def test_codex_host_access_requires_reported_user_review_and_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reported: Frame
+) -> None:
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(
+                4,
+                {
+                    **_start_result(tmp_path),
+                    "approvalPolicy": HOST_POLICY,
+                    "approvalsReviewer": "user",
+                    **reported,
+                },
+            ),
+        ],
+        tmp_path,
+    )
+
+    async def check_scope() -> None:
+        pass
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: pytest.fail("Codex wrote an unconfirmed binding"),
+        emit=lambda _event: None,
+        check_host=check_scope,
+    )
+    with pytest.raises(StartError, match="permissions"):
+        await driver.open()
+    assert spawner.children[0].released
 
 
 async def test_codex_rpc_filters_account_and_walks_cli_catalog(

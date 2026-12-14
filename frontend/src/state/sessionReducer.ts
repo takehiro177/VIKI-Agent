@@ -71,6 +71,8 @@ function reduceEnvelope(
       };
     case "session.codex_vault_access":
       return { ...base, codexVaultAccess: envelope.data, mode: "read-only" };
+    case "session.codex_host_access":
+      return { ...base, codexHostAccess: envelope.data };
     case "session.blocked":
       return { ...base, blocked: envelope.data };
     case "session.closed":
