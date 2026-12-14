@@ -270,7 +270,7 @@ export interface ThinkingDeltaData {
 export interface ThinkingDoneData {
   block_id: string;
   text: string;
-  duration_ms: number;
+  duration_ms: number | null;
 }
 export interface ArtifactStart {
   artifact_id: string;

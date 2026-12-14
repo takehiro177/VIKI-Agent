@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from viki_agent.conversations.artifacts import (
+    MAX_ARTIFACT_PREVIEW_BYTES,
+    MAX_ARTIFACT_PREVIEW_LINES,
+    result_preview,
+)
+from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError
 from viki_agent.drivers.codex.transport import (
     CALL_TIMEOUT_S,
@@ -78,6 +85,8 @@ _HOST_APPROVAL_POLICY = {
 }
 _MAX_COMMAND_APPROVALS = 8
 _MAX_COMMAND_CHARS = 8192
+# Keep one extra character so the preview can mark a cut even in ASCII output.
+_PREVIEW_PREFIX = MAX_ARTIFACT_PREVIEW_BYTES + 1
 
 
 def _object(value: object) -> Object:
@@ -137,7 +146,8 @@ def _summary(item: Object) -> str:
     sections = item.get("summary")
     if not isinstance(sections, list):
         return ""
-    return "\n\n".join(value for value in sections if isinstance(value, str))
+    sections = [value for value in sections if isinstance(value, str) and value.strip()]
+    return "\n\n".join(sections)[:MAX_TEXT_CHARS]
 
 
 def _vault_edit_item(item: Object) -> bool:
@@ -148,13 +158,28 @@ def _vault_edit_item(item: Object) -> bool:
     )
 
 
+def _command_row(item: Object) -> tuple[str, str]:
+    actions = item.get("commandActions")
+    action = _object(actions[0]) if isinstance(actions, list) and len(actions) == 1 else {}
+    path = _text(action.get("path"))
+    match action.get("type"):
+        case "read":
+            return "Read", path or _text(action.get("name"))
+        case "listFiles":
+            return "List", path or _text(item.get("cwd"))
+        case "search":
+            query = _text(action.get("query"))
+            return "Search", " in ".join(filter(None, (query, path)))
+        case _:
+            return "Command", _text(item.get("command"))
+
+
 def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
     kind = _text(item.get("type"))
     tool = _TOOL_TYPES.get(kind)
     if tool is None:
         return None
     detail = {
-        "commandExecution": "command",
         "mcpToolCall": "tool",
         "dynamicToolCall": "tool",
         "webSearch": "query",
@@ -162,10 +187,14 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
         "collabAgentToolCall": "tool",
     }.get(kind, "")
     description = _text(item.get(detail)) if detail else ""
-    if kind == "fileChange" and isinstance(changes := item.get("changes"), list):
+    if kind == "commandExecution":
+        tool, description = _command_row(item)
+    elif kind == "fileChange" and isinstance(changes := item.get("changes"), list):
         description = ", ".join(_text(_object(change).get("path"))[:160] for change in changes[:3])
-    if _vault_edit_item(item):
+    elif _vault_edit_item(item):
         tool, description = "Edit", _text(_object(item.get("arguments")).get("ref"))
+    elif kind == "mcpToolCall":
+        description = "/".join(filter(None, (_text(item.get("server")), description)))
     return ToolStarted(
         block_id=block_id,
         tool=tool,
@@ -173,47 +202,87 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
     )
 
 
-def _tool_finish(item: Object, block_id: str) -> ToolDone:
-    status = item.get("status")
+def _file_change_preview(changes: list[Any]) -> str:
+    sections: list[str] = []
+    for value in changes[:8]:
+        change = _object(value)
+        path = _text(change.get("path"))[:_PREVIEW_PREFIX]
+        if not path:
+            continue
+        kind = _object(change.get("kind"))
+        operation = _text(kind.get("type"))[:40]
+        heading = f"{operation} {path}" if operation else path
+        if destination := _text(kind.get("move_path"))[:_PREVIEW_PREFIX]:
+            heading += f" → {destination}"
+        diff = _text(change.get("diff"))[:_PREVIEW_PREFIX]
+        sections.append(f"{heading}\n{diff}" if diff else heading)
+    if len(changes) > 8:
+        sections.append("…")
+    return "\n\n".join(sections)
+
+
+def _mcp_preview(item: Object) -> str:
+    result = _object(item.get("result"))
+    error = _text(_object(item.get("error")).get("message"))[:_PREVIEW_PREFIX]
+    content = result.get("content")
+    text = (
+        "\n".join(
+            _text(part.get("text"))[:_PREVIEW_PREFIX]
+            for value in content[:MAX_ARTIFACT_PREVIEW_LINES]
+            if (part := _object(value)).get("type") == "text"
+        )
+        if isinstance(content, list)
+        else ""
+    )
+    if text and isinstance(content, list) and len(content) > MAX_ARTIFACT_PREVIEW_LINES:
+        text += "\n…"
+    if not text and (structured := result.get("structuredContent")) is not None:
+        # A structured result may contain far more than the row can display.
+        with suppress(RecursionError):
+            for chunk in json.JSONEncoder(ensure_ascii=False).iterencode(structured):
+                text += chunk[: _PREVIEW_PREFIX - len(text)]
+                if len(text) == _PREVIEW_PREFIX:
+                    break
+    return "\n\n".join(filter(None, (error, text)))
+
+
+def _preview(text: str) -> str:
+    return result_preview(text[:_PREVIEW_PREFIX].encode("utf-8", errors="replace"))[0]
+
+
+def _tool_finish(item: Object, block_id: str, *, command_output: str) -> ToolDone:
+    kind, status = item.get("type"), item.get("status")
     exit_code = item.get("exitCode")
     failed = status in ("failed", "declined", "interrupted", "cancelled") or (
         type(exit_code) is int and exit_code != 0
     )
-    preview = _text(item.get("aggregatedOutput"))
-    if item.get("type") == "fileChange" and isinstance(changes := item.get("changes"), list):
-        preview = "\n".join(
-            f"{_text(_object(change.get('kind')).get('type'))} {path[:200]}"
-            for value in changes[:8]
-            if (change := _object(value)) and (path := _text(change.get("path")))
-        )
-    if _vault_edit_item(item):
-        result = _object(item.get("result"))
-        if isinstance(content := result.get("content"), list) and content:
-            preview = _text(_object(content[0]).get("text"))
-        if failed and not preview:
-            preview = "The vault edit did not complete."
+    output = _text(item.get("aggregatedOutput"))
+    if kind == "commandExecution":
+        command = _text(item.get("command"))[:_PREVIEW_PREFIX]
+        output = "\n\n".join(filter(None, (command, (output or command_output)[:_PREVIEW_PREFIX])))
+    elif kind == "fileChange" and isinstance(changes := item.get("changes"), list):
+        output = _file_change_preview(changes)
+    elif kind == "mcpToolCall":
+        output = _mcp_preview(item)
+        if _vault_edit_item(item) and failed and not output:
+            output = "The vault edit did not complete."
     return ToolDone(
         block_id=block_id,
         is_error=failed,
         summary="Tool stopped or failed" if failed else "Tool finished",
-        preview="\n".join(preview[:512].splitlines()[:40]),
+        preview=_preview(output),
         tail=f"→ exit {exit_code}" if type(exit_code) is int and abs(exit_code) < 2**31 else "",
     )
 
 
-def _finished_item(item: Object, block_id: str) -> Event | None:
+def _finished_item(item: Object, block_id: str, *, command_output: str = "") -> Event | None:
     kind = item.get("type")
     if kind in ("agentMessage", "plan"):
         return TextDone(block_id=block_id, text=_text(item.get("text")))
     if kind == "reasoning":
-        started, completed = _count(item.get("startedAtMs")), _count(item.get("completedAtMs"))
-        return ThinkingDone(
-            block_id=block_id,
-            text=_summary(item),
-            duration_ms=max(0, completed - started) if started else 0,
-        )
+        return ThinkingDone(block_id=block_id, text=_summary(item), duration_ms=None)
     if _text(kind) in _TOOL_TYPES:
-        return _tool_finish(item, block_id)
+        return _tool_finish(item, block_id, command_output=command_output)
     return None
 
 
@@ -249,7 +318,7 @@ def history_events(turns: list[Any]) -> list[Event]:
                 continue
             block_id = _identifier(item.get("id"))
             done = _finished_item(item, block_id) if block_id else None
-            if done is None:
+            if done is None or isinstance(done, ThinkingDone) and not done.text:
                 continue
             if not started:
                 events.append(TurnStarted(turn_id=turn_id))
@@ -270,12 +339,20 @@ def history_events(turns: list[Any]) -> list[Event]:
     return events
 
 
+@dataclass
+class _Reasoning:
+    text: str = ""
+    section: int = 0
+
+
 @dataclass(eq=False)
 class _Turn:
     id: str = ""
     registered: asyncio.Event = field(default_factory=asyncio.Event)
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     active_tools: set[str] = field(default_factory=set)
+    command_output: dict[str, str] = field(default_factory=dict)
+    reasoning: dict[str, _Reasoning] = field(default_factory=dict)
     finalized: set[str] = field(default_factory=set)
     usage: Usage = field(default_factory=Usage)
     context_percent: int | None = None
@@ -817,13 +894,26 @@ class CodexDriver:
         block_id = _identifier(item.get("id"))
         if not block_id or block_id in turn.finalized:
             return
+        kind = item.get("type")
+        if kind == "reasoning" and not completed and block_id not in turn.reasoning:
+            turn.reasoning[block_id] = _Reasoning()
+            self._emit(ThinkingDelta(block_id=block_id, text=""))
         started = _tool_start(item, block_id)
         if started is not None and block_id not in turn.active_tools:
             turn.active_tools.add(block_id)
+            if kind == "commandExecution":
+                turn.command_output[block_id] = ""
             self._emit(started)
-        if completed and (done := _finished_item(item, block_id)) is not None:
+        if not completed:
+            return
+        output = turn.command_output.pop(block_id, "")
+        if (done := _finished_item(item, block_id, command_output=output)) is not None:
             turn.finalized.add(block_id)
             turn.active_tools.discard(block_id)
+            if isinstance(done, ThinkingDone):
+                reasoning = turn.reasoning.pop(block_id, None)
+                if reasoning is not None and not done.text:
+                    done = replace(done, text=reasoning.text)
             self._emit(done)
 
     def _delta(self, turn: _Turn, method: str, data: Object) -> None:
@@ -833,7 +923,18 @@ class CodexDriver:
         if method in ("item/agentMessage/delta", "item/plan/delta"):
             self._emit(TextDelta(block_id=block_id, text=text))
         elif method == "item/reasoning/summaryTextDelta":
-            self._emit(ThinkingDelta(block_id=block_id, text=text))
+            reasoning = turn.reasoning.setdefault(block_id, _Reasoning())
+            section = _count(data.get("summaryIndex"))
+            text = text[: MAX_TEXT_CHARS - len(reasoning.text)]
+            if text:
+                if reasoning.text and reasoning.section != section:
+                    text = ("\n\n" + text)[: MAX_TEXT_CHARS - len(reasoning.text)]
+                reasoning.text += text
+                reasoning.section = section
+                self._emit(ThinkingDelta(block_id=block_id, text=text))
+        elif method == "item/commandExecution/outputDelta" and block_id in turn.command_output:
+            output = turn.command_output[block_id]
+            turn.command_output[block_id] += text[: _PREVIEW_PREFIX - len(output)]
 
     def _token_usage(self, data: Object) -> None:
         turn = self._turn
@@ -873,8 +974,17 @@ class CodexDriver:
         self._last_turn_id = turn.id
         turn.registered.set()
         turn.settled.set()
+        for block_id, reasoning in turn.reasoning.items():
+            self._emit(ThinkingDone(block_id=block_id, text=reasoning.text, duration_ms=None))
         for block_id in sorted(turn.active_tools):
-            self._emit(ToolDone(block_id=block_id, is_error=True, summary="Tool ended", preview=""))
+            self._emit(
+                ToolDone(
+                    block_id=block_id,
+                    is_error=True,
+                    summary="Tool ended",
+                    preview=_preview(turn.command_output.get(block_id, "")),
+                )
+            )
         self._emit(
             TurnDone(
                 status=status,

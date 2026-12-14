@@ -18,6 +18,19 @@ import { NoticeRow, RoutingRow, ThoughtRow, ToolRows } from "./Blocks";
 
 afterEach(cleanup);
 
+test("a reasoning step waiting for a summary displays Thinking without an expand control", () => {
+  const block: ThinkingBlock = {
+    kind: "thinking",
+    id: "k1",
+    text: "",
+    done: false,
+    durationMs: null,
+  };
+  const { getByText, queryByRole } = render(<ThoughtRow block={block} />);
+  expect(getByText("Thinking")).toBeTruthy();
+  expect(queryByRole("button")).toBeNull();
+});
+
 test("an opened thought's full text is a sibling of the button, so it can be selected", () => {
   const block: ThinkingBlock = {
     kind: "thinking",

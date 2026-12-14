@@ -19,6 +19,15 @@ export function ThoughtRow({ block }: ThoughtRowProps): ReactElement {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const hasText = block.text !== "";
+  if (!block.done && !hasText) {
+    return (
+      <div className="thought-block">
+        <div className="thought">
+          <span className="thought-label">Thinking</span>
+        </div>
+      </div>
+    );
+  }
   const seconds =
     !hasText && block.done && block.durationMs !== null
       ? Math.round(block.durationMs / 1000)

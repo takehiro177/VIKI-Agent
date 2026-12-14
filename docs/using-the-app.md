@@ -708,11 +708,10 @@ bookmark does not follow it.
 
 ### Chat status and Outline
 
-In a chat that is not a Bot's or a thread's, the right panel's **Home** tab opens with the chat's
-status: needs you, working, done, failed or stopped. When it is known, it shows how long the turn
-has run, or how long ago it ended; a chat that needs you, a turn loaded from history and a turn
-that Claude Code started itself show no time. It also shows one line of what the chat asks, does
-or finished. **Outline** lists your prompts with a mark on a turn that changed files or asked you
+In an ordinary chat, the right panel's **Home** tab shows the chat's status and a line about what
+it asks, does, or finished. The status shows how long a live turn has run or how long ago it ended
+when that time is known. A completed Codex turn also shows its elapsed time when Codex reports
+it. **Outline** lists your prompts with a mark on a turn that changed files or asked you
 something. With more than six prompts it shows the newest five and **Show all** lists the rest.
 Select a prompt to scroll the chat to it. Earlier prompts load as you scroll up the chat.
 

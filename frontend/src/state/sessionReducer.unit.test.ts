@@ -46,6 +46,21 @@ const userTurn: Item[] = [
   { type: "turn.started", data: { turn_id: "t1" } },
 ];
 
+test("an empty untimed thought shows while active and leaves no finished row", () => {
+  const thinking = run([
+    ...userTurn,
+    { type: "thinking.delta", data: { block_id: "reason", text: "" } },
+  ]);
+  expect(presence(thinking)).toBe("thinking");
+  const finished = run(
+    [{ type: "thinking.done", data: { block_id: "reason", text: "", duration_ms: null } }],
+    thinking,
+  );
+  expect(finished.turns.at(-1)?.blocks).toEqual([]);
+  expect(presence(finished)).toBe("writing");
+  expect(thinking.turns.at(-1)?.blocks).toHaveLength(1);
+});
+
 test("history media survives reduction without sharing the incoming attachment objects", () => {
   const message: UserMessageData = {
     text: "history image",

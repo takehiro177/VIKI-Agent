@@ -29,6 +29,8 @@ from viki_agent.events import (
     RequestCancelled,
     TextDelta,
     TextDone,
+    ThinkingDelta,
+    ThinkingDone,
     ToolDone,
     ToolStarted,
     TurnDone,
@@ -359,7 +361,9 @@ async def test_codex_shows_file_targets_and_native_limit_error(
         await driver.close()
     start, done, turn, error = events
     assert isinstance(start, ToolStarted) and start.row.rest == "note.md"
-    assert isinstance(done, ToolDone) and done.is_error and done.preview == "update note.md"
+    assert (
+        isinstance(done, ToolDone) and done.is_error and done.preview == "update note.md\nsynthetic"
+    )
     assert isinstance(turn, TurnDone) and turn.status == "error"
     assert (
         isinstance(error, Error)
@@ -498,6 +502,14 @@ async def test_codex_stops_by_native_turn_id_and_declines_escalation(
         _reply(4, _start_result(tmp_path, permissions)),
         _call(5, "turn/start"),
         _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+        _notify(
+            "item/reasoning/summaryTextDelta",
+            threadId=THREAD,
+            turnId=TURN,
+            itemId="reason",
+            summaryIndex=0,
+            delta="Check the folder first.",
+        ),
         _command_request(tmp_path, "req"),
         expect({"id": "req", "result": {"decision": "decline"}}),
         _reply(5, {"turn": {"id": TURN}}),
@@ -523,6 +535,9 @@ async def test_codex_stops_by_native_turn_id_and_declines_escalation(
         await driver.interrupt()
         assert driver.alive
         assert not driver.busy
+        assert events[-2] == ThinkingDone(
+            block_id="reason", text="Check the folder first.", duration_ms=None
+        )
         assert isinstance(events[-1], TurnDone) and events[-1].status == "cancelled"
     finally:
         await driver.close()
@@ -805,5 +820,239 @@ def test_codex_history_projects_the_same_text_and_tool_events() -> None:
         "text.done",
         "turn.done",
     ]
-    assert isinstance(events[3], ToolDone) and events[3].preview == "test.txt"
+    assert isinstance(events[3], ToolDone) and events[3].preview == "ls\n\ntest.txt"
     assert events[4] == TextDone(block_id="a", text="Done")
+
+
+async def test_codex_replays_a_readable_turn_with_the_same_completed_history(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    scope = {"threadId": THREAD, "turnId": TURN}
+    empty = {"type": "reasoning", "id": "no-summary", "summary": [], "content": []}
+    thought = {
+        "type": "reasoning",
+        "id": "thought",
+        "summary": ["Read the sample.", "Check the change."],
+        "content": [],
+    }
+    read = {
+        "type": "commandExecution",
+        "id": "read",
+        "command": "Get-Content sample.txt",
+        "commandActions": [
+            {
+                "type": "read",
+                "command": "Get-Content sample.txt",
+                "path": "sample.txt",
+                "name": "sample.txt",
+            }
+        ],
+        "status": "completed",
+        "exitCode": 0,
+        "aggregatedOutput": "sample output",
+    }
+    edit = {
+        "type": "fileChange",
+        "id": "edit",
+        "changes": [{"path": "sample.txt", "kind": {"type": "update"}, "diff": "-before\n+after"}],
+        "status": "completed",
+    }
+    failed = {
+        "type": "commandExecution",
+        "id": "check",
+        "command": "check sample.txt",
+        "status": "failed",
+        "exitCode": 1,
+        "aggregatedOutput": None,
+    }
+    answer = {"type": "agentMessage", "id": "answer", "text": "I updated the sample."}
+    turn = {
+        "id": TURN,
+        "status": "completed",
+        "durationMs": 40_000,
+        "items": [empty, thought, read, edit, failed, answer],
+    }
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(tmp_path)),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _notify("item/started", **scope, item=empty),
+            _notify("item/completed", **scope, item=empty),
+            _notify(
+                "item/reasoning/summaryTextDelta",
+                **scope,
+                itemId="thought",
+                summaryIndex=0,
+                delta="Read the sample.",
+            ),
+            _notify(
+                "item/reasoning/summaryTextDelta",
+                **scope,
+                itemId="thought",
+                summaryIndex=1,
+                delta="Check the change.",
+            ),
+            _notify("item/completed", **scope, item=thought),
+            _notify("item/started", **scope, item={**read, "status": "inProgress"}),
+            _notify("item/commandExecution/outputDelta", **scope, itemId="read", delta="partial"),
+            _notify("item/completed", **scope, item=read),
+            _notify("item/completed", **scope, item=edit),
+            _notify("item/started", **scope, item={**failed, "status": "inProgress"}),
+            _notify("item/commandExecution/outputDelta", **scope, itemId="check", delta="check "),
+            _notify("item/commandExecution/outputDelta", **scope, itemId="check", delta="failed"),
+            _notify("item/completed", **scope, item=failed),
+            _notify("item/agentMessage/delta", **scope, itemId="answer", delta="I updated"),
+            _notify("item/completed", **scope, item=answer),
+            _notify("turn/completed", threadId=THREAD, turn=turn),
+            _reply(5, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: None,
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        await driver.send("Update the sample")
+    finally:
+        await driver.close()
+
+    assert events[:2] == [
+        ThinkingDelta(block_id="no-summary", text=""),
+        ThinkingDone(block_id="no-summary", text="", duration_ms=None),
+    ]
+    assert events[2:5] == [
+        ThinkingDelta(block_id="thought", text="Read the sample."),
+        ThinkingDelta(block_id="thought", text="\n\nCheck the change."),
+        ThinkingDone(
+            block_id="thought", text="Read the sample.\n\nCheck the change.", duration_ms=None
+        ),
+    ]
+    tools = [event for event in events if isinstance(event, ToolStarted)]
+    assert [(event.row.head, event.row.rest) for event in tools] == [
+        ("Read", "sample.txt"),
+        ("Edit", "sample.txt"),
+        ("Command", "check sample.txt"),
+    ]
+    results = [event for event in events if isinstance(event, ToolDone)]
+    assert [event.preview for event in results] == [
+        "Get-Content sample.txt\n\nsample output",
+        "update sample.txt\n-before\n+after",
+        "check sample.txt\n\ncheck failed",
+    ]
+    assert results[2].is_error and results[2].tail == "→ exit 1"
+    assert events[-3:-1] == [
+        TextDelta(block_id="answer", text="I updated"),
+        TextDone(block_id="answer", text="I updated the sample."),
+    ]
+    assert isinstance(events[-1], TurnDone) and events[-1].duration_ms == 40_000
+    # Native history can only supply the output Codex saved for each command.
+    archived = {
+        **turn,
+        "items": [
+            empty,
+            thought,
+            read,
+            edit,
+            {**failed, "aggregatedOutput": "check failed"},
+            answer,
+        ],
+    }
+    assert history_events([archived])[1:] == [
+        event for event in events[2:] if not isinstance(event, ThinkingDelta | TextDelta)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("command", "actions", "head", "target"),
+    [
+        ("ls", [{"type": "listFiles", "command": "ls", "path": None}], "List", "/sample"),
+        (
+            "rg needle src",
+            [{"type": "search", "command": "rg needle src", "query": "needle", "path": "src"}],
+            "Search",
+            "needle in src",
+        ),
+        (
+            "ls | count",
+            [
+                {"type": "listFiles", "command": "ls", "path": None},
+                {"type": "unknown", "command": "count"},
+            ],
+            "Command",
+            "ls | count",
+        ),
+    ],
+)
+def test_codex_labels_only_single_recognized_actions(
+    command: str, actions: list[Frame], head: str, target: str
+) -> None:
+    item = {
+        "type": "commandExecution",
+        "id": "command",
+        "command": command,
+        "cwd": "/sample",
+        "commandActions": actions,
+        "status": "completed",
+    }
+    _, started, done, _ = history_events([{"id": TURN, "status": "completed", "items": [item]}])
+    assert isinstance(started, ToolStarted)
+    assert (started.row.head, started.row.rest) == (head, target)
+    assert isinstance(done, ToolDone) and done.preview == command
+
+
+@pytest.mark.parametrize(
+    ("result", "error", "expected"),
+    [
+        ({"content": [{"type": "text", "text": "A result"}]}, None, "A result"),
+        ({"content": [], "structuredContent": {"count": 3}}, None, '{"count": 3}'),
+        (None, {"message": "Search was unavailable"}, "Search was unavailable"),
+    ],
+)
+def test_codex_mcp_rows_show_the_server_and_the_reported_result_or_error(
+    result: Frame | None, error: Frame | None, expected: str
+) -> None:
+    item = {
+        "type": "mcpToolCall",
+        "id": "lookup",
+        "server": "example",
+        "tool": "search",
+        "status": "failed" if error is not None else "completed",
+        "result": result,
+        "error": error,
+    }
+    _, started, done, _ = history_events([{"id": TURN, "status": "completed", "items": [item]}])
+    assert isinstance(started, ToolStarted) and started.row.rest == "example/search"
+    assert isinstance(done, ToolDone) and done.preview == expected
+    assert done.is_error == (error is not None)
+
+
+def test_codex_caps_diff_previews_by_utf8_bytes_and_lines() -> None:
+    items = [
+        {
+            "type": "fileChange",
+            "id": item_id,
+            "changes": [{"path": "sample.txt", "kind": {"type": "update"}, "diff": diff}],
+            "status": "completed",
+        }
+        for item_id, diff in (("wide", "+" + "\U0001f642" * 2_048), ("long", "+sample\n" * 100))
+    ]
+    events = history_events([{"id": TURN, "status": "completed", "items": items}])
+    previews = [event.preview for event in events if isinstance(event, ToolDone)]
+    assert len(previews) == 2
+    for preview in previews:
+        assert preview.startswith("update sample.txt\n+")
+        assert preview.endswith("…")
+        assert len(preview.encode("utf-8")) <= 2_048
+        assert len(preview.splitlines()) <= 40
