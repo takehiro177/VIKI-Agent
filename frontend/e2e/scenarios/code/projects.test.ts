@@ -408,7 +408,7 @@ test("a worktree's change is reviewed, committed, integrated into main and pushe
   await worktree.getByRole("tab", { name: "Changes", exact: true }).click();
   const review = worktree.locator(".review");
   const entry = review.locator(".review-entry", { hasText: "shared.txt" });
-  await entry.locator(".chip", { hasText: /^Modified$/ }).waitFor();
+  await entry.getByTitle("Modified", { exact: true }).waitFor();
 
   // Its diff, then back to the list.
   await entry.locator("button.review-path-button").click();
