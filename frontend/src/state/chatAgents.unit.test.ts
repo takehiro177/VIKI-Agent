@@ -33,3 +33,12 @@ test("a known worktree remains the destination and a chat with extra roots needs
     kind: "multiple_folders",
   });
 });
+
+test("newly shared projects affect vault switches only", () => {
+  const view = emptyView(SESSION);
+  expect(continuationPlace(view, ROOTS, true, true)).toEqual({ kind: "multiple_folders" });
+  for (const root of [ROOT, { ...ROOT, worktree_id: null }]) {
+    const roots = { ...ROOTS, roots: new Map([[SESSION, root]]) };
+    expect(continuationPlace(view, roots, true, true)).toEqual({ kind: "project", root });
+  }
+});

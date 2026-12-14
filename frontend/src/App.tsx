@@ -407,6 +407,7 @@ import {
   type ChatAgent,
   codexChoices,
   codexModelOption,
+  continuationPlace,
   sessionAgent,
   useAgentDrafts,
 } from "./state/chatAgents";
@@ -7193,11 +7194,21 @@ export function App({
     setSendRefusals((current) => ({ ...current, [key]: null }));
   }
 
+  function switchPlace(source: SessionView, snapshot = shellStore.getSnapshot()) {
+    // A project can be shared after session.started. The server rechecks the current
+    // trusted folders on Send, even if the source has never launched a provider.
+    const ids = sharedIds(snapshot.settings?.effective["chat.workspace_ids"]);
+    const shared = snapshot.workspaces?.workspaces.some(
+      (row) => ids.includes(row.workspace_id) && shareable(row),
+    );
+    return continuationPlace(source, roots, Boolean(rootsApi), shared);
+  }
+
   function continueWithAgent(id: string, agent: ChatAgent): void {
     if (selectionRef.current !== id || !codexWorkspaceReady || sendingKeys.current.has(id)) return;
     const source = viki.store.getSnapshot().sessions[id];
     const cancel = agent === chatAgentOf(id);
-    if (!source || (!cancel && switchBlocked(source, roots, Boolean(rootsApi)))) return;
+    if (!source || (!cancel && switchBlocked(source, switchPlace(source)))) return;
     chatSwitch.choose(id, cancel ? null : agent);
     setSendRefusals((current) => ({ ...current, [id]: null }));
   }
@@ -7215,7 +7226,8 @@ export function App({
       (bindings.get(id) !== "unbound" && !chatUsesCodex(id))
     )
       return refused(t("chat.agent.wait"));
-    const blocked = switchBlocked(source, roots, Boolean(rootsApi));
+    const place = switchPlace(source);
+    const blocked = switchBlocked(source, place);
     if (blocked) return refused(blocked);
     const existing = editors.getSnapshot().editors[id];
     if (existing?.pendingCommand || existing?.conflictRevision != null || existing?.submitting)
@@ -7238,7 +7250,7 @@ export function App({
         agent,
         title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
         text,
-        roots,
+        place,
         rootsApi,
         writableVault: Boolean(writeScope),
         current: () => composerTargetMatches(id, id) && !archivingNow.current.has(id),
@@ -13220,10 +13232,14 @@ export function App({
     const resumedHere = selectedView?.turns.some((turn) => !turn.history) ?? false;
     const excerptParts = excerptsByEditor[key] ?? [];
     const hasImages = Boolean(editor?.attachments.length);
-    const switchBlockedReason =
-      switchingTo && (hasImages || excerptParts.length || editor?.text.startsWith("/"))
+    const continuationBlocked = selectedView
+      ? switchBlocked(selectedView, switchPlace(selectedView, shellSnapshot))
+      : undefined;
+    const switchBlockedReason = switchingTo
+      ? hasImages || excerptParts.length || editor?.text.startsWith("/")
         ? t("chat.agent.text_only")
-        : undefined;
+        : continuationBlocked
+      : undefined;
     const codexBlocked = codex ? codexSendBlocked(key, hasImages) : undefined;
     const {
       models: codexModels,
@@ -13233,10 +13249,6 @@ export function App({
       defaultEffort: codexDefaultEffort,
     } = codexChoices(selectedView, agentDrafts.codex.get(key), codexAccount.status?.models ?? []);
     const draftAgentChoice = id === null && mintedRef.current.has(editorKey) && !forkArmed;
-    const continuationBlocked =
-      selectedView && !switchingTo
-        ? switchBlocked(selectedView, roots, Boolean(rootsApi))
-        : undefined;
     const showAgentControl =
       codexWorkspaceReady &&
       (binding === "unbound" || (id !== null && chatUsesCodex(id))) &&
@@ -13443,7 +13455,7 @@ export function App({
                     disabled={Boolean(
                       editor?.submitting || editor?.pendingCommand || switching.has(editorKey),
                     )}
-                    {...(continuationBlocked ? { continuationBlocked } : {})}
+                    {...(!switchingTo && continuationBlocked ? { continuationBlocked } : {})}
                     onChoose={(agent) => {
                       if (id === null) chooseDraftAgent(editorKey, agent);
                       else continueWithAgent(id, agent);

@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import type { RootsApi } from "../clients/code/rootsApi";
 import type { DurableApi } from "../clients/conversations/durableApi";
 import { t } from "../i18n/t";
-import { type ChatAgent, continuationPlace, otherAgent } from "./chatAgents";
+import { type ChatAgent, type ContinuationPlace, otherAgent } from "./chatAgents";
 import { canChangeAgent, chatHandoff, fitContinuation } from "./chatHandoff";
 import { type EditorStore, trimTrailingNewlines } from "./editors";
-import { noteRoot, type RootsSnapshot } from "./sessionRoots";
+import { noteRoot } from "./sessionRoots";
 import type { SessionView } from "./view";
 import type { Viki } from "./viki";
 
@@ -21,14 +21,14 @@ interface Switch {
   agent: ChatAgent;
   title: string;
   text: string;
-  roots: RootsSnapshot;
+  place: ContinuationPlace;
   rootsApi: RootsApi | undefined;
   writableVault: boolean;
   current: () => boolean;
   onOpen: (id: string) => void;
 }
 
-export function switchBlocked(source: SessionView, roots: RootsSnapshot, tracked: boolean) {
+export function switchBlocked(source: SessionView, place: ContinuationPlace) {
   if (!canChangeAgent(source)) return t("chat.agent.wait");
   if (
     !source.turns.findLast(
@@ -37,7 +37,6 @@ export function switchBlocked(source: SessionView, roots: RootsSnapshot, tracked
     )
   )
     return t("chat.agent.no_context");
-  const place = continuationPlace(source, roots, tracked);
   if (place.kind === "multiple_folders" || place.kind === "unavailable")
     return t(`chat.agent.continue.${place.kind}`);
   return undefined;
@@ -135,7 +134,7 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
   }
 
   async function send(request: Switch) {
-    const { source, agent, title, text, roots, rootsApi, current } = request;
+    const { source, agent, title, text, place, rootsApi, current } = request;
     const id = source.sessionId;
     const original = editors.getSnapshot().editors[id];
     const refused = (note: string) => ({ note }) as const;
@@ -144,9 +143,8 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
     if (!earlier) return refused(t("chat.agent.no_context"));
     const continuation = fitContinuation(earlier, text);
     if (!continuation) return refused(t("chat.agent.too_long"));
-    const place = continuationPlace(source, roots, Boolean(rootsApi));
     if (place.kind !== "vault" && place.kind !== "project")
-      return refused(t("chat.agent.continue.unavailable"));
+      return refused(t(`chat.agent.continue.${place.kind}`));
     const keepMode = place.kind === "vault" && request.writableVault;
     // Codex has no equivalent to Claude's Accept edits. Keep edit review on.
     const mode = keepMode

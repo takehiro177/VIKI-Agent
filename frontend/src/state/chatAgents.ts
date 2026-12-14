@@ -98,7 +98,7 @@ export function codexChoices(
   };
 }
 
-type ContinuationPlace =
+export type ContinuationPlace =
   | { kind: "vault" }
   | { kind: "project"; root: SessionRootJson }
   | { kind: "unavailable" }
@@ -109,6 +109,7 @@ export function continuationPlace(
   view: SessionView,
   roots: RootsSnapshot,
   rootsTracked: boolean,
+  vaultSharesProject = false,
 ): ContinuationPlace {
   const root = roots.roots.get(view.sessionId);
   if (
@@ -119,5 +120,6 @@ export function continuationPlace(
     return { kind: "multiple_folders" };
   if (root) return { kind: "project", root };
   if (rootsTracked && !roots.rootsComplete) return { kind: "unavailable" };
+  if (vaultSharesProject) return { kind: "multiple_folders" };
   return { kind: "vault" };
 }
