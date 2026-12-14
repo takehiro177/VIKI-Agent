@@ -179,3 +179,27 @@
 .dloop-launcher-cue-fade .dloop-launcher-ring {
   border-color: rgb(var(--or-rgb) / 0.85);
 }
+
+/* The small-window panel fills the screen. Give its button a fixed place in the
+   top bar so it cannot cover menus, prompts or controls in a scrolling view. */
+.shell:has(~ .dloop-launcher-compact) .topbar {
+  padding-left: 56px;
+}
+
+.dloop-launcher-compact {
+  left: 8px;
+  top: 8px;
+  width: 32px;
+  height: 32px;
+  z-index: auto;
+}
+
+.dloop-launcher-compact .dloop-launcher-badge {
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  padding: 0 4px;
+  font-size: 11px;
+}

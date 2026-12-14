@@ -423,6 +423,8 @@
 
   .profiles-view.bot-settings .profile-overview h2 {
     margin: 0 0 1px;
+    line-height: 1.25;
+    scroll-margin-block: 4px;
   }
 
   .profiles-view.bot-settings .profile-overview p {

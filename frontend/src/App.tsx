@@ -1365,7 +1365,7 @@ interface DecisionLauncherProps {
   onStarted: (sessionIds: string) => void;
   onNotice: (text: string | null) => void;
   /** VIKI's chat, drawn at the open panel's foot. */
-  renderChat: (view: LauncherView, checking: boolean, refresh: () => void) => ReactNode;
+  renderChat: (view: LauncherView | null, checking: boolean, refresh: () => void) => ReactNode;
 }
 
 /** VIKI's launcher and its panel. A component of its own so
@@ -1587,9 +1587,8 @@ function DecisionLauncher({
 
   // Alt+V opens or closes the panel from anywhere in the window; Alt+T, while a voice
   // handler is given, opens the panel first when it is closed, then starts or ends VIKI's voice
-  // conversation. Called unconditionally, before the early return below, since it is a
-  // hook: view's own nullness must never skip it.
-  useLauncherShortcuts(view !== null, {
+  // conversation. The panel can retry a failed read even when there are no suggestions yet.
+  useLauncherShortcuts(visible, {
     panel: () => (open ? onClose() : openFromKey()),
     ...(onVoice
       ? {
@@ -1601,7 +1600,6 @@ function DecisionLauncher({
       : {}),
   });
 
-  if (view === null) return null;
   return (
     <>
       <Launcher
@@ -1616,6 +1614,8 @@ function DecisionLauncher({
       {open ? (
         <LauncherPanel
           view={view}
+          onRetry={launcher.open}
+          feedbackFailed={view !== null && launcher.error !== null}
           checking={checking}
           anchor={{ right: position.right, bottom: position.bottom, size: LAUNCHER_SIZE }}
           returnFocus={launcherButton}
@@ -4336,7 +4336,7 @@ export function App({
     if (selectionRef.current !== id && selectedIdState !== id) return;
     if (kindOf(focusedGroup(next)) === "file") return;
     const active = paneGroups(next).find((group) => group.id === next.focusedChat)?.active ?? null;
-    if (active === null || !isChatTab(active) || archivingNow.current.has(active)) select(null);
+    if (active === null || !isChatTab(active) || archivingNow.current.has(active)) selectDraft();
     else showChat(active);
   }
   const currentCloseChatTab = useRef(closeChatTab);
@@ -4378,12 +4378,8 @@ export function App({
       const next = focusGroup(l, groupId);
       return emptyKey ? clearActive(next) : next;
     });
-    if (emptyKey) {
-      setNewEditorId(emptyKey);
-      handleUnboundSession(emptyKey);
-      setForkArmedFrom(null);
-      select(null);
-    } else if (group && kindOf(group) === "chat" && group.active !== null) showChat(group.active);
+    if (emptyKey) selectDraft(emptyKey);
+    else if (group && kindOf(group) === "chat" && group.active !== null) showChat(group.active);
   }
   // A new pane may open while the right rail docks and the layout has room for one more.
   const canSplit =
@@ -5682,20 +5678,21 @@ export function App({
     }
   }, [editorSnapshot.editors]);
 
+  const editorAvailable = editors.capacityAvailable(editorKey);
   useEffect(() => {
     // A recovery window serves no /api/v2/drafts route; asking anyway would only collect 404s.
     // Declared defence, not a guard with a reachable case today: the one read this window makes
     // is the mount-time one, which leaves before capabilities can report recovery, and the
     // recovery view renders no rail and no composer, so nothing can change `editorKey` after it.
     if (
+      !editorAvailable ||
       durableSuspended.current ||
       handoffBlocked ||
       (selectedView?.openRefused && selectedView.openRefused !== "model_review_required")
     )
       return;
     editors.select(editorKey);
-    void editors.ensure(editorKey);
-  }, [editors, editorKey, handoffBlocked, selectedView?.openRefused]);
+  }, [editors, editorKey, editorAvailable, handoffBlocked, selectedView?.openRefused]);
 
   const visibleEditorKeys =
     visibleMultiPanes &&
@@ -7181,18 +7178,38 @@ export function App({
     agent: ChatAgent,
   ): void {
     // A fresh new-chat editor: its first send starts a plain chat under this id.
-    handleUnboundSession(key);
     mintedRef.current.add(key); // minted as new: the pre-start chip may offer a held pick
     agentDrafts.choose(key, agent);
     if (text) editors.edit(key, text);
     if (attachments.length) editors.attach(key, attachments);
-    setNewEditorId(key);
-    setForkArmedFrom(null);
-    select(null);
+    selectDraft(key);
     if (codexWorkspaceReady)
       updatePanes((layout) =>
         layout.focusedChat === null ? layout : clearActive(focusGroup(layout, layout.focusedChat)),
       );
+  }
+
+  /** Reuse the surviving pane's unsent draft. Once its id has become a session, only an
+   * explicit selection may send to it again. */
+  function selectDraft(explicit?: string): void {
+    const layout = newestPanes.current;
+    const group = layout.focusedChat ?? layout.focused;
+    let key = explicit ?? emptyPaneEditors.current.get(group) ?? newEditorId;
+    if (explicit === undefined && !mintedRef.current.has(key)) {
+      key = crypto.randomUUID();
+      mintedRef.current.add(key);
+    }
+    if (mintedRef.current.has(key)) handleUnboundSession(key);
+    emptyPaneEditors.current.set(group, key);
+    setNewEditorId(key);
+    setForkArmedFrom(null);
+    select(null);
+  }
+
+  function consumeDraft(key: string): void {
+    mintedRef.current.delete(key);
+    for (const [group, draft] of emptyPaneEditors.current)
+      if (draft === key) emptyPaneEditors.current.delete(group);
   }
 
   function chooseDraftAgent(key: string, agent: ChatAgent): void {
@@ -7302,7 +7319,7 @@ export function App({
     try {
       if (isDraft) {
         if (!allowEditor(key)) return;
-        mintedRef.current.delete(key);
+        consumeDraft(key);
         startCodexChat(key);
         select(key);
       }
@@ -7533,7 +7550,7 @@ export function App({
             return false;
           }
           if (!composerTargetMatches(key, id)) return false;
-          mintedRef.current.delete(key); // started: a later drafts-list pick gets no hold path
+          consumeDraft(key);
           if (codex) startCodexChat(key);
           else if (preview) viki.actions.newSession(key, preview.model);
           else viki.actions.newSession(key);
@@ -7837,7 +7854,7 @@ export function App({
   }
 
   function renderLauncherChat(
-    view: LauncherView,
+    view: LauncherView | null,
     checking: boolean,
     refresh: () => void,
   ): ReactNode {
@@ -7907,6 +7924,7 @@ export function App({
               type="button"
               className="btn txt sm"
               onClick={() => {
+                if (archivingNow.current.has(sid)) return;
                 viki.actions.openExistingSession(sid);
                 explicitVisit.current = {
                   id: sid,
@@ -7917,7 +7935,7 @@ export function App({
               Try this conversation again
             </button>
           ) : null}
-          <button type="button" className="btn txt sm" onClick={() => select(null)}>
+          <button type="button" className="btn txt sm" onClick={() => selectDraft()}>
             Go to conversations
           </button>
         </div>

@@ -115,6 +115,7 @@ function launcherView(overrides: Partial<LauncherView>): LauncherView {
 const LAUNCHER_POSITION: UseLauncherPositionResult = {
   right: 20,
   bottom: 72,
+  compact: false,
   dragging: false,
   bind: {
     onPointerDown: vi.fn(),

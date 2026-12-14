@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { withSpokenAnswerRequest } from "../voice/spokenAnswer";
 import { chatHandoff, fitContinuation, splitContinuation } from "./chatHandoff";
 import { emptyView, type SessionView, type Turn } from "./view";
 
@@ -57,6 +58,28 @@ test("the context is bounded, Unicode-safe and never sent while a turn is active
   expect(
     chatHandoff(chat(turn("OK"), { ...turn("Busy"), status: "running" }), "claude"),
   ).toBeNull();
+});
+
+test("the message limit holds even when every character needs two UTF-16 units", () => {
+  const full = "\u{1f338}".repeat(1600);
+  const messages = chatHandoff(chat(turn(full), turn(`${full}x`)), "codex")?.messages;
+  expect(messages?.[0]?.user).toBe(full);
+  expect(messages?.[1]?.user).toBe(`${"\u{1f338}".repeat(1599)}…`);
+});
+
+test("a voice handoff includes the words spoken without the automatic reply request", () => {
+  const voice = turn(withSpokenAnswerRequest("Read the summary"));
+  expect(chatHandoff(chat(voice), "claude")?.messages).toEqual([
+    { user: "Read the summary", assistant: "Final answer" },
+  ]);
+  const earlier = {
+    provider: "claude" as const,
+    messages: [{ user: withSpokenAnswerRequest("Read the summary"), assistant: "First reply" }],
+  };
+  expect(chatHandoff(chat({ ...turn("Next"), earlier }), "codex")?.messages).toEqual([
+    { user: "Read the summary", assistant: "First reply" },
+    { user: "Next", assistant: "Final answer" },
+  ]);
 });
 
 test("invalid, unrelated or incomplete envelopes are never hidden", () => {

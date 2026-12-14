@@ -537,6 +537,11 @@ button.settings-pill {
   color: var(--t3);
 }
 
+/* Keep the names on one line when they fit. Each row can also contain a fieldset. */
+.other-vault-row {
+  display: inline;
+}
+
 /* Refused controls stay focusable, so they are dimmed rather than disabled. A
    pill is a status, not a control, so aria-disabled on one is never dimmed. */
 .settings-page [aria-disabled="true"]:not(.settings-pill) {

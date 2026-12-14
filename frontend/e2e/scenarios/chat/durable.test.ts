@@ -1,18 +1,21 @@
 /** Real browser + Python storage/API + synthetic provider. No user data or native model. */
 import type { Browser } from "playwright-core";
-import { afterAll, beforeAll, expect, test } from "vitest";
-import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { appUrl, launchEdge, openApp, send, TEST_TOKEN, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
 
 let server: Server;
 let browser: Browser | undefined;
 beforeAll(async () => {
-  server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
   browser = await launchEdge();
 });
 afterAll(async () => {
   await browser?.close();
-  await server?.stop();
+});
+// A fresh browser page can reopen the preceding test's live chat and its restored draft.
+beforeEach(async () => {
+  server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
+  return () => server.stop();
 });
 
 test("a saved draft survives reload without repopulating a new chat or sending text", async () => {
@@ -84,5 +87,30 @@ test("submission saves its exact revision and survives reload without another PO
       document.querySelector<HTMLTextAreaElement>("textarea")?.value === "durable synthetic prompt",
   );
   expect(posts).toHaveLength(1);
+  await page.close();
+});
+
+test("closing the only tab sends the next message to a different session", async () => {
+  if (!browser) throw new Error("missing browser");
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  await page.getByText("New conversation", { exact: true }).waitFor();
+  async function firstTurn() {
+    const accepted = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && response.url().endsWith("/api/v2/commands"),
+    );
+    await send(page, "prime directive 1?");
+    const receipt = await (await accepted).json();
+    expect(receipt.state).toBe("accepted");
+    expect(receipt.session_id).toBeTruthy();
+    return receipt.session_id;
+  }
+  const first = await firstTurn();
+  await waitForText(page, ".reply", "Never edit or overwrite anything in");
+  await page.locator(".composer-stop").waitFor({ state: "hidden" });
+  await page.locator(".session-tab-close").click();
+  await page.getByText("New conversation", { exact: true }).waitFor();
+  expect(await firstTurn()).not.toEqual(first);
+  await waitForText(page, ".reply", "Never edit or overwrite anything in");
   await page.close();
 });

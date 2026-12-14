@@ -478,13 +478,17 @@ test("a hidden document reads nothing, a reply while hidden reads once on show",
 
 test("a click opens a code file in the center as today, and so does a double click", async () => {
   const { code } = await mountCode();
+  // Highlighting can split one line across several spans before either assertion runs.
+  const previewLines = () => {
+    const content = screen.getByRole("region", { name: "Code content" });
+    return [...content.querySelectorAll(".code-text")].map((line) => line.textContent);
+  };
   await railTab("Files");
   await click(within(explorer()).getByRole("button", { name: "a.ts" }));
   expect(code.file).toHaveBeenCalledTimes(1);
   expect(code.file.mock.calls[0]?.[1]).toBe("a.ts");
   expect(code.diff).not.toHaveBeenCalled();
-  const content = screen.getByRole("region", { name: "Code content" });
-  expect(within(content).getByText("first line")).toBeTruthy();
+  expect(previewLines()).toEqual(["first line", "second line"]);
 
   await click(screen.getByRole("button", { name: "Close code preview" }));
   expect(screen.queryByRole("region", { name: "Code content" })).toBeNull();
@@ -493,9 +497,7 @@ test("a click opens a code file in the center as today, and so does a double cli
   });
   await settled();
   expect(code.file).toHaveBeenCalledTimes(2);
-  expect(
-    within(screen.getByRole("region", { name: "Code content" })).getByText("first line"),
-  ).toBeTruthy();
+  expect(previewLines()).toEqual(["first line", "second line"]);
 });
 
 test("a file with a git letter opens with its diff, by click and by double click (Am-1)", async () => {

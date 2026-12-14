@@ -8,11 +8,17 @@ Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also 
 
 Use either agent in a vault, a trusted project or worktree, or without a folder. A Codex project chat uses a single trusted folder. Bots and routines use Claude Code.
 
+The controls move below the message box when space is tight. After closing the last tab, send a message to start a separate chat or reopen the original from the sidebar.
+
 VIKI Agent runs up to 30 sessions at once by default, including chats from either agent, routines, and Bots. Change **Sessions running at once** in Settings › Chat to any whole number from 1 to 999. At the limit, close a running chat or select **Change limit**.
 
 ## Resume a chat or change agents
 
-Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent completed exchanges with the selected agent in the same tab. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
+Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent completed exchanges with the selected agent in the same tab. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and the automatic spoken-answer request on voice messages. It drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
+
+A continuation keeps the same project or worktree. If VIKI can’t confirm the folder or the chat spans several projects, the agent menu explains why switching is unavailable.
+
+If Codex takes more than five seconds to return chat titles, the sidebar lists those conversations as **Codex chat**. You can still select one to open it.
 
 Open **Connectors** to see this chat's MCP servers and skills. Expand a server to inspect its tools. Codex reports the inventory for the active thread and folder.
 

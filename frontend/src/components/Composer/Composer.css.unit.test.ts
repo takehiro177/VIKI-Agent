@@ -12,13 +12,14 @@ const composer = readCss(import.meta.url, "Composer.css");
 const chip = readCss(import.meta.url, "ModelChip.css");
 const excerpts = readCss(import.meta.url, "ExcerptChips.css");
 
-test("at S the pill drops its decoration and keeps a 120px floor for the text", () => {
+test("the pill keeps the same text floor and padding when it drops its decoration at S", () => {
   const narrow = narrowBlock(composer);
   // The plus mark and the mic are aria-hidden in Composer.tsx and do nothing when clicked; they
   // are the only things in the pill that can go without taking a control with them.
   expect(narrow).toMatch(/\.composer-icon,\s*\.composer-mic\s*\{\s*display:\s*none/);
-  expect(ruleIn(narrow, ".composer-box")).toMatch(/min-width:\s*120px/);
-  expect(ruleIn(narrow, ".composer")).toMatch(/padding:\s*0 8px 0 12px/);
+  expect(ruleIn(composer, ".composer-box")).toMatch(/min-width:\s*min\(120px, 100%\)/);
+  expect(ruleIn(composer, ".composer")).toMatch(/padding:\s*0 8px 0 12px/);
+  expect(narrow).not.toMatch(/\.composer(-box)?\s*\{/);
 });
 
 test("at S the Stop pill drops the Esc hint, not the Stop button", () => {

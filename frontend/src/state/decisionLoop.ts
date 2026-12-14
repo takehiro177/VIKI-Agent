@@ -17,11 +17,10 @@
  *   lands while one is still running is simply skipped, not queued; the next trigger tries again.
  *   `open()` carries no such guard — it always runs, concurrently with whatever plain read happens
  *   to be going.
- * - `feedback()` removes the matching item from `view` (by `item_key` or `episode_id`, whichever
- *   the target names) before the call even lands, then applies the call's own answer over
- *   whatever `view` has become by the time it does. On failure, the item returns — but only if no
- *   fresher view has since settled the question either way — and the failure's code lands in
- *   `error`; a later successful read, re-check or feedback call clears it.
+ * - A failed read clears stale suggestions. Chat remains usable and can re-check on request.
+ * - Pending feedback hides just its target in the latest server view. On failure, removing
+ *   that filter restores the item in order if it still exists. An older read or feedback
+ *   response cannot replace a newer confirmed view.
  * - `observe()` never throws and is never retried; a "shown" key already posted for the view
  *   currently on screen is dropped, and the de-dup resets the moment a new view replaces it.
  * - No timer runs while `visible` is false. Becoming visible (including already being visible at
@@ -29,7 +28,7 @@
  * - Unmounting aborts every plain read and `open()` call still in flight. `feedback`/`observe`
  *   offer the wire no signal to abort; their completions are simply dropped once unmounted.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type DecisionLoopApi,
   DecisionLoopApiError,
@@ -55,7 +54,7 @@ export interface UseDecisionLauncherOptions {
 export type FeedbackTarget = { item_key: string } | { episode_id: string };
 
 export interface UseDecisionLauncherResult {
-  /** The latest applied view, or `null` before the first read lands. */
+  /** The latest applied view, or `null` while loading initially or after a failed read. */
   view: LauncherView | null;
   /** The latest failure's code (`DecisionLoopApiError.code`), cleared by the next successful
    * read, re-check or feedback call. */
@@ -82,50 +81,61 @@ export function useDecisionLauncher(
 ): UseDecisionLauncherResult {
   const { visible } = options;
 
-  const [view, setView] = useState<LauncherView | null>(null);
+  const [received, setReceived] = useState<LauncherView | null>(null);
+  const [pending, setPending] = useState<FeedbackTarget[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
 
-  // Mirrors `view` so `feedback()` can read the latest value synchronously, outside of React's
-  // own state machinery (usePanes.ts's `layoutRef` follows the same pattern).
-  const viewRef = useRef(view);
-  viewRef.current = view;
+  const view = useMemo(() => {
+    if (!received || !pending.length) return received;
+    const hidden = (item: ItemView) =>
+      pending.some((target) =>
+        "item_key" in target
+          ? item.item_key === target.item_key
+          : item.episode_id === target.episode_id,
+      );
+    return { ...received, items: received.items.filter((item) => !hidden(item)) };
+  }, [received, pending]);
 
   const isMountedRef = useRef(true);
-  // Every plain read and every `open()` claims the next number here; see the module doc.
+  // Reads and feedback share request order, so an old poll can't undo feedback.
   const seqRef = useRef(0);
+  const appliedRef = useRef(0);
   // `open()` calls race only against each other for `checking`, never against a plain read.
   const openIdRef = useRef(0);
-  const plainInFlightRef = useRef(false);
+  const plainInFlightRef = useRef<AbortController | null>(null);
   // "shown" de-dup, reset to empty every time `view` is replaced (one epoch per view).
   const shownRef = useRef<Set<string>>(new Set());
   // Every AbortController for a plain read or an `open()` call still outstanding; unmount aborts
   // and clears all of them.
   const controllersRef = useRef<Set<AbortController>>(new Set());
 
-  const applyView = useCallback((next: LauncherView) => {
-    setView(next);
-    setError(null);
-    shownRef.current = new Set();
-  }, []);
+  const applyView = useCallback(
+    (seq: number, next: LauncherView | null, error: string | null = null) => {
+      if (seq < appliedRef.current) return;
+      appliedRef.current = seq;
+      setReceived(next);
+      setError(error);
+      shownRef.current = new Set();
+    },
+    [],
+  );
 
   const plainRead = useCallback(async (): Promise<void> => {
     if (plainInFlightRef.current) return;
-    plainInFlightRef.current = true;
     const controller = new AbortController();
+    plainInFlightRef.current = controller;
     controllersRef.current.add(controller);
     const mySeq = ++seqRef.current;
     try {
       const result = await api.launcher(controller.signal);
-      controllersRef.current.delete(controller);
-      plainInFlightRef.current = false;
-      if (!isMountedRef.current || mySeq !== seqRef.current) return;
-      applyView(result);
+      if (!controller.signal.aborted && mySeq === seqRef.current) applyView(mySeq, result);
     } catch (err) {
+      if (!controller.signal.aborted && mySeq === seqRef.current)
+        applyView(mySeq, null, codeOf(err));
+    } finally {
       controllersRef.current.delete(controller);
-      plainInFlightRef.current = false;
-      if (!isMountedRef.current || mySeq !== seqRef.current) return;
-      setError(codeOf(err));
+      if (plainInFlightRef.current === controller) plainInFlightRef.current = null;
     }
   }, [api, applyView]);
 
@@ -137,15 +147,13 @@ export function useDecisionLauncher(
     setChecking(true);
     try {
       const result = await api.openLauncher(controller.signal);
-      controllersRef.current.delete(controller);
-      if (!isMountedRef.current) return;
-      if (id === openIdRef.current) setChecking(false);
-      if (mySeq === seqRef.current) applyView(result);
+      if (!controller.signal.aborted && mySeq === seqRef.current) applyView(mySeq, result);
     } catch (err) {
+      if (!controller.signal.aborted && mySeq === seqRef.current)
+        applyView(mySeq, null, codeOf(err));
+    } finally {
       controllersRef.current.delete(controller);
-      if (!isMountedRef.current) return;
-      if (id === openIdRef.current) setChecking(false);
-      if (mySeq === seqRef.current) setError(codeOf(err));
+      if (!controller.signal.aborted && id === openIdRef.current) setChecking(false);
     }
   }, [api, applyView]);
 
@@ -155,25 +163,8 @@ export function useDecisionLauncher(
       value: FeedbackValue,
       reason?: FeedbackReason,
     ): Promise<void> => {
-      const matches = (item: ItemView): boolean =>
-        "item_key" in target
-          ? item.item_key === target.item_key
-          : item.episode_id === target.episode_id;
-
-      // `optimistic` ties the hidden item to the exact view object it was hidden from, so the
-      // failure handler below can tell "nothing has replaced this view yet" (safe to put the item
-      // back) apart from "a fresher view already settled the question, present or not" (leave it
-      // alone) by reference alone, never by re-deriving presence from content.
-      const current = viewRef.current;
-      const removedItem = current?.items.find(matches);
-      const optimistic =
-        current && removedItem
-          ? {
-              item: removedItem,
-              view: { ...current, items: current.items.filter((row) => !matches(row)) },
-            }
-          : null;
-      if (optimistic) setView(optimistic.view);
+      const mySeq = ++seqRef.current;
+      setPending((current) => [...current, target]);
 
       const body: FeedbackBody =
         "item_key" in target
@@ -195,13 +186,12 @@ export function useDecisionLauncher(
       try {
         const result = await api.feedback(body);
         if (!isMountedRef.current) return;
-        applyView(result);
+        applyView(mySeq, result);
       } catch (err) {
         if (!isMountedRef.current) return;
-        if (optimistic && viewRef.current === optimistic.view) {
-          setView({ ...optimistic.view, items: [optimistic.item, ...optimistic.view.items] });
-        }
         setError(codeOf(err));
+      } finally {
+        if (isMountedRef.current) setPending((current) => current.filter((row) => row !== target));
       }
     },
     [api, applyView],
@@ -232,6 +222,7 @@ export function useDecisionLauncher(
       isMountedRef.current = false;
       for (const controller of controllersRef.current) controller.abort();
       controllersRef.current.clear();
+      plainInFlightRef.current = null;
     };
   }, []);
 

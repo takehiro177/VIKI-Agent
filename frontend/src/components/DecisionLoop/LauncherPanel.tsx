@@ -10,7 +10,7 @@
  * moves near an edge, and keeps the whole panel at least `PANEL_INSET` px inside the window (the
  * same figure useLauncherPosition.ts keeps for the launcher itself). Below a 560x480 window it
  * fills the window instead (`dloop-panel--full`); `placePanel`'s own rect goes unused then. Both
- * react to `window`'s `resize`, tracked in `viewport` state — `anchor` alone cannot see the
+ * react to window resizes and appearance scale changes — `anchor` alone cannot see the
  * window shrink around a launcher that has not itself moved.
  *
  * Resizing: `wanted` is the user's preferred size, read once from `savedSize` at
@@ -54,10 +54,11 @@ import type {
 } from "../../clients/decisionLoop/types";
 import { clampResize } from "../../state/layout";
 import { useModalFocus } from "../Dialog/useModalFocus";
+import { Icon } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
 import { ResizeHandle, type ResizeHandleProps } from "../Shell/ResizeHandle";
-import { rootScale } from "../Shell/useLayoutMode";
 import { ItemCard } from "./ItemCard";
+import { useLauncherViewport } from "./useLauncherPosition";
 import { statusLine } from "./wording";
 import "./LauncherPanel.css";
 
@@ -79,7 +80,9 @@ export interface LauncherPanelAnchor {
 }
 
 export interface LauncherPanelProps {
-  view: LauncherView;
+  view: LauncherView | null;
+  onRetry: () => void;
+  feedbackFailed?: boolean;
   checking: boolean;
   anchor: LauncherPanelAnchor;
   /** The launcher button to return focus to on close; see useModalFocus's own `restoreFocus`. */
@@ -127,12 +130,14 @@ interface PanelPreview {
   height: number | null;
 }
 
+const NO_PREVIEW: PanelPreview = { width: null, height: null };
+
 interface PanelRect extends PanelSize {
   left: number;
   top: number;
-  /** The larger side's room on this axis — the width handle's `max`. */
+  /** Available width, raised to the minimum when the panel overlaps the launcher. */
   maxWidth: number;
-  /** The larger side's room on this axis, minus PANEL_GAP — the height handle's `max`. */
+  /** Available height after PANEL_GAP, raised to the minimum when needed. */
   maxHeight: number;
   /** Which edge grows when width grows: "left" iff spaceLeft >= spaceRight. */
   growX: "left" | "right";
@@ -156,34 +161,10 @@ const PANEL_GAP = 8;
  * resize handles' own `defaultValue` and the size a reset restores. */
 const PANEL_WIDTH = 380;
 const PANEL_HEIGHT = 480;
-/** Below this window width or height, the panel can no longer sit beside the launcher with
- * sensible margins and fills the window instead. */
-const FULL_WINDOW_MIN_WIDTH = 560;
-const FULL_WINDOW_MIN_HEIGHT = 480;
-/** Smallest size a saved size or a resize handle can shrink the panel to. Exported so
- * a caller (App) can share this floor rather than hand-rolling its own. MIN_PANEL_HEIGHT must
- * fit the chat region's own content floor, since `.dloop-panel-chat` does not
- * shrink below it: header about 70 + chat padding 20 + actions about 33 + messages 96 + a
- * hands-free notice or strip up to 64 + the Composer about 130, about 413 — below that, the
- * Composer (and Message VIKI) would overflow the panel and get clipped. */
-export const MIN_PANEL_WIDTH = 320;
-export const MIN_PANEL_HEIGHT = 440;
+/** The smallest floating panel keeps room for the chat controls on both axes. */
+const MIN_PANEL_WIDTH = 320;
+const MIN_PANEL_HEIGHT = 440;
 const SAVED_SIZE_PATTERN = /^(\d{1,4}),(\d{1,4})$/;
-
-/** The window in the page's own pixels: the appearance setting zooms the root by `--font-scale`,
- * which scales `anchor` (see useLauncherPosition.ts) but not `innerWidth`/`innerHeight`. Read by
- * the hook's own reader and floored, so the launcher's clamp and this placement agree. */
-function readViewport(): Viewport {
-  const divisor = rootScale();
-  return {
-    width: Math.floor(window.innerWidth / divisor),
-    height: Math.floor(window.innerHeight / divisor),
-  };
-}
-
-function isFullWindow(viewport: Viewport): boolean {
-  return viewport.width < FULL_WINDOW_MIN_WIDTH || viewport.height < FULL_WINDOW_MIN_HEIGHT;
-}
 
 /** Clamps a `[pos, pos + size]` box so it stays at least PANEL_INSET px inside `[0, limit]`,
  * shrinking the margin — never flipping the box outside the window — if `size` alone leaves no
@@ -214,7 +195,7 @@ function parseSize(saved: string | null | undefined): PanelSize {
 
 /** Where the panel sits beside the launcher: the side (above/below, left/right) with more room
  * right now, and that side's own room (`maxWidth`/`maxHeight`) and growing edge (`growX`/`growY`)
- * for the resize handles. Only meaningful once `isFullWindow` is false. `preferred` is
+ * for the resize handles. Only meaningful outside compact mode. `preferred` is
  * `preview ?? wanted`; the returned `width`/`height` is `preferred` clamped into that
  * room — a render-time clamp this file never itself saves. */
 function placePanel(
@@ -234,15 +215,13 @@ function placePanel(
 
   const growX: "left" | "right" = spaceLeft >= spaceRight ? "left" : "right";
   const growY: "up" | "down" = spaceAbove >= spaceBelow ? "up" : "down";
-  const maxWidth = Math.max(0, Math.max(spaceLeft, spaceRight));
-  // Never shorter than MIN_PANEL_HEIGHT, since the Composer clips below that (this runs only
-  // in a window of 480 px or more, which always holds it): with less room on both sides of the
-  // launcher, the panel covers part or, in a window under about 625 px at the default spot,
-  // all of the launcher instead. Esc, Alt+V and a click outside the panel still close it.
+  // The window fits both minima outside full-window mode. When neither side has enough
+  // room (e.g. the launcher is centered), let the panel overlap the launcher.
+  const maxWidth = Math.max(MIN_PANEL_WIDTH, spaceLeft, spaceRight);
   const maxHeight = Math.max(MIN_PANEL_HEIGHT, Math.max(spaceAbove, spaceBelow) - PANEL_GAP);
 
-  const height = clampResize(preferred.height, 0, maxHeight);
-  const width = clampResize(preferred.width, 0, maxWidth);
+  const height = clampResize(preferred.height, MIN_PANEL_HEIGHT, maxHeight);
+  const width = clampResize(preferred.width, MIN_PANEL_WIDTH, maxWidth);
 
   const top =
     growY === "up"
@@ -264,7 +243,8 @@ interface MenuEntry {
 /** The header "⋯" menu's rows, by state: "Resume"
  * replaces the two pause rows while paused; "End focus" replaces "Focus for 1 hour" while a
  * focus spell is on; "Open Decision" is always last. */
-function menuEntries(view: LauncherView): MenuEntry[] {
+function menuEntries(view: LauncherView | null): MenuEntry[] {
+  if (!view) return [{ choice: "open_decision", label: "Open Decision" }];
   const entries: MenuEntry[] =
     view.state === "paused"
       ? [{ choice: "resume", label: "Resume" }]
@@ -293,6 +273,8 @@ function reviewCardText(count: number): string {
 
 export function LauncherPanel({
   view,
+  onRetry,
+  feedbackFailed,
   checking,
   anchor,
   returnFocus,
@@ -310,7 +292,7 @@ export function LauncherPanel({
 }: LauncherPanelProps): ReactElement {
   const dialogRef = useRef<HTMLDivElement>(null);
   const dialogId = useId();
-  const [viewport, setViewport] = useState<Viewport>(readViewport);
+  const viewport = useLauncherViewport();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement>(null);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
@@ -319,7 +301,7 @@ export function LauncherPanel({
   // useLauncherPosition.ts's own `saved`, which lives through the launcher's whole mounted life)
   // a later `savedSize` change while this panel is already open needs no adoption effect.
   const [wanted, setWanted] = useState<PanelSize>(() => parseSize(savedSize));
-  const [preview, setPreview] = useState<PanelPreview>({ width: null, height: null });
+  const [preview, setPreview] = useState<PanelPreview>(NO_PREVIEW);
 
   function handleEscape(): void {
     if (onEscape?.()) return;
@@ -354,14 +336,12 @@ export function LauncherPanel({
     restoreFocus: returnFocus,
   });
 
-  // `anchor` alone cannot see the window shrink around a launcher that has not itself moved.
-  useEffect(() => {
-    function onResize(): void {
-      setViewport(readViewport());
-    }
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
+  // ResizeHandle cancels a drag by previewing the old clamped size in its layout effect.
+  // Clear that preview after the handles update so the panel can use its preferred size again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the placement change cancels the preview.
+  useLayoutEffect(() => {
+    setPreview(NO_PREVIEW);
+  }, [viewport, anchor.right, anchor.bottom, anchor.size]);
 
   // Copied from ItemCard.tsx's own "⋯" menu effect (itself copied from TopBar/HelpMenu.tsx):
   // Escape closes and returns focus to the toggle, Up/Down cycle the menu's own items, an
@@ -423,7 +403,7 @@ export function LauncherPanel({
     if (event.target === event.currentTarget) onClose();
   }
 
-  const full = isFullWindow(viewport);
+  const full = viewport.compact;
   const preferred: PanelSize = {
     width: preview.width ?? wanted.width,
     height: preview.height ?? wanted.height,
@@ -516,27 +496,18 @@ export function LauncherPanel({
                 </div>
               ) : null}
             </div>
-            {full && (
-              <button
-                type="button"
-                className="btn txt sm dloop-panel-close"
-                aria-label="Close Decision"
-                onClick={onClose}
-              >
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                  <path
-                    d="M4 4l8 8m0-8-8 8"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn txt sm dloop-panel-close"
+              aria-label="Close Decision"
+              title="Close Decision"
+              onClick={onClose}
+            >
+              <Icon name="close" size={16} />
+            </button>
           </div>
-          <p className="dloop-panel-status">{statusLine(view, nowMs)}</p>
-          {view.state === "off" ? (
+          {view ? <p className="dloop-panel-status">{statusLine(view, nowMs)}</p> : null}
+          {view?.state === "off" ? (
             <button
               type="button"
               className="btn txt sm dloop-panel-turn-on"
@@ -547,8 +518,16 @@ export function LauncherPanel({
           ) : null}
         </header>
         <div className="dloop-panel-body">
+          {feedbackFailed ? <p role="alert">Couldn't save your feedback.</p> : null}
           {checking ? (
             <Loading>Checking…</Loading>
+          ) : !view ? (
+            <div className="dloop-button-row">
+              <span role="alert">Couldn't load suggestions.</span>
+              <button type="button" className="btn alt sm" onClick={onRetry}>
+                Retry
+              </button>
+            </div>
           ) : view.items.length > 0 ? (
             <div className="dloop-panel-items">
               {view.items.map((item) => (
@@ -564,7 +543,7 @@ export function LauncherPanel({
             <p className="dloop-panel-empty">Nothing needs you right now.</p>
           )}
         </div>
-        {view.review.due ? (
+        {view?.review.due ? (
           <div className="dloop-panel-review">
             <p className="dloop-panel-review-text">{reviewCardText(view.review.count)}</p>
             <div className="dloop-panel-review-actions">
@@ -586,9 +565,10 @@ export function LauncherPanel({
               orientation="vertical"
               growDirection={resizeRect.growX === "left" ? -1 : 1}
               value={resizeRect.width}
-              min={Math.min(MIN_PANEL_WIDTH, resizeRect.maxWidth)}
+              min={MIN_PANEL_WIDTH}
               max={resizeRect.maxWidth}
               defaultValue={PANEL_WIDTH}
+              resetAtEqual={wanted.width !== PANEL_WIDTH}
               onPreview={previewWidth}
               onCommit={commitWidth}
             />
@@ -598,9 +578,10 @@ export function LauncherPanel({
               orientation="horizontal"
               growDirection={resizeRect.growY === "up" ? -1 : 1}
               value={resizeRect.height}
-              min={Math.min(MIN_PANEL_HEIGHT, resizeRect.maxHeight)}
+              min={MIN_PANEL_HEIGHT}
               max={resizeRect.maxHeight}
               defaultValue={PANEL_HEIGHT}
+              resetAtEqual={wanted.height !== PANEL_HEIGHT}
               onPreview={previewHeight}
               onCommit={commitHeight}
             />

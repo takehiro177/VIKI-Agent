@@ -3,9 +3,12 @@ import { afterEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { CodexProviderApi, CodexStatus } from "../../clients/app/codexProviderApi";
+import type { RootsApi, SessionRootJson } from "../../clients/code/rootsApi";
 import type { LimitsApi } from "../../clients/conversations/limitsApi";
 import { ProfileLaunchApiError } from "../../clients/profiles/profileLaunchApi";
 import type { Envelope, EventMap, SessionRow } from "../../protocol";
+import * as EditorModule from "../../state/editors";
+import { noteRoot, resetRoots } from "../../state/sessionRoots";
 import { fakeDurable } from "../../testDurable";
 import { HANG_GUARD_MS, TEST_HANG_GUARD_MS } from "../../testing/hangGuard";
 import { capabilitiesFixture, fakeShellApi, settingsFixture } from "../../testShell";
@@ -32,15 +35,29 @@ const MODELS = [
 
 afterEach(() => {
   cleanup();
+  resetRoots();
+  vi.restoreAllMocks();
   window.sessionStorage.clear();
 });
+
+function readyProvider(): CodexProviderApi {
+  return {
+    status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
+    limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+    startLogin: vi.fn(),
+    cancelLogin: vi.fn(),
+  };
+}
 
 function mount(
   api: CodexProviderApi,
   sessions: SessionRow[] = [],
   claudeReady = true,
   limitsApi?: LimitsApi,
-  tools: Pick<AppProps, "assets" | "inventoryApi" | "mcpServersApi" | "profileLaunchApi"> = {},
+  tools: Pick<
+    AppProps,
+    "assets" | "inventoryApi" | "mcpServersApi" | "profileLaunchApi" | "rootsApi"
+  > = {},
 ) {
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
@@ -49,6 +66,7 @@ function mount(
       viki={viki}
       rest={fakeRest({ sessions })}
       durable={durable}
+      organization={{ list: async () => [], patch: vi.fn(), remove: vi.fn() }}
       codexProviderApi={api}
       {...tools}
       {...(limitsApi ? { limitsApi } : {})}
@@ -63,6 +81,134 @@ function mount(
   );
   act(() => socket.open());
   return { container, socket, durable, viki };
+}
+
+test("closing another chat restores the unsent draft and its agent", async () => {
+  const { durable } = mount(readyProvider(), [
+    sessionRow({ session_id: ID, title: "Existing chat" }),
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "Keep this draft" },
+  });
+  fireEvent.click(screen.getByText("Existing chat"));
+  fireEvent.click(await screen.findByRole("button", { name: "Close: Existing chat" }));
+  expect(screen.getByRole("button", { name: "Agent: Codex" })).toBeTruthy();
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
+    "Keep this draft",
+  );
+  expect(durable.submissions).toHaveLength(0);
+});
+
+test("a continuation waits for its project and keeps its worktree on a partial list", async () => {
+  const record = vi.fn(async (root: SessionRootJson) => root);
+  const rootsApi: RootsApi = {
+    roots: async () => ({ roots: [], truncated: true }),
+    worktrees: async () => ({ worktrees: [], truncated: false }),
+    record,
+    create: vi.fn(),
+    remove: vi.fn(),
+    cleanup: vi.fn(),
+    restore: vi.fn(),
+    archives: vi.fn(),
+  };
+  const { durable, socket } = mount(
+    readyProvider(),
+    [sessionRow({ session_id: ID, title: "Project chat", provider: "codex" })],
+    true,
+    undefined,
+    { rootsApi },
+  );
+  fireEvent.click(await screen.findByText("Project chat", { selector: "span" }));
+  act(() => {
+    socket.receive(syncedCodex());
+    socket.receive(frame(1, "user.message", { text: "Review", command: "", at: "" }));
+    socket.receive(frame(2, "text.done", { block_id: "reply", text: "Ready" }));
+    socket.receive(
+      frame(3, "turn.done", {
+        status: "success",
+        duration_ms: 0,
+        context_percent: null,
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+      }),
+    );
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Agent: Codex" }));
+  const next = () => screen.getByRole("menuitem", { name: /Continue with Claude Code/ });
+  expect(next().getAttribute("aria-disabled")).toBe("true");
+  expect(next().textContent).toContain("confirm this chat’s folder");
+  const project = { workspace_id: crypto.randomUUID(), worktree_id: crypto.randomUUID() };
+  act(() => noteRoot({ session_id: ID, ...project }));
+  fireEvent.click(next());
+  await screen.findByRole("button", { name: "Agent: Claude Code" });
+  expect(record).not.toHaveBeenCalled();
+  expect(durable.submissions).toHaveLength(0);
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "Keep going" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(durable.submissions).toHaveLength(1));
+  expect(record).toHaveBeenCalledExactlyOnceWith({
+    ...project,
+    session_id: durable.submissions[0]?.session_id,
+  });
+  expect(durable.submissions[0]?.session_id).not.toBe(ID);
+});
+
+test("closing the last tab after a first send leaves a new draft with a fresh session id", async () => {
+  const { socket, durable } = mount(readyProvider());
+  await screen.findByRole("button", { name: "Agent: Claude Code" });
+  fireEvent.click(screen.getByText("New session"));
+  const send = (text: string) => {
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  };
+  send("First chat");
+  await waitFor(() => expect(durable.submissions).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "Close: Untitled session" }));
+  expect(screen.getByText("New conversation")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Agent: Claude Code" })).toBeTruthy();
+  send("Different chat");
+  await waitFor(() => expect(durable.submissions).toHaveLength(2));
+  expect(durable.submissions[1]?.session_id).not.toBe(durable.submissions[0]?.session_id);
+  expect(socket.sent.filter((msg) => msg.type === "session.open")).toHaveLength(2);
+});
+
+test("closing the last tab at the draft limit shows the limit without opening another editor", async () => {
+  const create = vi.spyOn(EditorModule, "createEditorStore");
+  const { durable } = mount(readyProvider());
+  await screen.findByRole("button", { name: "Agent: Claude Code" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "Last chat" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(durable.submissions).toHaveLength(1));
+  const store = create.mock.results[0]?.value as EditorModule.EditorStore;
+  await act(async () => {
+    for (let i = 0; i < 63; i++) store.edit(crypto.randomUUID(), "Unsent");
+  });
+  expect(store.capacityAvailable(crypto.randomUUID())).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Close: Untitled session" }));
+  expect(screen.getByText(/reached its limit of open drafts/)).toBeTruthy();
+  expect(durable.submissions).toHaveLength(1);
+});
+
+function syncedCodex() {
+  return {
+    v: 2,
+    type: "session.synced",
+    session_id: ID,
+    generation: GENERATION,
+    request_id: "",
+    seq: 0,
+    data: { provider: "codex", model: "gpt-a", effort: "high" },
+  };
 }
 
 function frame<K extends keyof EventMap>(seq: number, type: K, data: EventMap[K]): Envelope {
@@ -196,27 +342,13 @@ test("the status bar follows the chosen engine and clears both Codex windows whe
 });
 
 test("a reopened chat preserves its Codex binding and draft until sending with Claude", async () => {
-  const { container, socket, durable, viki } = mount(
-    {
-      status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
-      limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
-      startLogin: vi.fn(),
-      cancelLogin: vi.fn(),
-    },
-    [sessionRow({ session_id: ID, title: "Existing chat" })],
-  );
+  const { container, socket, durable, viki } = mount(readyProvider(), [
+    sessionRow({ session_id: ID, title: "Existing chat" }),
+  ]);
   const sessions = await screen.findByText("Existing chat");
   fireEvent.click(sessions);
   act(() => {
-    socket.receive({
-      v: 2,
-      type: "session.synced",
-      session_id: ID,
-      generation: GENERATION,
-      request_id: "",
-      seq: 0,
-      data: { provider: "codex", model: "gpt-a", effort: "high" },
-    });
+    socket.receive(syncedCodex());
     socket.receive(frame(1, "user.message", { text: "Find the report", at: "", command: "" }));
     socket.receive(
       frame(2, "thinking.done", {

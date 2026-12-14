@@ -238,6 +238,32 @@ test("opening the launcher re-checks behind the loading kit, then lists every it
   });
 });
 
+test("a failed Decision read leaves the draft box available and Retry rechecks the panel", async () => {
+  const api = createFakeDecisionLoopApi();
+  api.fail("launcher", "unavailable");
+  api.fail("openLauncher", "unavailable");
+  mount({ decisionApi: api });
+  await settled();
+  const dialog = await openPanel();
+  expect(dialog.getByRole("textbox", { name: "Message VIKI" })).toBeTruthy();
+  expect(dialog.getByRole("alert").textContent).toContain("Couldn't load suggestions");
+  expect(dialog.queryByText("Nothing needs you right now.")).toBeNull();
+  await click(dialog.getByRole("button", { name: "Retry" }));
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(dialog.getByText(examples().items[0]?.what ?? "")).toBeTruthy();
+});
+
+test("failed rechecks cannot show or count cached actionable items as freshly checked", async () => {
+  const api = createFakeDecisionLoopApi();
+  api.fail("openLauncher", "busy");
+  mount({ decisionApi: api });
+  await settled();
+  const dialog = await openPanel();
+  expect(dialog.queryByText(examples().items[0]?.what ?? "")).toBeNull();
+  expect(api.requests.map((request) => request.method)).not.toContain("observe");
+  expect(dialog.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
 test("Escape closes the panel and gives the focus back to the launcher", async () => {
   mount({ decisionApi: createFakeDecisionLoopApi() });
   await settled();

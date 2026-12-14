@@ -102,7 +102,7 @@ export function UsageTrace({ trace, botName, onClose }: UsageTraceProps) {
           const summaryId = `${groupsBaseId}-${index}`;
           return (
             <details
-              key={group.key ?? "no-turn-id"}
+              key={group.key ?? ""}
               open={index === groups.length - 1}
               className="bot-usage-trace-group"
             >
@@ -139,8 +139,9 @@ export function UsageTrace({ trace, botName, onClose }: UsageTraceProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {group.calls.map((call) => (
-                      <tr key={call.at}>
+                    {group.calls.map((call, position) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: equal times arrive in row id order without the ids.
+                      <tr key={`${call.at}:${position}`}>
                         <td>{timeLabel(call.at)}</td>
                         <td>{call.model}</td>
                         <td>

@@ -497,6 +497,30 @@ test("the original inactive attachment picker works on its first click and a lat
   expect(within(pane(0)).getByRole("button", { name: "Add attachment" })).toBe(picker);
 });
 
+test("closing a pane restores the other pane's unsent message without reusing the sent id", async () => {
+  const layout = clearActive(focusGroup(clearActive(twoPanes()), "g1"));
+  sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
+  const durable = fakeDurable();
+  await mount({ durable });
+  await activate(box(1));
+  fireEvent.change(box(1), { target: { value: "Keep this draft" } });
+  await activate(box(0));
+  fireEvent.change(box(0), { target: { value: "First message" } });
+  await act(async () => {
+    fireEvent.keyDown(box(0), { key: "Enter" });
+  });
+  expect(durable.submissions).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Close: Alpha" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close: Untitled session" }));
+  const surviving = screen.getByLabelText<HTMLTextAreaElement>("Message");
+  expect(surviving.value).toBe("Keep this draft");
+  await act(async () => {
+    fireEvent.keyDown(surviving, { key: "Enter" });
+  });
+  expect(durable.submissions).toHaveLength(2);
+  expect(durable.submissions[1]?.session_id).not.toBe(durable.submissions[0]?.session_id);
+});
+
 test("two empty panes keep distinct drafts and rendering them starts no provider session", async () => {
   const layout = clearActive(focusGroup(clearActive(twoPanes()), "g1"));
   sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));

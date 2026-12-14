@@ -4,7 +4,7 @@ calibration read (`learning_rows`), the shadow comparison reads (`shadow_rows`) 
 comparison reads (`trial_rows`); the rows `decision_loop.owner.fill` turns into the Decision
 model's user part (`owner_rows`); and the weekly held-back audit and its launcher nudge
 (`audit`, `review`); the Data page's scoped inventory (`data_summary`) and one stored decision
-with its current item text (`decision_record`).
+with its matching suggestion text (`decision_record`).
 
 A port of the earlier engine's statistics onto `decision_episodes` and `decision_preferences`,
 dropping the `study` and `by_mode` breakdowns the earlier engine kept; `page_parts` fills the
@@ -392,7 +392,7 @@ class DecisionLoopStats:
     def decision_record(
         self, scope: str, episode_id: str, *, agenda: ItemLookup | None = None
     ) -> dict[str, Any] | None:
-        """The scope's stored episode and the current body of its linked item, if present."""
+        """The scope's stored episode and its own suggestion body, if still present."""
         with self._transaction() as connection:
             connection.execute("BEGIN")
             connection.row_factory = sqlite3.Row
@@ -439,7 +439,7 @@ class DecisionLoopStats:
         decision count.
 
         `agenda`, when given, fills each recent or held-back row's `why` from the matching
-        item's current body (see `_episode_body`).
+        episode's body (see `_episode_body`).
         """
         with self._transaction() as connection:
             connection.row_factory = sqlite3.Row

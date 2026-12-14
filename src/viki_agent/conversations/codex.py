@@ -17,6 +17,7 @@ from viki_agent.events import SessionRow
 from viki_agent.storage import CodexSessionRow
 
 _LIST_LIMIT = 100
+_LIST_DEADLINE_S = 5.0
 _TURN_LIMIT = 20
 _CURSOR_LIMIT = 256
 
@@ -69,8 +70,11 @@ class CodexConversations:
         rpc = CodexRPC(exe, self._cwd, home=self._cwd / "codex")
         try:
             await asyncio.to_thread(protection.require_private_directory, self._cwd)
-            await rpc.open()
-            return await rpc.call(method, params)
+            # Optional titles share the window's 30 s deadline with the whole chat list.
+            # Bound startup and lookup together, leaving shutdown outside the timer.
+            async with asyncio.timeout(_LIST_DEADLINE_S if method == "thread/list" else None):
+                await rpc.open()
+                return await rpc.call(method, params)
         except CodexRPCError, OSError, ValueError, protection.ProtectionError:
             return None
         finally:

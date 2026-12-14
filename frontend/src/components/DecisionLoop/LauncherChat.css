@@ -47,8 +47,22 @@
 
 .dloop-chat .composer-box {
   font-size: 14px;
+  /* Scroll after three lines so a long draft keeps Send in reach. */
+  padding-block: 2px;
+  max-height: 76px;
 }
 
 .dloop-chat .composer {
   padding-inline-start: 12px;
+}
+
+/* Keep the waiting indicator level with its two lines of text. */
+.dloop-chat .activity-orb,
+.dloop-chat .activity-orb-canvas {
+  width: 40px;
+  height: 40px;
+}
+
+.dloop-chat .composer-activity {
+  margin-bottom: 2px;
 }

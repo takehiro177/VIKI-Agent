@@ -2366,7 +2366,7 @@ def create_app(
                     expected_effort=msg.get("expected_effort"),
                 )
                 if expected_model is not MODEL_UNSPECIFIED:
-                    actor.register(expected_model=expected_model)
+                    await actor.register_preview(expected_model)
             except SessionTargetUnavailable:
                 refuse("unavailable")
                 return

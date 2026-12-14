@@ -5,6 +5,7 @@
  * same technique usePanes.unit.test.ts uses for its own async continuations.
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   type DecisionLoopApi,
@@ -176,6 +177,25 @@ test("reads once on mount when visible, and applies the resolved view", async ()
   expect(result.current.error).toBeNull();
 });
 
+test("a restarted effect reads immediately and a cancelled read cannot unlock its replacement", async () => {
+  const { api, launcherQ } = createMockApi();
+  const { result } = renderHook(() => useDecisionLauncher(api, { visible: true }), {
+    wrapper: StrictMode,
+  });
+  const cancelled = launcherQ.next();
+  expect(cancelled.args[0]?.aborted).toBe(true);
+  expect(launcherQ.count()).toBe(2);
+  cancelled.reject(new DecisionLoopApiError("cancelled", 0));
+  await settle();
+  expect(result.current.error).toBeNull();
+  act(() => result.current.refresh());
+  expect(launcherQ.count()).toBe(2);
+  const fresh = launcherView({ items: [item("fresh")] });
+  launcherQ.next().resolve(fresh);
+  await settle();
+  expect(result.current.view).toEqual(fresh);
+});
+
 test("no read while hidden at mount; becoming visible reads once; hiding again reads nothing", async () => {
   const { api, launcherQ } = createMockApi();
   const { result, rerender } = renderHook(
@@ -320,6 +340,36 @@ test("feedback hides the item at once and applies the call's own view on success
   call.resolve(served);
   await settle();
   expect(result.current.view).toEqual(served);
+});
+
+test("an older poll cannot undo successful feedback", async () => {
+  const { api, launcherQ, feedbackQ } = createMockApi();
+  const { result } = renderHook(() => useDecisionLauncher(api, { visible: true }));
+  const before = launcherView({ items: [item("a"), item("b")] });
+  launcherQ.next().resolve(before);
+  await settle();
+  act(() => result.current.refresh());
+  act(() => {
+    result.current.feedback({ item_key: "b" }, "useful");
+  });
+  const after = launcherView({ items: [item("a")] });
+  feedbackQ.next().resolve(after);
+  await settle();
+  launcherQ.next().resolve(before);
+  await settle();
+  expect(result.current.view).toEqual(after);
+});
+
+test("failed feedback restores the original order even if the request fails immediately", async () => {
+  const { api, launcherQ } = createMockApi();
+  api.feedback = vi.fn().mockRejectedValue(new DecisionLoopApiError("busy", 429));
+  const { result } = renderHook(() => useDecisionLauncher(api, { visible: true }));
+  const before = launcherView({ items: [item("a"), item("b")] });
+  launcherQ.next().resolve(before);
+  await settle();
+  await act(async () => result.current.feedback({ item_key: "b" }, "useful"));
+  expect(result.current.view).toEqual(before);
+  expect(result.current.error).toBe("busy");
 });
 
 test("feedback by episode_id matches on the item's own episode, not its key", async () => {

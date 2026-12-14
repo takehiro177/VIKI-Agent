@@ -150,7 +150,7 @@ export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
   function vaultRow(workspace: WorkspaceJson) {
     const pending = workspace.bootstrap === "pending";
     return (
-      <span key={workspace.workspace_id} className="other-vault-row">
+      <div key={workspace.workspace_id} className="other-vault-row">
         <span>{workspace.name}</span>
         {!workspace.root_available ? (
           <span className="chip">{t("common.chip.not_found")}</span>
@@ -173,17 +173,17 @@ export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
         ) : (
           vaultSelectButton(workspace.workspace_id, workspace.workspace_id)
         )}
-      </span>
+      </div>
     );
   }
 
   const chatOnlyRow = showChatOnly ? (
-    <span key="chat-only" className="other-vault-row">
+    <div key="chat-only" className="other-vault-row">
       <span>
         {t("workspaces.other.chat_only")} {t("workspaces.other.no_folder")}
       </span>
       {vaultSelectButton("chat-only", null)}
-    </span>
+    </div>
   ) : null;
   const errorRow =
     selectError !== null ? (
@@ -195,8 +195,8 @@ export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
   const line = rows.flatMap((row, index) => (index === 0 ? [row] : [" · ", row]));
 
   return (
-    <p className="settings-note">
+    <div className="settings-note">
       <span>{t("workspaces.other.label")}</span> {line}
-    </p>
+    </div>
   );
 }

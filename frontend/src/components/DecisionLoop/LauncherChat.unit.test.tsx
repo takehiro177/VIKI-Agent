@@ -152,6 +152,33 @@ test("follow-ups don't borrow context from a later episode with the same item ke
   expect(answerDecision("What's due?", { ...launcher, items: chats }, {}).itemKey).toBeUndefined();
 });
 
+test("the launcher composer does not advertise the main window's attachment and slash menus", () => {
+  const { container } = mount();
+  expect(container.querySelector("textarea")?.placeholder).toBe(
+    "Ask about suggestions or change a setting",
+  );
+  expect(container.querySelector(".composer-icon")).toBeNull();
+});
+
+test("an unavailable snapshot keeps the question editable until suggestions load", async () => {
+  const props: Partial<LauncherChatProps> = { view: null };
+  const { Host, rerender, patch } = mount(props);
+  await ask("What needs me?");
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" });
+  expect(box.value).toBe("What needs me?");
+  expect(screen.getByText("Retry loading suggestions before sending your question.")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "What needs me?" }).disabled).toBe(
+    true,
+  );
+  props.view = decisionLoopExamples().launcher;
+  rerender(<Host scope="vault" />);
+  expect(box.value).toBe("What needs me?");
+  await act(async () => void fireEvent.keyDown(box, { key: "Enter" }));
+  expect(screen.getByText(/10-projects.*tasks.md/).textContent).toContain("Draft a plan");
+  expect(box.value).toBe("");
+  expect(patch).not.toHaveBeenCalled();
+});
+
 test("a changed preference makes a pending request stale and switching vaults drops the whole exchange", async () => {
   const { patch, Host, rerender } = mount();
   await ask("Fewer nudges");

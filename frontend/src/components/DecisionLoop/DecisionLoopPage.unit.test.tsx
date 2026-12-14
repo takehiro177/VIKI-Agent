@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { createFakeDecisionLoopApi, decisionLoopExamples } from "../../clients/decisionLoop/fake";
 import type { DecisionLoopApi, PageView } from "../../clients/decisionLoop/types";
@@ -94,7 +94,26 @@ test("shows the loading kit while the first page is in flight, then the heading 
   expect(screen.getByRole("region", { name: "Proactive VIKI" })).toBeTruthy();
 });
 
-test("renders the eight rows in order, Learning between How VIKI is doing and Data", async () => {
+test("restarting the page effect aborts only the old request", async () => {
+  const api = createFakeDecisionLoopApi();
+  const signals: AbortSignal[] = [];
+  const page = api.page;
+  api.page = async (signal) => {
+    if (signal) signals.push(signal);
+    signal?.throwIfAborted();
+    return page(signal);
+  };
+  render(
+    <StrictMode>
+      <DecisionLoopPage {...baseProps({ api })} />
+    </StrictMode>,
+  );
+  await act(async () => {});
+  expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+  expect(screen.getByRole("region", { name: "Proactive VIKI" })).toBeTruthy();
+});
+
+test("renders the nine rows in order, Learning between How VIKI is doing and Data", async () => {
   const { container } = render(<DecisionLoopPage {...baseProps()} />);
   await waitFor(() => expect(screen.queryByText("Loading Decision…")).toBeNull());
   // Scoped to each row's own disclosure (`DecisionRow.tsx`'s `.dloop-disclosure`), not a bare

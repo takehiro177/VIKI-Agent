@@ -19,7 +19,7 @@ const LINKS = {
 
 export interface LauncherChatProps {
   thread: ReturnType<typeof useDecisionChat>;
-  view: LauncherView;
+  view: LauncherView | null;
   values: Readonly<Record<string, unknown>>;
   writable: boolean;
   checking: boolean;
@@ -47,6 +47,11 @@ export function LauncherChat({
   const proposal = last?.proposal;
   const stale = proposal && values[proposal.key] !== proposal.before;
   const disabled = !writable || saving || Boolean(stale);
+  const blockedReason = checking
+    ? "Still checking suggestions. Try again shortly."
+    : !view
+      ? "Retry loading suggestions before sending your question."
+      : undefined;
 
   useLayoutEffect(() => {
     const host = messages.current;
@@ -54,10 +59,9 @@ export function LauncherChat({
   }, [last, error]);
 
   async function ask(text: string): Promise<boolean> {
-    if (checking || saving) {
-      setError(
-        checking ? "Still checking suggestions. Try again shortly." : "Still saving your change.",
-      );
+    if (!view || checking) return false;
+    if (saving) {
+      setError("Still saving your change.");
       return false;
     }
     setError(null);
@@ -106,7 +110,7 @@ export function LauncherChat({
                   key={question}
                   type="button"
                   className="btn alt sm"
-                  disabled={checking}
+                  disabled={checking || !view}
                   onClick={() => choose(question)}
                 >
                   {question}
@@ -146,7 +150,7 @@ export function LauncherChat({
                 key={label}
                 type="button"
                 className="btn alt sm"
-                disabled={checking}
+                disabled={checking || !view}
                 onClick={() => choose(label)}
               >
                 {label}
@@ -176,6 +180,8 @@ export function LauncherChat({
         placeholder="Ask about suggestions or change a setting"
         quietWhenIdle
         attachmentControl={false}
+        submitDisabled={checking || !view}
+        blockedReason={blockedReason}
         running={false}
         onSend={ask}
         onStop={() => {}}

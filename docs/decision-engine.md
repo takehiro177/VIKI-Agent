@@ -203,15 +203,17 @@ and Decision-started runs.
 
 ## The launcher
 
-VIKI's launcher is the circle that floats over the window.
+VIKI's launcher is the circle that floats over the window. In a small window it sits in
+the top left of the header. Widen the window to return it to its floating position.
 
-- **Move it:** drag it anywhere, or move it with `Alt`+arrow keys. Reset it with `Home`.
-- **Open the panel:** select it, or press `Alt`+`V` from anywhere in the window while no other
-  dialog is open.
-- **Close the panel:** `Esc` closes it again and returns focus to the launcher. When `Alt`+`V`
-  opened it, focus returns to wherever you were.
-- **Resize the panel:** drag its outer edges. Double-click an edge, or press `Enter` on it, to
-  restore that side's default. The size is kept.
+- **Move the launcher** by dragging it or pressing `Alt`+arrow keys. A drag saves the position
+  when you release it. Press `Home` to reset it.
+- **Open the panel** by selecting the launcher or pressing `Alt`+`V` while no other dialog is open.
+- **Close the panel** with **Close Decision** in its top corner or with `Esc`. Focus returns to the
+  launcher, or to wherever you were if you opened it with `Alt`+`V`.
+- **Resize the panel** by dragging its outer edges. Double-click an edge or press `Enter` on
+  it to restore that side's default. The panel fills a small window and returns to its saved
+  size when there's room, including when you change the appearance scale.
 
 The launcher's ring shows what's going on without a sound:
 
@@ -222,13 +224,17 @@ The launcher's ring shows what's going on without a sound:
 
 The launcher still opens the panel, dimmed, whenever Decision is off or paused.
 
+If suggestions fail to load, you can still draft a question in **Message VIKI**. Select
+**Retry** to load suggestions before sending. You can also open **Decision** from the
+panel's **More** menu.
+
 While plans that VIKI's chats prepared wait for your answer, the panel's top line says so, right
 after **Watching**. It reads "1 plan waits for you", or "2 plans wait for you" once more than one
 do.
 
 ## Items
 
-Open the panel to see what VIKI has noticed. Each item carries:
+The panel can show up to 50 open suggestions, including their chat drafts. Each item carries:
 
 - a kind chip: **For your information**, **Question**, **Suggestion**, **Ready for you** or
   **Report**;
@@ -1352,6 +1358,10 @@ the same days. **Topics** covers every stored decision.
 show 50 rows at a time with **Show 50 more**. Model calls appear all at once. Open **Details** on a
 row; model call details include its model version and answers. **Open in Context** shows what VIKI
 sent in each model call.
+
+Decision history and **Weekly check** show a suggestion's explanation only while it still belongs
+to that decision. If VIKI updates the same suggestion, the earlier decision keeps its own date
+and answer and leaves out the newer explanation and evidence.
 
 Select up to 50 rows with **Delete selected**, or delete every matching decision or suggestion.
 The count is fixed when **Data** loads. Rows still in use stay and explain why: a decision stays
