@@ -11,6 +11,7 @@ export const catalog = defineCatalog({
     "chat_home.state.stopped": "Stopped",
     "chat_home.status.label": "Chat status",
     "chat_home.status.ago": "{age} ago",
+    "chat_home.status.elapsed": "{duration} elapsed",
     "chat_home.status.turn": "Turn {count}",
     "chat_home.status.asked": "asked you",
     "chat_home.status.nothing_waiting": "nothing is waiting for you",

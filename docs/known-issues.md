@@ -40,6 +40,7 @@ model connections.
 |---|---|
 | You have signed in to Codex in a terminal | The VIKI Agent profile signs in separately. Open **Settings › Providers › Codex** and select **Sign in with ChatGPT**. |
 | You want to review every Codex vault edit | Choose **Manual** in the chat header. **Auto** saves ordinary notes without a prompt. **Plan** disables note edits. |
+| You want Codex to run a command with your account's access | In an ordinary registered vault or trusted project, choose **Ask for host access** and review each command. Clear the option to return to your saved note mode. |
 | You share several projects with a vault chat | Start a Codex chat in the one trusted project or worktree you want to use. |
 | You want to send an image or steer a running reply | Image attachments and **Steer** are available in Claude Code chats. For a Codex chat, send text and wait for the current reply or use **Stop**. |
 | You want to find a past Codex conversation | Open it from the sidebar. **Search sessions** searches Claude Code transcripts. |

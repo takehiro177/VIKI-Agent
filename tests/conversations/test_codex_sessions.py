@@ -12,7 +12,10 @@ from starlette.testclient import TestClient, WebSocketTestSession
 from tests.conversations.test_session import watch
 from tests.profiles.test_profile_launch_api import HANG_GUARD_S, TOKEN, Rig, authed, ident, recv
 from tests.test_codex_driver import (
+    HOST_POLICY,
+    TURN,
     _call,
+    _command_request,
     _hello,
     _notify,
     _reply,
@@ -215,6 +218,11 @@ def test_protected_codex_opt_in_resumes_and_revokes_an_active_turn(
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
         assert opened["data"]["vault_access"] == {"enabled": False, "active": False}
+        assert "host_access" not in opened["data"]
+        assert _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"] == {
+            "status": "rejected",
+            "reason": "invalid_command",
+        }
         changed = _mutate(ws, opened, "session.set_vault_edits", allow=True)
         assert changed[-1]["data"]["status"] == "applied"
         assert changed[0]["data"] == {"enabled": True, "active": False}
@@ -330,6 +338,175 @@ def test_codex_vault_opt_in_is_unavailable_in_a_read_only_vault(tmp_path: Path) 
         }
 
 
+@pytest.mark.parametrize("chat_only", [False, True])
+def test_codex_host_access_is_unavailable_in_read_only_and_chat_only(
+    tmp_path: Path, chat_only: bool
+) -> None:
+    rig = Rig(tmp_path)
+    if chat_only:
+        rig.workspaces.select(ident(), None)
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, ident(), provider="codex")
+        assert "host_access" not in opened["data"]
+        assert _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"] == {
+            "status": "rejected",
+            "reason": "invalid_command",
+        }
+
+
+def test_ordinary_vault_host_grant_refuses_policy_changes_before_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    workspace = rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "ordinary", [])
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, ident(), provider="codex")
+        assert opened["data"]["host_access"] == {"root": None}
+        changed = _mutate(ws, opened, "session.set_host_access", allow=True)
+        assert changed[-2]["data"] == {"root": str(rig.vault)}
+        assert changed[-1]["data"]["status"] == "applied"
+        rig.workspaces.set_policy(
+            ident(), rig.workspace_id, workspace.policy_revision, "protected", []
+        )
+        refused = _mutate(ws, opened, "turn.send", text="Check Docker")
+        assert refused[-1]["data"]["status"] == "rejected"
+        assert any(
+            f["type"] == "error" and "no longer trusted" in f["data"]["message"] for f in refused
+        )
+
+
+@pytest.mark.parametrize("worktree", [False, True])
+def test_codex_window_revokes_pending_command_and_resumes_restricted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worktree: bool
+) -> None:
+    rig = Rig(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    folder, _ = rig.workspaces.register_existing(ident(), str(project), kind="code")
+    rig.workspaces.set_policy(ident(), folder.workspace_id, folder.policy_revision, "ordinary", [])
+    tree_id = ident() if worktree else None
+    if tree_id is not None:
+        project = tmp_path / "worktree"
+        project.mkdir()
+        stamp = session.now_iso()
+        rig.state.store.insert_worktree(
+            {
+                "worktree_id": tree_id,
+                "workspace_id": folder.workspace_id,
+                "path": str(project),
+                "branch": "feat/example",
+                "base_oid": "a" * 40,
+                "state": "creating",
+                "created_at": stamp,
+                "updated_at": stamp,
+            },
+            limit=16,
+        )
+        rig.state.store.update_worktree_state(tree_id, "creating", "ready", stamp)
+    sid = ident()
+    rig.state.store.put_session_root(
+        {
+            "session_id": sid,
+            "workspace_id": folder.workspace_id,
+            "worktree_id": tree_id,
+            "display_root": str(project),
+            "created_at": session.now_iso(),
+        }
+    )
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        assert opened["data"]["host_access"] == {"root": None}
+        changed = _mutate(ws, opened, "session.set_host_access", allow=True)
+        assert changed[-2]["data"] == {"root": str(project)}
+        assert changed[-1]["data"]["status"] == "applied"
+        started = _spawn(
+            monkeypatch,
+            [
+                *_setup(tmp_path),
+                _call(4, "thread/start"),
+                _reply(
+                    4,
+                    {
+                        **_start_result(project, VAULT_WRITE),
+                        "approvalPolicy": HOST_POLICY,
+                        "approvalsReviewer": "user",
+                    },
+                ),
+                _call(5, "turn/start"),
+                _notify("turn/started", threadId=NATIVE_ID, turn={"id": TURN}),
+                _reply(5, {"turn": {"id": TURN}}),
+                _command_request(project),
+                _call(6, "turn/interrupt"),  # keep the native session waiting until it closes
+            ],
+            tmp_path,
+        )
+        sent = _mutate(ws, opened, "turn.send", text="Inspect Docker")
+        assert sent[-1]["data"]["status"] == "applied"
+        card = next((f for f in sent if f["type"] == "permission.requested"), None)
+        while card is None or card["type"] == "vault.sessions":
+            card = recv(ws, HANG_GUARD_S)
+        assert card["type"] == "permission.requested"
+        assert card["data"]["host_command"] == "docker version"
+        changed = _mutate(ws, opened, "session.set_host_access", allow=False)
+        assert any(
+            f["type"] == "session.codex_host_access" and f["data"] == {"root": None}
+            for f in changed
+        )
+        assert changed[-1]["data"]["status"] == "applied"
+        assert any(f["type"] == "request.cancelled" for f in changed)
+        assert any(f["type"] == "turn.done" and f["data"]["status"] == "cancelled" for f in changed)
+        assert started.children[0].released
+        assert not any(
+            frame.get("id") == "command" for frame in started.children[0].process.replayer.seen
+        )
+        stale = _mutate(
+            ws,
+            opened,
+            "permission.respond",
+            allow=True,
+            tool_use_id=card["data"]["tool_use_id"],
+            native_request=card["native_request"],
+        )
+        assert stale[-1]["data"] == {"status": "rejected", "reason": "stale_request"}
+
+        resumed = _spawn(
+            monkeypatch,
+            [
+                *_setup(tmp_path),
+                _call(4, "thread/read"),
+                _reply(4, {"thread": {"id": NATIVE_ID, "cwd": str(project)}}),
+                _call(5, "thread/resume"),
+                _reply(5, _start_result(project, VAULT_WRITE)),
+                _call(6, "turn/start"),
+                _notify(
+                    "turn/completed",
+                    threadId=NATIVE_ID,
+                    turn={"id": "restricted", "status": "completed"},
+                ),
+                _reply(6, {"turn": {"id": "restricted"}}),
+            ],
+            tmp_path,
+        )
+        assert (
+            _mutate(ws, opened, "turn.send", text="Read the project")[-1]["data"]["status"]
+            == "applied"
+        )
+        requests = resumed.children[0].process.replayer.seen
+        assert requests[5]["params"]["threadId"] == NATIVE_ID
+        assert requests[5]["params"]["approvalPolicy"] == "never"
+        assert requests[6]["params"]["sandboxPolicy"] == VAULT_WRITE
+        assert (
+            _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"]["status"]
+            == "applied"
+        )
+
+    with _client(rig) as client, authed(client) as ws:
+        reopened = _open(ws, sid, existing_only=True)
+        assert reopened["data"]["host_access"] == {"root": None}
+
+
 def test_window_selects_codex_and_reopens_the_same_thread(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -350,6 +527,7 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         vault_tools: VaultEditTools | None,
         vault_mode: str | None,
         check_vault: Callable[[], None] | None,
+        check_host: object,
     ) -> FakeCodex:
         assert exe == tmp_path / "codex.exe"
         assert cwd == rig.vault and home == rig.data / "codex"
@@ -357,6 +535,7 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         assert effort is None
         assert vault_tools is not None
         assert vault_mode is None and check_vault is None
+        assert check_host is None
         driver = FakeCodex(model, thread_id, save_thread, emit)
         actors.append(driver)
         return driver

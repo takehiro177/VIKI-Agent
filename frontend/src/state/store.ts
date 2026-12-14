@@ -141,6 +141,7 @@ export class AppStore {
               codexModel: typeof message.data.model === "string" ? message.data.model : null,
               codexEffort: typeof message.data.effort === "string" ? message.data.effort : null,
               ...(message.data.vault_access ? { codexVaultAccess: message.data.vault_access } : {}),
+              ...(message.data.host_access ? { codexHostAccess: message.data.host_access } : {}),
             }
           : {}),
         ...(message.data.mode ? { mode: message.data.mode } : {}),
@@ -166,6 +167,7 @@ export class AppStore {
     } else if (
       report &&
       (message.type === "session.codex_vault_access" ||
+        message.type === "session.codex_host_access" ||
         (message.type === "status" && after.provider === "codex" && message.data.mode))
     ) {
       // Access changes retire the runtime without closing the chat.

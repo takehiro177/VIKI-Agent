@@ -28,7 +28,7 @@ export interface NativeDecision {
 export type DecisionItem = NativeDecision | VaultProposalItem;
 
 export function canAnswerFromSummary(request: PermissionRequestedData): boolean {
-  return request.kind === "tool" && !request.vault_edit;
+  return request.kind === "tool" && !request.vault_edit && request.host_command === undefined;
 }
 
 /** Cuts to at most 200 code points without splitting a surrogate pair. */
@@ -54,7 +54,8 @@ export function collectDecisions(
       const action = card.kind === "permission" ? card.data.tool : "AskUserQuestion";
       const resource =
         card.kind === "permission" ? card.data.summary : (card.data.questions[0]?.question ?? "");
-      const isCodexEdit = card.kind === "permission" && Boolean(card.data.vault_edit);
+      const isCodex =
+        view.provider === "codex" || (card.kind === "permission" && Boolean(card.data.vault_edit));
       items.push({
         kind: card.kind,
         id: `${sessionId}:${card.data.tool_use_id}`,
@@ -64,7 +65,7 @@ export function collectDecisions(
           turn_id: nativeRequest.turn_id,
         },
         revision: nativeRequest.request_id,
-        provider: isCodexEdit ? "Codex" : "Claude Code",
+        provider: isCodex ? "Codex" : "Claude Code",
         actor,
         action,
         resource: cutResource(resource),

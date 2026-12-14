@@ -6,7 +6,9 @@ Review requests and decide what the chat may do.
 
 Claude Code runs under its own permissions and hooks. When Claude Code asks for your
 decision, VIKI Agent shows a permission card. In a writable vault, Codex can ask VIKI to
-save a Markdown change. Review the exact path and text before you answer.
+save a Markdown change. Review the exact path and text before you answer. With
+**Ask for host access** on, Codex can also request approval for a command. Review its full text and working
+folder in the chat.
 
 ## Answer a request
 
@@ -22,7 +24,7 @@ A plan card asks **Proceed with this plan?** Choose **Approve** to exit plan mod
 
 **Needs you** stays above the right sidebar's tabs and shows how many items are waiting. Select **Open Approvals** to open the **Approvals** dialog and review every request and proposed change in one place.
 
-A tool permission from a chat that's off screen can be answered in the list with **Allow once** or **Deny**. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on **Allow once** or **Deny** is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Open the conversation to review a Codex vault edit, a plan, or a question.
+A tool permission from a chat that's off screen can be answered in the list with **Allow once** or **Deny**. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on **Allow once** or **Deny** is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Open the conversation to review a Codex host command or vault edit, a plan, or a question.
 
 When new requests arrive together, VIKI Agent announces them once for the batch: one request gets a short description, and several requests get a count.
 
@@ -41,3 +43,8 @@ A new Claude Code chat starts in the mode set by **Default mode** in **Settings*
 New Codex chats in ordinary writable vaults start in **Auto**. VIKI saves ordinary notes automatically and asks about skills, hidden paths and memory files. Choose **Manual** to review every note change or **Plan** to keep the vault unchanged. Change modes between turns. Commands stay read-only in all three modes.
 
 The Codex header shows **Read-only** when Codex has no write access, **Vault write** when native write access is active for this protected-vault chat, or **Project write** in a trusted project or worktree.
+
+In an ordinary registered vault, trusted project or ready worktree, open the permission chip and
+choose **Ask for host access** to enable per-command review. Approved host commands can use your
+account's files, network and local services. Clearing the choice stops the active turn. Reopening
+a closed chat starts with host approval off.

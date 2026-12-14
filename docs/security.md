@@ -38,7 +38,7 @@ in your browser. Codex manages that sign-in and its chat history in a private pr
 VIKI Agent's data folder. Reopening a Codex chat uses its existing thread.
 
 Codex sends the conversation and the results of its tools to the provider it signs in to.
-VIKI asks Codex to run commands with network access off and declines requests for elevated
+By default, VIKI asks Codex to run commands with network access off and declines requests for elevated
 permissions. On start and resume, VIKI asks Codex to check the working folder's applicable
 `AGENTS.md` instructions. VIKI keeps the local Codex project configuration untrusted.
 **Project write** indicates a trusted project or worktree. **Read-only** means Codex has
@@ -63,6 +63,18 @@ and VIKI denies escalation. Codex applies edits directly under its native sandbo
 VIKI approval card or journal entry. VIKI's own Save and publication services continue to refuse
 protected vaults. Turning access off closes the Codex process, stops any ongoing turn in it,
 and returns the thread to read-only on the next send.
+
+**Ask for host access** lets Codex request approval for a command in a registered ordinary vault,
+trusted project or ready worktree. VIKI confirms the folder and its trust and asks Codex to use
+the existing sandbox with the user as the reviewer. The chat shows the exact command and its
+working folder. Codex can run an approved command outside the sandbox with the file, network and
+local service access of your OS account, including access beyond the starting folder. Codex's
+managed restrictions still apply.
+
+VIKI supplies its reviewed vault edit tool and its capability only in restricted vault mode.
+Clear **Ask for host access** to close the runtime and cancel pending approvals. Completed actions keep
+their effects. Reopening a closed chat uses the restricted defaults until you enable host
+approvals again. [Codex app-server approvals](https://learn.chatgpt.com/docs/app-server#approvals)
 
 Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
 Your next **Send** shares up to six completed exchanges with the other provider. Each message

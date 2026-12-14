@@ -353,6 +353,89 @@ test(
   TEST_HANG_GUARD_MS,
 );
 
+test(
+  "a Codex chat shows its host grant and requires review of the command in the chat",
+  async () => {
+    const { socket } = mount(fakeDurable());
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }, WAIT));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Mode: Auto/ }, WAIT));
+    const toggle = screen.getByRole("menuitemcheckbox", { name: "Ask for host access" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    const sessionId = await waitFor(() => {
+      const change = socket.sent.find((item) => item.type === "session.set_host_access");
+      expect(change).toMatchObject({ allow: true, generation: GENERATION });
+      return String(change?.session_id);
+    }, WAIT);
+    const root = "/scratch/workspace";
+    act(() => {
+      const opened = socket.sent.findLast(
+        (item) => item.type === "session.open" && item.session_id === sessionId,
+      );
+      socket.receive({
+        v: 2,
+        type: "session.synced",
+        session_id: sessionId,
+        generation: GENERATION,
+        request_id: opened?.request_id,
+        seq: 0,
+        data: { provider: "codex", mode: "default", host_access: { root: null } },
+      });
+      socket.receive(frame(sessionId, 1, "session.codex_host_access", { root }));
+      socket.receive(
+        frame(sessionId, 2, "session.started", {
+          provider: "codex",
+          model: "gpt-a",
+          mode: "read-only",
+          effort: "medium",
+          commands: [],
+          agents: [],
+          models: CODEX_MODELS,
+          cli_version: "0.177.4",
+          resumed: false,
+        }),
+      );
+      socket.receive({
+        ...frame(sessionId, 3, "permission.requested", {
+          tool_use_id: "host-1",
+          kind: "tool",
+          tool: "Codex command",
+          summary: root,
+          host_command: "docker version",
+          question: "Run this command with your account’s access?",
+          reason: "",
+          agent: "",
+          plan: "",
+        }),
+        native_request: EDIT_REQUEST,
+      });
+    });
+    const chip = await screen.findByRole("button", { name: "Read-only · Host approval" }, WAIT);
+    expect(chip.getAttribute("title")).toBe(root);
+    const preview = await screen.findByRole("region", { name: "Command to run" }, WAIT);
+    expect(preview.textContent).toBe("docker version");
+    expect(screen.getAllByRole("button", { name: "Allow once" })).toHaveLength(1);
+    fireEvent.click(chip);
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Ask for host access" }));
+    await waitFor(() => {
+      expect(socket.sent.findLast((item) => item.type === "session.set_host_access")).toMatchObject(
+        { session_id: sessionId, allow: false },
+      );
+    }, WAIT);
+    act(() => socket.receive(frame(sessionId, 4, "session.codex_host_access", { root: null })));
+    fireEvent.click(await screen.findByRole("button", { name: /^Mode: Manual/ }, WAIT));
+    expect(
+      screen
+        .getByRole("menuitemcheckbox", { name: "Ask for host access" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(within(screen.getByRole("menu")).getByText("Plan")).toBeTruthy();
+  },
+  TEST_HANG_GUARD_MS,
+);
+
 test.each(ENGINES)(
   "$name starts, accepts a vault edit, stops, reopens and hands off in the same vault workflow",
   async ({ provider, name, other, cli, mode, models }) => {

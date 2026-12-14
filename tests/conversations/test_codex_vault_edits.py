@@ -102,7 +102,10 @@ class _Native:
 
         original_open, original_call = CodexRPC.open, CodexRPC.call
 
-        async def open_native(rpc: CodexRPC, *, vault_token: str | None = None) -> None:
+        async def open_native(
+            rpc: CodexRPC, *, vault_token: str | None = None, experimental: bool = False
+        ) -> None:
+            assert not experimental
             if vault_token is not None:
                 self.tokens.append(vault_token)
             await original_open(rpc, vault_token=vault_token)
@@ -322,6 +325,28 @@ def test_plan_retires_auto_capability_and_resumes_without_a_write_tool(
         assert "AGENTS.md" in native.params[0]["developerInstructions"]
         assert native.params[0]["sandbox"] == "read-only"
         assert not native.tokens and "mcp_servers" not in native.params[0]["config"]
+
+
+def test_host_approval_pauses_note_controls_and_keeps_the_saved_mode(tmp_path: Path) -> None:
+    rig = _ordinary(tmp_path)
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        assert opened["data"]["mode"] == "auto"
+        assert opened["data"]["host_access"] == {"root": None}
+        manual = _mutate(ws, opened, "session.set_mode", mode="default")
+        assert manual[-1]["data"]["status"] == "applied"
+        host = _mutate(ws, opened, "session.set_host_access", allow=True)
+        assert host[-2]["data"] == {"root": str(rig.vault)}
+        refused = _mutate(ws, opened, "session.set_mode", mode="auto")
+        assert refused[-1]["data"]["reason"] == "invalid_command"
+        restricted = _mutate(ws, opened, "session.set_host_access", allow=False)
+        assert restricted[-2]["data"] == {"root": None}
+
+    with _client(rig) as client, authed(client) as ws:
+        reopened = _open(ws, sid, existing_only=True)
+        assert reopened["data"]["mode"] == "default"
+        assert reopened["data"]["host_access"] == {"root": None}
 
 
 def test_codex_asks_before_installing_a_skill_and_reopens_with_the_same_tool(

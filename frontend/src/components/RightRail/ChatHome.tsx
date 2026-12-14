@@ -46,6 +46,15 @@ export function ChatHome({
 }: ChatHomeProps): ReactElement {
   const status = chatStatus(view);
   const outline = chatOutline(view);
+  const last = view.turns.at(-1);
+  const finishedTurn =
+    status.state === "done" ||
+    status.state === "stopped" ||
+    (status.state === "failed" && last?.status === "error");
+  const duration =
+    finishedTurn && (view.provider ?? view.info?.provider) === "codex"
+      ? (last?.durationMs ?? 0)
+      : 0;
   const age = status.since ? shortAge(nowMs - status.since.at) : "";
   const time =
     status.since === null
@@ -62,6 +71,7 @@ export function ChatHome({
       : t("chat_home.status.nothing_waiting");
   const sub = [
     status.turn === null ? "" : tf("chat_home.status.turn", { count: status.turn }),
+    duration > 0 ? tf("chat_home.status.elapsed", { duration: shortAge(duration) }) : "",
     asked,
   ]
     .filter((part) => part !== "")

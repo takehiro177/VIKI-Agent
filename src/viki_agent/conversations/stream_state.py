@@ -181,6 +181,9 @@ class StreamState:
         item = self._item(envelope)
         if kind == "session.started":
             self.state.update(info=data, mode=data["mode"], blocked=None, closed=False, error=None)
+        elif kind in {"session.codex_host_access", "session.codex_vault_access"}:
+            # Both access changes retire the process behind this description.
+            self.state["info"] = None
         elif kind == "session.blocked":
             self.state["blocked"] = data
         elif kind == "session.closed":

@@ -145,6 +145,7 @@ The chat header shows the controls for the selected agent.
   propose a plan with the note editor disabled. Reopening the chat keeps its saved mode.
 - **Read-only** means Codex has read-only access. **Vault write** and **Project write** mean
   native write access is active in that protected vault or trusted project or worktree.
+  **Host approval** appears when Codex can ask to run a command with your account’s access.
 
 ### Review a Codex vault edit
 
@@ -168,6 +169,17 @@ vault. Once Codex confirms the sandbox, the header shows **Vault write**. Codex 
 edit files directly, without a VIKI review card. The choice is saved for this chat and starts
 off for other chats. To revoke it, open the chip and clear **Allow vault edits**. This stops
 any running turn and the next message resumes the chat read-only.
+
+### Approve a Codex host command
+
+In an ordinary registered vault, trusted project or ready worktree, open the Codex permission
+chip and select **Ask for host access**. Send the task, then review the working folder and
+command in the chat. Choose **Allow once** or **Deny**. An approved host command can use your
+OS account's GitHub sign-in, remote Git, Docker and development services.
+
+Clear **Ask for host access** to stop a running turn and return to the restricted defaults
+on the next send. The choice lasts while the chat is open. In a writable vault, your saved note mode returns.
+Choose **Manual** to review individual note saves.
 
 ### Send while a reply runs
 
@@ -715,11 +727,10 @@ bookmark does not follow it.
 
 ### Chat status and Outline
 
-In a chat that is not a Bot's or a thread's, the right panel's **Home** tab opens with the chat's
-status: needs you, working, done, failed or stopped. When it is known, it shows how long the turn
-has run, or how long ago it ended; a chat that needs you, a turn loaded from history and a turn
-that Claude Code started itself show no time. It also shows one line of what the chat asks, does
-or finished. **Outline** lists your prompts with a mark on a turn that changed files or asked you
+In an ordinary chat, the right panel's **Home** tab shows the chat's status and a line about what
+it asks, does, or finished. The status shows how long a live turn has run or how long ago it ended
+when that time is known. A completed Codex turn also shows its elapsed time when Codex reports
+it. **Outline** lists your prompts with a mark on a turn that changed files or asked you
 something. With more than six prompts it shows the newest five and **Show all** lists the rest.
 Select a prompt to scroll the chat to it. Earlier prompts load as you scroll up the chat.
 

@@ -58,7 +58,12 @@ function reduceEnvelope(
       return {
         ...base,
         info: envelope.data,
-        mode: envelope.data.mode,
+        // A reviewed host process reports its sandbox. It must not replace
+        // the chat's saved note policy when host access ends.
+        mode:
+          view.codexHostAccess?.root && envelope.data.mode === "read-only" && view.mode
+            ? view.mode
+            : envelope.data.mode,
         blocked: null,
         closed: false,
         error: null,
@@ -72,7 +77,9 @@ function reduceEnvelope(
           : {}),
       };
     case "session.codex_vault_access":
-      return { ...base, codexVaultAccess: envelope.data, mode: "read-only" };
+      return { ...base, info: null, codexVaultAccess: envelope.data, mode: "read-only" };
+    case "session.codex_host_access":
+      return { ...base, info: null, codexHostAccess: envelope.data };
     case "session.blocked":
       return { ...base, blocked: envelope.data };
     case "session.closed":
@@ -530,15 +537,20 @@ function applyToTurns(
       return streamed(turns, "text", item.data.block_id, item.data.text, true, null);
     case "thinking.delta":
       return streamed(turns, "thinking", item.data.block_id, item.data.text, false, null);
-    case "thinking.done":
-      return streamed(
-        turns,
-        "thinking",
-        item.data.block_id,
-        item.data.text,
-        true,
-        history ? null : item.data.duration_ms,
-      );
+    case "thinking.done": {
+      const { block_id, text, duration_ms } = item.data;
+      if (!text && duration_ms === null) {
+        const last = turns.at(-1);
+        if (!last) return turns;
+        const blocks = last.blocks.filter(
+          (block) => block.kind !== "thinking" || block.id !== block_id,
+        );
+        return blocks.length === last.blocks.length
+          ? turns
+          : replaceTurn(turns, turns.length - 1, { ...last, blocks });
+      }
+      return streamed(turns, "thinking", block_id, text, true, history ? null : duration_ms);
+    }
     case "tool.started": {
       const row: ToolRowView = {
         id: item.data.block_id,

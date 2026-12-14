@@ -6,6 +6,7 @@ import type {
   ArtifactResult,
   ArtifactStart,
   BackgroundShell,
+  CodexHostAccess,
   CodexVaultAccess,
   ErrorData,
   NativeRequest,
@@ -97,7 +98,7 @@ export interface Turn {
   status: "running" | TurnStatus;
   usage: Usage | null;
   durationMs: number;
-  /** Built from a history page (no durations, hooks or usage). */
+  /** Built from a history page. Codex can report a turn duration there. */
   history: boolean;
   /** True when this window holds only a cut copy of the turn's prompt: a `session.snapshot` item
    * the server cut at its bound (`src/viki_agent/conversations/stream_state.py`'s `original_bytes`, absent from the frozen
@@ -150,6 +151,7 @@ export interface SessionView {
   codexModel?: string | null;
   codexEffort?: string | null;
   codexVaultAccess?: CodexVaultAccess;
+  codexHostAccess?: CodexHostAccess;
   generation: string | null;
   requestId: string | null;
   synced: boolean;

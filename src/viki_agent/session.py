@@ -80,6 +80,7 @@ from viki_agent.events import (
     AgentProvider,
     BackgroundChanged,
     CodeCopy,
+    CodexHostAccess,
     CodexVaultAccess,
     Error,
     Event,
@@ -408,6 +409,16 @@ _EXCERPT_REASONS: Mapping[str, DispatchReason] = {
 }
 
 
+@dataclass(frozen=True)
+class CodexHostScope:
+    cwd: Path
+    workspace_id: str
+    workspace_identity: str
+    policy_revision: int
+    folder_identity: str
+    worktree_id: str | None
+
+
 class SessionActor:
     def __init__(
         self,
@@ -445,6 +456,7 @@ class SessionActor:
         codex_vault_mode: str | None = None,
         codex_vault_identity: Callable[[], str | None] | None = None,
         codex_vault_write: str | None = None,
+        codex_host_scope: Callable[[str], Awaitable[CodexHostScope]] | None = None,
     ) -> None:
         self.session_id = session_id
         self.provider: AgentProvider = provider
@@ -453,6 +465,8 @@ class SessionActor:
         self.codex_vault_mode = codex_vault_mode
         self._codex_vault_identity = codex_vault_identity
         self._codex_vault_write = codex_vault_write
+        self._codex_host_scope = codex_host_scope
+        self._codex_host_grant: CodexHostScope | None = None
         # The Claude account this chat was created with ("default" or an account id), or None;
         # kept here, not in the launch, like `_agent_cli`. Only a new launch reads it: a resume
         # or fork runs on the home holding its transcript (`_account_resolver`).
@@ -1692,7 +1706,7 @@ class SessionActor:
         """Change the next turn's note policy. Tool capabilities belong to a single process."""
         async with self._lock:
             self._guard(expected_generation, current)
-            if self.codex_vault_mode is None:
+            if self.codex_vault_mode is None or self._codex_host_grant is not None:
                 return "invalid_command"
             if mode not in VAULT_MODES:
                 return "invalid_mode"
@@ -1761,6 +1775,55 @@ class SessionActor:
             if was_busy:
                 self._emit(TurnDone(status="cancelled", usage=Usage()))
             self._emit(CodexVaultAccess(enabled=allow, active=False))
+            return None
+
+    def codex_host_access(self) -> CodexHostAccess | None:
+        if self._codex_host_scope is None:
+            return None
+        grant = self._codex_host_grant
+        return CodexHostAccess(root=str(grant.cwd) if grant is not None else None)
+
+    async def _require_codex_host(self, grant: CodexHostScope, cwd: Path) -> None:
+        if (
+            self._codex_host_scope is None
+            or cwd != grant.cwd
+            or await self._codex_host_scope(self.session_id) != grant
+            or self._codex_host_grant != grant
+        ):
+            raise StartError("bad_request", "This Codex chat's host access scope has changed.")
+
+    async def set_codex_host_access(
+        self,
+        allow: bool,
+        *,
+        expected_generation: str,
+        current: Callable[[], bool],
+    ) -> str | None:
+        async with self._lock:
+            self._guard(expected_generation, current)
+            if self._codex_host_scope is None:
+                return "invalid_command"
+            if allow == (self._codex_host_grant is not None):
+                return None
+            grant = None
+            if allow:
+                if self.busy:
+                    return "turn_running"
+                try:
+                    grant = await self._codex_host_scope(self.session_id)
+                except StartError:
+                    return "root_unavailable"
+                self._guard(expected_generation, current)
+            was_busy = self.busy
+            self._codex_host_grant = None
+            self._configuration_revision += 1
+            await self._retire(finish_cleanup=True)
+            self._guard(expected_generation, current)
+            self.started = None
+            self._codex_host_grant = grant
+            if was_busy:
+                self._emit(TurnDone(status="cancelled", usage=Usage()))
+            self._emit(CodexHostAccess(root=str(grant.cwd) if grant is not None else None))
             return None
 
     def set_effort(
@@ -1940,7 +2003,12 @@ class SessionActor:
         """Forget the process; the next one resumes the transcript once anything was sent. Each
         steer still waiting ends dropped here, and a background count above 0 drops to 0, since
         the gone driver's events no longer count."""
+        had_driver = self._driver is not None
         self._driver = self._token = None
+        if had_driver and self._codex_host_grant is not None:
+            self.started = None
+            self._codex_host_grant = None
+            self._emit(CodexHostAccess(root=None))
         if self.started is not None and self.started.mode == "vault-write":
             self.started = None
             if self._codex_vault_write is not None and (access := self.codex_vault_access()):
@@ -2465,6 +2533,7 @@ class SessionManager:
         vault_tools: VaultEditTools | None = None,
         vault_mode: str | None = None,
         vault_identity: Callable[[], str | None] | None = None,
+        host_scope: Callable[[str], Awaitable[CodexHostScope]] | None = None,
     ) -> SessionActor:
         """Attach a committed Codex binding with its own admitted root and driver."""
         session_id = binding["session_id"]
@@ -2480,15 +2549,21 @@ class SessionManager:
             record = self._state.store.codex_session(session_id)
             if record is None or launch.cwd is None:
                 raise StartError("bad_request", "This Codex chat is unavailable.")
+            cwd = launch.cwd
             cli = find_codex_cli()
             if cli is None:
                 raise StartError("bad_request", "Install Codex CLI and check Settings › Providers.")
             model, effort = self._state.store.codex_preferences(session_id)
             identity = record["vault_write_identity"]
+            grant = codex_actor._codex_host_grant
 
             def check_vault() -> None:
                 assert identity is not None
                 codex_actor._require_codex_vault(identity)
+
+            async def check_host() -> None:
+                assert grant is not None
+                await codex_actor._require_codex_host(grant, cwd)
 
             return CodexDriver(
                 cli,
@@ -2503,6 +2578,7 @@ class SessionManager:
                 vault_tools=vault_tools,
                 vault_mode=codex_actor.codex_vault_mode,
                 check_vault=check_vault if identity is not None else None,
+                check_host=check_host if grant is not None else None,
             )
 
         async def check_root(target: str) -> None:
@@ -2529,6 +2605,7 @@ class SessionManager:
             codex_vault_mode=vault_mode,
             codex_vault_identity=vault_identity,
             codex_vault_write=binding["vault_write_identity"],
+            codex_host_scope=host_scope,
         )
         codex_actor._observer = self._observer
         self._actors[session_id] = codex_actor

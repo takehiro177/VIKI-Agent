@@ -73,8 +73,10 @@ type NativeKind = "tool" | "plan" | "question";
 
 function nativeKind(item: NativeDecision): NativeKind {
   if (item.kind === "question") return "question";
-  const vaultEdit = item.card.kind === "permission" && item.card.data.vault_edit;
-  return item.inline || vaultEdit ? "tool" : "plan";
+  const reviewInChat =
+    item.card.kind === "permission" &&
+    (item.card.data.vault_edit || item.card.data.host_command !== undefined);
+  return item.inline || reviewInChat ? "tool" : "plan";
 }
 
 /** One clipped line naming the request, in the request's own words: hidden characters are written

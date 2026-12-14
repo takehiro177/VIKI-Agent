@@ -2795,7 +2795,7 @@ export function App({
   const [skillsVisit, setSkillsVisit] = useState(0);
   const attemptedForks = useRef(new Set<string>());
   const sendingKeys = useRef(new Set<string>());
-  const [vaultAccessPending, setVaultAccessPending] = useState<ReadonlySet<string>>(
+  const [codexAccessPending, setCodexAccessPending] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   // Editor keys whose task split (BotTaskSplit) is still starting its threads: that composer
@@ -7256,7 +7256,7 @@ export function App({
 
   function codexSendBlocked(key: string, hasImages: boolean): string | undefined {
     if (!codexWorkspaceReady) return t("codex.send.workspace_unavailable");
-    if (vaultAccessPending.has(key)) return t("codex.access.vault_write_pending");
+    if (codexAccessPending.has(key)) return t("codex.access.change_pending");
     if (hasImages) return t("codex.send.text_only");
     if (codexAccount.status?.state !== "ready" || codexAccount.status.login_pending)
       return t("codex.send.account_required");
@@ -7271,13 +7271,14 @@ export function App({
     viki.actions.newSession(key, pick?.model ?? null, "codex", pick?.effort);
   }
 
-  async function changeCodexVaultAccess(
+  async function changeCodexAccess(
     key: string,
     isDraft: boolean,
-    choice: boolean | ModeChoice,
+    change: { kind: "vault" | "host"; allow: boolean } | { kind: "mode"; mode: ModeChoice },
   ) {
-    if (sendingKeys.current.has(key) || vaultAccessPending.has(key)) return;
-    setVaultAccessPending((current) => new Set(current).add(key));
+    const revoking = change.kind !== "mode" && !change.allow;
+    if ((!revoking && sendingKeys.current.has(key)) || codexAccessPending.has(key)) return;
+    setCodexAccessPending((current) => new Set(current).add(key));
     setSendRefusals((current) => ({ ...current, [key]: null }));
     try {
       if (isDraft) {
@@ -7288,18 +7289,26 @@ export function App({
       }
       const ready = await viki.actions.prepareTarget(key);
       const result = ready
-        ? await (typeof choice === "boolean"
-            ? viki.actions.setVaultEdits(key, choice)
-            : viki.actions.setMode(key, choice))
+        ? await (change.kind === "mode"
+            ? viki.actions.setMode(key, change.mode)
+            : change.kind === "vault"
+              ? viki.actions.setVaultEdits(key, change.allow)
+              : viki.actions.setHostAccess(key, change.allow))
         : null;
       if (result !== "applied") {
         setSendRefusals((current) => ({
           ...current,
-          [key]: t("codex.access.vault_write_change_failed"),
+          [key]: t(
+            change.kind === "host"
+              ? "codex.access.host_change_failed"
+              : change.kind === "mode"
+                ? "chat.agent.mode_failed"
+                : "codex.access.vault_write_change_failed",
+          ),
         }));
       }
     } finally {
-      setVaultAccessPending((current) => {
+      setCodexAccessPending((current) => {
         const next = new Set(current);
         next.delete(key);
         return next;
@@ -10108,7 +10117,7 @@ export function App({
             : {})}
           {...(noteRequest.ref ? { initialRef: noteRequest.ref } : {})}
           {...(noteRequest.draft && writeScope ? { initialDraft: noteRequest.draft } : {})}
-          {...(excerpts
+          {...(excerpts && !nextAgents.has(editorKey)
             ? {
                 onAttachExcerpt: (part) =>
                   setEditorExcerpts(editorKey, (parts) => withExcerpt(parts, part)),
@@ -12316,7 +12325,11 @@ export function App({
         }
         connectors={
           <ConnectorsTab
-            key={selectedCodex ? selectedView?.mode : undefined}
+            key={
+              selectedCodex
+                ? JSON.stringify([selectedView?.mode, selectedView?.codexHostAccess?.root])
+                : undefined
+            }
             codex={selectedCodex && railThreadId === null}
             manage={
               selectedCodex && railThreadId === null ? (
@@ -12775,26 +12788,29 @@ export function App({
     const place = chatPlace(id ?? (selected ? newEditorId : null));
     const inProject = place?.kind === "main" || place?.kind === "worktree";
     const writableVault = writeScope !== null && !inProject;
-    const draftKey =
-      id === null &&
-      selected &&
-      selectedIdState === null &&
-      codexWorkspaceReady &&
-      activeVault?.persistent &&
-      activeVault.policy === "protected" &&
-      !inProject &&
-      !roots.roots.has(newEditorId)
-        ? newEditorId
-        : null;
+    const draft = id === null && selected && selectedIdState === null && codexWorkspaceReady;
+    const draftRoot = draft ? roots.roots.get(newEditorId) : undefined;
+    const projectDraft =
+      inProject && draftRoot !== undefined && !draftRoot.additional_workspace_ids?.length;
+    const vaultPolicy = draft && !draftRoot && activeVault?.persistent ? activeVault.policy : null;
     const vaultAccess = trailView?.codexVaultAccess;
-    const vaultControlKey = vaultAccess ? id : draftKey;
+    const hostAccess = trailView?.codexHostAccess;
+    const kind =
+      vaultAccess || vaultPolicy === "protected"
+        ? "vault"
+        : hostAccess || projectDraft || vaultPolicy === "ordinary"
+          ? "host"
+          : undefined;
+    const controlKey = draft ? newEditorId : id;
+    const hostRoot = hostAccess?.root;
+    const accessEnabled = kind === "vault" ? (vaultAccess?.enabled ?? false) : Boolean(hostRoot);
     const codexAccess = vaultAccess?.active
       ? "vault-write"
       : vaultAccess?.enabled
         ? "vault-write-pending"
-        : trailView?.mode === "workspace-write"
+        : trailView?.mode === "workspace-write" || projectDraft || (inProject && hostAccess)
           ? "workspace-write"
-          : writableVault
+          : writableVault && !hostRoot && !vaultAccess
             ? trailView?.info && !trailView.info.vault_edits && trailView.info.mode !== "plan"
               ? "vault-edits-unavailable"
               : "vault-edits"
@@ -12818,27 +12834,29 @@ export function App({
           (binding !== undefined && binding !== "unbound") ||
           (noteMode &&
             (appSnapshot.status !== "open" ||
-              vaultAccessPending.has(id ?? newEditorId) ||
+              codexAccessPending.has(id ?? newEditorId) ||
               (id !== null && (!trailView?.synced || trailView.closed)) ||
               trailView?.turns.at(-1)?.status === "running"))
         }
         codexAccess={codex ? codexAccess : undefined}
-        vaultAccessControl={
-          codex && vaultControlKey !== null
+        codexAccessControl={
+          codex && kind && controlKey !== null
             ? {
-                enabled: vaultAccess?.enabled ?? false,
+                kind,
+                enabled: accessEnabled,
+                ...(hostRoot ? { root: hostRoot } : {}),
                 disabled:
                   appSnapshot.status !== "open" ||
-                  vaultAccessPending.has(vaultControlKey) ||
+                  codexAccessPending.has(controlKey) ||
                   (id !== null && (!trailView?.synced || trailView.closed)) ||
-                  (!vaultAccess?.enabled && trailView?.turns.at(-1)?.status === "running"),
-                onChange: (allow) =>
-                  void changeCodexVaultAccess(vaultControlKey, draftKey !== null, allow),
+                  (!accessEnabled && trailView?.turns.at(-1)?.status === "running"),
+                onChange: (allow) => void changeCodexAccess(controlKey, draft, { kind, allow }),
               }
             : undefined
         }
         onMode={(mode) => {
-          if (noteMode) void changeCodexVaultAccess(id ?? newEditorId, id === null, mode);
+          if (noteMode)
+            void changeCodexAccess(id ?? newEditorId, id === null, { kind: "mode", mode });
           else if (id !== null) void viki.actions.setMode(id, mode);
         }}
         {...(tools ? { tools } : {})}
@@ -13195,11 +13213,17 @@ export function App({
     const runningComposer = selectedView?.turns.at(-1)?.status === "running";
     const composerActivity = activityFor(selectedView, codex);
     const lastPrompt = selectedView ? lastUserText(selectedView) : "";
-    const commands = selectedView?.info ? menuCommands(selectedView.info.commands) : [];
+    // Until Send opens the destination, the selected session still belongs to the source.
+    const commands =
+      !switchingTo && selectedView?.info ? menuCommands(selectedView.info.commands) : [];
     const hasHistoryTurn = selectedView?.turns.some((turn) => turn.history) ?? false;
     const resumedHere = selectedView?.turns.some((turn) => !turn.history) ?? false;
     const excerptParts = excerptsByEditor[key] ?? [];
     const hasImages = Boolean(editor?.attachments.length);
+    const switchBlockedReason =
+      switchingTo && (hasImages || excerptParts.length || editor?.text.startsWith("/"))
+        ? t("chat.agent.text_only")
+        : undefined;
     const codexBlocked = codex ? codexSendBlocked(key, hasImages) : undefined;
     const {
       models: codexModels,
@@ -13384,7 +13408,7 @@ export function App({
         ) : null}
         {switchingTo && (
           <div className="agent-switch-note" role="status">
-            {tf("chat.agent.next", { agent: t(`chat.agent.${switchingTo}`) })}
+            {switchBlockedReason ?? tf("chat.agent.next", { agent: agentLabel(switchingTo) })}
           </div>
         )}
         <SessionMediaComposer
@@ -13471,8 +13495,9 @@ export function App({
             : {})}
           attachments={editor?.attachments ?? []}
           onAttachments={(attachments) => editors.attach(editorKey, attachments)}
-          destinationLabel={(connections) =>
-            codex
+          destinationLabel={(connections) => {
+            if (switchingTo) return agentLabel(switchingTo);
+            return codex
               ? [
                   agentLabel("codex"),
                   codexModels.find((item) => item.value === codexModel)?.label ?? codexModel,
@@ -13482,16 +13507,17 @@ export function App({
                   .join(" · ")
               : selectedId
                 ? `Claude${selectedView?.info?.model ? ` · ${modelLabel(selectedView.info.model, null, connections, t("profiles.model.connected"))}` : ""} · "${headerTitle}"`
-                : "Claude · New conversation"
-          }
+                : "Claude · New conversation";
+          }}
           blockedReason={
+            switchBlockedReason ??
             codexBlocked ??
             composerBlockedReason(editor) ??
             (splitRunning || switching.has(editorKey) ? "Sending…" : undefined)
           }
           key={editorKey}
           running={runningComposer}
-          steer={Boolean(selectedId) && !forkArmed && !codex}
+          steer={Boolean(selectedId) && !forkArmed && !codex && !switchingTo}
           activity={composerActivity}
           quietWhenIdle={!selectedView && binding === "unbound"}
           editorKey={editorKey}
@@ -13501,6 +13527,7 @@ export function App({
           onSelection={(start, end) => editors.setSelection(editorKey, start, end)}
           submitDisabled={Boolean(
             modelReviewRequired ||
+              switchBlockedReason ||
               codexBlocked ||
               splitRunning ||
               editor?.submitting ||
@@ -13508,7 +13535,7 @@ export function App({
               editor?.conflictRevision != null,
           )}
           onSend={(text) => handleSend(text, editorKey, selectedId)}
-          {...(!codex && vaultKnowledgeApi && writeScope
+          {...(!switchingTo && !codex && vaultKnowledgeApi && writeScope
             ? { keepInVault: { api: vaultKnowledgeApi, ...writeScope } }
             : {})}
           onStop={() => {
@@ -13519,12 +13546,13 @@ export function App({
           {...(excerpts && activeWorkspaceId
             ? {
                 excerpts: excerptParts,
+                excerptAgent: switchingTo ? null : agent,
                 onExcerptsChange: (parts) => setEditorExcerpts(editorKey, parts),
                 excerptApi: excerpts,
                 excerptWorkspaceId: activeWorkspaceId,
               }
             : {})}
-          {...(!codex && inventoryApi && mcpServersApi
+          {...(!switchingTo && !codex && inventoryApi && mcpServersApi
             ? {
                 mcpControl: (
                   <McpServersButton
@@ -13544,7 +13572,7 @@ export function App({
                 },
               }
             : {})}
-          {...(selectedId && selectedView && selectedView.contextPercent !== null
+          {...(!switchingTo && selectedId && selectedView && selectedView.contextPercent !== null
             ? {
                 contextControl: (
                   <ContextMeter

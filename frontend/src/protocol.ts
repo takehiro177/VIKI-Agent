@@ -270,7 +270,7 @@ export interface ThinkingDeltaData {
 export interface ThinkingDoneData {
   block_id: string;
   text: string;
-  duration_ms: number;
+  duration_ms: number | null;
 }
 export interface ArtifactStart {
   artifact_id: string;
@@ -353,6 +353,7 @@ export interface PermissionRequestedData {
   agent: string;
   plan: string;
   vault_edit?: VaultEditPreview;
+  host_command?: string;
 }
 export interface VaultEditPreview {
   old_text: string | null;
@@ -439,12 +440,17 @@ export interface CodexVaultAccess {
   active: boolean;
 }
 
+export interface CodexHostAccess {
+  root: string | null;
+}
+
 export interface EventMap {
   "session.open.refused": SessionOpenRefusedData;
   "session.started": SessionStartedData;
   "session.blocked": SessionBlockedData;
   "session.closed": SessionClosedData;
   "session.codex_vault_access": CodexVaultAccess;
+  "session.codex_host_access": CodexHostAccess;
   "user.message": UserMessageData;
   "turn.started": TurnStartedData;
   "text.delta": TextDeltaData;
@@ -547,6 +553,7 @@ export interface SessionSynced {
     effort?: string | null;
     mode?: "auto" | "default" | "manual" | "acceptEdits" | "plan";
     vault_access?: CodexVaultAccess;
+    host_access?: CodexHostAccess;
   };
 }
 
@@ -665,6 +672,13 @@ export type ClientMessage =
     }
   | {
       type: "session.set_vault_edits";
+      session_id: string;
+      generation: string;
+      command_id: string;
+      allow: boolean;
+    }
+  | {
+      type: "session.set_host_access";
       session_id: string;
       generation: string;
       command_id: string;
