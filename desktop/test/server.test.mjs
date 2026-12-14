@@ -395,6 +395,17 @@ test("a server that exits right away reports its code once", async (t) => {
   assert.deepEqual(exits, [{ code: 1, signal: null }]);
 });
 
+/** Reap a stubborn fixture after a failed stop assertion so the test runner can exit.
+ * @param {number} pid
+ */
+function reapFixture(pid) {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
+
 test("stop() kills a server that ignores stdin ending, after its grace period, and reports exit once", async (t) => {
   const { exits, onOpen, onClose, onExit, ...args } = {
     ...fakeServerArgs(t, "stubborn"),
@@ -402,7 +413,11 @@ test("stop() kills a server that ignores stdin ending, after its grace period, a
   };
   const server = startServer({ ...args, onOpen, onClose, onExit, stopGraceMs: 50 });
   t.after(() => server.stop());
-  await waitFor(() => existsSync(args.logPath)); // the child has actually started
+  await waitFor(() => readLog(args.logPath).length > 0);
+  const [{ pid }] = readLog(args.logPath);
+  t.after(() => {
+    if (exits.length === 0) reapFixture(pid);
+  });
 
   const stoppedAt = Date.now();
   server.stop();
@@ -421,14 +436,8 @@ test("stop() ends the whole process tree behind the direct child, not just it", 
   t.after(() => server.stop());
   const { parent, leaf } = await readPids(pidFile);
   t.after(() => {
-    // A broken kill must fail this test, not hang the run on two stubborn processes.
-    for (const pid of [parent, leaf]) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
-    }
+    reapFixture(leaf);
+    reapFixture(parent);
   });
   await waitFor(() => isAlive(parent) && isAlive(leaf)); // both actually running
 
