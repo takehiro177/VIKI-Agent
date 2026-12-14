@@ -17,10 +17,10 @@
  *   lands while one is still running is simply skipped, not queued; the next trigger tries again.
  *   `open()` carries no such guard — it always runs, concurrently with whatever plain read happens
  *   to be going.
- * - A failed read clears stale suggestions. Chat remains usable and can re-check on request.
+ * - A failed read clears stale suggestions. The draft stays editable while the user retries.
  * - Pending feedback hides just its target in the latest server view. On failure, removing
- *   that filter restores the item in order if it still exists. An older read or feedback
- *   response cannot replace a newer confirmed view.
+ *   that filter restores the item in order if it still exists. A confirmed dismissal hides
+ *   only that episode in reads already in flight. The next fresh view is authoritative.
  * - `observe()` never throws and is never retried; a "shown" key already posted for the view
  *   currently on screen is dropped, and the de-dup resets the moment a new view replaces it.
  * - No timer runs while `visible` is false. Becoming visible (including already being visible at
@@ -36,6 +36,8 @@ import {
   type FeedbackReason,
   type FeedbackValue,
   type ItemView,
+  LAUNCHER_LEVELS,
+  type LauncherLevel,
   type LauncherView,
   type ObserveEvent,
 } from "../clients/decisionLoop/types";
@@ -52,6 +54,33 @@ export interface UseDecisionLauncherOptions {
 
 /** `feedback()`'s own target: a shown item by its key, or a held-back row by its episode. */
 export type FeedbackTarget = { item_key: string } | { episode_id: string };
+
+interface HiddenItem {
+  target: FeedbackTarget;
+  /** Last request that could have read this episode before feedback committed. */
+  through?: number;
+}
+
+function matches(item: ItemView, target: FeedbackTarget): boolean {
+  return "item_key" in target
+    ? item.item_key === target.item_key
+    : item.episode_id === target.episode_id;
+}
+
+/** Keep the ring and counts consistent with the filtered list (wire.launcher_view). */
+function visibleItems(view: LauncherView, hidden: HiddenItem[]): LauncherView {
+  const items = view.items.filter((item) => !hidden.some((row) => matches(item, row.target)));
+  if (items.length === view.items.length) return view;
+  let level: LauncherLevel = "idle";
+  let count = 0;
+  for (const item of items) {
+    if (item.level === "silent") continue;
+    if (item.level !== "list") count++;
+    const next = item.level === "badge" && item.kind === "ask" ? "question" : item.level;
+    if (LAUNCHER_LEVELS.indexOf(next) > LAUNCHER_LEVELS.indexOf(level)) level = next;
+  }
+  return { ...view, items, level, count, open: items.length };
+}
 
 export interface UseDecisionLauncherResult {
   /** The latest applied view, or `null` while loading initially or after a failed read. */
@@ -82,20 +111,14 @@ export function useDecisionLauncher(
   const { visible } = options;
 
   const [received, setReceived] = useState<LauncherView | null>(null);
-  const [pending, setPending] = useState<FeedbackTarget[]>([]);
+  const [hidden, setHidden] = useState<HiddenItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
 
-  const view = useMemo(() => {
-    if (!received || !pending.length) return received;
-    const hidden = (item: ItemView) =>
-      pending.some((target) =>
-        "item_key" in target
-          ? item.item_key === target.item_key
-          : item.episode_id === target.episode_id,
-      );
-    return { ...received, items: received.items.filter((item) => !hidden(item)) };
-  }, [received, pending]);
+  const view = useMemo(
+    () => (received && hidden.length ? visibleItems(received, hidden) : received),
+    [received, hidden],
+  );
 
   const isMountedRef = useRef(true);
   // Reads and feedback share request order, so an old poll can't undo feedback.
@@ -115,6 +138,7 @@ export function useDecisionLauncher(
       if (seq < appliedRef.current) return;
       appliedRef.current = seq;
       setReceived(next);
+      setHidden((rows) => rows.filter((row) => row.through === undefined || seq <= row.through));
       setError(error);
       shownRef.current = new Set();
     },
@@ -164,7 +188,9 @@ export function useDecisionLauncher(
       reason?: FeedbackReason,
     ): Promise<void> => {
       const mySeq = ++seqRef.current;
-      setPending((current) => [...current, target]);
+      const entry = { target };
+      const episode = received?.items.find((item) => matches(item, target))?.episode_id;
+      setHidden((rows) => [...rows, entry]);
 
       const body: FeedbackBody =
         "item_key" in target
@@ -183,18 +209,32 @@ export function useDecisionLauncher(
               source: "launcher",
             };
 
+      let confirmed: HiddenItem | undefined;
       try {
         const result = await api.feedback(body);
         if (!isMountedRef.current) return;
+        // Another request may already have read the old list, in either response order.
+        // A useful label can leave an item open, so only hide a confirmed removal.
+        if (
+          episode &&
+          seqRef.current > mySeq &&
+          !result.items.some((item) => item.episode_id === episode)
+        ) {
+          confirmed = { target: { episode_id: episode }, through: seqRef.current };
+        }
         applyView(mySeq, result);
       } catch (err) {
         if (!isMountedRef.current) return;
         setError(codeOf(err));
       } finally {
-        if (isMountedRef.current) setPending((current) => current.filter((row) => row !== target));
+        if (isMountedRef.current)
+          setHidden((rows) => {
+            const rest = rows.filter((row) => row !== entry);
+            return confirmed ? [...rest, confirmed] : rest;
+          });
       }
     },
-    [api, applyView],
+    [api, applyView, received],
   );
 
   const observe = useCallback(

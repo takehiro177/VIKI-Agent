@@ -360,6 +360,59 @@ test("an older poll cannot undo successful feedback", async () => {
   expect(result.current.view).toEqual(after);
 });
 
+test.each(["poll", "feedback"])(
+  "an overlapping poll preserves a dismissal when %s responds first",
+  async (first) => {
+    const { api, launcherQ, feedbackQ } = createMockApi();
+    const { result } = renderHook(() => useDecisionLauncher(api, { visible: true }));
+    const a = item("a");
+    const b = item("b");
+    const c = item("c", { level: "list" });
+    launcherQ.next().resolve(launcherView({ items: [a, b] }));
+    await settle();
+
+    act(() => {
+      result.current.feedback({ item_key: "b" }, "later");
+      result.current.refresh();
+    });
+    const poll = () =>
+      launcherQ.next().resolve(launcherView({ items: [a, b, c], open: 3, count: 2 }));
+    const feedback = () =>
+      feedbackQ.next().resolve(launcherView({ items: [a], open: 1, count: 1 }));
+    if (first === "poll") poll();
+    else feedback();
+    await settle();
+    if (first === "poll") feedback();
+    else poll();
+    await settle();
+    expect(result.current.view).toMatchObject({ items: [a, c], level: "badge", open: 2, count: 1 });
+
+    // A later request is authoritative. "Later" can expire and show the same item again.
+    act(() => result.current.refresh());
+    const restored = launcherView({ items: [a, b, c], open: 3, count: 2 });
+    launcherQ.next().resolve(restored);
+    await settle();
+    expect(result.current.view).toEqual(restored);
+  },
+);
+
+test("a dismissal cannot hide a replacement episode with the same item key", async () => {
+  const { api, launcherQ, openQ, feedbackQ } = createMockApi();
+  const { result } = renderHook(() => useDecisionLauncher(api, { visible: true }));
+  launcherQ.next().resolve(launcherView({ items: [item("a")] }));
+  await settle();
+  act(() => {
+    result.current.feedback({ item_key: "a" }, "later");
+    result.current.open();
+  });
+  const next = launcherView({ items: [item("a", { episode_id: "replacement" })] });
+  openQ.next().resolve(next);
+  await settle();
+  feedbackQ.next().resolve(launcherView());
+  await settle();
+  expect(result.current.view).toEqual(next);
+});
+
 test("failed feedback restores the original order even if the request fails immediately", async () => {
   const { api, launcherQ } = createMockApi();
   api.feedback = vi.fn().mockRejectedValue(new DecisionLoopApiError("busy", 429));
