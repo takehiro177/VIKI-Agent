@@ -238,6 +238,34 @@ test("opening the launcher re-checks behind the loading kit, then lists every it
   });
 });
 
+test("a late workspace listing keeps a launcher draft in the same active workspace", async () => {
+  const shell = fakeShellApi({ settings: readySettings() });
+  const read = shell.workspaces;
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  shell.workspaces = async () => {
+    await wait;
+    return read();
+  };
+  const api = createFakeDecisionLoopApi();
+  api.fail("launcher", "unavailable");
+  api.fail("openLauncher", "unavailable");
+  mount({ decisionApi: api, shell });
+  await settled();
+  const dialog = await openPanel();
+  const box = dialog.getByRole("textbox", { name: "Message VIKI" });
+  fireEvent.change(box, { target: { value: "What do you watch?" } });
+  release();
+  await settled();
+  const current = within(screen.getByRole("dialog", { name: "VIKI" }));
+  const draft = current.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" });
+  expect(draft.value).toBe("What do you watch?");
+  await click(current.getByRole("button", { name: "Retry" }));
+  expect(draft.value).toBe("What do you watch?");
+});
+
 test("a failed Decision read leaves the draft box available and Retry rechecks the panel", async () => {
   const api = createFakeDecisionLoopApi();
   api.fail("launcher", "unavailable");

@@ -7720,7 +7720,11 @@ export function App({
   const [launcherNotice, setLauncherNotice] = useState<string | null>(null);
   const [vikiStarted, setVikiStarted] = useState("");
   const vikiStartedIds = useMemo(() => new Set(vikiStarted.split(" ")), [vikiStarted]);
-  const launcherThread = useDecisionChat(shellSnapshot.workspaces?.active_id ?? "scratch");
+  // Capabilities identify the active workspace before the listing arrives. Using a temporary
+  // key in between would remount Message VIKI and discard a question typed during startup.
+  const launcherThread = useDecisionChat(
+    shellSnapshot.workspaces?.active_id ?? activeWorkspaceId ?? "scratch",
+  );
   const launcherVoice = useHandsFree({
     dictationApi,
     view: launcherThread.voiceView,
