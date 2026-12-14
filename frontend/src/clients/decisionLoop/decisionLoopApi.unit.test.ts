@@ -540,6 +540,33 @@ describe("Decision API routes: method, path, body and parser", () => {
 });
 
 describe("Decision API response limits and shape", () => {
+  it("reads a full launcher of escaped drafts on polling, opening and feedback", async () => {
+    const draft = { type: "draft_new", label: "Draft", primary: true, text: '"'.repeat(4_000) };
+    const items = Array.from({ length: 50 }, (_, index) => ({
+      ...EXAMPLES.launcher.items[0],
+      item_key: index.toString(16).padStart(64, "0"),
+      actions: [draft],
+    }));
+    const view = { ...EXAMPLES.launcher, items, open: items.length };
+    expect(JSON.stringify(view).length).toBeGreaterThan(256 * 1024);
+    const feedback: FeedbackBody = {
+      item_key: ITEM_KEY,
+      episode_id: null,
+      value: "useful",
+      reason: null,
+      source: "launcher",
+    };
+    expect((await setup(reply(view)).api.launcher()).items).toEqual(items);
+    expect((await setup(reply(view)).api.openLauncher()).items).toEqual(items);
+    expect((await setup(reply(view)).api.feedback(feedback)).items).toEqual(items);
+  });
+
+  it("rejects even a valid launcher over 4 MiB", async () => {
+    const oversized = new Response(" ".repeat(4 << 20) + JSON.stringify(EXAMPLES.launcher));
+    const failure = await asError(setup(oversized).api.launcher());
+    expect(failure.code).toBe("invalid_response");
+  });
+
   it("rejects a success body over the 256 KiB cap as invalid_response", async () => {
     const { api } = setup(reply({ padding: "x".repeat(300_000) }));
     const failure = await asError(api.page());
@@ -676,6 +703,24 @@ describe("Decision API data cancellation and busy responses", () => {
 });
 
 describe("Decision API timeout and abort", () => {
+  it.each(["cancelled", "timeout"])("keeps %s while reading the page body", async (code) => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const api = createDecisionLoopApi("tok", async (_url, init) => {
+      const body = new ReadableStream({
+        start(stream) {
+          init?.signal?.addEventListener("abort", () => stream.error(new Error("aborted")));
+        },
+      });
+      return new Response(body);
+    });
+    const pending = asError(api.page(controller.signal));
+    await vi.advanceTimersByTimeAsync(0);
+    if (code === "timeout") await vi.advanceTimersByTimeAsync(15_000);
+    else controller.abort();
+    expect(await pending).toMatchObject({ code, status: 0 });
+  });
+
   it("aborts a read at 15 s, not before, with a timeout code", async () => {
     vi.useFakeTimers();
     let failure: DecisionLoopApiError | undefined;

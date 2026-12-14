@@ -72,7 +72,9 @@ class TempFolder:
             if self._released:
                 return
             self._released = True
-        _remove(self.path)
+            # Exit and close can race on different workers. Neither should report that
+            # cleanup is complete while the other is still removing this folder.
+            _remove(self.path)
 
 
 class SessionTemp:

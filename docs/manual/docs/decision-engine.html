@@ -167,15 +167,17 @@ automation: it needs an awake host and an open window, but does not need JEV to 
 has arrived. <a href="bots.html#from-a-card-to-automatic-work">Bots</a> explains the difference between scheduled
 and Decision-started runs.</p>
 </section><section class="manual-section" aria-labelledby="the-launcher"><h2 id="the-launcher"><span class="section-number" aria-hidden="true">05</span>The launcher</h2>
-<p>VIKI&#x27;s launcher is the circle that floats over the window.</p>
-<ul class="label-list">
-<li><strong class="label-term">Move it</strong><div class="label-body">drag it anywhere, or move it with <code>Alt</code>+arrow keys. Reset it with <code>Home</code>.</div></li>
-<li><strong class="label-term">Open the panel</strong><div class="label-body">select it, or press <code>Alt</code>+<code>V</code> from anywhere in the window while no other
-dialog is open.</div></li>
-<li><strong class="label-term">Close the panel</strong><div class="label-body"><code>Esc</code> closes it again and returns focus to the launcher. When <code>Alt</code>+<code>V</code>
-opened it, focus returns to wherever you were.</div></li>
-<li><strong class="label-term">Resize the panel</strong><div class="label-body">drag its outer edges. Double-click an edge, or press <code>Enter</code> on it, to
-restore that side&#x27;s default. The size is kept.</div></li>
+<p>VIKI&#x27;s launcher is the circle that floats over the window. In a small window it sits in
+the top left of the header. Widen the window to return it to its floating position.</p>
+<ul>
+<li><strong>Move the launcher</strong> by dragging it or pressing <code>Alt</code>+arrow keys. A drag saves the position
+when you release it. Press <code>Home</code> to reset it.</li>
+<li><strong>Open the panel</strong> by selecting the launcher or pressing <code>Alt</code>+<code>V</code> while no other dialog is open.</li>
+<li><strong>Close the panel</strong> with <strong>Close Decision</strong> in its top corner or with <code>Esc</code>. Focus returns to the
+launcher, or to wherever you were if you opened it with <code>Alt</code>+<code>V</code>.</li>
+<li><strong>Resize the panel</strong> by dragging its outer edges. Double-click an edge or press <code>Enter</code> on
+it to restore that side&#x27;s default. The panel fills a small window and returns to its saved
+size when there&#x27;s room, including when you change the appearance scale.</li>
 </ul>
 <p>The launcher&#x27;s ring shows what&#x27;s going on without a sound:</p>
 <ul class="label-list">
@@ -185,11 +187,14 @@ restore that side&#x27;s default. The size is kept.</div></li>
 <li><strong class="label-term">A turning arc</strong><div class="label-body">it&#x27;s running a chat for you.</div></li>
 </ul>
 <p>The launcher still opens the panel, dimmed, whenever Decision is off or paused.</p>
+<p>If suggestions fail to load, you can still draft a question in <strong>Message VIKI</strong>. Select
+<strong>Retry</strong> to load suggestions before sending. You can also open <strong>Decision</strong> from the
+panel&#x27;s <strong>More</strong> menu.</p>
 <p>While plans that VIKI&#x27;s chats prepared wait for your answer, the panel&#x27;s top line says so, right
 after <strong>Watching</strong>. It reads &quot;1 plan waits for you&quot;, or &quot;2 plans wait for you&quot; once more than one
 do.</p>
 </section><section class="manual-section" aria-labelledby="items"><h2 id="items"><span class="section-number" aria-hidden="true">06</span>Items</h2>
-<p>Open the panel to see what VIKI has noticed. Each item carries:</p>
+<p>The panel can show up to 50 open suggestions, including their chat drafts. Each item carries:</p>
 <ul>
 <li>a kind chip: <strong>For your information</strong>, <strong>Question</strong>, <strong>Suggestion</strong>, <strong>Ready for you</strong> or
 <strong>Report</strong>;</li>
@@ -1198,6 +1203,9 @@ the same days. <strong>Topics</strong> covers every stored decision.</p>
 show 50 rows at a time with <strong>Show 50 more</strong>. Model calls appear all at once. Open <strong>Details</strong> on a
 row; model call details include its model version and answers. <strong>Open in Context</strong> shows what VIKI
 sent in each model call.</p>
+<p>Decision history and <strong>Weekly check</strong> show a suggestion&#x27;s explanation only while it still belongs
+to that decision. If VIKI updates the same suggestion, the earlier decision keeps its own date
+and answer and leaves out the newer explanation and evidence.</p>
 <p>Select up to 50 rows with <strong>Delete selected</strong>, or delete every matching decision or suggestion.
 The count is fixed when <strong>Data</strong> loads. Rows still in use stay and explain why: a decision stays
 while its suggestion is open; a suggestion stays while it is open or a chat VIKI started holds it.

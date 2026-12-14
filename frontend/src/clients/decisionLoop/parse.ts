@@ -188,17 +188,16 @@ function exact(value: unknown, keys: readonly string[]): value is Record<string,
     object(value) && Object.keys(value).length === keys.length && keys.every((key) => key in value)
   );
 }
-/** `exact`, except that any of `retired` may also be present, whatever it holds: members an
- * earlier server sent that this client no longer reads. */
+/** `exact`, allowing the listed optional fields. Callers validate any they use. */
 function exactBesides(
   value: unknown,
   keys: readonly string[],
-  retired: readonly string[],
+  optional: readonly string[],
 ): value is Record<string, unknown> {
   return (
     object(value) &&
     keys.every((key) => key in value) &&
-    Object.keys(value).every((key) => keys.includes(key) || retired.includes(key))
+    Object.keys(value).every((key) => keys.includes(key) || optional.includes(key))
   );
 }
 function flag(value: unknown): value is boolean {
@@ -480,14 +479,25 @@ export function parseLauncher(value: unknown): LauncherView | null {
   return launcherView(read) ? read : null;
 }
 
+/** Older servers omit the recorded context on weekly check and history rows. */
+function historyRow(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return (
+    exactBesides(value, keys, ["context"]) &&
+    (!("context" in value) || text(value.context, MAX_TEXT))
+  );
+}
+
 function heldBackRow(value: unknown): value is HeldBackRow {
   return (
-    exactBesides(
-      value,
-      ["episode_id", "created_at", "candidate", "level", "reason", "why", "feedback"],
-      ["context"],
-    ) &&
-    (!("context" in value) || text(value.context, MAX_TEXT)) &&
+    historyRow(value, [
+      "episode_id",
+      "created_at",
+      "candidate",
+      "level",
+      "reason",
+      "why",
+      "feedback",
+    ]) &&
     uuid(value.episode_id) &&
     stamp(value.created_at) &&
     candidateName(value.candidate) &&
@@ -1382,12 +1392,7 @@ function dataCursor(value: unknown, idIsKey: boolean): boolean {
 
 function dataDecisionRow(value: unknown): value is DataDecisionRow {
   return (
-    exactBesides(
-      value,
-      ["id", "at", "entry", "topic", "level", "policy", "answer", "kept"],
-      ["context"],
-    ) &&
-    (!("context" in value) || text(value.context, MAX_TEXT)) &&
+    historyRow(value, ["id", "at", "entry", "topic", "level", "policy", "answer", "kept"]) &&
     uuid(value.id) &&
     stamp(value.at) &&
     oneOf(value.entry, ["decision", "report"]) &&
@@ -1401,12 +1406,7 @@ function dataDecisionRow(value: unknown): value is DataDecisionRow {
 
 function dataSuggestionRow(value: unknown): value is DataSuggestionRow {
   return (
-    exactBesides(
-      value,
-      ["id", "at", "created_at", "title", "topic", "state", "level", "kept"],
-      ["context"],
-    ) &&
-    (!("context" in value) || text(value.context, MAX_TEXT)) &&
+    historyRow(value, ["id", "at", "created_at", "title", "topic", "state", "level", "kept"]) &&
     itemKey(value.id) &&
     stamp(value.at) &&
     stamp(value.created_at) &&

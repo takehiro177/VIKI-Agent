@@ -51,6 +51,23 @@ describe("parses every example", () => {
   it("page", () => {
     expect(parsePage(EXAMPLES.page)).toEqual(EXAMPLES.page);
   });
+  it("preserves up to 400 characters of context on weekly and data rows", () => {
+    const limit = "x".repeat(400);
+    const held = some(EXAMPLES.page.held_back[0]);
+    const weekly = (context: unknown) =>
+      parsePage({ ...EXAMPLES.page, held_back: [{ ...held, context }] });
+    expect(weekly(limit)?.held_back[0]?.context).toBe(limit);
+    expect(weekly(`${limit}x`)).toBeNull();
+    expect(weekly(null)).toBeNull();
+    for (const data of [EXAMPLES.data_decisions, EXAMPLES.data_suggestions]) {
+      const records = (context: unknown) =>
+        parseDataRecords({ ...data, rows: [{ ...data.rows[0], context }] });
+      expect(records(limit)?.rows[0]).toEqual({ ...data.rows[0], context: limit });
+      expect(records(`${limit}x`)).toBeNull();
+      expect(records("bad\ncontext")).toBeNull();
+      expect(records({})).toBeNull();
+    }
+  });
   it("parses the learning block exactly", () => {
     expect(parsePage(EXAMPLES.page)?.learning).toEqual(EXAMPLES.page.learning);
   });

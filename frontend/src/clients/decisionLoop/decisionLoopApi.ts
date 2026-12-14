@@ -26,8 +26,8 @@ import { type DataQuery, type DecisionLoopApi, DecisionLoopApiError } from "./ty
  *   string; `content-type: application/json` only when the call has a body.
  * - One `AbortController` per call on a `setTimeout` a fake clock can own (never
  *   `AbortSignal.timeout`), merged with the caller's own signal where a route offers one; 15 s.
- * - Every response is read through `boundedJson` (256 KiB); an over-cap or unparsable body, or
- *   one a route's `parse.ts` checker refuses, is `invalid_response`.
+ * - `boundedJson` caps launcher views at 4 MiB and other responses at 256 KiB. An over-cap
+ *   or unparsable body, or one a route's `parse.ts` checker refuses, is `invalid_response`.
  * - A refusal with a parsable `{error: {code, message}}` body keeps that code and the real
  *   status; otherwise the code comes from the status. Server text never reaches
  *   `Error.message`: `DecisionLoopApiError`'s message is the code alone.
@@ -37,6 +37,8 @@ import { type DataQuery, type DecisionLoopApi, DecisionLoopApiError } from "./ty
 
 const BASE = "/api/v2/decision";
 const MAX_RESPONSE = 256 * 1024;
+// Up to 50 item bodies (agenda.ITEM_BODY_BYTES is 64 KiB of ASCII JSON), plus view metadata.
+const MAX_LAUNCHER_RESPONSE = 4 << 20;
 const TIMEOUT_MS = 15_000;
 const ITEM_KEY = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -71,6 +73,7 @@ export function createDecisionLoopApi(
     method: "GET" | "POST" | "DELETE",
     signal: AbortSignal | undefined,
     payload: unknown,
+    maxBytes = MAX_RESPONSE,
   ): Promise<{ status: number; ok: boolean; body: unknown }> {
     if (signal?.aborted) throw new DecisionLoopApiError("cancelled", 0);
     const controller = new AbortController();
@@ -81,35 +84,32 @@ export function createDecisionLoopApi(
       timedOut = true;
       controller.abort();
     }, TIMEOUT_MS);
+    let response: Response | undefined;
+    let body: unknown;
     try {
-      let response: Response;
-      try {
-        response = await fetchImpl(path, {
-          method,
-          signal: controller.signal,
-          cache: "no-store",
-          headers: {
-            authorization: `Bearer ${token}`,
-            ...(payload === undefined ? {} : { "content-type": "application/json" }),
-          },
-          ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
-        });
-      } catch {
-        if (signal?.aborted) throw new DecisionLoopApiError("cancelled", 0);
-        if (timedOut) throw new DecisionLoopApiError("timeout", 0);
-        throw new DecisionLoopApiError("unavailable", 0);
+      response = await fetchImpl(path, {
+        method,
+        signal: controller.signal,
+        cache: "no-store",
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(payload === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+      });
+      if (response.status !== 204) {
+        body = await boundedJson(response, response.ok ? maxBytes : MAX_RESPONSE);
       }
-      let body: unknown;
-      try {
-        body = await boundedJson(response, MAX_RESPONSE);
-      } catch {
-        body = undefined;
-      }
-      return { status: response.status, ok: response.ok, body };
+    } catch {
+      if (signal?.aborted) throw new DecisionLoopApiError("cancelled", 0);
+      if (timedOut) throw new DecisionLoopApiError("timeout", 0);
+      if (!response) throw new DecisionLoopApiError("unavailable", 0);
+      // An unreadable body keeps the status for refusalFrom or fails the success parser.
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", relay);
     }
+    return { status: response.status, ok: response.ok, body };
   }
 
   async function send<T>(
@@ -119,7 +119,8 @@ export function createDecisionLoopApi(
     payload: unknown,
     parse: (value: unknown) => T | null,
   ): Promise<T> {
-    const { status, ok, body } = await transport(path, method, signal, payload);
+    const maxBytes = parse === parseLauncher ? MAX_LAUNCHER_RESPONSE : MAX_RESPONSE;
+    const { status, ok, body } = await transport(path, method, signal, payload, maxBytes);
     if (!ok) throw refusalFrom(status, body);
     const parsed = parse(body);
     if (parsed === null) throw new DecisionLoopApiError("invalid_response", status);

@@ -566,7 +566,8 @@ chat is beside it.</p>
 new window cannot open, a message above the chat explains why; dismiss it or retry.</p>
 <p>In each pane:</p>
 <ul>
-<li>The message box keeps its chat&#x27;s draft and attachments.</li>
+<li>The message box keeps its chat&#x27;s draft and attachments. Closing the last chat tab in a
+pane leaves the next message for a new chat. Other panes keep their unsent drafts.</li>
 <li><strong>Stop</strong> interrupts only that chat.</li>
 <li>The header shows its own chat&#x27;s mode and running agents.</li>
 <li>Clicking the pane selects the chat shown in the sidebars.</li>
@@ -602,7 +603,8 @@ click.</div></li>
 </ul>
 <h3 id="session-labels">Session labels</h3>
 <p>Archive, pin, color and unread are labels kept by VIKI Agent. Archive closes an open session,
-including an idle chat, then hides it from the main list.</p>
+including an idle chat, then hides it from the main list. If you send a message to an archived
+chat, it returns to the list once VIKI Agent confirms the send.</p>
 <div class="manual-alert alert-important" role="note"><p class="alert-title"><span class="icon icon-flag" aria-hidden="true"></span>Important</p>
 <p>Archive does not preserve a session&#x27;s transcript. A missing transcript cannot be resumed from
 those labels.</p>

@@ -7,12 +7,8 @@
  * Loading: `api.page()` runs once on mount, and again — through the very same `load` — after
  * every row's `onRefresh`, since a change a row made through `patch` or `api` changes a fact only
  * the page's own view carries (`patch` and the per-item API calls answer their own changed
- * document, never the Decision page view). A `requestId` ref drops an answer that is no longer
- * the latest one asked for (two overlapping loads can settle in either order); the one
- * `AbortController`, created on the first load and reused by every later one, is aborted only
- * once, on unmount, matching `components/Data/DataView.tsx`'s own "jsdom has no scrollIntoView"
- * note for the same reason: real navigation can unmount this page mid-request, and a real browser
- * is the only place that abort actually cancels anything.
+ * document, never the Decision page view). Each load cancels the preceding one. A restarted
+ * effect needs a fresh signal even when React preserves the component's refs.
  *
  * States: loading (`page` not yet fetched) shows the loading kit; a failed fetch shows "Decision
  * is unavailable right now." with Retry, which simply calls `load` again; both keep the page head
@@ -136,23 +132,19 @@ export function DecisionLoopPage({
   });
   const [dataFocus, setDataFocus] = useState<DataFocus | undefined>();
   const controllerRef = useRef<AbortController | null>(null);
-  const latestRequest = useRef(0);
 
   const load = useCallback(() => {
-    let controller = controllerRef.current;
-    if (!controller) {
-      controller = new AbortController();
-      controllerRef.current = controller;
-    }
-    const requestId = ++latestRequest.current;
-    api.page(controller.signal).then(
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    const { signal } = controller;
+    setFailed(false);
+    api.page(signal).then(
       (next) => {
-        if (requestId !== latestRequest.current) return; // an older load lost the race
-        setPage(next);
-        setFailed(false);
+        if (!signal.aborted) setPage(next);
       },
       () => {
-        if (requestId !== latestRequest.current || controller.signal.aborted) return;
+        if (signal.aborted) return;
         setPage(null);
         setFailed(true);
       },

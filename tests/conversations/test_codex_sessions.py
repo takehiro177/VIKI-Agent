@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from starlette.testclient import TestClient, WebSocketTestSession
@@ -27,6 +29,7 @@ from tests.vaults.test_vault_excerpts import ACTIVE, part, vault
 from viki_agent import session
 from viki_agent.app import codex_login
 from viki_agent.app.codex_login import CodexLogin
+from viki_agent.conversations import codex
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
@@ -595,6 +598,35 @@ def test_window_selects_codex_and_reopens_the_same_thread(
             frames = _mutate(ws, reopened, "turn.send", text="Continue")
             assert frames[0]["data"]["resumed"] is True
     assert len(actors) == 2 and actors[-1].thread_id == NATIVE_ID
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stall", ["open", "call"])
+async def test_slow_native_titles_keep_the_chat_list_and_close_the_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stall: str
+) -> None:
+    async def pending(*_args: object) -> None:
+        await asyncio.Event().wait()
+
+    rig = Rig(tmp_path)
+    sid = ident()
+    scope = draft_scope(rig.vault)
+    rig.state.store.create_codex_session(sid, scope, None, "2000-01-01")
+    rig.state.store.bind_codex_thread(sid, NATIVE_ID)
+    rpc = AsyncMock()
+    getattr(rpc, stall).side_effect = pending
+    monkeypatch.setattr(codex, "find_cli", lambda: tmp_path / "synthetic.exe")
+    monkeypatch.setattr(codex, "CodexRPC", lambda *_args, **_kwargs: rpc)
+    monkeypatch.setattr(codex, "_LIST_DEADLINE_S", 0)
+    async with asyncio.timeout(HANG_GUARD_S):
+        rows = await CodexConversations(rig.data).listing(rig.state.store.codex_sessions(scope, 1))
+
+    assert [(row.session_id, row.title, row.provider) for row in rows] == [
+        (sid, "Codex chat", "codex")
+    ]
+    rpc.open.assert_awaited_once()
+    assert rpc.call.await_count == (1 if stall == "call" else 0)
+    rpc.close.assert_awaited_once()
 
 
 def test_a_foreign_scope_binding_refuses_without_falling_back_to_claude(tmp_path: Path) -> None:

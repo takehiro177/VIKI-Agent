@@ -775,6 +775,21 @@ class SessionActor:
             self._state.remember(self.session_id, expected_model=expected_model, **changes)
         self._registration_pending = False
 
+    async def register_preview(self, expected_model: object) -> None:
+        """Check a window's model preview before subscribing to the actor."""
+        if (
+            self._registration_pending
+            or not self.live
+            or self._profile
+            or self.provider != "claude"
+        ):
+            self.register(expected_model=expected_model)
+            return
+        # Registration has committed. This last comparison is read-only, so give SQLite its
+        # worker wait for a concurrent commit. Keep set_model out until the comparison returns.
+        async with self._lock:
+            await asyncio.to_thread(self.register, expected_model=expected_model)
+
     def report_state_error(self, error: StateError, *, message: str | None = None) -> Envelope:
         """Keep storage failures on this actor's replay stream, including before startup."""
         return self._emit(

@@ -30,6 +30,7 @@ function baseProps(overrides: Partial<LauncherPanelProps> = {}): LauncherPanelPr
   return {
     view: launcherWith(),
     checking: false,
+    onRetry: vi.fn(),
     anchor: DEFAULT_ANCHOR,
     returnFocus: () => null,
     onClose: vi.fn(),
@@ -107,12 +108,27 @@ test("a mousedown on the backdrop closes the panel; a mousedown inside it does n
   expect(props.onClose).toHaveBeenCalledTimes(1);
 });
 
+test("the floating panel has its own close button when it overlaps the launcher", () => {
+  const { props } = renderPanel();
+  fireEvent.click(screen.getByRole("button", { name: "Close Decision" }));
+  expect(props.onClose).toHaveBeenCalledTimes(1);
+  expect(props.onMenu).not.toHaveBeenCalled();
+});
+
 // --- checking / items / empty ---
 
 test("shows the loading kit while checking, not the items or the empty text", () => {
   renderPanel({ checking: true });
   expect(screen.getByRole("status").textContent).toContain("Checking…");
   expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+});
+
+test("a failed snapshot offers Retry without reporting an empty inbox", () => {
+  const { props } = renderPanel({ view: null });
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't load suggestions.");
+  expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(props.onRetry).toHaveBeenCalledTimes(1);
 });
 
 test("renders every item, in view order, when not checking", () => {
@@ -338,6 +354,24 @@ test("judges the full-window threshold in scaled pixels", () => {
   expect(screen.getByRole("dialog").className).toContain("dloop-panel--full");
 });
 
+test("changing the appearance scale while the panel is open repositions it without saving", async () => {
+  vi.stubGlobal("innerWidth", 800);
+  const onSaveSize = vi.fn();
+  renderPanel({ onSaveSize });
+  const dialog = screen.getByRole("dialog");
+  const left = dialog.style.left;
+  await act(async () => {
+    document.documentElement.style.setProperty("--font-scale", "1.5");
+  });
+  expect(dialog.className).toContain("dloop-panel--full");
+  expect(dialog.style.left).toBe("");
+  await act(async () => {
+    document.documentElement.style.removeProperty("--font-scale");
+  });
+  expect(dialog.style.left).toBe(left);
+  expect(onSaveSize).not.toHaveBeenCalled();
+});
+
 // --- placement: the side with more room, flipping near an edge ---
 
 test("opens above and to the left when that side has more room (1024x768, the default anchor)", () => {
@@ -358,6 +392,17 @@ test("keeps MIN_PANEL_HEIGHT when neither side of the launcher has that much roo
   expect(dialog.style.top).toBe("8px");
   expect(dialog.style.height).toBe("440px");
   expect(dialog.style.width).toBe("380px");
+});
+
+test("a centered launcher keeps a usable panel width in the smallest floating layout", () => {
+  vi.stubGlobal("innerWidth", 560);
+  vi.stubGlobal("innerHeight", 480);
+  renderPanel({ anchor: { right: 230, bottom: 190, size: 100 }, onSaveSize: vi.fn() });
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.style.width).toBe("320px");
+  const handle = screen.getByRole("separator", { name: "Resize panel width" });
+  expect(handle.getAttribute("aria-valuemin")).toBe("320");
+  expect(handle.getAttribute("aria-valuenow")).toBe("320");
 });
 
 test("flips to open below and to the right when the launcher sits near the top-left corner", () => {
@@ -485,6 +530,45 @@ test("a pointer drag previews the live size and saves once, on release", () => {
   pointer(handle, "pointerup", { clientX: 80 });
   expect(onSaveSize).toHaveBeenCalledTimes(1);
   expect(onSaveSize).toHaveBeenCalledWith("400,480");
+});
+
+test.each(["Escape", "resize"])(
+  "%s cancelling a drag while the panel is clamped keeps its preferred width for a larger window",
+  (cancel) => {
+    vi.stubGlobal("innerWidth", 600);
+    const onSaveSize = vi.fn();
+    renderPanel({ savedSize: "700,480", onSaveSize });
+    const handle = screen.getByRole("separator", { name: "Resize panel width" });
+    capturePointer(handle);
+    pointer(handle, "pointerdown", { clientX: 100 });
+    pointer(handle, "pointermove", { clientX: 180 });
+    expect(screen.getByRole("dialog").style.width).toBe("440px");
+    if (cancel === "Escape") {
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.getByRole("dialog").style.width).toBe("520px");
+    }
+    vi.stubGlobal("innerWidth", 1024);
+    fireEvent(window, new Event("resize"));
+    expect(screen.getByRole("dialog").style.width).toBe("700px");
+    expect(onSaveSize).not.toHaveBeenCalled();
+  },
+);
+
+test("reset restores defaults even when the window currently clamps both axes to the minimum", () => {
+  vi.stubGlobal("innerWidth", 560);
+  vi.stubGlobal("innerHeight", 480);
+  const onSaveSize = vi.fn();
+  renderPanel({ anchor: { right: 230, bottom: 190, size: 100 }, savedSize: "700,600", onSaveSize });
+  fireEvent.keyDown(screen.getByRole("separator", { name: "Resize panel width" }), {
+    key: "Enter",
+  });
+  fireEvent.doubleClick(screen.getByRole("separator", { name: "Resize panel height" }));
+  expect(onSaveSize).toHaveBeenLastCalledWith("380,480");
+  vi.stubGlobal("innerWidth", 1024);
+  vi.stubGlobal("innerHeight", 900);
+  fireEvent(window, new Event("resize"));
+  expect(screen.getByRole("dialog").style.width).toBe("380px");
+  expect(screen.getByRole("dialog").style.height).toBe("480px");
 });
 
 // Escape mid-drag must not reach useModalFocus's onDismiss first (dismissing the panel, or just

@@ -12,8 +12,7 @@
  * launcher could be parked, and saved, outside the window at every scale above 1.
  *
  * `saved` is adopted at mount, the same moment it is clamped ("on load"), and again whenever it
- * later changes — settings load asynchronously, so the real `saved` value routinely arrives a
- * moment after this hook (and the launcher) have already mounted with none. A missing or
+ * later changes, including a settings update from another window. A missing or
  * malformed value starts from (20, 176), the same default the backend falls back to; a later
  * change that is missing or malformed instead keeps the current position (there is no "on load"
  * fallback to revert to once something real is already showing).
@@ -27,8 +26,8 @@
  * Every window `resize`, and every change of the scale, re-clamps the current position to fit,
  * but a clamp alone is never a reason to save: only a real move (a drag past the threshold, an
  * arrow nudge or a Home reset) schedules the debounced save, and only while `writable`.
- * `onPointerCancel` restores the position held at the drag's start and drops any save that drag
- * had already scheduled.
+ * A drag previews until release. Cancellation or lost pointer capture restores its starting
+ * position within the current window without disturbing a previous move's pending save.
  *
  * `endedDrag()` is a read-and-clear flag: it answers `true` exactly once, right after a
  * pointer-up that ended a real drag, so the launcher's click handler (which a browser fires
@@ -61,6 +60,7 @@ export interface LauncherPositionBind {
 export interface UseLauncherPositionResult {
   right: number;
   bottom: number;
+  compact: boolean;
   dragging: boolean;
   bind: LauncherPositionBind;
   /** Reads and clears the "a real drag just ended" flag; see the module doc above. */
@@ -103,20 +103,42 @@ function parseSaved(saved: string | null | undefined): Position {
 }
 
 /** Keeps the whole `size` px circle at least `MIN_INSET` px inside the current window. */
-function clampPosition(position: Position, size: number): Position {
-  const scale = rootScale();
-  // Floored: the window is rarely a whole number of scaled pixels wide, and a fractional bound
-  // would reach the "R,B" save, which takes whole numbers only and is refused otherwise.
-  const maxRight = Math.max(MIN_INSET, Math.floor(window.innerWidth / scale) - size - MIN_INSET);
-  const maxBottom = Math.max(MIN_INSET, Math.floor(window.innerHeight / scale) - size - MIN_INSET);
+function clampPosition(position: Position, size: number, viewport = readViewport()): Position {
+  const maxRight = Math.max(MIN_INSET, viewport.width - size - MIN_INSET);
+  const maxBottom = Math.max(MIN_INSET, viewport.height - size - MIN_INSET);
   return {
     right: clampResize(position.right, MIN_INSET, maxRight),
     bottom: clampResize(position.bottom, MIN_INSET, maxBottom),
   };
 }
 
-function samePosition(a: Position, b: Position): boolean {
-  return a.right === b.right && a.bottom === b.bottom;
+// The launcher moves into the header when its panel fills the window. Both use the
+// same local pixels. A fractional right or bottom would be refused by the settings save.
+function readViewport() {
+  const scale = rootScale();
+  const width = Math.floor(window.innerWidth / scale);
+  const height = Math.floor(window.innerHeight / scale);
+  return { width, height, compact: width < 560 || height < 480 };
+}
+
+export function useLauncherViewport() {
+  const [viewport, setViewport] = useState(readViewport);
+  useEffect(() => {
+    function onResize(): void {
+      const next = readViewport();
+      setViewport((current) =>
+        next.width === current.width && next.height === current.height ? current : next,
+      );
+    }
+    window.addEventListener("resize", onResize);
+    const stopScale = subscribeRootScale(onResize);
+    onResize();
+    return () => {
+      window.removeEventListener("resize", onResize);
+      stopScale();
+    };
+  }, []);
+  return viewport;
 }
 
 interface Drag {
@@ -124,6 +146,7 @@ interface Drag {
   startX: number;
   startY: number;
   startPosition: Position;
+  preferred: Position;
   moved: boolean;
 }
 
@@ -133,7 +156,10 @@ export function useLauncherPosition({
   onSave,
   size = 60,
 }: UseLauncherPositionOptions): UseLauncherPositionResult {
-  const [position, setPosition] = useState<Position>(() => clampPosition(parseSaved(saved), size));
+  const viewport = useLauncherViewport();
+  const [preferred, setPosition] = useState<Position>(() => parseSaved(saved));
+  // Shrinking the window must not replace the user's floating position.
+  const position = clampPosition(preferred, size, viewport);
   const [dragging, setDragging] = useState(false);
 
   // Mirrors the latest writable/onSave for the debounce timer below, which fires after this
@@ -178,24 +204,6 @@ export function useLauncherPosition({
     scheduleSave(next);
   }
 
-  // Re-clamp to fit the window on every resize. A clamp alone never schedules a save.
-  useEffect(() => {
-    function handleResize(): void {
-      setPosition((current) => {
-        const next = clampPosition(current, size);
-        return samePosition(next, current) ? current : next;
-      });
-    }
-    window.addEventListener("resize", handleResize);
-    // A scale change shrinks the room without a `resize` event. The scale is also written
-    // after this hook mounts at startup, so the mount-time clamp can have run against scale 1.
-    const stopScale = subscribeRootScale(handleResize);
-    return () => {
-      window.removeEventListener("resize", handleResize);
-      stopScale();
-    };
-  }, [size]);
-
   useEffect(() => {
     return () => {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
@@ -203,23 +211,24 @@ export function useLauncherPosition({
   }, []);
 
   // Adopts a `saved` that changes after mount (settings finishing their load, or another window
-  // saving) — see the module doc above for the three exceptions. `size` is read fresh but is not
-  // itself a reason to re-adopt: only a `saved` change is.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: size intentionally not a trigger.
+  // saving) — see the module doc above for the three exceptions.
   useEffect(() => {
     if (!mountedRef.current) {
       mountedRef.current = true;
       return;
     }
-    if (dragRef.current) return;
-    if (saved === lastSavedRef.current) return;
     const parsed = tryParsePosition(saved);
     if (!parsed) return;
-    setPosition(clampPosition(parsed, size));
+    // Only the next echo is ours. Another window may later return to the same spot.
+    const echo = saved === lastSavedRef.current;
+    lastSavedRef.current = null;
+    if (dragRef.current || echo) return;
+    setPosition(parsed);
   }, [saved]);
 
   function onPointerDown(event: PointerEvent<HTMLButtonElement>): void {
     if (event.button !== 0 || !event.isPrimary || dragRef.current) return;
+    endedDragRef.current = false;
     event.preventDefault();
     event.currentTarget.setPointerCapture?.(event.pointerId);
     dragRef.current = {
@@ -227,58 +236,62 @@ export function useLauncherPosition({
       startX: event.clientX,
       startY: event.clientY,
       startPosition: position,
+      preferred,
       moved: false,
     };
+  }
+
+  function dragPosition(drag: Drag, event: PointerEvent<HTMLButtonElement>): Position | null {
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return null;
+    // The pointer travels in window pixels; the position is in the page's scaled pixels.
+    const scale = rootScale();
+    return clampPosition(
+      {
+        right: drag.startPosition.right - dx / scale,
+        bottom: drag.startPosition.bottom - dy / scale,
+      },
+      size,
+    );
   }
 
   function onPointerMove(event: PointerEvent<HTMLButtonElement>): void {
     const drag = dragRef.current;
     if (!drag || !event.isPrimary || drag.pointerId !== event.pointerId) return;
-    const dx = event.clientX - drag.startX;
-    const dy = event.clientY - drag.startY;
-    if (!drag.moved) {
-      if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-      drag.moved = true;
-      setDragging(true);
-    }
-    // The pointer travels in window pixels; the position is in the page's scaled pixels.
-    const scale = rootScale();
-    commit(
-      clampPosition(
-        {
-          right: drag.startPosition.right - dx / scale,
-          bottom: drag.startPosition.bottom - dy / scale,
-        },
-        size,
-      ),
-    );
+    const next = dragPosition(drag, event);
+    if (!next) return;
+    drag.moved = true;
+    setDragging(true);
+    setPosition(next);
   }
 
   function onPointerUp(event: PointerEvent<HTMLButtonElement>): void {
     const drag = dragRef.current;
     if (!drag || !event.isPrimary || drag.pointerId !== event.pointerId) return;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
     dragRef.current = null;
-    if (drag.moved) {
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    const next = dragPosition(drag, event);
+    if (next) {
       endedDragRef.current = true;
       setDragging(false);
+      commit(next);
     }
   }
 
   function onPointerCancel(event: PointerEvent<HTMLButtonElement>): void {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
     dragRef.current = null;
-    clearSaveTimer();
     if (drag.moved) {
-      setPosition(drag.startPosition);
+      setPosition(drag.preferred);
       setDragging(false);
     }
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>): void {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" || event.key === " ") endedDragRef.current = false;
     if (event.ctrlKey || event.metaKey) return;
     if (event.key === "Home") {
       event.preventDefault();
@@ -305,6 +318,7 @@ export function useLauncherPosition({
   return {
     right: position.right,
     bottom: position.bottom,
+    compact: viewport.compact,
     dragging,
     bind: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onKeyDown },
     endedDrag,

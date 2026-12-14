@@ -1,4 +1,5 @@
 import { splitExcerpts } from "../context/excerptBlocks";
+import { withoutVoiceTag } from "../voice/voiceRecall";
 import type { ChatAgent } from "./chatAgents";
 import { rejoinPrompt, type SessionView } from "./view";
 
@@ -22,7 +23,8 @@ const MAX_MESSAGE = 1600;
 
 function excerpt(value: string): string {
   const text = value.trim();
-  const points = Array.from(text.slice(0, MAX_MESSAGE * 2));
+  // Look one unit farther to detect overflow after MAX_MESSAGE surrogate pairs.
+  const points = Array.from(text.slice(0, MAX_MESSAGE * 2 + 1));
   return points.length > MAX_MESSAGE ? `${points.slice(0, MAX_MESSAGE - 1).join("")}…` : text;
 }
 
@@ -35,7 +37,9 @@ export function chatHandoff(source: SessionView, provider: ChatAgent): ChatConti
     const turn = source.turns[i];
     if (!turn) continue;
     if (turn.status === "success" && !turn.steered && !turn.userCut && turn.user) {
-      const prompt = turn.user.command.startsWith("/") ? rejoinPrompt(turn.user) : turn.user.text;
+      const prompt = withoutVoiceTag(
+        turn.user.command.startsWith("/") ? rejoinPrompt(turn.user) : turn.user.text,
+      );
       const user = excerpt(
         prompt.includes("[vault excerpt]")
           ? splitExcerpts(prompt)
@@ -50,8 +54,10 @@ export function chatHandoff(source: SessionView, provider: ChatAgent): ChatConti
       );
       if (user || assistant) messages.unshift({ user, assistant });
     }
-    if (turn.earlier && messages.length < MAX_TURNS)
-      messages.unshift(...turn.earlier.messages.slice(messages.length - MAX_TURNS));
+    if (turn.earlier && messages.length < MAX_TURNS) {
+      const earlier = turn.earlier.messages.slice(messages.length - MAX_TURNS);
+      messages.unshift(...earlier.map((pair) => ({ ...pair, user: withoutVoiceTag(pair.user) })));
+    }
   }
   if (!messages.length) return null;
   return {

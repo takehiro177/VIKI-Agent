@@ -63,6 +63,22 @@ describe("UsageTrace", () => {
     expect(screen.getByText("Research Bot · Task threads · My Gateway · 3 calls")).toBeTruthy();
   });
 
+  test("calls with identical times and a prompt named no-turn-id keep distinct keys", () => {
+    const errors = vi.spyOn(console, "error");
+    const calls = [call(), call(), call({ prompt_id: "no-turn-id" })];
+    render(<UsageTrace trace={trace({ calls })} botName="Research Bot" onClose={() => {}} />);
+    const duplicates = errors.mock.calls.filter(([message]) =>
+      String(message).includes("same key"),
+    );
+    errors.mockRestore();
+    expect(document.querySelectorAll("tbody tr")).toHaveLength(3);
+    expect(groupSummaries()).toEqual([
+      "Calls without a turn id · 2 calls · 0 tokens",
+      "Turn 1 · 1 call · 0 tokens",
+    ]);
+    expect(duplicates).toEqual([]);
+  });
+
   test("groups calls by prompt_id in first-appearance order, labels each group, and leaves only the last one open", () => {
     render(
       <UsageTrace
