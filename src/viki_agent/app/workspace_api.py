@@ -148,6 +148,9 @@ def _acknowledged(value: object) -> list[str]:
     return cast(list[str], value)
 
 
+_Run = Callable[[Callable[[], Any]], Awaitable[Any]]
+
+
 def workspace_routes(
     workspaces: WorkspaceService,
     bootstrap: VaultBootstrap,
@@ -169,7 +172,7 @@ def workspace_routes(
     # until it closes: the user closes it, or off Windows folder_dialog.PICK_TIMEOUT_S does.
     # This lock bounds that to one permit; every other pick is refused at once as busy.
     picking = threading.Lock()
-    selecting = False
+    selecting = threading.Lock()
     switching = False
 
     def check_idle() -> None:
@@ -270,17 +273,13 @@ def workspace_routes(
             raise _Refused(_failure("invalid_body", _INVALID_BODY, 400))
         return parsed
 
-    async def perform(
-        request: Request, run: Callable[[Callable[[], Any]], Awaitable[Any]]
-    ) -> Response:
+    async def perform(request: Request, run: _Run) -> Response:
         try:
             return await route(request, run)
         except _Refused as refusal:
             return refusal.response
 
-    async def route(
-        request: Request, run: Callable[[Callable[[], Any]], Awaitable[Any]]
-    ) -> Response:
+    async def route(request: Request, run: _Run) -> Response:
         path, method = request.scope["path"], request.method
         if path.endswith("/folders/pick"):
             if method in {"GET", "HEAD"}:
@@ -303,29 +302,7 @@ def workspace_routes(
             )
         if path.endswith("/select"):
             raw = await body(request, {"command_id", "workspace_id"}, {"acknowledged"})
-            nonlocal selecting, switching
-            if switch_vault is None:
-                return await run(lambda: _select(raw))
-            if selecting or switching:
-                return _failure("vault_busy", "A vault selection is already underway.", 409)
-            # The launcher resolved the workspace before starting the window.
-            active = workspaces.resolve_active()
-            current = None if active.chat_only else active.workspace.workspace_id
-            changing = current != raw["workspace_id"]
-            if changing and active.selected_by == "environment":
-                return _failure("vault_override", "VIKI_VAULT pins the current vault.", 409)
-            if changing:
-                check_idle()
-            selecting = True
-            try:
-                result = await run(lambda: _select(raw, changing=changing))
-                if changing:
-                    check_idle()
-                    switching = True
-                    switch_vault()
-                return result
-            finally:
-                selecting = False
+            return await select_workspace(raw, run)
         if path.endswith("/create"):
             raw = await body(
                 request,
@@ -379,7 +356,56 @@ def workspace_routes(
         parent, folder = bootstrap.suggestion(query.get("name", ""))
         return _json({"parent": str(parent), "folder": folder, "path": str(parent / folder)})
 
-    def _select(raw: dict[str, Any], *, changing: bool = False) -> Response:
+    async def select_workspace(raw: dict[str, Any], run: _Run) -> Response:
+        restart = switch_vault
+        if restart is None:
+            return await run(lambda: _select(raw))
+        # The launcher resolved the workspace before starting the window.
+        active = workspaces.resolve_active()
+        current = None if active.chat_only else active.workspace.workspace_id
+        changing = current != raw["workspace_id"]
+        if changing and active.selected_by == "environment":
+            return _failure("vault_override", "VIKI_VAULT pins the current vault.", 409)
+        if changing:
+            check_idle()
+        # A disconnected caller leaves its shielded worker running. Keep the
+        # reservation until that worker exits, and refuse an abandoned inspection.
+        pending = True
+
+        def check_selection() -> None:
+            if not pending:
+                raise _Refused(_failure("disconnected", "The request was interrupted.", 400))
+            if changing:
+                check_idle()
+
+        def reopen() -> None:
+            nonlocal switching
+            check_selection()
+            switching = True
+            restart()
+
+        def select() -> Response:
+            try:
+                result = _select(raw, changing=changing, before_commit=check_selection)
+                if changing:
+                    on_loop(reopen)
+                return result
+            finally:
+                selecting.release()
+
+        if switching or not selecting.acquire(blocking=False):
+            return _failure("vault_busy", "A vault selection is already underway.", 409)
+        try:
+            return await run(select)
+        finally:
+            pending = False
+
+    def _select(
+        raw: dict[str, Any],
+        *,
+        changing: bool = False,
+        before_commit: Callable[[], None] | None = None,
+    ) -> Response:
         command_id = _command_id(raw)
         target = raw["workspace_id"]
         if target is not None and not isinstance(target, str):
@@ -397,7 +423,7 @@ def workspace_routes(
             command_id,
             target,
             acknowledged,
-            before_commit=(lambda: on_loop(check_idle)) if changing else None,
+            before_commit=(lambda: on_loop(before_commit)) if before_commit else None,
         )
         # What the store now holds, never what the caller asked for; and the same restart rule
         # `/api/v2/capabilities` applies to it, so re-selecting the running workspace says no.

@@ -1063,6 +1063,58 @@ def test_switch_requests_fresh_launch_after_validation_only(tmp_path: Path) -> N
     assert service_at(tmp_path).resolve_active().workspace.workspace_id == target
 
 
+async def test_cancelled_selection_cannot_overwrite_a_newer_choice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered, release = threading.Event(), threading.Event()
+    workers: set[asyncio.Task[Any]] = set()
+    switches: list[bool] = []
+    app, service = app_at(tmp_path, workers=workers, switch_vault=lambda: switches.append(True))
+    root = tmp_path / "vault"
+    root.mkdir()
+    url = "/api/v2/workspaces/select"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
+        opened = (
+            await client.post(
+                "/api/v2/vaults/open",
+                headers=MUTATION,
+                json={"command_id": COMMAND, "path": str(root)},
+            )
+        ).json()
+        target = opened["workspace"]["workspace_id"]
+        payload = {
+            "command_id": OTHER_COMMAND,
+            "workspace_id": target,
+            "acknowledged": opened["inspection"]["acknowledgements_required"],
+        }
+        inspect_policy = service.inspect_policy
+
+        def inspect(workspace_id: str) -> Any:
+            entered.set()
+            assert release.wait(HANG_GUARD_S)
+            return inspect_policy(workspace_id)
+
+        monkeypatch.setattr(service, "inspect_policy", inspect)
+        first = asyncio.create_task(client.post(url, headers=MUTATION, json=payload))
+        try:
+            assert await asyncio.to_thread(entered.wait, HANG_GUARD_S)
+            [worker] = workers
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            again = await client.post(url, headers=MUTATION, json=dict(payload, workspace_id=None))
+            assert _refusal(again) == (409, "vault_busy")
+        finally:
+            release.set()
+        await asyncio.wait([worker], timeout=HANG_GUARD_S)
+        assert worker.done()
+        assert service.selected_id() is None
+        assert switches == []
+        assert (await client.post(url, headers=MUTATION, json=payload)).is_success
+        assert service.selected_id() == target
+        assert switches == [True]
+
+
 def test_switch_checks_again_after_inspection(tmp_path: Path) -> None:
     checks = iter((False, True))
     app, service = app_at(

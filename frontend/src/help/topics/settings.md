@@ -210,7 +210,7 @@ automatic compaction starts. Request compaction before that limit is reached.
 
 ## Switching vaults
 
-On the **Vault** page, choose **Change vault…** to pick a folder or **New vault…** to create one. After you select a different vault, VIKI Agent reopens with that vault. Save your edits, finish active turns and checks, and close extra windows, terminals and previews before switching. A session pinned with `VIKI_VAULT` stays in its configured folder. **Other vaults** lists every vault you have registered besides the active one, each with **Use this vault** to switch to it.
+On the **Vault** page, choose **Change vault…** to pick a folder or **New vault…** to create one. Wait for the current selection to finish before choosing another vault. After you select a different vault, VIKI Agent reopens with that vault. Save your edits, finish active turns and checks, and close extra windows, terminals and previews before switching. A session pinned with `VIKI_VAULT` stays in its configured folder. **Other vaults** lists every vault you have registered besides the active one, each with **Use this vault** to switch to it.
 
 ## Names and avatars
 
