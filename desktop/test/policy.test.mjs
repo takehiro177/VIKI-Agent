@@ -400,15 +400,16 @@ test("contextMenuTemplate on non-editable empty selection offers nothing", () =>
 const pkg = JSON.parse(readFileSync(join(DESKTOP_ROOT, "package.json"), "utf8"));
 
 test("package.json pins exactly two devDependencies and one dependency", () => {
-  assert.deepEqual(pkg.devDependencies, { electron: "44.9.3", "electron-builder": "26.17.0" });
+  assert.deepEqual(pkg.devDependencies, { electron: "44.9.3", "electron-builder": "26.18.1" });
   assert.deepEqual(pkg.dependencies, { "electron-updater": "6.8.10" });
 });
 
-test("package.json overrides only the vulnerable ranges of cross-spawn, minimatch and tar, each with a release that has no open advisory", () => {
+test("package.json pins the reviewed packaging dependency overrides", () => {
   assert.deepEqual(pkg.overrides, {
     "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
     "minimatch@>=7.0.0 <11.0.10": "11.0.10",
     "tar@>=7.0.0 <8.0.2": "8.0.2",
+    "plist@<5.0.1": "5.1.3",
   });
 });
 
@@ -446,5 +447,5 @@ const npmrc = readFileSync(join(DESKTOP_ROOT, ".npmrc"), "utf8");
 test(".npmrc pins the supply-chain gates", () => {
   assert.match(npmrc, /^ignore-scripts=true$/m);
   assert.match(npmrc, /^save-exact=true$/m);
-  assert.match(npmrc, /^before=2026-12-01T00:00:00Z$/m);
+  assert.match(npmrc, /^before=2026-12-09T00:00:00Z$/m);
 });

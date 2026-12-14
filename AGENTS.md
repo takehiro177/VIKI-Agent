@@ -518,11 +518,11 @@ route or control only once it is implemented and tested. The read and wire contr
   `desktop/package-lock.json` and used only by `desktop/`. `nuitka==4.2.2` in the
   `build` dependency group, run by `scripts/compile.py` to compile the app and by
   `scripts/compiled_smoke_app.py` on Windows for its test stand-ins (ADR-054); it is never a
-  runtime import. `electron-builder` 26.17.0, pinned exactly in `desktop/package.json` as a
+  runtime import. `electron-builder` 26.18.1, pinned exactly in `desktop/package.json` as a
   build-only devDependency, run only by `desktop/build/dist.mjs` to build the installers
-  (ADR-055); that file's `overrides` give it cross-spawn 7.1.1, minimatch 11.0.10 and tar 8.0.2,
-  releases with no advisory open against them on 2026-12-06 (the advisories cover cross-spawn 7
-  below 7.1.0, minimatch 7 to 11.0.9 and tar below 8.0.2). The tar override also reaches
+  (ADR-055); that file's `overrides` give it cross-spawn 7.1.1, minimatch 11.0.10, tar 8.0.2
+  and plist 5.1.3. The advisories cover cross-spawn 7 below 7.1.0, minimatch 7 to 11.0.9,
+  tar below 8.0.2 and plist below 5.0.1. The tar override also reaches
   node-gyp, whose header download needs tar 7's stream form, and on Windows cross-spawn 7.1.1
   runs a batch file it finds in PATH with the working folder in `%~dp0` (fixed in 7.1.2),
   which breaks `npm.cmd` and `node-gyp.cmd`; both overrides hold only while `npmRebuild`
