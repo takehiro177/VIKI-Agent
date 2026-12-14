@@ -245,6 +245,7 @@ from viki_agent.profiles.provider_catalogs import ProviderCatalogService
 from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.protection import ProtectionError
 from viki_agent.session import (
+    CodexHostScope,
     CommandDispatchRejected,
     Envelope,
     SessionActor,
@@ -2000,10 +2001,12 @@ def create_app(
         active_workspace = workspace_service.resolve_active()
         registered = active_workspace.workspace
         offer_vault_access = False
+        offer_host_access = binding["rooted"]
         if not binding["rooted"] and registered.persistent and not active_workspace.chat_only:
             try:
                 current = workspace_service.get(registered.workspace_id)
                 offer_vault_access = current.policy == "protected"
+                offer_host_access = current.policy == "ordinary"
             except WorkspaceError:
                 pass
 
@@ -2066,12 +2069,81 @@ def create_app(
                         return root
             raise StartError("bad_request", "Codex needs this chat's trusted project or worktree.")
 
+        async def host_scope(session_id: str) -> CodexHostScope:
+            try:
+                cwd = await resolve(session_id)
+            except StateError:
+                raise StartError(
+                    "bad_request", "This Codex chat's folder is unavailable."
+                ) from None
+
+            def fingerprint() -> CodexHostScope:
+                store = manager.app_state.store
+                row = store.get_session_root(session_id) if binding["rooted"] else None
+                if binding["rooted"] and (
+                    row is None or row.get("additional_roots") or Path(row["display_root"]) != cwd
+                ):
+                    raise StartError("bad_request", "Codex needs a single trusted folder.")
+                worktree_id = row["worktree_id"] if row is not None else None
+                if row is not None and worktree_id is not None:
+                    tree = store.get_worktree(worktree_id)
+                    if (
+                        tree is None
+                        or tree["state"] != "ready"
+                        or tree["workspace_id"] != row["workspace_id"]
+                        or Path(tree["path"]) != cwd
+                    ):
+                        raise StartError(
+                            "bad_request", "This Codex chat's worktree is unavailable."
+                        )
+                workspace = (
+                    workspace_service.get(row["workspace_id"], kind="code")
+                    if row is not None
+                    else workspace_service.get(registered.workspace_id)
+                )
+                folder = workspace_service.canonicalise(str(cwd))
+                if (
+                    workspace.policy != "ordinary"
+                    or not workspace.persistent
+                    or workspace.bootstrap == "pending"
+                    or workspace_service.current_root(workspace) != workspace.root
+                    or folder.aliased
+                    or Path(folder.display) != cwd
+                    or (worktree_id is None and folder != workspace.root)
+                ):
+                    raise StartError(
+                        "bad_request", "This Codex chat's folder is no longer trusted."
+                    )
+                for vault_workspace in workspace_service.list():
+                    if vault_workspace.policy == "protected":
+                        protected = Path(vault_workspace.root.display)
+                        if cwd.is_relative_to(protected) or protected.is_relative_to(cwd):
+                            raise StartError(
+                                "bad_request", "The folder overlaps a protected vault."
+                            )
+                return CodexHostScope(
+                    cwd,
+                    workspace.workspace_id,
+                    workspace.root.physical_id,
+                    workspace.policy_revision,
+                    folder.physical_id,
+                    worktree_id,
+                )
+
+            try:
+                return await asyncio.to_thread(fingerprint)
+            except StateError, WorkspaceError:
+                raise StartError(
+                    "bad_request", "This Codex chat's folder is unavailable."
+                ) from None
+
         return manager.open_codex(
             binding,
             root=resolve,
             home=config.data_dir / "codex",
             vault_tools=codex_vault_tools,
             vault_identity=vault_identity if offer_vault_access else None,
+            host_scope=host_scope if offer_host_access else None,
         )
 
     async def _actor_for(
@@ -2379,6 +2451,8 @@ def create_app(
                                 synced["data"]["effort"] = effort
                             if (access := actor.codex_vault_access()) is not None:
                                 synced["data"]["vault_access"] = access.data()
+                            if (host_access := actor.codex_host_access()) is not None:
+                                synced["data"]["host_access"] = host_access.data()
                         recovery = actor.recovery(msg.get("generation"), msg.get("after_seq", 0))
                         frames = [{**env, "request_id": request_id} for env in recovery] + [synced]
                         size = sum(len(_dumps(frame)) for frame in frames)
@@ -2513,6 +2587,9 @@ def create_app(
                 reason = await actor.set_codex_vault_access(
                     msg["allow"], expected_generation=generation, current=current
                 )
+                return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
+            if kind == "session.set_host_access":
+                reason = await actor.set_codex_host_access(msg["allow"], **guard)
                 return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
             if actor.provider == "codex" and kind in {
                 "session.fork",

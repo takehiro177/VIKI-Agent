@@ -94,7 +94,10 @@ class _Native:
 
         original_open, original_call = CodexRPC.open, CodexRPC.call
 
-        async def open_native(rpc: CodexRPC, *, vault_token: str | None = None) -> None:
+        async def open_native(
+            rpc: CodexRPC, *, vault_token: str | None = None, experimental: bool = False
+        ) -> None:
+            assert not experimental
             if vault_token is not None:
                 self.tokens.append(vault_token)
             await original_open(rpc, vault_token=vault_token)

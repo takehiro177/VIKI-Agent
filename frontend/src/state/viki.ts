@@ -38,6 +38,7 @@ export interface Actions {
   setModel(sessionId: string, model: string): Promise<ControlOutcome>;
   setEffort(sessionId: string, effort: string): Promise<ControlOutcome>;
   setVaultEdits(sessionId: string, allow: boolean): Promise<ControlOutcome>;
+  setHostAccess(sessionId: string, allow: boolean): Promise<ControlOutcome>;
   setMode(sessionId: string, mode: string): Promise<ControlOutcome>;
   /** A refused view can be dismissed locally unless an expected turn requires a close receipt. */
   closeSession(
@@ -519,6 +520,14 @@ export function createViki(options: VikiOptions): Viki {
     setVaultEdits: (id, allow) =>
       control(id, (generation, command_id) => ({
         type: "session.set_vault_edits",
+        session_id: id,
+        generation,
+        command_id,
+        allow,
+      })),
+    setHostAccess: (id, allow) =>
+      control(id, (generation, command_id) => ({
+        type: "session.set_host_access",
         session_id: id,
         generation,
         command_id,

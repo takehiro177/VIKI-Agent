@@ -8,7 +8,7 @@ import os
 import platform
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal, TypeGuard
@@ -37,7 +37,8 @@ _FAULT_MESSAGES = {
 
 Object = dict[str, Any]
 Notification = Callable[[str, Object], None]
-Request = Callable[[str | int, str, Object], Object | None]
+Reply = Callable[[], Awaitable[Object | None]]
+Request = Callable[[str | int, str, Object], Object | None | Reply]
 Failure = Literal["closed", "timeout", "protocol", "refused", "missing", "incompatible", "profile"]
 
 
@@ -137,6 +138,7 @@ class CodexRPC:
         self._spawn_lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
         self._requests: dict[int, asyncio.Future[Object]] = {}
+        self._replies: dict[int | str, asyncio.Task[None]] = {}
         self._next_id = 0
         self._closing = False
         self._ended = False
@@ -155,7 +157,7 @@ class CodexRPC:
     def pid(self) -> int | None:
         return self._child.pid if self._child is not None else None
 
-    async def open(self, *, vault_token: str | None = None) -> None:
+    async def open(self, *, vault_token: str | None = None, experimental: bool = False) -> None:
         async with self._spawn_lock:
             if self._child is not None or self._closing:
                 raise CodexRPCError("closed")
@@ -178,10 +180,12 @@ class CodexRPC:
             self._child = child
             self._reader = asyncio.create_task(self._read(child))
         try:
-            result = await self.call(
-                "initialize",
-                {"clientInfo": {"name": "viki-agent", "title": "VIKI Agent", "version": "0.2.0"}},
-            )
+            params: Object = {
+                "clientInfo": {"name": "viki-agent", "title": "VIKI Agent", "version": "0.2.0"}
+            }
+            if experimental:
+                params["capabilities"] = {"experimentalApi": True}
+            result = await self.call("initialize", params)
             user_agent = result.get("userAgent")
             match = _SERVER_VERSION.match(user_agent) if isinstance(user_agent, str) else None
             if match is None or tuple(map(int, match[1].split("."))) < (0, 166, 0):
@@ -230,6 +234,23 @@ class CodexRPC:
             except OSError, RuntimeError:
                 raise CodexRPCError("closed") from None
 
+    async def _reply(self, request_id: int | str, answer: Object | None) -> None:
+        reply = (
+            {"result": answer}
+            if answer is not None
+            else {"error": {"code": -32601, "message": "Request is unsupported."}}
+        )
+        async with asyncio.timeout(CALL_TIMEOUT_S):
+            await self._write({"id": request_id, **reply})
+
+    async def _deferred_reply(self, request_id: int | str, answer: Reply) -> None:
+        try:
+            await self._reply(request_id, await answer())
+        except Exception:
+            # Treat a failed deferred reply like a broken pipe and let the reader reap the Job.
+            if self.active and self._child is not None and self._child.process.stdin is not None:
+                self._child.process.stdin.close()
+
     async def _dispatch(self, line: bytes) -> None:
         if len(line) > MAX_FRAME:
             raise CodexRPCError("protocol")
@@ -254,14 +275,15 @@ class CodexRPC:
                 raise CodexRPCError("protocol")
             if self._closing:
                 return  # stdin has closed; keep draining both output pipes during shutdown.
+            if request_id in self._replies:
+                raise CodexRPCError("protocol")
             answer = self._on_request(request_id, method, params) if self._on_request else None
-            reply = (
-                {"result": answer}
-                if answer is not None
-                else {"error": {"code": -32601, "message": "Request is unsupported."}}
-            )
-            async with asyncio.timeout(CALL_TIMEOUT_S):
-                await self._write({"id": request_id, **reply})
+            if callable(answer):
+                task = asyncio.create_task(self._deferred_reply(request_id, answer))
+                self._replies[request_id] = task
+                task.add_done_callback(lambda _: self._replies.pop(request_id, None))
+            else:
+                await self._reply(request_id, answer)
             return
         if type(request_id) is not int:
             raise CodexRPCError("protocol")
@@ -314,6 +336,8 @@ class CodexRPC:
             reason = "protocol"  # Callback errors must also retire the process without details.
         finally:
             self._ended = True
+            for reply in self._replies.values():
+                reply.cancel()
             for waiter in self._requests.values():
                 if not waiter.done():
                     waiter.set_exception(CodexRPCError(reason))

@@ -137,13 +137,14 @@ The chat header shows the controls for the selected agent.
 - In a Codex chat, **Ask to edit** means the chat can request Markdown saves in an ordinary
   vault. **Read-only** means Codex has read-only access. **Vault write** and **Project write**
   mean native write access is active in that protected vault or trusted project or worktree.
+  **Host approval** appears when Codex can ask to run commands with your account's access.
 
 ### Review a Codex vault edit
 
 Ask Codex to create or edit a Markdown note in an ordinary writable vault. The permission card shows
 the exact path and text for review. Choose **Allow once** to save that change or **Deny** to
 decline it. VIKI checks that the note is still in the state you reviewed before saving. A save
-can fail if the note changes on disk first. Vault shell commands stay read-only.
+can fail if the note changes on disk first.
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md` and
 review the save. Mention `$<name>` in a Codex message to use the skill. A skill with scripts
@@ -158,6 +159,17 @@ vault. Once Codex confirms the sandbox, the header shows **Vault write**. Codex 
 edit files directly, without a VIKI review card. The choice is saved for this chat and starts
 off for other chats. To revoke it, open the chip and clear **Allow vault edits**. This stops
 any running turn and the next message resumes the chat read-only.
+
+### Approve a Codex host command
+
+In an ordinary registered vault, trusted project or ready worktree, open the Codex permission
+chip and select **Ask for host access**. Send the task, then review the working folder and
+command in the chat. Choose **Allow once** or **Deny**. An approved host command can use your
+OS account's GitHub sign-in, remote Git, Docker and development services.
+
+Clear **Ask for host access** to stop a running turn and return to the restricted defaults
+on the next send. The choice lasts while the chat is open. Return to **Ask to edit** to review
+individual vault note saves through VIKI.
 
 ### Send while a reply runs
 

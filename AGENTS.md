@@ -93,8 +93,16 @@ implemented one.
   revision as a grant fingerprint. Recheck it on start, resume and before dispatching a writable
   turn. Require Codex to report the requested sandbox before using the thread. The chat's single
   folder is the writable root, temporary write roots are excluded, command network access is off
-  and escalation is denied. Revoking the grant closes that runtime before the next turn starts
-  read-only. Resume only the thread bound to the chat. No automatic retries or
+  and escalation is denied by default. Revoking vault write closes that runtime before the next
+  turn starts read-only. **Ask for host access** is a separate, in-memory choice for a registered
+  ordinary vault or a single trusted project or ready worktree. It retains the base sandbox and
+  asks Codex for user-reviewed command approvals. VIKI checks the reported policy and reviewer,
+  the bound folder's identity and policy, and the command's working folder. The native card shows
+  the whole command and accepts only Allow once or Deny. A command that Codex runs outside the
+  sandbox uses the owner's account rights. VIKI supplies its vault MCP capability only in
+  restricted vault mode. Turning host approvals off closes the runtime and cancels its pending
+  requests. Reopening a closed chat starts restricted. Resume only the thread bound to the chat.
+  No automatic retries or
   respawns of a chat process, and no Claude launch settings or VIKI Agent CLI keys in Codex.
   An admitted ordinary vault can expose the single `viki_vault` MCP tool through the thread's
   app-server configuration, on start and resume. The one `edit_note` dispatch uses the native
@@ -254,8 +262,9 @@ route or control only once it is implemented and tested. The read and wire contr
    `MemoryService`'s journalled save when the owner applies a sealed learning proposal (ADR-088);
    no Bot, run or hook writes one (the write fence and the push guard of hard rule 5 refuse a Bot's
    file-tool write and shell command naming those places, a guard rail a script can get around).
-   Other vault changes through a VIKI chat happen inside Claude Code under the user's hooks and
-   log, or inside Codex under the protected-vault opt-in and its native sandbox (Scope).
+   Other vault changes through a VIKI chat happen inside the native agent. Claude Code uses the
+   user's hooks and log. Codex uses its native sandbox under the protected-vault opt-in or the
+   owner's reviewed host commands for eligible chats (Scope).
    Magpie-managed features and exports follow the separate bundled Magpie scope. Vault handles are held
    only for one save, operation step, recovery step or bounded vault read; every other vault or
    provider-home read is open-read-close, and a text read names its `encoding=`.
