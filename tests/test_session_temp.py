@@ -308,6 +308,24 @@ def test_eight_taken_names_give_none(
     assert len(caplog.records) == 1
 
 
+def test_release_keeps_the_folder_locked_until_removal_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = SessionTemp(tmp_path / "session-tmp").make()
+    assert folder is not None
+    remove = session_temp._remove
+
+    def removing(path: Path) -> None:
+        # This is the point at which the other worker could return early from release().
+        assert folder._lock.locked()
+        remove(path)
+
+    monkeypatch.setattr(session_temp, "_remove", removing)
+    folder.release()
+    assert not folder.path.exists()
+    assert not folder._lock.locked()
+
+
 def test_release_is_once_and_deletes_read_only_files_and_inner_links_as_links(
     tmp_path: Path,
 ) -> None:
