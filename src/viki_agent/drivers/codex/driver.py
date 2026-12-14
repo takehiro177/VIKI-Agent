@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Callable
+import uuid
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from viki_agent.drivers.codex.transport import (
     CodexRPC,
     CodexRPCError,
     Object,
+    Reply,
     list_models,
     matches_folder,
     model_option,
@@ -36,6 +38,9 @@ from viki_agent.events import (
     Error,
     Event,
     ModelOption,
+    PermissionRequested,
+    RequestAnswered,
+    RequestCancelled,
     SessionStarted,
     TextDelta,
     TextDone,
@@ -61,9 +66,18 @@ _TOOL_TYPES = {
     "imageGeneration": "Image generation",
     "collabAgentToolCall": "Task",
 }
-_APPROVAL_METHODS = frozenset(
-    {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}
-)
+_COMMAND_APPROVAL = "item/commandExecution/requestApproval"
+_HOST_APPROVAL_POLICY = {
+    "granular": {
+        "sandbox_approval": True,
+        "rules": True,
+        "skill_approval": False,
+        "request_permissions": False,
+        "mcp_elicitations": False,
+    }
+}
+_MAX_COMMAND_APPROVALS = 8
+_MAX_COMMAND_CHARS = 8192
 
 
 def _object(value: object) -> Object:
@@ -268,6 +282,14 @@ class _Turn:
     stopping: bool = False
 
 
+@dataclass
+class _CommandApproval:
+    turn: _Turn
+    card_id: str
+    answer: asyncio.Future[bool]
+    displayed: bool = False
+
+
 class CodexDriver:
     def __init__(
         self,
@@ -283,6 +305,7 @@ class CodexDriver:
         effort: str | None = None,
         vault_tools: VaultEditTools | None = None,
         check_vault: Callable[[], None] | None = None,
+        check_host: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._cwd = cwd
         self._model = model
@@ -294,8 +317,15 @@ class CodexDriver:
         self._emit = emit
         self._writable = writable or check_vault is not None
         self._check_vault = check_vault
-        self._vault_tools = vault_tools if not self._writable else None
+        if check_host is not None and check_vault is not None:
+            raise StartError("bad_request", "Host access is unavailable for this Codex chat.")
+        self._check_host = check_host
+        self._approval_policy = _HOST_APPROVAL_POLICY if check_host is not None else "never"
+        # Host commands use the owner's account. Keep the VIKI vault capability out of
+        # this process, including when ordinary vault editing is available in restricted mode.
+        self._vault_tools = vault_tools if not self._writable and check_host is None else None
         self._vault_edit: VaultEditConnection | None = None
+        self._command_approvals: dict[int | str, _CommandApproval] = {}
         self._mode = "workspace-write" if self._writable else "read-only"
         self._turn: _Turn | None = None
         self._last_turn_id = ""
@@ -392,7 +422,11 @@ class CodexDriver:
 
     def _safe_launch(self, data: Object) -> bool:
         sandbox = _object(data.get("sandbox"))
-        if data.get("approvalPolicy") != "never" or sandbox.get("networkAccess") is not False:
+        if (
+            data.get("approvalPolicy") != self._approval_policy
+            or sandbox.get("networkAccess") is not False
+            or (self._check_host is not None and data.get("approvalsReviewer") != "user")
+        ):
             return False
         if not self._writable:
             return sandbox.get("type") == "readOnly"
@@ -411,13 +445,18 @@ class CodexDriver:
 
     async def open(self) -> SessionStarted:
         try:
+            if self._check_host is not None:
+                await self._check_host()
             if self._check_vault is not None:
                 await asyncio.to_thread(self._check_vault)
             if self._vault_tools is not None:
                 self._vault_edit = await self._vault_tools.grant(
                     self._cwd, self._emit, self._edit_turn
                 )
-            await self._rpc.open(vault_token=self._vault_edit.token if self._vault_edit else None)
+            await self._rpc.open(
+                vault_token=self._vault_edit.token if self._vault_edit else None,
+                experimental=self._check_host is not None,
+            )
             ready, _ = await read_account(self._rpc)
             if not ready:
                 raise StartError("not_logged_in", "Sign in to Codex in Settings, then try again.")
@@ -426,7 +465,7 @@ class CodexDriver:
                 raise StartError("bad_request", "Choose a model from Codex's current list.")
             params: Object = {
                 "cwd": str(self._cwd),
-                "approvalPolicy": "never",
+                "approvalPolicy": self._approval_policy,
                 "approvalsReviewer": "user",
                 "sandbox": self._mode,
                 "config": self._thread_config(),
@@ -468,6 +507,8 @@ class CodexDriver:
                 )
             if self._check_vault is not None:
                 await asyncio.to_thread(self._check_vault)
+            if self._check_host is not None:
+                await self._check_host()
             self._thread_id = thread_id
             if self._vault_edit is not None and not await self._vault_edit.wait_for_listing():
                 self._vault_edit.close()
@@ -513,6 +554,11 @@ class CodexDriver:
             raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
         if self.busy:
             raise SendError("bad_request", "Codex is still working on a turn.", unsent=True)
+        if self._check_host is not None:
+            try:
+                await self._check_host()
+            except StartError as exc:
+                raise SendError(exc.code, exc.message, unsent=True) from None
         if self._check_vault is not None:
             try:
                 await asyncio.to_thread(self._check_vault)
@@ -532,7 +578,7 @@ class CodexDriver:
             "threadId": self._thread_id,
             "cwd": str(self._cwd),
             "input": [{"type": "text", "text": text}],
-            "approvalPolicy": "never",
+            "approvalPolicy": self._approval_policy,
             "approvalsReviewer": "user",
             "sandboxPolicy": self._permissions(),
         }
@@ -551,6 +597,7 @@ class CodexDriver:
             if turn.settled.is_set() and self.alive:
                 return  # A terminal notification already proved native pickup.
             self._turn = None
+            self._cancel_commands()
             if self._vault_edit is not None:
                 self._vault_edit.cancel()
             turn.registered.set()
@@ -562,6 +609,7 @@ class CodexDriver:
         if turn is None:
             return
         turn.stopping = True
+        self._cancel_commands()
         if self._vault_edit is not None:
             self._vault_edit.cancel()
         try:
@@ -581,14 +629,28 @@ class CodexDriver:
                 )
 
     def respond(self, tool_use_id: str, answer: Answer) -> bool:
-        return (
-            self._vault_edit is not None
-            and isinstance(answer, PermissionAnswer)
-            and self._vault_edit.respond(tool_use_id, answer.allow)
-        )
+        if not isinstance(answer, PermissionAnswer):
+            return False
+        if self._vault_edit is not None:
+            return self._vault_edit.respond(tool_use_id, answer.allow)
+        for approval in self._command_approvals.values():
+            if (
+                approval.card_id == tool_use_id
+                and approval.displayed
+                and not approval.answer.done()
+            ):
+                approval.answer.set_result(answer.allow)
+                return True
+        return False
 
     def pending(self) -> list[str]:
-        return self._vault_edit.pending() if self._vault_edit is not None else []
+        if self._vault_edit is not None:
+            return self._vault_edit.pending()
+        return [
+            approval.card_id
+            for approval in self._command_approvals.values()
+            if approval.displayed and not approval.answer.done()
+        ]
 
     async def set_model(self, model: str) -> None:
         option = model_option(self._models, model)
@@ -598,6 +660,7 @@ class CodexDriver:
 
     async def close(self) -> None:
         self._closing = True
+        self._cancel_commands()
         if self._vault_edit is not None:
             self._vault_edit.close()
         await self._rpc.close()
@@ -607,6 +670,7 @@ class CodexDriver:
             self._turn = None
 
     def _exit(self) -> None:
+        self._cancel_commands()
         if self._vault_edit is not None:
             self._vault_edit.close()
         if not self._started or self._closing:
@@ -615,17 +679,111 @@ class CodexDriver:
             self._finish(self._turn, "error")
         self._emit(Error(code="crashed", message="Codex disconnected.", recoverable=False))
 
-    @staticmethod
-    def _request(_id: int | str, method: str, _params: Object) -> Object | None:
-        if method in _APPROVAL_METHODS:
+    def _request(self, request_id: int | str, method: str, params: Object) -> Object | Reply | None:
+        if method == _COMMAND_APPROVAL:
+            turn = self._edit_turn()
+            command, cwd = _text(params.get("command")), _text(params.get("cwd"))
+            decisions = params.get("availableDecisions")
+            if (
+                self._check_host is None
+                or turn is None
+                or not turn.id
+                or params.get("threadId") != self._thread_id
+                or params.get("turnId") != turn.id
+                or params.get("kind", "command") != "command"
+                or params.get("networkApprovalContext") is not None
+                or params.get("additionalPermissions") is not None
+                or (
+                    decisions is not None
+                    and (not isinstance(decisions, list) or "accept" not in decisions)
+                )
+                or not _identifier(params.get("itemId"))
+                or not command.strip()
+                or len(command) > _MAX_COMMAND_CHARS
+                or "\0" in command
+                or not cwd
+                or len(cwd) > 4096
+                or len(self._command_approvals) >= _MAX_COMMAND_APPROVALS
+            ):
+                return {"decision": "decline"}
+            approval = self._command_approvals[request_id] = _CommandApproval(
+                turn, f"codex-command-{uuid.uuid4()}", asyncio.get_running_loop().create_future()
+            )
+            return lambda: self._review_command(request_id, approval, command, cwd)
+        if method == "item/fileChange/requestApproval":
             return {"decision": "decline"}
         if method == "item/permissions/requestApproval":
             return {"permissions": {}, "scope": "turn"}
         return None
 
+    def _command_folder(self, cwd: str) -> bool:
+        path = Path(cwd)
+        try:
+            return path.is_absolute() and path.resolve(strict=True).is_relative_to(self._cwd)
+        except OSError, ValueError, RuntimeError:
+            return False
+
+    async def _command_in_scope(self, cwd: str) -> bool:
+        assert self._check_host is not None
+        try:
+            await self._check_host()
+            return await asyncio.to_thread(self._command_folder, cwd)
+        except StartError:
+            return False
+
+    async def _review_command(
+        self, request_id: int | str, approval: _CommandApproval, command: str, cwd: str
+    ) -> Object:
+        event: type[RequestAnswered] | type[RequestCancelled] = RequestCancelled
+        try:
+            if not await self._command_in_scope(cwd) or approval.answer.cancelled():
+                return {"decision": "decline"}
+            approval.displayed = True
+            self._emit(
+                PermissionRequested(
+                    tool_use_id=approval.card_id,
+                    kind="tool",
+                    tool="Codex command",
+                    summary=cwd,
+                    question="Run this command with your account’s access?",
+                    reason="This command can use your files, network and local services.",
+                    host_command=command,
+                )
+            )
+            async with asyncio.timeout(APPROVAL_TIMEOUT_S):
+                allow = await approval.answer
+            if allow and (
+                not await self._command_in_scope(cwd)
+                or self._edit_turn() is not approval.turn
+                or self._command_approvals.get(request_id) is not approval
+            ):
+                return {"decision": "decline"}
+            event = RequestAnswered
+            return {"decision": "accept" if allow else "decline"}
+        except TimeoutError:
+            return {"decision": "decline"}
+        finally:
+            if self._command_approvals.pop(request_id, None) is approval and approval.displayed:
+                self._emit(event(tool_use_id=approval.card_id))
+
+    def _cancel_command(self, request_id: int | str) -> None:
+        if (approval := self._command_approvals.pop(request_id, None)) is not None:
+            approval.answer.cancel()
+            if approval.displayed:
+                self._emit(RequestCancelled(tool_use_id=approval.card_id))
+
+    def _cancel_commands(self) -> None:
+        for request_id in tuple(self._command_approvals):
+            self._cancel_command(request_id)
+
     def _notification(self, method: str, data: Object) -> None:
         turn = self._turn
         if self._closing or not self._thread_id or data.get("threadId") != self._thread_id:
+            return
+        if method == "serverRequest/resolved":
+            request_id = data.get("requestId")
+            if isinstance(request_id, str) or type(request_id) is int:
+                self._cancel_command(request_id)
             return
         if method == "thread/tokenUsage/updated":
             self._token_usage(data)
@@ -709,6 +867,7 @@ class CodexDriver:
 
     def _finish(self, turn: _Turn, status: TurnStatus, duration_ms: int = 0) -> None:
         self._turn = None
+        self._cancel_commands()
         if self._vault_edit is not None:
             self._vault_edit.cancel()
         self._last_turn_id = turn.id

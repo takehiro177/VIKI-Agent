@@ -2829,7 +2829,7 @@ export function App({
   const [skillsVisit, setSkillsVisit] = useState(0);
   const attemptedForks = useRef(new Set<string>());
   const sendingKeys = useRef(new Set<string>());
-  const [vaultAccessPending, setVaultAccessPending] = useState<ReadonlySet<string>>(
+  const [codexAccessPending, setCodexAccessPending] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   // Editor keys whose task split (BotTaskSplit) is still starting its threads: that composer
@@ -7194,7 +7194,7 @@ export function App({
 
   function codexSendBlocked(key: string, hasImages: boolean): string | undefined {
     if (!codexWorkspaceReady) return t("codex.send.workspace_unavailable");
-    if (vaultAccessPending.has(key)) return t("codex.access.vault_write_pending");
+    if (codexAccessPending.has(key)) return t("codex.access.change_pending");
     if (hasImages) return t("codex.send.text_only");
     if (codexAccount.status?.state !== "ready" || codexAccount.status.login_pending)
       return t("codex.send.account_required");
@@ -7209,9 +7209,14 @@ export function App({
     viki.actions.newSession(key, pick?.model ?? null, "codex", pick?.effort);
   }
 
-  async function changeCodexVaultAccess(key: string, isDraft: boolean, allow: boolean) {
-    if (sendingKeys.current.has(key) || vaultAccessPending.has(key)) return;
-    setVaultAccessPending((current) => new Set(current).add(key));
+  async function changeCodexAccess(
+    key: string,
+    isDraft: boolean,
+    kind: "vault" | "host",
+    allow: boolean,
+  ) {
+    if ((allow && sendingKeys.current.has(key)) || codexAccessPending.has(key)) return;
+    setCodexAccessPending((current) => new Set(current).add(key));
     setSendRefusals((current) => ({ ...current, [key]: null }));
     try {
       if (isDraft) {
@@ -7222,15 +7227,21 @@ export function App({
       }
       if (
         !(await viki.actions.prepareTarget(key)) ||
-        (await viki.actions.setVaultEdits(key, allow)) !== "applied"
+        (await (kind === "vault"
+          ? viki.actions.setVaultEdits(key, allow)
+          : viki.actions.setHostAccess(key, allow))) !== "applied"
       ) {
         setSendRefusals((current) => ({
           ...current,
-          [key]: t("codex.access.vault_write_change_failed"),
+          [key]: t(
+            kind === "vault"
+              ? "codex.access.vault_write_change_failed"
+              : "codex.access.host_change_failed",
+          ),
         }));
       }
     } finally {
-      setVaultAccessPending((current) => {
+      setCodexAccessPending((current) => {
         const next = new Set(current);
         next.delete(key);
         return next;
@@ -12791,26 +12802,29 @@ export function App({
     const place = chatPlace(id ?? (selected ? newEditorId : null));
     const inProject = place?.kind === "main" || place?.kind === "worktree";
     const writableVault = writeScope !== null && !inProject;
-    const draftKey =
-      id === null &&
-      selected &&
-      selectedIdState === null &&
-      codexWorkspaceReady &&
-      activeVault?.persistent &&
-      activeVault.policy === "protected" &&
-      !inProject &&
-      !roots.roots.has(newEditorId)
-        ? newEditorId
-        : null;
+    const draft = id === null && selected && selectedIdState === null && codexWorkspaceReady;
+    const draftRoot = draft ? roots.roots.get(newEditorId) : undefined;
+    const projectDraft =
+      inProject && draftRoot !== undefined && !draftRoot.additional_workspace_ids?.length;
+    const vaultPolicy = draft && !draftRoot && activeVault?.persistent ? activeVault.policy : null;
     const vaultAccess = trailView?.codexVaultAccess;
-    const vaultControlKey = vaultAccess ? id : draftKey;
+    const hostAccess = trailView?.codexHostAccess;
+    const kind =
+      vaultAccess || vaultPolicy === "protected"
+        ? "vault"
+        : hostAccess || projectDraft || vaultPolicy === "ordinary"
+          ? "host"
+          : undefined;
+    const controlKey = draft ? newEditorId : id;
+    const hostRoot = hostAccess?.root;
+    const accessEnabled = kind === "vault" ? (vaultAccess?.enabled ?? false) : Boolean(hostRoot);
     const codexAccess = vaultAccess?.active
       ? "vault-write"
       : vaultAccess?.enabled
         ? "vault-write-pending"
-        : trailView?.mode === "workspace-write"
+        : trailView?.mode === "workspace-write" || projectDraft || (inProject && hostAccess)
           ? "workspace-write"
-          : writableVault
+          : writableVault && !hostRoot
             ? trailView?.info && !trailView.info.vault_edits
               ? "vault-edits-unavailable"
               : "vault-edits"
@@ -12824,17 +12838,18 @@ export function App({
         mode={codex ? "" : (trailView?.mode ?? "")}
         modeLocked={binding !== undefined && binding !== "unbound"}
         codexAccess={codex ? codexAccess : undefined}
-        vaultAccessControl={
-          codex && vaultControlKey !== null
+        codexAccessControl={
+          codex && kind && controlKey !== null
             ? {
-                enabled: vaultAccess?.enabled ?? false,
+                kind,
+                enabled: accessEnabled,
+                ...(hostRoot ? { root: hostRoot } : {}),
                 disabled:
                   appSnapshot.status !== "open" ||
-                  vaultAccessPending.has(vaultControlKey) ||
+                  codexAccessPending.has(controlKey) ||
                   (id !== null && (!trailView?.synced || trailView.closed)) ||
-                  (!vaultAccess?.enabled && trailView?.turns.at(-1)?.status === "running"),
-                onChange: (allow) =>
-                  void changeCodexVaultAccess(vaultControlKey, draftKey !== null, allow),
+                  (!accessEnabled && trailView?.turns.at(-1)?.status === "running"),
+                onChange: (allow) => void changeCodexAccess(controlKey, draft, kind, allow),
               }
             : undefined
         }

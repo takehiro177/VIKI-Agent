@@ -3,10 +3,10 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "codex.access.read_only": "Read-only",
-    "codex.access.read_only_detail": "Codex tools have read-only access. VIKI declines escalation.",
+    "codex.access.read_only_detail": "Codex commands run in a read-only sandbox.",
     "codex.access.project_write": "Project write",
     "codex.access.project_write_detail":
-      "Codex tools can write in this trusted project. VIKI declines escalation.",
+      "Codex commands can write in this trusted project or worktree.",
     "codex.access.vault_edits": "Ask to edit",
     "codex.access.vault_edits_detail":
       "Codex asks for approval before saving vault notes. Its commands stay read-only.",
@@ -20,6 +20,13 @@ export const catalog = defineCatalog({
       "Give Codex direct write access in this vault. Turning it off stops a running turn.",
     "codex.access.vault_write_change_failed":
       "Couldn’t confirm the change to vault access. Check the chat header and try again.",
+    "codex.access.allow_host": "Ask for host access",
+    "codex.access.host_enabled": "Host approval",
+    "codex.access.host_detail":
+      "Review one command at a time. An approved command starts in this chat’s folder and can reach other files and services available to your account. Clearing this option stops the current turn.",
+    "codex.access.host_change_failed":
+      "Couldn’t change host access. Check that this chat’s folder is still trusted and available.",
+    "codex.access.change_pending": "VIKI is changing this chat’s permissions.",
     "codex.vault.draft": "Draft in vault",
     "codex.model.default": "CLI default",
     "codex.message.placeholder": "Message Codex…",

@@ -528,11 +528,14 @@ class PermissionRequested(Event):
     agent: str = ""  # set when a subagent asks
     plan: str = ""  # markdown, for kind == "plan"
     vault_edit: VaultEditPreview | None = None
+    host_command: str | None = None
 
     def data(self) -> dict[str, Any]:
         data = super().data()
         if self.vault_edit is None:
             del data["vault_edit"]
+        if self.host_command is None:
+            del data["host_command"]
         return data
 
 
@@ -608,6 +611,12 @@ class CodexVaultAccess(Event):
     TYPE: ClassVar[str] = "session.codex_vault_access"
     enabled: bool
     active: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class CodexHostAccess(Event):
+    TYPE: ClassVar[str] = "session.codex_host_access"
+    root: str | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -759,6 +768,7 @@ CLIENT_MESSAGES: dict[str, tuple[str, ...]] = {
     "session.set_model": ("session_id", "generation", "command_id", "model"),
     "session.set_effort": ("session_id", "generation", "command_id", "effort"),
     "session.set_vault_edits": ("session_id", "generation", "command_id", "allow"),
+    "session.set_host_access": ("session_id", "generation", "command_id", "allow"),
     "session.set_mode": ("session_id", "generation", "command_id", "mode"),
     "session.close": ("session_id", "generation", "command_id", "?turn_id"),
     "open.url": ("url",),

@@ -38,15 +38,15 @@ in your browser. Codex manages that sign-in and its chat history in a private pr
 VIKI Agent's data folder. Reopening a Codex chat uses its existing thread.
 
 Codex sends the conversation and the results of its tools to the provider it signs in to.
-VIKI asks Codex to run commands with network access off and declines requests for elevated
-permissions. The chat header shows **Ask to edit** in an ordinary vault with the reviewed
+By default VIKI asks Codex to run commands with network access off and declines requests for
+elevated permissions. The chat header shows **Ask to edit** in an ordinary vault with the reviewed
 edit tool available, **Project write** in a trusted project or worktree, and **Read-only**
 when Codex has neither direct write access nor the reviewed edit tool.
 
 In an ordinary writable vault, ask Codex to create or edit a Markdown note. VIKI shows the exact path and
 the proposed text in the chat. **Allow once** authorizes that edit. VIKI checks that the vault
 allows the save and that the file matches what the card showed. Codex's commands stay read-only
-in the vault. An approved Markdown skill save can create the missing folders for
+in that mode. An approved Markdown skill save can create the missing folders for
 `.agents/skills/<name>/SKILL.md`. Skills that include scripts or other non-Markdown files need a
 separate installation step. **Draft in vault** on a Markdown code block still opens the New note
 editor for a manual save.
@@ -60,6 +60,18 @@ and VIKI denies escalation. Codex applies edits directly under its native sandbo
 VIKI approval card or journal entry. VIKI's own Save and publication services continue to refuse
 protected vaults. Turning access off closes the Codex process, stops any ongoing turn in it,
 and returns the thread to read-only on the next send.
+
+**Ask for host access** lets Codex request approval for a command in a registered ordinary vault,
+trusted project or ready worktree. VIKI confirms the folder and its trust and asks Codex to use
+the existing sandbox with the user as the reviewer. The chat shows the exact command and its
+working folder. Codex can run an approved command outside the sandbox with the file, network and
+local service access of your OS account, including access beyond the starting folder. Codex's
+managed restrictions still apply.
+
+VIKI supplies its reviewed vault edit tool and its capability only in restricted vault mode.
+Clear **Ask for host access** to close the runtime and cancel pending approvals. Completed actions keep
+their effects. Reopening a closed chat uses the restricted defaults until you enable host
+approvals again. [Codex app-server approvals](https://learn.chatgpt.com/docs/app-server#approvals)
 
 **Continue with Codex** or **Continue with Claude Code** copies recent messages into an editor
 in a new chat. You can review and change that draft before sending it to the chosen agent.
