@@ -6,7 +6,7 @@ See your agent profiles, what they're running, the Skills and tools available, a
 Open **Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) to create or edit a Bot's profile. **Team** shows the Bots in your vault. **Usage** shows how many tokens your Bots used: choose **Last 7 days**, **Last 30 days** or **Last 90 days**, then **Trace** or **Open** a conversation.
 Open **Capabilities**, then choose **Subagents** or **Skills** to browse the native helpers available to your chats.
 The right sidebar shows running subagents for the loaded chat.
-Under **Subagents**, **Running work** lists chats open in VIKI, including idle ones. Use **Open**, **Stop** or **Close** on a chat; work shown as **Running elsewhere** is read-only.
+Under **Subagents**, **Running work** lists chats open in VIKI, including idle ones. You can **Open** a chat while it syncs. Once it’s ready, **Close** ends the session and **Stop** interrupts a busy chat. Work shown as **Running elsewhere** is read-only.
 
 ## Profiles
 A profile configures a Bot's identity, instructions and runtime. In a saved profile, **Use as Bot** adds it to the active vault, while **Open Bot** returns to its existing Bot. Changes apply to future chats and routine runs; existing chats keep the revision they were prepared with.

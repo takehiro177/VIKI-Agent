@@ -923,6 +923,13 @@ export interface AppProps {
   shell?: ShellApi;
 }
 
+/** The live report can arrive before the session subscription accepts controls. */
+function runningStatus(view: SessionView | undefined): RunningRow["status"] {
+  if (view?.openRefused) return "unavailable";
+  if (!view?.synced) return "syncing";
+  return presence(view) === "idle" ? "idle" : "busy";
+}
+
 /** Running work's `since`: the first NON-HISTORY user turn's own timestamp, never a clock App
  * reads itself — session.started carries no time, so a session with no turn yet has nothing to
  * show. History turns are skipped: their `at` is the transcript's own old timestamp, copied in
@@ -4035,7 +4042,7 @@ export function App({
     return {
       sessionId: id,
       title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
-      busy: runningView ? presence(runningView) !== "idle" : false,
+      status: runningStatus(runningView),
       since: runningView ? firstUserAt(runningView) : "",
     };
   });

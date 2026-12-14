@@ -23,7 +23,7 @@ const NOW = new Date(2024, 0, 1, 12, 0).getTime();
 const row = (overrides: Partial<RunningRow> = {}): RunningRow => ({
   sessionId: "s1",
   title: "Alpha",
-  busy: true,
+  status: "busy",
   since: localIso(2024, 1, 1, 11, 55),
   ...overrides,
 });
@@ -97,8 +97,18 @@ it("renders exactly the given rows with title, busy/idle and since, and nothing 
   render(
     <RunningWork
       rows={[
-        row({ sessionId: "s1", title: "Alpha", busy: true, since: localIso(2024, 1, 1, 11, 55) }),
-        row({ sessionId: "s2", title: "Beta", busy: false, since: localIso(2024, 1, 1, 11, 30) }),
+        row({
+          sessionId: "s1",
+          title: "Alpha",
+          status: "busy",
+          since: localIso(2024, 1, 1, 11, 55),
+        }),
+        row({
+          sessionId: "s2",
+          title: "Beta",
+          status: "idle",
+          since: localIso(2024, 1, 1, 11, 30),
+        }),
       ]}
       others={[]}
       inspect={notFound}
@@ -209,7 +219,7 @@ it("Open, Stop and Close each call their own callback once with the row's id", (
   const onClose = vi.fn();
   render(
     <RunningWork
-      rows={[row({ sessionId: "s7", busy: true })]}
+      rows={[row({ sessionId: "s7", status: "busy" })]}
       others={[]}
       inspect={notFound}
       nowMs={NOW}
@@ -229,7 +239,7 @@ it("Open, Stop and Close each call their own callback once with the row's id", (
 it("Stop is disabled when the row is idle", () => {
   render(
     <RunningWork
-      rows={[row({ busy: false })]}
+      rows={[row({ status: "idle" })]}
       others={[]}
       inspect={notFound}
       nowMs={NOW}
