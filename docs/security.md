@@ -1236,6 +1236,8 @@ resent turn. Like Start, both take the window token only, and the server decides
   (60 seconds) before now is `retry_early`. A retry key whose session a `card_runs` row or a
   prepared session already holds is `retry_used`, unless it replays its own live, never-prepared
   claim. Then the keyed Start's `auto_budget` applies. The dry run takes no `retry`.
+  If **Stop all** or a plan pause blocks a fresh retry before its chat opens, `unclaim` frees
+  the unused retry and keeps any worktree. The window can retry once the hold clears.
 - **The Ops route:** `POST /api/v2/kanban/{vault_id}/ops` takes the window token only and the body
   `{ref, bot_id, session_id, ops_key}`. It claims a task run for the Ops Bot under
   `keyed_session(vault id, ref, ops key)` (any other session id is `invalid_body`), on a card in
