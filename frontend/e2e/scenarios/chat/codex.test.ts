@@ -143,13 +143,31 @@ test("a running Codex turn accepts a follow-up and another can be stopped", asyn
   const stop = page.getByRole("button", { name: "Stop", exact: true });
   await stop.waitFor();
   const draft = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect.poll(() => draft.inputValue()).toBe("");
   await draft.fill("Use Thursday");
-  await page.getByRole("button", { name: "Steer" }).click();
-  await page
-    .locator(".reply .md")
-    .filter({ hasText: "Follow-up accepted for Thursday." })
-    .waitFor();
-  expect(await draft.inputValue()).toBe("");
+  // The reply can beat the HTTP receipt. Deliver the real command, then hold the
+  // receipt until the reply has rendered. Only the subsequent draft save may clear it.
+  const receipt = Promise.withResolvers<void>();
+  await page.route(
+    "**/api/v2/commands",
+    async (route) => {
+      const response = await route.fetch();
+      await receipt.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  try {
+    await page.getByRole("button", { name: "Steer" }).click();
+    await page
+      .locator(".reply .md")
+      .filter({ hasText: "Follow-up accepted for Thursday." })
+      .waitFor();
+    expect(await draft.inputValue()).toBe("Use Thursday");
+  } finally {
+    receipt.resolve();
+  }
+  await expect.poll(() => draft.inputValue()).toBe("");
   await send(page, "Wait for a follow-up");
   await stop.click();
   await stop.waitFor({ state: "hidden" });
