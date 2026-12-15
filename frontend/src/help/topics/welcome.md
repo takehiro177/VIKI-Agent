@@ -71,10 +71,9 @@ Choose **Set up later**. You can keep chatting and pick a vault another time.
 Bots need an active vault. **Start with VIKI (recommended)** adds the team when you create the vault. The Bots appear in the **Bots** section of the left sidebar when the vault opens.
 
 ### Is anything VIKI Agent does sandboxed?
-Codex can request a Markdown edit for you to review in an ordinary vault. A protected-vault
-chat starts read-only. Its **Allow vault edits** setting gives Codex native write access in
-that vault. In a trusted project or worktree, Codex can write in that folder. Claude Code uses
-its own permissions and hooks.
+Choose **Manual**, **Accept edits**, **Auto** or **Plan** in the chat header for either agent.
+Codex uses a sandbox for trusted folders. In ordinary vaults with VIKI’s note editor, Codex
+can ask VIKI to save a note. Claude Code uses its own permissions and hooks.
 
 ### Where do my chats go?
 Each agent keeps its own chat history on this computer. Reopen the chat from the sidebar

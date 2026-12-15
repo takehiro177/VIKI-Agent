@@ -87,13 +87,17 @@ implemented one.
   Codex owns its sign-in and transcripts under the app's private `<data>/codex` profile. VIKI
   prepares the private directory, reads its account state and models over RPC and keeps native
   credentials in Codex. This profile has its own sign-in. Bind only ordinary window chats to
-  Codex. Each launch rechecks its original workspace or single trusted code folder or worktree.
+  Codex. Each launch rechecks the original workspace or trusted project or ready worktree
+  and any additional trusted roots selected for the chat.
   Request read-only for vault and chat-only sessions by default. Request workspace-write for a
   trusted code root or when the owner selects **Allow vault edits** for a Codex chat in the
   registered protected vault. Store the vault's registration and physical identity and policy
   revision as a grant fingerprint. Recheck it on start, resume and before dispatching a writable
-  turn. Require Codex to report the requested sandbox before using the thread. The chat's single
-  folder is the writable root, temporary write roots are excluded, command network access is off
+  turn. Require Codex to report the requested sandbox before using the thread. In Auto and
+  Accept edits the writable roots are the trusted project or opted-in protected vault and
+  the validated additional folders for that chat. Manual keeps commands read-only and reviews
+  individual file changes inside those roots. Approval receipts omit proposed file contents.
+  Temporary write roots are excluded, command network access is off
   and escalation is denied by default. Revoking vault write closes that runtime before the next
   turn starts read-only. **Ask for host access** is a separate, in-memory choice for a registered
   ordinary vault or a single trusted project or ready worktree. It retains the base sandbox and
@@ -109,9 +113,11 @@ implemented one.
   instructions. Keep local project configuration untrusted and file text out of developer
   instructions. Only an admitted ordinary vault may expose the single `viki_vault` MCP tool.
   The native per-tool `approve` setting routes `edit_note` to VIKI for a create-only Markdown
-  note or one exact text replacement. New ordinary vault chats start in Auto. Manual keeps
-  the existing Allow once review for every edit. Auto still requires that review for hidden
-  paths, `SKILL.md`, `memory/` and `system/memory/`. Plan grants no tool capability. Changing
+  note or one exact text replacement. New Codex chats use the explicit app mode setting or
+  Manual when unset. A mode choice does not opt a protected chat into edits. Manual keeps
+  the existing Allow once review for every edit. Auto and Accept edits require it for hidden
+  paths, `SKILL.md`, `memory/` and `system/memory/`. A shared project edit from a chat
+  using the note tool needs review too. Plan grants no edit or host capability. Changing
   mode between turns retires the current process, with the saved mode applied on the next send.
   Only the journalled publication service writes, with the original vault identity,
   policy revision and expected SHA-256 or absence. It applies the same folder, ref, filesystem

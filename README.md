@@ -289,10 +289,10 @@ through Magpie or directly through a Chat Completions, Responses API or Anthropi
 endpoint. A local model server keeps inference on your computer.
 
 Codex uses the installed Codex CLI. Open **Settings › Providers › Codex** and select
-**Sign in with ChatGPT** to use its separate profile in VIKI Agent. New Codex chats in an
-ordinary writable vault save notes in **Auto**. Choose **Manual** to review every note change
-or **Plan** to keep the vault unchanged. You can also start a Codex
-chat in a trusted project or worktree. See the [chat and permission guide](docs/using-the-app.md#chat-and-approve-work).
+**Sign in with ChatGPT** to use its separate profile in VIKI Agent. Both agents use the
+chat's default mode in trusted folders. Choose **Manual** to review edits, **Accept edits**
+or **Auto** to allow routine changes, or **Plan** to keep files unchanged.
+See the [chat and permission guide](docs/using-the-app.md#chat-and-approve-work).
 
 ## Download
 
