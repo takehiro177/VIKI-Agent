@@ -97,6 +97,7 @@ async function open(
   let disconnect = () => {};
   let contextReads = 0;
   const changes: string[] = [];
+  const vaultEdits: boolean[] = [];
   await page.routeWebSocket("**/ws", (socket) => {
     disconnect = () => socket.close({ code: 1000, reason: "Synthetic disconnect" });
     let seq = 0;
@@ -105,20 +106,25 @@ async function open(
       const message = JSON.parse(String(raw));
       if (
         compareModes &&
-        message.type === "session.set_mode" &&
+        (message.type === "session.set_mode" ||
+          (codex && message.type === "session.set_vault_edits")) &&
         message.session_id === ID &&
         message.generation === GENERATION
       ) {
-        changes.push(message.mode);
+        const access = message.type === "session.set_vault_edits";
+        if (access) vaultEdits.push(message.allow);
+        else changes.push(message.mode);
         socket.send(
           JSON.stringify({
             v: 2,
-            type: "status",
+            type: access ? "session.codex_vault_access" : "status",
             session_id: ID,
             generation: GENERATION,
             request_id: subscribed,
             seq: ++seq,
-            data: { state: "idle", mode: message.mode },
+            data: access
+              ? { enabled: message.allow, active: false }
+              : { state: "idle", mode: message.mode },
           }),
         );
         socket.send(
@@ -337,6 +343,7 @@ async function open(
     contextReads: () => contextReads,
     settings: () => settings,
     changes,
+    vaultEdits,
   };
 }
 
@@ -922,6 +929,30 @@ test("Claude Code and Codex send identical mode changes from the same menu", asy
     } finally {
       await page.close();
     }
+  }
+});
+
+test("revoking Codex vault access during a turn immediately restores Read-only", async () => {
+  const { page, vaultEdits } = await open(TOOLS, [], 0, true, true);
+  try {
+    await page.getByRole("button", { name: "Stop", exact: true }).waitFor();
+    await page.getByRole("button", { name: /^Mode: Manual/ }).click();
+    const toggle = page.getByRole("menuitemcheckbox", { name: "Allow vault edits" });
+    await toggle.waitFor();
+    expect(await toggle.getAttribute("aria-checked")).toBe("true");
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    const restricted = page.getByRole("button", { name: "Read-only", exact: true });
+    await restricted.waitFor();
+    expect(vaultEdits).toEqual([false]);
+    await restricted.click();
+    await toggle.waitFor();
+    expect(await toggle.getAttribute("aria-checked")).toBe("false");
+    expect(await toggle.isDisabled()).toBe(true);
+    await page.keyboard.press("Escape");
+    expect(vaultEdits).toEqual([false]);
+  } finally {
+    await page.close();
   }
 });
 
