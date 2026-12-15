@@ -688,7 +688,17 @@ export function Composer({
         focus instanceof Element &&
         slot?.contains(focus) &&
         focus.closest(".draft-recovery, .local-drafts, .draft-conflict");
-      if (followBottom && slot && !panelFocused) slot.scrollTop = slot.scrollHeight;
+      if (followBottom && slot && !panelFocused) {
+        slot.scrollTop = slot.scrollHeight;
+        // A late status row can grow below the focused field after the browser exposed it.
+        // Following the bottom can then scroll the field out of a short pane.
+        if (focus instanceof HTMLElement && slot.contains(focus) && focus.closest(".composer")) {
+          const control = focus.getBoundingClientRect();
+          const clip = slot.getBoundingClientRect();
+          if (control.top < clip.top || control.bottom > clip.bottom)
+            focus.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+        }
+      }
     };
     let width = el.clientWidth;
     let targets = new Set<Element>();

@@ -1611,6 +1611,29 @@ test("the first bound update reveals an overflowing composer input without takin
   expect(document.activeElement).toBe(send);
 });
 
+test("late growth below the focused message keeps the field in view at 150% scale", () => {
+  const { slot } = composerHost(1.5);
+  const metrics = scriptSlotScroll(slot);
+  const box = screen.getByRole("textbox", { name: "Message" });
+  const reveal = vi.fn();
+  box.scrollIntoView = reveal;
+  box.getBoundingClientRect = () => new DOMRect(0, 615 - (metrics.top - 400) * 1.5, 300, 81);
+  box.focus();
+  reveal.mockClear();
+  fireEvent(window, new Event("resize"));
+  expect(reveal).not.toHaveBeenCalled();
+  metrics.content += 62;
+  fireEvent(window, new Event("resize"));
+  expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  expect(document.activeElement).toBe(box);
+  slot.scrollTop = 80;
+  fireEvent.scroll(slot);
+  metrics.content += 62;
+  fireEvent(window, new Event("resize"));
+  expect(slot.scrollTop).toBe(80);
+  expect(reveal).toHaveBeenCalledTimes(1);
+});
+
 test("a composer slot at the bottom follows later chrome growth", () => {
   const { slot } = composerHost();
   const metrics = scriptSlotScroll(slot);
