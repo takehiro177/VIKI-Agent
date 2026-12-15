@@ -44,6 +44,7 @@ def _ordinary(tmp_path: Path) -> Rig:
     rig.workspace_id = workspace.workspace_id
     rig.vault = Path(workspace.root.display)
     rig.config = replace(rig.config, vault=rig.vault)
+    rig.settings.patch(ident(), 0, {"chat.default_mode": "auto"})
     return rig
 
 
@@ -301,8 +302,8 @@ def test_plan_retires_auto_capability_and_resumes_without_a_write_tool(
     with monkeypatch.context() as patched, _client(rig) as client, authed(client) as ws:
         native = _Native(client, rig, patched, tmp_path)
         opened = _open(ws, sid, provider="codex", expected_effort="high")
-        invalid = _mutate(ws, opened, "session.set_mode", mode="acceptEdits")
-        assert invalid[-1]["data"] == {"status": "rejected", "reason": "invalid_mode"}
+        accepted = _mutate(ws, opened, "session.set_mode", mode="acceptEdits")
+        assert accepted[-1]["data"]["status"] == "applied"
         _mutate(ws, opened, "turn.send", text="Read the note")
         token = native.tokens[-1]
         busy = _mutate(ws, opened, "session.set_mode", mode="plan")
@@ -327,7 +328,7 @@ def test_plan_retires_auto_capability_and_resumes_without_a_write_tool(
         assert not native.tokens and "mcp_servers" not in native.params[0]["config"]
 
 
-def test_host_approval_pauses_note_controls_and_keeps_the_saved_mode(tmp_path: Path) -> None:
+def test_changing_mode_retires_host_approval_and_keeps_the_saved_mode(tmp_path: Path) -> None:
     rig = _ordinary(tmp_path)
     sid = ident()
     with _client(rig) as client, authed(client) as ws:
@@ -338,14 +339,18 @@ def test_host_approval_pauses_note_controls_and_keeps_the_saved_mode(tmp_path: P
         assert manual[-1]["data"]["status"] == "applied"
         host = _mutate(ws, opened, "session.set_host_access", allow=True)
         assert host[-2]["data"] == {"root": str(rig.vault)}
-        refused = _mutate(ws, opened, "session.set_mode", mode="auto")
+        changed = _mutate(ws, opened, "session.set_mode", mode="plan")
+        assert changed[-1]["data"]["status"] == "applied"
+        assert any(
+            frame["type"] == "session.codex_host_access" and frame["data"]["root"] is None
+            for frame in changed
+        )
+        refused = _mutate(ws, opened, "session.set_host_access", allow=True)
         assert refused[-1]["data"]["reason"] == "invalid_command"
-        restricted = _mutate(ws, opened, "session.set_host_access", allow=False)
-        assert restricted[-2]["data"] == {"root": None}
 
     with _client(rig) as client, authed(client) as ws:
         reopened = _open(ws, sid, existing_only=True)
-        assert reopened["data"]["mode"] == "default"
+        assert reopened["data"]["mode"] == "plan"
         assert reopened["data"]["host_access"] == {"root": None}
 
 
@@ -507,9 +512,17 @@ def test_nonwritable_vault_has_no_codex_write_tool(
     with _client(rig) as client, authed(client) as ws:
         native = _Native(client, rig, monkeypatch, tmp_path)
         opened = _open(ws, ident(), provider="codex")
-        assert "mode" not in opened["data"]
-        denied = _mutate(ws, opened, "session.set_mode", mode="auto")
-        assert denied[-1]["data"] == {"status": "rejected", "reason": "invalid_command"}
+        if protected:
+            assert not opened["data"]["vault_access"]["enabled"]
+            assert opened["data"]["mode"] == "default"
+            changed = _mutate(ws, opened, "session.set_mode", mode="auto")
+            assert changed[-1]["data"]["status"] == "applied"
+            binding = rig.state.store.codex_session(opened["session_id"])
+            assert binding is not None and binding["vault_write_identity"] is None
+        else:
+            assert "mode" not in opened["data"]
+            denied = _mutate(ws, opened, "session.set_mode", mode="auto")
+            assert denied[-1]["data"] == {"status": "rejected", "reason": "invalid_command"}
         frames = _mutate(ws, opened, "turn.send", text="Read the vault")
         assert frames[0]["data"]["mode"] == "read-only" and "vault_edits" not in frames[0]["data"]
         assert not native.tokens and "mcp_servers" not in native.params[0]["config"]

@@ -44,6 +44,10 @@ class StartError(Exception):
         self.message = message
 
 
+class SteerRefused(Exception):
+    """The active turn did not accept this message. Leave that turn running."""
+
+
 class SendError(Exception):
     """A terminal send failure with a safe message. `unsent` is True only when the driver
     refused before writing anything to the provider; otherwise native receipt is unknown."""

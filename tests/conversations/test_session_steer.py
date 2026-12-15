@@ -24,7 +24,7 @@ from tests.conversations.test_session import (
     watch,
 )
 from viki_agent.conversations.stream_state import MAX_STEERS, STEER_TEXT_CHARS
-from viki_agent.drivers.base import SendError
+from viki_agent.drivers.base import SendError, SteerRefused
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import MSG_CRASHED
 from viki_agent.events import (
@@ -170,6 +170,22 @@ async def test_a_send_while_a_turn_runs_steers_into_it(tmp_path: Path) -> None:
     assert driver.calls == ["open", "opened", "steer first", "steer second"]
     assert seen.types == ["steer.pending", "steer.pending"]  # no user.message, no turn of its own
     assert [event["data"]["steer_id"] for event in seen] == driver.steers
+    await actor.close()
+
+
+async def test_refused_steer_keeps_reply_and_returns_the_message(tmp_path: Path) -> None:
+    actor, driver = await busy_chat(tmp_path)
+    seen = watch(actor)
+
+    def refused(_id: str) -> None:
+        raise SteerRefused
+
+    driver.on_steer = refused
+    result = await send(actor, "not accepted")
+    assert result == CommandDispatchResult("not_dispatched", "runtime_changed")
+    assert ended(seen) == dropped(driver.steers)
+    assert seen.types == ["steer.pending", "steer.ended"]
+    assert actor.live and actor.busy
     await actor.close()
 
 
@@ -597,3 +613,23 @@ async def test_an_exit_while_a_steer_is_written_ends_it_once(tmp_path: Path, fir
     assert ended(seen) == dropped(driver.steers)
     assert seen.types.count("turn.done") == 1 and seen.types.count("error") == 1
     assert not actor.live and not actor.busy
+
+
+async def test_queued_codex_followup_cannot_start_a_new_turn(tmp_path: Path) -> None:
+    actor, driver = await busy_chat(tmp_path)
+    actor.provider = "codex"
+    queued = asyncio.Event()
+
+    async def attempt() -> CommandDispatchResult:
+        queued.set()
+        return await send(actor, "late")
+
+    async with actor._lock:
+        pending = asyncio.create_task(attempt())
+        await asyncio.wait_for(queued.wait(), HANG_GUARD_S)
+        driver.busy = False
+    assert await asyncio.wait_for(pending, HANG_GUARD_S) == CommandDispatchResult(
+        "not_dispatched", "runtime_changed"
+    )
+    assert driver.calls == ["open", "opened"]
+    await actor.close()

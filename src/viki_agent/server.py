@@ -1959,14 +1959,43 @@ def create_app(
         if current.root != active.workspace.root:
             return None
         if current.policy == "protected":
-            return "protected"
-        # Existing ordinary folders can offer reviewed commands even when
-        # they have not been set up for VIKI's note editor.
+            return "protected" if current.bootstrap != "pending" else None
+        # An ordinary vault without note admission can only offer reviewed host commands.
         if current.policy != "ordinary" or current.bootstrap == "pending":
             return None
         if codex_vault_tools is not None and admits_note_writes(current):
             return "notes"
         return "ordinary"
+
+    def _protected_vault_identity() -> str | None:
+        if workspaces is None or _codex_vault_policy() != "protected":
+            return None
+        workspace_service = workspaces
+        active_workspace = workspace_service.resolve_active()
+        registered = active_workspace.workspace
+        try:
+            current = workspace_service.get(registered.workspace_id)
+            if (
+                current.policy == "protected"
+                and current.bootstrap != "pending"
+                and active_workspace.cwd == vault
+                and current.root.key == registered.root.key
+                and current.root.physical_id == registered.root.physical_id
+                and workspace_service.current_root(current) == current.root
+            ):
+                return hashlib.sha256(
+                    _dumps(
+                        (
+                            current.workspace_id,
+                            current.root.key,
+                            current.root.physical_id,
+                            current.policy_revision,
+                        )
+                    ).encode()
+                ).hexdigest()
+        except WorkspaceError, StateError:
+            pass
+        return None
 
     def _attach_codex(binding: CodexSessionRow, policy: str | None) -> SessionActor:
         if not codex_enabled or workspaces is None or binding["scope"] != scope:
@@ -1975,40 +2004,32 @@ def create_app(
         active_workspace = workspace_service.resolve_active()
         registered = active_workspace.workspace
         offer_vault_access = not binding["rooted"] and policy == "protected"
-        offer_host_access = binding["rooted"] or (
-            policy in {"ordinary", "notes"} and binding["vault_write_identity"] is None
-        )
+        if binding["rooted"]:
+            project = manager.app_state.store.get_session_root(binding["session_id"])
+            offer_host_access = project is not None and not project.get("additional_roots")
+        else:
+            offer_host_access = (
+                policy in {"ordinary", "notes"} and binding["vault_write_identity"] is None
+            )
         vault_mode = None
-        if not binding["rooted"] and policy == "notes" and binding["vault_write_identity"] is None:
+        if binding["rooted"] or offer_host_access or offer_vault_access:
             prefs = manager.app_state.store.get(binding["session_id"])
             if prefs is None or prefs["mode"] not in VAULT_MODES:
                 raise SessionTargetUnavailable
             vault_mode = prefs["mode"]
 
-        def vault_identity() -> str | None:
-            try:
-                current = workspace_service.get(registered.workspace_id)
-                if (
-                    current.policy == "protected"
-                    and current.bootstrap != "pending"
-                    and active_workspace.cwd == vault
-                    and current.root.key == registered.root.key
-                    and current.root.physical_id == registered.root.physical_id
-                    and workspace_service.current_root(current) == current.root
-                ):
-                    return hashlib.sha256(
-                        _dumps(
-                            (
-                                current.workspace_id,
-                                current.root.key,
-                                current.root.physical_id,
-                                current.policy_revision,
-                            )
-                        ).encode()
-                    ).hexdigest()
-            except WorkspaceError, StateError:
-                pass
-            return None
+        async def folders(session_id: str) -> tuple[Path, ...]:
+            if (
+                policy is not None
+                and not binding["rooted"]
+                and await asyncio.to_thread(_codex_vault_policy) != policy
+            ):
+                raise StartError(
+                    "bad_request", "This chat's folder is no longer trusted. Reopen the chat."
+                )
+            if session_roots is None or vault_mode is None:
+                return ()
+            return await session_roots.codex_folders(session_id)
 
         def launch_root() -> Path:
             active = workspace_service.resolve_active()
@@ -2038,7 +2059,7 @@ def create_app(
                 return await asyncio.to_thread(launch_root)
             if session_roots is not None:
                 row = await run_sync(manager.app_state.store.get_session_root, session_id)
-                if row is not None and not row.get("additional_roots"):
+                if row is not None:
                     root = await session_roots.resolve(session_id)
                     if root is not None:
                         return root
@@ -2116,9 +2137,10 @@ def create_app(
             binding,
             root=resolve,
             home=config.data_dir / "codex",
-            vault_tools=codex_vault_tools,
+            folders=folders,
+            vault_tools=codex_vault_tools if not binding["rooted"] and policy == "notes" else None,
             vault_mode=vault_mode,
-            vault_identity=vault_identity if offer_vault_access else None,
+            vault_identity=_protected_vault_identity if offer_vault_access else None,
             host_scope=host_scope if offer_host_access else None,
         )
 
@@ -2200,13 +2222,16 @@ def create_app(
             if model and model.startswith(PREFIX):
                 raise SessionTargetUnavailable
             policy = _codex_vault_policy()
+            preferred = settings.codex_mode() if settings is not None else "default"
+            rooted = manager.app_state.store.get_session_root(session_id) is not None
+            mode = preferred if preferred in VAULT_MODES and (rooted or policy) else "default"
             binding = manager.app_state.store.create_codex_session(
                 session_id,
                 scope,
                 model,
                 now_iso(),
                 effort=expected_effort,
-                mode="auto" if policy == "notes" else "default",
+                mode=mode,
             )
             return _attach_codex(binding, policy)
         if origin == "profile":

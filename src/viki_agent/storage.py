@@ -2283,7 +2283,7 @@ class SessionStore:
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
                 (
                     session_id,
-                    "default" if row["rooted"] else mode,
+                    mode,
                     _CODEX_EFFORT_PREFIX + effort if effort else "",
                     model,
                 ),
@@ -2324,8 +2324,7 @@ class SessionStore:
         with self._connection(write=True) as connection:
             updated = connection.execute(
                 "UPDATE sessions SET mode=? WHERE session_id=? AND EXISTS "
-                "(SELECT 1 FROM codex_sessions WHERE session_id=? AND rooted=0 "
-                "AND vault_write_identity IS NULL)",
+                "(SELECT 1 FROM codex_sessions WHERE session_id=?)",
                 (mode, session_id, session_id),
             )
             if updated.rowcount != 1:

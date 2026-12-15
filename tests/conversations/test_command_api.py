@@ -1049,9 +1049,16 @@ def continuation_pair(manager, drafts, text="What should we change?"):
     )
 
 
-async def test_continuation_is_quoted_once_and_not_in_saved_message(rig) -> None:
+@pytest.mark.parametrize("shared", [False, True])
+async def test_continuation_is_quoted_once_and_not_in_saved_message(rig, shared) -> None:
     app, client, _, manager, drivers, drafts = rig
     _, _, body = continuation_pair(manager, drafts)
+    if shared:
+
+        async def common(_sid):
+            return "same trusted project selection"
+
+        manager._root_context = common
     assert (await client.post(PATH, headers=WRITE, json=body)).status_code == 400
     for query in ("?continue=0", "?continue=1&continue=1", "?continue=1&extra=1"):
         assert (await client.post(PATH + query, headers=WRITE, json=body)).status_code == 400

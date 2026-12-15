@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import stat
 import sys
 import uuid
 from collections.abc import Awaitable, Callable
@@ -19,7 +21,7 @@ from viki_agent.conversations.artifacts import (
     result_preview,
 )
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
-from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError
+from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError, SteerRefused
 from viki_agent.drivers.codex.inventory import read_inventory
 from viki_agent.drivers.codex.transport import (
     CALL_TIMEOUT_S,
@@ -50,6 +52,7 @@ from viki_agent.events import (
     RequestAnswered,
     RequestCancelled,
     SessionStarted,
+    SteerEnded,
     TextDelta,
     TextDone,
     ThinkingDelta,
@@ -63,6 +66,7 @@ from viki_agent.events import (
     Usage,
     UserMessage,
 )
+from viki_agent.turn_input import TurnInput
 
 _TOOL_TYPES = {
     "commandExecution": "Command",
@@ -361,12 +365,15 @@ class _Turn:
     registered: asyncio.Event = field(default_factory=asyncio.Event)
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     active_tools: set[str] = field(default_factory=set)
+    edits: dict[str, list[Object]] = field(default_factory=dict)
     command_output: dict[str, str] = field(default_factory=dict)
     reasoning: dict[str, _Reasoning] = field(default_factory=dict)
     finalized: set[str] = field(default_factory=set)
     usage: Usage = field(default_factory=Usage)
     context_percent: int | None = None
     stopping: bool = False
+    steering: bool = False
+    completion: Object | None = None
 
 
 @dataclass
@@ -375,6 +382,7 @@ class _CommandApproval:
     card_id: str
     answer: asyncio.Future[bool]
     displayed: bool = False
+    edit_item: str | None = None
 
 
 class CodexDriver:
@@ -394,6 +402,8 @@ class CodexDriver:
         vault_mode: str | None = None,
         check_vault: Callable[[], None] | None = None,
         check_host: Callable[[], Awaitable[None]] | None = None,
+        additional_roots: tuple[str, ...] = (),
+        check_roots: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._cwd = cwd
         self._model = model
@@ -403,16 +413,31 @@ class CodexDriver:
         self._thread_id = thread_id
         self._save_thread = save_thread
         self._emit = emit
-        self._writable = writable or check_vault is not None
+        self._check_roots = check_roots
         self._check_vault = check_vault
-        if check_host is not None and check_vault is not None:
+        if check_host is not None and (check_vault is not None or vault_mode == "plan"):
             raise StartError("bad_request", "Host access is unavailable for this Codex chat.")
         self._check_host = check_host
-        self._approval_policy = _HOST_APPROVAL_POLICY if check_host is not None else "never"
-        # Host commands use the owner's account. Keep the VIKI vault capability out of
-        # this process, including when ordinary vault editing is available in restricted mode.
-        self._vault_tools = vault_tools if not self._writable and check_host is None else None
-        self._vault_mode = vault_mode if self._vault_tools is not None else None
+        native = writable or check_vault is not None
+        self._writable = native and vault_mode not in ("default", "plan")
+        self._vault_tools = vault_tools if not native and check_host is None else None
+        self._vault_mode = (
+            vault_mode if native or self._vault_tools or vault_mode == "plan" else None
+        )
+        self._additional = tuple(Path(p) for p in additional_roots)
+        self._review_roots: tuple[Path, ...] = ()
+        if native and vault_mode == "default":
+            self._review_roots = (self._cwd, *self._additional)
+        elif self._vault_tools and vault_mode in ("default", "acceptEdits", "auto"):
+            # Ordinary notes retain VIKI's publisher. Shared project edits need a separate review.
+            self._review_roots = self._additional
+        self._approval_policy = (
+            _HOST_APPROVAL_POLICY
+            if check_host is not None
+            else "on-request"
+            if self._review_roots
+            else "never"
+        )
         self._vault_edit: VaultEditConnection | None = None
         self._command_approvals: dict[int | str, _CommandApproval] = {}
         self._mode = "workspace-write" if self._writable else "read-only"
@@ -477,7 +502,9 @@ class CodexDriver:
             },
             "features": features,
             "sandbox_workspace_write": {
-                "writable_roots": [],
+                "writable_roots": [str(path) for path in self._additional]
+                if self._writable
+                else [],
                 "network_access": False,
                 "exclude_tmpdir_env_var": True,
                 "exclude_slash_tmp": True,
@@ -507,14 +534,25 @@ class CodexDriver:
 
     def _edit_turn(self) -> _Turn | None:
         turn = self._turn
-        return turn if self.alive and turn is not None and not turn.stopping else None
+        if turn is None or turn.stopping or turn.completion is not None or not self.alive:
+            return None
+        return turn
+
+    @staticmethod
+    def _same_root(folder: Path, reported: object) -> bool:
+        if not isinstance(reported, str) or not matches_folder(folder, reported):
+            return False
+        try:
+            return Path(reported) in (folder, folder.resolve(strict=True))
+        except OSError, ValueError, RuntimeError:
+            return False
 
     def _safe_launch(self, data: Object) -> bool:
         sandbox = _object(data.get("sandbox"))
         if (
             data.get("approvalPolicy") != self._approval_policy
             or sandbox.get("networkAccess") is not False
-            or (self._check_host is not None and data.get("approvalsReviewer") != "user")
+            or (self._approval_policy != "never" and data.get("approvalsReviewer") != "user")
         ):
             return False
         if not self._writable:
@@ -526,14 +564,19 @@ class CodexDriver:
             and sandbox.get("excludeSlashTmp") is True
             and isinstance(roots, list)
             and all(
-                (self._check_vault is None or isinstance(root, str) and Path(root) == self._cwd)
-                and matches_folder(self._cwd, root)
+                isinstance(root, str)
+                and any(self._same_root(folder, root) for folder in (self._cwd, *self._additional))
                 for root in roots
+            )
+            and all(
+                any(self._same_root(folder, root) for root in roots) for folder in self._additional
             )
         )
 
     async def open(self) -> SessionStarted:
         try:
+            if self._check_roots is not None:
+                await self._check_roots()
             if self._check_host is not None:
                 await self._check_host()
             if self._check_vault is not None:
@@ -555,6 +598,16 @@ class CodexDriver:
             # Keep project config untrusted. Never elevate text from the workspace to a
             # developer instruction. Plan has neither a writable sandbox nor a vault token.
             guidance = _VIKI_GUIDANCE
+            if self._additional:
+                guidance += " Additional trusted folders, as JSON paths: " + json.dumps(
+                    [str(p) for p in self._additional]
+                )
+            if self._review_roots:
+                guidance += (
+                    " Use apply_patch for edits in authorized folders. "
+                    "VIKI will present the file changes for approval. "
+                    "Do not use a shell to write files."
+                )
             if self._vault_mode == "plan":
                 guidance += " Plan mode. Investigate and propose a plan. Make no changes."
             elif self._vault_edit is not None:
@@ -609,6 +662,8 @@ class CodexDriver:
                 await asyncio.to_thread(self._check_vault)
             if self._check_host is not None:
                 await self._check_host()
+            if self._check_roots is not None:
+                await self._check_roots()
             self._thread_id = thread_id
             if self._vault_edit is not None and not await self._vault_edit.wait_for_listing():
                 self._vault_edit.close()
@@ -620,7 +675,12 @@ class CodexDriver:
                 self._emit(ContextUpdated(context_percent=self._context_percent))
             self._native_model = _text(result.get("model")) or None
             mode = "vault-write" if self._check_vault is not None else self._mode
-            if self._vault_mode == "plan" or self._vault_edit is not None:
+            if (
+                self._vault_mode == "plan"
+                or self._vault_edit is not None
+                or self._writable
+                or self._review_roots
+            ):
                 mode = self._vault_mode or mode
             return SessionStarted(
                 model=self.model or "",
@@ -645,7 +705,7 @@ class CodexDriver:
         if self._writable:
             return {
                 "type": "workspaceWrite",
-                "writableRoots": [],
+                "writableRoots": [str(path) for path in self._additional],
                 "excludeTmpdirEnvVar": True,
                 "excludeSlashTmp": True,
                 "networkAccess": False,
@@ -662,16 +722,7 @@ class CodexDriver:
             raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
         if self.busy:
             raise SendError("bad_request", "Codex is still working on a turn.", unsent=True)
-        if self._check_host is not None:
-            try:
-                await self._check_host()
-            except StartError as exc:
-                raise SendError(exc.code, exc.message, unsent=True) from None
-        if self._check_vault is not None:
-            try:
-                await asyncio.to_thread(self._check_vault)
-            except StartError as exc:
-                raise SendError(exc.code, exc.message, unsent=True) from None
+        await self._check_access()
         if not self._saved:
             # Codex does not materialize an empty thread; only bind the ID once a send is due.
             try:
@@ -712,9 +763,62 @@ class CodexDriver:
             turn.settled.set()
             raise SendError("provider_disconnected", str(exc)) from None
 
+    async def _check_access(self) -> None:
+        if self._check_roots is not None:
+            try:
+                await self._check_roots()
+            except StartError as exc:
+                raise SendError(exc.code, exc.message, unsent=True) from None
+        if self._check_host is not None:
+            try:
+                await self._check_host()
+            except StartError as exc:
+                raise SendError(exc.code, exc.message, unsent=True) from None
+        if self._check_vault is not None:
+            try:
+                await asyncio.to_thread(self._check_vault)
+            except StartError as exc:
+                raise SendError(exc.code, exc.message, unsent=True) from None
+
+    async def steer(self, message: TurnInput, steer_id: str, /) -> None:
+        """Add text to exactly this reply, with no turn-level permission overrides."""
+        turn = self._turn
+        if not turn or not turn.id or turn.steering or message.attachments or message.parts:
+            raise SteerRefused
+        await self._check_access()
+        if not self.alive or self._closing or self._turn is not turn or turn.stopping:
+            raise SteerRefused
+        turn.steering = True
+        try:
+            result = await self._rpc.call(
+                "turn/steer",
+                {
+                    "threadId": self._thread_id,
+                    "expectedTurnId": turn.id,
+                    "input": [{"type": "text", "text": message.text}],
+                },
+            )
+            if result.get("turnId") != turn.id or turn is not self._turn:
+                raise CodexRPCError("protocol")
+            self._emit(SteerEnded(steer_id=steer_id, outcome="started"))
+        except CodexRPCError as exc:
+            if exc.reason == "refused":
+                raise SteerRefused from None
+            raise SendError("provider_disconnected", str(exc)) from None
+        finally:
+            turn.steering = False
+            # Completion can precede the RPC reply. The accepted message belongs
+            # inside this turn, before its terminal event.
+            if self._turn is turn and turn.completion is not None:
+                self._notification("turn/completed", turn.completion)
+
+    async def settle_steers(self, timeout_s: float, /) -> None:
+        # The actor serializes steer and close. Codex never queues a second turn.
+        return
+
     async def interrupt(self) -> None:
         turn = self._turn
-        if turn is None:
+        if turn is None or turn.completion is not None:
             return
         turn.stopping = True
         self._cancel_commands()
@@ -723,13 +827,13 @@ class CodexDriver:
         try:
             async with asyncio.timeout(CALL_TIMEOUT_S):
                 await turn.registered.wait()
-                if self._turn is turn and turn.id:
+                if self._turn is turn and turn.id and turn.completion is None:
                     await self._rpc.call(
                         "turn/interrupt", {"threadId": self._thread_id, "turnId": turn.id}
                     )
                     await turn.settled.wait()
         except CodexRPCError, TimeoutError:
-            if self._turn is turn:
+            if self._turn is turn and turn.completion is None:
                 self._finish(turn, "cancelled")
                 await self.close()
                 self._emit(
@@ -739,8 +843,8 @@ class CodexDriver:
     def respond(self, tool_use_id: str, answer: Answer) -> bool:
         if not isinstance(answer, PermissionAnswer):
             return False
-        if self._vault_edit is not None:
-            return self._vault_edit.respond(tool_use_id, answer.allow)
+        if self._vault_edit is not None and self._vault_edit.respond(tool_use_id, answer.allow):
+            return True
         for approval in self._command_approvals.values():
             if (
                 approval.card_id == tool_use_id
@@ -752,9 +856,8 @@ class CodexDriver:
         return False
 
     def pending(self) -> list[str]:
-        if self._vault_edit is not None:
-            return self._vault_edit.pending()
-        return [
+        notes = self._vault_edit.pending() if self._vault_edit is not None else []
+        return notes + [
             approval.card_id
             for approval in self._command_approvals.values()
             if approval.displayed and not approval.answer.done()
@@ -811,6 +914,7 @@ class CodexDriver:
                 or "\0" in command
                 or not cwd
                 or len(cwd) > 4096
+                or request_id in self._command_approvals
                 or len(self._command_approvals) >= _MAX_COMMAND_APPROVALS
             ):
                 return {"decision": "decline"}
@@ -819,10 +923,140 @@ class CodexDriver:
             )
             return lambda: self._review_command(request_id, approval, command, cwd)
         if method == "item/fileChange/requestApproval":
-            return {"decision": "decline"}
+            turn = self._edit_turn()
+            item_id = _identifier(params.get("itemId"))
+            if (
+                not self._review_roots
+                or not turn
+                or not turn.id
+                or params.get("threadId") != self._thread_id
+                or params.get("turnId") != turn.id
+                or params.get("grantRoot") is not None
+                or not item_id
+                or request_id in self._command_approvals
+                or len(self._command_approvals) >= _MAX_COMMAND_APPROVALS
+                or not (changes := turn.edits.pop(item_id, None))
+            ):
+                return {"decision": "decline"}
+            approval = self._command_approvals[request_id] = _CommandApproval(
+                turn,
+                f"codex-edit-{uuid.uuid4()}",
+                asyncio.get_running_loop().create_future(),
+                edit_item=item_id,
+            )
+            return lambda: self._review_edit(request_id, approval, item_id, changes)
         if method == "item/permissions/requestApproval":
             return {"permissions": {}, "scope": "turn"}
         return None
+
+    def _review_path(self, name: str) -> Path | None:
+        path = self._cwd / name
+        if ".." in path.parts:
+            return None
+        for folder in self._review_roots:
+            # macOS may report /private/var for a root registered under /var. Normalize
+            # only the approved root. Reject links and redirections inside it.
+            canonical = folder.resolve(strict=True)
+            for root in (folder, canonical):
+                if root not in path.parents:
+                    continue
+                relative = path.relative_to(root)
+                if any(part.casefold() in {".git", ".codex", ".agents"} for part in relative.parts):
+                    return None
+                if sys.platform == "win32" and os.path.isreserved(relative):
+                    return None
+                target = canonical / relative
+                if target.resolve() != target or target.is_symlink() or target.is_junction():
+                    return None
+                return target
+        return None
+
+    def _edit_preview(
+        self, changes: list[Object]
+    ) -> tuple[str, str, list[tuple[int, ...] | None]] | None:
+        """Check both ends of a move and bind the review to each target's current state."""
+        lines: list[str] = []
+        targets: list[str] = []
+        versions: list[tuple[int, ...] | None] = []
+        try:
+            for change in changes:
+                kind = _object(change.get("kind"))
+                action = kind.get("type")
+                diff = change.get("diff")
+                if action not in ("add", "delete", "update") or not isinstance(diff, str):
+                    return None
+                names = [change.get("path")]
+                for key in ("move_path", "movePath"):
+                    if kind.get(key) is not None:
+                        names.append(kind[key])
+                paths = []
+                for name in names:
+                    if not isinstance(name, str) or not name or any(ord(c) < 32 for c in name):
+                        return None
+                    path = self._review_path(name)
+                    if path is None:
+                        return None
+                    try:
+                        info = path.lstat()
+                    except FileNotFoundError:
+                        versions.append(None)
+                    else:
+                        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                            return None
+                        versions.append((info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size))
+                    paths.append(str(path))
+                targets.append(f"{action} {' -> '.join(paths)}")
+                lines.append(f"{targets[-1]}\n{diff}")
+            preview = "\n".join(lines)
+            if not 0 < len(preview) <= _MAX_COMMAND_CHARS:
+                return None
+            return "\n".join(targets), preview, versions
+        except OSError, ValueError, RuntimeError:
+            return None
+
+    async def _review_edit(
+        self, request_id: int | str, approval: _CommandApproval, item_id: str, changes: list[Object]
+    ) -> Object:
+        event: type[RequestAnswered] | type[RequestCancelled] = RequestCancelled
+        try:
+            await self._check_access()
+            preview = await asyncio.to_thread(self._edit_preview, changes)
+            if (
+                not preview
+                or approval.answer.cancelled()
+                or self._edit_turn() is not approval.turn
+                or item_id in approval.turn.finalized
+            ):
+                return {"decision": "decline"}
+            approval.displayed = True
+            self._emit(
+                PermissionRequested(
+                    tool_use_id=approval.card_id,
+                    kind="tool",
+                    tool="Edit",
+                    question="Allow these file changes?",
+                    summary=preview[0],
+                    file_change=preview[1],
+                )
+            )
+            async with asyncio.timeout(APPROVAL_TIMEOUT_S):
+                allow = await approval.answer
+            if allow:
+                await self._check_access()
+                if (
+                    await asyncio.to_thread(self._edit_preview, changes) != preview
+                    or self._edit_turn() is not approval.turn
+                    or item_id in approval.turn.finalized
+                    or self._command_approvals.get(request_id) is not approval
+                ):
+                    return {"decision": "decline"}
+            event = RequestAnswered
+            return {"decision": "accept" if allow else "decline"}
+        except TimeoutError, SendError:
+            return {"decision": "decline"}
+        finally:
+            if self._command_approvals.pop(request_id, None) is approval and approval.displayed:
+                self._emit(event(tool_use_id=approval.card_id))
 
     def _command_folder(self, cwd: str) -> bool:
         path = Path(cwd)
@@ -835,6 +1069,8 @@ class CodexDriver:
         assert self._check_host is not None
         try:
             await self._check_host()
+            if self._check_roots is not None:
+                await self._check_roots()
             return await asyncio.to_thread(self._command_folder, cwd)
         except StartError:
             return False
@@ -901,11 +1137,18 @@ class CodexDriver:
         if method in ("turn/started", "turn/completed"):
             observed = _object(data.get("turn"))
             turn_id = _identifier(observed.get("id"))
-            if not turn_id or (turn.id and turn_id != turn.id):
+            if not turn_id or turn_id == self._last_turn_id or (turn.id and turn_id != turn_id):
                 return
             turn.id = turn_id
             turn.registered.set()
             if method == "turn/completed":
+                if turn.steering:
+                    # Only the terminal UI event waits for steer acknowledgment.
+                    turn.completion = data
+                    self._cancel_commands()
+                    if self._vault_edit is not None:
+                        self._vault_edit.cancel()
+                    return
                 if isinstance(items := observed.get("items"), list):
                     for item in items:
                         self._item(turn, _object(item), completed=True)
@@ -926,6 +1169,20 @@ class CodexDriver:
         if not block_id or block_id in turn.finalized:
             return
         kind = item.get("type")
+        if completed:
+            turn.edits.pop(block_id, None)
+            for request_id, approval in tuple(self._command_approvals.items()):
+                if approval.turn is turn and approval.edit_item == block_id:
+                    self._cancel_command(request_id)
+        elif kind == "fileChange" and self._review_roots and block_id not in turn.active_tools:
+            changes = item.get("changes")
+            if (
+                isinstance(changes, list)
+                and 0 < len(changes) <= 32
+                and all(isinstance(c, dict) for c in changes)
+                and len(turn.edits) < _MAX_COMMAND_APPROVALS
+            ):
+                turn.edits[block_id] = changes
         if kind == "reasoning" and not completed and block_id not in turn.reasoning:
             turn.reasoning[block_id] = _Reasoning()
             self._emit(ThinkingDelta(block_id=block_id, text=""))

@@ -529,6 +529,7 @@ class PermissionRequested(Event):
     plan: str = ""  # markdown, for kind == "plan"
     vault_edit: VaultEditPreview | None = None
     host_command: str | None = None
+    file_change: str | None = None
 
     def data(self) -> dict[str, Any]:
         data = super().data()
@@ -536,6 +537,8 @@ class PermissionRequested(Event):
             del data["vault_edit"]
         if self.host_command is None:
             del data["host_command"]
+        if self.file_change is None:
+            del data["file_change"]
         return data
 
 
