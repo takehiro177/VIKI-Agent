@@ -61,10 +61,10 @@ opts that chat into native file changes. VIKI checks the registration, physical 
 policy revision. Clearing the checkbox stops the current turn and revokes access. VIKI's
 note editor and publication services still refuse to write to protected vaults.
 
-In a trusted code folder, a ready worktree or an opted-in protected vault, **Manual** keeps
+In a trusted project, a ready worktree or an opted-in protected vault, **Manual** keeps
 the shell read-only. Review the file paths and full proposal in the chat before choosing
 **Allow once** or **Deny**. The approval receipt keeps the target and decision. Codex
-maintains its own history. **Accept edits** and **Auto** both use Codex's workspace sandbox.
+maintains its own history. **Accept edits** and **Auto** both use the same Codex sandbox.
 The approved folder and the trusted folders selected for the chat can receive changes.
 VIKI rechecks the selection before dispatch. Temporary write roots are excluded and network
 access for commands is off. Codex makes these changes directly outside VIKI's note journal.
