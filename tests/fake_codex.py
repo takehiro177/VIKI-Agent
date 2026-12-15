@@ -1,0 +1,167 @@
+"""Script one ordinary vault chat over stdio. Only VIKI's MCP endpoint edits notes."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+Frame = dict[str, Any]
+THREAD = "018d1234-7777-7999-8aaa-123456789012"
+TOKEN = "CODEX_VIKI_VAULT_TOKEN"
+ROOT = Path.cwd().parent
+ROUTE = "/api/codex/vault-mcp"
+HISTORY = Path("synthetic-turns.jsonl")
+EDITS = {
+    "Create the agenda": (None, "# Agenda\n\nMeet on Monday.\n"),
+    "Move to Tuesday": ("Monday", "Tuesday"),
+    "Move to Wednesday": ("Tuesday", "Wednesday"),
+    "Move to Thursday": ("Tuesday", "Thursday"),
+    "Move to Friday": ("Thursday", "Friday"),
+}
+
+
+def send(**frame: object) -> None:
+    print(json.dumps(frame), flush=True)
+
+
+def mcp(method: str, **params: object) -> Frame:
+    # The scratch server names its own folder after the port it bound. Send the capability
+    # only there, with no proxy or redirect handling.
+    response = httpx.post(
+        f"http://127.0.0.1:{ROOT.name}{ROUTE}",
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+        headers={"Authorization": f"Bearer {os.environ[TOKEN]}"},
+        trust_env=False,
+        timeout=60,
+    )
+    return response.raise_for_status().json()["result"]
+
+
+def open_thread(params: Frame) -> Frame:
+    assert params["cwd"] == str(ROOT / "workspaces" / "vault")
+    assert params["sandbox"] == "read-only" and params["approvalPolicy"] == "never"
+    servers = params["config"].get("mcp_servers", {})
+    if TOKEN in os.environ:
+        server = servers["viki_vault"]
+        assert server["url"] == f"http://127.0.0.1:{ROOT.name}{ROUTE}"
+        assert server["bearer_token_env_var"] == TOKEN
+        assert server["tools"]["edit_note"]["approval_mode"] == "approve"
+        assert [tool["name"] for tool in mcp("tools/list")["tools"]] == ["edit_note"]
+    else:
+        assert not servers and "Plan mode" in params["developerInstructions"]
+    return {
+        "thread": {"id": THREAD, "cwd": params["cwd"]},
+        "cwd": params["cwd"],
+        "model": "gpt-x",
+        "sandbox": {"type": "readOnly", "networkAccess": False},
+        "approvalPolicy": "never",
+    }
+
+
+def turn(request: Frame, params: Frame) -> None:
+    assert params["threadId"] == THREAD
+    turn_id = str(uuid.uuid7())
+    send(method="turn/started", params={"threadId": THREAD, "turn": {"id": turn_id}})
+    send(id=request["id"], result={"turn": {"id": turn_id}})
+    prompt = params["input"][0]["text"]
+    if prompt == "Wait for a follow-up":
+        # Wait on the protocol, never a timer. Inventory reads can arrive mid-turn.
+        for line in sys.stdin:
+            command = json.loads(line)
+            if command["method"] not in ("turn/steer", "turn/interrupt"):
+                send(id=command["id"], error={"code": -32601, "message": "Unknown method"})
+                continue
+            extra = command["params"]
+            assert extra["threadId"] == THREAD
+            if command["method"] == "turn/interrupt":
+                assert extra["turnId"] == turn_id
+                send(id=command["id"], result={})
+                send(
+                    method="turn/completed",
+                    params={"threadId": THREAD, "turn": {"id": turn_id, "status": "interrupted"}},
+                )
+                return
+            assert extra["expectedTurnId"] == turn_id
+            assert extra["input"] == [{"type": "text", "text": "Use Thursday"}]
+            send(id=command["id"], result={"turnId": turn_id})
+            text = "Follow-up accepted for Thursday."
+            break
+        else:
+            return
+    elif prompt.startswith("Continue the review\n\n[VIKI conversation context v1]"):
+        context = json.loads(prompt.splitlines()[-1])
+        assert (
+            context["provider"] == "claude" and context["messages"][0]["user"] == "First question"
+        )
+        text = "I have the earlier exchange."
+    elif TOKEN in os.environ:
+        old, new = EDITS[prompt]
+        result = mcp(
+            "tools/call",
+            name="edit_note",
+            arguments={"ref": "notes/agenda.md", "old_text": old, "new_text": new},
+        )
+        text = result["content"][0]["text"]
+    else:
+        text = "No vault tool available."
+    completed = {
+        "id": turn_id,
+        "status": "completed",
+        "items": [
+            {"type": "userMessage", "content": params["input"]},
+            {"type": "agentMessage", "id": str(uuid.uuid4()), "text": text},
+        ],
+    }
+    with HISTORY.open("a", encoding="utf-8") as history:
+        history.write(json.dumps(completed) + "\n")
+    send(method="turn/completed", params={"threadId": THREAD, "turn": completed})
+
+
+def main() -> None:
+    assert ROOT.parent.name == "viki-e2e" and ROOT.name.isdecimal()
+    assert Path(os.environ["CODEX_HOME"]) == Path.cwd() / "codex"
+    for line in sys.stdin:
+        request = json.loads(line)
+        params = request.get("params", {})
+        result: Frame
+        match request["method"]:
+            case "initialize":
+                result = {
+                    "userAgent": "viki-agent/0.166.0 (synthetic)",
+                    "codexHome": os.environ["CODEX_HOME"],
+                }
+            case "initialized":
+                continue
+            case "account/read":
+                result = {"account": {"type": "chatgpt"}, "requiresOpenaiAuth": True}
+            case "model/list":
+                result = {"data": [{"model": "gpt-x", "isDefault": True}]}
+            case "thread/start" | "thread/resume":
+                assert params.get("threadId", THREAD) == THREAD
+                result = open_thread(params)
+            case "thread/read":
+                assert params["threadId"] == THREAD
+                result = {"thread": {"id": THREAD, "cwd": str(ROOT / "workspaces" / "vault")}}
+            case "thread/list":
+                result = {"data": [{"id": THREAD, "name": "Agenda edits"}]}
+            case "thread/turns/list":
+                assert params["threadId"] == THREAD
+                turns = HISTORY.read_text(encoding="utf-8").splitlines() if HISTORY.exists() else []
+                result = {"data": [json.loads(row) for row in reversed(turns)]}
+            case "turn/start":
+                turn(request, params)
+                continue
+            case _:
+                send(id=request["id"], error={"code": -32601, "message": "Unknown method"})
+                continue
+        send(id=request["id"], result=result)
+
+
+if __name__ == "__main__":
+    main()
