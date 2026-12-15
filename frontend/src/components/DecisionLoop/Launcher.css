@@ -24,8 +24,8 @@
   position: fixed;
   z-index: 30;
   box-sizing: border-box;
-  width: 56px;
-  height: 56px;
+  width: 100px;
+  height: 100px;
   display: grid;
   place-items: center;
   border: none;
@@ -82,16 +82,16 @@
 
 .dloop-launcher-badge {
   position: absolute;
-  top: -3px;
-  right: -3px;
-  min-width: 20px;
-  height: 20px;
+  top: 2px;
+  right: 2px;
+  min-width: 24px;
+  height: 24px;
   box-sizing: border-box;
   padding: 0 6px;
   border-radius: 12px;
   display: grid;
   place-items: center;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1;
   background: var(--or);
   color: var(--on-or);
