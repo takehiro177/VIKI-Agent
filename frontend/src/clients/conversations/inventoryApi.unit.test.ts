@@ -37,6 +37,21 @@ test("get() parses a full inventory and sends the token only in the header", asy
   expect(result).toEqual(validDocument);
 });
 
+test("optional skill metadata is bounded and excludes raw files", async () => {
+  const skill = { name: "example-skill", description: "Sort notes", scope: "user" };
+  const get = (row: unknown) =>
+    createInventoryApi("test", async () =>
+      Response.json({ ...validDocument, skill_details: { partial: false, rows: [row] } }),
+    ).get(sessionId);
+  expect((await get(skill)).skill_details?.rows).toEqual([skill]);
+  await expect(get({ ...skill, path: "private" })).rejects.toMatchObject({
+    code: "invalid_response",
+  });
+  await expect(get({ ...skill, description: "x".repeat(257) })).rejects.toMatchObject({
+    code: "invalid_response",
+  });
+});
+
 test("a non-canonical session id is refused without a request", async () => {
   const request = async () => {
     throw new Error("should not be called");

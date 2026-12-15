@@ -54,7 +54,7 @@ async def _servers(rpc: CodexRPC, thread: str) -> list[dict[str, object]]:
     raise ValueError
 
 
-async def _skills(rpc: CodexRPC, cwd: Path) -> list[str]:
+async def _skills(rpc: CodexRPC, cwd: Path) -> tuple[list[str], dict[str, object]]:
     result = await rpc.call("skills/list", {"cwds": [str(cwd)]})
     groups = result.get("data")
     if not isinstance(groups, list) or len(groups) != 1:
@@ -63,13 +63,14 @@ async def _skills(rpc: CodexRPC, cwd: Path) -> list[str]:
     if (
         not isinstance(group, dict)
         or not matches_folder(cwd, group.get("cwd"))
-        or group.get("errors")
+        or not isinstance(group.get("errors", []), list)
     ):
         raise ValueError
     skills = group.get("skills")
     if not isinstance(skills, list):
         raise ValueError
-    names: set[str] = set()
+    rows: dict[str, dict[str, object]] = {}
+    enabled_count = 0
     for skill in skills:
         if not isinstance(skill, dict) or not isinstance(skill.get("enabled"), bool):
             raise ValueError
@@ -77,8 +78,22 @@ async def _skills(rpc: CodexRPC, cwd: Path) -> list[str]:
         if not isinstance(name, str) or not name:
             raise ValueError
         if skill["enabled"]:
-            names.add(name)
-    return sorted(names)[:256]
+            enabled_count += 1
+            # Keep the first enabled result for each name. Paths and instructions
+            # stay inside Codex. The inventory API filters all display text.
+            rows.setdefault(
+                name,
+                {
+                    "name": name,
+                    "description": skill.get("shortDescription") or skill.get("description"),
+                    "scope": skill.get("scope"),
+                },
+            )
+    names = sorted(rows)[:256]
+    return names, {
+        "rows": [rows[name] for name in names],
+        "partial": bool(group.get("errors")) or enabled_count > len(names),
+    }
 
 
 async def read_inventory(rpc: CodexRPC, thread: str, cwd: Path) -> dict[str, object]:
@@ -88,11 +103,10 @@ async def read_inventory(rpc: CodexRPC, thread: str, cwd: Path) -> dict[str, obj
     for part in ("mcp_servers", "skills"):
         try:
             async with asyncio.timeout(4):
-                result[part] = (
-                    await _servers(rpc, thread)
-                    if part == "mcp_servers"
-                    else await _skills(rpc, cwd)
-                )
+                if part == "mcp_servers":
+                    result[part] = await _servers(rpc, thread)
+                else:
+                    result[part], result["skill_details"] = await _skills(rpc, cwd)
         except (CodexRPCError, TimeoutError) as exc:
             reasons[part] = (
                 "timeout"

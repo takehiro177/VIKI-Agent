@@ -131,6 +131,34 @@ def sanitize(document: Mapping[str, object]) -> dict[str, object]:
     servers = cast("list[dict[str, object]] | None", result["mcp_servers"])
     if servers and _size(result) > TOOLS_BUDGET_BYTES:
         result["mcp_servers"] = [{**s, "tools": [], "tools_omitted": True} for s in servers]
+    details = document.get("skill_details")
+    names = result["skills"]
+    if isinstance(details, Mapping) and isinstance(names, list):
+        rows = details.get("rows")
+        if isinstance(rows, list):
+            allowed = set(names)
+            projected = []
+            for item in rows[:MAX_ENTRIES]:
+                if not isinstance(item, Mapping):
+                    continue
+                name = _text(item.get("name"))
+                if name is None or name not in allowed:
+                    continue
+                allowed.remove(name)
+                scope = _text(item.get("scope"))
+                projected.append(
+                    {
+                        "name": name,
+                        "description": _text(item.get("description")),
+                        "scope": scope if scope in ("user", "repo", "system", "admin") else None,
+                    }
+                )
+            result["skill_details"] = {
+                "rows": projected,
+                "partial": details.get("partial") is not False or len(projected) != len(rows),
+            }
+            if _size(result) > MAX_ANSWER_BYTES:
+                del result["skill_details"]
     return result
 
 
