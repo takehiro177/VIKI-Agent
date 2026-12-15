@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type RootsApi, RootsApiError } from "../clients/code/rootsApi";
 import type { DurableApi } from "../clients/conversations/durableApi";
 import { t } from "../i18n/t";
-import { type ChatAgent, type ContinuationPlace, otherAgent } from "./chatAgents";
+import type { ChatAgent, ContinuationPlace } from "./chatAgents";
 import { canChangeAgent, chatHandoff, fitContinuation } from "./chatHandoff";
 import { type EditorStore, trimTrailingNewlines } from "./editors";
 import { noteRoot } from "./sessionRoots";
@@ -24,7 +24,7 @@ export interface SwitchDraft {
 
 interface Switch {
   source: SessionView;
-  agent: ChatAgent;
+  sourceAgent: ChatAgent;
   title: string;
   text: string;
   place: ContinuationPlace;
@@ -48,7 +48,7 @@ export function switchBlocked(source: SessionView, place: ContinuationPlace) {
   return undefined;
 }
 
-function noteMode(mode: string) {
+export function noteMode(mode: string) {
   if (mode === "manual") return "default";
   if (mode === "read-only") return "plan";
   return mode === "auto" || mode === "default" || mode === "acceptEdits" || mode === "plan"
@@ -56,16 +56,24 @@ function noteMode(mode: string) {
     : null;
 }
 
-/** Claude can acknowledge a request before the native status frame arrives.
- * A receipt alone never proves the effective permission mode. */
-export async function confirmMode(viki: Viki, id: string, mode: string): Promise<boolean> {
+/** Either agent's control receipt can beat the status stream. Only an explicit mode
+ * report confirms or contradicts the choice. Ignore unrelated activity while waiting. */
+export async function confirmMode(
+  viki: Viki,
+  id: string,
+  mode: string,
+  grantVault = false,
+): Promise<boolean> {
   const view = () => viki.store.getSnapshot().sessions[id];
   const before = view();
-  if (!before) return false;
-  if (noteMode(before.mode) === mode) return true;
-  const status = await viki.actions.setMode(id, mode);
-  if (status === "rejected") return false;
-  if (status === "applied") return noteMode(view()?.mode ?? "") === mode;
+  if (!before?.synced || before.closed) return false;
+  const matches = (current: SessionView) =>
+    noteMode(current.mode) === mode && (!grantVault || current.codexVaultAccess?.enabled === true);
+  if (matches(before)) return true;
+  const status = grantVault
+    ? await viki.actions.setVaultEdits(id, true, mode)
+    : await viki.actions.setMode(id, mode);
+  if (status === "rejected" || (grantVault && status !== "applied")) return false;
   return new Promise((resolve) => {
     const finish = (matches: boolean) => {
       clearTimeout(timer);
@@ -78,11 +86,16 @@ export async function confirmMode(viki: Viki, id: string, mode: string): Promise
         !current?.synced ||
         current.closed ||
         current.error ||
-        current.generation !== before.generation
+        current.generation !== before.generation ||
+        current.requestId !== before.requestId
       )
         finish(false);
-      else if (current.seq > before.seq || current.mode !== before.mode)
-        finish(noteMode(current.mode) === mode);
+      else if (matches(current)) finish(true);
+      else if (
+        ((current.modeSeq ?? 0) > before.seq || current.mode !== before.mode) &&
+        noteMode(current.mode) !== mode
+      )
+        finish(false);
     };
     const unsubscribe = viki.store.subscribe(check);
     const timer = setTimeout(() => finish(false), 30_000);
@@ -143,12 +156,12 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
   }
 
   async function send(request: Switch) {
-    const { source, agent, title, text, place, rootsApi, current } = request;
+    const { source, title, text, place, rootsApi, current } = request;
     const id = source.sessionId;
     const original = editors.getSnapshot().editors[id];
     const refused = (note: string) => ({ note }) as const;
     const failed = () => refused(t("chat.agent.failed"));
-    const earlier = chatHandoff(source, otherAgent(agent));
+    const earlier = chatHandoff(source, request.sourceAgent);
     if (!earlier) return refused(t("chat.agent.no_context"));
     const continuation = fitContinuation(earlier, text);
     if (!continuation) return refused(t("chat.agent.too_long"));

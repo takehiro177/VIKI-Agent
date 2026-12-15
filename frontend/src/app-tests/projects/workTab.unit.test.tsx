@@ -6,8 +6,7 @@
  *
  * Read rules (AC-7, AC-8): one pull request read on selecting Work, one when a reply lands, one each
  * 60 s while the pull request is open; none while another tab is selected, none while the sidebar is
- * closed (narrow window, drawer shut), none while the document is hidden, none for a chat that is
- * not in a worktree.
+ * closed (narrow window, drawer shut), none while the document is hidden or without a trusted checkout.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -45,6 +44,7 @@ vi.mock("../../state/branchTree", async (importOriginal) => {
 });
 
 const CODE_ID = "55555555-5555-4555-8555-555555555555";
+const SECOND_ID = "66666666-6666-4666-8666-666666666666";
 const WORKTREE_ID = "77777777-7777-4777-8777-777777777777";
 const TREE_SESSION = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const MAIN_SESSION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -140,8 +140,8 @@ function rootsApi(
 }
 
 /** `policy` other than "ordinary" makes the code folder a project that is not trusted. */
-function shellApi(policy: PolicyKind = "ordinary") {
-  const vault = workspaceFixture();
+function shellApi(policy: PolicyKind = "ordinary", shared = false) {
+  const vault = workspaceFixture({ policy: shared ? "protected" : "ordinary" });
   const code: WorkspaceJson = workspaceFixture({
     workspace_id: CODE_ID,
     kind: "code",
@@ -150,15 +150,22 @@ function shellApi(policy: PolicyKind = "ordinary") {
     root_physical_id: "12:34",
     policy,
   });
+  const settings = settingsFixture({ "onboarding.completed": true });
   return fakeShellApi({
-    settings: settingsFixture({ "onboarding.completed": true }),
+    settings: {
+      ...settings,
+      effective: {
+        ...settings.effective,
+        ...(shared ? { "chat.workspace_ids": JSON.stringify([CODE_ID, SECOND_ID]) } : {}),
+      },
+    },
     capabilities: capabilitiesFixture({
       workspace: {
         active: {
           id: FAKE_WORKSPACE_ID,
           name: vault.name,
           kind: "vault",
-          policy: "ordinary",
+          policy: vault.policy,
           source: "created",
           layout: "unknown",
           aliased: false,
@@ -171,7 +178,21 @@ function shellApi(policy: PolicyKind = "ordinary") {
       },
     }),
     workspaces: {
-      ...listingFixture([vault, code]),
+      ...listingFixture([
+        vault,
+        code,
+        ...(shared
+          ? [
+              {
+                ...code,
+                workspace_id: SECOND_ID,
+                name: "docs",
+                root: "C:/code/docs",
+                root_physical_id: "23:45",
+              },
+            ]
+          : []),
+      ]),
       active_id: FAKE_WORKSPACE_ID,
       selected_id: FAKE_WORKSPACE_ID,
       selected_by: "registration",
@@ -283,6 +304,7 @@ interface Setup {
   sessions?: ReturnType<typeof sessionRow>[];
   /** The code folder's policy; anything but "ordinary" is a project that is not trusted. */
   policy?: PolicyKind;
+  provider?: "claude" | "codex";
 }
 
 function mount({
@@ -292,10 +314,18 @@ function mount({
   worktrees = [worktree],
   sessions = [],
   policy = "ordinary",
+  provider = "claude",
 }: Setup = {}) {
   const { viki, socket } = fakeViki();
   const pulls = fakePullsApi(WORKTREE_ID, pull);
-  const review = vi.fn(async () => reviewJson());
+  const review = vi.fn(async (workspaceId: string, worktreeId: string | null) => ({
+    ...reviewJson(),
+    workspace_id: workspaceId,
+    worktree_id: worktreeId,
+    ...(worktreeId === null
+      ? { branch: workspaceId === CODE_ID ? "main" : "docs-main", integration: null }
+      : {}),
+  }));
   const reviewApi = {
     review,
     view: pending,
@@ -306,8 +336,8 @@ function mount({
   } as unknown as ReviewApi;
   const rest = fakeRest({
     sessions: [
-      sessionRow({ session_id: TREE_SESSION, title: "Tree chat" }),
-      sessionRow({ session_id: MAIN_SESSION, title: "Main chat" }),
+      sessionRow({ session_id: TREE_SESSION, title: "Tree chat", provider }),
+      sessionRow({ session_id: MAIN_SESSION, title: "Main chat", provider }),
       ...sessions,
     ],
     rails: railsJson(),
@@ -820,23 +850,277 @@ test("with the document hidden, a reply reads nothing, and showing it again read
   expect(review).toHaveBeenCalledTimes(2);
 });
 
-test("a main-checkout chat reads the project's pull requests for the tree and never the changes", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const { pulls, review, socket } = mount();
-  await settled();
-  await openChat(MAIN_SESSION);
+test.each(["claude", "codex"] as const)(
+  "%s main checkout reads its own branch, changes and PR separately from the tree",
+  async (provider) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { pulls, review, socket } = mount({ provider });
+    await settled();
+    await openChat(MAIN_SESSION);
+    const work = await railTab("Work");
+    expect(pulls.api.project).toHaveBeenCalledTimes(1);
+    await reply(socket, MAIN_SESSION, "t1");
+    expect(pulls.api.project).toHaveBeenCalledTimes(2);
+    expect(review).toHaveBeenCalledTimes(2);
+    expect(review).toHaveBeenLastCalledWith(CODE_ID, null, expect.any(AbortSignal));
+    expect(pulls.api.status).toHaveBeenCalledTimes(2);
+    expect(pulls.api.status).toHaveBeenLastCalledWith(CODE_ID, null, expect.any(AbortSignal));
+    expect(work.textContent).toContain("Branch · main");
+    expect(work.textContent).toContain("Open on GitHub");
+    expect(within(work).getByTitle("Open file and diff").textContent).toContain("auth.ts");
+    expect(within(work).queryByRole("button", { name: "Commits" })).toBeNull();
+    // The tree has no timer of its own in a main checkout.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await settled();
+    expect(pulls.api.project).toHaveBeenCalledTimes(2);
+    expect(pulls.api.status).toHaveBeenCalledTimes(3);
+  },
+);
+
+test.each(["claude", "codex"] as const)(
+  "%s protected vault inspects a shared project or worktree without moving the chat",
+  async (provider) => {
+    const { pulls, review, socket, rest } = mount({
+      provider,
+      over: { shell: shellApi("ordinary", true) },
+      sessions: [sessionRow({ session_id: VAULT_SESSION, title: "Vault", provider })],
+    });
+    await railsRead(rest);
+    await openChat(VAULT_SESSION);
+    const work = await railTab("Work");
+    const picker = within(work).getByRole("combobox", { name: "Project and checkout" });
+    expect(pulls.api.status).toHaveBeenCalledTimes(1);
+    expect(pulls.api.status).toHaveBeenLastCalledWith(CODE_ID, null, expect.any(AbortSignal));
+    expect(work.textContent).toContain("Branch · main");
+    expect(work.textContent).toContain("Shared projects");
+    fireEvent.change(picker, { target: { value: SECOND_ID } });
+    await settled();
+    expect(review).toHaveBeenLastCalledWith(SECOND_ID, null, expect.any(AbortSignal));
+    expect(pulls.api.status).toHaveBeenLastCalledWith(SECOND_ID, null, expect.any(AbortSignal));
+    expect(work.textContent).toContain("Branch · docs-main");
+    fireEvent.change(picker, { target: { value: `${CODE_ID}/${WORKTREE_ID}` } });
+    await settled();
+    expect(review).toHaveBeenLastCalledWith(CODE_ID, WORKTREE_ID, expect.any(AbortSignal), {
+      range: "base",
+    });
+    expect(work.textContent).not.toContain("docs-main");
+    expect(within(work).getByRole("button", { name: "Commits" })).toBeTruthy();
+    expect(work.textContent).toContain("Open on GitHub");
+    expect(socket.sent.filter((m) => m.type === "session.open")).toHaveLength(1);
+    expect(socket.sent.some((m) => m.type === "session.set_vault_edits")).toBe(false);
+    await openChat(MAIN_SESSION);
+    const main = await railTab("Work");
+    expect(within(main).queryByRole("combobox", { name: "Project and checkout" })).toBeNull();
+    expect(review).toHaveBeenLastCalledWith(CODE_ID, null, expect.any(AbortSignal));
+  },
+);
+
+test.each(["ready", "creating"] as const)(
+  "a vault owner's %s CLI checkout never hides other shared projects",
+  async (state) => {
+    const shell = shellApi("ordinary", true);
+    const ownerId = "44444444-4444-4444-8444-444444444444";
+    const owner = workspaceFixture({
+      workspace_id: ownerId,
+      kind: "code",
+      name: "independent",
+      root: "C:/code/independent",
+      root_physical_id: "34:56",
+      policy: "ordinary",
+    });
+    shell.data.workspaces.workspaces.push(owner);
+    const tree: WorktreeJson = {
+      ...worktree,
+      workspace_id: ownerId,
+      origin: "cli",
+      owner_session: VAULT_SESSION,
+      state,
+    };
+    const { viki, review, rest } = mount({
+      provider: "codex",
+      over: { shell },
+      sessions: [sessionRow({ session_id: VAULT_SESSION, title: "Vault", provider: "codex" })],
+      seeded: [],
+      worktrees: [tree, { ...darkMode, workspace_id: ownerId }],
+    });
+    await railsRead(rest);
+    await openChat(VAULT_SESSION);
+    const work = await railTab("Work");
+    const picker = () =>
+      within(work).getByRole<HTMLSelectElement>("combobox", {
+        name: "Project and checkout",
+      });
+    const options = () => Array.from(picker().options, (option) => option.value);
+    const ownedKey = `${ownerId}/${WORKTREE_ID}`;
+    if (state === "ready") {
+      // Ownership enables exactly one checkout. Neither the main nor its sibling is shared.
+      expect(options()).toEqual([ownedKey, CODE_ID, SECOND_ID]);
+      expect(picker().value).toBe(ownedKey);
+      expect(review).toHaveBeenLastCalledWith(ownerId, WORKTREE_ID, expect.any(AbortSignal), {
+        range: "base",
+      });
+      owner.policy = "existing_readonly";
+      await act(async () => {
+        viki.store.setStatus("reconnecting");
+        viki.store.setStatus("open");
+      });
+      await settled();
+    }
+    expect(options()).toEqual([CODE_ID, SECOND_ID]);
+    expect(picker().value).toBe(CODE_ID);
+    expect(review).toHaveBeenLastCalledWith(CODE_ID, null, expect.any(AbortSignal));
+    expect(work.textContent).not.toContain("independent");
+    fireEvent.change(picker(), { target: { value: SECOND_ID } });
+    await settled();
+    expect(review).toHaveBeenLastCalledWith(SECOND_ID, null, expect.any(AbortSignal));
+  },
+);
+
+function draftApp(provider: "claude" | "codex", shared: boolean, policy: PolicyKind = "ordinary") {
+  const shell = shellApi(policy, shared);
+  shell.data.capabilities.features = { codex: true };
+  shell.data.settings.effective = {
+    ...shell.data.settings.effective,
+    "chat.default_agent": provider,
+  };
+  return mount({
+    over: {
+      shell,
+      organization: { list: async () => [], patch: vi.fn(), remove: vi.fn() },
+      codexProviderApi: {
+        status: async () => ({ state: "ready", models: [], login_pending: false }),
+        limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+        startLogin: vi.fn(),
+        cancelLogin: vi.fn(),
+      },
+    },
+  });
+}
+
+test.each(["claude", "codex"] as const)(
+  "%s initial vault draft can inspect its shared projects without opening a provider session",
+  async (provider) => {
+    const { rest, review, socket, pulls } = draftApp(provider, true);
+    await railsRead(rest);
+    expect(
+      screen.getByRole("button", {
+        name: provider === "codex" ? "Agent: Codex" : "Agent: Claude Code",
+      }),
+    ).toBeTruthy();
+    expect(pulls.api.status).not.toHaveBeenCalled();
+    expect(review).not.toHaveBeenCalled();
+    const work = await railTab("Work");
+    expect(within(work).getByRole("combobox", { name: "Project and checkout" })).toBeTruthy();
+    expect(review).toHaveBeenCalledWith(CODE_ID, null, expect.any(AbortSignal));
+    expect(pulls.api.status).toHaveBeenCalledWith(CODE_ID, null, expect.any(AbortSignal));
+    expect(socket.sent.some((m) => m.type === "session.open")).toBe(false);
+  },
+);
+
+test.each([false, true])(
+  "an initial draft never substitutes an unrelated or untrusted project (stale sharing %s)",
+  async (shared) => {
+    const { rest, review, pulls } = draftApp(
+      "codex",
+      shared,
+      shared ? "existing_readonly" : "ordinary",
+    );
+    await railsRead(rest);
+    const work = await railTab("Work");
+    expect(within(work).queryByRole("combobox")).toBeNull();
+    expect(work.textContent).not.toContain("Shared projects");
+    expect(review).not.toHaveBeenCalled();
+    expect(pulls.api.project).not.toHaveBeenCalled();
+    expect(pulls.api.status).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["claude", "codex"] as const)(
+  "%s draft shows a registered worktree before any provider session opens",
+  async (provider) => {
+    const { rest, review, socket } = draftApp(provider, false);
+    await railsRead(rest);
+    const row = document.querySelector(`.sess[data-session-id="${TREE_SESSION}"]`) as HTMLElement;
+    await click(within(row).getByRole("button", { name: "Session menu" }));
+    await click(screen.getByRole("menuitem", { name: "New chat in this worktree" }));
+    expect(
+      screen.getByRole("button", {
+        name: provider === "codex" ? "Agent: Codex" : "Agent: Claude Code",
+      }),
+    ).toBeTruthy();
+    const work = await railTab("Work");
+    expect(within(work).getByRole("region", { name: "fix-login" })).toBeTruthy();
+    expect(within(work).getByText("auth.ts")).toBeTruthy();
+    expect(work.textContent).toContain("Open on GitHub");
+    expect(review).toHaveBeenLastCalledWith(CODE_ID, WORKTREE_ID, expect.any(AbortSignal), {
+      range: "base",
+    });
+    expect(socket.sent.some((m) => m.type === "session.open")).toBe(false);
+  },
+);
+
+test("a late pull result from the old shared project cannot replace the selected one or redirect its file diff", async () => {
+  const file = vi.fn(pending);
+  const diff = vi.fn(pending);
+  const pulls = fakePullsApi(WORKTREE_ID, pullJson(HEAD, { title: "Current docs PR" }));
+  let finish = () => {};
+  pulls.api.status.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            pull: pullJson(HEAD, { title: "Previous project PR" }),
+            others: [],
+            head_matches: true,
+          });
+      }),
+  );
+  const { rest } = mount({
+    over: {
+      shell: shellApi("ordinary", true),
+      pullsApi: pulls.api,
+      codeApi: {
+        file,
+        diff,
+        changes: pending,
+        tree: pending,
+        save: pending,
+        search: pending,
+      },
+    },
+    sessions: [sessionRow({ session_id: VAULT_SESSION, title: "Vault", provider: "codex" })],
+  });
+  await railsRead(rest);
+  await openChat(VAULT_SESSION);
   const work = await railTab("Work");
-  expect(pulls.api.project).toHaveBeenCalledTimes(1);
-  await reply(socket, MAIN_SESSION, "t1");
-  expect(pulls.api.project).toHaveBeenCalledTimes(2);
-  expect(review).not.toHaveBeenCalled();
-  expect(work.textContent).not.toContain("Open on GitHub");
-  // The tree has no timer of its own in a main checkout.
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(60_000);
+  fireEvent.change(within(work).getByRole("combobox", { name: "Project and checkout" }), {
+    target: { value: SECOND_ID },
   });
   await settled();
-  expect(pulls.api.project).toHaveBeenCalledTimes(2);
+  await act(async () => finish());
+  expect(work.textContent).toContain("Current docs PR");
+  expect(work.textContent).not.toContain("Previous project PR");
+  await click(within(work).getByTitle("Open file and diff"));
+  expect(file).toHaveBeenCalledWith(SECOND_ID, "src/auth.ts", expect.any(AbortSignal));
+  expect(diff).toHaveBeenCalledWith(SECOND_ID, "src/auth.ts", expect.any(AbortSignal));
+});
+
+test("the Work panel does not inspect shared projects until the chat root is known", async () => {
+  const roots = rootsApi();
+  roots.roots = async () => ({ roots: [], truncated: true });
+  const { rest, pulls, review } = mount({
+    over: { shell: shellApi("ordinary", true), rootsApi: roots },
+    sessions: [sessionRow({ session_id: VAULT_SESSION, title: "Vault", provider: "codex" })],
+  });
+  await railsRead(rest);
+  await openChat(VAULT_SESSION);
+  const work = await railTab("Work");
+  expect(within(work).queryByRole("combobox")).toBeNull();
+  expect(pulls.api.status).not.toHaveBeenCalled();
+  expect(pulls.api.project).not.toHaveBeenCalled();
+  expect(review).not.toHaveBeenCalled();
 });
 
 test("a main-checkout chat's tree shows the worktree's pull request facts once they are read", async () => {

@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CheckResult } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
-import { capabilitiesFixture } from "../../testShell";
+import { capabilitiesFixture, settingsFixture } from "../../testShell";
 import { ProvidersPage } from "./ProvidersPage";
 
 afterEach(cleanup);
@@ -468,4 +468,14 @@ test("both agents share the same facts and their own checks above the Git card",
   expect(signIn).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
   expect(signIn).toHaveBeenCalledTimes(1);
+});
+
+test("Providers saves the same agent key as Chat without changing model routes", async () => {
+  const store = fakeStore(vi.fn());
+  const snapshot = snapshotFixture({ settings: settingsFixture(), settingsStatus: "ready" });
+  render(<ProvidersPage snapshot={snapshot} store={store} onOpenUrl={vi.fn()} />);
+  const select = screen.getByLabelText("Default chat agent") as HTMLSelectElement;
+  expect(select.value).toBe("claude");
+  fireEvent.change(select, { target: { value: "codex" } });
+  await waitFor(() => expect(store.patch).toHaveBeenCalledWith({ "chat.default_agent": "codex" }));
 });

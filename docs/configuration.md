@@ -165,7 +165,10 @@ Which account a chat runs on:
   or an account id, in `PATCH /api/v2/sessions/{session_id}/prefs`), else its Bot's pick, else
   its folder's pick, else the default. The folder is the chat's recorded project when it has
   one, else the active vault. A choice that names no account of this launch answers 400 with
-  `fields.claude_account` = `unknown_account`.
+  `fields.claude_account` = `unknown_account`. If the server rejects the model or effort, it
+  leaves the previous account choice unchanged. If saving fails, the draft keeps your choices.
+  Returning to the folder or Bot choice sends `claude_account` = `inherit` on the next attempt
+  to clear any override from the previous attempt.
 - **A removed account:** a choice or pick naming an account that is not in this launch's list
   refuses the start with "This chat's Claude account is no longer set up." and starts no process.
 

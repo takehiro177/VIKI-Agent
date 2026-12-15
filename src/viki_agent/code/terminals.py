@@ -2,7 +2,7 @@
 guard, at most `MAX_TERMINALS` are held in this process, and each ends on its close or at
 shutdown.
 
-A start runs `code_checks.trusted_root` and finds its agent's program in a thread, then, on the
+A start checks the active vault or trusted project, looks up its program, then, on the
 event loop in one step with no await between, reads `SessionRoots.blocked` and reserves its place,
 so a worktree removal and a start cannot both pass. A second thread step runs the gate again,
 whose answer is the shell's cwd, and starts the argv `winproc.terminal_argv` builds through
@@ -36,8 +36,8 @@ from viki_agent.code.terminal_roster import (
     terminal_env,
 )
 from viki_agent.session import now_iso
-from viki_agent.storage import SessionStore
-from viki_agent.workspaces import WorkspaceService
+from viki_agent.storage import SessionStore, StateError
+from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_TERMINALS = 16
 SETTLE_WAIT_S = 5.0
@@ -197,10 +197,30 @@ class TerminalService:
             raise TerminalError("start_failed") from None
 
     def _root(self, workspace_id: str, worktree_id: str | None) -> Path:
+        # A terminal runs with the user's permissions. Its vault exception does not
+        # extend to saved checks, previews or any other consumer of trusted_root.
         try:
-            return trusted_root(self._store, self._workspaces, workspace_id, worktree_id)
+            active = self._workspaces.resolve_active()
+            if workspace_id != active.workspace.workspace_id:
+                return trusted_root(self._store, self._workspaces, workspace_id, worktree_id)
+            if active.chat_only or not active.workspace.persistent:
+                raise TerminalError("unknown_workspace")
+            if worktree_id is not None:
+                raise TerminalError("unknown_worktree")
+            current = self._workspaces.get(workspace_id, kind="vault")
+            if current.bootstrap == "pending" or current.policy not in ("ordinary", "protected"):
+                raise TerminalError("trust_required")
+            if (
+                current.root != active.workspace.root
+                or active.cwd != Path(current.root.display)
+                or self._workspaces.current_root(current) != current.root
+            ):
+                raise TerminalError("root_unavailable")
+            return active.cwd
         except CodeRunError as error:
             raise TerminalError(error.code) from None
+        except WorkspaceError, StateError:
+            raise TerminalError("root_unavailable") from None
 
     async def agents(self) -> list[dict[str, str | bool]]:
         """Every roster agent as `terminal.agents` lists it: those found on PATH first, each

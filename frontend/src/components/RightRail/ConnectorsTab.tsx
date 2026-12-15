@@ -1,6 +1,6 @@
 /**
  * The right rail's Connectors tab: the chat's MCP servers, then whatever `skills` the caller
- * passes in. The tab is read-only: the Composer's dialog (src/components/Composer/McpServers.tsx)
+ * passes in. Server rows are read-only: the Composer's dialog (src/components/Composer/McpServers.tsx)
  * owns a chat's switches and Bot settings owns a Bot's. For a Bot's chat the rows follow the Bot's
  * own switches over the live servers, so the tab says what Bot settings says.
  *
@@ -19,6 +19,7 @@ import {
 } from "../../clients/conversations/inventoryApi";
 import type { BotMcpOff } from "../Bots/botMcpOff";
 import { Loading } from "../Loading/Loading";
+import { ServerTools } from "../Mcp/ServerTools";
 import {
   type BotMcpRowState,
   botMcpStateText,
@@ -106,6 +107,8 @@ export interface ConnectorsTabProps {
   inventoryApi?: InventoryApi | undefined;
   skills: ReactNode;
   codex?: boolean;
+  /** The active chat can accept a skill mention into its draft. Never send it. */
+  onInsertSkill?: ((sessionId: string, mention: string) => void) | undefined;
   manage?: ReactNode;
   /** Changes when the chat in front starts or finishes a turn; while the tab is selected it reads again. */
   refreshKey?: string;
@@ -120,23 +123,11 @@ const THREAD_TEXT =
 
 function ServerName({ row }: { row: ConnectorRow }) {
   const label = <span className="rail-mcp-name">{row.name}</span>;
-  if (!row.tools?.length || row.omitted || row.state !== "connected") return label;
+  if (row.state !== "connected") return label;
   return (
-    <details className="rail-server-tools">
-      <summary>
-        {label}
-        <span className="rail-tool-count">
-          {row.tools.length} {row.tools.length === 1 ? "tool" : "tools"}
-        </span>
-      </summary>
-      <ul aria-label={`${row.name} tools`}>
-        {row.tools.map((name) => (
-          <li className="mono" key={name}>
-            {name}
-          </li>
-        ))}
-      </ul>
-    </details>
+    <ServerTools name={row.name} tools={row.tools} omitted={row.omitted}>
+      {label}
+    </ServerTools>
   );
 }
 
@@ -189,7 +180,15 @@ function McpBody({
   }
 }
 
-function CodexSkills({ names, details }: { names: string[]; details?: SkillDetails | undefined }) {
+function CodexSkills({
+  names,
+  details,
+  insert,
+}: {
+  names: string[];
+  details?: SkillDetails | undefined;
+  insert?: ((mention: string) => void) | undefined;
+}) {
   const [query, setQuery] = useState("");
   const metadata = new Map(details?.rows.map((item) => [item.name, item]));
   const skills = names.map((name) => {
@@ -220,7 +219,27 @@ function CodexSkills({ names, details }: { names: string[]; details?: SkillDetai
           </p>
         )}
       </details>
-      <SkillsBrowser skills={skills} query={query} setQuery={setQuery} openHere />
+      <SkillsBrowser
+        skills={skills}
+        query={query}
+        setQuery={setQuery}
+        openHere
+        action={(name) => {
+          // Inventory text is for display. Only offer a single, literal skill mention.
+          if (!insert || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) return null;
+          const mention = `$${name}`;
+          return (
+            <button
+              type="button"
+              className="btn txt sm"
+              aria-label={`Insert ${mention} into draft`}
+              onClick={() => insert(mention)}
+            >
+              Insert into draft
+            </button>
+          );
+        }}
+      />
     </>
   );
 }
@@ -231,6 +250,7 @@ export function ConnectorsTab({
   inventoryApi,
   skills,
   codex = false,
+  onInsertSkill,
   manage,
   refreshKey,
   bot,
@@ -240,6 +260,7 @@ export function ConnectorsTab({
   const [native, setNative] = useState<{
     id: string;
     skills: string[] | null;
+    refreshing?: boolean;
     details?: SkillDetails | undefined;
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -256,7 +277,9 @@ export function ConnectorsTab({
       return undefined;
     }
     const controller = new AbortController();
-    setNative((previous) => (previous?.id === sessionId ? previous : null));
+    setNative((previous) =>
+      previous?.id === sessionId ? { ...previous, refreshing: true } : null,
+    );
     // Rows of this same chat stay on screen while the re-read is pending, so a refresh does not
     // flash the loading line; every other state shows it.
     setRead((prev) =>
@@ -345,7 +368,16 @@ export function ConnectorsTab({
       {codex ? (
         <RailSection title="Skills" className="skills-summary">
           {liveSkills ? (
-            <CodexSkills key={sessionId} names={liveSkills} details={native?.details} />
+            <CodexSkills
+              key={sessionId}
+              names={liveSkills}
+              details={native?.details}
+              insert={
+                active && !native?.refreshing && subject.kind === "chat" && onInsertSkill
+                  ? (mention) => onInsertSkill(subject.sessionId, mention)
+                  : undefined
+              }
+            />
           ) : (
             <p className="rail-empty">
               {read.kind === "not-started"

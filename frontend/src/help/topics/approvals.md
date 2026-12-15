@@ -45,7 +45,7 @@ Codex uses the same four mode choices and **Default mode** setting. Change the m
 
 In an ordinary vault with the VIKI note editor, Codex uses VIKI to save notes. **Manual** asks about each note. **Accept edits** and **Auto** save routine changes automatically. Skills, hidden paths and memory files still need review. Shared projects in these chats require approval for edits.
 
-An existing Codex chat with vault edits turned off stays **Read-only** until you select **Allow vault edits**. Chat-only sessions and folders without write permission stay read-only.
+**Vault read-only** means Codex has no permission to change this protected vault. Choose **Manual**, **Accept edits** or **Auto** in the mode menu to authorize that mode for this vault and shared projects. A saved default alone leaves the vault read-only. **Stop vault edits** revokes access and stops a running turn. Changes to separately shared projects can still be reviewed individually. **Plan** disables all edits.
 
 In an ordinary registered vault, trusted project or ready worktree, open the permission chip and
 choose **Ask for host access** to enable per-command review. Approved host commands can use your

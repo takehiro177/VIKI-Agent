@@ -35,6 +35,7 @@ import "./Settings.css";
 export const SETTINGS_PANEL_CLASS = "settings-panel";
 
 export interface SettingsViewProps {
+  codexModels?: readonly import("../../protocol").CodexModelOption[];
   store: ShellStore;
   page: SettingsPage;
   onPage: (page: SettingsPage) => void;
@@ -62,6 +63,7 @@ interface Conflict {
 }
 
 export function SettingsView({
+  codexModels = [],
   store,
   page,
   onPage,
@@ -127,6 +129,7 @@ export function SettingsView({
       );
     return (
       <DocumentPage
+        codexModels={codexModels}
         page={page}
         settings={settings}
         headingId={pageHeadingId}

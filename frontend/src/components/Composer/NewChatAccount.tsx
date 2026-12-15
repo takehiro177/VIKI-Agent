@@ -1,6 +1,5 @@
-/** A new chat's Claude account, chosen before it starts. The first option sends nothing, so the
- * chat follows its Bot's or folder's pick; any other choice is held and written with the chat's
- * prefs before its first `session.open`. */
+/** A new chat's Claude account, chosen before it starts. The first option follows the Bot's
+ * or folder's pick, clearing any previously submitted override on the next Send. */
 import type { ReactElement } from "react";
 import type { ClaudeAccountView } from "../../clients/app/shellApi";
 import { t } from "../../i18n/t";

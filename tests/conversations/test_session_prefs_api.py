@@ -212,6 +212,39 @@ def test_auth_and_origin(tmp_path: Path) -> None:
             assert response.headers["cache-control"] == "no-store"
 
 
+def test_a_delayed_model_save_cannot_overwrite_a_retry(tmp_path: Path) -> None:
+    state = _state(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+
+    def exists(key: str) -> bool:
+        if key == SESSION and not entered.is_set():
+            entered.set()
+            assert release.wait(HANG_GUARD_S)
+        return False
+
+    with TestClient(_app(state, exists=exists)) as client:
+
+        def save() -> None:
+            response = client.patch(URL, json={"model": "sonnet"}, headers=WRITE)
+            assert response.status_code == 200
+
+        writer = threading.Thread(target=save)
+        writer.start()
+        try:
+            assert entered.wait(HANG_GUARD_S)
+            assert client.patch(URL, json={"model": "opus"}, headers=WRITE).status_code == 429
+            assert (
+                client.patch(_path(NEW), json={"model": "opus"}, headers=WRITE).status_code == 200
+            )
+        finally:
+            release.set()
+            writer.join(HANG_GUARD_S)
+        assert not writer.is_alive()
+        assert state.prefs(SESSION).model == "sonnet"
+        assert client.patch(URL, json={"model": "opus"}, headers=WRITE).status_code == 200
+        assert state.prefs(SESSION).model == "opus"
+
+
 async def test_a_fifth_request_while_four_are_held_is_overloaded(tmp_path: Path) -> None:
     state = _state(tmp_path)
     release, four_held = asyncio.Event(), asyncio.Event()

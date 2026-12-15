@@ -61,6 +61,7 @@ from claude_agent_sdk import (
 
 from viki_agent.app.agent_grants import AgentGrant
 from viki_agent.drivers.base import (
+    MCP_STATUSES,
     Answer,
     McpControlError,
     PermissionAnswer,
@@ -377,9 +378,6 @@ def context_snapshot(usage: Mapping[str, Any], observed_at: str) -> dict[str, ob
             reasons[part] = "unrecognized" if key in usage else "absent"
     snapshot["reasons"] = reasons
     return snapshot
-
-
-MCP_STATUSES = frozenset({"connected", "failed", "needs-auth", "pending", "disabled"})
 
 
 _NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9a-fA-F]*")

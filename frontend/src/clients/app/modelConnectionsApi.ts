@@ -33,6 +33,7 @@ export interface ModelConnectionsApi {
     signal?: AbortSignal,
   ): Promise<ModelConnectionsListing>;
   test(connection: ModelConnectionDraft, signal?: AbortSignal): Promise<string[]>;
+  testTools?(connection: ModelConnectionDraft, signal?: AbortSignal): Promise<void>;
   discover(connection: ModelConnectionDraft, signal?: AbortSignal): Promise<string[]>;
 }
 
@@ -129,12 +130,13 @@ export function createModelConnectionsApi(
     path: string,
     body?: unknown,
     signal?: AbortSignal,
+    timeout = 30_000,
   ): Promise<unknown> {
     const controller = new AbortController();
     const abort = () => controller.abort();
     if (signal?.aborted) throw new ModelConnectionError("cancelled");
     signal?.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(abort, 30_000);
+    const timer = setTimeout(abort, timeout);
     try {
       const response = await fetchImpl(`/api/v2/llm/connections${path}`, {
         method,
@@ -181,6 +183,13 @@ export function createModelConnectionsApi(
     },
     async test(connection, signal) {
       return parseModels(await call("POST", "/test", { connection }, signal));
+    },
+    async testTools(connection, signal) {
+      const answer = record(
+        await call("POST", "/test", { connection, check: "tools" }, signal, 95_000),
+      );
+      if (answer?.ok !== true || answer.check !== "tools" || Object.keys(answer).length !== 2)
+        throw invalid();
     },
     async discover(connection, signal) {
       return parseModels(await call("POST", "/models", { connection }, signal));

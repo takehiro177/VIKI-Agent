@@ -9,6 +9,7 @@ import {
   type ModelConnectionsListing,
 } from "../../clients/app/modelConnectionsApi";
 import { t } from "../../i18n/t";
+import { agentLabel, CHAT_CAPABILITIES, defaultChatAgent } from "../../state/chatAgents";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { MagpiePanel } from "./MagpiePanel";
 import "./ModelConnections.css";
@@ -20,6 +21,32 @@ const EMPTY: ModelConnectionDraft = {
   model: "",
   api_key: "",
 };
+
+function connectionError(code: string) {
+  switch (code) {
+    case "stale_revision":
+      return t("llm.stale");
+    case "tool_check_failed":
+      return t("llm.tool_failed");
+    case "empty_response":
+      return t("llm.empty_response");
+    case "discovery_failed":
+      return t("llm.list_failed");
+    case "invalid_response":
+    case "incomplete_response":
+      return t("llm.invalid_response");
+    case "endpoint_unreachable":
+      return t("llm.unreachable");
+    case "authentication_failed":
+      return t("llm.authentication_failed");
+    case "upstream_failed":
+      return t("llm.rejected");
+    case "https_required":
+      return t("llm.https_required");
+    default:
+      return t("llm.failed");
+  }
+}
 
 export function ModelConnectionsPanel({
   store,
@@ -34,7 +61,9 @@ export function ModelConnectionsPanel({
   const [models, setModels] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tested, setTested] = useState(false);
+  const [tested, setTested] = useState<"text" | "tools" | null>(null);
+  const advanced = useRef<HTMLDetailsElement>(null);
+  const local = useRef<HTMLButtonElement>(null);
   const [keyEdit, setKeyEdit] = useState<{ id: string; key: string } | null>(null);
   const [keyResult, setKeyResult] = useState<{ id: string; error: string | null } | null>(null);
   const [picker, setPicker] = useState(false);
@@ -66,7 +95,10 @@ export function ModelConnectionsPanel({
   }, [api]);
   if (!api) return null;
   const disabled = busy !== null || snapshot.settings?.read_only !== false;
-  const defaultModel = snapshot.settings?.effective["chat.default_model"];
+  const active = defaultChatAgent(snapshot.settings?.effective["chat.default_agent"]);
+  const defaultModel = CHAT_CAPABILITIES[active].connectedModels
+    ? snapshot.settings?.effective["chat.default_model"]
+    : null;
   const qualifiedDefault = typeof defaultModel === "string" && defaultModel.startsWith("viki-llm/");
   const currentDefault = listing?.connections.find(
     (connection) => connection.model_ref === defaultModel,
@@ -76,13 +108,21 @@ export function ModelConnectionsPanel({
   const duplicate = savedMagpie.some((connection) => connection.model === magpieModel);
   const capacity = listing !== null && listing.connections.length >= 8;
   function change(patch: Partial<ModelConnectionDraft>) {
-    setDraft((current) => ({ ...current, ...patch }));
-    setTested(false);
+    setError(null);
+    setDraft((current) => ({
+      ...current,
+      ...patch,
+      ...(patch.base_url !== undefined && patch.base_url !== current.base_url
+        ? { api_key: "", model: "" }
+        : {}),
+    }));
+    setTested(null);
     setModels([]);
   }
   async function run(kind: string, work: () => Promise<void>) {
     if (busy !== null) return;
     setBusy(kind);
+    if (kind === "test" || kind === "test-tools") setTested(null);
     setError(null);
     try {
       await work();
@@ -116,8 +156,10 @@ export function ModelConnectionsPanel({
           list={key === "model" && models.length ? `${id}-models` : undefined}
           onChange={(event) => {
             if (key === "model") {
-              setDraft((value) => ({ ...value, model: event.target.value }));
-              setTested(false);
+              const model = event.target.value;
+              setError(null);
+              setDraft((value) => ({ ...value, model }));
+              setTested(null);
             } else change({ [key]: event.target.value });
           }}
         />
@@ -159,7 +201,10 @@ export function ModelConnectionsPanel({
               disabled={disabled}
               onClick={() =>
                 void run("default", async () => {
-                  await store.patch({ "chat.default_model": connection.model_ref });
+                  await store.patch({
+                    "chat.default_agent": "claude",
+                    "chat.default_model": connection.model_ref,
+                  });
                   await reload();
                 })
               }
@@ -292,13 +337,15 @@ export function ModelConnectionsPanel({
         <strong>
           {!snapshot.settings
             ? t("llm.loading")
-            : currentDefault
-              ? currentDefault.name
-              : qualifiedDefault
-                ? listing === null && !error
-                  ? t("llm.loading")
-                  : t("llm.missing_default")
-                : t("llm.native_title")}
+            : active !== "claude"
+              ? agentLabel(active)
+              : currentDefault
+                ? currentDefault.name
+                : qualifiedDefault
+                  ? listing === null && !error
+                    ? t("llm.loading")
+                    : t("llm.missing_default")
+                  : t("llm.native_title")}
         </strong>
         {currentDefault && (
           <span className="chip dim">
@@ -311,10 +358,25 @@ export function ModelConnectionsPanel({
           typeof defaultModel === "string" && <span className="mono">{defaultModel}</span>
         )}
       </div>
+      <div className="settings-actions">
+        <button
+          type="button"
+          className="btn alt sm"
+          disabled={disabled || listing === null || capacity}
+          aria-controls={`${id}-advanced`}
+          onClick={() => {
+            if (!advanced.current) return;
+            advanced.current.open = true;
+            local.current?.focus();
+          }}
+        >
+          {t("llm.setup_local")}
+        </button>
+      </div>
       <section className="llm-choice" aria-labelledby={`${id}-native`}>
         <h4 id={`${id}-native`}>{t("llm.native_title")}</h4>
         <p className="settings-row-desc">{t("llm.native_help")}</p>
-        {snapshot.settings && !qualifiedDefault ? (
+        {snapshot.settings && active === "claude" && !qualifiedDefault ? (
           <span className="settings-pill" data-tone="ready">
             {t("llm.default")}
           </span>
@@ -325,7 +387,7 @@ export function ModelConnectionsPanel({
             disabled={disabled}
             onClick={() =>
               void run("default", async () => {
-                await store.patch({ "chat.default_model": null });
+                await store.patch({ "chat.default_agent": "claude", "chat.default_model": null });
                 await reload();
               })
             }
@@ -486,7 +548,7 @@ export function ModelConnectionsPanel({
       {listing === null && !error && <p role="status">{t("llm.loading")}</p>}
       {capacity && <p className="settings-row-desc">{t("llm.capacity")}</p>}
       <p className="settings-row-desc">{t("llm.scope")}</p>
-      <details className="llm-advanced">
+      <details ref={advanced} id={`${id}-advanced`} className="llm-advanced">
         <summary>{t("llm.advanced")}</summary>
         <p className="settings-row-desc">{t("llm.direct_help")}</p>
         <p className="settings-row-desc">{t("llm.keys_help")}</p>
@@ -501,7 +563,7 @@ export function ModelConnectionsPanel({
                 setListing(next);
                 setDraft(EMPTY);
                 setModels([]);
-                setTested(false);
+                setTested(null);
               }
               await store.refreshSettings();
             });
@@ -514,6 +576,7 @@ export function ModelConnectionsPanel({
             <legend>{t("llm.add")}</legend>
             <div className="settings-actions">
               <button
+                ref={local}
                 type="button"
                 className="btn txt sm"
                 onClick={() =>
@@ -521,6 +584,15 @@ export function ModelConnectionsPanel({
                 }
               >
                 {t("llm.local")}
+              </button>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() =>
+                  change({ base_url: "http://127.0.0.1:1234/v1", api_mode: "chat_completions" })
+                }
+              >
+                {t("llm.lm_studio")}
               </button>
               <button
                 type="button"
@@ -587,22 +659,41 @@ export function ModelConnectionsPanel({
                     const found = await api.test(draft, controller.signal);
                     if (alive.current) {
                       setModels(found);
-                      setTested(true);
+                      setTested("text");
                     }
                   })
                 }
               >
                 {busy === "test" ? t("llm.testing") : t("llm.test")}
               </button>
+              {api.testTools && (
+                <button
+                  type="button"
+                  className="btn alt sm"
+                  disabled={!draft.name.trim() || !draft.base_url || !draft.model}
+                  onClick={() => {
+                    const test = api.testTools;
+                    if (!test) return;
+                    void run("test-tools", async () => {
+                      const controller = new AbortController();
+                      testAbort.current = controller;
+                      await test(draft, controller.signal);
+                      if (alive.current && !controller.signal.aborted) setTested("tools");
+                    });
+                  }}
+                >
+                  {busy === "test-tools" ? t("llm.testing_tools") : t("llm.test_tools")}
+                </button>
+              )}
               <button type="submit" className="btn alt sm">
                 {busy === "save" ? t("llm.saving") : t("llm.save")}
               </button>
             </div>
           </fieldset>
         </form>
-        {tested && <p role="status">{t("llm.tested")}</p>}
+        {tested && <p role="status">{t(tested === "tools" ? "llm.tested_tools" : "llm.tested")}</p>}
       </details>
-      {error && <p role="alert">{error === "stale_revision" ? t("llm.stale") : t("llm.failed")}</p>}
+      {error && <p role="alert">{connectionError(error)}</p>}
       {error && (
         <button
           type="button"

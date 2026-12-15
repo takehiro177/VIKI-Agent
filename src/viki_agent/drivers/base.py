@@ -105,6 +105,12 @@ class SteerDriver(Protocol):
     async def settle_steers(self, timeout_s: float, /) -> None: ...
 
 
+# Inventory limits and normalized states shared by drivers and their public projection.
+MAX_INVENTORY_ENTRIES = 256
+MAX_INVENTORY_SERVERS = 64
+MCP_STATUSES = frozenset({"connected", "failed", "needs-auth", "pending", "disabled"})
+
+
 @runtime_checkable
 class InventoryDriver(Protocol):
     """Explicit live-inventory capability; not every driver reports one."""

@@ -45,7 +45,10 @@ export function RunInMenu({
     const here = { workspaceId: folder.workspace_id, worktreeId: null };
     places.set(keyOf(here), here);
     const ready = worktrees.filter(
-      (row) => row.workspace_id === folder.workspace_id && row.state === "ready",
+      (row) =>
+        folder.kind !== "vault" &&
+        row.workspace_id === folder.workspace_id &&
+        row.state === "ready",
     );
     for (const row of ready) {
       places.set(keyOf({ ...here, worktreeId: row.worktree_id }), {
@@ -87,7 +90,11 @@ export function RunInMenu({
                   onSelect={keepOpen}
                 >
                   <RunInCheck />
-                  <span className="run-in-name">{t("terminals.main_checkout")}</span>
+                  <span className="run-in-name">
+                    {group.kind === "vault"
+                      ? tf("terminals.vault", { name: group.name })
+                      : t("terminals.main_checkout")}
+                  </span>
                 </Dropdown.RadioItem>
                 {ready.map((row) => (
                   <Dropdown.RadioItem

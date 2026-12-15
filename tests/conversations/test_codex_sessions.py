@@ -905,3 +905,24 @@ def test_multi_project_chat_keeps_modes_without_host_access(tmp_path: Path) -> N
         assert host[-1]["data"] == {"status": "rejected", "reason": "invalid_command"}
         mode = _mutate(ws, opened, "session.set_mode", mode="acceptEdits")
         assert mode[-1]["data"]["status"] == "applied"
+
+
+def test_protected_mode_choice_and_grant_commit_together(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        for mode in ("plan", "unsupported"):
+            denied = _mutate(ws, opened, "session.set_vault_edits", allow=True, mode=mode)
+            assert denied[-1]["data"]["status"] == "rejected"
+        saved = rig.state.store.codex_session(sid)
+        assert saved and saved["vault_write_identity"] is None
+        result = _mutate(ws, opened, "session.set_vault_edits", allow=True, mode="acceptEdits")
+        assert result[-1]["data"]["status"] == "applied"
+        assert result[0]["data"] == {"enabled": True, "active": False}
+        assert result[1]["data"]["mode"] == "acceptEdits"
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, existing_only=True)
+        assert opened["data"]["mode"] == "acceptEdits"
+        assert opened["data"]["vault_access"]["enabled"]

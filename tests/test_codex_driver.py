@@ -795,6 +795,19 @@ async def test_codex_stops_by_native_turn_id_and_declines_escalation(
             summaryIndex=0,
             delta="Check the folder first.",
         ),
+        _notify(
+            "item/started",
+            threadId=THREAD,
+            turnId=TURN,
+            item={"id": "cmd", "type": "commandExecution", "command": "ls -a"},
+        ),
+        _notify(
+            "item/commandExecution/outputDelta",
+            threadId=THREAD,
+            turnId=TURN,
+            itemId="cmd",
+            delta="partial",
+        ),
         _command_request(tmp_path, "req"),
         expect({"id": "req", "result": {"decision": "decline"}}),
         _reply(5, {"turn": {"id": TURN}}),
@@ -820,8 +833,11 @@ async def test_codex_stops_by_native_turn_id_and_declines_escalation(
         await driver.interrupt()
         assert driver.alive
         assert not driver.busy
-        assert events[-2] == ThinkingDone(
+        assert events[-3] == ThinkingDone(
             block_id="reason", text="Check the folder first.", duration_ms=None
+        )
+        assert events[-2] == ToolDone(
+            block_id="cmd", is_error=True, summary="Tool stopped", preview="partial"
         )
         assert isinstance(events[-1], TurnDone) and events[-1].status == "cancelled"
     finally:
@@ -1071,6 +1087,56 @@ def test_codex_executable_override_requires_absolute_existing_file(
     assert find_cli() == executable
 
 
+async def test_codex_late_command_classification_corrects_one_live_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    scope = {"threadId": THREAD, "turnId": TURN}
+    initial = {"type": "commandExecution", "id": "r", "command": "rg needle src"}
+    final = {
+        **initial,
+        "commandActions": [{"type": "search", "query": "needle", "path": "src"}],
+        "status": "completed",
+        "exitCode": 0,
+    }
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(tmp_path)),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _notify("item/started", **scope, item=initial),
+            _notify("item/completed", **scope, item=final),
+            _notify("item/completed", **scope, item=final),
+            _reply(5, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: None,
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        await driver.send("Find needle")
+        start, finish = events
+        assert isinstance(start, ToolStarted) and start.row.head == "rg"
+        assert start.command == "rg needle src"
+        assert isinstance(finish, ToolDone) and finish.tool == "Search"
+        assert finish.command is None
+        saved = history_events([{"id": TURN, "items": [final]}])[1]
+        assert isinstance(saved, ToolStarted) and finish.row == saved.row
+    finally:
+        await driver.close()
+
+
 def test_codex_history_projects_the_same_text_and_tool_events() -> None:
     events = history_events(
         [
@@ -1105,7 +1171,8 @@ def test_codex_history_projects_the_same_text_and_tool_events() -> None:
         "text.done",
         "turn.done",
     ]
-    assert isinstance(events[3], ToolDone) and events[3].preview == "ls\n\ntest.txt"
+    assert isinstance(events[2], ToolStarted) and events[2].command == "ls"
+    assert isinstance(events[3], ToolDone) and events[3].preview == "test.txt"
     assert events[4] == TextDone(block_id="a", text="Done")
 
 
@@ -1228,13 +1295,14 @@ async def test_codex_replays_a_readable_turn_with_the_same_completed_history(
     assert [(event.row.head, event.row.rest) for event in tools] == [
         ("Read", "sample.txt"),
         ("Edit", "sample.txt"),
-        ("Command", "check sample.txt"),
+        ("check", "sample.txt"),
     ]
+    assert [e.command for e in tools] == ["Get-Content sample.txt", None, "check sample.txt"]
     results = [event for event in events if isinstance(event, ToolDone)]
     assert [event.preview for event in results] == [
-        "Get-Content sample.txt\n\nsample output",
+        "sample output",
         "update sample.txt\n-before\n+after",
-        "check sample.txt\n\ncheck failed",
+        "check failed",
     ]
     assert results[2].is_error and results[2].tail == "→ exit 1"
     assert events[-3:-1] == [
@@ -1275,8 +1343,8 @@ async def test_codex_replays_a_readable_turn_with_the_same_completed_history(
                 {"type": "listFiles", "command": "ls", "path": None},
                 {"type": "unknown", "command": "count"},
             ],
-            "Command",
-            "ls | count",
+            "ls",
+            "| count",
         ),
     ],
 )
@@ -1294,7 +1362,8 @@ def test_codex_labels_only_single_recognized_actions(
     _, started, done, _ = history_events([{"id": TURN, "status": "completed", "items": [item]}])
     assert isinstance(started, ToolStarted)
     assert (started.row.head, started.row.rest) == (head, target)
-    assert isinstance(done, ToolDone) and done.preview == command
+    assert started.command == command
+    assert isinstance(done, ToolDone) and done.preview == ""
 
 
 @pytest.mark.parametrize(
@@ -1341,3 +1410,81 @@ def test_codex_caps_diff_previews_by_utf8_bytes_and_lines() -> None:
         assert preview.endswith("…")
         assert len(preview.encode("utf-8")) <= 2_048
         assert len(preview.splitlines()) <= 40
+
+
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "auto", "plan"])
+def test_shared_project_edits_do_not_require_a_vault_grant(tmp_path: Path, mode: str) -> None:
+    vault = tmp_path / "vault"
+    project = tmp_path / "project"
+    vault.mkdir()
+    project.mkdir()
+    driver = CodexDriver(
+        tmp_path / "codex",
+        vault,
+        home=tmp_path / "profile",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: None,
+        emit=lambda _: None,
+        vault_mode=mode,
+        additional_roots=(str(project),),
+    )
+    assert driver._permissions() == {"type": "readOnly", "networkAccess": False}
+    assert driver._review_path("note.md") is None
+    assert driver._review_path(str(tmp_path / "other")) is None
+    assert driver._review_path(str(project / "work.md")) == (
+        None if mode == "plan" else project.resolve() / "work.md"
+    )
+    assert driver._approval_policy == ("never" if mode == "plan" else "on-request")
+
+
+async def test_stop_during_folder_validation_prevents_turn_start_and_allows_next_send(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        *_setup(tmp_path),
+        _call(4, "thread/start"),
+        _reply(4, _start_result(tmp_path)),
+        _call(5, "turn/start"),
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        _reply(5, {"turn": {"id": TURN}}),
+    ]
+    _spawn(monkeypatch, script, tmp_path)
+    checking, release = asyncio.Event(), asyncio.Event()
+    release.set()
+
+    async def check() -> None:
+        if not release.is_set():
+            checking.set()
+            await asyncio.wait_for(release.wait(), HANG_GUARD_S)
+
+    saved: list[str] = []
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=saved.append,
+        emit=events.append,
+        check_roots=check,
+    )
+    try:
+        await driver.open()
+        release.clear()
+        async with asyncio.TaskGroup() as group:
+            group.create_task(driver.send("Stop before this can leave the app"))
+            await asyncio.wait_for(checking.wait(), HANG_GUARD_S)
+            assert driver.busy
+            await driver.interrupt()
+            await driver.interrupt()
+            release.set()
+        assert not driver.busy and not saved
+        assert [e.status for e in events if isinstance(e, TurnDone)] == ["cancelled"]
+        await driver.send("Second message")
+        assert saved == [THREAD]
+        assert [e.status for e in events if isinstance(e, TurnDone)] == ["cancelled", "success"]
+    finally:
+        release.set()
+        await driver.close()

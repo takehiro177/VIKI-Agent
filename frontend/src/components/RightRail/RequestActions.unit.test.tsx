@@ -273,7 +273,7 @@ test("unknown says delivery is unconfirmed and stays latched shut", async () => 
   });
   expect(allow.getAttribute("aria-disabled")).toBe("true");
   expect(screen.getByRole("status").textContent).toBe(
-    "Sent; Claude Code has not confirmed it yet.",
+    "Delivery is unconfirmed. Check the conversation record.",
   );
   fireEvent.click(allow);
   expect(onDecide).toHaveBeenCalledTimes(1);

@@ -9,7 +9,15 @@
  * button for the one request in flight at a time — the server itself is the source of truth for
  * each row's status, so there is nothing to gain from letting two changes race.
  */
-import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactElement,
+  type Ref,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   type InventoryApi,
   InventoryApiError,
@@ -23,10 +31,12 @@ import {
   type McpServersErrorCode,
 } from "../../clients/conversations/mcpServersApi";
 import { t } from "../../i18n/t";
+import { agentLabel, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatAgents";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import { Icon } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
-import { McpSetup, type McpStart } from "../Mcp/McpSetup";
+import { CodexMcpSetup, McpSetup, type McpStart } from "../Mcp/McpSetup";
+import { ServerTools } from "../Mcp/ServerTools";
 import { type BotMcpRowState, botMcpStateText } from "../Profiles/botMcpRows";
 import "./McpServers.css";
 
@@ -97,18 +107,23 @@ const SCOPE_LABEL: Record<string, string> = {
   enterprise: "Enterprise",
 };
 
-function groupLabel(row: McpServerRow): string {
+function groupLabel(row: McpServerRow, agent: ChatAgent): string {
+  if (CHAT_CAPABILITIES[agent].mcp === "profile")
+    return row.source === "viki" && row.name === "viki_vault" ? "VIKI" : agentLabel(agent);
   if (isAppServer(row)) return "Profile";
   if (row.scope === null) return "Other";
-  return SCOPE_LABEL[row.scope] ?? row.scope;
+  return Object.hasOwn(SCOPE_LABEL, row.scope) ? (SCOPE_LABEL[row.scope] ?? row.scope) : row.scope;
 }
 
 /** Rows grouped by `groupLabel`, each group's own members in arrival order, and the groups
  * themselves in the order their first member appeared — a plain `Map` already keeps both. */
-function groupServers(rows: readonly McpServerRow[]): Array<[string, McpServerRow[]]> {
+function groupServers(
+  rows: readonly McpServerRow[],
+  agent: ChatAgent,
+): Array<[string, McpServerRow[]]> {
   const groups = new Map<string, McpServerRow[]>();
   for (const row of rows) {
-    const label = groupLabel(row);
+    const label = groupLabel(row, agent);
     const members = groups.get(label);
     if (members) members.push(row);
     else groups.set(label, [row]);
@@ -117,6 +132,8 @@ function groupServers(rows: readonly McpServerRow[]): Array<[string, McpServerRo
 }
 
 interface ServerRowProps {
+  agent: ChatAgent;
+  mutable: boolean;
   row: McpServerRow;
   pending: boolean;
   running: boolean;
@@ -126,6 +143,8 @@ interface ServerRowProps {
 }
 
 function ServerRow({
+  agent,
+  mutable,
   row,
   pending,
   running,
@@ -133,13 +152,27 @@ function ServerRow({
   onToggle,
   onRetry,
 }: ServerRowProps): ReactElement {
+  const profile = CHAT_CAPABILITIES[agent].mcp === "profile";
+  const label = <span className="mcp-server-name mono">{row.name}</span>;
   return (
     <li className="mcp-server-row">
-      <span className="mcp-server-name mono">{row.name}</span>
+      {row.status === "connected" ? (
+        <ServerTools name={row.name} tools={row.tools} omitted={row.tools_omitted}>
+          {label}
+        </ServerTools>
+      ) : (
+        label
+      )}
       <span className="mcp-server-status" data-status={row.status}>
         {botMcpStateText(STATUS_STATE[row.status])}
       </span>
-      {isAppServer(row) ? (
+      {profile ? (
+        <span className="mcp-server-managed">
+          {row.source === "viki" && row.name === "viki_vault"
+            ? "Managed by VIKI"
+            : "Profile settings"}
+        </span>
+      ) : isAppServer(row) ? (
         <span className="mcp-server-managed">{t("mcp.dialog.managed")}</span>
       ) : (
         <input
@@ -149,17 +182,26 @@ function ServerRow({
           aria-label={row.name}
           checked={row.status !== "disabled"}
           aria-checked={row.status !== "disabled"}
-          disabled={pending || running}
+          disabled={!mutable || pending || running}
           onChange={(event) => onToggle(event.target.checked)}
         />
       )}
-      {row.status === "failed" ? (
-        <button type="button" className="btn txt sm" disabled={pending} onClick={onRetry}>
+      {mutable && !isAppServer(row) && row.status === "failed" ? (
+        <button
+          type="button"
+          className="btn txt sm"
+          disabled={pending || running}
+          onClick={onRetry}
+        >
           Retry
         </button>
       ) : null}
       {row.status === "needs-auth" ? (
-        <p className="mcp-server-note">Sign in with /mcp in a terminal.</p>
+        <p className="mcp-server-note">
+          {profile
+            ? "Sign in to this server using VIKI Agent's Codex profile."
+            : "Sign in with /mcp in a terminal."}
+        </p>
       ) : null}
       {error ? (
         <p role="alert" className="mcp-server-error">
@@ -179,7 +221,9 @@ type DialogLoad =
 
 interface McpServersDialogProps {
   inventoryApi: InventoryApi;
-  api: McpServersApi;
+  api: McpServersApi | undefined;
+  agent: ChatAgent;
+  onChanged?: (() => void) | undefined;
   sessionId: string | null;
   running: boolean;
   start?: McpStart | undefined;
@@ -187,6 +231,8 @@ interface McpServersDialogProps {
 }
 
 function McpServersDialog({
+  agent,
+  onChanged,
   inventoryApi,
   api,
   sessionId,
@@ -194,6 +240,11 @@ function McpServersDialog({
   start,
   onClose,
 }: McpServersDialogProps): ReactElement {
+  const heading = useId();
+  const profile = CHAT_CAPABILITIES[agent].mcp === "profile";
+  const notRunning = profile
+    ? "Send a message to start Codex and see this chat's MCP servers."
+    : NOT_RUNNING_TEXT;
   const dialogRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const controllerRef = useRef<AbortController | null>(null);
@@ -238,7 +289,10 @@ function McpServersDialog({
         },
         (error: unknown) => {
           if (controller.signal.aborted) return;
-          if (error instanceof InventoryApiError && error.code === "not_running") {
+          if (
+            error instanceof InventoryApiError &&
+            (error.code === "not_running" || error.code === "not_found")
+          ) {
             setLoad({ kind: "not-running" });
           } else {
             setLoad({ kind: "failed" });
@@ -262,6 +316,12 @@ function McpServersDialog({
     runLoad(sessionId);
   }, [sessionId, runLoad]);
 
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running && sessionId && !pending) runLoad(sessionId);
+    wasRunning.current = running;
+  }, [running, sessionId, pending, runLoad]);
+
   // Closing the dialog unmounts it (the button below holds `open` state): this abort is what
   // "closing aborts the GET" means in practice, on top of the per-call abort runLoad does for a
   // reload that supersedes an earlier one still in flight.
@@ -274,11 +334,11 @@ function McpServersDialog({
   }, []);
 
   async function mutate(name: string, action: (sid: string) => Promise<void>): Promise<void> {
-    if (pending || sessionId === null) return;
+    if (!api || pending || sessionId === null) return;
     const sid = sessionId;
     setPending(true);
     setRowErrors((previous) => {
-      if (!(name in previous)) return previous;
+      if (!Object.hasOwn(previous, name)) return previous;
       const next = { ...previous };
       delete next[name];
       return next;
@@ -286,6 +346,7 @@ function McpServersDialog({
     let failure: string | null = null;
     try {
       await action(sid);
+      onChanged?.();
     } catch (error) {
       failure = mutationErrorText(error);
     }
@@ -301,19 +362,27 @@ function McpServersDialog({
   }
 
   function handleToggle(row: McpServerRow, enabled: boolean): void {
+    if (!api || running || isAppServer(row)) return;
     void mutate(row.name, (sid) => api.setEnabled(sid, row.name, enabled));
   }
 
   function handleRetry(row: McpServerRow): void {
+    if (!api || running || isAppServer(row) || row.status !== "failed") return;
     void mutate(row.name, (sid) => api.reconnect(sid, row.name));
   }
 
   function matchesFilter(row: McpServerRow): boolean {
-    return row.name.toLowerCase().includes(filter.toLowerCase());
+    const query = filter.trim().toLowerCase();
+    return (
+      row.name.toLowerCase().includes(query) ||
+      Boolean(
+        row.status === "connected" && row.tools?.some((tool) => tool.toLowerCase().includes(query)),
+      )
+    );
   }
 
   function renderGroups(servers: readonly McpServerRow[]): ReactElement {
-    const sections = groupServers(servers)
+    const sections = groupServers(servers, agent)
       .map(([label, rows]) => [label, rows.filter(matchesFilter)] as const)
       .filter(([, rows]) => rows.length > 0);
     if (sections.length === 0) return <p role="status">No servers match.</p>;
@@ -329,9 +398,11 @@ function McpServersDialog({
                 <ServerRow
                   key={row.name}
                   row={row}
+                  agent={agent}
+                  mutable={Boolean(api)}
                   pending={pending}
                   running={running}
-                  error={rowErrors[row.name]}
+                  error={Object.hasOwn(rowErrors, row.name) ? rowErrors[row.name] : undefined}
                   onToggle={(enabled) => handleToggle(row, enabled)}
                   onRetry={() => handleRetry(row)}
                 />
@@ -345,7 +416,7 @@ function McpServersDialog({
 
   function body(): ReactElement {
     if (load.kind === "idle" || load.kind === "not-running") {
-      return <p role="status">{NOT_RUNNING_TEXT}</p>;
+      return <p role="status">{notRunning}</p>;
     }
     if (load.kind === "pending") {
       return <Loading>Loading…</Loading>;
@@ -355,7 +426,13 @@ function McpServersDialog({
     }
     const { inventory } = load;
     if (inventory.mcp_servers === null) {
-      return <p role="status">{reasonText(inventory.reasons.mcp_servers)}</p>;
+      return (
+        <p role="status">
+          {inventory.reasons.mcp_servers === "not_observed"
+            ? notRunning
+            : reasonText(inventory.reasons.mcp_servers)}
+        </p>
+      );
     }
     if (inventory.mcp_servers.length === 0) {
       return <p role="status">This chat uses no MCP servers.</p>;
@@ -369,11 +446,11 @@ function McpServersDialog({
       className="mcp-servers-dialog"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="mcp-servers-title"
+      aria-labelledby={heading}
       tabIndex={-1}
     >
       <div className="mcp-servers-dialog-head">
-        <h2 id="mcp-servers-title">MCP servers</h2>
+        <h2 id={heading}>MCP servers</h2>
         <button
           type="button"
           className="btn txt sm mcp-servers-close"
@@ -408,15 +485,19 @@ function McpServersDialog({
           </button>
         </div>
       ) : null}
-      <div className="mcp-servers-list">{setup ? <McpSetup start={start} /> : body()}</div>
+      <div className="mcp-servers-list">
+        {setup ? profile ? <CodexMcpSetup /> : <McpSetup start={start} /> : body()}
+      </div>
       <button type="button" className="btn alt sm" onClick={() => setSetup(!setup)}>
         {t(setup ? "mcp.setup.back" : "mcp.setup.title")}
       </button>
       {!setup ? (
         <p className="mcp-servers-note">
-          {
-            "Claude Code saves each choice for this chat's folder. New chats there, and /mcp in a terminal there, follow it."
-          }
+          {profile
+            ? "Codex uses VIKI Agent's own profile. You can inspect tools and refresh here. Change server settings in the profile."
+            : !api
+              ? "Server controls are unavailable in this window."
+              : "Claude Code saves each choice for this chat's folder. New chats there, and /mcp in a terminal there, follow it."}
         </p>
       ) : null}
     </div>
@@ -424,18 +505,23 @@ function McpServersDialog({
 }
 
 export interface McpServersButtonProps {
+  agent?: ChatAgent;
+  triggerRef?: Ref<HTMLButtonElement>;
+  onChanged?: () => void;
   inventoryApi?: InventoryApi;
-  api?: McpServersApi;
+  api?: McpServersApi | undefined;
   sessionId: string | null;
   running: boolean;
   /** Where new chats start; the setup panel's "Where to put .mcp.json" needs it. */
   start?: McpStart | undefined;
 }
 
-/** The trigger that sits before the model chip (Composer.tsx wires the position; this owns the
- * button and the dialog). Renders nothing without both APIs — Composer passes them only once a
- * chat is selected, so this never has to ask the question itself. */
+/** Keep the same dialog in each composer. Only a folder-managed runtime may
+ * receive the Claude Code mutation client, even if the host supplies both clients. */
 export function McpServersButton({
+  agent = "claude",
+  triggerRef,
+  onChanged,
   inventoryApi,
   api,
   sessionId,
@@ -443,22 +529,32 @@ export function McpServersButton({
   start,
 }: McpServersButtonProps): ReactElement | null {
   const [open, setOpen] = useState(false);
-  if (!inventoryApi || !api) return null;
+  if (!inventoryApi) return null;
   return (
     <>
       <button
         type="button"
+        ref={triggerRef}
         className="model-chip"
+        aria-haspopup="dialog"
+        aria-expanded={open}
         aria-label="MCP servers"
         title="MCP servers"
-        onClick={() => setOpen(true)}
+        onClick={(event) => {
+          // Pointer activation doesn't focus buttons in every browser.
+          event.currentTarget.focus({ preventScroll: true });
+          setOpen(true);
+        }}
       >
         MCP
       </button>
       {open ? (
         <McpServersDialog
+          key={JSON.stringify([agent, sessionId])}
+          agent={agent}
+          onChanged={onChanged}
           inventoryApi={inventoryApi}
-          api={api}
+          api={CHAT_CAPABILITIES[agent].mcp === "folder" ? api : undefined}
           sessionId={sessionId}
           running={running}
           start={start}

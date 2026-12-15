@@ -40,7 +40,7 @@ is in **Routines**, and chat bridges are in **Messaging**.
 
 ## Defaults for new sessions
 
-On the **Chat** page, **Default mode**, **Default effort** and **Default model** set what a new session starts with. They never change a session that is already open.
+Choose **Default chat agent** on **Chat** or **Providers** to start new vault and project chats with Claude Code or Codex. Existing chats keep their agent. **Default mode** applies to both. **Codex model** and **Codex effort** apply to Codex. **Default model** and **Default effort** apply to Claude Code, including saved model connections.
 
 **Sessions running at once** sets how many sessions can run at the same time. The default is 30, and you can choose any whole number from 1 to 999. Claude Code and Codex chats, routines and Bots all count. The setting applies to the next session you start. If you lower it, running sessions continue, and new sessions can start once enough have closed. Each running session uses memory for its own agent process.
 
@@ -65,7 +65,9 @@ route. You can save up to eight models or direct connections in VIKI.
 
 ## MCP servers
 
-In a chat's **MCP servers** dialog, **Where to put .mcp.json** names the folder where new chats start, with
+Open **MCP servers** from the chat bar or **MCP settings** in **Connectors**. In Codex, choose **Add an MCP server** for a configuration example. Edit `codex/config.toml` in VIKI Agent's app data folder and start a new chat. These settings affect the whole Codex profile. **Refresh** reads the running chat's list.
+
+In Claude Code, **Where to put .mcp.json** names the folder where new chats start, with
 **Copy folder path**. Claude Code reads the `.mcp.json` at that folder's top level. A chat in a project
 starts there, or in its worktree, and reads the `.mcp.json` there. Projects shared with vault chats
 and a Bot's worktree add their files, skills, commands, agents and plugin choices, but
@@ -177,6 +179,8 @@ Magpie's Agents page can cause VIKI's provider check to refuse startup. Disconne
 Claude Code configuration in Magpie and run **Check Claude Code** again if this happens.
 
 ## Direct connections without Magpie
+
+Choose **Connect a local model** in **Providers** for Ollama or LM Studio. Local chat requires Claude Code 2.1.281 or later for tool and permission handling. **Test connection** verifies text. **Test tool calling** uses up to two synthetic requests and a simulated result, without executing tools. The endpoint may charge for testing. Changing the URL clears the draft key and model.
 
 In **Chat models**, open **Advanced — Direct connections** and fill in the **Add connection**
 form. Enter a name, API base URL, API format, model ID and an API key if the server requires one.

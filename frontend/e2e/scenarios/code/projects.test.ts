@@ -54,6 +54,7 @@ import {
   send,
   TEST_TOKEN,
   waitForCount,
+  waitForOpenedUrl,
   waitForText,
 } from "../../harness";
 import { type Server, startServer } from "../../server";
@@ -567,6 +568,101 @@ test("Also in makes one named worktree in two trusted projects, each on viki/<na
   await page.close();
 }, 240_000);
 
+test("Work follows the shared checkout from a Claude draft through a Codex handoff", async () => {
+  server = await startServer({
+    git: true,
+    bots: true,
+    codex: true,
+    fixture: "tests/fixtures/claude/text-two-turns.jsonl",
+  });
+  pathsOf(server.scratch);
+  makeSharedRepository();
+  git("switch", "-q", "-c", "review-feature");
+  writeFileSync(join(CODE, "shared.txt"), "base\nscratch change\n", "utf-8");
+  if (!browser) throw new Error("Browser unavailable");
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(appUrl(server.port));
+    const project = await addProject(page, server.origin, CODE);
+    const share = project.getByRole("switch", { name: "Share with vault chats" });
+    await share.click();
+    await project.getByRole("switch", { name: "Share with vault chats", checked: true }).waitFor();
+    const [id] = await sharedProjectIds(page);
+    expect(id).toBeTruthy();
+    const pulls: string[] = [];
+    const pullNumber = 41;
+    const url = `https://github.com/o/r/pull/${pullNumber}`;
+    // Real scratch git status, review, file and diff. Use a synthetic pull request and scripted providers.
+    await page.route(`${server.origin}/api/v2/code/${id}/pull`, async (route) => {
+      pulls.push(route.request().method());
+      await route.fulfill({
+        json: {
+          pull: {
+            number: pullNumber,
+            title: "Review scratch branch",
+            url,
+            state: "OPEN",
+            is_draft: false,
+            review_decision: "APPROVED",
+            head_ref_name: "review-feature",
+            head_ref_oid: "a".repeat(40),
+            updated_at: null,
+            checks: [],
+            mergeable: "MERGEABLE",
+            merge_state: "CLEAN",
+            base_ref_name: "main",
+          },
+          others: [],
+          head_matches: true,
+        },
+      });
+    });
+    await navigateSidebar(page, "Chat");
+    await page.getByRole("tab", { name: "Work" }).click();
+    const work = page.locator('.right-rail-panel[data-tab="work"]');
+    async function checkWork() {
+      await work
+        .getByText(/Branch .*review-feature/)
+        .first()
+        .waitFor();
+      await work.getByText("Review scratch branch", { exact: false }).first().waitFor();
+      await work.getByRole("button", { name: "Open on GitHub" }).waitFor();
+      await work.getByTitle("Open file and diff").filter({ hasText: "shared.txt" }).waitFor();
+    }
+    await checkWork();
+    await send(page, "First question");
+    await waitForText(page, ".reply", "Never edit or overwrite anything in");
+    await waitForCount(page, ".composer-stop", 0);
+    await checkWork();
+    const reads = pulls.length;
+    await page.getByRole("button", { name: "Agent: Claude Code" }).click();
+    await page.getByRole("menuitem", { name: /Continue with Codex/ }).click();
+    await page.getByRole("button", { name: "Agent: Codex" }).waitFor();
+    await checkWork();
+    await send(page, "Continue the review");
+    await page.locator(".reply .md").filter({ hasText: "I have the earlier exchange." }).waitFor();
+    await page.locator(".composer-stop").waitFor({ state: "hidden" });
+    await checkWork();
+    await expect.poll(() => pulls.length).toBeGreaterThan(reads);
+    expect(new Set(pulls)).toEqual(new Set(["GET"]));
+    await work.getByRole("button", { name: "Open on GitHub" }).click();
+    await waitForOpenedUrl(url, server.port);
+    await work.getByTitle("Open file and diff").filter({ hasText: "shared.txt" }).click();
+    await page.locator(".code-diff .diff-add", { hasText: "scratch change" }).waitFor();
+    await openProjectsPage(page, "code");
+    await project.getByRole("tab", { name: "Settings" }).click();
+    await share.click();
+    await project.getByRole("switch", { name: "Share with vault chats", checked: false }).waitFor();
+    await navigateSidebar(page, "Chat");
+    await page.getByRole("tab", { name: "Work" }).click();
+    await work.waitFor();
+    expect(await work.textContent()).not.toContain("Review scratch branch");
+    expect(await work.getByTitle("Open file and diff").count()).toBe(0);
+  } finally {
+    await page.close();
+  }
+});
+
 test("Continue with Codex works before and after unsharing a project", async () => {
   server = await startServer({ git: true, fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
   pathsOf(server.scratch);
@@ -616,7 +712,7 @@ test("Continue with Codex works before and after unsharing a project", async () 
     await page.getByRole("button", { name: /Mode: .*Change mode/ }).click();
     const menu = page.getByRole("menu");
     await menu.waitFor();
-    expect(await menu.getByRole("menuitemcheckbox", { name: "Allow vault edits" }).count()).toBe(0);
+    expect(await menu.getByRole("menuitem", { name: /^Stop vault edits/ }).count()).toBe(0);
     await page.keyboard.press("Escape");
     expect(await draft.inputValue()).toBe("Keep going");
     expect(await page.locator(".user-turn").count()).toBe(1);
@@ -655,6 +751,7 @@ test("a protected vault offers the same four modes for Codex and Claude Code", a
     await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
     const chip = page.getByRole("button", { name: "Mode: Manual. Change mode" });
     await chip.focus();
+    expect(await chip.textContent()).toContain("Vault read-only");
     expect(await page.getByRole("button", { name: "Read-only" }).count()).toBe(0);
     await page.keyboard.press("ArrowDown");
     const menu = page.getByRole("menu");
@@ -665,14 +762,16 @@ test("a protected vault offers the same four modes for Codex and Claude Code", a
       "Accept edits",
       "Auto",
       "Plan",
-      "Allow vault edits",
     ]);
-    expect(
-      await menu
-        .getByRole("menuitemcheckbox", { name: "Allow vault edits" })
-        .getAttribute("aria-checked"),
-    ).toBe("false");
-    await page.keyboard.press("Escape");
+    expect(await menu.getByRole("menuitemcheckbox").count()).toBe(0);
+    await menu.getByText(/Choosing Manual, Accept edits or Auto/).waitFor();
+    await menu.getByText("Manual", { exact: true }).click();
+    await menu.waitFor({ state: "hidden" });
+    expect(await chip.textContent()).not.toContain("Vault read-only");
+    await chip.click();
+    await menu.getByRole("menuitem", { name: /^Stop vault edits/ }).click();
+    await menu.waitFor({ state: "hidden" });
+    expect(await chip.textContent()).toContain("Vault read-only");
     expect(await draft.inputValue()).toBe("Keep this draft");
     expect(await page.locator(".user-turn").count()).toBe(0);
   } finally {

@@ -7,6 +7,7 @@ import type { Browser } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { appUrl, launchEdge, openApp, send } from "../../harness";
 import { type Server, startServer } from "../../server";
+import { navigateSidebar } from "../../sidebar-navigation";
 
 let browser: Browser;
 let server: Server;
@@ -52,6 +53,13 @@ test("New session keeps unsent tabs and sends the first turn with the chosen mod
     await pick("gpt-x");
     await pick("high");
     await message.fill("Check my first message");
+    const mcp = page.getByRole("button", { name: "MCP servers", exact: true });
+    await mcp.click();
+    const dialog = page.getByRole("dialog", { name: "MCP servers" });
+    await dialog.getByText(/Send a message to start Codex/).waitFor();
+    expect(await dialog.getByRole("button", { name: "Refresh" }).isDisabled()).toBe(true);
+    await page.keyboard.press("Escape");
+    expect(await message.inputValue()).toBe("Check my first message");
     await page.keyboard.press("Alt+n");
     await tab("Draft 3").waitFor();
     expect(await message.inputValue()).toBe("");
@@ -266,4 +274,40 @@ test("both continuations send the next message with the earlier exchange", async
     expect(await page.locator(".user-turn").innerText()).toContain(message);
   }
   await page.close();
+});
+
+test("Providers and Chat share a Codex default that survives reload and reaches the first turn", async () => {
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  const select = (name: string) => page.getByRole("combobox", { name, exact: true });
+  const change = async (name: string, value: string) => {
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/v2/settings") &&
+        response.request().method() === "PATCH" &&
+        response.request().postData()?.includes(value) === true,
+    );
+    await select(name).selectOption(value);
+    expect((await saved).status()).toBe(200);
+  };
+  try {
+    await page.keyboard.press("ControlOrMeta+Comma");
+    await page.getByRole("tab", { name: "Providers", exact: true }).click();
+    await change("Default chat agent", "codex");
+    await page.getByRole("tab", { name: "Chat", exact: true }).click();
+    await expect.poll(() => select("Default chat agent").inputValue()).toBe("codex");
+    await change("Codex model", "gpt-x");
+    await change("Codex effort", "high");
+    await page.reload();
+    await page.waitForSelector('[data-app-ready="true"]');
+    await navigateSidebar(page, "Chat");
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("button", { name: "Agent: Codex" }).waitFor();
+    await send(page, "Check my first message");
+    await page
+      .locator(".reply .md")
+      .filter({ hasText: "First turn used gpt-x at high effort." })
+      .waitFor();
+  } finally {
+    await page.close();
+  }
 });

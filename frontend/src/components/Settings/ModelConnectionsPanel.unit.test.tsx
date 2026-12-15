@@ -138,6 +138,7 @@ test("Claude and Magpie are the main choices while a direct default remains unch
   fireEvent.click(screen.getByRole("button", { name: "Use Claude Code sign-in for new chats" }));
   await waitFor(() =>
     expect(result.shellApi.calls.find((call) => call.method === "patchSettings")?.args[2]).toEqual({
+      "chat.default_agent": "claude",
       "chat.default_model": null,
     }),
   );
@@ -211,7 +212,10 @@ test.each(["native", "__proto__", "<group>/Model:V1", `group/${"🧪".repeat(180
     await waitFor(() =>
       expect(
         result.shellApi.calls.find((call) => call.method === "patchSettings")?.args[2],
-      ).toEqual({ "chat.default_model": magpieListing(model).connections[0]?.model_ref }),
+      ).toEqual({
+        "chat.default_agent": "claude",
+        "chat.default_model": magpieListing(model).connections[0]?.model_ref,
+      }),
     );
   },
 );
@@ -671,3 +675,88 @@ test("leaving an unfinished key renewal aborts it and does not report a complete
   expect(screen.queryByText("API key updated.")).toBeNull();
   expect(screen.queryByLabelText("New API key: My local model")).toBeNull();
 });
+
+test("a direct connection activates its agent and model in the same save", async () => {
+  const api = { ...fakeApi(), list: vi.fn(async () => saved) };
+  const settings = settingsFixture({ "chat.default_model": saved.connections[0]?.model_ref });
+  const { container, shellApi } = await showModels(api, {
+    ...settings,
+    effective: { ...settings.effective, "chat.default_agent": "codex" },
+  });
+  expect(container.querySelector(".llm-current")?.textContent).toContain("Codex");
+  expect(container.querySelector(".llm-current")?.textContent).not.toContain("My local model");
+  expandAdvanced();
+  fireEvent.click(screen.getByRole("button", { name: "Use for new chats" }));
+  await waitFor(() =>
+    expect(
+      shellApi.calls.filter((call) => call.method === "patchSettings").map((call) => call.args[2]),
+    ).toEqual([
+      { "chat.default_agent": "claude", "chat.default_model": saved.connections[0]?.model_ref },
+    ]),
+  );
+});
+
+test("local setup is discoverable and only checks tool calling on request", async () => {
+  const api = { ...fakeApi(), testTools: vi.fn(async () => {}) };
+  await showModels(api);
+  fireEvent.click(screen.getByRole("button", { name: "Connect a local model" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Local server" }));
+  fireEvent.click(screen.getByRole("button", { name: "LM Studio" }));
+  expect((screen.getByLabelText("API base URL") as HTMLInputElement).value).toBe(
+    "http://127.0.0.1:1234/v1",
+  );
+  fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "Local" } });
+  fireEvent.change(screen.getByLabelText("Model ID"), { target: { value: "model-1" } });
+  expect(api.testTools).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Test tool calling" }));
+  await screen.findByText(/The model called the test tool/);
+  expect(api.testTools).toHaveBeenCalledWith(
+    expect.objectContaining({
+      base_url: "http://127.0.0.1:1234/v1",
+      model: "model-1",
+      api_key: "",
+      api_mode: "chat_completions",
+    }),
+    expect.any(AbortSignal),
+  );
+  expect(api.test).not.toHaveBeenCalled();
+  expect(api.save).not.toHaveBeenCalled();
+  api.testTools.mockRejectedValueOnce(new ModelConnectionError("tool_check_failed"));
+  fireEvent.click(screen.getByRole("button", { name: "Test tool calling" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "did not complete the simulated tool call",
+  );
+  expect(screen.queryByText(/The model called the test tool/)).toBeNull();
+});
+
+test.each(["manual", "preset"])(
+  "changing endpoint via %s isolates keys, model IDs and test results",
+  async (method) => {
+    const api = fakeApi();
+    await showModels(api);
+    expandAdvanced();
+    fireEvent.click(screen.getByRole("button", { name: "Cloud or custom API" }));
+    const key = screen.getByLabelText("API key (optional for local servers)") as HTMLInputElement;
+    const model = screen.getByLabelText("Model ID") as HTMLInputElement;
+    fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "Direct" } });
+    fireEvent.change(key, { target: { value: "synthetic-key" } });
+    fireEvent.change(model, { target: { value: "example/model" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await screen.findByText("The endpoint returned a complete response.");
+    if (method === "manual")
+      fireEvent.change(screen.getByLabelText("API base URL"), {
+        target: { value: "https://models.example/v1" },
+      });
+    else fireEvent.click(screen.getByRole("button", { name: "Local server" }));
+    expect(key.value).toBe("");
+    expect(model.value).toBe("");
+    expect(screen.queryByText("The endpoint returned a complete response.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "List models" }));
+    await waitFor(() =>
+      expect(api.discover).toHaveBeenCalledWith(
+        expect.objectContaining({ api_key: "", model: "" }),
+        expect.any(AbortSignal),
+      ),
+    );
+  },
+);

@@ -63,6 +63,7 @@ export function HeaderTrail({
   onShowRuns,
   mode = "",
   modeLocked = false,
+  confirmCurrentMode = false,
   onMode,
   codexAccess,
   codexAccessControl,
@@ -73,6 +74,7 @@ export function HeaderTrail({
   onShowRuns?: () => void;
   mode?: string;
   modeLocked?: boolean;
+  confirmCurrentMode?: boolean;
   onMode?: (mode: ModeChoice) => void;
   codexAccess?: CodexAccess | undefined;
   codexAccessControl?: CodexAccessControl | undefined;
@@ -100,7 +102,9 @@ export function HeaderTrail({
     ? "Send history"
     : `Find, select and export (${isMac() ? "⌘F" : "Ctrl+F"})`;
   const host = codexAccessControl?.kind === "host";
-  const accessLabel = t(host ? "codex.access.allow_host" : "codex.access.allow_vault_edits");
+  const vault = codexAccessControl?.kind === "vault";
+  const restricted = vault && !codexAccessControl?.enabled;
+  const accessLabel = t("codex.access.allow_host");
 
   return (
     <div className="header-trail">
@@ -121,12 +125,14 @@ export function HeaderTrail({
             className="mode-chip"
             disabled={modeLocked && !codexAccessControl}
             title={codexAccessControl?.root ?? modeTitle}
+            aria-description={restricted ? t("codex.access.vault_choose_mode") : undefined}
             aria-label={`Mode: ${label}. Change mode${host && codexAccessControl?.enabled ? ` · ${t("codex.access.host_enabled")}` : ""}`}
             onClick={() => {
               if (!open) setOpen(true);
             }}
           >
             {label}
+            {restricted && current !== "plan" ? ` · ${t("codex.access.vault_restricted")}` : null}
             {host && codexAccessControl?.enabled ? ` · ${t("codex.access.host_enabled")}` : null}
             <span aria-hidden="true">▾</span>
           </Dropdown.Trigger>
@@ -138,13 +144,23 @@ export function HeaderTrail({
               sideOffset={6}
             >
               <Dropdown.Label className="lbl">Mode</Dropdown.Label>
+              {vault && (
+                <Dropdown.Label className="d chip-model-desc">
+                  {t(restricted ? "codex.access.vault_choose_mode" : "codex.access.vault_active")}
+                </Dropdown.Label>
+              )}
               {items.map((item) => (
                 <Dropdown.Item
                   key={item.value}
                   disabled={modeLocked}
                   className={`mi${item.value === current ? " on" : ""}`}
                   onSelect={() => {
-                    if (item.value !== current) onMode(item.value);
+                    if (
+                      confirmCurrentMode ||
+                      item.value !== current ||
+                      (restricted && item.value !== "plan")
+                    )
+                      onMode(item.value);
                   }}
                 >
                   <span className="chip-check">{item.value === current ? "✓" : ""}</span>
@@ -160,7 +176,24 @@ export function HeaderTrail({
                   </span>
                 </Dropdown.Item>
               ))}
-              {codexAccessControl ? (
+              {vault && codexAccessControl?.enabled && (
+                <>
+                  <Dropdown.Separator className="sep" />
+                  <Dropdown.Item
+                    className="mi"
+                    disabled={codexAccessControl.disabled}
+                    onSelect={() => codexAccessControl.onChange(false)}
+                  >
+                    <span className="chip-model-text">
+                      <span className="chip-model-label">{t("codex.access.vault_stop")}</span>
+                      <span className="d chip-model-desc">
+                        {t("codex.access.vault_stop_detail")}
+                      </span>
+                    </span>
+                  </Dropdown.Item>
+                </>
+              )}
+              {host && codexAccessControl ? (
                 <>
                   <Dropdown.Separator className="sep" />
                   <Dropdown.CheckboxItem
@@ -176,13 +209,7 @@ export function HeaderTrail({
                     </span>
                     <span className="chip-model-text" id={accessDetails}>
                       <span className="chip-model-label">{accessLabel}</span>
-                      <span className="d chip-model-desc">
-                        {t(
-                          host
-                            ? "codex.access.host_detail"
-                            : "codex.access.vault_write_control_detail",
-                        )}
-                      </span>
+                      <span className="d chip-model-desc">{t("codex.access.host_detail")}</span>
                       {codexAccessControl.root ? (
                         <span className="d mono chip-model-desc">{codexAccessControl.root}</span>
                       ) : null}

@@ -849,6 +849,58 @@ test("a recorded card shows the choice and delivery state without buttons", () =
   expect(container.querySelector(".card-tool-name")?.textContent).toBe("WebFetch");
 });
 
+test.each([
+  { tool: "Codex command", host_command: "git status" },
+  { tool: "Codex edit", file_change: "+example" },
+])("$tool decisions name their own agent throughout delivery", (data) => {
+  const props = {
+    data: permission(data),
+    provider: "codex" as const,
+    onRespond: vi.fn(),
+    onOpenUrl: vi.fn(),
+  };
+  const { container, rerender } = render(
+    <PermissionCard
+      {...props}
+      approval={view({ receipt: approvalReceipt({ state: "delivering" }) })}
+    />,
+  );
+  expect(container.textContent).toContain("Sending to Codex.");
+  rerender(<PermissionCard {...props} approval={view()} />);
+  expect(container.textContent).toContain(
+    "Sent to Codex. Check the conversation to see whether it ran.",
+  );
+  rerender(
+    <PermissionCard
+      {...props}
+      approval={view({ phase: "refused", refusal: "save", receipt: null, choice: null })}
+    />,
+  );
+  expect(container.textContent).toContain("it was not sent to Codex.");
+  expect(container.textContent).not.toContain("Claude");
+});
+
+test("the vault service acknowledges its own edit decisions", () => {
+  const props = {
+    data: permission({ tool: "Edit note", vault_edit: { old_text: null, new_text: "Example" } }),
+    provider: "codex" as const,
+    onRespond: vi.fn(),
+    onOpenUrl: vi.fn(),
+  };
+  const { container, rerender } = render(<PermissionCard {...props} approval={view()} />);
+  expect(container.textContent).toContain(
+    "Decision received. Check the conversation for the save result.",
+  );
+  rerender(
+    <PermissionCard
+      {...props}
+      approval={view({ phase: "refused", refusal: "save", receipt: null, choice: null })}
+    />,
+  );
+  expect(container.textContent).toContain("The decision could not be saved.");
+  expect(container.textContent).not.toMatch(/Claude|Codex/);
+});
+
 test("a recorded Deny and a recorded plan choice use each card's own words", () => {
   const { container, rerender } = render(
     <PermissionCard

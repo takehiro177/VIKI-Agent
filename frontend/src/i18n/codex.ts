@@ -19,14 +19,17 @@ export const catalog = defineCatalog({
     "codex.access.plan": "Read the vault and propose a plan without changing files.",
     "codex.access.vault_edits_unavailable":
       "The vault edit tool is unavailable. Reopen this chat to try again.",
-    "codex.access.allow_vault_edits": "Allow vault edits",
+    "codex.access.vault_restricted": "Vault read-only",
+    "codex.access.vault_choose_mode":
+      "The vault is read-only. Choosing Manual, Accept edits or Auto authorizes edits in this vault and shared projects for this chat.",
+    "codex.access.vault_active": "This mode applies to the vault and shared projects.",
+    "codex.access.vault_stop": "Stop vault edits",
+    "codex.access.vault_stop_detail": "Stop the current turn and keep the vault read-only.",
     "codex.access.vault_write": "Vault write",
     "codex.access.vault_write_detail": "Codex can edit files in this vault directly.",
     "codex.access.vault_write_pending": "Codex checks vault write access on the next turn.",
-    "codex.access.vault_write_control_detail":
-      "Apply the selected mode to this vault. Turning this off stops the current turn.",
     "codex.access.vault_write_change_failed":
-      "Couldn’t confirm the change to vault access. Check the chat header and try again.",
+      "Couldn’t confirm the change to vault access. Choose a mode in the chat header, then send again.",
     "codex.access.allow_host": "Ask for host access",
     "codex.access.host_enabled": "Host approval",
     "codex.access.host_detail":

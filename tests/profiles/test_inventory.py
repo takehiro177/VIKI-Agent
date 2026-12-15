@@ -541,6 +541,28 @@ async def test_the_actor_has_no_inventory_before_start_and_after_close(tmp_path:
     assert await actor.inventory() is None
 
 
+async def test_closing_a_chat_discards_its_outstanding_inventory(tmp_path: Path) -> None:
+    reading, release = asyncio.Event(), asyncio.Event()
+
+    class SlowInventory(GatedDriver):
+        async def inventory(self) -> dict[str, object]:
+            reading.set()
+            await release.wait()
+            return {"skills": ["old"]}
+
+    driver = SlowInventory()
+    driver.release.set()
+    actor = gated(tmp_path, driver).create(SID)
+    assert await actor.start()
+    pending = asyncio.create_task(actor.inventory())
+    try:
+        await asyncio.wait_for(reading.wait(), HANG_GUARD_S)
+        await actor.close()
+    finally:
+        release.set()
+    assert await pending is None
+
+
 async def test_the_actor_has_no_inventory_for_a_driver_without_the_capability(
     tmp_path: Path,
 ) -> None:

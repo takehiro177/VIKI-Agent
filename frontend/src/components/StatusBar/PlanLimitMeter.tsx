@@ -4,6 +4,7 @@ import type {
   PlanLimitReading,
   PlanWindow,
 } from "../../clients/conversations/limitsApi";
+import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import { AgentIcon } from "../AgentMark/AgentMark";
 
 export interface PlanLimitMeterProps {
@@ -105,7 +106,7 @@ export function UsageWindows({
   reading,
   nowMs = Date.now(),
 }: {
-  agent: "claude" | "codex";
+  agent: ChatAgent;
   five: PlanWindow | null;
   week: PlanWindow | null;
   reading?: PlanLimitReading;
@@ -129,7 +130,7 @@ export function UsageWindows({
     );
     return () => window.clearTimeout(timer);
   }, [nextReset, nowMs]);
-  const provider = agent === "claude" ? "Claude Code" : "Codex";
+  const provider = agentLabel(agent);
   const observed = reading?.observed_at ? Date.parse(reading.observed_at) : Number.NaN;
   const stamp = Number.isFinite(observed) ? ` at ${formatT(observed, nowMs)}` : "";
   const status = statusReset !== null && statusReset <= nowMs ? undefined : reading?.status;

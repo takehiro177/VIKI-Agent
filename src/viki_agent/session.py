@@ -133,7 +133,9 @@ CLOSE_TIMEOUT_S = 15.0  # a session stuck in its start handshake must not keep t
 # How long a close lets waiting steers settle: the driver config's default for an early stop.
 STOP_FLUSH_S = DriverConfig.stop_flush_s
 # Tools that can change the vault; a session that used one may have uncommitted work.
-WRITE_TOOLS = frozenset({"Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "PowerShell"})
+WRITE_TOOLS = frozenset(
+    {"Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "PowerShell", "Shell"}
+)
 _COMMAND = re.compile(r"/([\w:.-]+)(?=\s|$)")
 
 
@@ -616,10 +618,14 @@ class SessionActor:
     async def inventory(self) -> dict[str, object] | None:
         """The live driver's inventory document, or None with no live driver that reports one.
         Takes no lock: a running turn never blocks it."""
-        driver = self._driver
-        if driver is None or not isinstance(driver, InventoryDriver):
+        driver, token = self._driver, self._token
+        if self._closed or driver is None or not isinstance(driver, InventoryDriver):
             return None
-        return await driver.inventory()
+        document = await driver.inventory()
+        # A close or permission change can retire this runtime while the provider replies.
+        if self._closed or self._driver is not driver or self._token is not token:
+            return None
+        return document
 
     async def context(self) -> dict[str, object] | None:
         """The live driver's context report, or None with no live driver that reports one.
@@ -1801,6 +1807,7 @@ class SessionActor:
         self,
         allow: bool,
         *,
+        mode: str | None = None,
         expected_generation: str,
         current: Callable[[], bool],
     ) -> str | None:
@@ -1809,7 +1816,16 @@ class SessionActor:
             access = self.codex_vault_access()
             if access is None:
                 return "invalid_command"
+            if mode is not None and (
+                not allow
+                or mode not in VAULT_MODES
+                or mode == "plan"
+                or self.codex_vault_mode is None
+            ):
+                return "invalid_mode"
             if allow == access.enabled:
+                if mode is not None and mode != self.codex_vault_mode:
+                    return "invalid_command"
                 return None
             identity = None
             if allow:
@@ -1823,11 +1839,13 @@ class SessionActor:
             # Serialize the commit and shutdown with turn dispatch. Turning access off also
             # ends a turn using that grant. The next send starts the same thread read-only.
             try:
-                self._state.store.save_codex_vault_access(self.session_id, identity)
+                self._state.store.save_codex_vault_access(self.session_id, identity, mode=mode)
             except StateError as exc:
                 self.report_state_error(exc)
                 return "storage_unavailable"
             was_busy = self.busy
+            if mode is not None:
+                self.codex_vault_mode = mode
             self._codex_vault_write = identity
             self._configuration_revision += 1
             await self._retire(finish_cleanup=True)
@@ -2465,10 +2483,12 @@ class SessionManager:
         resolver every later spawn asks for its account's CLAUDE_CONFIG_DIR."""
         self._extra_homes, self._account_resolver = extra_homes, resolver
 
-    def choose_account(self, session_id: str, account: str) -> None:
-        """Hold the Claude account ("default" or an account id) a chat not yet created runs on,
-        until create() makes it; at most MAX_CHOSEN_ACCOUNTS, the oldest dropped first."""
+    def choose_account(self, session_id: str, account: str | None) -> None:
+        """Hold an explicit account until create(), or clear it to inherit the Bot or folder
+        pick. Keep at most MAX_CHOSEN_ACCOUNTS, the oldest dropped first."""
         self._chosen_accounts.pop(session_id, None)
+        if account is None:
+            return
         self._chosen_accounts[session_id] = account
         while len(self._chosen_accounts) > MAX_CHOSEN_ACCOUNTS:
             self._chosen_accounts.pop(next(iter(self._chosen_accounts)))

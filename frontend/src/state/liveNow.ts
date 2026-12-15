@@ -26,8 +26,10 @@
  * agents, else the last turn's own newest assistant text (`latestNote`), else a failed last turn's
  * own error text, else the newest text of an older turn. Flattened to one line and cut at `LINE_CHARS`. Callers render it as a text node only.
  */
+
 import type { SessionColor } from "../clients/conversations/sessionMetadataApi";
 import { t, tf } from "../i18n/t";
+import type { AgentProvider } from "../protocol";
 import { approvalLine, type RunRequests, toolLine } from "./runGroups";
 import type { AppSnapshot } from "./store";
 import { latestNote } from "./threadPosts";
@@ -41,7 +43,7 @@ export type LiveNowState = "needs" | "working" | "failed" | "done" | "ready";
  * name when the caller has it). Data only: it changes neither order nor attention. */
 export type LiveNowWho =
   | { kind: "agent"; agent: string; label?: string }
-  | { kind: "chat"; model: string | null; connection?: string | null; provider?: "codex" };
+  | { kind: "chat"; model: string | null; connection?: string | null; provider?: AgentProvider };
 
 /** What the row component draws; App builds one per session and one per open terminal. */
 export interface LiveNowRow {

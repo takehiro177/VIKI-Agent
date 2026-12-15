@@ -51,7 +51,7 @@ export const catalog = defineCatalog({
     "llm.reopen": "Reopen chat",
     "llm.setup": "Choose a model provider",
     "llm.help":
-      "Use your Claude Code sign-in, or choose a model or routing group from Magpie. Direct connections are available in Advanced. Choose a model that supports tool calling.",
+      "To use a local server, Magpie or a direct API for chat, install Claude Code 2.1.281 or later. Claude Code runs the tools and handles permissions. Your selected server supplies the model.",
     "llm.add": "Add connection",
     "llm.name": "Connection name",
     "llm.url": "API base URL",
@@ -65,15 +65,34 @@ export const catalog = defineCatalog({
     "llm.key_updated": "API key updated.",
     "llm.key_scope":
       "Open chats keep their current key until you close and reopen them. Leave the key empty for a local server that needs no key.",
+    "llm.setup_local": "Connect a local model",
+    "llm.lm_studio": "LM Studio",
+    "llm.test_tools": "Test tool calling",
+    "llm.testing_tools": "Testing tool calling...",
+    "llm.tested_tools":
+      "The model called the test tool and replied after receiving the simulated result.",
+    "llm.tool_failed":
+      "The model did not complete the simulated tool call. Check that the server and model support tool calling.",
+    "llm.empty_response": "The model returned no complete text. Check the model and server logs.",
+    "llm.list_failed": "Couldn't list models. Check the API base URL or enter a model ID manually.",
+    "llm.invalid_response":
+      "The server returned an invalid or incomplete stream. Check the API format and model.",
+    "llm.unreachable":
+      "Couldn't complete the connection. Check that the server is running and the URL is correct.",
+    "llm.authentication_failed":
+      "The server rejected authentication. Check the API key for this endpoint.",
+    "llm.rejected":
+      "The server rejected the request. Check the model ID, API format and tool support.",
+    "llm.https_required": "Use HTTPS for servers outside this computer.",
     "llm.local": "Local server",
     "llm.cloud": "Cloud or custom API",
     "llm.local_help":
-      "Start your model server first. Ollama uses port 11434; LM Studio uses port 1234. Use your provider or server's API base URL, including its API prefix, such as /v1. Choose the API format supported by that provider or server. Use HTTPS for remote servers.",
+      "Start a model server with tool calling enabled. Local server fills in Ollama on port 11434. LM Studio uses port 1234. For a different server, enter the API base URL including its prefix, such as /v1. Changing the URL clears the model and key.",
     "llm.test": "Test connection",
     "llm.models": "List models",
     "llm.discovering": "Listing models…",
     "llm.test_help":
-      "Testing sends a short prompt to this endpoint and does not save the connection. Provider charges may apply. Save the connection to keep it, then choose Use for new chats to make it the default.",
+      "Test connection checks a short text reply. Test tool calling sends up to two synthetic requests with a simulated tool result. No tools run and no files are sent. Provider charges may apply. Save the connection, then choose Use for new chats.",
     "llm.testing": "Testing connection…",
     "llm.tested": "The endpoint returned a complete response.",
     "llm.save": "Save connection",
@@ -83,7 +102,7 @@ export const catalog = defineCatalog({
     "llm.remove": "Remove connection",
     "llm.subscription": "Use Claude Code sign-in for new chats",
     "llm.scope":
-      "Connections are saved on this computer. The default applies to new chats, including chats started by automation. Agents › Profiles chats, routine runs and inbox suggestions use Claude Code models; a Bot can use a connection its profile pins in Bot settings. Choose a connection before a chat starts; a running chat keeps its connection. Removing a connection keeps its history but prevents those chats from continuing after their process closes.",
+      "Use for new chats selects Claude Code and the chosen model. A running chat keeps its connection. Removing a connection preserves the history but prevents the chat from resuming. Profiles, routines and inbox suggestions use native Claude Code models. Bots can use a connection pinned in Bot settings.",
     "llm.keys_help":
       "Keys saved in this connection form are encrypted on this computer and are not included in settings exports.",
     "llm.failed": "Couldn't complete this request. Check the connection and try again.",

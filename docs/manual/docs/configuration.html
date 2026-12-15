@@ -131,7 +131,10 @@ transcript), checked in list order with the default home first; with none, the d
 or an account id, in <code>PATCH /api/v2/sessions/{session_id}/prefs</code>), else its Bot&#x27;s pick, else
 its folder&#x27;s pick, else the default. The folder is the chat&#x27;s recorded project when it has
 one, else the active vault. A choice that names no account of this launch answers 400 with
-<code>fields.claude_account</code> = <code>unknown_account</code>.</div></li>
+<code>fields.claude_account</code> = <code>unknown_account</code>. If the server rejects the model or effort, it
+leaves the previous account choice unchanged. If saving fails, the draft keeps your choices.
+Returning to the folder or Bot choice sends <code>claude_account</code> = <code>inherit</code> on the next attempt
+to clear any override from the previous attempt.</div></li>
 <li><strong class="label-term">A removed account</strong><div class="label-body">a choice or pick naming an account that is not in this launch&#x27;s list
 refuses the start with &quot;This chat&#x27;s Claude account is no longer set up.&quot; and starts no process.</div></li>
 </ul>

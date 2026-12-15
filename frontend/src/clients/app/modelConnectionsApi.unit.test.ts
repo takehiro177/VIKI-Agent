@@ -168,3 +168,19 @@ test("discovery accepts the bounded server's ASCII-escaped Unicode model list", 
   );
   expect(await api.discover(draft)).toEqual(models);
 });
+
+test("a tool probe requires its own explicit success response", async () => {
+  const fetchImpl = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, models: ["example"] })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, check: "tools" })));
+  const api = createModelConnectionsApi("token", fetchImpl);
+  await expect(api.testTools?.(draft)).rejects.toMatchObject({ code: "invalid_response" });
+  await expect(api.testTools?.(draft)).resolves.toBeUndefined();
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(fetchImpl.mock.calls[0]?.[0]).toBe("/api/v2/llm/connections/test");
+  expect(JSON.parse(fetchImpl.mock.calls[0]?.[1].body)).toEqual({
+    connection: draft,
+    check: "tools",
+  });
+});

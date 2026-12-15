@@ -50,11 +50,13 @@ export function SkillsBrowser({
   query,
   setQuery,
   openHere = false,
+  action,
 }: {
   skills: readonly SkillRow[];
   openHere?: boolean;
   query: string;
   setQuery: (query: string) => void;
+  action?: (name: string) => ReactNode;
 }) {
   const panel = useRef<HTMLDetailsElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -91,6 +93,7 @@ export function SkillsBrowser({
                 >
                   <p>{item.name}</p>
                   {item.description && <p>{item.description}</p>}
+                  {action?.(item.name)}
                   <details>
                     <summary>{openHere ? "Source" : "Location"}</summary>
                     {!openHere && <p>Ref: {item.relative_id}</p>}

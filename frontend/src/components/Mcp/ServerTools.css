@@ -1,0 +1,27 @@
+.mcp-tool-details {
+  min-inline-size: 0;
+}
+.mcp-tool-details summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mcp-tool-count {
+  font-size: 11px;
+  color: var(--t2);
+  margin-inline-start: 6px;
+}
+.mcp-tool-details ul {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+.mcp-tool-details li {
+  color: var(--t2);
+  font-size: 11px;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.mcp-tool-details p {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}

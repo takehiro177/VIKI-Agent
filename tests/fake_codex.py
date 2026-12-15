@@ -45,7 +45,16 @@ def mcp(method: str, **params: object) -> Frame:
 
 def open_thread(params: Frame) -> Frame:
     assert params["cwd"] == str(ROOT / "workspaces" / "vault")
-    assert params["sandbox"] == "read-only" and params["approvalPolicy"] == "never"
+    # An ordinary vault with a shared project still has a read-only shell.
+    # Only the named scratch repository may get the reviewed patch path.
+    guidance = params["developerInstructions"]
+    shared = "Additional trusted folders" in guidance
+    policy = "on-request" if shared and "Plan mode" not in guidance else "never"
+    if shared:
+        assert json.dumps([str(ROOT / "code")]) in guidance
+        assert params["config"]["sandbox_workspace_write"]["writable_roots"] == []
+    assert params["sandbox"] == "read-only" and params["approvalPolicy"] == policy
+    assert params["approvalsReviewer"] == "user"
     servers = params["config"].get("mcp_servers", {})
     if TOKEN in os.environ:
         server = servers["viki_vault"]
@@ -60,7 +69,8 @@ def open_thread(params: Frame) -> Frame:
         "cwd": params["cwd"],
         "model": "gpt-x",
         "sandbox": {"type": "readOnly", "networkAccess": False},
-        "approvalPolicy": "never",
+        "approvalPolicy": policy,
+        "approvalsReviewer": "user",
     }
 
 

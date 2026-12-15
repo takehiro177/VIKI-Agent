@@ -62,6 +62,7 @@ const AVATAR_NAME_KEY: Readonly<Record<string, string>> = {
 };
 
 export interface DocumentPageProps {
+  codexModels?: readonly import("../../protocol").CodexModelOption[];
   page: SettingsPage;
   settings: SettingsView;
   /** The `<h2>`'s id, so the `<section>` can name itself with it. */
@@ -95,6 +96,7 @@ function fieldText(code: string): string {
 }
 
 export function DocumentPage({
+  codexModels = [],
   page,
   settings,
   headingId,
@@ -140,7 +142,10 @@ export function DocumentPage({
   }
 
   async function save(key: string, value: unknown): Promise<void> {
-    const changes = { [key]: value };
+    const changes = {
+      [key]: value,
+      ...(key === "chat.codex_model" ? { "chat.codex_effort": null } : {}),
+    };
     setStatus((current) => ({ ...current, [key]: "saving" }));
     setErrors((current) => ({ ...current, [key]: "" }));
     setPageError(null);
@@ -180,6 +185,38 @@ export function DocumentPage({
    * than typed text, so the row intercepts them by key before `SettingRow`'s control-by-`kind`
    * dispatch would render a text field. */
   function row(key: string): ReactElement {
+    if (key === "chat.codex_model" || key === "chat.codex_effort") {
+      const model = settings.effective["chat.codex_model"];
+      const selected = codexModels.find((row) => (model ? row.value === model : row.is_default));
+      const choices =
+        key === "chat.codex_model"
+          ? codexModels
+          : (selected?.reasoning_efforts ?? []).map((value) => ({ value, label: value }));
+      const value = settings.effective[key];
+      return fieldRow(key, (_label, labelId) => (
+        <select
+          className="settings-select"
+          aria-labelledby={labelId}
+          disabled={
+            readOnlyNoticeId !== null || status[key] === "saving" || (!value && !choices.length)
+          }
+          value={typeof value === "string" ? value : ""}
+          onChange={(event) => enqueue(key, event.target.value || null)}
+        >
+          <option value="">Use Codex default</option>
+          {typeof value === "string" && !choices.some((row) => row.value === value) && (
+            <option disabled value={value}>
+              {value} (unavailable)
+            </option>
+          )}
+          {choices.map((row) => (
+            <option key={row.value} value={row.value}>
+              {row.label}
+            </option>
+          ))}
+        </select>
+      ));
+    }
     if (key === "chat.default_model" && modelConnections !== null) {
       return fieldRow(key, (_label, labelId) => (
         <ModelDefaultField

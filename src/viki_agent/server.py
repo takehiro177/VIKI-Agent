@@ -456,7 +456,7 @@ def _valid_field(name: str, value: Any) -> bool:
     if name in {"allow", "existing_only"}:
         return isinstance(value, bool)
     if name == "provider":
-        return value in ("claude", "codex")
+        return value in events.CHAT_AGENTS
     if name == "expected_effort":
         return valid_reasoning_effort(value)
     if name == "ui":  # a window's nonce, as `window_host.WindowHost.spawn` records it
@@ -2594,7 +2594,7 @@ def create_app(
             guard: dict[str, Any] = {"expected_generation": generation, "current": current}
             if kind == "session.set_vault_edits":
                 reason = await actor.set_codex_vault_access(
-                    msg["allow"], expected_generation=generation, current=current
+                    msg["allow"], mode=msg.get("mode"), **guard
                 )
                 return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
             if kind == "session.set_host_access":

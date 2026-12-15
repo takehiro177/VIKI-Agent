@@ -56,10 +56,13 @@ The shell stays read-only. Edits to shared projects from these chats need separa
 A skill save can create missing folders for `.agents/skills/<name>/SKILL.md`. Use
 **Draft in vault** on a Markdown block to review and save it in the note editor yourself.
 
-A new chat in a registered protected vault starts **Read-only**. **Allow vault edits**
-opts that chat into native file changes. VIKI checks the registration, physical identity and
-policy revision. Clearing the checkbox stops the current turn and revokes access. VIKI's
-note editor and publication services still refuse to write to protected vaults.
+A new Codex chat in a registered protected vault starts with the vault read-only.
+Explicitly selecting **Manual**, **Accept edits** or **Auto** from that chat's mode menu
+authorizes edits in the vault. A saved default alone does not. VIKI checks the registration,
+physical identity and policy revision. **Stop vault edits** revokes access and stops a running
+turn. With the vault read-only, Codex can still propose changes in separately shared projects
+for individual review outside Plan mode. The note editor and publication services continue
+to refuse writes to protected vaults.
 
 In a trusted project, a ready worktree or an opted-in protected vault, **Manual** keeps
 the shell read-only. Review the file paths and full proposal in the chat before choosing
@@ -378,10 +381,11 @@ the same checks as a typed path.
 
 ### Terminals
 
-A terminal tab runs your shell, or one coding agent from VIKI Agent's fixed list, in a trusted
-project or one of its ready worktrees, with the trust and worktree checks that Projects uses;
-a vault is refused. It is not a sandbox. The separate system-terminal launcher, which opened an
-outside terminal window, is removed: no route, module or process start for it exists.
+A terminal tab runs your shell or a coding agent in the active registered vault, a trusted
+project or one of its ready worktrees. Only ordinary and protected vaults qualify. VIKI Agent
+rechecks the vault registration and folder identity before launch. Choosing another vault in
+Settings changes the launch location only after restart. Terminal programs can modify protected
+vault files with your account permissions, even when a chat is in Plan mode.
 
 - **Permissions:** the shell, and the program you choose to start in it, run with your own
   account's rights, the same as opening that folder in a terminal yourself. A coding agent you
@@ -390,7 +394,8 @@ outside terminal window, is removed: no route, module or process start for it ex
 - **Only this window:** a terminal's messages travel only over this window's own authenticated
   connection, not a separate web address a chat could call, and a chat's own `viki-agent` command
   has no terminal operation: a chat cannot start a terminal or type into one. A start names only
-  **Shell** or one id from the fixed list, plus a trusted project, not a path or arguments.
+  **Shell** or one id from the fixed list, a workspace id and an optional project worktree id.
+  The server resolves the folder and program itself.
 - **What starts:** your shell, or the program of one agent on the fixed list, found on VIKI
   Agent's own PATH, started with no added arguments. VIKI Agent installs nothing, writes nothing
   into that agent's settings or home folder, and does not sign it in.
