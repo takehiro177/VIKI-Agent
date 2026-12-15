@@ -96,6 +96,7 @@ def test_schema_twenty_labels_migrate_at_cap_with_valid_source_backup(tmp_path: 
             *storage.JEV_SCHEMAS,
             *storage.DECISION_LOOP_SCHEMAS,
             *storage.DECISION_PROPOSAL_SCHEMAS,
+            *storage.DECISION_SAVED_SCHEMAS,
             *_DROPPED_AT_46,
             *storage.PROJECT_SCHEMAS,
             "worktrees",

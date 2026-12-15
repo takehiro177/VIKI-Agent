@@ -33,8 +33,12 @@ _EPISODE = "00000000-0000-4000-8000-000000000051"
 _LATER = "2026-10-02T12:00:00.000Z"
 # The tables step 24 adds beside the two it fills; each starts empty.
 _ADDED = ("decision_items", "decision_calls", "decision_missions", "decision_key")
-# Every decision_* table of a current store: step 24's and step 25's proposal table.
-_CURRENT_DECISION_TABLES = {**storage.DECISION_LOOP_SCHEMAS, **storage.DECISION_PROPOSAL_SCHEMAS}
+# The current Decision tables from steps 24, 25 and 54.
+_CURRENT_DECISION_TABLES = {
+    **storage.DECISION_LOOP_SCHEMAS,
+    **storage.DECISION_PROPOSAL_SCHEMAS,
+    **storage.DECISION_SAVED_SCHEMAS,
+}
 
 
 def _tables(connection: sqlite3.Connection, pattern: str) -> dict[str, str]:
@@ -81,8 +85,10 @@ def _other_tables(connection: sqlite3.Connection) -> dict[str, list[Any]]:
         name
         for (name,) in connection.execute(
             "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' "
-            "AND name NOT GLOB 'jev_*' AND name NOT GLOB 'decision_*'"
+            "AND name NOT GLOB 'jev_*'"
         )
+        if name not in storage.DECISION_LOOP_SCHEMAS
+        and name not in storage.DECISION_PROPOSAL_SCHEMAS
     ]
     rows = {
         name: connection.execute(f"SELECT * FROM {name} ORDER BY 1").fetchall() for name in names
