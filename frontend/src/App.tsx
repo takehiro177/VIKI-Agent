@@ -7316,7 +7316,7 @@ export function App({
     viki.actions.newSession(key, pick?.model ?? null, "codex", pick?.effort);
   }
 
-  async function changeCodexAccess(
+  async function changeChatPermission(
     key: string,
     isDraft: boolean,
     change: { kind: "vault" | "host"; allow: boolean } | { kind: "mode"; mode: ModeChoice },
@@ -7339,7 +7339,7 @@ export function App({
       }
       const ready = await viki.actions.prepareTarget(key);
       if (ready && isDraft) {
-        const mode = agentDrafts.codex.get(key)?.mode;
+        const mode = agentDrafts.modes.get(key);
         agentDrafts.forget(key);
         if (mode && !(await confirmMode(viki, key, mode))) {
           setSendRefusals((current) => ({ ...current, [key]: t("chat.agent.mode_failed") }));
@@ -7586,10 +7586,10 @@ export function App({
           setSendRefusal("Can't confirm the destination. The text remains.");
         return false;
       }
-      if (codex) {
-        const mode = agentDrafts.codex.get(key)?.mode;
+      const pickedMode = agentDrafts.modes.get(key);
+      if (codex || pickedMode) {
         agentDrafts.forget(key);
-        if (mode && !(await confirmMode(viki, key, mode))) {
+        if (pickedMode && !(await confirmMode(viki, key, pickedMode))) {
           setSendRefusal(t("chat.agent.mode_failed"));
           return false;
         }
@@ -12871,7 +12871,7 @@ export function App({
     const inProject = place?.kind === "main" || place?.kind === "worktree";
     const root = roots.roots.get(id ?? draftKey);
     const writableVault = writeScope !== null && !inProject && !root;
-    const draft = id === null && codexWorkspaceReady;
+    const draft = id === null && mintedRef.current.has(draftKey) && (!codex || codexWorkspaceReady);
     const projectAvailable = root
       ? [root.workspace_id, ...(root.additional_workspace_ids ?? [])].every((workspaceId) =>
           codeFolders.some((folder) => folder.workspace_id === workspaceId && shareable(folder)),
@@ -12903,11 +12903,11 @@ export function App({
     const accessEnabled = kind === "vault" ? Boolean(vaultAccess?.enabled) : Boolean(hostRoot);
     const mode = trailView?.mode;
     const preference =
-      draft && shellSnapshot.settings?.sources["chat.default_mode"] === "setting"
+      draft && (!codex || shellSnapshot.settings?.sources["chat.default_mode"] === "setting")
         ? effectiveSettings?.["chat.default_mode"]
         : undefined;
-    const choice = mode || (draft && agentDrafts.codex.get(draftKey)?.mode) || preference;
-    const vaultMode: ModeChoice =
+    const choice = mode || (draft && agentDrafts.modes.get(draftKey)) || preference;
+    const selectedMode: ModeChoice =
       choice === "plan" || choice === "acceptEdits" || choice === "auto" ? choice : "default";
     const notesMissing =
       writableVault &&
@@ -12934,7 +12934,7 @@ export function App({
       <HeaderTrail
         running={id === null ? 0 : (runningBySession.get(id) ?? 0)}
         onShowRuns={showRuns}
-        mode={codexMode ? vaultMode : codex ? "" : (mode ?? "")}
+        mode={codexMode || (!codex && draft) ? selectedMode : codex ? "" : (mode ?? "")}
         modeLocked={
           (binding !== undefined && binding !== "unbound") ||
           (codexMode &&
@@ -12954,15 +12954,15 @@ export function App({
                   appSnapshot.status !== "open" ||
                   codexAccessPending.has(controlKey) ||
                   (id !== null && (!trailView?.synced || trailView.closed)) ||
-                  (kind === "host" && !accessEnabled && vaultMode === "plan") ||
+                  (kind === "host" && !accessEnabled && selectedMode === "plan") ||
                   (!accessEnabled && trailView?.turns.at(-1)?.status === "running"),
-                onChange: (allow) => void changeCodexAccess(controlKey, draft, { kind, allow }),
+                onChange: (allow) => void changeChatPermission(controlKey, draft, { kind, allow }),
               }
             : undefined
         }
         onMode={(mode) => {
-          if (codexMode)
-            void changeCodexAccess(id ?? draftKey, id === null, { kind: "mode", mode });
+          if (draft || codexMode)
+            void changeChatPermission(id ?? draftKey, draft, { kind: "mode", mode });
           else if (id !== null) void viki.actions.setMode(id, mode);
         }}
         {...(tools ? { tools } : {})}

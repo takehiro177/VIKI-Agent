@@ -245,6 +245,34 @@ function nextChatMode(socket: FakeSocket, mode: string) {
 }
 
 test(
+  "a Claude Code draft waits for Plan confirmation before its first message",
+  async () => {
+    const durable = fakeDurable();
+    const { socket } = mount(durable);
+    nextChatMode(socket, "default");
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(await screen.findByRole("button", { name: /^Mode: Manual/ }, WAIT));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Plan"));
+    await screen.findByRole("button", { name: /^Mode: Plan/ }, WAIT);
+    expect(socket.sent.some((item) => item.type === "session.open")).toBe(false);
+    socket.controlStatus = "unknown";
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const id = await waitFor(() => {
+      const change = socket.sent.find((item) => item.type === "session.set_mode");
+      expect(change).toMatchObject({ mode: "plan", generation: GENERATION });
+      return String(change?.session_id);
+    }, WAIT);
+    expect(message().value).toBe(PROMPT);
+    expect(durable.submissions).toHaveLength(0);
+    act(() => socket.receive(frame(id, 1, "status", { state: "idle", mode: "plan" })));
+    await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
+    expect(socket.sent.find((item) => item.type === "session.open")?.provider).not.toBe("codex");
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
   "a Codex vault draft shares the Manual default and can choose Plan without sending a turn",
   async () => {
     const durable = fakeDurable();
@@ -261,6 +289,8 @@ test(
     fireEvent.click(screen.getByRole("button", { name: "Agent: Codex" }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Claude Code" }));
     expect(message().value).toBe(PROMPT);
+    fireEvent.click(screen.getByRole("button", { name: /^Mode: Plan/ }));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Manual"));
     fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
     fireEvent.click(screen.getByRole("button", { name: /^Mode: Manual/ }));

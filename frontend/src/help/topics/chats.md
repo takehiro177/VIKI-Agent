@@ -36,7 +36,7 @@ Choose the plus button, drop a file or paste it. Select **Insert into message** 
 
 ## Review changes and check usage
 
-Choose the chat's permission mode in the header. Both agents start from **Settings** › **Chat** › **Default mode** in a writable folder. Choose **Manual** to review edits, **Accept edits** to allow edits in approved folders, **Auto** to let the agent handle routine actions or **Plan** to keep files unchanged. VIKI remembers the mode for this chat. When a permission card appears, check the path and proposed text, then choose **Allow once** or **Deny**.
+Choose the chat's permission mode in the header, even before you send the first message. If you switch agents while drafting, the mode you chose stays with your draft. Both agents start from **Settings** › **Chat** › **Default mode** in a writable folder. Choose **Manual** to review edits, **Accept edits** to allow edits in approved folders, **Auto** to let the agent handle routine actions or **Plan** to keep files unchanged. VIKI remembers the mode for this chat. When a permission card appears, check the path and proposed text, then choose **Allow once** or **Deny**.
 
 Codex shows **Thinking** during a reasoning step and keeps an expandable **Thought** when Codex supplies a summary. Its tool rows identify reads, file listings, and searches when Codex recognizes the command. Expand a finished row to see the command and available output, the changed paths and diff, or the MCP result.
 

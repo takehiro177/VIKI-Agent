@@ -27,14 +27,16 @@ export function otherAgent(agent: ChatAgent): ChatAgent {
 interface CodexDraft {
   model: string | null;
   effort?: string;
-  mode?: string;
 }
 
 /** These choices only belong to editors that have yet to open a chat. */
 export function useAgentDrafts() {
   const [codex, setCodex] = useState<ReadonlyMap<string, CodexDraft>>(() => new Map());
 
-  function forget(key: string): void {
+  // Only an explicit mode follows a draft across agents. Model and effort belong to Codex.
+  const [modes, setModes] = useState<ReadonlyMap<string, string>>(() => new Map());
+
+  function forgetModel(key: string): void {
     setCodex((current) => {
       if (!current.has(key)) return current;
       const next = new Map(current);
@@ -45,11 +47,12 @@ export function useAgentDrafts() {
 
   return {
     codex,
+    modes,
     agent(key: string): ChatAgent {
       return codex.has(key) ? "codex" : "claude";
     },
     choose(key: string, agent: ChatAgent): void {
-      if (agent === "claude") forget(key);
+      if (agent === "claude") forgetModel(key);
       else
         setCodex((current) =>
           current.has(key) ? current : new Map(current).set(key, { model: null }),
@@ -61,16 +64,12 @@ export function useAgentDrafts() {
         if (!draft) return current;
         return new Map(current).set(key, {
           model,
-          ...(draft.mode ? { mode: draft.mode } : {}),
           ...(draft.effort && efforts.includes(draft.effort) ? { effort: draft.effort } : {}),
         });
       });
     },
     mode(key: string, mode: string): void {
-      setCodex((current) => {
-        const draft = current.get(key);
-        return draft ? new Map(current).set(key, { ...draft, mode }) : current;
-      });
+      setModes((current) => new Map(current).set(key, mode));
     },
     effort(key: string, effort: string): void {
       setCodex((current) => {
@@ -78,7 +77,15 @@ export function useAgentDrafts() {
         return draft ? new Map(current).set(key, { ...draft, effort }) : current;
       });
     },
-    forget,
+    forget(key: string): void {
+      forgetModel(key);
+      setModes((current) => {
+        if (!current.has(key)) return current;
+        const next = new Map(current);
+        next.delete(key);
+        return next;
+      });
+    },
   };
 }
 

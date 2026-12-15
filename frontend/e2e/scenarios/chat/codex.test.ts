@@ -60,6 +60,7 @@ test("Codex vault edits respect Auto, Manual and Plan across a reopened chat", a
   await back.click();
   await mode("Auto").waitFor();
   await page.reload();
+  await mode("Auto").waitFor();
   await page.getByRole("button", { name: "Agent: Claude Code" }).click();
   await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
   await mode("Auto").waitFor();
@@ -124,8 +125,9 @@ test("an unsent mode change keeps the draft editable and applies before the firs
   await plan();
   await choose("Codex", "Claude Code");
   expect(await draft.inputValue()).toBe("Create the agenda");
+  await page.getByRole("button", { name: "Mode: Plan. Change mode" }).waitFor();
   await choose("Claude Code", "Codex");
-  await plan();
+  await page.getByRole("button", { name: "Mode: Plan. Change mode" }).waitFor();
   expect(await page.locator(".user-turn").count()).toBe(0);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.locator(".reply .md").filter({ hasText: "No vault tool available." }).waitFor();
