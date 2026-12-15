@@ -97,9 +97,9 @@ async function longDraft(page: Page, textarea: Locator, text: string): Promise<s
 
 function assertFaceSize(face: { width: number; height: number }, mobile: boolean): void {
   expect(Math.abs(face.width - face.height)).toBeLessThanOrEqual(1);
-  expect(face.width).toBeGreaterThanOrEqual(56);
-  expect(face.width).toBeLessThanOrEqual(88);
-  if (mobile) expect(Math.abs(face.width - 56)).toBeLessThanOrEqual(1);
+  expect(face.width).toBeGreaterThanOrEqual(96);
+  expect(face.width).toBeLessThanOrEqual(160);
+  if (mobile) expect(Math.abs(face.width - 96)).toBeLessThanOrEqual(1);
 }
 
 async function assertOpeningFits(page: Page): Promise<void> {

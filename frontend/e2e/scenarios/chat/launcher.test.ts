@@ -31,6 +31,10 @@ async function openDecision(page: Page) {
 
 test("the launcher opens Decision and settings refresh against the scratch backend", async () => {
   const page = await openApp(browser, { url: appUrl(server.port) });
+  expect(await page.locator(".dloop-launcher").boundingBox()).toMatchObject({
+    width: 100,
+    height: 100,
+  });
   await page.locator(".dloop-launcher").click();
   await openDecision(page);
   const card = page.getByRole("region", { name: "Proactive VIKI" });

@@ -35,7 +35,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type SettingsView, ShellApiError } from "../clients/app/shellApi";
-import { parseLayout, serializeLayout, withoutPreviews, withoutTerminals } from "./paneFormat";
+import { parseLayout, serializeLayout, withoutTerminals, withoutTransientTabs } from "./paneFormat";
 import { groups, type PaneLayout, type PaneNode, singlePane } from "./panes";
 
 export const PANES_STORAGE_KEY = "viki.panes";
@@ -114,7 +114,7 @@ function withoutActive(node: PaneNode): PaneNode {
     : { ...node, children: node.children.map(withoutActive) };
 }
 
-/** The setting's form of `l` (no preview tab, see `withoutPreviews`; no terminal tabs, see
+/** The setting's form of `l` (no previews or drafts, see `withoutTransientTabs`; no terminal tabs, see
  * `withoutTerminals`; thread tabs kept), shape alone: which tabs sit in which group and split,
  * pinned, sized — with `focused` and every group's `active` cleared. Previews go first, before
  * `focused` and `active` are cleared, because closing one canonicalizes the layout and would
@@ -124,7 +124,7 @@ function withoutActive(node: PaneNode): PaneNode {
  * file tab, or opening, moving or closing a thread tab, still does. Comparison only: never parsed
  * back or stored. */
 function structureOf(l: PaneLayout): string {
-  const stripped = withoutTerminals(withoutPreviews(l));
+  const stripped = withoutTerminals(withoutTransientTabs(l));
   return serializeLayout({ ...stripped, focused: "", root: withoutActive(stripped.root) });
 }
 

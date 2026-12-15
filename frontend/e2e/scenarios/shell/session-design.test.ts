@@ -205,7 +205,7 @@ test.each([
   [320, 600, 1.5],
   [1280, 450, 1.5],
 ])(
-  "new-conversation wordmark stays compact and the message field fits %s×%s at scale %s",
+  "new-conversation wordmark scales with the pane and the message field fits %s×%s at scale %s",
   async (width, height, scale) => {
     const { page } = await open(width, height, scale);
     try {
@@ -242,10 +242,8 @@ test.each([
       expect(probe.horizontalScroll).toBe(false);
       expect(probe.acronym).toBe(false);
       if (width >= 1440 && scale === 1) {
-        // The desktop lockup stops growing at 50 px type even on a wider monitor.
-        expect(probe.height).toBeCloseTo(35, 0);
-        expect(probe.width).toBeCloseTo(397.5, 0);
-        expect(probe.width).toBeLessThan(probe.paneWidth / 2);
+        expect(probe.height, JSON.stringify(probe)).toBeGreaterThanOrEqual(60);
+        expect(probe.width, JSON.stringify(probe)).toBeGreaterThan(probe.paneWidth * 0.6);
       }
       const composer = await page
         .getByRole("textbox", { name: "Message", exact: true })

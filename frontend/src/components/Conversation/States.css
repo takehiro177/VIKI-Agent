@@ -59,6 +59,12 @@
   text-align: center;
 }
 
+/* Let the wordmark use the surrounding conversation's width. */
+.empty-interactive > .empty-brand {
+  width: max(100%, calc(100cqi - 80px));
+  max-width: none;
+}
+
 .empty:has(> .empty-brand > .empty-brand-face) > .empty-brand {
   margin-top: 0;
   gap: 0;
@@ -66,8 +72,8 @@
 
 .empty-brand::before {
   content: "";
-  width: clamp(56px, 9cqi, 88px);
-  height: clamp(56px, 9cqi, 88px);
+  width: clamp(96px, 16cqi, 160px);
+  height: clamp(96px, 16cqi, 160px);
   background: url("/brand/mark.png?v=8085d423") center / contain no-repeat;
 }
 
@@ -81,16 +87,20 @@
   justify-content: center;
   width: 100%;
   max-width: 100%;
-  font-size: clamp(20px, 8cqi, 50px);
+  font-size: clamp(20px, 12.5cqi, 168px);
   line-height: 1;
+}
+
+.empty-interactive > .empty-brand > .empty-wordmark {
+  font-size: clamp(20px, calc(12.5cqi - 12px), 168px);
 }
 
 .empty-brand-face {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: clamp(56px, 9cqi, 88px);
-  height: clamp(56px, 9cqi, 88px);
+  width: clamp(96px, 16cqi, 160px);
+  height: clamp(96px, 16cqi, 160px);
 }
 
 .empty-brand-face .face,
@@ -137,7 +147,7 @@ html[data-density="compact"] .empty-interactive {
 }
 
 html[data-density="compact"] .empty-interactive .empty-brand .empty-wordmark {
-  font-size: clamp(20px, 7cqi, 36px);
+  font-size: clamp(20px, 8cqi, 76px);
 }
 
 .empty-session-desk h2 {

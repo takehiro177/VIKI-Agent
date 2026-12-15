@@ -544,18 +544,18 @@ test("a short window leaves the launcher visible beside the minimum-height panel
   expect(dialog.style.left).toBe("516px");
 });
 
-test.each([20, 884])(
-  "the 56px launcher remains reachable after scaling and resizing at right %i",
+test.each([20, 840])(
+  "the 100px launcher remains reachable after scaling and resizing at right %i",
   (right) => {
     vi.stubGlobal("innerWidth", 1440);
     vi.stubGlobal("innerHeight", 900);
     document.documentElement.style.setProperty("--font-scale", "1.5");
     const onSaveSize = vi.fn();
-    renderPanel({ anchor: { right, bottom: 176, size: 56 }, savedSize: "9999,9999", onSaveSize });
+    renderPanel({ anchor: { right, bottom: 176, size: 100 }, savedSize: "9999,9999", onSaveSize });
     const dialog = screen.getByRole("dialog");
     const left = Number.parseFloat(dialog.style.left);
     const width = Number.parseFloat(dialog.style.width);
-    if (right === 20) expect(left + width).toBe(960 - right - 56 - 8);
+    if (right === 20) expect(left + width).toBe(960 - right - 100 - 8);
     else expect(left).toBe(960 - right + 8);
     expect(left).toBeGreaterThanOrEqual(8);
     expect(left + width).toBeLessThanOrEqual(960 - 8);
@@ -563,7 +563,7 @@ test.each([20, 884])(
     vi.stubGlobal("innerHeight", 1350);
     fireEvent(window, new Event("resize"));
     expect(Number.parseFloat(dialog.style.top) + Number.parseFloat(dialog.style.height)).toBe(
-      900 - 176 - 56 - 8,
+      900 - 176 - 100 - 8,
     );
     expect(onSaveSize).not.toHaveBeenCalled();
   },

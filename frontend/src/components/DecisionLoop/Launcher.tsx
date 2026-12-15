@@ -54,7 +54,7 @@ import "./Launcher.css";
 
 /** Launcher.css's own width and height: what `useLauncherPosition` keeps inside the window,
  * and what the panel opens beside. */
-export const LAUNCHER_SIZE = 56;
+export const LAUNCHER_SIZE = 100;
 
 /** How long a played nudge pulse stays on screen; matches Launcher.css's `dloop-launcher-pulse`
  * keyframe duration. */

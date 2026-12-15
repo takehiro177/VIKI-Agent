@@ -1390,7 +1390,7 @@ test("moving the launcher saves layout.launcher, and only while settings are wri
   expect(patches(readOnly)).toEqual([]);
 });
 
-// --- the 56px launcher, the panel's saved size, and Alt+V wired into App ---
+// --- the 100px launcher, the panel's saved size, and Alt+V wired into App ---
 
 test("the launcher carries aria-keyshortcuts for Alt+V", async () => {
   mount({ decisionApi: createFakeDecisionLoopApi() });
@@ -1398,7 +1398,7 @@ test("the launcher carries aria-keyshortcuts for Alt+V", async () => {
   expect(launcher()?.getAttribute("aria-keyshortcuts")).toBe("Alt+V");
 });
 
-test("the panel opens beside the 56px launcher at its default position and size", async () => {
+test("the panel opens beside the 100px launcher at its default position and size", async () => {
   vi.stubGlobal("innerWidth", 1024);
   vi.stubGlobal("innerHeight", 900);
   mount({ decisionApi: createFakeDecisionLoopApi() });
@@ -1407,7 +1407,7 @@ test("the panel opens beside the 56px launcher at its default position and size"
   const dialog = panel();
   if (!dialog) throw new Error("no panel");
   expect(dialog.style.left).toBe("624px");
-  expect(dialog.style.top).toBe("180px");
+  expect(dialog.style.top).toBe("136px");
   expect(dialog.style.width).toBe("380px");
   expect(dialog.style.height).toBe("480px");
 });
@@ -1422,7 +1422,7 @@ test("a saved layout.launcher_panel size places and sizes the panel", async () =
   const dialog = panel();
   if (!dialog) throw new Error("no panel");
   expect(dialog.style.left).toBe("504px");
-  expect(dialog.style.top).toBe("100px");
+  expect(dialog.style.top).toBe("56px");
   expect(dialog.style.width).toBe("500px");
   expect(dialog.style.height).toBe("560px");
 });

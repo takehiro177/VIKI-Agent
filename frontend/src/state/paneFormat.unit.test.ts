@@ -4,7 +4,7 @@ import {
   MAX_V3_LAYOUT_CHARS,
   parseLayout,
   serializeLayout,
-  withoutPreviews,
+  withoutTransientTabs,
 } from "./paneFormat";
 import {
   closeTab,
@@ -40,6 +40,16 @@ test("round trips a single group", () => {
   const l = openTab(openTab(singlePane(), TAB_A), TAB_B);
   expect(groups(l)).toHaveLength(1);
   expect(parseLayout(serializeLayout(l))).toEqual(l);
+});
+
+test("draft tabs stay in the window until they become sessions, including in a split pane", () => {
+  const saved = openTab(singlePane(), TAB_A);
+  const draft = { ...openTab(saved, TAB_B), drafts: { [TAB_B]: 1 } };
+  const split = moveTab(draft, TAB_B, { group: "g1", zone: "right" });
+  expect(split.drafts).toEqual({ [TAB_B]: 1 });
+  expect(serializeLayout(split)).toBe(serializeLayout(saved));
+  expect(closeTab(split, TAB_B).drafts).toBeUndefined();
+  expect(parseLayout(serializeLayout({ ...split, drafts: {} }))?.root).toEqual(split.root);
 });
 
 test("round trips two groups", () => {
@@ -886,12 +896,12 @@ test("literal v1 to v4 texts load as before, with no preview", () => {
 
 // -- previews are window-local: written in neither form ------------------------------------------
 
-test("withoutPreviews returns the layout itself when it has no preview, else closes each", () => {
+test("withoutTransientTabs returns the layout itself when it has no preview or draft, else closes each", () => {
   const base = mixedLayout();
-  expect(withoutPreviews(base)).toBe(base);
+  expect(withoutTransientTabs(base)).toBe(base);
   const previewed = openFileTab(base, { workspaceId: "w1", ref: "b.md" }, "preview") as PaneLayout;
   expect(previewed.preview).toEqual(["f2"]);
-  const closed = withoutPreviews(previewed);
+  const closed = withoutTransientTabs(previewed);
   expect(closed.preview).toEqual([]);
   expect(closed.files).toEqual(base.files);
   expect(groups(closed)[0]?.tabs).toEqual([TAB_A, "f1"]);

@@ -70,7 +70,9 @@ def turn(request: Frame, params: Frame) -> None:
     send(method="turn/started", params={"threadId": THREAD, "turn": {"id": turn_id}})
     send(id=request["id"], result={"turn": {"id": turn_id}})
     prompt = params["input"][0]["text"]
-    if prompt == "Wait for a follow-up":
+    if prompt == "Check my first message":
+        text = f"First turn used {params.get('model')} at {params.get('effort')} effort."
+    elif prompt == "Wait for a follow-up":
         # Wait on the protocol, never a timer. Inventory reads can arrive mid-turn.
         for line in sys.stdin:
             command = json.loads(line)
@@ -141,7 +143,19 @@ def main() -> None:
             case "account/read":
                 result = {"account": {"type": "chatgpt"}, "requiresOpenaiAuth": True}
             case "model/list":
-                result = {"data": [{"model": "gpt-x", "isDefault": True}]}
+                result = {
+                    "data": [
+                        {
+                            "model": "gpt-x",
+                            "isDefault": True,
+                            "supportedReasoningEfforts": [
+                                {"reasoningEffort": "low"},
+                                {"reasoningEffort": "high"},
+                            ],
+                            "defaultReasoningEffort": "low",
+                        }
+                    ]
+                }
             case "thread/start" | "thread/resume":
                 assert params.get("threadId", THREAD) == THREAD
                 result = open_thread(params)

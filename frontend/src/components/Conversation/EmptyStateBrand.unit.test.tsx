@@ -183,8 +183,10 @@ test("wide landing rules apply only to the interactive main landing; compact til
   expect(css).toContain(".message-column:has(> .empty.empty-interactive > .empty-brand");
   expect(css).toContain('html[data-density="compact"] .empty-session-desk');
   expect(ruleIn(css, ".empty-brand:has(> .empty-brand-face)::before")).toMatch(/display:\s*none/);
-  expect(ruleIn(css, ".empty-brand-face")).toMatch(/width:\s*clamp\(56px, 9cqi, 88px\)/);
-  expect(ruleIn(css, ".empty-brand-face")).toMatch(/height:\s*clamp\(56px, 9cqi, 88px\)/);
+  for (const selector of [".empty-brand::before", ".empty-brand-face"]) {
+    expect(ruleIn(css, selector)).toMatch(/width:\s*clamp\(96px, 16cqi, 160px\)/);
+    expect(ruleIn(css, selector)).toMatch(/height:\s*clamp\(96px, 16cqi, 160px\)/);
+  }
   expect(ruleIn(css, ".empty-brand-face .face, .empty-brand-face .avatar")).toMatch(
     /max-width:\s*100%/,
   );

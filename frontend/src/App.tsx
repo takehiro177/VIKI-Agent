@@ -153,7 +153,7 @@ import { McpServersButton } from "./components/Composer/McpServers";
 import { MediaComposer, type MediaComposerProps } from "./components/Composer/MediaComposer";
 import { useModelChoice } from "./components/Composer/modelChoice";
 import { NewChatAccount } from "./components/Composer/NewChatAccount";
-import { type PrestartChip, usePrestartChip } from "./components/Composer/prestartChip";
+import { type Held, type PrestartChip, usePrestartChip } from "./components/Composer/prestartChip";
 import { ContextMeter } from "./components/Context/ContextMeter";
 import { ContextView } from "./components/Context/ContextView";
 import { DecisionTab, type RequestedCall } from "./components/Context/DecisionTab";
@@ -411,7 +411,7 @@ import {
   sessionAgent,
   useAgentDrafts,
 } from "./state/chatAgents";
-import { confirmMode, switchBlocked, useChatSwitch } from "./state/chatSwitch";
+import { confirmMode, type SwitchDraft, switchBlocked, useChatSwitch } from "./state/chatSwitch";
 import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
 import { useCodexProvider } from "./state/codexProvider";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
@@ -1174,6 +1174,14 @@ function openChatIn(l: PaneLayout, id: string | null): PaneLayout {
   return id === null ? clearActive(onChat) : openTab(onChat, id);
 }
 
+/** A draft occupies its final tab position, but has no session to restore on another launch. */
+function openDraftIn(layout: PaneLayout, key: string): PaneLayout {
+  const next = openChatIn(layout, key);
+  if (next.drafts?.[key] || !groupOf(next, key)) return next;
+  const number = Math.max(0, ...Object.values(next.drafts ?? {})) + 1;
+  return { ...next, drafts: { ...next.drafts, [key]: number } };
+}
+
 /** `l` with a new tab for `file` moved into pane `groupId` at `zone` (a centre drop joins that
  * pane's strip, whatever it holds, as `moveTab` does); `l` itself when the tabs are at their cap
  * or the move does not fit. */
@@ -1662,6 +1670,7 @@ function runReviewIdentities(sessions: Readonly<Record<string, SessionView>>) {
 /** Keep each pane's model controls and pending picks with its own mounted editor. */
 function SessionMediaComposer({
   sessionId,
+  preferenceKey,
   sessionView,
   binding,
   newChat,
@@ -1670,6 +1679,7 @@ function SessionMediaComposer({
   refreshKey,
   actions,
   prestarts,
+  picks,
   destinationLabel,
   accounts,
   codex,
@@ -1677,6 +1687,7 @@ function SessionMediaComposer({
 }: Omit<MediaComposerProps, "destinationLabel"> & {
   destinationLabel: (connections: readonly ConnectionLabel[]) => string;
   editorKey: string;
+  preferenceKey: string;
   sessionId: string | null;
   sessionView: SessionView | undefined;
   binding: ProfileSessionIdentity | null | "unbound" | undefined;
@@ -1686,6 +1697,7 @@ function SessionMediaComposer({
   refreshKey: unknown;
   actions: Viki["actions"];
   prestarts: RefObject<Map<string, PrestartChip>>;
+  picks: Map<string, Held>;
   /** The extra Claude accounts this launch runs; a new chat offers them only when there is one. */
   accounts: readonly ClaudeAccountView[];
   codex?:
@@ -1705,7 +1717,8 @@ function SessionMediaComposer({
   const prestart = usePrestartChip({
     api: prefsApi,
     models: modelCatalog,
-    chatKey: props.editorKey,
+    chatKey: preferenceKey,
+    picks,
     enabled:
       !codex &&
       prefsApi !== undefined &&
@@ -1715,11 +1728,11 @@ function SessionMediaComposer({
     refreshKey,
   });
   useLayoutEffect(() => {
-    prestarts.current.set(props.editorKey, prestart);
+    prestarts.current.set(preferenceKey, prestart);
     return () => {
-      prestarts.current.delete(props.editorKey);
+      prestarts.current.delete(preferenceKey);
     };
-  }, [prestarts, props.editorKey, prestart]);
+  }, [prestarts, preferenceKey, prestart]);
   const choice = useModelChoice({
     sessionId: sessionId ?? "",
     allowCurrentModel: info === null,
@@ -2545,6 +2558,7 @@ export function App({
   const mintedRef = useRef<Set<string>>(new Set([newEditorId]));
   const emptyPaneEditors = useRef(new Map<string, string>());
   const prestarts = useRef(new Map<string, PrestartChip>());
+  const [picks] = useState(() => new Map<string, Held>());
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [fileFinderOpen, setFileFinderOpen] = useState(false);
   const [decisionsOpen, setDecisionsOpen] = useState(false);
@@ -3118,6 +3132,7 @@ export function App({
   function chatSinkAllowed(id: string): boolean {
     return (
       isChatTab(id) &&
+      !newestPanes.current.drafts?.[id] &&
       threadTabOf(newestPanes.current, id) === undefined &&
       !botThreads.getSnapshot().threads.some((thread) => thread.id === id)
     );
@@ -3125,7 +3140,7 @@ export function App({
 
   /** Every deliberate selection goes through here, so the window remembers one thing and one
    * thing only: what the user last chose to look at. */
-  function select(sessionId: string | null): void {
+  function select(sessionId: string | null, draftTab?: string): void {
     if (sessionId !== null && (archivingNow.current.has(sessionId) || !chatSinkAllowed(sessionId)))
       return;
     selectionGeneration.current += 1;
@@ -3152,7 +3167,23 @@ export function App({
     selectionRef.current = sessionId;
     setSelectedIdState(sessionId);
     rememberSelection(sessionId);
-    updatePanes((l) => openChatIn(l, sessionId));
+    updatePanes((layout) => {
+      // The landing editor has no tab. Keep it on the strip when leaving a draft,
+      // including one with only an agent, account, mode or model selected.
+      const editor = editors.getSnapshot().editors[newEditorId];
+      const keepLanding =
+        selectedIdState === null &&
+        (sessionId !== null || draftTab !== undefined) &&
+        focusedGroup(layout).active === null &&
+        mintedRef.current.has(newEditorId) &&
+        (editor?.text ||
+          editor?.attachments.length ||
+          picks.has(newEditorId) ||
+          agentDrafts.codex.has(newEditorId) ||
+          agentDrafts.modes.has(newEditorId));
+      const next = keepLanding ? openDraftIn(layout, newEditorId) : layout;
+      return draftTab ? openDraftIn(next, draftTab) : openChatIn(next, sessionId);
+    });
   }
 
   // Read once per page load, then consumed. `undefined` means "not read yet"; null means there is
@@ -3167,6 +3198,7 @@ export function App({
   // this naturally reads back as null on the very next render — no extra effect needed.
   const selectedId =
     selectedIdState !== null && appSnapshot.sessions[selectedIdState] ? selectedIdState : null;
+  const selectedTab = selectedId ?? (panes.layout.drafts?.[newEditorId] ? newEditorId : null);
   const selectedView = selectedId ? appSnapshot.sessions[selectedId] : undefined;
   const { replyLanded, liveTurn } = turnCues(selectedView?.turns);
   const codexEnabled =
@@ -3197,7 +3229,7 @@ export function App({
     codexEnabled ? codexProviderApi : undefined,
     (nav.view === "settings" && nav.page === "providers") ||
       (nav.view === "chat" &&
-        (selectedCodex || (selectedId !== null && nextAgents.get(selectedId) === "codex"))),
+        (selectedCodex || (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex"))),
     codexAuthError,
   );
   // One list of saved connections for the marks and tooltips of every open chat; the Composer
@@ -3528,7 +3560,10 @@ export function App({
       ),
     );
     const newChat =
-      selectedIdState === null && visitSerial > 0 && kindOf(focusedGroup(panes.layout)) === "chat";
+      selectedIdState === null &&
+      !panes.layout.drafts?.[newEditorId] &&
+      visitSerial > 0 &&
+      kindOf(focusedGroup(panes.layout)) === "chat";
     const retained = dropped.reduce(closeTab, panes.layout);
     const restoredLayout = newChat ? openChatIn(retained, null) : retained;
     if (dropped.length || newChat)
@@ -3587,6 +3622,7 @@ export function App({
     panes.layout,
     viki,
     selectedIdState,
+    newEditorId,
     visitSerial,
     archiveMetadataReady,
     archivedIds,
@@ -3652,8 +3688,8 @@ export function App({
   }, [appSnapshot.sessions]);
   // A tab drops silently once a complete listing shows its chat is gone: not held here, not
   // listed and not live. A partial or failed listing proves nothing, so nothing drops then.
-  // Only a drop touches the layout, so a pane left with no active tab keeps none. File,
-  // terminal and thread tabs are not chats, so this keeps them. A listing proves nothing until
+  // Only a drop touches the layout, so a pane left with no active tab keeps none. Keep drafts,
+  // files, terminals and threads outside this check. A listing proves nothing until
   // the server's live report is in and the restore has reopened its chats: a chat with no
   // transcript and no process yet, opened a moment before a reload, is in neither list.
   useEffect(() => {
@@ -3664,6 +3700,7 @@ export function App({
     )
       return;
     const keep = new Set([
+      ...Object.keys(newestPanes.current.drafts ?? {}),
       ...Object.keys(appSnapshot.sessions),
       ...Object.keys(viki.store.getSnapshot().sessions),
       ...restSnapshot.sessions.map((row) => row.session_id),
@@ -3971,6 +4008,23 @@ export function App({
    * has none, and "Shared thread" while the thread store holds no such thread in this vault. */
   const tabRow = (id: string) => {
     const row = { session_id: id, revision: 0, pinned: false, archived: false };
+    const draftNumber = panes.layout.drafts?.[id];
+    if (draftNumber) {
+      const codex = agentDrafts.agent(id) === "codex";
+      return {
+        ...row,
+        title: `Draft ${draftNumber}`,
+        lead: (
+          <ChatMark
+            model={null}
+            connection={null}
+            size={14}
+            {...(codex ? { provider: "codex" } : {})}
+          />
+        ),
+        hint: agentLabel(codex ? "codex" : "claude"),
+      };
+    }
     if (isThreadTab(id)) {
       const thread = threadInVault(threadOf(panes.layout, id));
       const state = thread ? threadStateOf(thread, appSnapshot.sessions) : null;
@@ -4064,7 +4118,9 @@ export function App({
       if (terminalId !== undefined) terminalNotices.seen(terminalId);
     } else if (isThreadTab(id)) showThread(id);
     else if (!isChatTab(id)) return;
-    else if (viki.store.getSnapshot().sessions[id]) select(id);
+    else if (newestPanes.current.drafts?.[id]) {
+      if (allowEditor(id)) selectDraft(id);
+    } else if (viki.store.getSnapshot().sessions[id]) select(id);
     else openSession(id, true);
   }
   /** Thread tab `tab` active in its pane, which takes the focus, as `showTerminal` shows a
@@ -4233,6 +4289,12 @@ export function App({
    * (`chatSinkAllowed`) and that this window can give an editor is placed; a chat this window does
    * not hold opens existing-only, quietly. */
   function placeChat(groupId: string, id: string, zone: Zone, before?: string): void {
+    if (newestPanes.current.drafts?.[id]) {
+      if (!allowEditor(id)) return;
+      updatePanes((l) => moveTab(l, id, { group: groupId, zone, ...(before ? { before } : {}) }));
+      selectDraft(id);
+      return;
+    }
     if (archivingNow.current.has(id) || !UUID.test(id) || !chatSinkAllowed(id) || !allowEditor(id))
       return;
     updatePanes((l) => moveTab(l, id, { group: groupId, zone, ...(before ? { before } : {}) }));
@@ -4337,10 +4399,11 @@ export function App({
     // A split file pane's tab had the keyboard: the Message box or the active tab button takes it
     // (`messageBoxWish`), so the focus never falls to the page body.
     if (wasFile) messageBoxWish.current = next;
-    if (selectionRef.current !== id && selectedIdState !== id) return;
+    if (selectionRef.current !== id && selectedIdState !== id && selectedTab !== id) return;
     if (kindOf(focusedGroup(next)) === "file") return;
     const active = paneGroups(next).find((group) => group.id === next.focusedChat)?.active ?? null;
-    if (active === null || !isChatTab(active) || archivingNow.current.has(active)) selectDraft();
+    if (active === null || !isChatTab(active) || archivingNow.current.has(active))
+      selectDraft(undefined, id);
     else showChat(active);
   }
   const currentCloseChatTab = useRef(closeChatTab);
@@ -4435,7 +4498,7 @@ export function App({
    * goes last, so the focus leaves the pane once, for the chat it lands on. */
   function closePane(groupId: string): void {
     const closing = paneGroups(newestPanes.current).find((group) => group.id === groupId);
-    const selected = selectionRef.current;
+    const selected = selectedTab;
     for (const tab of closing?.tabs ?? []) if (tab !== selected) closeChatTab(tab);
     if (selected !== null && closing?.tabs.includes(selected)) closeChatTab(selected);
   }
@@ -4494,7 +4557,13 @@ export function App({
       }
       return items;
     }
-    if (kindOf(own) === "chat" && sessionWindowsApi && !recovery && !staleWindow)
+    if (
+      kindOf(own) === "chat" &&
+      !panes.layout.drafts?.[id] &&
+      sessionWindowsApi &&
+      !recovery &&
+      !staleWindow
+    )
       items.push({
         label: windowPending.has(id) ? "Opening window…" : "New window",
         disabled: () => windowPending.has(id),
@@ -4517,7 +4586,7 @@ export function App({
       const focused = focusedGroup(l);
       const own =
         kindOf(focused) === "file" || (focused.active !== null && !isChatTab(focused.active));
-      const tab = own ? focused.active : selectionRef.current;
+      const tab = own ? focused.active : selectedTab;
       return tab !== null && splitTab(tab, "right");
     }
     if (key === "close") {
@@ -4610,7 +4679,7 @@ export function App({
     normalMode &&
     nav.view === "chat" &&
     (selectedId && nextAgents.has(selectedId)
-      ? nextAgents.get(selectedId) === "codex"
+      ? nextAgents.get(selectedId)?.agent === "codex"
       : selectedCodex);
   const notReady = notReadyNotice(shellSnapshot, !showCodexStatus);
   let notice: string | undefined;
@@ -5538,7 +5607,17 @@ export function App({
     () =>
       profileLaunchApi
         ? (signal: AbortSignal) =>
-            profileLaunchApi.models("claude", signal).then((view) => view.models)
+            profileLaunchApi.models("claude", signal).then((view) =>
+              // A fresh install has not observed a Claude chat yet. Offer CLI aliases
+              // without treating them as a verified catalog for profile launches.
+              view.models.length
+                ? view.models
+                : ["default", "sonnet", "opus", "haiku"].map((value) => ({
+                    value,
+                    label: value,
+                    description: "Claude Code alias · availability depends on your account",
+                  })),
+            )
         : undefined,
     [profileLaunchApi],
   );
@@ -5717,6 +5796,7 @@ export function App({
             const view = group.active ? appSnapshot.sessions[group.active] : undefined;
             if (
               group.active &&
+              !panes.layout.drafts?.[group.active] &&
               (!view || (view.openRefused && view.openRefused !== "model_review_required"))
             )
               return [];
@@ -7195,31 +7275,39 @@ export function App({
     if (text) editors.edit(key, text);
     if (attachments.length) editors.attach(key, attachments);
     selectDraft(key);
-    if (codexWorkspaceReady)
-      updatePanes((layout) =>
-        layout.focusedChat === null ? layout : clearActive(focusGroup(layout, layout.focusedChat)),
-      );
   }
 
   /** Reuse the surviving pane's unsent draft. Once its id has become a session, only an
    * explicit selection may send to it again. */
-  function selectDraft(explicit?: string): void {
+  function selectDraft(explicit?: string, closed?: string): void {
     const layout = newestPanes.current;
     const group = layout.focusedChat ?? layout.focused;
     let key = explicit ?? emptyPaneEditors.current.get(group) ?? newEditorId;
-    if (explicit === undefined && !mintedRef.current.has(key)) {
+    if (
+      explicit === undefined &&
+      (key === closed || !mintedRef.current.has(key) || layout.drafts?.[key])
+    ) {
       key = crypto.randomUUID();
       mintedRef.current.add(key);
     }
     if (mintedRef.current.has(key)) handleUnboundSession(key);
-    emptyPaneEditors.current.set(group, key);
+    const tab =
+      explicit && mintedRef.current.has(key) && (codexWorkspaceReady || layout.drafts?.[key]);
+    if (!tab) emptyPaneEditors.current.set(group, key);
     setNewEditorId(key);
     setForkArmedFrom(null);
-    select(null);
+    select(null, tab ? key : undefined);
   }
 
   function consumeDraft(key: string): void {
     mintedRef.current.delete(key);
+    picks.delete(key);
+    updatePanes((layout) => {
+      if (!layout.drafts?.[key]) return layout;
+      const drafts = { ...layout.drafts };
+      delete drafts[key];
+      return { ...layout, drafts };
+    });
     for (const [group, draft] of emptyPaneEditors.current)
       if (draft === key) emptyPaneEditors.current.delete(group);
   }
@@ -7239,11 +7327,19 @@ export function App({
     const source = viki.store.getSnapshot().sessions[id];
     const cancel = agent === chatAgentOf(id);
     if (!source || (!cancel && switchBlocked(source, switchPlace(source)))) return;
-    chatSwitch.choose(id, cancel ? null : agent);
+    const previous = nextAgents.get(id);
+    if (previous) {
+      agentDrafts.forget(previous.key);
+      picks.delete(previous.key);
+    }
+    const draft = cancel ? null : { agent, key: crypto.randomUUID() };
+    if (draft) agentDrafts.choose(draft.key, agent);
+    chatSwitch.choose(id, draft);
     setSendRefusals((current) => ({ ...current, [id]: null }));
   }
 
-  async function sendContinuation(id: string, agent: ChatAgent, text: string): Promise<boolean> {
+  async function sendContinuation(id: string, draft: SwitchDraft, text: string): Promise<boolean> {
+    const { agent, key } = draft;
     const source = viki.store.getSnapshot().sessions[id];
     const refused = (note: string) => {
       setSendRefusals((current) => ({ ...current, [id]: note }));
@@ -7266,7 +7362,7 @@ export function App({
     if (existing?.attachments.length || excerptsByEditor[id]?.length || text.startsWith("/"))
       return refused(t("chat.agent.text_only"));
     if (agent === "codex") {
-      const block = codexSendBlocked(id, false);
+      const block = codexSendBlocked(key, false);
       if (block) return refused(block);
     } else if (sessionsBlocked) return refused(readinessSentence());
     if (liveIds.size >= maxLiveSessions) {
@@ -7276,6 +7372,8 @@ export function App({
     sendingKeys.current.add(id);
     setSendRefusals((current) => ({ ...current, [id]: null }));
     try {
+      const prestart = prestarts.current.get(key);
+      const preview = prestart?.preview(key);
       const result = await chatSwitch.send({
         source,
         agent,
@@ -7287,9 +7385,19 @@ export function App({
           writeScope || (activeVault?.persistent && activeVault.policy === "protected"),
         ),
         current: () => composerTargetMatches(id, id) && !archivingNow.current.has(id),
-        onOpen: handleUnboundSession,
+        ...(agent === "claude" && prestart?.holds(key)
+          ? { savePreferences: (targetId: string) => prestart.commit(key, targetId) }
+          : {}),
+        onOpen: (targetId) => {
+          handleUnboundSession(targetId);
+          if (agent === "codex") startCodexChat(targetId, key);
+          else if (preview) viki.actions.newSession(targetId, preview.model);
+          else viki.actions.newSession(targetId);
+        },
       });
       if ("note" in result) return refused(result.note);
+      agentDrafts.forget(key);
+      picks.delete(key);
       startedHereRef.current.add(result.targetId);
       updatePanes((layout) => replaceChatTab(layout, id, result.targetId));
       if (selectionRef.current === id) select(result.targetId);
@@ -7305,14 +7413,14 @@ export function App({
     if (hasImages) return t("codex.send.text_only");
     if (codexAccount.status?.state !== "ready" || codexAccount.status.login_pending)
       return t("codex.send.account_required");
-    const pick = mintedRef.current.has(key) ? agentDrafts.codex.get(key)?.model : undefined;
+    const pick = agentDrafts.codex.get(key)?.model;
     if (pick && !codexAccount.status.models.some((model) => model.value === pick))
       return t("codex.send.switch_model");
     return undefined;
   }
 
-  function startCodexChat(key: string): void {
-    const pick = agentDrafts.codex.get(key);
+  function startCodexChat(key: string, preferenceKey = key): void {
+    const pick = agentDrafts.codex.get(preferenceKey);
     viki.actions.newSession(key, pick?.model ?? null, "codex", pick?.effort);
   }
 
@@ -8023,7 +8131,8 @@ export function App({
             onOpenSession: openSidebarSession,
           }
         : {};
-    if (!view || !sid || !hasContent) return <EmptyState {...landingActions} />;
+    if (!view || !sid || !hasContent)
+      return <EmptyState tabId={organization ? (sid ?? selectedTab) : null} {...landingActions} />;
     return (
       <>
         {/* Keyed by session: the scroll box is Shell's and outlives any one conversation, so
@@ -12785,14 +12894,14 @@ export function App({
     tabs.length > 0 &&
     !archiveOpen &&
     (shownSideTab !== null ||
-      (selectedId !== null && tabs.some((tab) => tab.session_id === selectedId)));
+      (selectedTab !== null && tabs.some((tab) => tab.session_id === selectedTab)));
   const stripInHeader = tabsAsTitle || visibleMultiPanes;
   const sessionTabs = (
     <TabStrip
       files={panes.layout.files}
       preview={panes.layout.preview}
       sessions={tabs}
-      selectedId={shownSideTab ?? selectedId}
+      selectedId={shownSideTab ?? selectedTab}
       onSelect={showChat}
       onClose={closeChatTab}
       onKeep={keepFileTab}
@@ -13300,7 +13409,9 @@ export function App({
     const editorKey = key;
     const editor = editorSnapshot.editors[key];
     const forkArmed = id === forkArmedFrom && key === forkEditorId;
-    const switchingTo = id && !forkArmed ? nextAgents.get(id) : undefined;
+    const switchDraft = id && !forkArmed ? nextAgents.get(id) : undefined;
+    const switchingTo = switchDraft?.agent;
+    const preferenceKey = switchDraft?.key ?? key;
     const agent = switchingTo ?? (id ? chatAgentOf(id) : agentDrafts.agent(editorKey));
     const codex = agent === "codex";
     // The same bound/unbound/unknown read `headerTrail`'s `modeLocked` uses, and the value
@@ -13336,14 +13447,18 @@ export function App({
           ? t("chat.agent.text_only")
           : continuationBlocked
       : undefined;
-    const codexBlocked = codex ? codexSendBlocked(key, hasImages) : undefined;
+    const codexBlocked = codex ? codexSendBlocked(preferenceKey, hasImages) : undefined;
     const {
       models: codexModels,
       model: codexModel,
       effort: codexEffort,
       efforts: codexEfforts,
       defaultEffort: codexDefaultEffort,
-    } = codexChoices(selectedView, agentDrafts.codex.get(key), codexAccount.status?.models ?? []);
+    } = codexChoices(
+      switchingTo ? undefined : selectedView,
+      agentDrafts.codex.get(preferenceKey),
+      codexAccount.status?.models ?? [],
+    );
     const draftAgentChoice = id === null && mintedRef.current.has(editorKey) && !forkArmed;
     const showAgentControl =
       codexWorkspaceReady &&
@@ -13520,16 +13635,18 @@ export function App({
           </div>
         )}
         <SessionMediaComposer
-          sessionId={selectedId}
+          sessionId={switchingTo ? null : selectedId}
+          preferenceKey={preferenceKey}
           sessionView={switchingTo ? undefined : selectedView}
-          binding={binding}
-          newChat={mintedRef.current.has(editorKey)}
-          prefsApi={switchingTo ? undefined : sessionPrefsApi}
+          binding={switchingTo ? "unbound" : binding}
+          newChat={Boolean(switchingTo) || mintedRef.current.has(editorKey)}
+          prefsApi={sessionPrefsApi}
           modelCatalog={prestartModels}
           refreshKey={shellSnapshot.settings?.revision ?? null}
           actions={viki.actions}
           prestarts={prestarts}
-          accounts={extraAccounts(shellSnapshot.capabilities)}
+          picks={picks}
+          accounts={switchingTo ? [] : extraAccounts(shellSnapshot.capabilities)}
           api={assets}
           textOnly={codex || Boolean(switchingTo)}
           {...(switchingTo
@@ -13560,7 +13677,7 @@ export function App({
                 ),
               }
             : {})}
-          {...(codex && !switchingTo
+          {...(codex
             ? {
                 codex: {
                   model: codexModel,
@@ -13568,7 +13685,7 @@ export function App({
                   efforts: codexEfforts,
                   defaultEffort: codexDefaultEffort,
                   models: [
-                    ...(id === null || !codexModel
+                    ...(id === null || switchingTo || !codexModel
                       ? [{ value: "", label: t("codex.model.default"), description: "" }]
                       : []),
                     ...codexModels,
@@ -13576,11 +13693,15 @@ export function App({
                   onDraftModel: (value: string) => {
                     if (sendingKeys.current.has(editorKey)) return;
                     const option = codexModelOption(codexModels, value);
-                    agentDrafts.model(editorKey, value || null, option?.reasoning_efforts ?? []);
+                    agentDrafts.model(
+                      preferenceKey,
+                      value || null,
+                      option?.reasoning_efforts ?? [],
+                    );
                   },
                   onDraftEffort: (value: string) => {
                     if (sendingKeys.current.has(editorKey)) return;
-                    agentDrafts.effort(editorKey, value);
+                    agentDrafts.effort(preferenceKey, value);
                   },
                 },
               }
@@ -13828,14 +13949,16 @@ export function App({
     const group = all[index];
     if (group && kindOf(group) === "file") return filePaneSlots(group, label);
     const focused = groupId === (panes.layout.focusedChat ?? panes.layout.focused);
-    const id = all[index]?.active ?? null;
+    const activeTab = all[index]?.active ?? null;
+    const draft = activeTab !== null && panes.layout.drafts?.[activeTab] ? activeTab : null;
+    const id = draft ? null : activeTab;
     if (group && id !== null && fileOf(panes.layout.files, id))
       return fileTabSlots(group, label, focused);
     if (group && id !== null && isTerminalTab(id)) return terminalPaneSlots(group, label, focused);
     if (group && id !== null && isThreadTab(id)) return threadPaneSlots(group, label, focused);
     const paneView = id === null ? undefined : appSnapshot.sessions[id];
     const key =
-      id === forkArmedFrom && forkEditorId ? forkEditorId : (id ?? emptyPaneEditor(groupId));
+      id === forkArmedFrom && forkEditorId ? forkEditorId : (activeTab ?? emptyPaneEditor(groupId));
     const paneComposer =
       id === null || paneView || (focused && key === editorKey)
         ? renderComposer(
@@ -13848,7 +13971,7 @@ export function App({
         : null;
     let messages: ReactNode;
     if (focused) messages = chatMessages;
-    else if (id === null) messages = <EmptyState />;
+    else if (id === null) messages = <EmptyState tabId={draft} />;
     else if (paneView)
       messages = (
         <IdentityContext.Provider value={identityFor(id)}>
@@ -13883,7 +14006,7 @@ export function App({
                 files={panes.layout.files}
                 preview={panes.layout.preview}
                 sessions={(all[index]?.tabs ?? []).filter(tabDrawn).map(tabRow)}
-                selectedId={selectedId}
+                selectedId={selectedTab}
                 onSelect={showChat}
                 onClose={closeChatTab}
                 onKeep={keepFileTab}
@@ -13894,7 +14017,7 @@ export function App({
                 folderOf={tabFolderOf}
                 asTitle
                 paneLabel={label}
-                activeId={id}
+                activeId={activeTab}
               />
             }
           />

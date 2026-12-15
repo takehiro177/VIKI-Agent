@@ -29,6 +29,58 @@ afterEach(async () => {
   await server?.stop();
 });
 
+test("New session keeps unsent tabs and sends the first turn with the chosen model and effort", async () => {
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const start = page.getByRole("button", { name: "New session", exact: true });
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  const chip = page.locator('.model-chip[aria-haspopup="menu"]');
+  const pick = async (label: string) => {
+    await chip.click();
+    await page.getByRole("menu").getByText(label, { exact: true }).click();
+  };
+  try {
+    await start.click();
+    await message.fill("Keep this Claude draft");
+    await pick("sonnet");
+    await pick("max");
+    await start.click();
+    expect(await message.inputValue()).toBe("");
+    await page.getByRole("button", { name: "Agent: Claude Code" }).click();
+    await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
+    await chip.filter({ hasText: "low" }).waitFor();
+    await pick("gpt-x");
+    await pick("high");
+    await message.fill("Check my first message");
+    await page.keyboard.press("Alt+n");
+    await tab("Draft 3").waitFor();
+    expect(await message.inputValue()).toBe("");
+    await tab("Draft 2").click();
+    expect(await message.inputValue()).toBe("Check my first message");
+    await chip.filter({ hasText: "gpt-x · high" }).waitFor();
+    expect(await page.locator(".user-turn").count()).toBe(0);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await page
+      .locator(".reply .md")
+      .filter({ hasText: "First turn used gpt-x at high effort." })
+      .waitFor();
+    await tab("Draft 1").click();
+    expect(await message.inputValue()).toBe("Keep this Claude draft");
+    await chip.filter({ hasText: "sonnet · max" }).waitFor();
+    expect(await page.locator(".session-tab-select").count()).toBe(3);
+    const saved = page.waitForResponse(
+      (response) => response.url().endsWith("/prefs") && response.request().method() === "PATCH",
+    );
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    expect(await (await saved).json()).toMatchObject({ model: "sonnet", effort: "max" });
+    await page.locator(".reply").filter({ hasText: "Never edit or overwrite" }).waitFor();
+    await tab("Draft 3").click();
+    expect(await message.inputValue()).toBe("");
+  } finally {
+    await page.close();
+  }
+});
+
 test("Codex vault edits respect Auto, Manual and Plan across a reopened chat", async () => {
   const page = await openApp(browser, { url: appUrl(server.port) });
   const path = join(server.scratch, "workspaces", "vault", "notes", "agenda.md");
@@ -186,7 +238,21 @@ test("both continuations send the next message with the earlier exchange", async
   ] as const) {
     await page.getByRole("button", { name: `Agent: ${from}` }).click();
     await page.getByRole("menuitem", { name: new RegExp(`Continue with ${to}`) }).click();
+    const picker = page.locator('.model-chip[aria-haspopup="menu"]');
+    if (to === "Codex") await picker.filter({ hasText: "low" }).waitFor();
+    await picker.click();
+    const effort = to === "Codex" ? "high" : "max";
+    await page.getByRole("menu").getByText(effort, { exact: true }).click();
+    await picker.filter({ hasText: effort }).waitFor();
+    const preferenceSave =
+      to === "Claude Code"
+        ? page.waitForResponse(
+            (response) =>
+              response.url().endsWith("/prefs") && response.request().method() === "PATCH",
+          )
+        : null;
     await send(page, message);
+    if (preferenceSave) expect(await (await preferenceSave).json()).toMatchObject({ effort });
     await page.locator(".earlier-user").filter({ hasText: "First question" }).waitFor();
     if (from === "Codex") {
       const latest = page.locator(".earlier-pair").filter({ hasText: "Continue the review" });

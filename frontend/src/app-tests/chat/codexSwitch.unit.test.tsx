@@ -56,7 +56,12 @@ function mount(
   limitsApi?: LimitsApi,
   tools: Pick<
     AppProps,
-    "assets" | "inventoryApi" | "mcpServersApi" | "profileLaunchApi" | "rootsApi"
+    | "assets"
+    | "inventoryApi"
+    | "mcpServersApi"
+    | "profileLaunchApi"
+    | "rootsApi"
+    | "sessionPrefsApi"
   > = {},
 ) {
   const { viki, socket } = fakeViki();
@@ -82,6 +87,91 @@ function mount(
   act(() => socket.open());
   return { container, socket, durable, viki };
 }
+
+test(
+  "New session keeps each draft, agent and first-turn choices in its own tab",
+  async () => {
+    const wait = { timeout: HANG_GUARD_MS };
+    const save = vi.fn(async () => ({ model: "sonnet", effort: "max" }));
+    const { container, socket, durable } = mount(readyProvider(), [], true, undefined, {
+      profileLaunchApi: {
+        capabilities: vi.fn(),
+        models: vi.fn().mockResolvedValue({ models: [] }),
+        prepare: vi.fn(),
+        inspect: async () => {
+          throw new ProfileLaunchApiError(404, "not_found");
+        },
+      },
+      sessionPrefsApi: { get: async () => ({ model: null, effort: "high" }), save },
+    });
+    const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    const type = (value: string) => fireEvent.change(box(), { target: { value } });
+    const chip = () => container.querySelector(".model-chip") as HTMLElement;
+    const pick = (choice: string) => {
+      fireEvent.click(chip());
+      fireEvent.click(within(screen.getByRole("menu")).getByText(choice));
+    };
+    const tab = (name: string) => screen.getByRole("tab", { name });
+    await waitFor(() => expect(chip()?.textContent).toContain("high"), wait);
+    type("First Claude prompt");
+    pick("sonnet");
+    pick("max");
+    fireEvent.click(screen.getByText("New session"));
+    expect(box().value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+    await waitFor(() => expect(chip()?.textContent).toContain("low"), wait);
+    pick("GPT B");
+    pick("max");
+    type("Second Codex prompt");
+    fireEvent.click(screen.getByText("New session"));
+    expect(tab("Draft 3").getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel", { name: "Draft 3" }).id).toBe(
+      tab("Draft 3").getAttribute("aria-controls"),
+    );
+    expect(box().value).toBe("");
+    fireEvent.click(tab("Draft 1"));
+    expect(box().value).toBe("First Claude prompt");
+    await waitFor(() => expect(chip()?.textContent).toContain("sonnet · max"), wait);
+    fireEvent.click(tab("Draft 2"));
+    expect(box().value).toBe("Second Codex prompt");
+    expect(screen.getByRole("button", { name: "Agent: Codex" })).toBeTruthy();
+    await waitFor(() => expect(chip()?.textContent).toContain("GPT B · max"), wait);
+    expect(socket.sent.some((message) => message.type === "session.open")).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submissions).toHaveLength(1), wait);
+    expect(socket.sent.filter((message) => message.type === "session.open")).toEqual([
+      expect.objectContaining({
+        provider: "codex",
+        expected_model: "gpt-b",
+        expected_effort: "max",
+      }),
+    ]);
+    expect(
+      within(screen.getByRole("tablist", { name: "Sessions" })).getAllByRole("tab"),
+    ).toHaveLength(3);
+    fireEvent.click(tab("Draft 1"));
+    await waitFor(() => expect(chip()?.textContent).toContain("sonnet · max"), wait);
+    expect(box().value).toBe("First Claude prompt");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submissions).toHaveLength(2), wait);
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+      model: "sonnet",
+      effort: "max",
+    });
+    expect([...durable.commands.values()].map((command) => command.text)).toEqual([
+      "Second Codex prompt",
+      "First Claude prompt",
+    ]);
+    fireEvent.click(tab("Draft 3"));
+    expect(box().value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Close: Draft 3" }));
+    expect(screen.queryByRole("tab", { name: "Draft 3" })).toBeNull();
+    expect(socket.sent.filter((message) => message.type === "session.open")).toHaveLength(2);
+  },
+  TEST_HANG_GUARD_MS,
+);
 
 test("closing another chat restores the unsent draft and its agent", async () => {
   const { durable } = mount(readyProvider(), [

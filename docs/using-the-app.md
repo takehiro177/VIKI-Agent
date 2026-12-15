@@ -100,15 +100,18 @@ automatic compaction starts. Request compaction before that limit is reached.
 
 ### Choose an agent
 
-Open **New session** or press `Alt`+`N`. Choose **Claude Code** or **Codex** beside the
-message box, then choose a model from that agent's menu. The Codex menu also shows the reasoning
-levels and default for the selected model. Your choice applies to the next turn and follows
-the chat when you reopen it. If you switch to a model that lacks the saved reasoning level,
-Codex uses that model's default.
+Select **New session** or press `Alt`+`N` to open a separate tab. Switch back to a draft tab
+to finish its unsent message. Before sending, choose **Claude Code** or **Codex** beside the
+message box and pick a model and effort level from the model menu. On a fresh installation,
+the Claude Code menu offers model aliases until a chat reports the available models.
+The Codex menu shows the reasoning levels and default for the selected model. Your choice
+applies to the next turn and follows the chat when you reopen it. If you switch to a model
+that lacks the saved reasoning level, Codex uses that model's default.
 
 Open an existing chat from the sidebar to resume its history on the same agent. To change
 agents, open the agent menu and choose **Continue with Codex** or **Continue with Claude
-Code**. Your draft stays as you typed it. You can change your mind before you send.
+Code**. Your draft stays as you typed it. You can choose the new agent's model and
+effort before you send. These choices leave the original chat's settings intact.
 On the next **Send**, VIKI passes up to six recent completed exchanges as background
 to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
 VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs
@@ -143,8 +146,7 @@ The chat header shows the controls for the selected agent.
 - Change Codex modes between turns. **Manual** asks for approval. In trusted projects and
   protected vaults you explicitly enable, **Accept edits** and **Auto** allow sandboxed writes in the
   selected folders. **Plan** disables writes. The chat remembers your choice when you reopen it.
-- **Read-only** indicates that the current chat has no write access. **Host approval** appears
-  when Codex can ask to run a command with your account’s access.
+- **Host approval** appears when Codex can ask to run a command with your account’s access.
 
 ### Review a Codex vault edit
 
@@ -162,8 +164,8 @@ or other non-Markdown files needs a separate installation step. For a manual sav
 
 ### Let Codex edit a protected vault
 
-Each new Codex chat in a registered protected vault starts **Read-only**. Open the menu,
-check the permission mode and select **Allow vault edits** for this chat. Choosing a mode
+Each new Codex chat in a registered protected vault starts with edits off. Open the mode
+menu in the top right and select **Allow vault edits** for this chat. Choosing a mode
 alone keeps the vault read-only. Clear the checkbox to stop a turn and prevent further edits.
 The chat keeps your choice when you reopen it. VIKI verifies the registered vault before
 starting a new turn. A handoff into a new Codex chat needs its own opt-in. A handoff from
