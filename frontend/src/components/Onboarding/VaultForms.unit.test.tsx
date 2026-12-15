@@ -234,6 +234,31 @@ describe("every backend code is a field error with a retry", () => {
     expect(screen.getByRole("alert").textContent).toBe("Not a usable path.");
   });
 
+  it("Open uses a new command when Retry follows a different folder selection", async () => {
+    const api = fakeShellApi();
+    api.fail("openVault", new ShellApiError(503, "unavailable"));
+    render(
+      <OpenVaultForm
+        api={api}
+        store={makeStore(api)}
+        onBack={vi.fn()}
+        onDone={vi.fn()}
+        onGoToWorkspaces={vi.fn()}
+        renderInspection={() => null}
+      />,
+    );
+    await chooseFolder("D:\\first");
+    fireEvent.click(screen.getByText("Open"));
+    await flush();
+    await chooseFolder("D:\\second");
+    fireEvent.click(screen.getByText("Retry"));
+    await flush();
+    const attempts = api.calls.filter((call) => call.method === "openVault");
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]?.args[0]).not.toBe(attempts[0]?.args[0]);
+    expect(attempts[1]?.args[1]).toBe("D:\\second");
+  });
+
   it("Open: 503 unavailable is a form-level error with a same-id retry that succeeds", async () => {
     const api = fakeShellApi();
     const store = makeStore(api);
@@ -574,6 +599,42 @@ describe("a transport failure is form-level, not a false field refusal", () => {
     expect(afterEdit[1]?.args[0]).not.toBe(afterEdit[0]?.args[0]);
   });
 
+  it.each([
+    { field: "name", value: "Travel" },
+    { field: "parent", value: "E:\\Mine" },
+    { field: "folder", value: "Different" },
+  ])("Create: Retry uses a new command after changing the $field", async ({ field, value }) => {
+    const api = fakeShellApi();
+    api.fail("createVault", new ShellApiError(0, "network_error"));
+    render(
+      <CreateVaultForm
+        api={api}
+        store={makeStore(api)}
+        onBack={vi.fn()}
+        onDone={vi.fn()}
+        onGoToWorkspaces={vi.fn()}
+        onOpenExisting={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Trip" } });
+    fireEvent.blur(screen.getByLabelText("Name"));
+    await flush();
+    fireEvent.click(screen.getByText("Create"));
+    await flush();
+
+    if (field === "parent") await chooseFolder(value);
+    else {
+      const label = field === "name" ? "Name" : "Folder name";
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(screen.getByText("Retry"));
+    await flush();
+    const calls = api.calls.filter((call) => call.method === "createVault");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.args[0]).not.toBe(calls[0]?.args[0]);
+    expect(calls[1]?.args[1]).toMatchObject({ [field]: value });
+  });
+
   it("Open: a dropped connection (status 0) is form-level, and Retry replays the same id", async () => {
     const api = fakeShellApi();
     const store = makeStore(api);
@@ -628,6 +689,44 @@ describe("a transport failure is form-level, not a false field refusal", () => {
 });
 
 describe("a stalled bootstrap can be cancelled from the form", () => {
+  it.each(["Trip", "Different"])(
+    "Retry after a stall with folder %s only replays an exact match",
+    async (folder) => {
+      const api = fakeShellApi();
+      api.fail(
+        "createVault",
+        new ShellApiError(409, "destination_not_empty", {
+          hint: "cancel_bootstrap",
+          extra: { workspace_id: FAKE_WORKSPACE_ID },
+        }),
+      );
+      render(
+        <CreateVaultForm
+          api={api}
+          store={makeStore(api)}
+          onBack={vi.fn()}
+          onDone={vi.fn()}
+          onGoToWorkspaces={vi.fn()}
+          onOpenExisting={vi.fn()}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Trip" } });
+      fireEvent.blur(screen.getByLabelText("Name"));
+      await flush();
+      fireEvent.click(screen.getByText("Create"));
+      await flush();
+      fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: folder } });
+      fireEvent.click(screen.getByText("Retry"));
+      await flush();
+
+      const calls = api.calls.filter((call) => call.method === "createVault");
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.args[0] === calls[0]?.args[0]).toBe(folder === "Trip");
+      expect(calls[1]?.args[1]).toMatchObject({ folder });
+      expect(api.calls.some((call) => call.method === "cancelBootstrap")).toBe(false);
+    },
+  );
+
   it("cancel_bootstrap offers cancel (asserting cancelled) and a retry", async () => {
     const api = fakeShellApi();
     const store = makeStore(api);

@@ -28,11 +28,11 @@
  *   role — "you" for "user", the assistant name for "assistant", none for "title" — the snippet
  *   (`.hit-snippet`), and timeLabel(at, nowMs) (`.hit-at`, mono) when `at` is non-empty.
  * - ArrowDown / ArrowUp move the highlight (`.hit-active`, wrapping at the ends); Enter opens
- *   the highlighted hit, or the first when none is highlighted: onOpen(session_id) then
+ *   the highlighted hit, or the first before selection: onOpen(session_id) then
  *   onClose(). Clicking a hit does the same. These three keys are scoped to the input alone
  *   (a hit is a real, focusable `<button>` reachable by Tab inside the dialog; if Enter on a
  *   focused hit also ran this handler, it would race the button's own default activation and
- *   open the wrong session).
+ *   open the wrong session). Previous-query hits stay disabled until replaced.
  * - The whole modal dismisses two ways: Escape, on a window capture listener that lives only while the
  *   palette is open, and a mousedown directly on the dim `.palette-backdrop` — a click on the
  *   panel or its contents does not close it. Escape has to be the window's and not the panel's:
@@ -42,7 +42,9 @@
  * - Open terminals (optional `terminals` and `onOpenTerminal`): a non-blank query is matched
  *   locally and case-insensitively against each terminal's title, program and caption, and the
  *   hits fill their own list labelled "Terminals" (`.hit.hit-terminal`, `data-terminal-id`)
- *   above the session hits. The highlight walks terminals first, then sessions; Enter or a
+ *   above the session hits. The highlight walks terminals first, then sessions. It follows the
+ *   chosen terminal through session replies and list changes. If the terminal disappears,
+ *   Enter waits for another selection or query. Otherwise Enter or a
  *   click calls onOpenTerminal(id) then onClose(). A terminal's title can come from the program
  *   it runs, so every terminal string is rendered as a text node only. Without the two props
  *   the palette is exactly the session search above.
@@ -108,6 +110,9 @@ function roleChip(role: SearchHit["role"], assistantName: string): string | null
 /** The complete-and-empty answer's note, as `searchNote` words it (state/catalog.ts). */
 const NO_MATCHES = "no matches";
 
+// Terminals can move while a search is pending. A session can have several hits in one reply.
+type Highlight = { terminalId: string } | { hitIndex: number };
+
 export function SearchPalette({
   open,
   search,
@@ -123,7 +128,8 @@ export function SearchPalette({
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<readonly SearchHit[]>([]);
   const [note, setNote] = useState<string | null>(null);
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [highlight, setHighlight] = useState<Highlight | null>(null);
+  const [hitsCurrent, setHitsCurrent] = useState(false);
   const resultsId = useId();
   const statusId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -146,8 +152,16 @@ export function SearchPalette({
     return () => window.clearTimeout(timerRef.current);
   }, []);
 
+  const termHits = open && terminals && onOpenTerminal ? matchTerminals(terminals, query) : [];
+  const activeIndex =
+    highlight === null
+      ? -1
+      : "terminalId" in highlight
+        ? termHits.findIndex((row) => row.id === highlight.terminalId)
+        : termHits.length + highlight.hitIndex;
+
   useEffect(() => {
-    if (!open || activeIndex === null) return;
+    if (!open || activeIndex < 0) return;
     dialogRef.current?.querySelector<HTMLElement>(".hit-active")?.scrollIntoView?.({
       block: "nearest",
       inline: "nearest",
@@ -157,19 +171,14 @@ export function SearchPalette({
 
   if (!open) return null;
 
-  const termHits = terminals && onOpenTerminal ? matchTerminals(terminals, query) : [];
   const total = termHits.length + hits.length;
   // The session search cannot know the terminals matched: its "no matches" would sit right
   // above the terminal that did. Its other notes (searching, incomplete, failed) still say
   // something about the sessions, so they stay.
   const shownNote = note === NO_MATCHES && termHits.length > 0 ? null : note;
-  const selectedTerminal = activeIndex === null ? undefined : termHits[activeIndex];
-  const selectedHit = activeIndex === null ? undefined : hits[activeIndex - termHits.length];
-  const selectedTitle = selectedTerminal?.title ?? selectedHit?.title;
+  const selectedTitle = termHits[activeIndex]?.title ?? hits[activeIndex - termHits.length]?.title;
   const selection =
-    selectedTitle !== undefined
-      ? `Result ${(activeIndex ?? 0) + 1} of ${total}: ${selectedTitle}`
-      : "";
+    selectedTitle !== undefined ? `Result ${activeIndex + 1} of ${total}: ${selectedTitle}` : "";
   const status = [
     shownNote,
     selection || (total > 0 ? `${total} results. Use Up and Down to select, Enter to open.` : ""),
@@ -182,6 +191,12 @@ export function SearchPalette({
    * alone would let the cleared query's answer repopulate the list. */
   function isCurrentRequest(q: string, id: string): boolean {
     return latestQueryRef.current === q && latestRequestRef.current === id;
+  }
+
+  function replaceHits(rows: readonly SearchHit[]): void {
+    setHighlight((row) => (row && "terminalId" in row ? row : null));
+    setHits(rows);
+    setHitsCurrent(true);
   }
 
   function runSearch(q: string): void {
@@ -207,15 +222,13 @@ export function SearchPalette({
         // A typed error has nothing to show, and the previous query's rows must not survive
         // it: otherwise they stay mounted under a note that answers a different query,
         // walkable with the arrows and openable with Enter.
-        setActiveIndex(null);
-        setHits(result.state === "error" ? [] : result.hits);
+        replaceHits(result.state === "error" ? [] : result.hits);
         setNote(searchNote(result, q));
       },
       () => {
         // A rejected request came back with no result at all, so there is nothing to observe.
         if (!isCurrentRequest(q, id)) return;
-        setHits([]);
-        setActiveIndex(null);
+        replaceHits([]);
         setNote(SEARCH_FAILED);
       },
     );
@@ -225,7 +238,9 @@ export function SearchPalette({
     const value = event.target.value;
     setQuery(value);
     latestQueryRef.current = value;
-    setActiveIndex(null);
+    latestRequestRef.current = "";
+    setHighlight(null);
+    setHitsCurrent(false);
     window.clearTimeout(timerRef.current);
     if (value.trim() === "") {
       setHits([]);
@@ -236,6 +251,7 @@ export function SearchPalette({
   }
 
   function openHit(sessionId: string): void {
+    if (!hitsCurrent) return;
     onOpen(sessionId);
     onClose();
   }
@@ -262,23 +278,24 @@ export function SearchPalette({
     // ArrowUp/ArrowDown/Enter stay scoped to the input:
     // a hit is a real, focusable <button> (Tab reaches it inside the dialog), and if
     // Enter here also fired for a focused hit button, this handler would race the button's own
-    // default activation — opening `hits[activeIndex ?? 0]` (the highlighted or first hit)
+    // default activation — opening the highlighted or first hit
     // instead of the one the user actually has focused.
     if (event.target !== inputRef.current) return;
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (total === 0) return;
-      setActiveIndex((i) => (i === null ? 0 : (i + 1) % total));
-      return;
-    }
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      if (total === 0) return;
-      setActiveIndex((i) => (i === null ? total - 1 : (i - 1 + total) % total));
+      const next =
+        event.key === "ArrowDown"
+          ? (activeIndex + 1) % total
+          : (activeIndex <= 0 ? total : activeIndex) - 1;
+      const terminal = termHits[next];
+      setHighlight(terminal ? { terminalId: terminal.id } : { hitIndex: next - termHits.length });
       return;
     }
     if (event.key === "Enter") {
-      const at = activeIndex ?? 0;
+      // A terminal that disappeared must not redirect Enter to the first remaining result.
+      const at = highlight === null ? 0 : activeIndex;
+      if (at < 0) return;
       const terminal = termHits[at];
       if (terminal) {
         openTerminal(terminal.id);
@@ -358,6 +375,7 @@ export function SearchPalette({
                   type="button"
                   className={index === activeIndex ? "hit hit-active" : "hit"}
                   data-session-id={hit.session_id}
+                  disabled={!hitsCurrent}
                   aria-current={index === activeIndex ? "true" : undefined}
                   onClick={() => openHit(hit.session_id)}
                 >
