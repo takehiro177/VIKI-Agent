@@ -1,6 +1,6 @@
 """Reflect and dream runs: one read-only learning turn for one Bot, and their automatic starts.
 
-`LearningRunner.start` runs one at a time per app, for a Bot of the active, ordinary vault:
+`LearningRunner.start` runs one at a time per app, for a Bot of the active saved vault:
 
 1. it picks the episodes to learn from: for `reflect` the Bot's newest untainted episodes no
    reflect run has read (at most REFLECT_EPISODES), for `dream` the untainted ones finished since
@@ -201,7 +201,7 @@ class LearningRunner:
         if not excerpts:
             raise LearningError("no_excerpts")
         try:
-            items = learning.memories.list(workspace_id).items
+            items = learning.records(workspace_id)
         except MemoryServiceError as error:
             raise LearningError(error.code) from None
         records = tuple(views(items, bot_id, with_profile=mode == "dream"))
@@ -292,8 +292,10 @@ class LearningRunner:
         learning = self._learning
         run = plan.run
 
-        def store() -> int:
-            proposals = list(checked.proposals)
+        def store() -> tuple[int, int]:
+            target = learning.admission(run.workspace_id).target
+            proposals = [p for p in checked.proposals if target == "vault" or p.op != "profile_add"]
+            refused = len(checked.proposals) - len(proposals)
             if plan.mode == "dream":
                 proposals += dormant_retirements(
                     plan.records,
@@ -311,10 +313,10 @@ class LearningRunner:
                 learning.episodes.mark_reflected(e.episode.episode_id for e in plan.excerpts)
             else:
                 learning.offer_skills(run.workspace_id, run.bot_id, plan.bot_name)
-            return stored
+            return stored, refused
 
-        stored = await run_sync(store)
-        rejected = misshapen + checked.rejected
+        stored, refused = await run_sync(store)
+        rejected = misshapen + checked.rejected + refused
         if checked.reason is not None:
             return checked.reason, 0, rejected
         return ("" if stored else "nothing_new"), stored, rejected

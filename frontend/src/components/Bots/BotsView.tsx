@@ -31,6 +31,7 @@ import {
 } from "./botStatus";
 import { DeskHead, ROUTINES_NEED_ORDINARY, SeatDesk } from "./SeatDesk";
 import { fillTeam, openSeat, seatErrorText, seatProfile, type TeamFill } from "./seatBots";
+import { TeamLessons } from "./TeamLessons";
 import { botName, type SeatId, TEAM, type TeamRoster, type TeamSeat, teamRoster } from "./team";
 import { READINESS_TEXT, type TeamReadiness } from "./teamReadiness";
 import "./BotsView.css";
@@ -173,6 +174,8 @@ export function BotsView({
   const [verifiedScope, setVerifiedScope] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [learningChanges, setLearningChanges] = useState(0);
+  const refreshLearning = () => setLearningChanges((value) => value + 1);
   const [creating, setCreating] = useState(false);
   const [profileId, setProfileId] = useState("");
   const [workspaceId, setWorkspaceId] = useState(activeWorkspaceId);
@@ -197,6 +200,7 @@ export function BotsView({
   // Set by a roster click (or a seat chosen in the right panel) so only the desk that click shows
   // takes focus.
   const deskFocus = useRef(initialSeat !== null);
+  const [learningTarget, setLearningTarget] = useState<string | null>(null);
   useEffect(() => {
     if (selectedId) setSeat(null);
   }, [selectedId]);
@@ -344,6 +348,12 @@ export function BotsView({
     };
   }, [activeWorkspaceId, api, profiles]);
   const selected = detail?.bot.bot_id === selectedId ? detail : null;
+  // A different Bot's panel mounts after its detail arrives. The current Bot can be opened again.
+  useEffect(() => {
+    if (!learningTarget || selected?.bot.bot_id !== learningTarget) return;
+    document.getElementById(`bot-learning-${learningTarget}`)?.focus();
+    setLearningTarget(null);
+  }, [learningTarget, selected?.bot.bot_id]);
   const offered = workspaces.filter(
     (workspace) => workspace.kind === "vault" && workspace.persistent,
   );
@@ -424,6 +434,15 @@ export function BotsView({
   }
   function leave(run: () => void) {
     if (mayLeave()) run();
+  }
+  function selectBot(botId: string, learning = false) {
+    leave(() => {
+      deskFocus.current = !learning;
+      setLearningTarget(learning ? botId : null);
+      setCreating(false);
+      setSeat(null);
+      onSelect(botId);
+    });
   }
   function reload() {
     routines?.onRefresh();
@@ -822,6 +841,18 @@ export function BotsView({
       {!team && listing?.bots.length === 0 ? (
         <p>No Bots yet. Create a profile, then add it as a Bot.</p>
       ) : null}
+      {learningApi && here.length > 0 && activeVault?.kind === "vault" && activeVault.persistent ? (
+        <TeamLessons
+          key={activeWorkspaceId}
+          api={learningApi}
+          workspaceId={activeWorkspaceId}
+          bots={here}
+          refresh={refresh + learningChanges}
+          disabled={busy || !!pending || memoryPending || adding || !!readError}
+          onOpen={(botId) => selectBot(botId, true)}
+          onDecided={refreshLearning}
+        />
+      ) : null}
       <div className="bots-body">
         <BotRoster
           roster={roster}
@@ -833,14 +864,7 @@ export function BotsView({
           {...(canAddMissing
             ? { onAddMissing: () => void addMissing(), adding: adding || busy }
             : {})}
-          onSelectBot={(botId) =>
-            leave(() => {
-              deskFocus.current = true;
-              setCreating(false);
-              setSeat(null);
-              onSelect(botId);
-            })
-          }
+          onSelectBot={selectBot}
           onSelectSeat={(next) =>
             leave(() => {
               deskFocus.current = true;
@@ -1005,7 +1029,13 @@ export function BotsView({
                   {...(selectedMemoryApi ? { memoryApi: selectedMemoryApi } : {})}
                   {...(selectedMemoryApi ? { runMemoryAction, memoryPending } : {})}
                   {...(onOpenUrl ? { onOpenUrl } : {})}
-                  {...(learningApi ? { learningApi } : {})}
+                  {...(learningApi
+                    ? {
+                        learningApi,
+                        learningRefresh: refresh + learningChanges,
+                        onLearningDecided: refreshLearning,
+                      }
+                    : {})}
                   {...(learningAuto ? { learningAuto } : {})}
                   {...(onAskInMainChat
                     ? {

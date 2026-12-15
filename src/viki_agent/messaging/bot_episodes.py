@@ -28,6 +28,7 @@ from typing import Any, Literal
 from anyio.to_thread import run_sync
 
 from viki_agent.automation.routines import parse_stamp, stamp
+from viki_agent.messaging import card_runs
 from viki_agent.messaging.bot_taint import SOURCES, join_sources, taint_source
 from viki_agent.storage import BOT_SESSION as _SESSION
 from viki_agent.storage import BOT_TAINTED as _TAINTED
@@ -112,13 +113,13 @@ class EpisodeStore:
             ).fetchone()
             if row is None:
                 connection.execute(
-                    "INSERT INTO bot_session_taint VALUES (?,?,?,?,?)",
+                    "INSERT INTO bot_session_taint VALUES (?,?,?,?,?,0)",
                     (session_id, info.workspace_id, info.bot_id, source, now),
                 )
             else:
                 merged = join_sources((*str(row[0]).split(","), source))
                 connection.execute(
-                    "UPDATE bot_session_taint SET sources=? WHERE session_id=?",
+                    "UPDATE bot_session_taint SET sources=?, inherited_only=0 WHERE session_id=?",
                     (merged, session_id),
                 )
 
@@ -155,8 +156,20 @@ class EpisodeStore:
     def record(self, episode: Episode) -> None:
         """Insert one episode, count each recalled lesson as used, and keep the Bot's newest
         MAX_EPISODES_PER_BOT episodes."""
-        tainted = self.tainted(episode.session_id) or episode.tainted
         with self.store._connection(write=True) as connection:
+            # A card can inherit a mark that fences its writes. Only the run's
+            # own web or MCP use keeps its turns out of learning.
+            sid = episode.session_id
+            tainted = episode.tainted or bool(connection.execute(_TAINTED, (sid,)).fetchone()[0])
+            if tainted and not episode.tainted and episode.kind != "bot_thread":
+                # The session can join a shared thread after watch() captured its kind.
+                inherited = connection.execute(
+                    "SELECT 1 FROM bot_session_taint WHERE session_id=?1 AND inherited_only=1 "
+                    "AND NOT EXISTS (SELECT 1 FROM bot_thread_sessions WHERE session_id=?1)",
+                    (sid,),
+                ).fetchone()
+                if inherited and card_runs.app_card_run(connection, sid):
+                    tainted = False
             connection.execute(
                 f"INSERT INTO bot_episodes ({_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (

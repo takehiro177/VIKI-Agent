@@ -21,6 +21,9 @@ class _Learning:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
 
+    def open_proposals(self) -> dict[str, Any]:
+        return {"workspace_id": "active", "proposals": [{"bot_id": BOT}]}
+
     def overview(self, bot_id: str) -> dict[str, Any]:
         if bot_id != BOT:
             raise LearningError("not_found")
@@ -68,6 +71,17 @@ def _client(learning: _Learning) -> TestClient:
 
 
 AUTH = {"authorization": "Bearer window"}
+
+
+def test_open_is_not_read_as_a_bot_id() -> None:
+    client = _client(_Learning())
+    path = f"{BASE}/open"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers={**AUTH, "origin": "https://example.com"}).status_code == 403
+    assert client.get(path + "?workspace_id=other", headers=AUTH).status_code == 400
+    response = client.get(path, headers=AUTH)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert response.json() == {"workspace_id": "active", "proposals": [{"bot_id": BOT}]}
 
 
 def test_requests_without_the_window_token_or_from_another_origin_are_refused() -> None:

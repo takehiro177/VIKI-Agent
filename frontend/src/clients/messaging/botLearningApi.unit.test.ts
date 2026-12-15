@@ -55,6 +55,48 @@ function respond(status: number, body: unknown) {
 }
 
 describe("botLearningApi", () => {
+  const item = {
+    ...OVERVIEW.proposals[0],
+    bot_id: BOT,
+    evidence: [{ session_id: SESSION, quote: "summary first please", card: "kanban/weekly.md" }],
+  };
+  const open = { workspace_id: OVERVIEW.workspace_id, proposals: [item] };
+
+  it("reads the active vault's open proposals and keeps their Bot and evidence card", async () => {
+    const fetchImpl = respond(200, open);
+    const result = await createBotLearningApi("tok", fetchImpl).openAll();
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "/api/v2/bot-learning/open",
+      expect.objectContaining({
+        method: "GET",
+        headers: { authorization: "Bearer tok" },
+      }),
+    );
+    expect(result.workspace_id).toBe(open.workspace_id);
+    expect(result.proposals[0]).toMatchObject({
+      proposal_id: PROPOSAL,
+      bot_id: BOT,
+      evidence: item.evidence,
+    });
+    expect(parseOverview({ ...OVERVIEW, records_kept: "app" }).records_kept).toBe("app");
+    expect(() => parseOverview({ ...OVERVIEW, records_kept: "unknown" })).toThrow(
+      BotLearningApiError,
+    );
+  });
+
+  it.each([
+    { ...open, workspace_id: "../x" },
+    { ...open, proposals: [item, item] },
+    { ...open, proposals: [{ ...item, state: "applied" }] },
+    { ...open, proposals: [{ ...item, bot_id: null }] },
+    { ...open, proposals: [{ ...item, proposal_id: "wrong" }] },
+    { ...open, proposals: [{ ...item, evidence: [{ session_id: null, quote: null, card: 5 }] }] },
+  ])("refuses malformed, repeated or already decided proposals (case %#)", async (body) => {
+    await expect(createBotLearningApi("tok", respond(200, body)).openAll()).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+  });
+
   it("reads an overview with the bearer token and keeps only the fields the page shows", async () => {
     const fetchImpl = respond(200, OVERVIEW);
     const value = await createBotLearningApi("tok", fetchImpl).overview(BOT);

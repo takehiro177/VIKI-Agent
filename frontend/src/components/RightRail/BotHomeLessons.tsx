@@ -20,8 +20,10 @@ export const LESSONS_FOLD = "home:lessons";
 export interface BotHomeLessonsProps {
   botId: string;
   api: BotLearningApi;
-  /** Learning's own gate: an ordinary vault, the Bot's vault active, a profile not archived. */
+  /** Learning's own gate: the Bot's vault active, a profile not archived. */
   canAnswer: boolean;
+  /** Facts about the owner require an ordinary vault. */
+  allowProfile: boolean;
   /** Reads happen only while the Home is on screen. */
   shown: boolean;
   /** A refresh cue: a new value reads the proposals again. */
@@ -43,7 +45,9 @@ const OP_KEYS: Record<LearningProposal["op"], Key> = {
 };
 const ANSWERABLE = new Set<LearningProposal["op"]>(["lesson_add", "fact_add", "profile_add"]);
 
-type Read = { botId: string; proposals: LearningProposal[] } | { botId: string; failed: true };
+type Read =
+  | { botId: string; proposals: LearningProposal[]; appKept: boolean }
+  | { botId: string; failed: true };
 
 function message(error: unknown): string {
   if (error instanceof BotLearningApiError) return error.detail || error.code;
@@ -135,6 +139,7 @@ export function BotHomeLessons({
   botId,
   api,
   canAnswer,
+  allowProfile,
   shown,
   cue,
   nowMs,
@@ -169,7 +174,11 @@ export function BotHomeLessons({
         if (controller.signal.aborted) return;
         settled();
         if (current.current !== botId || value.bot_id !== botId) return;
-        setRead({ botId, proposals: value.proposals.filter((item) => item.state === "open") });
+        setRead({
+          botId,
+          proposals: value.proposals.filter((item) => item.state === "open"),
+          appKept: value.records_kept === "app",
+        });
       },
       () => {
         if (controller.signal.aborted) return;
@@ -239,7 +248,9 @@ export function BotHomeLessons({
                   item={item}
                   text={meta(item, nowMs, sourceOf)}
                   busy={busy}
-                  canAnswer={canAnswer}
+                  canAnswer={
+                    canAnswer && (item.op !== "profile_add" || (allowProfile && !ready.appKept))
+                  }
                   onDecide={(row, action) => void decide(row, action)}
                   onOpenLearning={onOpenLearning}
                 />

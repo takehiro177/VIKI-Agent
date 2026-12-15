@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Review Bot lessons together.** See proposed lessons and facts with their evidence on the Bots page. Apply one or use **Apply all** for the listed additions. Protected and read-only vaults keep new Bot records on this computer, outside the vault.
+
 - **Chat permissions.** Choose Manual, Accept edits, Auto or Plan for Claude Code and Codex. Set the default in Settings › Chat. Codex starts in Manual until you choose a default.
 - **Switch agents.** Continue a conversation in the same trusted projects and worktrees. You can change agents while drafting your first message.
 - **Follow up while Codex works.** Use Steer to send another instruction. If Codex cannot take it, the text stays in the message box.

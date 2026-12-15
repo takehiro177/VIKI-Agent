@@ -21,6 +21,11 @@ from viki_agent.messaging.bot_excerpts import Excerpt
 Mode = Literal["reflect", "dream"]
 
 FENCE = "viki-learning"
+LESSON_LINE_RULE = (
+    '- A Bot line that starts with "Lesson:" is the Bot\'s own candidate. Propose it as a '
+    "lesson_add only when the same episode shows the outcome it names (a check passed, a "
+    "blocker cleared, the owner confirmed or corrected), quoting that line; otherwise ignore it."
+)
 MAX_REPLY_CHARS = 262_144
 MAX_OPS_READ = 100
 MAX_WHY = 300
@@ -113,6 +118,7 @@ def build_prompt(
         "- A lesson is one trigger and one action, specific enough to act on next time.",
         "- A fact is one short statement about this Bot's work that will matter again.",
         "- Every quote is copied exactly from the episode it names, 8 to 300 characters.",
+        LESSON_LINE_RULE,
         "- Propose nothing rather than something vague or already known.",
         "- Score a lesson only when its trigger applied and the outcome is known; if the turn "
         "would have gone the same without it, give no score.",

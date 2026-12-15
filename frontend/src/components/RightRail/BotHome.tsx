@@ -379,8 +379,7 @@ function BotHomeRead({
     return run?.auto ? t("kanban.card.started_itself") : null;
   };
 
-  // Learning is read only for an ordinary vault, as the Bot's own Learning card does.
-  const lessonsApi = fresh.workspace?.policy === "ordinary" ? learningApi : undefined;
+  const lessonsApi = fresh.workspace ? learningApi : undefined;
   const canAnswer =
     lessonsApi !== undefined &&
     fresh.workspace?.active === true &&
@@ -592,6 +591,7 @@ function BotHomeRead({
               botId={bot.bot_id}
               api={lessonsApi}
               canAnswer={canAnswer}
+              allowProfile={fresh.workspace?.policy === "ordinary"}
               shown={shown}
               cue={cue}
               nowMs={nowMs ?? Date.now()}

@@ -1269,10 +1269,23 @@ describe("BotHome lessons", () => {
     await waitFor(() => expect(l.overview).toHaveBeenCalledTimes(2));
   });
 
-  it.each([
-    ["a vault that is not ordinary", { name: "Vault", policy: "existing_readonly", active: true }],
-    ["a vault that is not active", { name: "Vault", policy: "ordinary", active: false }],
-  ] as const)("sends the owner to Learning, not in place, for %s", async (_name, workspace) => {
+  it.each(["protected", "existing_readonly"] as const)(
+    "allows lessons but no owner facts in a %s vault",
+    async (policy) => {
+      const workspace = { name: "Vault", policy, active: true };
+      const bot = botNamed("Engineer", "engineer", { workspace });
+      const l = learningOf([proposal("p1"), proposal("p2", { op: "profile_add" })]);
+      setup(closedApi(cards).api, { bot, botsApi: botsOf([bot]), learningApi: l.api });
+      await act(async () => {});
+      const home = within(region());
+      expect(home.getByRole("button", { name: t("bots.home.lessons.open") })).toBeTruthy();
+      fireEvent.click(home.getByRole("button", { name: t("bots.learning.apply") }));
+      expect(l.decide).toHaveBeenCalledWith("p1", "apply");
+    },
+  );
+
+  it("sends the owner to Learning for an inactive vault", async () => {
+    const workspace = { name: "Vault", policy: "ordinary", active: false } as const;
     const bot = botNamed("Engineer", "engineer", { workspace });
     const l = learningOf([proposal("p1")]);
     const { props } = setup(closedApi(cards).api, {
@@ -1280,12 +1293,6 @@ describe("BotHome lessons", () => {
       botsApi: botsOf([bot]),
       learningApi: l.api,
     });
-    if (workspace.policy !== "ordinary") {
-      // Learning is read only for an ordinary vault.
-      await act(async () => {});
-      expect(l.overview).not.toHaveBeenCalled();
-      return;
-    }
     await screen.findByText("Claim p1");
     expect(within(region()).queryByRole("button", { name: t("bots.learning.apply") })).toBeNull();
     fireEvent.click(within(region()).getByRole("button", { name: t("bots.home.lessons.open") }));

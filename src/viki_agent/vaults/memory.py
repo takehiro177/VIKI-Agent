@@ -26,7 +26,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from anyio.to_thread import run_sync
 
@@ -40,7 +40,7 @@ from viki_agent.vaults.vault_mutation import MutationError
 from viki_agent.vaults.vault_publication import (
     FolderOutcome,
     PublicationError,
-    VaultPublicationService,
+    PublicationOutcome,
     _canonical_uuid,
     _valid_hash,
 )
@@ -137,13 +137,39 @@ def _ref(memory_id: str) -> str:
     return f"{FOLDER}/{memory_id}.md"
 
 
+def _parse_record(memory_id: str, source: str) -> Record:
+    parsed = memory_record.parse(source)
+    if isinstance(parsed, Invalid):
+        raise MemoryServiceError("invalid_record", reason=parsed.reason)
+    if parsed.fields.id != memory_id:
+        raise MemoryServiceError("invalid_record", reason="bad_id")
+    return parsed
+
+
+class RecordPublisher(Protocol):
+    """The part of the publication service a record write needs."""
+
+    async def save(
+        self,
+        workspace_id: str,
+        policy_revision: int,
+        root_physical_id: str,
+        ref: str,
+        content: bytes,
+        *,
+        expected_sha256: str | None,
+        create_folders: bool = False,
+        wait_s: float | None = None,
+    ) -> PublicationOutcome: ...
+
+
 class MemoryService:
     def __init__(
         self,
         workspaces: WorkspaceService,
         store: SessionStore,
         vault: VaultService,
-        publications: VaultPublicationService,
+        publications: RecordPublisher,
         proposals: ProposalService,
         *,
         lease_wait_s: float,
@@ -156,6 +182,29 @@ class MemoryService:
         self._proposals = proposals
         self._lease_wait_s = lease_wait_s
         self._wall = wall
+
+    def lookup(self, workspace_id: str, memory_id: str) -> MemoryItem | None:
+        """Read one exact ref even when a listing would be partial. Only absence returns None.
+        This reads no sibling records, so only a listing can fill in `superseded_by`."""
+        if not isinstance(memory_id, str) or not _canonical_uuid(memory_id):
+            raise MemoryServiceError("invalid_request")
+        ref = _ref(memory_id)
+        try:
+            note = self._vault.read(workspace_id, ref)
+        except VaultError as exc:
+            # The vault reader also reports an absent parent as unsafe. Verify that by lstat
+            # under the held vault root. App records have a different root and a distinct
+            # missing_folder error, so a missing vault folder cannot excuse an unsafe app path.
+            if exc.code in {"missing_note", "missing_folder"} or (
+                exc.code == "unsafe_path"
+                and self._vault is self._proposals._vault
+                and self._proposals._folder_absent(workspace_id, ref)
+            ):
+                return None
+            raise MemoryServiceError(exc.code) from None
+        record = _parse_record(memory_id, note.source)
+        state = memory_record.effective(record, self._approved(workspace_id).get(memory_id))
+        return MemoryItem(ref, note.sha256, state, record.fields, record.claim, None)
 
     def list(self, workspace_id: str) -> MemoryList:
         """Every `memory/<name>.md` directly under the root, read now; nothing is cached."""
@@ -334,10 +383,9 @@ class MemoryService:
         sources: Sequence[Source],
         creator: str | None,
     ) -> Written:
-        """A new record written `approved` in one journalled save, and its hash recorded: the
-        owner approved this exact text already, in a Bot learning proposal (ADR-088). Only an
-        ordinary vault takes it. A retry with the same `memory_id` meets the record its own first
-        try wrote and answers it, as `promote` does."""
+        """Write the exact record the owner approved in a Bot learning proposal (ADR-088).
+        Only an ordinary vault accepts this write to the vault. A retry can finish reviewing
+        the same record after a cut between the first save and its review."""
         if memory_id != str(uuid.UUID(memory_id)):
             raise MemoryServiceError("invalid_request")
         policy = await run_sync(lambda: self._policy(workspace_id))
@@ -362,10 +410,9 @@ class MemoryService:
         except MemoryServiceError as exc:
             if exc.code != "conflict":
                 raise
-            replay = await run_sync(lambda: self._written_replay(workspace_id, memory_id))
+            replay = await run_sync(lambda: self._approved_replay(workspace_id, fields, claim))
             if replay is None:
                 raise
-            # Only this command's first try writes a fresh id: approve what it saved.
             await run_sync(lambda: self._review(workspace_id, memory_id, replay.sha256))
             return replay
 
@@ -464,12 +511,7 @@ class MemoryService:
             raise MemoryServiceError(exc.code) from None
         if note.sha256 != sha256:
             raise MemoryServiceError("stale_revision", current_revision=note.sha256)
-        parsed = memory_record.parse(note.source)
-        if isinstance(parsed, Invalid):
-            raise MemoryServiceError("invalid_record", reason=parsed.reason)
-        if parsed.fields.id != memory_id:
-            raise MemoryServiceError("invalid_record", reason="bad_id")
-        return policy, parsed
+        return policy, _parse_record(memory_id, note.source)
 
     def _written_replay(self, workspace_id: str, memory_id: str) -> Written | None:
         """The record already at the ref when it names `memory_id`; its original operation is not
@@ -482,6 +524,25 @@ class MemoryService:
         if isinstance(parsed, Invalid) or parsed.fields.id != memory_id:
             return None
         return Written(memory_id, _ref(memory_id), note.sha256, None)
+
+    def _approved_replay(self, workspace_id: str, fields: Fields, claim: str) -> Written | None:
+        """Only the first write's timestamp may differ from this retry. An existing review
+        must still match those exact bytes, including the timestamp."""
+        ref = _ref(fields.id)
+        try:
+            note = self._vault.read(workspace_id, ref)
+        except VaultError:
+            return None
+        parsed = memory_record.parse(note.source)
+        if isinstance(parsed, Invalid):
+            return None
+        created = parsed.fields.created
+        original = dataclasses.replace(fields, created=created, reviewed=created)
+        if note.source != _compose(original, claim):
+            return None
+        if self._approved(workspace_id).get(fields.id) not in (None, note.sha256):
+            return None
+        return Written(fields.id, ref, note.sha256, None)
 
     def _proposed_replay(self, workspace_id: str, memory_id: str) -> Proposed | None:
         """The `memory_promotion` proposal already held at the ref; only the command that minted

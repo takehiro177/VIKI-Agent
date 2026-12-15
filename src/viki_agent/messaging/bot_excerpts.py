@@ -15,6 +15,7 @@ routine turn's prompt is composed by the app, so it has none.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 
 WINDOW_S = 5
 MAX_LINE_CHARS = 1500
+_LESSON = re.compile(r"\s*(?:\*\*)?Lesson:(?:\*\*)?\s+\S.*")
 MAX_EXCERPT_CHARS = 6000
 
 
@@ -82,6 +84,19 @@ def _tools(content: object) -> list[str]:
     ]
 
 
+def _bot_lines(text: str) -> list[str]:
+    """Clip candidate lessons separately so a long reply cannot hide its closing lines."""
+    body: list[str] = []
+    lessons: list[str] = []
+    for line in text.splitlines():
+        if _LESSON.fullmatch(line):
+            if len(lessons) < 3:
+                lessons.append(line)
+        else:
+            body.append(line)
+    return [f"Bot: {_clip(part)}" for part in ["\n".join(body), *lessons] if part.strip()]
+
+
 def lines_for(entries: Sequence[dict[str, Any]], start: datetime, end: datetime) -> list[str]:
     """The excerpt lines of the entries stamped within [start - WINDOW_S, end + WINDOW_S]."""
     low, high = start - timedelta(seconds=WINDOW_S), end + timedelta(seconds=WINDOW_S)
@@ -103,7 +118,8 @@ def lines_for(entries: Sequence[dict[str, Any]], start: datetime, end: datetime)
                 if text.strip() and not injected_user_text(text)
             )
         elif entry.get("type") == "assistant":
-            lines.extend(f"Bot: {_clip(text)}" for text in _texts(content) if text.strip())
+            for text in _texts(content):
+                lines.extend(_bot_lines(text))
             names = _tools(content)
             if names:
                 lines.append("Tools: " + ", ".join(names))

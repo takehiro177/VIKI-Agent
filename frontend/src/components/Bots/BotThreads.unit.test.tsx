@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { BotLearningApi } from "../../clients/messaging/botLearningApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import type {
   PreparedProfilePreview,
@@ -92,6 +93,40 @@ it("opens saved threads as text and prepares a fresh current-revision chat witho
   expect(answer.session_id).not.toBe("main");
   expect(props.api.newChat).not.toHaveBeenCalled();
 });
+
+it.each(["protected", "existing_readonly"] as const)(
+  "shows Learning for a %s Bot and disables it when inactive",
+  async (policy) => {
+    const props = setup();
+    const learningApi = {
+      overview: vi.fn().mockResolvedValue({
+        bot_id: bot.bot_id,
+        records_readable: true,
+        records_kept: "app",
+        running: null,
+        runs: [],
+        proposals: [],
+        records: [],
+        tainted_sessions: [],
+        episodes: { unreflected: 0 },
+        legacy_files: 0,
+      }),
+    } as unknown as BotLearningApi;
+    for (const active of [true, false]) {
+      props.view.rerender(
+        <BotThreads
+          {...props}
+          bot={{ ...bot, workspace: { name: "Vault", policy, active } }}
+          learningApi={learningApi}
+        />,
+      );
+      await act(async () => {});
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Reflect now" }).disabled).toBe(
+        !active,
+      );
+    }
+  },
+);
 
 it("prepares scoped memory requests without sending or deleting anything", async () => {
   const props = setup();

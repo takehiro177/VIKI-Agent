@@ -335,6 +335,16 @@ class ProposalStore:
             raise ProposalError("not_found")
         return self._decode(tuple(row))
 
+    def open_in(self, workspace_id: str, *, limit: int = 200) -> list[Stored]:
+        """Open proposals across the vault's Bots, oldest first."""
+        with self.store._connection() as connection:
+            rows = connection.execute(
+                f"SELECT {_PROPOSAL_COLUMNS} FROM bot_proposals WHERE workspace_id=? "
+                "AND state='open' ORDER BY created_at,rowid LIMIT ?",
+                (workspace_id, max(0, min(limit, 200))),
+            ).fetchall()
+        return [self._decode(tuple(row)) for row in rows]
+
     def listing(self, bot_id: str, *, limit: int = 60) -> list[Stored]:
         """The Bot's open proposals, oldest first, then its newest decided ones."""
         with self.store._connection() as connection:

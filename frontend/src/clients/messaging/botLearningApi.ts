@@ -30,10 +30,13 @@ export interface LearningProposal {
   claim: string;
   target_claim: string;
   why: string;
-  evidence: { session_id: string | null; quote: string | null }[];
+  evidence: { session_id: string | null; quote: string | null; card?: string | null }[];
   result_id: string | null;
   created_at: string;
   decided_at: string | null;
+}
+export interface TeamProposal extends LearningProposal {
+  bot_id: string;
 }
 export interface LearnedRecord {
   memory_id: string;
@@ -49,6 +52,7 @@ export interface LearningOverview {
   bot_id: string;
   running: string | null;
   records_readable: boolean;
+  records_kept?: "app" | "vault" | null;
   runs: LearningRun[];
   proposals: LearningProposal[];
   records: LearnedRecord[];
@@ -58,6 +62,7 @@ export interface LearningOverview {
 }
 
 export interface BotLearningApi {
+  openAll(signal?: AbortSignal): Promise<{ workspace_id: string; proposals: TeamProposal[] }>;
   overview(botId: string, signal?: AbortSignal): Promise<LearningOverview>;
   start(botId: string, mode: LearningMode): Promise<LearningRun>;
   importLegacy(botId: string): Promise<LearningRun>;
@@ -138,7 +143,11 @@ function parseProposal(value: unknown): LearningProposal {
     why: text(row.why),
     evidence: list(row.evidence).map((item) => {
       const entry = record(item);
-      return { session_id: nullableText(entry.session_id), quote: nullableText(entry.quote) };
+      return {
+        session_id: nullableText(entry.session_id),
+        quote: nullableText(entry.quote),
+        ...(entry.card === undefined ? {} : { card: nullableText(entry.card) }),
+      };
     }),
     result_id: nullableText(row.result_id),
     created_at: text(row.created_at),
@@ -149,10 +158,14 @@ function parseProposal(value: unknown): LearningProposal {
 export function parseOverview(value: unknown): LearningOverview {
   const row = record(value);
   const episodes = record(row.episodes);
+  const kept = row.records_kept ?? null;
+  if (kept !== null && kept !== "app" && kept !== "vault")
+    throw new BotLearningApiError(0, "invalid_response");
   return {
     bot_id: text(row.bot_id),
     running: nullableText(row.running),
     records_readable: row.records_readable === true,
+    records_kept: kept,
     runs: list(row.runs).map(parseRun),
     proposals: list(row.proposals).map(parseProposal),
     records: list(row.records).map((item) => {
@@ -233,6 +246,30 @@ export function createBotLearningApi(
     return value;
   }
   return {
+    async openAll(signal) {
+      const row = record(await request("/open", undefined, signal));
+      const workspace_id = text(row.workspace_id);
+      const proposals = list(row.proposals);
+      if (!UUID.test(workspace_id) || proposals.length > 200)
+        throw new BotLearningApiError(0, "invalid_response");
+      const seen = new Set<string>();
+      return {
+        workspace_id,
+        proposals: proposals.map((value) => {
+          const bot_id = text(record(value).bot_id);
+          const item = parseProposal(value);
+          if (
+            !UUID.test(bot_id) ||
+            !UUID.test(item.proposal_id) ||
+            item.state !== "open" ||
+            seen.has(item.proposal_id)
+          )
+            throw new BotLearningApiError(0, "invalid_response");
+          seen.add(item.proposal_id);
+          return { ...item, bot_id };
+        }),
+      };
+    },
     async overview(botId, signal) {
       return parseOverview(await request(`/${id(botId)}`, undefined, signal));
     },

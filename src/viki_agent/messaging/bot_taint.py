@@ -5,14 +5,13 @@ their results are text nobody here wrote, and it can carry instructions. "Any MC
 Claude Code's built-in `ListMcpResourcesTool` and `ReadMcpResourceTool`, which return MCP server
 text too but, unlike a server's own tools, carry no `mcp__` prefix. Taint is kept per
 session (`bot_session_taint`), reaches every member of the Bot thread a session takes part in,
-and only the owner clears it. A tainted session's turns stay out of what reflect and dream runs
-learn from (`bot_learning`), and the write fence (`bot_fence`) refuses its writes to instruction,
-skill and memory files. A shell command can fetch the web too; nothing here judges Bash.
+and only the owner clears it. The write fence (`bot_fence`) refuses a marked session's writes to
+instruction, skill and memory files. Shell commands can fetch the web too. Bash is unchecked.
 
-Taint also reaches a check or send-back (fix) run claimed in a vault that already holds any
-`bot_session_taint` row: `card_claims.claim_run` writes the claimed session's own row with the
-claim itself, before its task thread can start, so the fence above sees it tainted from that
-run's first file-tool call.
+Task, check and fix claims inherit the vault's existing marks before the first file-tool call.
+The inherited mark still guards writes. For learning, an app card run's own use of web or MCP
+tools excludes it, while an inherited mark alone does not. For other sessions, including Bot
+threads, a mark still excludes their turns from reflect and dream (`bot_episodes`).
 """
 
 from __future__ import annotations

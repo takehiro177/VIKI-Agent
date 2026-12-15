@@ -83,16 +83,19 @@ For each Bot, the database also keeps what [Learning](bots.md#learning) needs, n
 
 - **Episodes:** each finished Bot turn's time, outcome, kind of chat and tool names, the newest
   2,000 per Bot.
-- **Web and MCP marks:** which chats read web or MCP content, until you clear one.
+- **Web and MCP marks.** VIKI Agent records which chats read external content and which card
+  runs only inherited a write restriction. The mark remains until you clear it.
 - **Runs and proposals:** the latest 200 runs per Bot and their proposals, each proposal's text
   sealed like drafts; a run with a proposal still waiting is kept. At most 100 proposals wait per
   Bot.
 - **Use counts:** how often each memory record was recalled and judged helpful or harmful, and
   for each score its turn and chat, kept while that turn's episode is kept.
 
-The memory records themselves are notes in the vault's `memory/` folder. Removing a Bot, or
-unregistering its vault, deletes these rows; **Reset** does not, and **Export settings** and
-**Export diagnostics** omit them.
+An ordinary vault keeps new records in `memory/`. For protected and read-only vaults, VIKI Agent
+stores new Bot records in `<data>/bot-records/<workspace id>/memory/`. To keep those records,
+back up the whole app data folder. Removing a Bot or unregistering its vault deletes the learning
+rows above and leaves the record files in place. **Reset** keeps the rows. **Export settings**
+and **Export diagnostics** omit them.
 
 ### Magpie data
 
