@@ -20,17 +20,31 @@ export interface LandingSession {
 }
 
 export interface EmptyStateProps {
+  tabId?: string | null;
   landingSessions?: readonly LandingSession[];
   onOpenSession?: (sessionId: string) => void;
 }
 
-export function EmptyState({ landingSessions, onOpenSession }: EmptyStateProps): ReactElement {
+export function EmptyState({
+  tabId,
+  landingSessions,
+  onOpenSession,
+}: EmptyStateProps): ReactElement {
   const { assistantName, profile, unresolved } = useIdentity();
   const sessions = !unresolved && onOpenSession ? (landingSessions ?? []).slice(0, 6) : [];
   const interactive = !unresolved && Boolean(onOpenSession);
   const bound = !unresolved && profile !== null;
   return (
-    <div className={`empty${interactive ? " empty-interactive" : ""}`}>
+    <div
+      className={`empty${interactive ? " empty-interactive" : ""}`}
+      {...(tabId
+        ? {
+            role: "tabpanel",
+            id: `conversation-panel-${tabId}`,
+            "aria-labelledby": `session-tab-${tabId}`,
+          }
+        : {})}
+    >
       {bound ? null : <Face size={40} presence />}
       <div className="empty-title sr-only">New conversation</div>
       <div className="empty-sub jp">

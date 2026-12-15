@@ -16,6 +16,12 @@ interface Link {
   seq: number;
 }
 
+export interface SwitchDraft {
+  agent: ChatAgent;
+  /** An unsent switch reads fresh defaults and holds choices independently of its source. */
+  key: string;
+}
+
 interface Switch {
   source: SessionView;
   agent: ChatAgent;
@@ -25,6 +31,7 @@ interface Switch {
   rootsApi: RootsApi | undefined;
   writableVault: boolean;
   current: () => boolean;
+  savePreferences?: (id: string) => Promise<boolean>;
   onOpen: (id: string) => void;
 }
 
@@ -102,7 +109,7 @@ function clearIfUnchanged(editors: EditorStore, id: string, text: string) {
  * source, and keep uncertain command IDs attached to their original destination. */
 export function useChatSwitch(viki: Viki, editors: EditorStore, durable: DurableApi) {
   const [continuations, setLinks] = useState<ReadonlyMap<string, Link>>(() => new Map());
-  const [nextAgents, setAgents] = useState<ReadonlyMap<string, ChatAgent>>(() => new Map());
+  const [nextAgents, setAgents] = useState<ReadonlyMap<string, SwitchDraft>>(() => new Map());
   const [switching, setSwitching] = useState<ReadonlySet<string>>(() => new Set());
   const awaiting = useRef(new Map<string, { parent: string; generation: string; text: string }>());
 
@@ -126,10 +133,10 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
     [editors, viki],
   );
 
-  function choose(id: string, agent: ChatAgent | null) {
+  function choose(id: string, draft: SwitchDraft | null) {
     setAgents((previous) => {
       const next = new Map(previous);
-      if (agent) next.set(id, agent);
+      if (draft) next.set(id, draft);
       else next.delete(id);
       return next;
     });
@@ -194,9 +201,10 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
         noteRoot(recorded);
       }
       if (!stillHere()) return failed();
+      if (request.savePreferences) {
+        if (!(await request.savePreferences(targetId)) || !stillHere()) return failed();
+      }
       request.onOpen(targetId);
-      if (agent === "codex") viki.actions.newSession(targetId, null, "codex");
-      else viki.actions.newSession(targetId);
       const target = await viki.actions.prepareTarget(targetId);
       openedGeneration = target?.generation;
       if (target?.session_id !== targetId || !stillHere() || view()?.error) return failed();

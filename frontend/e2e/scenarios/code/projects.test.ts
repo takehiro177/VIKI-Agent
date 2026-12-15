@@ -653,8 +653,9 @@ test("a protected vault offers the same four modes for Codex and Claude Code", a
     await draft.fill("Keep this draft");
     await page.getByRole("button", { name: "Agent: Claude Code" }).click();
     await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
-    const chip = page.getByRole("button", { name: "Read-only" });
+    const chip = page.getByRole("button", { name: "Mode: Manual. Change mode" });
     await chip.focus();
+    expect(await page.getByRole("button", { name: "Read-only" }).count()).toBe(0);
     await page.keyboard.press("ArrowDown");
     const menu = page.getByRole("menu");
     await menu.waitFor();

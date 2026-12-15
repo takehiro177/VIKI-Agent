@@ -325,7 +325,8 @@ test(
     fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }, WAIT));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Read-only" }, WAIT));
+    fireEvent.click(await screen.findByRole("button", { name: "Mode: Manual. Change mode" }, WAIT));
+    expect(screen.queryByText("Read-only")).toBeNull();
     const menu = within(screen.getByRole("menu"));
     expect(
       menu
@@ -336,7 +337,7 @@ test(
       expect(menu.getByText(name)).toBeTruthy();
     fireEvent.click(menu.getByText("Accept edits"));
     expect(socket.sent.some((item) => item.type === "session.open")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Read-only" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mode: Accept edits. Change mode" }));
     socket.controlStatus = "unknown";
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Allow vault edits" }));
     const sessionId = await waitFor(() => {
@@ -397,7 +398,8 @@ test(
         frame(sessionId, 4, "session.codex_vault_access", { enabled: false, active: false }),
       ),
     );
-    await screen.findByRole("button", { name: "Read-only" }, WAIT);
+    await screen.findByRole("button", { name: "Mode: Accept edits. Change mode" }, WAIT);
+    expect(screen.queryByText("Read-only")).toBeNull();
   },
   TEST_HANG_GUARD_MS,
 );
@@ -651,6 +653,17 @@ test.each(ENGINES)(
     expect(durable.submissions).toHaveLength(2);
     expect(second.socket.sent.filter((item) => item.type === "session.open")).toHaveLength(1);
 
+    if (!codex) {
+      fireEvent.click(await screen.findByRole("button", { name: /CLI default · medium/ }, WAIT));
+      fireEvent.click(within(screen.getByRole("menu")).getByText("GPT B"));
+      fireEvent.click(screen.getByRole("button", { name: /GPT B · medium/ }));
+      fireEvent.click(within(screen.getByRole("menu")).getByText("high"));
+      expect(
+        second.socket.sent.some(
+          (item) => item.type === "session.set_model" || item.type === "session.set_effort",
+        ),
+      ).toBe(false);
+    }
     nextChatMode(second.socket, "default");
     const submit = vi.spyOn(durable, "submitCommand");
     const handoff = await send(durable, "Continue with the revised meeting note", 3);
@@ -667,6 +680,8 @@ test.each(ENGINES)(
     );
     expect(handoffOpen).toBeDefined();
     expect(handoffOpen?.provider ?? "claude").toBe(codex ? "claude" : "codex");
+    if (!codex)
+      expect(handoffOpen).toMatchObject({ expected_model: "gpt-b", expected_effort: "high" });
   },
   TEST_HANG_GUARD_MS,
 );

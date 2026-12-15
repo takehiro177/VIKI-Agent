@@ -13,7 +13,7 @@
  * - The model list is fetched once per `chatKey` (not on every `refreshKey`/`refresh()`, to
  *   save the request); a failure, an empty list or no `models` function at all all settle the
  *   list as "none", which is what turns on the `NO_CATALOG_NOTE` fallback row below.
- * - `hold`/`commit` track at most one in-progress pick, independent of the read: `hold` only
+ * - `hold`/`commit` track one in-progress pick per editor, independent of the read: `hold` only
  *   moves the chip's own label (no request), `commit` is the one call that writes it.
  * - A Claude account held for a new chat ("default" or an account id; "" lets go of it) needs no
  *   landed read: no read reports one. `commit` sends it as `claude_account` with any held model
@@ -36,7 +36,7 @@ export interface PrestartChip {
   /** The Claude account held for the current chat key, or "" when none is. */
   account: string;
   holds(key: string): boolean;
-  commit(key: string): Promise<boolean>;
+  commit(key: string, targetId?: string): Promise<boolean>;
   refresh(): void;
   preview(key: string): { model: string | null } | null;
 }
@@ -47,6 +47,7 @@ export interface UsePrestartChipOptions {
   chatKey: string | null;
   enabled: boolean;
   refreshKey: unknown;
+  picks?: Map<string, Held>;
 }
 
 interface ReadSlot {
@@ -60,8 +61,7 @@ interface ListSlot {
   models: readonly ModelOption[];
 }
 
-interface Held {
-  key: string;
+export interface Held {
   model?: string;
   effort?: string;
   account?: string;
@@ -77,13 +77,15 @@ export function usePrestartChip({
   chatKey,
   enabled,
   refreshKey,
+  picks,
 }: UsePrestartChipOptions): PrestartChip {
   const connections = useContext(ModelConnectionsContext);
   const [readSlot, setReadSlot] = useState<ReadSlot | null>(null);
   const [listSlot, setListSlot] = useState<ListSlot | null>(null);
   const [nonce, setNonce] = useState(0);
   const [, bumpHeld] = useState(0);
-  const heldRef = useRef<Held | null>(null);
+  const localPicks = useRef(new Map<string, Held>());
+  const heldByEditor = picks ?? localPicks.current;
   const listSlotRef = useRef(listSlot);
   listSlotRef.current = listSlot;
 
@@ -148,11 +150,11 @@ export function usePrestartChip({
   }, [api]);
 
   const commit = useCallback(
-    async (key: string): Promise<boolean> => {
-      const held = heldRef.current;
-      if (!held || held.key !== key || !holdsSomething(held)) return true;
+    async (key: string, targetId = key): Promise<boolean> => {
+      const held = heldByEditor.get(key);
+      if (!held) return true;
       if (!api) {
-        heldRef.current = null;
+        heldByEditor.delete(key);
         return true;
       }
       const changes: PrefsChanges = {};
@@ -160,30 +162,33 @@ export function usePrestartChip({
       if (held.effort !== undefined) changes.effort = held.effort;
       if (held.account !== undefined) changes.claude_account = held.account;
       try {
-        const prefs = await api.save(key, changes);
-        heldRef.current = null;
+        const prefs = await api.save(targetId, changes);
+        // A switch gets a new destination on every attempt. Keep its picks on the
+        // draft until the message is accepted, even if opening the chat fails.
+        if (targetId !== key) return true;
+        heldByEditor.delete(key);
         setReadSlot({ key, prefs });
         return true;
       } catch {
-        heldRef.current = null;
+        if (targetId === key && heldByEditor.get(key) === held) heldByEditor.delete(key);
         refresh();
         return false;
       }
     },
-    [api, refresh],
+    [api, refresh, heldByEditor],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: api isn't read here either; same identity reason as refresh above.
-  const holds = useCallback((key: string): boolean => heldRef.current?.key === key, [api]);
+  const holds = useCallback((key: string): boolean => heldByEditor.has(key), [heldByEditor]);
 
   function hold(kind: "model" | "effort" | "account", value: string): void {
     if (chatKey === null) return;
-    const prior = heldRef.current?.key === chatKey ? heldRef.current : null;
+    const prior = heldByEditor.get(chatKey);
     if (kind === "account") {
-      const next: Held = { ...prior, key: chatKey };
+      const next: Held = { ...prior };
       if (value === "") delete next.account;
       else next.account = value;
-      heldRef.current = holdsSomething(next) ? next : null;
+      if (holdsSomething(next)) heldByEditor.set(chatKey, next);
+      else heldByEditor.delete(chatKey);
       bumpHeld((n) => n + 1);
       return;
     }
@@ -192,7 +197,7 @@ export function usePrestartChip({
     const priorModel = prior?.model;
     const priorEffort = prior?.effort;
     if (kind === "model" && priorModel === value) return;
-    const next: Held = { key: chatKey };
+    const next: Held = {};
     if (prior?.account !== undefined) next.account = prior.account;
     if (kind === "model") {
       if (priorEffort !== undefined) next.effort = priorEffort;
@@ -207,15 +212,16 @@ export function usePrestartChip({
       if (priorModel !== undefined) next.model = priorModel;
       if (value !== read.effort) next.effort = value;
     }
-    heldRef.current = holdsSomething(next) ? next : null;
-    bumpHeld((n) => n + 1); // heldRef is a plain ref: force the re-render that reads it
+    if (holdsSomething(next)) heldByEditor.set(chatKey, next);
+    else heldByEditor.delete(chatKey);
+    bumpHeld((n) => n + 1);
   }
 
   function currentChip(): PrestartChip["chip"] {
     if (!enabled || chatKey === null) return null;
     if (!readSlot || readSlot.key !== chatKey || readSlot.prefs === null) return null;
     if (!listSlot || listSlot.key !== chatKey) return null;
-    const held = heldRef.current?.key === chatKey ? heldRef.current : null;
+    const held = heldByEditor.get(chatKey);
     const read = readSlot.prefs;
     const model = held?.model ?? read.model ?? "default";
     const effort = held?.effort ?? read.effort;
@@ -235,12 +241,11 @@ export function usePrestartChip({
       listSlot?.key !== key
     )
       return null;
-    const held = heldRef.current?.key === key ? heldRef.current : null;
+    const held = heldByEditor.get(key);
     const model = held?.model ?? readSlot.prefs.model;
     return { model };
   }
 
-  const account =
-    (chatKey !== null && heldRef.current?.key === chatKey && heldRef.current.account) || "";
+  const account = (chatKey !== null && heldByEditor.get(chatKey)?.account) || "";
   return { chip: currentChip(), hold, account, holds, commit, refresh, preview };
 }

@@ -932,7 +932,7 @@ test("Claude Code and Codex send identical mode changes from the same menu", asy
   }
 });
 
-test("revoking Codex vault access during a turn immediately restores Read-only", async () => {
+test("revoking Codex vault access during a turn keeps the mode and immediately disables edits", async () => {
   const { page, vaultEdits } = await open(TOOLS, [], 0, true, true);
   try {
     await page.getByRole("button", { name: "Stop", exact: true }).waitFor();
@@ -942,7 +942,9 @@ test("revoking Codex vault access during a turn immediately restores Read-only",
     expect(await toggle.getAttribute("aria-checked")).toBe("true");
     await toggle.focus();
     await page.keyboard.press("Enter");
-    const restricted = page.getByRole("button", { name: "Read-only", exact: true });
+    const restricted = page
+      .getByRole("button", { name: "Mode: Manual. Change mode" })
+      .and(page.getByTitle("Codex commands run in a read-only sandbox."));
     await restricted.waitFor();
     expect(vaultEdits).toEqual([false]);
     await restricted.click();

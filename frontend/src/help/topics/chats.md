@@ -4,7 +4,9 @@ Start, answer and organize Claude Code and Codex conversations from the left sid
 
 ## Start a chat
 
-Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also `Ctrl`+`Shift`+`O`, or `⌘`+`Shift`+`O` on macOS). Choose **Claude Code** or **Codex** beside the message box. Choose a model from the agent's model menu. With more than one Claude account, use **Claude account for this chat** to pick one for a Claude Code chat.
+Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also `Ctrl`+`Shift`+`O`, or `⌘`+`Shift`+`O` on macOS). Each new session opens in its own tab. Switch back to a draft tab to finish its unsent message.
+
+Before sending your first message, choose **Claude Code** or **Codex** beside the message box. Open the model menu to choose a model and effort level. With more than one Claude account, use **Claude account for this chat** to pick one for a Claude Code chat.
 
 Use either agent in a vault, a trusted project or worktree, or without a folder. Both agents can use the folders you shared with the chat. Bots and routines use Claude Code.
 
@@ -16,7 +18,7 @@ VIKI Agent runs up to 30 sessions at once by default, including chats from eithe
 
 Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent completed exchanges with the selected agent in the same tab. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and the automatic spoken-answer request on voice messages. It drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
 
-A continuation keeps the same trusted folders and permission mode. If a folder has changed, VIKI checks the new selection before sending.
+Choose the new agent's model and effort before sending the follow-up. A continuation keeps the same trusted folders and permission mode. If a folder has changed, VIKI checks the new selection before sending.
 
 If Codex takes more than five seconds to return chat titles, the sidebar lists those conversations as **Codex chat**. You can still select one to open it.
 
@@ -40,7 +42,7 @@ Choose the chat's permission mode in the header, even before you send the first 
 
 Codex shows **Thinking** during a reasoning step and keeps an expandable **Thought** when Codex supplies a summary. Its tool rows identify reads, file listings, and searches when Codex recognizes the command. Expand a finished row to see the command and available output, the changed paths and diff, or the MCP result.
 
-A protected vault starts **Read-only** in each new Codex chat. To allow edits, open **Read-only**, check the mode, then select **Allow vault edits**. To stop a running turn and prevent further edits in this chat, open the mode menu and clear **Allow vault edits**. A chat with access turned off keeps that choice when you reopen it. Changing modes alone keeps access off.
+A protected vault starts with edits off in each new Codex chat. To allow edits, open the mode menu in the top right and select **Allow vault edits**. Clear **Allow vault edits** to stop a running turn and prevent further edits in this chat. A chat with access turned off keeps that choice when you reopen it. Changing modes alone keeps access off.
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, review the save, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 

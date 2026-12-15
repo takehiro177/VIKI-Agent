@@ -324,13 +324,15 @@ test.each(["ordinary", "protected", "existing_readonly"] as const)(
       );
     });
 
-    expect(screen.getByText(policy === "ordinary" ? "Manual" : "Read-only")).toBeTruthy();
+    expect(screen.queryByText("Read-only")).toBeNull();
     if (policy !== "ordinary") {
+      expect(screen.queryByRole("button", { name: /^Mode:/ })).toBeNull();
       expect(screen.queryByRole("button", { name: "Draft in vault" })).toBeNull();
       expect(createNote).not.toHaveBeenCalled();
       return;
     }
 
+    expect(screen.getByRole("button", { name: "Mode: Manual. Change mode" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Draft in vault" }));
     const path = screen.getByLabelText<HTMLInputElement>("Note path");
     expect(path.value).toBe("");
@@ -352,7 +354,7 @@ test.each(["ordinary", "protected", "existing_readonly"] as const)(
 );
 
 test.each([true, false])(
-  "Codex displays the negotiated vault edit access (%s)",
+  "Codex offers the mode menu when vault edits are available (%s)",
   async (enabled) => {
     const { shell } = workspaceShell({ policy: "ordinary", root_physical_id: "12:34" });
     const { socket } = await openChat({ shell, provider: "codex" });
@@ -372,7 +374,9 @@ test.each([true, false])(
       );
     });
 
-    expect(screen.getByText(enabled ? "Manual" : "Read-only")).toBeTruthy();
+    expect(screen.queryByText("Read-only")).toBeNull();
+    const mode = screen.queryByRole("button", { name: "Mode: Manual. Change mode" });
+    expect(Boolean(mode)).toBe(enabled);
   },
 );
 

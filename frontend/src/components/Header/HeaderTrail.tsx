@@ -26,12 +26,6 @@ interface CodexAccessControl {
   root?: string;
 }
 
-const CODEX_ACCESS = {
-  "read-only": ["codex.access.read_only", "codex.access.read_only_detail"],
-
-  "vault-edits-unavailable": ["codex.access.read_only", "codex.access.vault_edits_unavailable"],
-} as const;
-
 export interface ToolsToggle {
   historyOnly?: boolean;
   open: boolean;
@@ -90,15 +84,18 @@ export function HeaderTrail({
   // The CLI sometimes reports "manual" for the same choice `session.set_mode` sends as
   // "default"; folding it in here makes both the checkmark and the label fall out of one lookup.
   const current = mode === "manual" ? "default" : mode;
-  const vaultMode = codexAccess === "vault-edits";
-  const access = codexAccess && codexAccess !== "vault-edits" ? CODEX_ACCESS[codexAccess] : null;
   const items = MODE_ITEMS;
   const label = items.find((item) => item.value === current)?.label ?? mode;
-  const modeTitle = vaultMode
-    ? t(modeLocked ? "codex.access.vault_mode_locked" : "codex.access.vault_edits_detail")
-    : modeLocked
-      ? "Set by the bound profile"
-      : "Permission mode for this chat";
+  const modeTitle =
+    codexAccess === "vault-edits-unavailable"
+      ? t("codex.access.vault_edits_unavailable")
+      : codexAccess === "read-only"
+        ? t("codex.access.read_only_detail")
+        : codexAccess
+          ? t(modeLocked ? "codex.access.vault_mode_locked" : "codex.access.vault_edits_detail")
+          : modeLocked
+            ? "Set by the bound profile"
+            : "Permission mode for this chat";
   const findLabel = tools?.historyOnly
     ? "Send history"
     : `Find, select and export (${isMac() ? "⌘F" : "Ctrl+F"})`;
@@ -118,26 +115,18 @@ export function HeaderTrail({
           {running === 1 ? "1 subagent running" : `${running} subagents running`}
         </button>
       ) : null}
-      {access && !codexAccessControl ? (
-        <span className="mode-chip mode-chip-static" title={t(access[1])}>
-          {t(access[0])}
-        </span>
-      ) : access || (mode && onMode) ? (
+      {mode && onMode ? (
         <Dropdown.Root open={open} onOpenChange={setOpen}>
           <Dropdown.Trigger
             className="mode-chip"
-            disabled={!access && modeLocked && !codexAccessControl}
-            title={codexAccessControl?.root ?? (access ? t(access[1]) : modeTitle)}
-            aria-label={
-              access
-                ? undefined
-                : `Mode: ${label}. Change mode${host && codexAccessControl?.enabled ? ` · ${t("codex.access.host_enabled")}` : ""}`
-            }
+            disabled={modeLocked && !codexAccessControl}
+            title={codexAccessControl?.root ?? modeTitle}
+            aria-label={`Mode: ${label}. Change mode${host && codexAccessControl?.enabled ? ` · ${t("codex.access.host_enabled")}` : ""}`}
             onClick={() => {
               if (!open) setOpen(true);
             }}
           >
-            {access ? t(access[0]) : label}
+            {label}
             {host && codexAccessControl?.enabled ? ` · ${t("codex.access.host_enabled")}` : null}
             <span aria-hidden="true">▾</span>
           </Dropdown.Trigger>
@@ -148,38 +137,32 @@ export function HeaderTrail({
               align="end"
               sideOffset={6}
             >
-              {mode && onMode ? (
-                <>
-                  <Dropdown.Label className="lbl">
-                    {access && !host ? "Mode when vault edits are allowed" : "Mode"}
-                  </Dropdown.Label>
-                  {items.map((item) => (
-                    <Dropdown.Item
-                      key={item.value}
-                      disabled={modeLocked}
-                      className={`mi${item.value === current ? " on" : ""}`}
-                      onSelect={() => {
-                        if (item.value !== current) onMode?.(item.value);
-                      }}
-                    >
-                      <span className="chip-check">{item.value === current ? "✓" : ""}</span>
-                      <span className="chip-model-text">
-                        <span className="chip-model-label">{item.label}</span>
-                        <span className="d chip-model-desc">
-                          {codexAccess
-                            ? t(`codex.mode.${item.value}`)
-                            : item.descriptionKey
-                              ? t(item.descriptionKey)
-                              : item.description}
-                        </span>
-                      </span>
-                    </Dropdown.Item>
-                  ))}
-                </>
-              ) : null}
+              <Dropdown.Label className="lbl">Mode</Dropdown.Label>
+              {items.map((item) => (
+                <Dropdown.Item
+                  key={item.value}
+                  disabled={modeLocked}
+                  className={`mi${item.value === current ? " on" : ""}`}
+                  onSelect={() => {
+                    if (item.value !== current) onMode(item.value);
+                  }}
+                >
+                  <span className="chip-check">{item.value === current ? "✓" : ""}</span>
+                  <span className="chip-model-text">
+                    <span className="chip-model-label">{item.label}</span>
+                    <span className="d chip-model-desc">
+                      {codexAccess
+                        ? t(`codex.mode.${item.value}`)
+                        : item.descriptionKey
+                          ? t(item.descriptionKey)
+                          : item.description}
+                    </span>
+                  </span>
+                </Dropdown.Item>
+              ))}
               {codexAccessControl ? (
                 <>
-                  {mode && onMode ? <Dropdown.Separator className="sep" /> : null}
+                  <Dropdown.Separator className="sep" />
                   <Dropdown.CheckboxItem
                     className="mi"
                     checked={codexAccessControl.enabled}
