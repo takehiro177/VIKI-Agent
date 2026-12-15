@@ -28,6 +28,30 @@ function excerpt(value: string): string {
   return points.length > MAX_MESSAGE ? `${points.slice(0, MAX_MESSAGE - 1).join("")}…` : text;
 }
 
+// SessionRoots.context appends one line of path data after the optional handoff.
+// Only recognize the complete generated suffix. A partial quotation stays visible.
+function withoutFolderContext(text: string): string {
+  const start = "\nSelected projects for this conversation:\n";
+  const end = "\nNative permissions govern access to these folders.";
+  if (!text.endsWith(end)) return text;
+  const index = text.lastIndexOf(start);
+  if (index <= 0) return text;
+  try {
+    const folders = JSON.parse(text.slice(index + start.length, -end.length));
+    if (
+      typeof folders?.primary_cwd === "string" &&
+      Object.keys(folders).length === 2 &&
+      Array.isArray(folders.additional_folders) &&
+      folders.additional_folders.length &&
+      folders.additional_folders.every((path: unknown) => typeof path === "string")
+    )
+      return text.slice(0, index);
+  } catch {
+    return text;
+  }
+  return text;
+}
+
 /** Carry completed conversation text only. Keep quoted vault files on their original turn. */
 export function chatHandoff(source: SessionView, provider: ChatAgent): ChatContinuation | null {
   if (!source.generation || !canChangeAgent(source)) return null;
@@ -38,7 +62,9 @@ export function chatHandoff(source: SessionView, provider: ChatAgent): ChatConti
     if (!turn) continue;
     if (turn.status === "success" && !turn.steered && !turn.userCut && turn.user) {
       const prompt = withoutVoiceTag(
-        turn.user.command.startsWith("/") ? rejoinPrompt(turn.user) : turn.user.text,
+        turn.user.command.startsWith("/")
+          ? rejoinPrompt(turn.user)
+          : withoutFolderContext(turn.user.text),
       );
       const user = excerpt(
         prompt.includes("[vault excerpt]")
@@ -100,7 +126,7 @@ export function splitContinuation(text: string): { text: string; earlier?: Earli
   const index = text.lastIndexOf(MARKER);
   if (index <= 0) return { text };
   try {
-    const data: unknown = JSON.parse(text.slice(index + MARKER.length));
+    const data: unknown = JSON.parse(withoutFolderContext(text).slice(index + MARKER.length));
     if (
       !data ||
       typeof data !== "object" ||

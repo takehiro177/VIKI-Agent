@@ -33,7 +33,10 @@ interface CodexDraft {
 export function useAgentDrafts() {
   const [codex, setCodex] = useState<ReadonlyMap<string, CodexDraft>>(() => new Map());
 
-  function forget(key: string): void {
+  // Only an explicit mode follows a draft across agents. Model and effort belong to Codex.
+  const [modes, setModes] = useState<ReadonlyMap<string, string>>(() => new Map());
+
+  function forgetModel(key: string): void {
     setCodex((current) => {
       if (!current.has(key)) return current;
       const next = new Map(current);
@@ -44,11 +47,12 @@ export function useAgentDrafts() {
 
   return {
     codex,
+    modes,
     agent(key: string): ChatAgent {
       return codex.has(key) ? "codex" : "claude";
     },
     choose(key: string, agent: ChatAgent): void {
-      if (agent === "claude") forget(key);
+      if (agent === "claude") forgetModel(key);
       else
         setCodex((current) =>
           current.has(key) ? current : new Map(current).set(key, { model: null }),
@@ -64,13 +68,24 @@ export function useAgentDrafts() {
         });
       });
     },
+    mode(key: string, mode: string): void {
+      setModes((current) => new Map(current).set(key, mode));
+    },
     effort(key: string, effort: string): void {
       setCodex((current) => {
         const draft = current.get(key);
         return draft ? new Map(current).set(key, { ...draft, effort }) : current;
       });
     },
-    forget,
+    forget(key: string): void {
+      forgetModel(key);
+      setModes((current) => {
+        if (!current.has(key)) return current;
+        const next = new Map(current);
+        next.delete(key);
+        return next;
+      });
+    },
   };
 }
 
@@ -101,25 +116,18 @@ export function codexChoices(
 export type ContinuationPlace =
   | { kind: "vault" }
   | { kind: "project"; root: SessionRootJson }
-  | { kind: "unavailable" }
-  | { kind: "multiple_folders" };
+  | { kind: "unavailable" };
 
-/** A continuation keeps its source folder. Codex can work in one registered project root. */
+/** Keep the source's entire folder selection. The server rechecks it on send. */
 export function continuationPlace(
   view: SessionView,
   roots: RootsSnapshot,
   rootsTracked: boolean,
-  vaultSharesProject = false,
 ): ContinuationPlace {
   const root = roots.roots.get(view.sessionId);
-  if (
-    view.info?.additional_folders?.length ||
-    root?.additional_workspace_ids?.length ||
-    root?.additional_worktree_ids?.length
-  )
-    return { kind: "multiple_folders" };
+
   if (root) return { kind: "project", root };
   if (rootsTracked && !roots.rootsComplete) return { kind: "unavailable" };
-  if (vaultSharesProject) return { kind: "multiple_folders" };
+
   return { kind: "vault" };
 }

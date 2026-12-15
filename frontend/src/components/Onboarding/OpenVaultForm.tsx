@@ -66,7 +66,7 @@ export function OpenVaultForm({
 
   async function submit(reuseCommandId: boolean): Promise<void> {
     if (path === "") return;
-    if (!reuseCommandId) {
+    if (!reuseCommandId || lastAttemptPathRef.current !== path) {
       // Same reasoning as CreateVaultForm's submit: reuse the id when the user presses
       // Open/Enter again with the exact path that just failed ambiguously, so a resubmission
       // that never touched the labelled Retry button still replays instead of minting anew.

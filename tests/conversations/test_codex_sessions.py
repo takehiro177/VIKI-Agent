@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -210,6 +211,75 @@ def _history(ws: WebSocketTestSession, synced: dict[str, Any]) -> dict[str, Any]
     return history["data"]
 
 
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "auto", "plan"])
+@pytest.mark.parametrize("project", [True, False], ids=["project", "protected_vault"])
+def test_codex_uses_chat_default_and_keeps_the_choice_after_reopen(
+    tmp_path: Path, mode: str, project: bool
+) -> None:
+    rig = Rig(tmp_path)
+    rig.settings.patch(ident(), 0, {"chat.default_mode": mode})
+    sid = ident()
+    if project:
+        checkout = tmp_path / "project"
+        checkout.mkdir()
+        folder, _ = rig.workspaces.register_existing(ident(), str(checkout), kind="code")
+        rig.workspaces.set_policy(
+            ident(), folder.workspace_id, folder.policy_revision, "ordinary", []
+        )
+        rig.state.store.put_session_root(
+            {
+                "session_id": sid,
+                "workspace_id": folder.workspace_id,
+                "worktree_id": None,
+                "display_root": str(checkout),
+                "created_at": session.now_iso(),
+            }
+        )
+    else:
+        rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        assert opened["data"]["mode"] == mode
+        if not project:
+            assert opened["data"]["vault_access"] == {"enabled": False, "active": False}
+        other = "plan" if mode != "plan" else "acceptEdits"
+        changed = _mutate(ws, opened, "session.set_mode", mode=other)
+        assert changed[-1]["data"]["status"] == "applied"
+    with _client(rig) as client, authed(client) as ws:
+        assert _open(ws, sid, existing_only=True)["data"]["mode"] == other
+
+
+def test_codex_ignores_provider_defaults_and_reloads_the_app_setting(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
+    rig.state.set_defaults(replace(rig.state.defaults, mode="auto"))
+    with _client(rig) as client, authed(client) as ws:
+        first = _open(ws, ident(), provider="codex")
+        assert first["data"]["mode"] == "default"
+        rig.settings.patch(ident(), 0, {"chat.default_mode": "plan"})
+        assert _open(ws, ident(), provider="codex")["data"]["mode"] == "plan"
+        rig.settings.patch(ident(), 1, {"chat.default_mode": None})
+        assert _open(ws, ident(), provider="codex")["data"]["mode"] == "default"
+
+
+def test_existing_codex_vault_without_grant_requires_explicit_access(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
+    sid = ident()
+    rig.state.store.create_codex_session(
+        sid, draft_scope(rig.vault), None, session.now_iso(), mode="acceptEdits"
+    )
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, existing_only=True)
+        assert not opened["data"]["vault_access"]["enabled"]
+        assert opened["data"]["mode"] == "acceptEdits"
+        binding = rig.state.store.codex_session(sid)
+        assert binding is not None and binding["vault_write_identity"] is None
+        changed = _mutate(ws, opened, "session.set_vault_edits", allow=True)
+        assert changed[-1]["data"]["status"] == "applied"
+        assert any(f["type"] == "status" and f["data"]["mode"] == "acceptEdits" for f in changed)
+
+
 def test_protected_codex_opt_in_resumes_and_revokes_an_active_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -221,14 +291,20 @@ def test_protected_codex_opt_in_resumes_and_revokes_an_active_turn(
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
         assert opened["data"]["vault_access"] == {"enabled": False, "active": False}
+        assert opened["data"]["mode"] == "default"
         assert "host_access" not in opened["data"]
         assert _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"] == {
             "status": "rejected",
             "reason": "invalid_command",
         }
-        changed = _mutate(ws, opened, "session.set_vault_edits", allow=True)
+        changed = _mutate(ws, opened, "session.set_mode", mode="acceptEdits")
         assert changed[-1]["data"]["status"] == "applied"
-        assert changed[0]["data"] == {"enabled": True, "active": False}
+        assert changed[0]["data"]["mode"] == "acceptEdits"
+        binding = rig.state.store.codex_session(sid)
+        assert binding is not None and binding["vault_write_identity"] is None
+        grant = _mutate(ws, opened, "session.set_vault_edits", allow=True)
+        assert grant[-1]["data"]["status"] == "applied"
+        assert grant[0]["data"] == {"enabled": True, "active": False}
         started = _spawn(
             monkeypatch,
             [
@@ -247,7 +323,7 @@ def test_protected_codex_opt_in_resumes_and_revokes_an_active_turn(
         )
         frames = _mutate(ws, opened, "turn.send", text="Draft the note")
         assert frames[-1]["data"]["status"] == "applied"
-        assert frames[0]["data"]["mode"] == "vault-write"
+        assert frames[0]["data"]["mode"] == "acceptEdits"
 
     launch = started.children[0].process.replayer.seen[4]["params"]
     assert launch["sandbox"] == "workspace-write"
@@ -263,6 +339,7 @@ def test_protected_codex_opt_in_resumes_and_revokes_an_active_turn(
     with _client(rig) as client, authed(client) as ws:
         reopened = _open(ws, sid, existing_only=True)
         assert reopened["data"]["vault_access"] == {"enabled": True, "active": False}
+        assert reopened["data"]["mode"] == "acceptEdits"
         resumed = _spawn(
             monkeypatch,
             [
@@ -357,6 +434,17 @@ def test_codex_host_access_is_unavailable_in_read_only_and_chat_only(
         }
 
 
+def test_plan_without_note_admission_cannot_enable_host_access(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "ordinary", [])
+    rig.settings.patch(ident(), 0, {"chat.default_mode": "plan"})
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, ident(), provider="codex")
+        assert opened["data"]["mode"] == "plan"
+        change = _mutate(ws, opened, "session.set_host_access", allow=True)
+        assert change[-1]["data"] == {"status": "rejected", "reason": "invalid_command"}
+
+
 def test_ordinary_vault_host_grant_refuses_policy_changes_before_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -366,6 +454,10 @@ def test_ordinary_vault_host_grant_refuses_policy_changes_before_launch(
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, ident(), provider="codex")
         assert opened["data"]["host_access"] == {"root": None}
+        assert (
+            _mutate(ws, opened, "session.set_mode", mode="acceptEdits")[-1]["data"]["status"]
+            == "applied"
+        )
         changed = _mutate(ws, opened, "session.set_host_access", allow=True)
         assert changed[-2]["data"] == {"root": str(rig.vault)}
         assert changed[-1]["data"]["status"] == "applied"
@@ -384,6 +476,7 @@ def test_codex_window_revokes_pending_command_and_resumes_restricted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worktree: bool
 ) -> None:
     rig = Rig(tmp_path)
+    rig.settings.patch(ident(), 0, {"chat.default_mode": "acceptEdits"})
     project = tmp_path / "project"
     project.mkdir()
     folder, _ = rig.workspaces.register_existing(ident(), str(project), kind="code")
@@ -531,12 +624,15 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         vault_mode: str | None,
         check_vault: Callable[[], None] | None,
         check_host: object,
+        additional_roots: tuple[str, ...],
+        check_roots: object,
     ) -> FakeCodex:
         assert exe == tmp_path / "codex.exe"
         assert cwd == rig.vault and home == rig.data / "codex"
         assert not writable
         assert effort is None
-        assert vault_tools is not None
+        assert not additional_roots and callable(check_roots)
+        assert vault_tools is None
         assert vault_mode is None and check_vault is None
         assert check_host is None
         driver = FakeCodex(model, thread_id, save_thread, emit)
@@ -772,3 +868,40 @@ def test_codex_effort_follows_the_model_and_reopens_with_the_saved_choice(
         "gpt-y",
         "medium",
     )
+
+
+def test_multi_project_chat_keeps_modes_without_host_access(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    projects = []
+    for name in ("primary", "secondary"):
+        project = tmp_path / name
+        project.mkdir()
+        row, _ = rig.workspaces.register_existing(ident(), str(project), kind="code")
+        rig.workspaces.set_policy(ident(), row.workspace_id, row.policy_revision, "ordinary", [])
+        projects.append(row)
+    first, extra = projects
+    sid = ident()
+    rig.state.store.put_session_root(
+        {
+            "session_id": sid,
+            "workspace_id": first.workspace_id,
+            "worktree_id": None,
+            "display_root": first.root.display,
+            "created_at": session.now_iso(),
+            "additional_roots": [
+                {
+                    "workspace_id": extra.workspace_id,
+                    "display_root": extra.root.display,
+                    "physical_id": extra.root.physical_id,
+                }
+            ],
+        }
+    )
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        assert "host_access" not in opened["data"]
+        assert opened["data"]["mode"] == "default"
+        host = _mutate(ws, opened, "session.set_host_access", allow=True)
+        assert host[-1]["data"] == {"status": "rejected", "reason": "invalid_command"}
+        mode = _mutate(ws, opened, "session.set_mode", mode="acceptEdits")
+        assert mode[-1]["data"]["status"] == "applied"

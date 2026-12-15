@@ -324,7 +324,7 @@ test.each(["ordinary", "protected", "existing_readonly"] as const)(
       );
     });
 
-    expect(screen.getByText(policy === "ordinary" ? "Auto" : "Read-only")).toBeTruthy();
+    expect(screen.getByText(policy === "ordinary" ? "Manual" : "Read-only")).toBeTruthy();
     if (policy !== "ordinary") {
       expect(screen.queryByRole("button", { name: "Draft in vault" })).toBeNull();
       expect(createNote).not.toHaveBeenCalled();
@@ -392,8 +392,8 @@ test("Codex offers only supported note modes and follows the server's saved choi
   );
   fireEvent.click(screen.getByRole("button", { name: /^Mode: Plan/ }));
   const menu = within(screen.getByRole("menu"));
-  expect(menu.getAllByRole("menuitem")).toHaveLength(3);
-  expect(menu.queryByText("Accept edits")).toBeNull();
+  expect(menu.getAllByRole("menuitem")).toHaveLength(4);
+  expect(menu.getByText("Accept edits")).toBeTruthy();
   fireEvent.click(menu.getByText("Auto"));
   await waitFor(() =>
     expect(socket.sent).toContainEqual(

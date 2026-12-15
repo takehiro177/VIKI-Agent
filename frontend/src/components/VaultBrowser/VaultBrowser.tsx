@@ -2449,6 +2449,7 @@ export function VaultBrowser({
                         <button
                           type="button"
                           onClick={() => {
+                            if (draft?.mode === "create" && !confirmDiscard()) return;
                             setDraft({ mode: "edit", ref: note.ref, content: note.source });
                             setSaveState("idle");
                             setSaveMessage("");

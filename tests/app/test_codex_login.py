@@ -180,6 +180,7 @@ async def test_account_returns_cli_version_and_models_without_account_details(
         "state": "signed_out",
         "models": [],
         "login_pending": False,
+        "login_failed": False,
         "version": FakeRPC.version,
     }
     assert script.instances[0].closed.is_set()
@@ -200,6 +201,7 @@ async def test_account_returns_cli_version_and_models_without_account_details(
             }
         ],
         "login_pending": False,
+        "login_failed": False,
     }
     assert "account@example.com" not in response.text
     assert script.instances[1].closed.is_set()
@@ -211,6 +213,7 @@ async def test_account_returns_cli_version_and_models_without_account_details(
         "state": "missing",
         "models": [],
         "login_pending": False,
+        "login_failed": False,
         "version": None,
     }
     refusal = await window.post(LOGIN, headers=ORIGIN)
@@ -361,6 +364,40 @@ async def test_sign_in_opens_the_browser_and_waits_for_its_own_login_id(
     assert rpc.calls[0][1] == {"type": "chatgpt"}
     status = await window.get(STATUS, headers=BEARER)
     assert status.json()["state"] == "ready" and not status.json()["login_pending"]
+    assert status.json()["login_failed"] is False
+
+
+@pytest.mark.parametrize("failure", ["callback", "exit", "unconfirmed"])
+async def test_failed_reauthentication_is_visible_even_with_an_existing_account(
+    client: tuple[Script, CodexLogin, httpx.AsyncClient], failure: str
+) -> None:
+    script, _, window = client
+    script.signed_in = True
+    assert (await window.post(LOGIN, headers=ORIGIN)).json() == {"opened": True}
+    [rpc] = script.instances
+    if failure == "exit":
+        assert rpc.exited is not None
+        rpc.active = False
+        rpc.exited()
+    else:
+        assert rpc.notification is not None
+        script.signed_in = failure != "unconfirmed"
+        rpc.notification(
+            "account/login/completed",
+            {"loginId": LOGIN_ID, "success": failure == "unconfirmed", "error": "private detail"},
+        )
+    await asyncio.wait_for(rpc.closed.wait(), HANG_GUARD_S)
+    script.signed_in = True
+    status = await window.get(STATUS, headers=BEARER)
+    assert status.json()["state"] == "ready"
+    assert status.json()["login_pending"] is False
+    assert status.json()["login_failed"] is True
+    assert "private detail" not in status.text and LOGIN_ID not in status.text
+
+    script.fast_callback = True
+    assert (await window.post(LOGIN, headers=ORIGIN)).json() == {"opened": True}
+    await asyncio.wait_for(script.instances[-1].closed.wait(), HANG_GUARD_S)
+    assert (await window.get(STATUS, headers=BEARER)).json()["login_failed"] is False
 
 
 @pytest.mark.parametrize(
@@ -409,3 +446,4 @@ async def test_leaving_sign_in_closes_its_pending_process(
         ("account/login/start", {"type": "chatgpt"}),
         ("account/login/cancel", {"loginId": LOGIN_ID}),
     ]
+    assert (await window.get(STATUS, headers=BEARER)).json()["login_failed"] is (ends == "timeout")

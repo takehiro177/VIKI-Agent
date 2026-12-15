@@ -960,7 +960,9 @@ export function Conversation({
             <div className="steer-waiting-images">{`+${steer.images} images`}</div>
           ) : null}
           <div className="steer-waiting-caption">
-            Waiting — Claude reads this after its current step.
+            {(view.provider ?? view.info?.provider) === "codex"
+              ? "Waiting for Codex to accept your message."
+              : "Waiting — Claude reads this after its current step."}
           </div>
         </div>
       ))}

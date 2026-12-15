@@ -146,7 +146,7 @@ export const catalog = defineCatalog({
 
     "settings.key.chat_default_mode.label": "Default mode",
     "settings.key.chat_default_mode.desc":
-      "Choose when Claude Code asks for your approval in new chats.",
+      "Choose a permission mode for new Claude Code and Codex chats. Without a choice, Claude Code uses its own setting and Codex starts in Manual.",
     "settings.key.chat_default_effort.label": "Default effort",
     "settings.key.chat_default_effort.desc":
       "The model's reasoning effort in new chats: how much it thinks before answering.",

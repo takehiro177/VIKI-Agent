@@ -41,28 +41,34 @@ Codex sends the conversation and the results of its tools to the provider it sig
 By default, VIKI asks Codex to run commands with network access off and declines requests for elevated
 permissions. On start and resume, VIKI asks Codex to check the working folder's applicable
 `AGENTS.md` instructions. VIKI keeps the local Codex project configuration untrusted.
-**Project write** indicates a trusted project or worktree. **Read-only** means Codex has
-neither direct write access nor the note editor.
+If signing in again fails, VIKI shows a sign-in error. **Ready** can still refer to the previous account.
 
-New Codex chats in an ordinary writable vault start in **Auto**. VIKI allows Markdown
-note creation and exact text replacements without a prompt, with a review for hidden paths,
-`SKILL.md`, `memory/` and `system/memory/`. **Manual** requires **Allow once** for
-every change. In either mode VIKI checks the vault registration, write policy and expected
-file hash or absence before saving. **Plan** withholds the note editor. Codex commands
-stay read-only in all three modes. An approved Markdown skill save can create the missing folders for
-`.agents/skills/<name>/SKILL.md`. Skills that include scripts or other non-Markdown files need a
-separate installation step. **Draft in vault** on a Markdown code block still opens the New note
-editor for a manual save.
+Codex uses the mode chosen in **Settings › Chat › Default mode**. Without an explicit app
+setting it starts in **Manual**. Claude Code's local permission settings do not select a
+Codex mode. VIKI saves the choice with the chat. A mode change ends the current process
+between turns and clears any host access approval.
 
-In a registered protected vault, **Allow vault edits** opts a single Codex chat into direct
-edits. It starts off for new and existing chats. VIKI checks the bound vault's physical
-identity and registration and verifies the permissions Codex reports on start and resume.
-**Vault write** appears when the native workspace-write sandbox is active. The vault is the
-sole writable folder. Temporary write roots are excluded, command network access is off,
-and VIKI denies escalation. Codex applies edits directly under its native sandbox without a
-VIKI approval card or journal entry. VIKI's own Save and publication services continue to refuse
-protected vaults. Turning access off closes the Codex process, stops any ongoing turn in it,
-and returns the thread to read-only on the next send.
+In an ordinary vault with note editing enabled, **Accept edits** and **Auto** allow Markdown
+note creation and exact text replacements through VIKI. Hidden paths, `SKILL.md`, `memory/`
+and `system/memory/` require review. **Manual** requires **Allow once** for every edit.
+VIKI checks the registration, write policy and expected file hash or absence before saving.
+The shell stays read-only. Edits to shared projects from these chats need separate review.
+A skill save can create missing folders for `.agents/skills/<name>/SKILL.md`. Use
+**Draft in vault** on a Markdown block to review and save it in the note editor yourself.
+
+A new chat in a registered protected vault starts **Read-only**. **Allow vault edits**
+opts that chat into native file changes. VIKI checks the registration, physical identity and
+policy revision. Clearing the checkbox stops the current turn and revokes access. VIKI's
+note editor and publication services still refuse to write to protected vaults.
+
+In a trusted project, a ready worktree or an opted-in protected vault, **Manual** keeps
+the shell read-only. Review the file paths and full proposal in the chat before choosing
+**Allow once** or **Deny**. The approval receipt keeps the target and decision. Codex
+maintains its own history. **Accept edits** and **Auto** both use the same Codex sandbox.
+The approved folder and the trusted folders selected for the chat can receive changes.
+VIKI rechecks the selection before dispatch. Temporary write roots are excluded and network
+access for commands is off. Codex makes these changes directly outside VIKI's note journal.
+**Plan** disables edits, the note tool and host approval.
 
 **Ask for host access** lets Codex request approval for a command in a registered ordinary vault,
 trusted project or ready worktree. VIKI confirms the folder and its trust and asks Codex to use

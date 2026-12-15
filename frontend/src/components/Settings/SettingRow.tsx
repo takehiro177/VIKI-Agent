@@ -246,18 +246,25 @@ export function SettingRow({
     }
     // enum and an unbounded number are both a closed list, so both are a <select>; the number
     // key's values come back through `allowed`, which is what keeps `1` a number rather than "1".
-    const allowed = options ?? spec.allowed ?? [];
+    const values = options ?? spec.allowed ?? [];
+    const chatMode = settingKey === "chat.default_mode";
+    // Claude Code reports the same mode under two names. Keep the original stored spelling
+    // until the user changes the setting. An inherited Claude mode applies only to Claude.
+    const aliases = chatMode && values.includes("default") && values.includes("manual");
+    const allowed = aliases ? values.filter((item) => item !== "manual") : values;
+    const selected =
+      chatMode && source !== "setting" ? null : aliases && value === "manual" ? "default" : value;
     // A stored value the list no longer offers stays visible, but cannot be chosen again.
     const outsider =
-      value !== null &&
-      value !== undefined &&
-      !allowed.some((candidate) => String(candidate) === String(value));
+      selected !== null &&
+      selected !== undefined &&
+      !allowed.some((candidate) => String(candidate) === String(selected));
     const inheritable = spec.default === null;
     return (
       <select
         {...controlProps}
         className="settings-select"
-        value={value === null || value === undefined ? "" : String(value)}
+        value={selected === null || selected === undefined ? "" : String(selected)}
         onChange={(event) => {
           const index = allowed.findIndex((candidate) => String(candidate) === event.target.value);
           send(index < 0 ? null : allowed[index]);
@@ -278,7 +285,10 @@ export function SettingRow({
           </option>
         )}
         {allowed.map((candidate) => {
-          const label = valueLabel(settingKey, candidate);
+          const label = valueLabel(
+            settingKey,
+            aliases && candidate === "default" ? "manual" : candidate,
+          );
           // A value with no catalog row is shown as the raw token in mono, so it reads
           // as a wire value rather than as copy somebody wrote.
           return (

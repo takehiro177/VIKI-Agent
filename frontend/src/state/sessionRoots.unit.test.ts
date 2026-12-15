@@ -168,7 +168,7 @@ test("noteRoot at capacity cannot expand the map or grant missing-root fallback"
   expect(result.current.rootsComplete).toBe(true);
 });
 
-test("a failed refresh keeps the snapshot and rethrows", async () => {
+test("a failed refresh keeps known roots but suspends the vault fallback until recovery", async () => {
   const { result } = renderHook(() => useRoots());
   await act(() => refreshRoots(api([root()], [tree()])));
   const failing = {
@@ -177,7 +177,14 @@ test("a failed refresh keeps the snapshot and rethrows", async () => {
       throw new Error("boom");
     }),
   } as unknown as RootsApi;
-  await expect(refreshRoots(failing)).rejects.toThrow("boom");
+  await act(async () => {
+    await expect(refreshRoots(failing)).rejects.toThrow("boom");
+  });
+  expect(result.current.rootsComplete).toBe(false);
+  expect(result.current.roots.get(S)).toEqual(root());
+  expect(result.current.worktrees).toEqual([tree()]);
+  await act(() => refreshRoots(api([root()], [tree()])));
+  expect(result.current.rootsComplete).toBe(true);
   expect(result.current.roots.get(S)).toEqual(root());
   expect(result.current.worktrees).toEqual([tree()]);
 });

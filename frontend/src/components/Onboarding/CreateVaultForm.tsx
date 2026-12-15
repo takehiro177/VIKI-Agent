@@ -94,16 +94,7 @@ export function CreateVaultForm({
   const [submitting, setSubmitting] = useState(false);
   const [createdFiles, setCreatedFiles] = useState<string[] | null>(null);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
-  const commandIdRef = useRef(crypto.randomUUID());
-  // The last submitted attempt, kept so a same-input resubmission after an ambiguous failure
-  // reuses its command_id instead of minting a fresh one the backend cannot replay against.
-  const lastAttemptRef = useRef<{
-    name: string;
-    parent: string;
-    folder: string;
-    portable: boolean;
-    template: StarterTemplate;
-  } | null>(null);
+  const lastAttemptRef = useRef<{ commandId: string; input: CreateVaultInput } | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Read inside applySuggestion's `.then`, not the state the render that scheduled it closed
   // over: typing into parent/folder while a suggestion request is in flight must win, whichever
@@ -156,26 +147,7 @@ export function CreateVaultForm({
     applySuggestion(name);
   }
 
-  async function submit(reuseCommandId: boolean): Promise<void> {
-    if (!reuseCommandId) {
-      // A retryable form-level refusal (5xx/timeout/network/408, or 429) does not tell us
-      // whether the write landed. If the user presses Create/Enter again with the exact input
-      // that just failed, treat it as the SAME attempt so the backend can replay it — the same
-      // guarantee the dedicated Retry button gives, without depending on the user finding that
-      // button instead of the one they already know. Any edit since the failure means a
-      // different attempt, so it still gets a fresh id.
-      const last = lastAttemptRef.current;
-      const sameAsFailedAttempt =
-        refusal?.kind === "form" &&
-        refusal.retryable &&
-        last !== null &&
-        last.name === name &&
-        last.parent === parent &&
-        last.folder === folder &&
-        last.portable === portable &&
-        last.template === template;
-      if (!sameAsFailedAttempt) commandIdRef.current = crypto.randomUUID();
-    }
+  async function submit(): Promise<void> {
     setSubmitting(true);
     setRefusal(null);
     setCancelError(null);
@@ -186,8 +158,20 @@ export function CreateVaultForm({
       portable_metadata: template === "viki" || portable,
       template,
     };
+    // The server may already have reserved or created the folder. Retry, Create and Enter
+    // can replay that command only while all its inputs still match.
+    const last = lastAttemptRef.current;
+    const sameAsFailedAttempt =
+      retryLocked &&
+      last !== null &&
+      last.input.name === input.name &&
+      last.input.parent === input.parent &&
+      last.input.folder === input.folder &&
+      last.input.portable_metadata === input.portable_metadata &&
+      last.input.template === input.template;
+    const commandId = sameAsFailedAttempt ? last.commandId : crypto.randomUUID();
     try {
-      const result = await api.createVault(commandIdRef.current, input);
+      const result = await api.createVault(commandId, input);
       setCreatedFiles(result.created_files);
       setWorkspaceId(result.workspace.workspace_id);
       select.run(result.workspace.workspace_id);
@@ -195,7 +179,7 @@ export function CreateVaultForm({
     } catch (error) {
       const shellError =
         error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable");
-      lastAttemptRef.current = { name, parent, folder, portable, template };
+      lastAttemptRef.current = { commandId, input };
       setRefusal(classify(shellError, parent, folder));
     } finally {
       setSubmitting(false);
@@ -321,7 +305,7 @@ export function CreateVaultForm({
           onKeyDown={(event) => {
             if (event.key !== "Enter" || isComposingKeydown(event)) return;
             event.preventDefault();
-            void submit(false);
+            void submit();
           }}
         />
         {refusal?.kind === "field" && refusal.field === "name" ? (
@@ -339,7 +323,7 @@ export function CreateVaultForm({
           parentDirtyRef.current = true;
           setParent(value);
         }}
-        onEnter={() => void submit(false)}
+        onEnter={() => void submit()}
         browse
         disabled={submitting}
       />
@@ -351,7 +335,7 @@ export function CreateVaultForm({
           folderDirtyRef.current = true;
           setFolder(value);
         }}
-        onEnter={() => void submit(false)}
+        onEnter={() => void submit()}
         error={
           refusal?.kind === "field" && refusal.field === "folder" ? refusal.message : undefined
         }
@@ -392,7 +376,7 @@ export function CreateVaultForm({
             aria-disabled={submitting}
             onClick={() => {
               if (submitting) return;
-              void submit(true);
+              void submit();
             }}
           >
             {t("common.button.retry")}
@@ -430,7 +414,7 @@ export function CreateVaultForm({
               aria-disabled={submitting}
               onClick={() => {
                 if (submitting) return;
-                void submit(true);
+                void submit();
               }}
             >
               {t("common.button.retry")}
@@ -445,7 +429,7 @@ export function CreateVaultForm({
         aria-disabled={submitting || name === ""}
         onClick={() => {
           if (submitting || name === "") return;
-          void submit(false);
+          void submit();
         }}
       >
         {t("onboarding.create.submit")}

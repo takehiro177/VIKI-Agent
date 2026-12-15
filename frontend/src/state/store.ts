@@ -144,7 +144,11 @@ export class AppStore {
               ...(message.data.host_access ? { codexHostAccess: message.data.host_access } : {}),
             }
           : {}),
-        ...(message.data.mode ? { mode: message.data.mode } : {}),
+        ...(message.data.mode
+          ? { mode: message.data.mode }
+          : message.data.vault_access?.enabled === false
+            ? { mode: "read-only" }
+            : {}),
         seq: message.seq,
         synced: true,
       });

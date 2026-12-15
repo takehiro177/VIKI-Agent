@@ -1446,6 +1446,15 @@ class SettingsService:
             model=model if isinstance(model, str) else provider.model,
         )
 
+    def codex_mode(self) -> str:
+        """Only VIKI's explicit chat setting applies outside Claude Code."""
+        try:
+            document = self.import_snapshot()
+        except SettingsError:
+            return "default"
+        mode = None if document.read_only else _override(document.values, "chat.default_mode")
+        return mode if isinstance(mode, str) else "default"
+
     def native_chat_model(self, model: str | None) -> str | None:
         """Profiles inherit native defaults; endpoint defaults apply to ordinary chats."""
         if model is None or not model.startswith("viki-llm/"):

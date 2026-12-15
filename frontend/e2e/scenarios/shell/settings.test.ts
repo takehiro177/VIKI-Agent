@@ -51,7 +51,7 @@ async function openApp(): Promise<Page> {
 
 /** Ctrl+, is the shortcut the app menu's own row documents; using it exercises both. */
 async function openSettings(page: Page): Promise<void> {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
 }
 
@@ -155,7 +155,7 @@ test("locations render and an export lands where it was asked to", async () => {
   mkdirSync(EXPORTS, { recursive: true });
   const page = await openApp();
 
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
   await page.keyboard.press("Escape");
   await page.locator(".rail-footer").getByRole("button", { name: "App menu" }).click();

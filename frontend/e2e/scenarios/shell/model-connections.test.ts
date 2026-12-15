@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 
 async function providers(page: Page) {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
   await page.getByRole("tab", { name: "Providers", exact: true }).click();
   const advanced = page.locator(".llm-advanced");
@@ -82,7 +82,7 @@ test("Magpie choices save through VIKI without direct fields or an automatic def
     });
     await page.goto(appUrl(server.port));
     await page.waitForSelector('[data-region="shell"]');
-    await page.keyboard.press("Control+Comma");
+    await page.keyboard.press("ControlOrMeta+Comma");
     await page.waitForSelector('[data-region="settings"]');
     await page.getByRole("tab", { name: "Providers", exact: true }).click();
     expect(await page.locator(".llm-advanced").getAttribute("open")).toBeNull();
@@ -131,7 +131,7 @@ test("Magpie choices save through VIKI without direct fields or an automatic def
     await row.getByText("Default for new chats", { exact: true }).waitFor();
     await page.reload();
     await page.waitForSelector('[data-region="shell"]');
-    await page.keyboard.press("Control+Comma");
+    await page.keyboard.press("ControlOrMeta+Comma");
     await page.waitForSelector('[data-region="settings"]');
     await page.getByRole("tab", { name: "Providers", exact: true }).click();
     await page.locator(".llm-current").getByText("Magpie · __proto__", { exact: true }).waitFor();

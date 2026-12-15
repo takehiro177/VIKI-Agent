@@ -354,6 +354,7 @@ export interface PermissionRequestedData {
   plan: string;
   vault_edit?: VaultEditPreview;
   host_command?: string;
+  file_change?: string;
 }
 export interface VaultEditPreview {
   old_text: string | null;

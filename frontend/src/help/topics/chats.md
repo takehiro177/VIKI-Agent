@@ -6,7 +6,7 @@ Start, answer and organize Claude Code and Codex conversations from the left sid
 
 Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also `Ctrl`+`Shift`+`O`, or `⌘`+`Shift`+`O` on macOS). Choose **Claude Code** or **Codex** beside the message box. Choose a model from the agent's model menu. With more than one Claude account, use **Claude account for this chat** to pick one for a Claude Code chat.
 
-Use either agent in a vault, a trusted project or worktree, or without a folder. A Codex project chat uses a single trusted folder. Bots and routines use Claude Code.
+Use either agent in a vault, a trusted project or worktree, or without a folder. Both agents can use the folders you shared with the chat. Bots and routines use Claude Code.
 
 The controls move below the message box when space is tight. After closing the last tab, send a message to start a separate chat or reopen the original from the sidebar.
 
@@ -16,7 +16,7 @@ VIKI Agent runs up to 30 sessions at once by default, including chats from eithe
 
 Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent completed exchanges with the selected agent in the same tab. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and the automatic spoken-answer request on voice messages. It drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
 
-A continuation keeps the same project or worktree. If VIKI can’t confirm the folder or the chat spans several projects, the agent menu explains why switching is unavailable.
+A continuation keeps the same trusted folders and permission mode. If a folder has changed, VIKI checks the new selection before sending.
 
 If Codex takes more than five seconds to return chat titles, the sidebar lists those conversations as **Codex chat**. You can still select one to open it.
 
@@ -26,7 +26,7 @@ Open **Connectors** to see this chat's MCP servers and skills. Expand a server t
 
 Type a message and press `Enter`. Press `Shift`+`Enter` for a new line or `↑` in an empty box to recall your last message. Both agents accept text and reviewed vault excerpts. In a Claude Code chat, type `/` to choose a command or skill, or paste or drop an image onto the chat bar.
 
-Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, send the next message after the reply finishes or you stop it. After an error, a stop or a restart, check **Send history** before sending again.
+Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, press **Steer** or Enter to send text to the running reply. Select **MCP** to open **Connectors**, then use **Browse Skills** to search enabled skills by name, description or source. After an error, a stop or a restart, check **Send history** before sending again.
 
 Open the search button in the chat header and expand **Send history** to check delivery or recover the message text. Restoring text opens it in a new message box.
 
@@ -36,11 +36,11 @@ Choose the plus button, drop a file or paste it. Select **Insert into message** 
 
 ## Review changes and check usage
 
-Expand a tool group to inspect the agent's activity. New Codex chats in an ordinary writable vault start in **Auto**, which saves ordinary notes without a prompt. Choose **Manual** to review every change or **Plan** to turn off note edits. When the chat asks for permission, check the path and proposed text, then choose **Allow once** or **Deny**.
+Choose the chat's permission mode in the header, even before you send the first message. If you switch agents while drafting, the mode you chose stays with your draft. Both agents start from **Settings** › **Chat** › **Default mode** in a writable folder. Choose **Manual** to review edits, **Accept edits** to allow edits in approved folders, **Auto** to let the agent handle routine actions or **Plan** to keep files unchanged. VIKI remembers the mode for this chat. When a permission card appears, check the path and proposed text, then choose **Allow once** or **Deny**.
 
 Codex shows **Thinking** during a reasoning step and keeps an expandable **Thought** when Codex supplies a summary. Its tool rows identify reads, file listings, and searches when Codex recognizes the command. Expand a finished row to see the command and available output, the changed paths and diff, or the MCP result.
 
-In a registered protected vault, open the Codex chat's **Read-only** chip and select **Allow vault edits**. Send a message to activate native write access. The chip shows **Vault write** when Codex is running with access to edit files there directly. The choice is saved for this chat. Clear it to stop any running turn and make the next one read-only.
+A protected vault starts **Read-only** in each new Codex chat. To allow edits, open **Read-only**, check the mode, then select **Allow vault edits**. To stop a running turn and prevent further edits in this chat, open the mode menu and clear **Allow vault edits**. A chat with access turned off keeps that choice when you reopen it. Changing modes alone keeps access off.
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, review the save, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 

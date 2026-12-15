@@ -45,7 +45,7 @@ async function openApp(options: PageOptions = {}): Promise<Page> {
 /** Ctrl+, is the shortcut the app menu's own row documents (`e2e/scenarios/shell/settings.test.ts`'s own
  * pattern), then the Appearance tab. */
 async function openAppearance(page: Page): Promise<void> {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
   await page.getByRole("tab", { name: /Appearance/ }).click();
 }
@@ -76,7 +76,7 @@ async function closeSettings(page: Page): Promise<void> {
 /** Ctrl+, alone: Settings opens on its own default landing tab (General), which is where the
  * identity avatar fields live. */
 async function openSettings(page: Page): Promise<void> {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
 }
 

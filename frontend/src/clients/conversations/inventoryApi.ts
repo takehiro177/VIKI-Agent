@@ -47,11 +47,17 @@ interface AgentRow {
   source: string;
 }
 
+export interface SkillDetails {
+  partial: boolean;
+  rows: { name: string; description: string | null; scope: string | null }[];
+}
+
 export interface ToolInventory {
   observed_at: string | null;
   mcp_servers: McpServerRow[] | null;
   mcp_tools: McpToolRow[] | null;
   skills: string[] | null;
+  skill_details?: SkillDetails;
   memory_files: MemoryFileRow[] | null;
   system_tools: string[] | null;
   agents: AgentRow[] | null;
@@ -168,10 +174,30 @@ function rowList<T>(value: unknown, max: number, row: (item: unknown) => item is
   return Array.isArray(value) && value.length <= max && value.every((item) => row(item));
 }
 
+function validSkillDetails(value: unknown): boolean {
+  return (
+    exact(value, ["partial", "rows"]) &&
+    typeof value.partial === "boolean" &&
+    Array.isArray(value.rows) &&
+    value.rows.length <= MAX_ENTRIES &&
+    value.rows.every(
+      (row) =>
+        exact(row, ["name", "description", "scope"]) &&
+        text(row.name) &&
+        nullableText(row.description) &&
+        nullableText(row.scope),
+    )
+  );
+}
+
 function parseInventory(value: unknown): ToolInventory | null {
+  if (!object(value)) return null;
+  const details = "skill_details" in value;
   if (
+    (details && !validSkillDetails(value.skill_details)) ||
     !exact(value, [
       "observed_at",
+      ...(details ? ["skill_details"] : []),
       "mcp_servers",
       "mcp_tools",
       "skills",

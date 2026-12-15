@@ -93,10 +93,9 @@ On the next <strong>Send</strong>, VIKI passes up to six recent completed exchan
 to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
 VIKI leaves out attached vault excerpts and drops the oldest exchanges first if space runs
 short. If even the most recent exchange will not fit, shorten your new message.
-In a writable vault, switching from Claude Code&#x27;s <strong>Accept edits</strong> to Codex starts in <strong>Manual</strong>.
-The first message after a switch must be plain text. Finish the active turn and handle any
-pending approvals before switching. Both agents must use the same vault or single project
-checkout. Each keeps its own native history. Bots, profiles, and routine runs use Claude Code.</p>
+Switching agents keeps the permission mode and the same trusted folders. Finish the active
+turn and handle pending approvals first. Use plain text for the first message after a switch.
+Each agent keeps its own native history. Bots, profiles and routine runs use Claude Code.</p>
 <h3 id="send-a-message">Send a message</h3>
 <ul>
 <li>Type a message and press <code>Enter</code>. Use <code>Shift</code>+<code>Enter</code> for a new line.</li>
@@ -112,23 +111,23 @@ its steps and results. For all keyboard shortcuts, press <code>?</code> outside 
 <h3 id="permission-mode-and-running-agents">Permission mode and running agents</h3>
 <p>The chat header shows the controls for the selected agent.</p>
 <ul>
-<li><strong>Switching modes:</strong> choose <strong>Manual</strong>, <strong>Accept edits</strong>, <strong>Auto</strong> or <strong>Plan</strong> from the header to
-switch a running Claude Code chat. The header changes once Claude Code confirms the switch.</li>
+<li>Choose <strong>Manual</strong>, <strong>Accept edits</strong>, <strong>Auto</strong> or <strong>Plan</strong> in the header. Both agents
+use the mode you choose in <strong>Settings</strong> › <strong>Chat</strong> › <strong>Default mode</strong>. Without a saved
+choice, Codex starts in <strong>Manual</strong> and Claude Code uses its own settings.</li>
 <li><strong>Profile chats:</strong> a profile chat keeps the mode its profile sets.</li>
 <li><strong>Running agents:</strong> while a Claude Code chat&#x27;s agents run, its header shows how many. Select
 that to see their runs in the VIKI panel.</li>
-<li>New Codex chats in an ordinary writable vault start in <strong>Auto</strong>. Change the mode between
-turns. <strong>Manual</strong> asks you to review each note change. <strong>Plan</strong> lets Codex investigate and
-propose a plan with the note editor disabled. Reopening the chat keeps its saved mode.</li>
-<li><strong>Read-only</strong> means Codex has read-only access. <strong>Vault write</strong> and <strong>Project write</strong> mean
-native write access is active in that protected vault or trusted project or worktree.
-<strong>Host approval</strong> appears when Codex can ask to run a command with your account’s access.</li>
+<li>Change Codex modes between turns. <strong>Manual</strong> asks for approval. In trusted projects and
+protected vaults you explicitly enable, <strong>Accept edits</strong> and <strong>Auto</strong> allow sandboxed writes in the
+selected folders. <strong>Plan</strong> disables writes. The chat remembers your choice when you reopen it.</li>
+<li><strong>Read-only</strong> indicates that the current chat has no write access. <strong>Host approval</strong> appears
+when Codex can ask to run a command with your account’s access.</li>
 </ul>
 <h3 id="review-a-codex-vault-edit">Review a Codex vault edit</h3>
-<p>Ask Codex to create or edit a Markdown note in an ordinary writable vault. <strong>Auto</strong> saves
+<p>In an ordinary vault with the note editor, ask Codex to create or edit a Markdown note. <strong>Auto</strong> and <strong>Accept edits</strong> save
 ordinary notes directly through VIKI. It still asks you to review skills, hidden paths and
 memory files. <strong>Manual</strong> shows a card with the exact path and text for every note change.
-Choose <strong>Allow once</strong> to save that change or <strong>Deny</strong> to decline it. In either mode VIKI
+Choose <strong>Allow once</strong> to save that change or <strong>Deny</strong> to decline it. In each mode VIKI
 checks that the file has not changed on disk since the edit was prepared. Codex&#x27;s shell
 commands stay read-only.</p>
 <p>To install a Markdown project skill, ask Codex to save <code>.agents/skills/&lt;name&gt;/SKILL.md</code> and
@@ -136,12 +135,12 @@ review the save. Mention <code>$&lt;name&gt;</code> in a Codex message to use th
 or other non-Markdown files needs a separate installation step. For a manual save, select
 <strong>Draft in vault</strong> on a Markdown code block and review it in the New note editor.</p>
 <h3 id="let-codex-edit-a-protected-vault">Let Codex edit a protected vault</h3>
-<p>In a Codex chat in your registered protected vault, open the <strong>Read-only</strong> chip in the header
-and choose <strong>Allow vault edits</strong>. Send the next message to start Codex with write access to that
-vault. Once Codex confirms the sandbox, the header shows <strong>Vault write</strong>. Codex can create and
-edit files directly, without a VIKI review card. The choice is saved for this chat and starts
-off for other chats. To revoke it, open the chip and clear <strong>Allow vault edits</strong>. This stops
-any running turn and the next message resumes the chat read-only.</p>
+<p>Each new Codex chat in a registered protected vault starts <strong>Read-only</strong>. Open the menu,
+check the permission mode and select <strong>Allow vault edits</strong> for this chat. Choosing a mode
+alone keeps the vault read-only. Clear the checkbox to stop a turn and prevent further edits.
+The chat keeps your choice when you reopen it. VIKI verifies the registered vault before
+starting a new turn. A handoff into a new Codex chat needs its own opt-in. A handoff from
+a read-only protected Codex chat opens Claude Code in <strong>Plan</strong>.</p>
 <h3 id="approve-a-codex-host-command">Approve a Codex host command</h3>
 <p>In an ordinary registered vault, trusted project or ready worktree, open the Codex permission
 chip and select <strong>Ask for host access</strong>. Send the task, then review the working folder and
@@ -151,12 +150,12 @@ OS account&#x27;s GitHub sign-in, remote Git, Docker and development services.</
 on the next send. The choice lasts while the chat is open. In a writable vault, your saved note mode returns.
 Choose <strong>Manual</strong> to review individual note saves.</p>
 <h3 id="send-while-a-reply-runs">Send while a reply runs</h3>
-<p>In a Claude Code chat, <strong>Steer</strong> sends a message while a reply is running. It waits until
-Claude Code reads it after the current step, then shows as yours. In a Codex chat, wait for the
-reply to finish or use <strong>Stop</strong>, then send the next message.</p>
+<p>Use <strong>Steer</strong> or Enter to add a message to a running reply. Codex accepts a text follow-up
+for the active turn. If it arrives too late, check the draft and send history before retrying.
+Claude Code reads a waiting message after the current step.</p>
 <ul>
-<li>Up to 8 messages can wait this way.</li>
-<li>If one is still waiting when you choose <strong>Stop</strong>, it runs next.</li>
+<li>Claude Code can hold up to eight waiting messages.</li>
+<li>A Claude Code message still waiting when you choose <strong>Stop</strong> runs next.</li>
 </ul>
 <p>These messages are not steered. Each stays in the box, with a note to send it when the reply ends:</p>
 <ul>
@@ -426,9 +425,9 @@ first when they were shortened to fit.</p>
 <p>Approving a note or skill proposal creates a chat draft asking VIKI to apply the change.</p>
 <p>Retros run in a chat: ask VIKI for <code>/retro</code> and answer its proposals there.</p>
 <h3 id="mcp-servers">MCP servers</h3>
-<p>In <strong>Connectors</strong>, expand an MCP server to see the tool names it reports. You can also
-see the skills available to this chat. For Codex, this is a read-only view of the current
-thread and folder. Missing inventory appears as unavailable.</p>
+<p>In <strong>Connectors</strong>, expand an MCP server to see the tool names it reports. Choose <strong>Browse
+Skills</strong> to search the skills available to this chat. In a Codex chat, the <strong>MCP</strong> button
+opens this panel. VIKI marks missing inventory as unavailable.</p>
 <p>In a Claude Code chat, the chat bar&#x27;s <strong>MCP</strong> button opens the <strong>MCP servers</strong> dialog for the current chat. The dialog
 opens above the chat bar; press <strong>Esc</strong> or click outside it to close it.</p>
 <ul class="label-list">

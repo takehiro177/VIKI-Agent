@@ -688,7 +688,17 @@ export function Composer({
         focus instanceof Element &&
         slot?.contains(focus) &&
         focus.closest(".draft-recovery, .local-drafts, .draft-conflict");
-      if (followBottom && slot && !panelFocused) slot.scrollTop = slot.scrollHeight;
+      if (followBottom && slot && !panelFocused) {
+        slot.scrollTop = slot.scrollHeight;
+        // A late status row can grow below the focused field after the browser exposed it.
+        // Following the bottom can then scroll the field out of a short pane.
+        if (focus instanceof HTMLElement && slot.contains(focus) && focus.closest(".composer")) {
+          const control = focus.getBoundingClientRect();
+          const clip = slot.getBoundingClientRect();
+          if (control.top < clip.top || control.bottom > clip.bottom)
+            focus.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+        }
+      }
     };
     let width = el.clientWidth;
     let targets = new Set<Element>();
@@ -889,7 +899,7 @@ export function Composer({
     if (event.key === "Enter" && !event.shiftKey) {
       if (isComposingEvent(event)) return; // the IME's own Enter closes its candidate window
       event.preventDefault();
-      void attemptSend();
+      if (!event.repeat) void attemptSend();
       return;
     }
     if (event.key === "Escape") {
@@ -1128,7 +1138,7 @@ export function Composer({
                     type="button"
                     className="composer-steer"
                     aria-label="Steer"
-                    title="Sends this now. Claude reads it after its current step."
+                    title="Send this message to the agent working on the current reply."
                     disabled={steerDisabled}
                     onClick={() => void attemptSend()}
                   >

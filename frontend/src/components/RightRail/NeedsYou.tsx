@@ -57,7 +57,7 @@ import {
 } from "react";
 import type { Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
-import type { NativeDecision } from "../../state/decisions";
+import { hasCodexPreview, type NativeDecision } from "../../state/decisions";
 import type { NeedRow, NeedsYou as NeedsYouData, ProposalNeed } from "../../state/needsYou";
 import { runKey } from "../../state/runGroups";
 import { visibleLine } from "../Cards/visibleText";
@@ -73,9 +73,7 @@ type NativeKind = "tool" | "plan" | "question";
 
 function nativeKind(item: NativeDecision): NativeKind {
   if (item.kind === "question") return "question";
-  const reviewInChat =
-    item.card.kind === "permission" &&
-    (item.card.data.vault_edit || item.card.data.host_command !== undefined);
+  const reviewInChat = item.card.kind === "permission" && hasCodexPreview(item.card.data);
   return item.inline || reviewInChat ? "tool" : "plan";
 }
 

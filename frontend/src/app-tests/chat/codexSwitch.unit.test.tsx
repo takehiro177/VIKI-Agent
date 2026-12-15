@@ -122,7 +122,7 @@ test("a continuation waits for its project and keeps its worktree on a partial l
   );
   fireEvent.click(await screen.findByText("Project chat", { selector: "span" }));
   act(() => {
-    socket.receive(syncedCodex());
+    socket.receive({ ...syncedCodex(), data: { ...syncedCodex().data, mode: "acceptEdits" } });
     socket.receive(frame(1, "user.message", { text: "Review", command: "", at: "" }));
     socket.receive(frame(2, "text.done", { block_id: "reply", text: "Ready" }));
     socket.receive(
@@ -151,6 +151,11 @@ test("a continuation waits for its project and keeps its worktree on a partial l
   expect(durable.submissions).toHaveLength(0);
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: "Keep going" },
+  });
+  const synchronize = socket.synchronize.bind(socket);
+  vi.spyOn(socket, "synchronize").mockImplementation((id) => {
+    synchronize(id);
+    socket.receive({ ...syncedCodex(), session_id: id, data: { mode: "acceptEdits" } });
   });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(durable.submissions).toHaveLength(1));
@@ -341,6 +346,30 @@ test("the status bar follows the chosen engine and clears both Codex windows whe
   expect(screen.queryByText("29% used")).toBeNull();
 });
 
+test.each(["click", "enter"])(
+  "steering a running Codex reply by %s stays in its chat",
+  async (how) => {
+    const { socket, durable } = mount(readyProvider(), [
+      sessionRow({ session_id: ID, title: "Busy Codex", provider: "codex" }),
+    ]);
+    fireEvent.click(await screen.findByText("Busy Codex"));
+    act(() => {
+      socket.receive(syncedCodex());
+      socket.receive(frame(1, "user.message", { text: "Review", at: "", command: "" }));
+      socket.receive(frame(2, "turn.started", { turn_id: "active" }));
+    });
+    const steer = await screen.findByRole<HTMLButtonElement>("button", { name: "Steer" });
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Check the dates too" } });
+    await waitFor(() => expect(steer.disabled).toBe(false));
+    if (how === "click") fireEvent.click(steer);
+    else fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(durable.submissions).toHaveLength(1));
+    expect(durable.submissions[0]?.session_id).toBe(ID);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  },
+);
+
 test("a reopened chat preserves its Codex binding and draft until sending with Claude", async () => {
   const { container, socket, durable, viki } = mount(readyProvider(), [
     sessionRow({ session_id: ID, title: "Existing chat" }),
@@ -482,7 +511,7 @@ test.each([
     const servers = () => screen.queryByRole("button", { name: "MCP servers" });
     await screen.findByLabelText(context, {}, wait);
     const sourceChip = await screen.findByRole("button", { name: `Agent: ${source}` }, wait);
-    expect(Boolean(servers())).toBe(claude);
+    expect(servers()).toBeTruthy();
     const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
     fireEvent.change(box, { target: { value: "/review" } });
     if (claude) expect(screen.getByText("Review here")).toBeTruthy();
@@ -499,7 +528,7 @@ test.each([
     fireEvent.click(targetChip);
     fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`Continue with ${source}`) }));
     expect(screen.getByLabelText(context)).toBeTruthy();
-    expect(Boolean(servers())).toBe(claude);
+    expect(servers()).toBeTruthy();
     expect(box.value).toBe("/review");
     expect(durable.submissions).toEqual([]);
     expect(socket.sent.filter((message) => message.type === "session.open")).toHaveLength(1);

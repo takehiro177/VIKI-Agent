@@ -20,6 +20,7 @@ export function useCodexProvider(
   const [error, setError] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const watchingLogin = useRef(false);
 
   const run = useCallback(
     async (action: Action) => {
@@ -33,14 +34,20 @@ export function useCodexProvider(
         if (action === "sign_in") {
           await api.startLogin(signal);
           if (signal.aborted) return;
+          watchingLogin.current = true;
           setStatus({ state: "signed_out", models: [], login_pending: true });
         } else if (action === "cancel") {
           await api.cancelLogin(signal);
           if (signal.aborted) return;
+          watchingLogin.current = false;
           setStatus({ state: "signed_out", models: [], login_pending: false });
         }
         const next = await api.status(signal);
-        if (!signal.aborted) setStatus(next);
+        if (signal.aborted) return;
+        // Show a failed attempt once in windows that started or observed it.
+        if (watchingLogin.current && next.login_failed) setError("sign_in");
+        watchingLogin.current = next.login_pending;
+        setStatus(next);
       } catch {
         if (signal.aborted) return;
         if (action === "check") setStatus(null);
@@ -60,6 +67,7 @@ export function useCodexProvider(
     return () => {
       request.current?.abort();
       request.current = null;
+      watchingLogin.current = false;
     };
   }, [api]);
 

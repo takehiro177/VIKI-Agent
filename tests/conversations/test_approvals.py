@@ -30,6 +30,7 @@ from viki_agent.conversations.approvals import (
     choice_kind,
     choice_to_json,
 )
+from viki_agent.events import PermissionRequested
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
 
@@ -144,6 +145,21 @@ def later(index: int) -> ChoiceInput:
     """A fresh choice for a fresh native request in the same session."""
     ident = f"00000000-0000-4000-b000-{index:012d}"
     return dataclasses.replace(INPUT, choice_id=ident, native=NativeRequest(RUNTIME, ident, TURN))
+
+
+def test_file_change_is_only_on_the_live_card(service: ApprovalService) -> None:
+    change = "+synthetic content\n" * 500
+    card = PermissionRequested(
+        tool_use_id=TOOL, kind="tool", tool="Codex edit", summary="src/app.py", file_change=change
+    )
+    request = {**ITEM, "type": card.TYPE, "data": card.data()}
+    choice = PermissionChoice(True)
+    service.record(dataclasses.replace(INPUT, choice=choice), request)
+    assert request["data"]["file_change"] == change
+    receipt = service.get(CID)
+    assert receipt.choice == choice
+    assert receipt.request["data"] == dataclasses.replace(card, file_change=None).data()
+    assert "file_change" not in receipt.request["data"]
 
 
 def test_no_plaintext_choice_in_files_or_hash(service: ApprovalService, tmp_path: Path) -> None:

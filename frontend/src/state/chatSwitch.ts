@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { RootsApi } from "../clients/code/rootsApi";
+import { type RootsApi, RootsApiError } from "../clients/code/rootsApi";
 import type { DurableApi } from "../clients/conversations/durableApi";
 import { t } from "../i18n/t";
 import { type ChatAgent, type ContinuationPlace, otherAgent } from "./chatAgents";
@@ -37,19 +37,21 @@ export function switchBlocked(source: SessionView, place: ContinuationPlace) {
     )
   )
     return t("chat.agent.no_context");
-  if (place.kind === "multiple_folders" || place.kind === "unavailable")
-    return t(`chat.agent.continue.${place.kind}`);
+  if (place.kind === "unavailable") return t(`chat.agent.continue.${place.kind}`);
   return undefined;
 }
 
 function noteMode(mode: string) {
   if (mode === "manual") return "default";
-  return mode === "auto" || mode === "default" || mode === "plan" ? mode : null;
+  if (mode === "read-only") return "plan";
+  return mode === "auto" || mode === "default" || mode === "acceptEdits" || mode === "plan"
+    ? mode
+    : null;
 }
 
 /** Claude can acknowledge a request before the native status frame arrives.
  * A receipt alone never proves the effective permission mode. */
-async function confirmMode(viki: Viki, id: string, mode: string): Promise<boolean> {
+export async function confirmMode(viki: Viki, id: string, mode: string): Promise<boolean> {
   const view = () => viki.store.getSnapshot().sessions[id];
   const before = view();
   if (!before) return false;
@@ -145,10 +147,12 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
     if (!continuation) return refused(t("chat.agent.too_long"));
     if (place.kind !== "vault" && place.kind !== "project")
       return refused(t(`chat.agent.continue.${place.kind}`));
-    const keepMode = place.kind === "vault" && request.writableVault;
-    // Codex has no equivalent to Claude's Accept edits. Keep edit review on.
+    const keepMode = place.kind === "project" || request.writableVault;
+    // A revoked protected chat must not hand off a writable default to Claude Code.
     const mode = keepMode
-      ? noteMode(source.mode === "acceptEdits" ? "default" : source.mode)
+      ? source.codexVaultAccess?.enabled === false
+        ? "plan"
+        : noteMode(source.mode)
       : null;
     if (keepMode && !mode) return refused(t("chat.agent.mode_failed"));
     const targetId = crypto.randomUUID();
@@ -170,17 +174,21 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
     let staged = false;
     try {
       if (place.kind === "project") {
-        const recorded = await rootsApi?.record({
-          session_id: targetId,
-          workspace_id: place.root.workspace_id,
-          worktree_id: place.root.worktree_id,
-        });
+        const recorded = place.root.additional_workspace_ids?.length
+          ? await rootsApi?.copyForContinuation?.(targetId, id)
+          : await rootsApi?.record({
+              session_id: targetId,
+              workspace_id: place.root.workspace_id,
+              worktree_id: place.root.worktree_id,
+            });
         if (
           recorded?.session_id !== targetId ||
           recorded.workspace_id !== place.root.workspace_id ||
           recorded.worktree_id !== place.root.worktree_id ||
-          recorded.additional_workspace_ids?.length ||
-          recorded.additional_worktree_ids?.length
+          JSON.stringify(recorded.additional_workspace_ids ?? []) !==
+            JSON.stringify(place.root.additional_workspace_ids ?? []) ||
+          JSON.stringify(recorded.additional_worktree_ids ?? []) !==
+            JSON.stringify(place.root.additional_worktree_ids ?? [])
         )
           return refused(t("chat.agent.continue.unavailable"));
         noteRoot(recorded);
@@ -246,7 +254,8 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
         }),
       );
       return { targetId, accepted: Boolean(receipt) };
-    } catch {
+    } catch (error) {
+      if (error instanceof RootsApiError) return refused(t("chat.agent.continue.unavailable"));
       return failed();
     } finally {
       // A refused or stale switch must not leave a second draft or an idle Claude process.

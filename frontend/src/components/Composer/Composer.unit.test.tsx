@@ -18,6 +18,25 @@ import { withExcerpt } from "./ExcerptChips";
 
 afterEach(cleanup);
 
+test("holding Enter after a slash choice cannot send it", () => {
+  const send = vi.fn();
+  render(
+    <Composer
+      value="/retro "
+      onEdit={vi.fn()}
+      commands={[]}
+      running={false}
+      onSend={send}
+      onStop={vi.fn()}
+    />,
+  );
+  const box = screen.getByRole("textbox");
+  fireEvent.keyDown(box, { key: "Enter", repeat: true });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 test("only the focused pane's slash menu reads the composer's keyboard", () => {
   const alphaEdit = vi.fn();
   const betaEdit = vi.fn();
@@ -1590,6 +1609,29 @@ test("the first bound update reveals an overflowing composer input without takin
   fireEvent(window, new Event("resize"));
   expect(slot.scrollTop).toBe(400);
   expect(document.activeElement).toBe(send);
+});
+
+test("late growth below the focused message keeps the field in view at 150% scale", () => {
+  const { slot } = composerHost(1.5);
+  const metrics = scriptSlotScroll(slot);
+  const box = screen.getByRole("textbox", { name: "Message" });
+  const reveal = vi.fn();
+  box.scrollIntoView = reveal;
+  box.getBoundingClientRect = () => new DOMRect(0, 615 - (metrics.top - 400) * 1.5, 300, 81);
+  box.focus();
+  reveal.mockClear();
+  fireEvent(window, new Event("resize"));
+  expect(reveal).not.toHaveBeenCalled();
+  metrics.content += 62;
+  fireEvent(window, new Event("resize"));
+  expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  expect(document.activeElement).toBe(box);
+  slot.scrollTop = 80;
+  fireEvent.scroll(slot);
+  metrics.content += 62;
+  fireEvent(window, new Event("resize"));
+  expect(slot.scrollTop).toBe(80);
+  expect(reveal).toHaveBeenCalledTimes(1);
 });
 
 test("a composer slot at the bottom follows later chrome growth", () => {

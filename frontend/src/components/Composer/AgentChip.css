@@ -1,3 +1,19 @@
+.chip-menu .mi.agent-continuation {
+  height: auto;
+  min-height: 40px;
+  padding-block: 6px;
+}
+
+.chip-menu .agent-continuation .chip-model-desc {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.chip-menu .agent-continuation[data-disabled] {
+  color: var(--t3);
+  cursor: default;
+}
+
 .agent-chip {
   display: inline-flex;
   flex: none;

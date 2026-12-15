@@ -9,6 +9,7 @@ export interface CodexStatus {
   state: CodexState;
   models: CodexModelOption[];
   login_pending: boolean;
+  login_failed?: boolean;
   version?: string | null;
 }
 
@@ -86,18 +87,26 @@ export function createCodexProviderApi(
 
   return {
     async status(signal) {
-      const { state, models, login_pending, version } = await request(PATH, "GET", signal);
+      const {
+        state,
+        models,
+        login_pending,
+        login_failed = false,
+        version,
+      } = await request(PATH, "GET", signal);
       const status = STATES.find((name) => name === state);
       if (
         !status ||
         !Array.isArray(models) ||
         !models.every(model) ||
         typeof login_pending !== "boolean" ||
+        typeof login_failed !== "boolean" ||
+        (login_pending && login_failed) ||
         (version != null &&
           (typeof version !== "string" || !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version)))
       )
         throw new Error("codex_invalid_response");
-      return { state: status, models, login_pending, version: version ?? null };
+      return { state: status, models, login_pending, login_failed, version: version ?? null };
     },
     async limits(signal) {
       const { five_hour_limit, weekly_limit } = await request(`${PATH}/limits`, "GET", signal);

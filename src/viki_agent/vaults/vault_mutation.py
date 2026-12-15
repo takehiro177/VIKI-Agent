@@ -1535,14 +1535,15 @@ if sys.platform == "win32":
             _CloseHandle(handle)
             raise
 
-    def _final_leaf(handle: int) -> str | None:
-        """The leaf name NTFS holds for the handle's file, in its letter case on disk (the
-        normalized final path), or None when the query fails."""
+    def _normalized_name(handle: int) -> str | None:
+        """Read the normalized name on a held handle without reopening its path."""
         buffer = ctypes.create_unicode_buffer(_MAX_FINAL_PATH)
         length = _GetFinalPathNameByHandleW(handle, buffer, _MAX_FINAL_PATH, _FILE_NAME_NORMALIZED)
-        if not 0 < length < _MAX_FINAL_PATH:
-            return None
-        return ntpath.basename(buffer.value)
+        return buffer.value if 0 < length < _MAX_FINAL_PATH else None
+
+    def _final_leaf(handle: int) -> str | None:
+        path = _normalized_name(handle)
+        return ntpath.basename(path) if path else None
 
     def _write_handle(handle: int, content: bytes) -> None:
         offset = 0
@@ -1578,7 +1579,13 @@ if sys.platform == "win32":
         buffer = ctypes.create_string_buffer(size)
         info = _NtFileRenameInformation.from_buffer(buffer)
         info.ReplaceIfExists = False
-        info.RootDirectory = wintypes.HANDLE(parent_handle)
+        # FILE_RENAME_INFORMATION accepts a simple leaf with a null RootDirectory for an
+        # in-place rename. Some Windows hosts reject a redundant directory handle (error 6).
+        # Keep the parent pinned and use the simple form only on an exact handle-name match.
+        source = _normalized_name(handle)
+        destination = _normalized_name(parent_handle)
+        same_parent = source and destination and ntpath.dirname(source) == destination
+        info.RootDirectory = None if same_parent else wintypes.HANDLE(parent_handle)
         info.FileNameLength = len(encoded)
         ctypes.memmove(
             ctypes.addressof(buffer) + _NtFileRenameInformation.FileName.offset,

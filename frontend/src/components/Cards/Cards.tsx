@@ -229,7 +229,7 @@ export function PermissionCard({
     approval?.refusal === "capacity";
   const isPlan = data.kind === "plan";
   const vaultEdit = data.vault_edit;
-  const hostCommand = data.host_command;
+  const preview = data.file_change ?? data.host_command;
   const note = noteFor(approval, answerState, Boolean(vaultEdit));
   // The box the request is read in, a command or a plan: both scroll past a set height.
   const boxRef = useRef<HTMLDivElement>(null);
@@ -245,11 +245,11 @@ export function PermissionCard({
       data.agent,
       vaultEdit?.old_text,
       vaultEdit?.new_text,
-      hostCommand,
+      preview,
     ].some((text) => text != null && visibleText(text).hidden);
   const described = [
     isPlan ? `${cardId}-outcome` : `${cardId}-target`,
-    hostCommand !== undefined ? `${cardId}-host-command` : "",
+    preview !== undefined ? `${cardId}-preview` : "",
     !isPlan && data.reason ? `${cardId}-reason` : "",
     hidden || overflowing ? `${cardId}-notes` : "",
   ];
@@ -310,7 +310,7 @@ export function PermissionCard({
           <div
             id={`${cardId}-target`}
             className="card-tool mono"
-            ref={vaultEdit || hostCommand !== undefined ? undefined : boxRef}
+            ref={vaultEdit || preview !== undefined ? undefined : boxRef}
           >
             <span className="card-tool-name">
               <DecisionText text={data.tool} />
@@ -340,15 +340,15 @@ export function PermissionCard({
               </div>
             </section>
           ) : null}
-          {hostCommand !== undefined ? (
+          {preview !== undefined ? (
             <section
-              id={`${cardId}-host-command`}
-              aria-label="Command to run"
+              id={`${cardId}-preview`}
+              aria-label={data.file_change !== undefined ? "File changes" : "Command to run"}
               className="card-tool mono"
               ref={boxRef}
               tabIndex={overflowing ? 0 : undefined}
             >
-              <DecisionText text={hostCommand} />
+              <DecisionText text={preview} />
             </section>
           ) : null}
           {data.reason ? (

@@ -53,6 +53,8 @@ async function open(
   initial: events.Item[] = TOOLS,
   searchHits: SearchHit[] = [],
   routineCount = 0,
+  codex = false,
+  compareModes = false,
 ) {
   const url = `${ORIGIN}/`;
   if (!browser) throw new Error("Synthetic App did not start");
@@ -62,7 +64,11 @@ async function open(
     forcedColors: "none",
   });
   let settings = settingsFixture({ "onboarding.completed": true, "appearance.theme": "dark" });
-  const vault = routineCount > 0 ? workspaceFixture({ policy: "existing_readonly" }) : null;
+  const vault = compareModes
+    ? workspaceFixture({ policy: "protected" })
+    : routineCount > 0 || codex
+      ? workspaceFixture({ policy: "existing_readonly" })
+      : null;
   const capabilities = capabilitiesFixture(
     vault
       ? {
@@ -90,12 +96,52 @@ async function open(
   };
   let disconnect = () => {};
   let contextReads = 0;
+  const changes: string[] = [];
+  const vaultEdits: boolean[] = [];
   await page.routeWebSocket("**/ws", (socket) => {
     disconnect = () => socket.close({ code: 1000, reason: "Synthetic disconnect" });
+    let seq = 0;
+    let subscribed = "";
     socket.onMessage((raw) => {
       const message = JSON.parse(String(raw));
+      if (
+        compareModes &&
+        (message.type === "session.set_mode" ||
+          (codex && message.type === "session.set_vault_edits")) &&
+        message.session_id === ID &&
+        message.generation === GENERATION
+      ) {
+        const access = message.type === "session.set_vault_edits";
+        if (access) vaultEdits.push(message.allow);
+        else changes.push(message.mode);
+        socket.send(
+          JSON.stringify({
+            v: 2,
+            type: access ? "session.codex_vault_access" : "status",
+            session_id: ID,
+            generation: GENERATION,
+            request_id: subscribed,
+            seq: ++seq,
+            data: access
+              ? { enabled: message.allow, active: false }
+              : { state: "idle", mode: message.mode },
+          }),
+        );
+        socket.send(
+          JSON.stringify({
+            v: 2,
+            type: "control.receipt",
+            session_id: ID,
+            generation: GENERATION,
+            command_id: message.command_id,
+            data: { status: "applied", reason: "" },
+          }),
+        );
+        return;
+      }
       if (message.type !== "session.open") return;
-      let seq = 0;
+      seq = 0;
+      subscribed = message.request_id;
       update = (items, state = {}) => {
         const identity = {
           v: 2,
@@ -115,7 +161,22 @@ async function open(
             },
           }),
         );
-        socket.send(JSON.stringify({ ...identity, type: "session.synced", data: {} }));
+        socket.send(
+          JSON.stringify({
+            ...identity,
+            type: "session.synced",
+            data: compareModes
+              ? {
+                  mode: "default",
+                  ...(codex
+                    ? { provider: "codex", vault_access: { enabled: true, active: true } }
+                    : {}),
+                }
+              : codex
+                ? { provider: "codex" }
+                : {},
+          }),
+        );
       };
       update(initial);
     });
@@ -123,6 +184,42 @@ async function open(
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
+    if (codex) {
+      if (path === "/api/v2/provider/codex")
+        return route.fulfill({ json: { state: "ready", login_pending: false, models: [] } });
+      if (path === `/api/v2/sessions/${ID}/inventory`)
+        return route.fulfill({
+          json: {
+            observed_at: null,
+            mcp_servers: [],
+            skills: ["daily", "inbox"],
+            skill_details: {
+              partial: false,
+              rows: [{ name: "daily", description: "Review today", scope: "repo" }],
+            },
+            agents: [],
+            system_tools: [],
+            memory_files: [],
+            mcp_tools: [],
+            reasons: {},
+          },
+        });
+      if (path === `/api/v2/drafts/${ID}` && route.request().method() === "PUT") {
+        const input = route.request().postDataJSON();
+        return route.fulfill({
+          json: {
+            key: ID,
+            revision: input.expected_revision + 1,
+            text: input.text,
+            saved_at: "2026-10-18T01:00:00.000Z",
+          },
+        });
+      }
+      if (path === `/api/v2/sessions/${ID}/draft-command`)
+        return route.fulfill({ status: 404, json: { error: { code: "not_found" } } });
+      if (path === "/api/v2/commands" && route.request().method() === "POST")
+        return route.fulfill({ status: 409, json: { error: { code: "turn_running" } } });
+    }
     if (path === `/api/v2/sessions/${ID}/context`) {
       contextReads += 1;
       return route.fulfill({ json: CONTEXT });
@@ -160,7 +257,11 @@ async function open(
     const bodies: Record<string, unknown> = {
       "/api/sessions": {
         sessions: [
-          sessionRow({ session_id: ID, title: "Synthetic activity" }),
+          sessionRow({
+            session_id: ID,
+            title: "Synthetic activity",
+            ...(codex ? { provider: "codex" as const } : {}),
+          }),
           ...searchHits.map((hit) => sessionRow({ session_id: hit.session_id, title: hit.title })),
         ],
         state: "ready",
@@ -193,7 +294,9 @@ async function open(
           dirty: 0,
         },
       },
-      "/api/v2/capabilities": capabilities,
+      "/api/v2/capabilities": codex
+        ? { ...capabilities, features: { ...capabilities.features, codex: true } }
+        : capabilities,
       ...(vault
         ? {
             "/api/v2/workspaces": {
@@ -239,11 +342,13 @@ async function open(
     disconnect: () => disconnect(),
     contextReads: () => contextReads,
     settings: () => settings,
+    changes,
+    vaultEdits,
   };
 }
 
 async function applyAppearance(page: Page, choices: Record<string, string>) {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   const panel = page.locator('[data-region="settings"]');
   await panel.waitFor();
   await page.getByRole("tab", { name: /Appearance/ }).click();
@@ -784,6 +889,105 @@ test("composer activity persists with the actual libraries and respects motion p
     await page.locator('.composer-wrap[data-activity="offline"]').waitFor();
     expect(await orb.getAttribute("data-state")).toBe("offline");
     await expectMotion(page, false);
+  } finally {
+    await page.close();
+  }
+});
+
+test("Claude Code and Codex send identical mode changes from the same menu", async () => {
+  const expected = ["Manual", "Accept edits", "Auto", "Plan"];
+  for (const codex of [false, true]) {
+    const { page, changes } = await open(
+      [...TOOLS, events.toolDone("read"), events.turnDone()],
+      [],
+      0,
+      codex,
+      true,
+    );
+    try {
+      await page.setViewportSize({ width: 960, height: 760 });
+      let current = "Manual";
+      for (const label of ["Accept edits", "Auto", "Plan", "Manual"]) {
+        const trigger = page.getByRole("button", {
+          name: `Mode: ${current}. Change mode`,
+          exact: true,
+        });
+        await trigger.click();
+        const menu = page.getByRole("menu");
+        await menu.waitFor();
+        expect(
+          await menu.getByRole("menuitem").locator(".chip-model-label").allTextContents(),
+        ).toEqual(expected);
+        await menu.getByText(label, { exact: true }).click();
+        await page
+          .getByRole("button", { name: `Mode: ${label}. Change mode`, exact: true })
+          .waitFor();
+        current = label;
+      }
+      expect(changes).toEqual(["acceptEdits", "auto", "plan", "default"]);
+      expect(await page.locator(".user-turn").count()).toBe(1);
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+test("revoking Codex vault access during a turn immediately restores Read-only", async () => {
+  const { page, vaultEdits } = await open(TOOLS, [], 0, true, true);
+  try {
+    await page.getByRole("button", { name: "Stop", exact: true }).waitFor();
+    await page.getByRole("button", { name: /^Mode: Manual/ }).click();
+    const toggle = page.getByRole("menuitemcheckbox", { name: "Allow vault edits" });
+    await toggle.waitFor();
+    expect(await toggle.getAttribute("aria-checked")).toBe("true");
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    const restricted = page.getByRole("button", { name: "Read-only", exact: true });
+    await restricted.waitFor();
+    expect(vaultEdits).toEqual([false]);
+    await restricted.click();
+    await toggle.waitFor();
+    expect(await toggle.getAttribute("aria-checked")).toBe("false");
+    expect(await toggle.isDisabled()).toBe(true);
+    await page.keyboard.press("Escape");
+    expect(vaultEdits).toEqual([false]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("Codex Connectors browses skills and a refused Steer preserves the text", async () => {
+  const { page } = await open(TOOLS, [], 0, true);
+  try {
+    await page.getByRole("button", { name: "MCP servers", exact: true }).click();
+    await page.getByRole("tab", { name: "Connectors", selected: true }).waitFor();
+    const rail = page.locator('.right-rail-panel[data-tab="connectors"]');
+    await rail.getByText("Browse Skills (2)").waitFor();
+    await rail.getByRole("button", { name: "Open Skills" }).click();
+    await rail.getByRole("searchbox", { name: "Search Skills" }).fill("TODAY");
+    await rail.getByText("Skills shown: 1 of 2 returned").waitFor();
+    await rail.getByText("Review today").waitFor();
+    expect(await rail.locator(".skills-browser-row").count()).toBe(1);
+    expect(await rail.locator(".skills-browser-row").innerText()).not.toContain("$");
+    await rail.getByText("Source", { exact: true }).click();
+    await rail.getByText("Source: Codex · repo").waitFor();
+    const box = page.getByRole("textbox", { name: "Message", exact: true });
+    await box.fill("Check the dates too");
+    const request = page.waitForRequest(
+      (req) => req.method() === "POST" && new URL(req.url()).pathname === "/api/v2/commands",
+    );
+    await page.getByRole("button", { name: "Steer" }).click();
+    expect((await request).postDataJSON()).toMatchObject({
+      session_id: ID,
+      generation: GENERATION,
+    });
+    await page.getByRole("button", { name: "Stop", exact: true }).waitFor();
+    await page
+      .getByText(/Can.t send while a reply is in progress/)
+      .first()
+      .waitFor();
+    await page.locator(".composer-steer:enabled").waitFor();
+    expect(await box.inputValue()).toBe("Check the dates too");
   } finally {
     await page.close();
   }

@@ -40,7 +40,7 @@ from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 SERVER_NAME = "viki_vault"
 TOOL_NAME = "edit_note"
-VAULT_MODES = ("auto", "default", "plan")
+VAULT_MODES = ("auto", "acceptEdits", "default", "plan")
 PATH = "/api/codex/vault-mcp"
 MAX_EDIT_BYTES = 32 << 10
 STARTUP_TIMEOUT_S = 5
@@ -183,7 +183,7 @@ class VaultEditTools:
         *,
         mode: str,
     ) -> VaultEditConnection | None:
-        if mode not in ("auto", "default"):
+        if mode not in ("auto", "acceptEdits", "default"):
             return None
         try:
             workspace = await run_sync(self._workspace, cwd)
@@ -192,7 +192,9 @@ class VaultEditTools:
         if workspace is None:
             return None
         token = secrets.token_urlsafe(32)
-        connection = VaultEditConnection(self, workspace, token, emit, turn, auto=mode == "auto")
+        connection = VaultEditConnection(
+            self, workspace, token, emit, turn, auto=mode in ("auto", "acceptEdits")
+        )
         self._connections[token] = connection
         return connection
 

@@ -16,6 +16,7 @@ test("Codex status and native sign-in use separate authenticated calls", async (
       },
     ],
     login_pending: false,
+    login_failed: true,
   };
   const fetchImpl = vi.fn<typeof fetch>();
   fetchImpl.mockResolvedValueOnce(Response.json(status));
@@ -37,12 +38,16 @@ test("Codex status and native sign-in use separate authenticated calls", async (
 test("Codex status refuses malformed catalogs and exposes no server error details", async () => {
   const fetchImpl = vi.fn<typeof fetch>();
   fetchImpl.mockResolvedValueOnce(
+    Response.json({ state: "ready", models: [], login_pending: false, login_failed: "detail" }),
+  );
+  fetchImpl.mockResolvedValueOnce(
     Response.json({ state: "ready", models: [{}], login_pending: false }),
   );
   fetchImpl.mockResolvedValueOnce(
     Response.json({ error: { message: "native detail" } }, { status: 409 }),
   );
   const api = createCodexProviderApi("launch-token", fetchImpl);
+  await expect(api.status()).rejects.toThrow("codex_invalid_response");
   await expect(api.status()).rejects.toThrow("codex_invalid_response");
   await expect(api.startLogin()).rejects.toThrow("codex_unavailable");
 });

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from viki_agent import protection, winproc
-from viki_agent.drivers.base import PermissionAnswer, StartError
+from viki_agent.drivers.base import PermissionAnswer, StartError, SteerDriver, SteerRefused
 from viki_agent.drivers.codex.driver import CodexDriver, history_events
 from viki_agent.drivers.codex.transport import (
     MIN_VERSION,
@@ -27,6 +27,7 @@ from viki_agent.events import (
     PermissionRequested,
     RequestAnswered,
     RequestCancelled,
+    SteerEnded,
     TextDelta,
     TextDone,
     ThinkingDelta,
@@ -35,6 +36,7 @@ from viki_agent.events import (
     ToolStarted,
     TurnDone,
 )
+from viki_agent.turn_input import TurnInput
 
 from replay import Entry, FakeChild, FakeSpawner, Frame, expect, out
 
@@ -139,6 +141,229 @@ def _command_request(cwd: Path, request_id: str = "command", **overrides: object
     )
 
 
+@pytest.mark.parametrize(
+    "allow,keep_scope,changed",
+    [(True, True, False), (False, True, False), (True, False, False), (True, True, True)],
+)
+async def test_manual_codex_edits_are_reviewed_once_in_the_authorized_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow: bool, keep_scope: bool, changed: bool
+) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    report = {**_start_result(root), "approvalPolicy": "on-request", "approvalsReviewer": "user"}
+
+    def change(key: str, path: Path) -> Entry:
+        return _notify(
+            "item/started",
+            threadId=THREAD,
+            turnId=TURN,
+            item={
+                "id": key,
+                "type": "fileChange",
+                "status": "inProgress",
+                "changes": [{"path": str(path), "kind": {"type": "add"}, "diff": "+New text"}],
+            },
+        )
+
+    def ask(key: str, **extra: object) -> Entry:
+        return out(
+            {
+                "id": key,
+                "method": "item/fileChange/requestApproval",
+                "params": {"itemId": key, "threadId": THREAD, "turnId": TURN, **extra},
+            }
+        )
+
+    decision = "accept" if allow and keep_scope and not changed else "decline"
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, report),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _reply(5, {"turn": {"id": TURN}}),
+            ask("unknown"),
+            expect({"id": "unknown", "result": {"decision": "decline"}}),
+            change("outside", tmp_path / "other.md"),
+            ask("outside"),
+            expect({"id": "outside", "result": {"decision": "decline"}}),
+            change("broad", root / "ok.md"),
+            ask("broad", grantRoot=str(tmp_path)),
+            expect({"id": "broad", "result": {"decision": "decline"}}),
+            change("inside", root / "notes.md"),
+            ask("inside"),
+            expect({"id": "inside", "result": {"decision": decision}}),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        ],
+        tmp_path,
+    )
+    trusted = True
+
+    async def check_scope() -> None:
+        if not trusted:
+            raise StartError("bad_request", "Changed project")
+
+    cards: list[PermissionRequested] = []
+    waiting, done = asyncio.Event(), asyncio.Event()
+
+    def emit(event: Event) -> None:
+        if isinstance(event, PermissionRequested):
+            cards.append(event)
+            waiting.set()
+        if isinstance(event, TurnDone):
+            done.set()
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        root,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=emit,
+        writable=True,
+        vault_mode="default",
+        check_roots=check_scope,
+    )
+    try:
+        assert (await driver.open()).mode == "default"
+        await driver.send("Edit the note")
+        await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
+        (card,) = cards
+        assert "notes.md" in card.summary and "+New text" not in card.summary
+        assert (
+            card.file_change and "notes.md" in card.file_change and "+New text" in card.file_change
+        )
+        if changed:
+            (root / "notes.md").write_text("Someone else's note", encoding="utf-8")
+        trusted = keep_scope
+        assert driver.respond(card.tool_use_id, PermissionAnswer(allow=allow))
+        assert not driver.respond(card.tool_use_id, PermissionAnswer(allow=True))
+        await asyncio.wait_for(done.wait(), HANG_GUARD_S)
+        assert not driver.pending()
+    finally:
+        await driver.close()
+
+
+@pytest.mark.parametrize("mode", ["plan", "auto", "acceptEdits"])
+async def test_native_codex_project_mode_and_additional_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    root, extra = tmp_path / "main folder", tmp_path / "共有プロジェクト"
+    root.mkdir()
+    extra.mkdir()
+    sandbox: Frame = (
+        {"type": "readOnly", "networkAccess": False}
+        if mode == "plan"
+        else {
+            "type": "workspaceWrite",
+            "writableRoots": [str(extra)],
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+            "networkAccess": False,
+        }
+    )
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(root, sandbox)),
+            _call(5, "turn/start"),
+            _reply(5, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        root,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=lambda _event: None,
+        writable=True,
+        vault_mode=mode,
+        additional_roots=(str(extra),),
+    )
+    try:
+        assert (await driver.open()).mode == mode
+        await driver.send("Check the other folder")
+        seen = spawner.children[0].process.replayer.seen
+        assert seen[5]["params"]["sandboxPolicy"] == sandbox
+        config = seen[4]["params"]["config"]["sandbox_workspace_write"]
+        assert config["writable_roots"] == ([] if mode == "plan" else [str(extra)])
+        assert ("windows" in seen[4]["params"]["config"]) == (sys.platform == "win32")
+        assert seen[5]["params"]["sandboxPolicy"]["networkAccess"] is False
+    finally:
+        await driver.close()
+
+
+def test_reviewed_edits_are_bounded_by_native_roots_on_every_platform(tmp_path: Path) -> None:
+    root = tmp_path / "Project with spaces"
+    shared = tmp_path / "共有"
+    root.mkdir()
+    shared.mkdir()
+    driver = CodexDriver(
+        tmp_path / "codex",
+        root,
+        home=tmp_path / "profile",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=lambda _event: None,
+        writable=True,
+        vault_mode="default",
+        additional_roots=(str(shared),),
+    )
+    original = shared / "original.md"
+    original.write_text("Only one name", encoding="utf-8")
+    (root / "alias.md").hardlink_to(original)
+    for name in ("alias.md", str(shared)):
+        assert (
+            driver._edit_preview([{"kind": {"type": "update"}, "path": name, "diff": "+draft"}])
+            is None
+        )
+    for name in ("work.md", str(shared / "予定.md")):
+        assert driver._edit_preview([{"kind": {"type": "add"}, "path": name, "diff": "+draft"}])
+    for name in (
+        "../outside.md",
+        str(tmp_path / "sibling.md"),
+        ".git/config",
+        ".codex/config.toml",
+    ):
+        assert (
+            driver._edit_preview(
+                [
+                    {
+                        "kind": {"type": "update", "move_path": name},
+                        "path": "work.md",
+                        "diff": "+draft",
+                    }
+                ]
+            )
+            is None
+        )
+    if sys.platform != "win32":
+        link = root / "linked"
+        link.symlink_to(tmp_path, target_is_directory=True)
+        assert (
+            driver._edit_preview(
+                [{"kind": {"type": "add"}, "path": "linked/note.md", "diff": "+draft"}]
+            )
+            is None
+        )
+    else:
+        assert (
+            driver._edit_preview(
+                [{"kind": {"type": "add"}, "path": "file.txt:stream", "diff": "+draft"}]
+            )
+            is None
+        )
+
+
 async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -161,6 +386,8 @@ async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
         _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
         _reply(5, {"turn": {"id": TURN}}),
         _call(6, "turn/start"),
+        # A delayed final notification for the first reply must not register the next one.
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "interrupted"}),
         _notify("turn/completed", threadId=THREAD, turn={"id": "second", "status": "completed"}),
         _reply(6, {"turn": {"id": "second"}}),
     ]
@@ -191,6 +418,7 @@ async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
             await driver.set_model("invented-model")
         await driver.set_model("gpt-y")
         await driver.send("continue")
+        assert isinstance(events[-1], TurnDone) and events[-1].status == "success"
     finally:
         await driver.close()
     child = spawner.children[0]
@@ -406,7 +634,9 @@ async def test_codex_never_resumes_a_missing_saved_thread_as_new(
     assert spawner.children[0].process.replayer.seen[-1]["method"] == "thread/read"
 
 
-@pytest.mark.parametrize("scenario", ["unrestricted", "vault_write", "outside_project"])
+@pytest.mark.parametrize(
+    "scenario", ["unrestricted", "vault_write", "outside_project", "missing_shared_folder"]
+)
 async def test_codex_refuses_an_unsafe_sandbox(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scenario: str
 ) -> None:
@@ -438,7 +668,8 @@ async def test_codex_refuses_an_unsafe_sandbox(
         thread_id=None,
         save_thread=lambda _id: pytest.fail("should not write"),
         emit=lambda _: None,
-        writable=scenario == "outside_project",
+        writable=scenario in ("outside_project", "missing_shared_folder"),
+        additional_roots=(str(tmp_path / "extra"),) if scenario == "missing_shared_folder" else (),
     )
     with pytest.raises(StartError, match="permissions"):
         await driver.open()
@@ -489,6 +720,55 @@ async def test_codex_refuses_to_resume_protected_vault_with_wider_permissions(
     with pytest.raises(StartError, match="permissions"):
         await driver.open()
     assert spawner.children[0].released
+
+
+async def test_codex_steers_the_current_turn_even_when_completion_beats_the_receipt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        *_setup(tmp_path),
+        _call(4, "thread/start"),
+        _reply(4, _start_result(tmp_path)),
+        _call(5, "turn/start"),
+        _reply(5, {"turn": {"id": TURN}}),
+        _call(6, "turn/steer"),
+        out({"id": 6, "error": {"code": -32602, "message": "refused"}}),
+        _call(7, "turn/steer"),
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        _reply(7, {"turnId": TURN}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=events.append,
+    )
+    assert isinstance(driver, SteerDriver)
+    try:
+        await driver.open()
+        await driver.send("Review the plan")
+        with pytest.raises(SteerRefused):
+            await driver.steer(TurnInput("Rejected"), "first")
+        assert driver.busy and driver.alive
+        await driver.steer(TurnInput("Check the dates too"), "second")
+        assert events[-2] == SteerEnded(steer_id="second", outcome="started")
+        assert isinstance(events[-1], TurnDone)
+        assert not driver.busy
+        with pytest.raises(SteerRefused):
+            await driver.steer(TurnInput("Too late"), "third")
+    finally:
+        await driver.close()
+    calls = spawner.children[0].process.replayer.seen
+    assert calls[7]["params"] == {
+        "threadId": THREAD,
+        "expectedTurnId": TURN,
+        "input": [{"type": "text", "text": "Check the dates too"}],
+    }
 
 
 async def test_codex_stops_by_native_turn_id_and_declines_escalation(

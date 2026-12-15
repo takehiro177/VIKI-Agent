@@ -564,6 +564,19 @@ test("a superseded result is never painted", async () => {
   expect(container.querySelector(".palette-note")).toBeNull();
 });
 
+test("retyping a query drops the previous response before the next debounce", async () => {
+  const { input, pending, container } = mount();
+  type(input, "milk");
+  act(() => void vi.advanceTimersByTime(150));
+  type(input, "");
+  type(input, "milk");
+  const first = pending[0];
+  if (!first) throw new Error("no first request");
+  first.answer(ready([hit("stale")], first.id));
+  await settle();
+  expect(sessionIds(container)).toEqual([]);
+});
+
 test("a late response for an older request id is dropped even if its text matches", async () => {
   const { input, pending, container, getByRole } = mount();
   type(input, "milk");
@@ -718,19 +731,21 @@ function mountWithTerminals() {
   const onOpen = vi.fn();
   const onClose = vi.fn();
   const onOpenTerminal = vi.fn();
-  const utils = render(
+  const palette = (terminals: typeof TERMINALS) => (
     <SearchPalette
       open
       search={search}
       onOpen={onOpen}
       onClose={onClose}
       nowMs={NOW}
-      terminals={TERMINALS}
+      terminals={terminals}
       onOpenTerminal={onOpenTerminal}
-    />,
+    />
   );
+  const utils = render(palette(TERMINALS));
   const input = utils.container.querySelector("input") as HTMLInputElement;
-  return { ...utils, pending, onOpen, onClose, onOpenTerminal, input };
+  const updateTerminals = (rows: typeof TERMINALS) => utils.rerender(palette(rows));
+  return { ...utils, pending, onOpen, onClose, onOpenTerminal, input, updateTerminals };
 }
 
 function terminalIds(container: HTMLElement): (string | null)[] {
@@ -785,6 +800,63 @@ test("Enter opens the first terminal, closes the palette, and walks terminals be
   expect(onOpenTerminal).toHaveBeenCalledWith("t1");
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(onOpen).not.toHaveBeenCalled();
+});
+
+test.each(["ready", "rejected"])(
+  "a delayed %s search keeps the terminal selected before results arrived",
+  async (outcome) => {
+    const { input, pending, container, onOpen, onOpenTerminal, updateTerminals } =
+      mountWithTerminals();
+    type(input, "viki-agent");
+    act(() => void vi.advanceTimersByTime(150));
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(container.querySelector(".hit-active")?.getAttribute("data-terminal-id")).toBe("t3");
+    if (outcome === "ready") pending[0]?.resolve([hit("s1")]);
+    else pending[0]?.reject(new Error("offline"));
+    await settle();
+    expect(container.querySelector(".hit-active")?.getAttribute("data-terminal-id")).toBe("t3");
+    updateTerminals([...TERMINALS].reverse());
+    expect(container.querySelector('[aria-current="true"]')?.getAttribute("data-terminal-id")).toBe(
+      "t3",
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpenTerminal).toHaveBeenCalledExactlyOnceWith("t3");
+    expect(onOpen).not.toHaveBeenCalled();
+  },
+);
+
+test("Enter cannot retarget a closed terminal to another terminal or session", async () => {
+  const { input, pending, container, onOpen, onOpenTerminal, onClose, updateTerminals } =
+    mountWithTerminals();
+  type(input, "viki-agent");
+  act(() => void vi.advanceTimersByTime(150));
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  updateTerminals(TERMINALS.filter((row) => row.id !== "t3"));
+  pending[0]?.resolve([hit("s1")]);
+  await settle();
+  expect(container.querySelector(".hit-active")).toBeNull();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(onOpenTerminal).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onOpenTerminal).toHaveBeenCalledExactlyOnceWith("t1");
+});
+
+test("Enter cannot open the previous query's session before the new results arrive", async () => {
+  const { input, pending, onOpen, onClose } = mount();
+  type(input, "milk");
+  act(() => void vi.advanceTimersByTime(150));
+  pending[0]?.resolve([hit("old")]);
+  await settle();
+  type(input, "eggs");
+  fireEvent.keyDown(input, { key: "Enter" });
+  act(() => void vi.advanceTimersByTime(150));
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 test("Enter with no highlight opens the first terminal; a click opens that terminal", () => {
