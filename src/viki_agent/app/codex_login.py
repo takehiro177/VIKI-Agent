@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, TypeGuard
 from urllib.parse import parse_qs, urlsplit
@@ -58,6 +58,7 @@ class CodexStatus:
     models: list[ModelOption] = field(default_factory=list)
     login_pending: bool = False
     version: str | None = None
+    login_failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,7 @@ class _SignIn:
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     completions: dict[str, bool] = field(default_factory=dict)
     stopped: bool = False
+    cancelled: bool = False
     worker: asyncio.Task[None] | None = None
 
     def notification(self, method: str, params: dict[str, Any]) -> None:
@@ -179,6 +181,7 @@ class CodexLogin:
         self._limits_probes: dict[int, asyncio.Task[CodexLimits | None]] = {}
         self._account_revision = 0
         self._attempt: _SignIn | None = None
+        self._login_failed = False
         self._closed = False
 
     async def status(self) -> CodexStatus:
@@ -189,7 +192,9 @@ class CodexLogin:
             return CodexStatus("unavailable", login_pending=True)
         if self._probe is None or self._probe.done():
             self._probe = asyncio.create_task(self._check())
-        return await asyncio.shield(self._probe)
+        # A failed sign-in can leave the previous account ready.
+        failed = self._login_failed
+        return replace(await asyncio.shield(self._probe), login_failed=failed)
 
     async def _check(self) -> CodexStatus:
         rpc: CodexRPC | None = None
@@ -268,6 +273,7 @@ class CodexLogin:
         if self._attempt is not None or (self._probe is not None and not self._probe.done()):
             return "overloaded"
         self._account_revision += 1
+        self._login_failed = False
         attempt = _SignIn(asyncio.get_running_loop().create_future())
         self._attempt = attempt
         attempt.worker = asyncio.create_task(self._sign_in(attempt))
@@ -276,6 +282,7 @@ class CodexLogin:
     async def _sign_in(self, attempt: _SignIn) -> None:
         rpc: CodexRPC | None = None
         login_id: str | None = None
+        confirmed = False
         refusal = "start_failed"
         try:
             async with asyncio.timeout(_SETUP_TIMEOUT_S):
@@ -312,7 +319,8 @@ class CodexLogin:
                 login_id = None  # The callback already ended.
                 if completed:
                     ready, mode = await read_account(rpc)
-                    if not ready or mode != "chatgpt":
+                    confirmed = ready and mode == "chatgpt"
+                    if not confirmed:
                         _LOG.warning("Codex did not confirm ChatGPT sign-in")
         except CodexRPCError as exc:
             if exc.reason == "incompatible":
@@ -335,10 +343,13 @@ class CodexLogin:
                 self._attempt = None
                 if not attempt.opened.done():
                     attempt.opened.set_result(refusal)
+                else:
+                    self._login_failed = not confirmed and not attempt.cancelled
 
     async def cancel(self) -> None:
         attempt = self._attempt
         if attempt is not None and attempt.worker is not None:
+            attempt.cancelled = True
             attempt.stop()
             await asyncio.shield(attempt.worker)
 
