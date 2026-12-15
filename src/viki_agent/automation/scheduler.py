@@ -567,7 +567,9 @@ class Scheduler:
                     first = max(now, parse_stamp(plan.enabled_since), governs_from)
                     start_date, end_date, _days = _bounds(schedule)
                     zone = ZoneInfo(schedule["timezone"])
-                    if start_date is not None:
+                    # Only a future local start can move this cursor. Converting a past
+                    # year-one midnight east of UTC can underflow Python's datetime.
+                    if start_date is not None and start_date > first.astimezone(zone).date():
                         first = max(
                             first,
                             datetime.combine(start_date, clock_time.min, tzinfo=zone).astimezone(
