@@ -28,6 +28,96 @@ interface ReadState {
   catalog?: NativeCatalog | undefined;
 }
 
+interface SkillRow {
+  name: string;
+  description?: string | null | undefined;
+  source_id: string;
+  relative_id: string;
+}
+
+function matchingSkills(skills: readonly SkillRow[], query: string) {
+  const needle = query.toLowerCase();
+  return skills.filter((item) =>
+    [item.name, item.description ?? "", item.relative_id, item.source_id].some((value) =>
+      value.toLowerCase().includes(needle),
+    ),
+  );
+}
+
+/** The rail always browses the selected provider's catalog. */
+export function SkillsBrowser({
+  skills,
+  query,
+  setQuery,
+  openHere = false,
+}: {
+  skills: readonly SkillRow[];
+  openHere?: boolean;
+  query: string;
+  setQuery: (query: string) => void;
+}) {
+  const panel = useRef<HTMLDetailsElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const count = skills.length;
+  const shown = matchingSkills(skills, query);
+  return (
+    <>
+      <details className="skills-browser" ref={panel}>
+        <summary>Browse Skills ({count})</summary>
+        <div className="skills-browser-body">
+          <label>
+            Search Skills
+            <input
+              type="search"
+              ref={search}
+              className="skills-browser-search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <p className="skills-browser-count">
+            Skills shown: {shown.length} of {count} returned
+          </p>
+          {shown.length === 0 ? (
+            count === 0 ? null : (
+              <p>No returned Skills match this search.</p>
+            )
+          ) : (
+            <ul aria-label="Returned native Skills">
+              {shown.map((item) => (
+                <li
+                  className="skills-browser-row"
+                  key={JSON.stringify([item.source_id, item.relative_id])}
+                >
+                  <p>{item.name}</p>
+                  {item.description && <p>{item.description}</p>}
+                  <details>
+                    <summary>{openHere ? "Source" : "Location"}</summary>
+                    {!openHere && <p>Ref: {item.relative_id}</p>}
+                    <p>Source: {item.source_id}</p>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </details>
+      {openHere && (
+        <button
+          type="button"
+          className="btn txt sm"
+          onClick={() => {
+            if (panel.current) panel.current.open = true;
+            search.current?.focus();
+          }}
+        >
+          Open Skills
+        </button>
+      )}
+    </>
+  );
+}
+
 export function SkillsSummary({
   api,
   contextKey,
@@ -82,12 +172,7 @@ export function SkillsSummary({
     : current.source;
   const skills = catalog?.assets.filter((item) => item.kind === "skill");
   const count = skills?.length;
-  const needle = query.toLowerCase();
-  const shown = skills?.filter((item) =>
-    [item.name, item.description ?? "", item.relative_id, item.source_id].some((value) =>
-      value.toLowerCase().includes(needle),
-    ),
-  );
+  const shown = skills && matchingSkills(skills, query);
   const overview = compact || !!detailsHost;
   const pending = current.stage === "sources" || current.stage === "catalog";
   const canRetry = current.stage === "error" || catalog?.partial || (pending && retry > 0);
@@ -171,46 +256,8 @@ export function SkillsSummary({
                 {readDetails}
               </details>
             )}
-            {compact && !detailsHost && catalog && (
-              <details className="skills-browser">
-                <summary>Browse Skills ({count})</summary>
-                <div className="skills-browser-body">
-                  <label>
-                    Search Skills
-                    <input
-                      type="search"
-                      className="skills-browser-search"
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                    />
-                  </label>
-                  <p className="skills-browser-count">
-                    Skills shown: {shown?.length ?? 0} of {count} returned
-                  </p>
-                  {shown?.length === 0 ? (
-                    count === 0 ? null : (
-                      <p>No returned Skills match this search.</p>
-                    )
-                  ) : (
-                    <ul aria-label="Returned native Skills">
-                      {shown?.map((item) => (
-                        <li
-                          className="skills-browser-row"
-                          key={JSON.stringify([item.source_id, item.relative_id])}
-                        >
-                          <p>{item.name}</p>
-                          {item.description && <p>{item.description}</p>}
-                          <details>
-                            <summary>Location</summary>
-                            <p>Ref: {item.relative_id}</p>
-                            <p>Source: {item.source_id}</p>
-                          </details>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </details>
+            {compact && !detailsHost && skills && (
+              <SkillsBrowser skills={skills} query={query} setQuery={setQuery} />
             )}
           </>
         ) : (

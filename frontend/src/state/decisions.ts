@@ -27,8 +27,16 @@ export interface NativeDecision {
  * the decisions route returns. `collectDecisions` yields only the native kind. */
 export type DecisionItem = NativeDecision | VaultProposalItem;
 
+export function hasCodexPreview(request: PermissionRequestedData): boolean {
+  return (
+    request.vault_edit !== undefined ||
+    request.host_command !== undefined ||
+    request.file_change !== undefined
+  );
+}
+
 export function canAnswerFromSummary(request: PermissionRequestedData): boolean {
-  return request.kind === "tool" && !request.vault_edit && request.host_command === undefined;
+  return request.kind === "tool" && !hasCodexPreview(request);
 }
 
 /** Cuts to at most 200 code points without splitting a surrogate pair. */
@@ -55,7 +63,7 @@ export function collectDecisions(
       const resource =
         card.kind === "permission" ? card.data.summary : (card.data.questions[0]?.question ?? "");
       const isCodex =
-        view.provider === "codex" || (card.kind === "permission" && Boolean(card.data.vault_edit));
+        view.provider === "codex" || (card.kind === "permission" && hasCodexPreview(card.data));
       items.push({
         kind: card.kind,
         id: `${sessionId}:${card.data.tool_use_id}`,

@@ -66,7 +66,7 @@ export function AgentChip({
             </>
           ) : (
             <Dropdown.Item
-              className="mi"
+              className="mi agent-continuation"
               disabled={continuationBlocked !== undefined}
               onSelect={() => onChoose(other)}
             >

@@ -94,3 +94,14 @@
 .header-tools-button .ico {
   stroke-width: 1.5;
 }
+
+.chip-menu.permission-menu .mi {
+  height: auto;
+  min-height: 40px;
+  padding-block: 6px;
+}
+
+.chip-menu.permission-menu .d.chip-model-desc {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -8,8 +8,8 @@
 import { t } from "../../i18n/t";
 import type { ShellSnapshot } from "../../state/shell";
 
-export function notReadyNotice(snapshot: ShellSnapshot): string | null {
-  const provider = snapshot.capabilities?.provider.claude;
+export function notReadyNotice(snapshot: ShellSnapshot, showClaude = true): string | null {
+  const provider = showClaude ? snapshot.capabilities?.provider.claude : undefined;
   const parts: string[] = [];
   if (provider?.can_start && provider.login === "signed_out") {
     parts.push(t("shell.status.claude_signed_out"));

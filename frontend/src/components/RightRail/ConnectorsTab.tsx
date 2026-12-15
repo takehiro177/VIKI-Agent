@@ -15,6 +15,7 @@ import {
   InventoryApiError,
   type McpServerRow,
   type McpServerStatus,
+  type SkillDetails,
 } from "../../clients/conversations/inventoryApi";
 import type { BotMcpOff } from "../Bots/botMcpOff";
 import { Loading } from "../Loading/Loading";
@@ -28,6 +29,7 @@ import {
 import "./ConnectorsTab.css";
 import { RailSection } from "./RailSection";
 import type { RailSubject } from "./railSubject";
+import { SkillsBrowser } from "./SkillsSummary";
 
 // Same words as the Composer's MCP dialog (src/components/Composer/McpServers.tsx).
 const NOT_RUNNING_TEXT =
@@ -187,6 +189,42 @@ function McpBody({
   }
 }
 
+function CodexSkills({ names, details }: { names: string[]; details?: SkillDetails | undefined }) {
+  const [query, setQuery] = useState("");
+  const metadata = new Map(details?.rows.map((item) => [item.name, item]));
+  const skills = names.map((name) => {
+    const detail = metadata.get(name);
+    return {
+      name,
+      description: detail?.description,
+      relative_id: name,
+      source_id: detail?.scope ? `Codex · ${detail.scope}` : "Codex",
+    };
+  });
+  return (
+    <>
+      <p className="skill-catalog-status">
+        <span>Skills returned: {names.length}</span> ·{" "}
+        <span>
+          Catalog coverage: {details ? (details.partial ? "partial" : "complete") : "unknown"}
+        </span>
+      </p>
+      <details>
+        <summary>Skills details</summary>
+        <p>Enabled skills reported by Codex for this chat’s folder.</p>
+        {names.length === 0 && (
+          <p>
+            {details?.partial === false
+              ? "No enabled skills in this folder."
+              : "No skills returned. Coverage is incomplete."}
+          </p>
+        )}
+      </details>
+      <SkillsBrowser skills={skills} query={query} setQuery={setQuery} openHere />
+    </>
+  );
+}
+
 export function ConnectorsTab({
   active,
   subject,
@@ -199,7 +237,11 @@ export function ConnectorsTab({
   thread,
 }: ConnectorsTabProps) {
   const [read, setRead] = useState<McpRead>({ kind: "idle" });
-  const [native, setNative] = useState<{ id: string; skills: string[] | null } | null>(null);
+  const [native, setNative] = useState<{
+    id: string;
+    skills: string[] | null;
+    details?: SkillDetails | undefined;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const isThread = thread === true || subject.kind === "thread";
   const sessionId = subject.kind === "none" || subject.kind === "thread" ? null : subject.sessionId;
@@ -223,7 +265,7 @@ export function ConnectorsTab({
     inventoryApi.get(sessionId, controller.signal).then(
       (inventory) => {
         if (controller.signal.aborted) return;
-        setNative({ id: sessionId, skills: inventory.skills });
+        setNative({ id: sessionId, skills: inventory.skills, details: inventory.skill_details });
         if (inventory.mcp_servers) {
           setRead({ kind: "ready", rows: inventory.mcp_servers, sessionId });
         } else if (inventory.reasons.mcp_servers === "not_observed") {
@@ -301,27 +343,16 @@ export function ConnectorsTab({
         ) : null}
       </RailSection>
       {codex ? (
-        <RailSection title="Skills" className="rail-codex-skills" count={liveSkills?.length} dim>
-          {liveSkills?.length ? (
-            <ul className="rail-codex-list">
-              {liveSkills.map((name) => (
-                <li key={name}>
-                  <span className="mono" aria-hidden="true">
-                    $
-                  </span>
-                  {name}
-                </li>
-              ))}
-            </ul>
+        <RailSection title="Skills" className="skills-summary">
+          {liveSkills ? (
+            <CodexSkills key={sessionId} names={liveSkills} details={native?.details} />
           ) : (
             <p className="rail-empty">
-              {liveSkills
-                ? "No enabled skills in this folder."
-                : read.kind === "not-started"
-                  ? "Skills appear when Codex starts."
-                  : read.kind === "loading"
-                    ? "Reading skills…"
-                    : "Skill information is unavailable."}
+              {read.kind === "not-started"
+                ? "Skills appear when Codex starts."
+                : read.kind === "loading"
+                  ? "Reading skills…"
+                  : "Skill information is unavailable."}
             </p>
           )}
         </RailSection>

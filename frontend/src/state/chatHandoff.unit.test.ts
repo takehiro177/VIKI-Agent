@@ -132,3 +132,20 @@ test("the whole quoted prompt survives a bounded snapshot and a second switch", 
   expect(back?.messages.at(-1)?.user).toBe("Latest");
   expect(fitContinuation(initial, "x".repeat(15_000))).toBeNull();
 });
+
+test("multi-project handoffs survive the live echo and native history without quoting paths", () => {
+  const folders = [
+    "",
+    "Selected projects for this conversation:",
+    JSON.stringify({ primary_cwd: "/project", additional_folders: ["/worktree"] }),
+    "Native permissions govern access to these folders.",
+  ].join("\n");
+  const earlier = { provider: "codex", messages: [{ user: "First", assistant: "OK" }] };
+  const prompt = `Next${marker}${JSON.stringify(earlier)}`;
+  expect(splitContinuation(prompt + folders)).toEqual({ text: "Next", earlier });
+  const malformed = prompt + folders.replace("primary_cwd", "other");
+  expect(splitContinuation(malformed)).toEqual({ text: malformed });
+  expect(chatHandoff(chat(turn(`Next${folders}`)), "claude")?.messages).toEqual([
+    { user: "Next", assistant: "Final answer" },
+  ]);
+});

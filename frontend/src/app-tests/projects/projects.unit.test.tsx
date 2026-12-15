@@ -835,7 +835,7 @@ test("AC-2: the project page's Settings tab holds Trust, Share and Remove withou
   expect(socket.sent.some((message) => message.type === "open.code")).toBe(false);
 });
 
-test("sharing a project blocks a pending vault agent switch until it is unshared", async () => {
+test("a pending vault agent switch survives sharing and unsharing projects", async () => {
   const shell = shellApi({
     extra: [workspaceFixture({ workspace_id: OTHER_ID, kind: "code", root_available: false })],
     effective: { "chat.workspace_ids": JSON.stringify([OTHER_ID]) },
@@ -886,15 +886,27 @@ test("sharing a project blocks a pending vault agent switch until it is unshared
   fireEvent.change(box(), { target: { value: "Keep going" } });
   expect(send().disabled).toBe(false);
   await toggleShare();
-  expect(screen.getByText(/Codex uses one project folder/)).toBeTruthy();
-  expect(send().disabled).toBe(true);
-  fireEvent.keyDown(box(), { key: "Enter" });
-  await settled();
+  expect(screen.queryByText(/Codex uses one project folder/)).toBeNull();
+  expect(send().disabled).toBe(false);
+  expect(box().value).toBe("Keep going");
   expect(opens()).toHaveLength(0);
   expect(durable.submissions).toHaveLength(0);
   await toggleShare();
   expect(box().value).toBe("Keep going");
   expect(send().disabled).toBe(false);
+  const synchronize = socket.synchronize.bind(socket);
+  vi.spyOn(socket, "synchronize").mockImplementation((id) => {
+    synchronize(id);
+    socket.receive({
+      v: 2,
+      type: "session.synced",
+      session_id: id,
+      generation: GENERATION,
+      request_id: "",
+      seq: 0,
+      data: { mode: "auto", provider: "codex", model: null },
+    });
+  });
   await click(send());
   expect(opens()).toHaveLength(1);
   expect(durable.submissions).toEqual([

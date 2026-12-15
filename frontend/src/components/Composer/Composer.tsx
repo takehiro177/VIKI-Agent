@@ -889,7 +889,7 @@ export function Composer({
     if (event.key === "Enter" && !event.shiftKey) {
       if (isComposingEvent(event)) return; // the IME's own Enter closes its candidate window
       event.preventDefault();
-      void attemptSend();
+      if (!event.repeat) void attemptSend();
       return;
     }
     if (event.key === "Escape") {
@@ -1128,7 +1128,7 @@ export function Composer({
                     type="button"
                     className="composer-steer"
                     aria-label="Steer"
-                    title="Sends this now. Claude reads it after its current step."
+                    title="Send this message to the agent working on the current reply."
                     disabled={steerDisabled}
                     onClick={() => void attemptSend()}
                   >

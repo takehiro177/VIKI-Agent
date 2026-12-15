@@ -11,8 +11,7 @@ export const catalog = defineCatalog({
     "chat.agent.continue_detail":
       "Send up to six recent exchanges with your next message. Only conversation text is shared.",
     "chat.agent.new": "New chat with {agent}",
-    "chat.agent.continue.multiple_folders":
-      "Codex uses one project folder. Start a new chat in the folder you want.",
+
     "chat.agent.continue.unavailable": "VIKI couldn’t confirm this chat’s folder.",
     "chat.agent.wait": "Finish the current reply or answer its request before switching.",
     "chat.agent.text_only":

@@ -18,6 +18,25 @@ import { withExcerpt } from "./ExcerptChips";
 
 afterEach(cleanup);
 
+test("holding Enter after a slash choice cannot send it", () => {
+  const send = vi.fn();
+  render(
+    <Composer
+      value="/retro "
+      onEdit={vi.fn()}
+      commands={[]}
+      running={false}
+      onSend={send}
+      onStop={vi.fn()}
+    />,
+  );
+  const box = screen.getByRole("textbox");
+  fireEvent.keyDown(box, { key: "Enter", repeat: true });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 test("only the focused pane's slash menu reads the composer's keyboard", () => {
   const alphaEdit = vi.fn();
   const betaEdit = vi.fn();

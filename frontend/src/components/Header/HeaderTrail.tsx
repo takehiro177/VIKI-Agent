@@ -7,7 +7,7 @@
  * Its dropdown reuses ModelChip.css's row classes (`.chip-menu`, `.chip-check`, `.chip-model-*`)
  * rather than redefining them, hence the direct import below. */
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
-import { type ReactElement, type ReactNode, type Ref, useState } from "react";
+import { type ReactElement, type ReactNode, type Ref, useId, useState } from "react";
 import type { Key } from "../../i18n/index";
 import { t } from "../../i18n/t";
 import { isMac } from "../../platform";
@@ -16,13 +16,7 @@ import "./HeaderTrail.css";
 import "../Composer/ModelChip.css";
 
 export type ModeChoice = "default" | "acceptEdits" | "auto" | "plan";
-type CodexAccess =
-  | "read-only"
-  | "workspace-write"
-  | "vault-edits"
-  | "vault-edits-unavailable"
-  | "vault-write"
-  | "vault-write-pending";
+type CodexAccess = "read-only" | "vault-edits" | "vault-edits-unavailable";
 
 interface CodexAccessControl {
   kind: "vault" | "host";
@@ -34,10 +28,8 @@ interface CodexAccessControl {
 
 const CODEX_ACCESS = {
   "read-only": ["codex.access.read_only", "codex.access.read_only_detail"],
-  "workspace-write": ["codex.access.project_write", "codex.access.project_write_detail"],
+
   "vault-edits-unavailable": ["codex.access.read_only", "codex.access.vault_edits_unavailable"],
-  "vault-write": ["codex.access.vault_write", "codex.access.vault_write_detail"],
-  "vault-write-pending": ["codex.access.read_only", "codex.access.vault_write_pending"],
 } as const;
 
 export interface ToolsToggle {
@@ -54,12 +46,6 @@ interface ModeItem {
   description?: string;
   descriptionKey?: Key;
 }
-
-const CODEX_MODE_ITEMS: readonly ModeItem[] = [
-  { value: "default", label: "Manual", descriptionKey: "codex.access.manual" },
-  { value: "auto", label: "Auto", descriptionKey: "codex.access.auto" },
-  { value: "plan", label: "Plan", descriptionKey: "codex.access.plan" },
-];
 
 const MODE_ITEMS: readonly ModeItem[] = [
   {
@@ -100,12 +86,13 @@ export function HeaderTrail({
   children?: ReactNode;
 }): ReactElement {
   const [open, setOpen] = useState(false);
+  const accessDetails = useId();
   // The CLI sometimes reports "manual" for the same choice `session.set_mode` sends as
   // "default"; folding it in here makes both the checkmark and the label fall out of one lookup.
   const current = mode === "manual" ? "default" : mode;
   const vaultMode = codexAccess === "vault-edits";
   const access = codexAccess && codexAccess !== "vault-edits" ? CODEX_ACCESS[codexAccess] : null;
-  const items = vaultMode ? CODEX_MODE_ITEMS : MODE_ITEMS;
+  const items = MODE_ITEMS;
   const label = items.find((item) => item.value === current)?.label ?? mode;
   const modeTitle = vaultMode
     ? t(modeLocked ? "codex.access.vault_mode_locked" : "codex.access.vault_edits_detail")
@@ -139,9 +126,13 @@ export function HeaderTrail({
         <Dropdown.Root open={open} onOpenChange={setOpen}>
           <Dropdown.Trigger
             className="mode-chip"
-            disabled={!access && modeLocked}
-            title={access ? (codexAccessControl?.root ?? t(access[1])) : modeTitle}
-            aria-label={access ? undefined : `Mode: ${label}. Change mode`}
+            disabled={!access && modeLocked && !codexAccessControl}
+            title={codexAccessControl?.root ?? (access ? t(access[1]) : modeTitle)}
+            aria-label={
+              access
+                ? undefined
+                : `Mode: ${label}. Change mode${host && codexAccessControl?.enabled ? ` · ${t("codex.access.host_enabled")}` : ""}`
+            }
             onClick={() => {
               if (!open) setOpen(true);
             }}
@@ -152,17 +143,20 @@ export function HeaderTrail({
           </Dropdown.Trigger>
           <Dropdown.Portal>
             <Dropdown.Content
-              className="chip-menu menu-panel"
+              className="chip-menu menu-panel permission-menu"
               side="bottom"
               align="end"
               sideOffset={6}
             >
-              {!access ? (
+              {mode && onMode ? (
                 <>
-                  <Dropdown.Label className="lbl">Mode</Dropdown.Label>
+                  <Dropdown.Label className="lbl">
+                    {access && !host ? "Mode when vault edits are allowed" : "Mode"}
+                  </Dropdown.Label>
                   {items.map((item) => (
                     <Dropdown.Item
                       key={item.value}
+                      disabled={modeLocked}
                       className={`mi${item.value === current ? " on" : ""}`}
                       onSelect={() => {
                         if (item.value !== current) onMode?.(item.value);
@@ -172,7 +166,11 @@ export function HeaderTrail({
                       <span className="chip-model-text">
                         <span className="chip-model-label">{item.label}</span>
                         <span className="d chip-model-desc">
-                          {item.descriptionKey ? t(item.descriptionKey) : item.description}
+                          {codexAccess
+                            ? t(`codex.mode.${item.value}`)
+                            : item.descriptionKey
+                              ? t(item.descriptionKey)
+                              : item.description}
                         </span>
                       </span>
                     </Dropdown.Item>
@@ -181,18 +179,19 @@ export function HeaderTrail({
               ) : null}
               {codexAccessControl ? (
                 <>
-                  {!access ? <Dropdown.Separator className="sep" /> : null}
+                  {mode && onMode ? <Dropdown.Separator className="sep" /> : null}
                   <Dropdown.CheckboxItem
                     className="mi"
                     checked={codexAccessControl.enabled}
                     disabled={codexAccessControl.disabled}
                     onCheckedChange={codexAccessControl.onChange}
                     aria-label={accessLabel}
+                    aria-describedby={accessDetails}
                   >
                     <span className="chip-check">
                       <Dropdown.ItemIndicator>✓</Dropdown.ItemIndicator>
                     </span>
-                    <span className="chip-model-text">
+                    <span className="chip-model-text" id={accessDetails}>
                       <span className="chip-model-label">{accessLabel}</span>
                       <span className="d chip-model-desc">
                         {t(

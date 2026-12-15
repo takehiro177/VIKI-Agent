@@ -61,7 +61,9 @@ function reduceEnvelope(
         // A reviewed host process reports its sandbox. It must not replace
         // the chat's saved note policy when host access ends.
         mode:
-          view.codexHostAccess?.root && envelope.data.mode === "read-only" && view.mode
+          (view.provider === "codex" || envelope.data.provider === "codex") &&
+          envelope.data.mode === "read-only" &&
+          view.mode
             ? view.mode
             : envelope.data.mode,
         blocked: null,
@@ -71,13 +73,19 @@ function reduceEnvelope(
           ? {
               codexVaultAccess: {
                 ...view.codexVaultAccess,
-                active: envelope.data.mode === "vault-write",
+                active:
+                  view.codexVaultAccess.enabled &&
+                  !["plan", "read-only"].includes(envelope.data.mode),
               },
             }
           : {}),
       };
     case "session.codex_vault_access":
-      return { ...base, info: null, codexVaultAccess: envelope.data, mode: "read-only" };
+      return {
+        ...base,
+        info: null,
+        codexVaultAccess: envelope.data,
+      };
     case "session.codex_host_access":
       return { ...base, info: null, codexHostAccess: envelope.data };
     case "session.blocked":
@@ -149,7 +157,7 @@ function reduceEnvelope(
                   `steer-${envelope.data.steer_id}`,
                   "error",
                   "not_sent",
-                  "This message didn't reach Claude Code. Find its text in Send history.",
+                  `This message didn't reach ${view.provider === "codex" ? "Codex" : "Claude Code"}. Find its text in Send history.`,
                 ),
               )
             : view.turns,
@@ -202,13 +210,14 @@ function reduceEnvelope(
           ? {
               ...(model !== undefined ? { codexModel: model } : {}),
               ...(effort !== undefined ? { codexEffort: effort } : {}),
-              info: view.info
-                ? {
-                    ...view.info,
-                    ...(model !== undefined ? { model } : {}),
-                    ...(effort !== undefined ? { effort } : {}),
-                  }
-                : null,
+              info:
+                view.info && (!envelope.data.mode || model !== undefined || effort !== undefined)
+                  ? {
+                      ...view.info,
+                      ...(model !== undefined ? { model } : {}),
+                      ...(effort !== undefined ? { effort } : {}),
+                    }
+                  : null,
             }
           : {}),
         mode: envelope.data.mode || view.mode,
@@ -370,6 +379,11 @@ export function applyHistoryPage(view: SessionView, page: HistoryPage["data"]): 
   let turns: Turn[] = [];
   for (const [index, item] of page.events.entries()) {
     if (item.type === "user.message") {
+      // Codex history groups all steers under one native turn.done, even when the
+      // second message arrived before the first output. Match live handoff semantics.
+      const last = turns.at(-1);
+      if (view.provider === "codex" && last?.user && last.status === "running")
+        turns = replaceTurn(turns, turns.length - 1, { ...last, status: "success", steered: true });
       const turn = newTurn(`${prefix}-${turns.length}`, item.data);
       const cut = [...item.data.text].length === HISTORY_TEXT_LIMIT;
       turns = [...turns, cut ? { ...turn, userCut: true } : turn];

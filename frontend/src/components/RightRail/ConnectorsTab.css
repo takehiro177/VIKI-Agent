@@ -52,8 +52,7 @@
   color: var(--t2);
   margin-inline-start: 6px;
 }
-.rail-server-tools ul,
-.rail-codex-list {
+.rail-server-tools ul {
   list-style: none;
   padding: 0;
   margin: 6px 0 0;
@@ -69,9 +68,4 @@
 }
 .rail-connector-refresh {
   margin-block-start: 6px;
-}
-.rail-codex-list li {
-  padding-block: 4px;
-  font-size: 13px;
-  overflow-wrap: anywhere;
 }

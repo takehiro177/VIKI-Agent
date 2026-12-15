@@ -27,6 +27,7 @@ export function otherAgent(agent: ChatAgent): ChatAgent {
 interface CodexDraft {
   model: string | null;
   effort?: string;
+  mode?: string;
 }
 
 /** These choices only belong to editors that have yet to open a chat. */
@@ -60,8 +61,15 @@ export function useAgentDrafts() {
         if (!draft) return current;
         return new Map(current).set(key, {
           model,
+          ...(draft.mode ? { mode: draft.mode } : {}),
           ...(draft.effort && efforts.includes(draft.effort) ? { effort: draft.effort } : {}),
         });
+      });
+    },
+    mode(key: string, mode: string): void {
+      setCodex((current) => {
+        const draft = current.get(key);
+        return draft ? new Map(current).set(key, { ...draft, mode }) : current;
       });
     },
     effort(key: string, effort: string): void {
@@ -101,25 +109,18 @@ export function codexChoices(
 export type ContinuationPlace =
   | { kind: "vault" }
   | { kind: "project"; root: SessionRootJson }
-  | { kind: "unavailable" }
-  | { kind: "multiple_folders" };
+  | { kind: "unavailable" };
 
-/** A continuation keeps its source folder. Codex can work in one registered project root. */
+/** Keep the source's entire folder selection. The server rechecks it on send. */
 export function continuationPlace(
   view: SessionView,
   roots: RootsSnapshot,
   rootsTracked: boolean,
-  vaultSharesProject = false,
 ): ContinuationPlace {
   const root = roots.roots.get(view.sessionId);
-  if (
-    view.info?.additional_folders?.length ||
-    root?.additional_workspace_ids?.length ||
-    root?.additional_worktree_ids?.length
-  )
-    return { kind: "multiple_folders" };
+
   if (root) return { kind: "project", root };
   if (rootsTracked && !roots.rootsComplete) return { kind: "unavailable" };
-  if (vaultSharesProject) return { kind: "multiple_folders" };
+
   return { kind: "vault" };
 }

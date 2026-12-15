@@ -24,21 +24,22 @@ test("an absent source root means the vault only after root coverage is establis
   expect(continuationPlace(view, partial, false)).toEqual({ kind: "vault" });
 });
 
-test("a known worktree remains the destination and a chat with extra roots needs a choice", () => {
+test("a continuation retains the primary worktree and its additional roots", () => {
   const view = emptyView(SESSION);
   const roots = { ...ROOTS, roots: new Map([[SESSION, ROOT]]) };
   expect(continuationPlace(view, roots, true)).toEqual({ kind: "project", root: ROOT });
   const shared = { ...ROOT, additional_workspace_ids: ["another-project"] };
   expect(continuationPlace(view, { ...roots, roots: new Map([[SESSION, shared]]) }, true)).toEqual({
-    kind: "multiple_folders",
+    kind: "project",
+    root: shared,
   });
 });
 
-test("newly shared projects affect vault switches only", () => {
+test("the server resolves shared projects without changing the primary folder", () => {
   const view = emptyView(SESSION);
-  expect(continuationPlace(view, ROOTS, true, true)).toEqual({ kind: "multiple_folders" });
+  expect(continuationPlace(view, ROOTS, true)).toEqual({ kind: "vault" });
   for (const root of [ROOT, { ...ROOT, worktree_id: null }]) {
     const roots = { ...ROOTS, roots: new Map([[SESSION, root]]) };
-    expect(continuationPlace(view, roots, true, true)).toEqual({ kind: "project", root });
+    expect(continuationPlace(view, roots, true)).toEqual({ kind: "project", root });
   }
 });

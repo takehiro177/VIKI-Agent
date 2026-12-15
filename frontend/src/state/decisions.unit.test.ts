@@ -3,7 +3,7 @@
  * closed view or a card without a native request must never surface (hard rule 6).
  */
 import { expect, test } from "vitest";
-import { collectDecisions, type DecisionItem } from "./decisions";
+import { canAnswerFromSummary, collectDecisions, type DecisionItem } from "./decisions";
 import type { VaultProposalItem } from "./decisionsApi";
 import type { Card, SessionView } from "./view";
 import { emptyView } from "./view";
@@ -114,6 +114,17 @@ test("a Codex change opens the conversation for review before deciding", () => {
   if (card.kind === "permission") card.data.vault_edit = { old_text: "Old", new_text: "New" };
   const [item] = collectDecisions({ a: view("a", { cards: [card] }) }, null);
   expect(item?.provider).toBe("Codex");
+  expect(item?.inline).toBe(false);
+});
+
+test("a file change cannot be answered from the clipped target list", () => {
+  const card = toolCard("req-1", "src/example.ts ".repeat(40));
+  if (card.kind !== "permission") throw new Error("Expected a permission card");
+  card.data.file_change = "+private change";
+  expect(canAnswerFromSummary(card.data)).toBe(false);
+  const [item] = collectDecisions({ a: view("a", { cards: [card] }) }, null);
+  expect(item?.provider).toBe("Codex");
+  expect(item?.resource).toBe(card.data.summary.slice(0, 200));
   expect(item?.inline).toBe(false);
 });
 

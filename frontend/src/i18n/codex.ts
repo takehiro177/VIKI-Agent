@@ -2,13 +2,17 @@ import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({
   en: {
+    "codex.mode.default": "Review each proposed file change.",
+    "codex.mode.acceptEdits":
+      "Allow edits in authorized folders. Review sensitive notes in ordinary vaults.",
+    "codex.mode.auto": "Use the same permissions and reviews as Accept edits.",
+    "codex.mode.plan": "Plan without editing files or requesting host access.",
     "codex.access.read_only": "Read-only",
     "codex.access.read_only_detail": "Codex commands run in a read-only sandbox.",
     "codex.access.project_write": "Project write",
     "codex.access.project_write_detail":
       "Codex commands can write in this trusted project or worktree.",
-    "codex.access.vault_edits_detail":
-      "Choose how Codex saves vault notes. Commands stay read-only.",
+    "codex.access.vault_edits_detail": "Permission mode for this chat",
     "codex.access.vault_mode_locked": "Wait for the chat to finish before changing mode.",
     "codex.access.auto": "Save notes automatically. Review skills, hidden files and memory.",
     "codex.access.manual": "Review each note change before it is saved.",
@@ -20,7 +24,7 @@ export const catalog = defineCatalog({
     "codex.access.vault_write_detail": "Codex can edit files in this vault directly.",
     "codex.access.vault_write_pending": "Codex checks vault write access on the next turn.",
     "codex.access.vault_write_control_detail":
-      "Give Codex direct write access in this vault. Turning it off stops a running turn.",
+      "Apply the selected mode to this vault. Turning this off stops the current turn.",
     "codex.access.vault_write_change_failed":
       "Couldn’t confirm the change to vault access. Check the chat header and try again.",
     "codex.access.allow_host": "Ask for host access",

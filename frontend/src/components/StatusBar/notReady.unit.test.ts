@@ -17,6 +17,14 @@ function snapshotWith(overrides: Parameters<typeof capabilitiesFixture>[0]): She
   };
 }
 
+test("Codex still reports missing Git without Claude login and version notices", () => {
+  const snapshot = snapshotWith({
+    provider: { login: "signed_out", version_status: "older" },
+    git: { state: "missing" },
+  });
+  expect(notReadyNotice(snapshot, false)).toBe("git: missing");
+});
+
 test("null when every capability is ready", () => {
   expect(notReadyNotice(snapshotWith({}))).toBeNull();
 });

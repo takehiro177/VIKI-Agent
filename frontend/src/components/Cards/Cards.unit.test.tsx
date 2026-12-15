@@ -103,6 +103,23 @@ const permission = (over: Partial<PermissionRequestedData> = {}): PermissionRequ
   ...over,
 });
 
+test("a Codex file change shows the entire diff as text and exposes hidden controls", () => {
+  const change = `--- example.ts\n${"+line\n".repeat(1000)}+<script>test</script>\u202e\n-last`;
+  render(
+    <PermissionCard
+      data={permission({ tool: "Codex edit", summary: "example.ts", file_change: change })}
+      onRespond={vi.fn()}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  const preview = screen.getByRole("region", { name: "File changes" });
+  expect(preview.textContent).toBe(change.replace("\u202e", "<U+202E>"));
+  expect(preview.querySelector("script")).toBeNull();
+  expect(screen.getByRole("group").getAttribute("aria-describedby")?.split(" ")).toContain(
+    preview.id,
+  );
+});
+
 test("a vault edit card previews the exact note change before Allow once", async () => {
   const respond = vi.fn(async () => "applied" as const);
   const oldText = "First line\n# Old text";

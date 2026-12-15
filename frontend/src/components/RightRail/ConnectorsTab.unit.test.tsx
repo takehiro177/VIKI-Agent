@@ -604,6 +604,10 @@ test("Codex shows this thread's enabled skills and expandable MCP tools independ
   const get = vi.fn(async () => ({
     ...inventory([{ ...server("Notes"), tools: ["edit_note"] }]),
     skills: ["daily", "inbox"],
+    skill_details: {
+      partial: false,
+      rows: [{ name: "inbox", scope: "repo", description: "Sort captures" }],
+    },
   }));
   render(
     <ConnectorsTab
@@ -616,6 +620,15 @@ test("Codex shows this thread's enabled skills and expandable MCP tools independ
   );
   expect(await screen.findByText("daily")).toBeTruthy();
   expect(screen.queryByText("Claude catalog")).toBeNull();
+  expect(screen.queryByText("$")).toBeNull();
+  expect(screen.getByText("Skills returned: 2")).toBeTruthy();
+  fireEvent.click(screen.getByText("Browse Skills (2)"));
+  const search = screen.getByRole("searchbox", { name: "Search Skills" });
+  fireEvent.change(search, { target: { value: "CAPTURES" } });
+  expect(screen.queryByText("daily")).toBeNull();
+  expect(screen.getByText("Sort captures")).toBeTruthy();
+  expect(screen.getByText("Source: Codex · repo")).toBeTruthy();
+  expect(get).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText("Notes"));
   expect(screen.getByText("edit_note").closest("details")?.open).toBe(true);
 });
