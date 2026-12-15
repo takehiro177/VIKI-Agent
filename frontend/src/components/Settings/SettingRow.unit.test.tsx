@@ -147,6 +147,36 @@ test("Enter saves the text field, and the IME's Enter does not", () => {
   expect(onChange).toHaveBeenCalledWith("identity.display_name", "Synth User");
 });
 
+test("an inherited Claude mode can be explicitly selected for both agents", () => {
+  const { onChange } = renderRow("chat.default_mode", {
+    value: "auto",
+    source: "provider",
+    spec: { allowed: ["default", "manual", "acceptEdits", "auto", "plan"] },
+  });
+  const select = screen.getByLabelText("Default mode") as HTMLSelectElement;
+  expect(select.value).toBe("");
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    "Use Claude Code setting",
+    "Manual",
+    "Accept edits",
+    "Auto",
+    "Plan",
+  ]);
+  fireEvent.change(select, { target: { value: "auto" } });
+  expect(onChange).toHaveBeenCalledWith("chat.default_mode", "auto");
+});
+
+test("a stored manual alias displays as Manual and stays unchanged", () => {
+  const { onChange } = renderRow("chat.default_mode", {
+    value: "manual",
+    source: "setting",
+    spec: { allowed: ["default", "manual", "acceptEdits", "auto", "plan"] },
+  });
+  const select = screen.getByLabelText("Default mode") as HTMLSelectElement;
+  expect(select.selectedOptions[0]?.textContent).toBe("Manual");
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test("a key that inherits offers the inherit option, and choosing it patches null", () => {
   const { onChange } = renderRow("chat.default_mode", { value: null, source: "provider" });
   const select = screen.getByLabelText("Default mode") as HTMLSelectElement;
