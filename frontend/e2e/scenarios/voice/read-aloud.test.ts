@@ -16,7 +16,7 @@ import {
 const open = registerVoiceBrowser();
 
 async function openSettingsChat(page: Page): Promise<void> {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
   await page.locator("#settings-tab-chat").click();
 }

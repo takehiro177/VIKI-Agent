@@ -355,7 +355,7 @@ test("continued resizing, scaling and navigation keeps controls in view", async 
         await page.keyboard.press("Escape");
         await expectFit(page);
       }
-      await page.keyboard.press("Control+Comma");
+      await page.keyboard.press("ControlOrMeta+Comma");
       await page.locator('[data-region="settings"]').waitFor();
       await expectFit(page);
       await page.keyboard.press("Escape");

@@ -49,7 +49,7 @@ test("Codex vault edits respect Auto, Manual and Plan across a reopened chat", a
   await page.getByRole("button", { name: "Agent: Claude Code" }).click();
   await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
   await mode("Manual").waitFor();
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.locator('[data-page="chat"]').click();
   const setting = page.locator('[data-setting-key="chat.default_mode"]');
   await setting.locator("select").selectOption("auto");

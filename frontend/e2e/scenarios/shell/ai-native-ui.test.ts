@@ -341,7 +341,7 @@ async function open(
 }
 
 async function applyAppearance(page: Page, choices: Record<string, string>) {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   const panel = page.locator('[data-region="settings"]');
   await panel.waitFor();
   await page.getByRole("tab", { name: /Appearance/ }).click();
