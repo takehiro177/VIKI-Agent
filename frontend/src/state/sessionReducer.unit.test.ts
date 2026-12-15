@@ -46,6 +46,21 @@ const userTurn: Item[] = [
   { type: "turn.started", data: { turn_id: "t1" } },
 ];
 
+test("an empty untimed thought shows while active and leaves no finished row", () => {
+  const thinking = run([
+    ...userTurn,
+    { type: "thinking.delta", data: { block_id: "reason", text: "" } },
+  ]);
+  expect(presence(thinking)).toBe("thinking");
+  const finished = run(
+    [{ type: "thinking.done", data: { block_id: "reason", text: "", duration_ms: null } }],
+    thinking,
+  );
+  expect(finished.turns.at(-1)?.blocks).toEqual([]);
+  expect(presence(finished)).toBe("writing");
+  expect(thinking.turns.at(-1)?.blocks).toHaveLength(1);
+});
+
 test("history media survives reduction without sharing the incoming attachment objects", () => {
   const message: UserMessageData = {
     text: "history image",
@@ -1080,4 +1095,52 @@ test("an older history page leaves asked on its turn", () => {
   expect(older.turns).toHaveLength(2);
   expect(older.turns.map((turn) => turn.asked)).toEqual([undefined, true]);
   expect(older.turns[1]?.id).toBe("t1");
+});
+
+test("Codex history keeps the same steer boundaries as the running chat", () => {
+  const message = (text: string) => ({
+    type: "user.message" as const,
+    data: { text, command: "", at: AT },
+  });
+  const view = applyHistoryPage(
+    { ...emptyView(SID), provider: "codex" },
+    {
+      events: [
+        message("initial"),
+        message("follow-up"),
+        { type: "turn.started", data: { turn_id: "t" } },
+        { type: "text.done", data: { block_id: "b", text: "Partial" } },
+        message("clarification"),
+        {
+          type: "turn.done",
+          data: { status: "cancelled", usage, context_percent: null, duration_ms: 4 },
+        },
+        message("new turn"),
+        {
+          type: "turn.done",
+          data: { status: "success", usage, context_percent: null, duration_ms: 4 },
+        },
+      ],
+      next_before_uuid: null,
+    },
+  );
+  expect(view.turns.map(({ steered, status }) => [Boolean(steered), status])).toEqual([
+    [true, "success"],
+    [true, "success"],
+    [false, "cancelled"],
+    [false, "success"],
+  ]);
+});
+
+test("unavailable Codex note tools do not overwrite a saved mode", () => {
+  const view = run([{ type: "session.started", data: { provider: "codex", mode: "read-only" } }], {
+    ...emptyView(SID),
+    provider: "codex",
+    mode: "auto",
+  });
+  expect(view.mode).toBe("auto");
+  expect(view.info?.mode).toBe("read-only");
+  const manual = run([{ type: "status", data: { mode: "default" } }], view);
+  expect(manual.mode).toBe("default");
+  expect(manual.info).toBeNull();
 });

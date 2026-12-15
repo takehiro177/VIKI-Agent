@@ -68,6 +68,8 @@ export interface PaneLayout {
    * never written to storage or the setting. `canonicalize` keeps only live, unpinned file tabs
    * with a `files` entry, at most one per group (the first in the group's order), in tree order. */
   preview: readonly string[];
+  /** Editor id to tab number. Closing or sending one draft keeps the other numbers stable. */
+  drafts?: Readonly<Record<string, number>>;
 }
 
 function group(id: string, tabs: readonly string[], active: string | null): PaneGroup {
@@ -405,7 +407,18 @@ function canonicalize(input: PaneLayout): PaneLayout {
   const threads = pruneThreads(candidate.threads, liveTabs);
   const focusedChat = deriveFocusedChat(liveGroups, focused, candidate.focusedChat);
   const preview = pickPreviews(root, candidate.preview, files, pinned);
-  return { root, focused, pinned, files, terminals, threads, focusedChat, preview };
+  const drafts = Object.entries(candidate.drafts ?? {}).filter(([id]) => liveTabs.has(id));
+  return {
+    root,
+    focused,
+    pinned,
+    files,
+    terminals,
+    threads,
+    focusedChat,
+    preview,
+    ...(drafts.length ? { drafts: Object.fromEntries(drafts) } : {}),
+  };
 }
 
 function sameNode(a: PaneNode, b: PaneNode): boolean {
@@ -437,8 +450,8 @@ function sameFiles(a: PaneLayout["files"], b: PaneLayout["files"]): boolean {
 }
 
 function sameIds(
-  a: Readonly<Record<string, string>>,
-  b: Readonly<Record<string, string>>,
+  a: Readonly<Record<string, string | number>>,
+  b: Readonly<Record<string, string | number>>,
 ): boolean {
   const aIds = Object.keys(a);
   return aIds.length === Object.keys(b).length && aIds.every((id) => a[id] === b[id]);
@@ -455,6 +468,7 @@ function sameLayout(a: PaneLayout, b: PaneLayout): boolean {
     sameIds(a.threads, b.threads) &&
     a.preview.length === b.preview.length &&
     a.preview.every((t, i) => t === b.preview[i]) &&
+    sameIds(a.drafts ?? {}, b.drafts ?? {}) &&
     sameNode(a.root, b.root)
   );
 }
@@ -514,6 +528,17 @@ export function openTab(l: PaneLayout, tab: string): PaneLayout {
     existing ? group(g.id, g.tabs, tab) : group(g.id, [...g.tabs, tab], tab),
   );
   return finish(l, evictOverCap({ ...l, root, focused: targetId }));
+}
+
+/** A provider change keeps the active conversation in its original pinned position. */
+export function replaceChatTab(l: PaneLayout, source: string, target: string): PaneLayout {
+  const owner = groupOf(l, source);
+  if (!owner || groupOf(l, target)) return l;
+  const replace = (id: string) => (id === source ? target : id);
+  const root = mapGroup(l.root, owner.id, (g) =>
+    group(g.id, g.tabs.map(replace), g.active === source ? target : g.active),
+  );
+  return finish(l, { ...l, root, pinned: l.pinned.map(replace) });
 }
 
 export function focusGroup(l: PaneLayout, id: string): PaneLayout {

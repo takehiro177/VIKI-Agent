@@ -143,7 +143,7 @@ test("keyboard commits and Restore save once each while Collapse saves nothing",
   ]);
 });
 test.each(["left", "right"] as const)(
-  "an older write cannot replace a newer %s local commit or queue a write",
+  "a pending write drains the latest %s width against the new revision",
   async (side) => {
     const { patch, persist } = await mount();
     const wait = deferred<void>();
@@ -155,15 +155,10 @@ test.each(["left", "right"] as const)(
     grow(side);
     expect(patch).toHaveBeenCalledTimes(1);
     expect(handle(side).getAttribute("aria-valuenow")).toBe(side === "left" ? "320" : "370");
-    expect(
-      screen.getByRole("button", { name: `Save ${side} rail width` }).hasAttribute("disabled"),
-    ).toBe(true);
+    expect(screen.queryByRole("region", { name: "Rail width review" })).toBeNull();
     await act(async () => wait.resolve());
     await settled();
     expect(handle(side).getAttribute("aria-valuenow")).toBe(side === "left" ? "320" : "370");
-    expect(patch).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: `Save ${side} rail width` }));
-    await settled();
     expect(patch.mock.calls.map(([, revision, changes]) => [revision, changes])).toEqual([
       [3, { "layout.left_rail_width": 310 }],
       [
@@ -188,24 +183,16 @@ test("stale widths stay local without adopting the conflict document; Reload rea
   grow("left");
   await settled();
   expect(handle("left").getAttribute("aria-valuenow")).toBe("310");
-  expect(screen.getByRole("region", { name: "Rail width review" }).textContent).toContain(
-    "current 380 pixels; requested 310 pixels",
-  );
+  expect(screen.getByText("Sidebar size saved for this window only.")).toBeTruthy();
   expect(patch).toHaveBeenCalledExactlyOnceWith(expect.any(String), 3, {
     "layout.left_rail_width": 310,
   });
   expect(shell.calls.filter((call) => call.method === "settings")).toHaveLength(1);
-  expect(
-    screen.getByRole("button", { name: "Save left rail width" }).hasAttribute("disabled"),
-  ).toBe(true);
   shell.data.settings = current;
-  fireEvent.click(screen.getByRole("button", { name: "Reload current rail widths" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await settled();
   expect(shell.calls.filter((call) => call.method === "settings")).toHaveLength(2);
-  expect(patch).toHaveBeenCalledTimes(1);
   expect(handle("left").getAttribute("aria-valuenow")).toBe("310");
-  fireEvent.click(screen.getByRole("button", { name: "Save left rail width" }));
-  await settled();
   expect(patch.mock.calls.map(([, revision, changes]) => [revision, changes])).toEqual([
     [3, { "layout.left_rail_width": 310 }],
     [9, { "layout.left_rail_width": 310 }],
@@ -225,13 +212,9 @@ test.each(["read_only", "transport"])(
     await settled();
     expect(handle("left").getAttribute("aria-valuenow")).toBe("320");
     expect(patch).toHaveBeenCalledTimes(1);
-    expect(
-      screen.getByRole("button", { name: "Save left rail width" }).hasAttribute("disabled"),
-    ).toBe(true);
-    expect(screen.getByRole("button", { name: "Reload current rail widths" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Rail width review" }).textContent).toContain(
-      "could not be saved",
-    );
+    expect(screen.getByText("Sidebar size saved for this window only.")).toBeTruthy();
+    fireEvent.click(screen.getByText("Dismiss"));
+    expect(patch).toHaveBeenCalledTimes(1);
   },
 );
 test.each(["read-only", "legacy"] as const)(
@@ -248,9 +231,7 @@ test.each(["read-only", "legacy"] as const)(
     await settled();
     expect(handle("left").getAttribute("aria-valuenow")).toBe(mode === "legacy" ? "282" : "310");
     expect(patch).not.toHaveBeenCalled();
-    expect(screen.getByRole("region", { name: "Rail width review" }).textContent).toContain(
-      "remain local",
-    );
+    expect(screen.queryByRole("region", { name: "Rail width review" })).toBeNull();
   },
 );
 test("a late initial settings read does not replace a width committed while loading", async () => {
@@ -266,9 +247,7 @@ test("a late initial settings read does not replace a width committed while load
   await settled();
   expect(handle("left").getAttribute("aria-valuenow")).toBe("282");
   expect(patch).not.toHaveBeenCalled();
-  expect(
-    screen.getByRole("button", { name: "Save left rail width" }).hasAttribute("disabled"),
-  ).toBe(true);
+  expect(screen.getByText("Sidebar size saved for this window only.")).toBeTruthy();
 });
 test("passive narrowing and growth do not publish local widths", async () => {
   const { patch } = await mount();
@@ -309,7 +288,5 @@ test("a legacy missing patch method keeps default widths and usable local resizi
   await settled();
   expect(handle("left").getAttribute("aria-valuenow")).toBe("282");
   expect(patch).not.toHaveBeenCalled();
-  expect(screen.getByRole("region", { name: "Rail width review" }).textContent).toContain(
-    "remain local",
-  );
+  expect(screen.queryByRole("region", { name: "Rail width review" })).toBeNull();
 });

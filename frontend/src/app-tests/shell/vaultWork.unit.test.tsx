@@ -400,3 +400,32 @@ test("a landed reply reads the rails again only while the Work tab is shown", as
   await reply(socket, "t2");
   expect(railsReads(rest) - opening).toBe(2);
 });
+
+test("the Work tab reopens a note edited in this vault chat, even after a commit", async () => {
+  const { socket, rest } = mount(
+    railsJson({
+      changes: { paths: [], truncated: false },
+      git: { ...railsJson().git, dirty: 0 },
+    }),
+  );
+  await ready(rest);
+  await openChat();
+  await editTurn(socket, NOTE);
+  const work = await railTab("Work");
+  expect(within(work).getByText("No pending changes")).toBeTruthy();
+  expect(within(work).getByText("Notes in this chat")).toBeTruthy();
+  await click(within(work).getByRole("button", { name: /Deny rules hold.*Edited/ }));
+  expect(destination("Vault").getAttribute("aria-current")).toBe("page");
+});
+
+test("missing vault counts stay distinct from zero, and the folders are still accessible", async () => {
+  const { rest } = mount(railsJson({ counts_state: "error" }));
+  await ready(rest);
+  await openChat();
+  const work = await railTab("Work");
+  expect(work.querySelectorAll(".tile-hot")).toHaveLength(0);
+  expect(within(work).getAllByText("Count unavailable")).toHaveLength(3);
+  expect(within(work).queryByText("Open inbox")).toBeNull();
+  await click(within(work).getByRole("button", { name: "Browse vault" }));
+  expect(destination("Vault").getAttribute("aria-current")).toBe("page");
+});

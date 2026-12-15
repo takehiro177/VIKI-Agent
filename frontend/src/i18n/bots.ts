@@ -18,9 +18,6 @@ export const catalog = defineCatalog({
     "bots.memory.own":
       "Notes Claude Code saved for {name} with auto memory. Bot chats don't read them.",
     "bots.memory.retry": "Try again",
-    "bots.memory.openInEditor": "Open in VS Code",
-    "bots.memory.editorHint":
-      "VS Code edits the file directly. Claude Code may also change it while this Bot works.",
     "bots.memory.edit": "Edit",
     "bots.memory.edit.label": "New text of this file",
     "bots.memory.edit.save": "Save",
@@ -127,7 +124,6 @@ export const catalog = defineCatalog({
     "bots.thread.disconnected": "Waiting for VIKI Agent to reconnect before sending.",
     "bots.thread.prompt": "Message the thread",
     "bots.thread.send": "Send to team",
-    "bots.thread.to": "To",
     "bots.thread.talkTo": "Talk to {name}…",
     "bots.thread.log": "Conversation log",
     "bots.thread.latest": "Jump to latest",
@@ -252,8 +248,7 @@ export const catalog = defineCatalog({
       "Native subagents handle delegated tasks inside a chat. Research Bot can use the researcher subagent through installed skills; they serve different roles. Subagents do not get a Bot chat or recurring routine of their own.",
     "bots.profile.open": "Open Bot",
     "bots.profile.add": "Use as Bot",
-    "bots.profile.failed":
-      "The Bot could not be opened. Refresh Bots to check whether it was created.",
+    "bots.profile.failed": "The Bot could not be opened. Check your Bot list.",
     "bots.profile.existing": "This profile already has a Bot in the selected vault.",
     "bots.profile.new": "Manage profiles",
 

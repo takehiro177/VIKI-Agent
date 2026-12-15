@@ -17,17 +17,17 @@ import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { Icon, type IconName } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
 import "./Kanban.css";
-import { type CardCheckEntry, checkNote, checkPassed, reviewKey } from "./cardChecks";
+import {
+  type CardCheckEntry,
+  checkPassed,
+  reviewAssessment,
+  runsForRef,
+  workerRun,
+} from "./cardChecks";
+import type { HealChip, HealView } from "./cardHeals";
 import { handOffNote, stateText, waitContext, waitState } from "./cardStarts";
 import { KanbanNeedsYou, type NeedsYouItem, updatedText } from "./KanbanNeedsYou";
-import {
-  type CardRead,
-  cardDate,
-  handOffSeat,
-  handoffKeyText,
-  readCard,
-  waitsLine,
-} from "./kanbanBody";
+import { type CardRead, cardDate, handOffSeat, readCard, waitsLine } from "./kanbanBody";
 import {
   type CardRunView,
   cardRuns,
@@ -53,6 +53,8 @@ import {
   wakeThreadMessage,
 } from "./kanbanMessage";
 import { type KanbanWrite, useCardAnswer, type WakeResult } from "./useCardAnswer";
+import { useCardKeys } from "./useCardKeys";
+import { useCardMotion } from "./useCardMotion";
 import { useKanbanRead } from "./useKanbanRead";
 
 /** Everything the Publish confirm shows and the server pins, read in one fresh health read of
@@ -120,6 +122,9 @@ export interface KanbanViewProps {
   /** Lets a code card's worktree go once Approve or Cancel card passed its undo window;
    * best effort, its failure is ignored. */
   onReleaseCard?: (card: KanbanCard) => Promise<void>;
+  /** The heal runner's view: its chips show on the tiles, and a stopped card it is healing leaves
+   * Needs you. Without it (or from another workspace) the tiles and Needs you keep today's rule. */
+  heal?: HealView | null;
 }
 
 /** Message mode's one open draft (P3): composed from a tile, previewed, and sent only by the
@@ -166,12 +171,10 @@ const UNREAD_TEXT: Record<UnreadCode, Key> = {
   name: "kanban.unread.name",
   cap: "kanban.unread.cap",
 };
-/** `cardChecks.ts`'s `CheckNote` isn't exported; its three non-null values are read off `decide`'s
- * own return type instead, same technique `LANE_NAME`/`UNREAD_TEXT` use for a literal-key table. */
-const CHECK_NOTE_KEY: Record<Exclude<ReturnType<typeof checkNote>, null>, Key> = {
-  capped: "kanban.needs.check_capped",
-  missing: "kanban.needs.check_missing",
-  no_worker: "kanban.needs.check_no_worker",
+const HEAL_CHIP_KEY: Record<HealChip, Key> = {
+  ops_live: "kanban.heal.ops_live",
+  ops_failed: "kanban.heal.ops_failed",
+  retry_soon: "kanban.heal.retry_soon",
 };
 
 function coverageText({ reasons, omitted }: KanbanListing): string {
@@ -253,25 +256,6 @@ function ownerTags(card: KanbanCard, bots: readonly BotRow[], workspaceId: strin
   );
 }
 
-/** `NeedsYouItem.ownerTags` is a dumb `ReactNode` slot (KanbanNeedsYou.tsx's module doc): this
- * appends a review item's `checkNote` (capped/missing/no_worker) right after the
- * owner tags it would show anyway, with no change on KanbanNeedsYou.tsx's side. */
-function ownerTagsWithCheckNote(
-  card: KanbanCard,
-  bots: readonly BotRow[],
-  workspaceId: string,
-  note: ReturnType<typeof checkNote>,
-): ReactNode {
-  const tags = ownerTags(card, bots, workspaceId);
-  if (note === null) return tags;
-  return (
-    <>
-      {tags}
-      <span className="kanban-needs-checknote">{t(CHECK_NOTE_KEY[note])}</span>
-    </>
-  );
-}
-
 /** A publish that may have gone through: the request timed out or was aborted, its answer was
  * unreadable, the server could not tell whether the push landed (`push_unknown`), or the
  * connection dropped (any error that is not the server's own refusal), so the push or the pull
@@ -334,6 +318,7 @@ export function KanbanView({
   onPublishCard,
   onPublishRefresh,
   onReleaseCard,
+  heal,
 }: KanbanViewProps) {
   const id = useId();
   const { state, bots, projects, botsRead, request } = useKanbanRead({
@@ -400,11 +385,6 @@ export function KanbanView({
   // message mode's own `sending` — `onResume` itself can take as long as launching a task thread.
   const [resuming, setResuming] = useState(false);
   const resumingRef = useRef(false);
-  // The review key (SHA-256 of a review card's `handoffKeyText`, via `reviewKey`) is async and
-  // cached by that text, so a repeated text across renders/cards hashes once; `null` until a key
-  // is ready, which `checkNote` already treats as "show nothing" (safe default).
-  const [reviewKeys, setReviewKeys] = useState<ReadonlyMap<string, string>>(new Map());
-  const pendingReviewKeysRef = useRef<Set<string>>(new Set());
   // A save conflict (useCardAnswer's "changed" notice) never calls onSettled — the save never
   // opened an undo window — so without this, Kanban would show the conflict notice and then sit
   // on the stale read that caused it until something else happened to ask for a new one.
@@ -413,10 +393,32 @@ export function KanbanView({
   }, [notice, request]);
 
   const ready = state.phase === "ready" && state.workspaceId === workspaceId ? state : null;
+  const laneHost = useCardMotion(workspaceId, ready?.items);
   const lanes = ready ? kanbanLanes(ready.listing, ready.items, nowMs ?? Date.now()) : [];
   // This workspace's Bots' newest run per card ref; used for the lane tile's run
   // label, for leaving a Checker-held review card out of Needs you, and for Resume's target Bot.
   const runs = cardRuns(bots, workspaceId);
+  const rule = heal?.workspaceId === workspaceId ? heal : undefined;
+  // With a heal view a stopped card's run is its worker run: an ended Ops run is not the one that
+  // stopped it. Everything else keeps `runs` (the dry run below skips a card with any live run).
+  const opsBotId = rule
+    ? (teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === "ops")?.bot?.bot_id ?? null)
+    : null;
+  const stoppedRun = (card: KanbanCard): CardRunView | undefined =>
+    rule
+      ? (workerRun(card, runsForRef(bots, workspaceId, card.ref), opsBotId) ?? undefined)
+      : runs.get(card.ref);
+
+  const set: NeedsYouSet = ready
+    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies, rule)
+    : { cards: [], held: [], stopped: [], asking: [] };
+  const startTexts = new Set<string>();
+  for (const card of lanes.find((lane) => lane.id === "todo")?.cards ?? []) {
+    const source = ready?.bodies.get(card.ref)?.source;
+    if (source !== undefined && handOffSeat(source) !== null)
+      startTexts.add(stateText(card, source));
+  }
+  const { review, keys: reviewKeys } = useCardKeys(set.cards, ready?.bodies, startTexts);
 
   // The dry run asks about the first cards (lane order) that show a Start button.
   const checkItems: CardCheckItem[] = [];
@@ -496,21 +498,13 @@ export function KanbanView({
     })();
   }, [readListing, botsRead, reviewKeys]);
 
-  /** A review card's own cached review key (`reviewKey`, hashed from its `handoffKeyText`),
-   * or null while unread or not yet hashed — `checkNote` already treats that as "no note yet"
-   * rather than guessing. */
-  function reviewKeyFor(read: CardRead | null): string | null {
-    const text = read ? handoffKeyText(read.source) : null;
-    return text === null ? null : (reviewKeys.get(text) ?? null);
-  }
-
   function checkEntry(card: KanbanCard): CardCheckEntry {
     const read = ready?.bodies.get(card.ref) ?? null;
     return {
       card,
       read,
       modifiedS: ready?.listing.modified.get(card.ref),
-      key: card.status === "review" ? reviewKeyFor(read) : null,
+      key: review.get(card.ref) ?? null,
     };
   }
 
@@ -530,11 +524,11 @@ export function KanbanView({
   ): NeedsYouItem {
     const entry = checkEntry(card);
     const target = wakeTarget(card.owners, bots, workspaceId);
-    const note = card.status === "review" ? checkNote(entry, bots, workspaceId) : null;
     return {
       card,
       read: entry.read,
-      ownerTags: ownerTagsWithCheckNote(card, bots, workspaceId, note),
+      ownerTags: ownerTags(card, bots, workspaceId),
+      review: reviewAssessment(entry, bots, workspaceId, ready?.stale),
       botName: target && "bot" in target ? target.name : null,
       ...(stoppedBot === undefined ? {} : { stopped: { botName: botName(stoppedBot) } }),
       ...(askingRun?.run.session_id === undefined
@@ -629,15 +623,11 @@ export function KanbanView({
 
   // `needsYouSet` leaves a review card whose newest run is a live check or fix out of
   // Needs you (the Checker's or its worker's to finish) until it needs the owner again.
-  const set: NeedsYouSet = ready
-    ? needsYouSet(lanes, ready.listing, runs, ready.waitingSince, asking, ready.bodies)
-    : { cards: [], held: [], stopped: [], asking: [] };
-  const needsYouBase = set.cards;
   const stoppedCards = set.stopped;
   const askingCards = set.asking;
   const needsYouItems: NeedsYouItem[] = [
-    ...needsYouBase.map((card) => buildNeedsYouItem(card)),
-    ...stoppedCards.map((card) => buildNeedsYouItem(card, runs.get(card.ref)?.bot)),
+    ...set.cards.map((card) => buildNeedsYouItem(card)),
+    ...stoppedCards.map((card) => buildNeedsYouItem(card, stoppedRun(card)?.bot)),
     ...askingCards.map((card) => buildNeedsYouItem(card, undefined, runs.get(card.ref))),
   ];
   // `counts.stopped` is passed only with at least one stopped card (0 included, omitted
@@ -657,39 +647,6 @@ export function KanbanView({
       }
     : null;
 
-  // The review key is async (SHA-256 through crypto.subtle.digest) and cached by its text
-  // (`reviewKeys`); this dispatches exactly one hash per not-yet-cached, not-yet-pending text,
-  // guarded by a ref so a render before that hash settles never dispatches it twice. The cache
-  // also holds the state text of each todo card with a hand-off marker (its start key).
-  const reviewTexts = new Set<string>();
-  for (const card of needsYouBase) {
-    if (card.status !== "review") continue;
-    const text = handoffKeyText(ready?.bodies.get(card.ref)?.source ?? "");
-    if (text !== null) reviewTexts.add(text);
-  }
-  for (const card of lanes.find((lane) => lane.id === "todo")?.cards ?? []) {
-    const source = ready?.bodies.get(card.ref)?.source;
-    if (source !== undefined && handOffSeat(source) !== null)
-      reviewTexts.add(stateText(card, source));
-  }
-  useEffect(() => {
-    for (const text of reviewTexts) {
-      if (reviewKeys.has(text) || pendingReviewKeysRef.current.has(text)) continue;
-      pendingReviewKeysRef.current.add(text);
-      void reviewKey(text).then(
-        (key) => {
-          pendingReviewKeysRef.current.delete(text);
-          if (mountedRef.current) {
-            setReviewKeys((prev) => (prev.has(text) ? prev : new Map(prev).set(text, key)));
-          }
-        },
-        () => {
-          pendingReviewKeysRef.current.delete(text);
-        },
-      );
-    }
-  });
-
   /** A stopped card's Resume: the run's own Bot (never the card's current
    * `wakeTarget`, which can name a different seat than whoever actually stopped it), through the
    * `onResume` prop (App's `resumeCard`), mapped to its matching notice; a code card's Start that
@@ -697,7 +654,7 @@ export function KanbanView({
    * disabling the whole panel the same way message mode's `sending` already does. */
   async function resumeItem(item: NeedsYouItem): Promise<void> {
     if (resumingRef.current) return;
-    const view = runs.get(item.card.ref);
+    const view = stoppedRun(item.card);
     if (!view) return;
     // A card that is a Start target resumes through Start, so its worktree is reused;
     // any other card keeps `onResume`, with the run's own Bot.
@@ -785,7 +742,10 @@ export function KanbanView({
     const asking = publishAsk?.card.ref === card.ref ? publishAsk : null;
     const lineNote = lineNotes.get(card.ref);
     // The server's dry run, under Start; a click's own refusal replaces it.
-    const startWords = target?.kind === "start" && !lineNote ? startNotes.get(card.ref) : undefined;
+    const startWords =
+      target?.kind === "start" && !lineNote && !rule?.chips.has(card.ref)
+        ? startNotes.get(card.ref)
+        : undefined;
     const hasControl = target?.kind === "start" || publishable;
     return (
       <>
@@ -984,7 +944,6 @@ export function KanbanView({
         <h1 className="page-title" id={`${id}-title`} tabIndex={-1} ref={focusHeading}>
           {t("kanban.title")}
         </h1>
-        <p className="page-intro">{t("kanban.intro")}</p>
       </header>
       {state.phase === "loading" || (state.phase === "ready" && !ready) ? (
         <Loading>{t("kanban.loading")}</Loading>
@@ -1071,7 +1030,7 @@ export function KanbanView({
               ) : null}
             </div>
           ) : null}
-          <div className="kanban-lanes">
+          <div ref={laneHost} className="kanban-lanes">
             {lanes.map((lane) => {
               const name = t(LANE_NAME[lane.id]);
               return (
@@ -1101,16 +1060,31 @@ export function KanbanView({
                         const body = ready.bodies.get(card.ref) ?? null;
                         const done = body?.body.done ?? null;
                         const runView = runs.get(card.ref);
-                        const runLabel = runNote(
-                          card,
-                          runView,
-                          ready.listing.modified.get(card.ref),
-                          body,
-                          handNoteOf(card, body),
-                        );
+                        const chip = rule?.chips.get(card.ref);
+                        const stoppedView = rule?.stopped.has(card.ref)
+                          ? stoppedRun(card)
+                          : undefined;
+                        // A chip replaces the run note; a stopped card of the heal view says who
+                        // stopped it in place of the hand-off note.
+                        const runLabel = chip
+                          ? null
+                          : stoppedView
+                            ? tf("kanban.card.run_stopped", { bot: botName(stoppedView.bot) })
+                            : runNote(
+                                card,
+                                runView,
+                                ready.listing.modified.get(card.ref),
+                                body,
+                                handNoteOf(card, body),
+                              );
                         const chatId = runView?.run.session_id;
                         return (
-                          <li key={card.ref} className="kanban-card">
+                          <li
+                            key={card.ref}
+                            className="kanban-card"
+                            data-card={card.ref}
+                            data-lane={lane.id}
+                          >
                             <button
                               type="button"
                               className="btn txt"
@@ -1131,7 +1105,7 @@ export function KanbanView({
                                 {ownerTags(card, bots, workspaceId)}
                               </p>
                             )}
-                            {card.ageDays === null && !done && !runLabel ? null : (
+                            {card.ageDays === null && !done && !runLabel && !chip ? null : (
                               <p className="kanban-card-meta">
                                 {card.ageDays === null ? null : (
                                   <span>{updatedText(card.ageDays)}</span>
@@ -1141,7 +1115,7 @@ export function KanbanView({
                                 ) : card.stale ? (
                                   <span className="kanban-stale">{t("kanban.card.stale")}</span>
                                 ) : null}
-                                {runLabel &&
+                                {(runLabel || chip) &&
                                 runView &&
                                 chatId &&
                                 onOpenChat &&
@@ -1167,7 +1141,11 @@ export function KanbanView({
                                 ) : null}
                               </p>
                             )}
-                            {(runView?.run.auto || runView?.run.auto_published) &&
+                            {chip ? (
+                              <p className="kanban-card-note">{t(HEAL_CHIP_KEY[chip])}</p>
+                            ) : null}
+                            {!chip &&
+                            (runView?.run.auto || runView?.run.auto_published) &&
                             lane.id !== "done" &&
                             lane.id !== "cancelled" ? (
                               <p className="kanban-card-note">

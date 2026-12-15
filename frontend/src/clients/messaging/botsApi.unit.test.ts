@@ -834,6 +834,61 @@ describe("Bots API", () => {
       },
     );
 
+    it("keeps stopped: true on an ended run and keeps an absent one absent", async () => {
+      const row = { ...bot, card_runs: [{ ...endedCheck, stopped: true }, liveThread] };
+      const rows = await createBotsApi(
+        "secret",
+        vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row))),
+      ).list();
+      expect(rows).toEqual(listing(row));
+      expect(rows.bots[0]?.card_runs?.[0]).toHaveProperty("stopped", true);
+      expect(rows.bots[0]?.card_runs?.[1]).not.toHaveProperty("stopped");
+    });
+
+    it.each([false, "true", 1, null])("rejects a card run whose stopped is %j", async (stopped) => {
+      const row = { ...bot, card_runs: [{ ...endedCheck, stopped }] };
+      await expect(
+        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list(),
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    });
+
+    it("rejects stopped: true on a live run", async () => {
+      const row = { ...bot, card_runs: [{ ...liveThread, stopped: true }] };
+      await expect(
+        createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list(),
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    });
+
+    it("keeps starts on a run and keeps an absent one absent", async () => {
+      const row = { ...bot, card_runs: [{ ...endedCheck, starts: 3 }, liveThread] };
+      const rows = await createBotsApi(
+        "secret",
+        vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row))),
+      ).list();
+      expect(rows).toEqual(listing(row));
+      expect(rows.bots[0]?.card_runs?.[0]).toHaveProperty("starts", 3);
+      expect(rows.bots[0]?.card_runs?.[1]).not.toHaveProperty("starts");
+    });
+
+    it.each([0, 256])("accepts a card run whose starts is %j", async (starts) => {
+      const row = { ...bot, card_runs: [{ ...endedCheck, starts }] };
+      const rows = await createBotsApi(
+        "secret",
+        vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row))),
+      ).list();
+      expect(rows.bots[0]?.card_runs?.[0]).toHaveProperty("starts", starts);
+    });
+
+    it.each([-1, 257, 1.5, "3", null, Number.NaN, 2 ** 53])(
+      "rejects a card run whose starts is %j",
+      async (starts) => {
+        const row = { ...bot, card_runs: [{ ...endedCheck, starts }] };
+        await expect(
+          createBotsApi("secret", vi.fn<typeof fetch>().mockResolvedValue(ok(listing(row)))).list(),
+        ).rejects.toMatchObject({ code: "invalid_response" });
+      },
+    );
+
     it.each([
       "not-a-uuid",
       "",

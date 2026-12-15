@@ -1,90 +1,212 @@
-/**
- * VIKI's chat: the launcher panel's own conversation. The caller renders the transcript for
- * `decision.launcher_session` (App's `renderMessagesFor`) and hands it in as `messages`; this
- * component only lays it out over a cut-down `Composer` — no attachment props — labelled
- * "Message VIKI" so it reads distinctly from the main window's own composer. Its mic comes from
- * the window's `DictationContext`, the same as the main composer's; its voice comes from the
- * `handsFree` and `voiceShortcut` props below — omitted, the composer carries no voice
- * control.
- *
- * `sessionId` is null before the first message in this launcher. The first send, and turning a
- * null id into a real one, are the caller's job (it calls `viki.actions.newSession()` and hands
- * the new id back down); this component never calls that itself. With no session yet, the body
- * shows a short empty line instead of `messages`, and both header actions stay disabled: there is
- * no chat yet to start over or open elsewhere.
- */
-import type { ReactElement, ReactNode } from "react";
+/** Decision-only conversation. The host keeps the thread alive across panel opens. */
+import { type ReactElement, useLayoutEffect, useRef, useState } from "react";
+import type { LauncherView } from "../../clients/decisionLoop/types";
 import { HandsFreeNotice, HandsFreeStrip, HandsFreeToggle } from "../../voice/HandsFreeControls";
+import { withoutSpokenAnswerRequest } from "../../voice/spokenAnswer";
 import type { UseHandsFree } from "../../voice/useHandsFree";
 import { Composer } from "../Composer/Composer";
+import type { useDecisionChat } from "./decisionChat";
 import "./LauncherChat.css";
 
+const LINKS = {
+  watch: "Choose topics",
+  reach: "Notification settings",
+  privacy: "Review sharing",
+  how: "Review suggestions",
+  proactive: "Proactive VIKI",
+  do: "Review permissions",
+};
+
 export interface LauncherChatProps {
-  sessionId: string | null;
-  /** The transcript to show, rendered as-is. Ignored (in favour of the empty line) while
-   * `sessionId` is null. */
-  messages: ReactNode;
-  running: boolean;
-  onSend: (text: string) => Promise<boolean>;
-  onStop: () => void;
-  /** Clears the current session so the next send starts a fresh chat. */
-  onNewConversation: () => void;
-  /** Opens this same chat in the main window. */
-  onOpenInMain: () => void;
-  /** VIKI's own hands-free loop, bound to this chat by the caller. Given, the composer gets
-   * the voice toggle beside Send, its first-use notice and its status strip; omitted, this chat
-   * offers no voice control. */
+  thread: ReturnType<typeof useDecisionChat>;
+  view: LauncherView | null;
+  values: Readonly<Record<string, unknown>> | null;
+  writable: boolean;
+  checking: boolean;
+  patch: (changes: Record<string, unknown>) => Promise<unknown>;
+  onOpenDecision: (row: string) => void;
   handsFree?: UseHandsFree;
-  /** The voice toggle's own keyboard shortcut (App's Alt+T), named in its tooltip and
-   * `aria-keyshortcuts`. Ignored without `handsFree`. */
   voiceShortcut?: { aria: string; label: string };
 }
 
 export function LauncherChat({
-  sessionId,
-  messages,
-  running,
-  onSend,
-  onStop,
-  onNewConversation,
-  onOpenInMain,
+  thread,
+  view,
+  values,
+  writable,
+  checking,
+  patch,
+  onOpenDecision,
   handsFree,
   voiceShortcut,
 }: LauncherChatProps): ReactElement {
-  const hasSession = sessionId !== null;
+  const messages = useRef<HTMLDivElement>(null);
+  const [initialDraft] = useState(() => thread.draft.current ?? "");
+  const [saving, setSaving] = useState(false);
+  const [issue, setIssue] = useState<"settings" | "view" | "saving" | "save_failed" | null>(null);
+  const { last, turns } = thread;
+  const proposal = last?.proposal;
+  const stale = proposal && values && values[proposal.key] !== proposal.before;
+  const disabled = !values || !writable || saving || Boolean(stale);
+  const fresh = checking ? null : view;
+  const notice =
+    issue &&
+    {
+      settings: "Decision settings are unavailable. Your question is still in the editor.",
+      view: checking
+        ? "Still checking suggestions. Try again shortly."
+        : "Retry loading suggestions before sending your question.",
+      saving: "Still saving your change.",
+      save_failed: "Could not save. Try again.",
+    }[issue];
+
+  useLayoutEffect(() => {
+    const host = messages.current;
+    if (host && (last || notice)) host.scrollTop = host.scrollHeight;
+  }, [last, notice]);
+
+  useLayoutEffect(() => {
+    if (
+      (issue === "view" && fresh) ||
+      (issue === "settings" && values) ||
+      (issue === "saving" && !saving)
+    )
+      setIssue(null);
+  }, [issue, fresh, values, saving]);
+
+  async function ask(text: string): Promise<boolean> {
+    if (!values) {
+      setIssue("settings");
+      return false;
+    }
+    if (saving) {
+      setIssue("saving");
+      return false;
+    }
+    const answered = thread.ask(withoutSpokenAnswerRequest(text) ?? text, fresh, values);
+    setIssue(answered ? null : "view");
+    return answered;
+  }
+
+  function choose(text: string): void {
+    void ask(text);
+    focusComposer();
+  }
+
+  function focusComposer(): void {
+    messages.current?.parentElement?.querySelector("textarea")?.focus();
+  }
+
+  async function apply(): Promise<void> {
+    if (disabled || !last || last.saved || !proposal) return;
+    setIssue(null);
+    focusComposer();
+    setSaving(true);
+    try {
+      await patch({ [proposal.key]: proposal.value });
+      thread.saved(last.id);
+    } catch {
+      setIssue("save_failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div className="dloop-chat">
-      <div className="dloop-chat-actions">
-        <button
-          type="button"
-          className="btn txt sm dloop-chat-action"
-          disabled={!hasSession}
-          onClick={onNewConversation}
-        >
-          New conversation
-        </button>
-        <button
-          type="button"
-          className="btn txt sm dloop-chat-action"
-          disabled={!hasSession}
-          onClick={onOpenInMain}
-        >
-          Open in main window
-        </button>
-      </div>
-      {/* data-scroll-host: Conversation.tsx's scrollHostOf names this the real scroll box for
-          auto-follow and load-older, the way Shell's .conversation-scroll does for the main
-          window — this box takes on none of that class's own CSS or Composer.tsx's sizing. */}
-      <div className="dloop-chat-messages" data-scroll-host>
-        {hasSession ? messages : <p className="dloop-chat-empty">Ask VIKI anything.</p>}
+      <div
+        ref={messages}
+        className="dloop-chat-messages"
+        role="log"
+        aria-label="Decision conversation"
+      >
+        {turns.length === 0 ? (
+          <div className="dloop-chat-start">
+            <strong>Ask about Decision</strong>
+            <div className="dloop-chat-choices">
+              {["What needs me?", "What do you watch?", "Fewer nudges"].map((question) => (
+                <button
+                  key={question}
+                  type="button"
+                  className="btn alt sm"
+                  disabled={!values || (question === "What needs me?" && !fresh)}
+                  onClick={() => choose(question)}
+                >
+                  {question}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        {turns.map((turn) => (
+          <div key={turn.id} className="dloop-chat-turn">
+            <p className="dloop-chat-question">{turn.question}</p>
+            <p>{turn.text}</p>
+            {turn.saved ? <strong>Saved</strong> : null}
+          </div>
+        ))}
+        {proposal && !last?.saved && !saving ? (
+          stale ? (
+            <p>Settings changed. Ask again to review the new value.</p>
+          ) : !writable ? (
+            <p>Settings are read-only.</p>
+          ) : null
+        ) : null}
+        {last && (last.link || proposal) ? (
+          <div className="dloop-chat-choices">
+            {proposal && !last.saved ? (
+              <button
+                type="button"
+                className="btn go sm"
+                disabled={disabled}
+                onClick={() => void apply()}
+              >
+                {saving ? "Saving…" : "Apply change"}
+              </button>
+            ) : null}
+            {last.choices?.map((label) => (
+              <button
+                key={label}
+                type="button"
+                className="btn alt sm"
+                disabled={!values}
+                onClick={() => choose(label)}
+              >
+                {label}
+              </button>
+            ))}
+            {last.link ? (
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => last.link && onOpenDecision(last.link)}
+              >
+                {LINKS[last.link]}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {notice ? (
+          <p className="dloop-error" role="alert">
+            {notice}
+          </p>
+        ) : null}
       </div>
       {handsFree ? <HandsFreeNotice handsFree={handsFree} /> : null}
       {handsFree ? <HandsFreeStrip handsFree={handsFree} /> : null}
       <Composer
         label="Message VIKI"
-        running={running}
-        onSend={onSend}
-        onStop={onStop}
+        placeholder="Ask about suggestions or change a setting"
+        quietWhenIdle
+        attachmentControl={false}
+        defaultValue={initialDraft}
+        onEdit={(text) => {
+          thread.draft.current = text;
+          if (issue !== "save_failed") setIssue(null);
+        }}
+        running={false}
+        onSend={ask}
+        onStop={() => {}}
         {...(handsFree
           ? {
               handsFree: handsFree.bridge,

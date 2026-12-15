@@ -81,41 +81,13 @@ test("readToken returns null with no fragment and nothing stored", () => {
   expect(readToken({ hash: "", pathname: "/", search: "" }, storage, history)).toBeNull();
 });
 
-test("openCode sends open.code and leaves out line when it is null", () => {
-  const { viki, socket } = connected();
-  const id = "11111111-1111-4111-8111-111111111111";
-  viki.actions.openCode(id, "src/a.py", 12);
-  viki.actions.openCode(id, "src/a.py", null);
-  expect(socket.sent).toEqual([
-    { type: "open.code", workspace_id: id, path: "src/a.py", line: 12 },
-    { type: "open.code", workspace_id: id, path: "src/a.py" },
-  ]);
-});
-
-test("openCode without a worktree sends the same open.code as before", () => {
-  const { viki, socket } = connected();
-  const id = "11111111-1111-4111-8111-111111111111";
-  viki.actions.openCode(id, "", null);
-  viki.actions.openCode(id, "src/a.py", 3, null);
-  expect(socket.sent).toEqual([
-    { type: "open.code", workspace_id: id, path: "" },
-    { type: "open.code", workspace_id: id, path: "src/a.py", line: 3 },
-  ]);
-});
-
-test("openCode with a worktree id sends it as its own worktree_id field, path untouched", () => {
-  const { viki, socket } = connected();
-  const id = "11111111-1111-4111-8111-111111111111";
-  const worktree = "22222222-2222-4222-8222-222222222222";
-  viki.actions.openCode(id, "", null, worktree);
-  viki.actions.openCode(id, "src/a.py", 3, worktree);
-  viki.actions.openCode(id, "", null, "");
-  expect(socket.sent).toEqual([
-    { type: "open.code", workspace_id: id, path: "", worktree_id: worktree },
-    { type: "open.code", workspace_id: id, path: "src/a.py", line: 3, worktree_id: worktree },
-    { type: "open.code", workspace_id: id, path: "" },
-  ]);
-});
+test.each(["openCode", "openBotMemory", "openTranscript"])(
+  "the window exposes no %s action for launching an external editor",
+  (action) => {
+    const { viki } = connected();
+    expect(viki.actions).not.toHaveProperty(action);
+  },
+);
 
 test("openSession discards any leftover view for that id before tracking it", () => {
   const { viki, socket } = connected();

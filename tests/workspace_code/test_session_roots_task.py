@@ -205,3 +205,45 @@ async def test_argv_is_the_same_with_and_without_worktree_entries(env: Env, tmp_
     assert argvs[0] == argvs[1]
     assert not any(element.startswith("--add-dir") for element in argvs[0])
     assert cwds == [trees[0], trees[0]]
+
+
+async def test_reassigned_additional_worktree_refuses_resume_and_continuation(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folders, trees = await _task(env)
+    assert await env.roots.codex_folders(SESSION) == tuple(trees[1:])
+    original = env.store.get_worktree
+
+    def reassigned(worktree_id: str):
+        row = original(worktree_id)
+        if row is not None and worktree_id == OTHER_WORKTREE:
+            return {**row, "workspace_id": folders[2]}
+        return row
+
+    monkeypatch.setattr(env.store, "get_worktree", reassigned)
+    with pytest.raises(StartError):
+        await env.roots.resolve(SESSION)
+    with pytest.raises(StartError):
+        await env.roots.codex_folders(SESSION)
+    with pytest.raises(RootError):
+        await env.roots.continue_in(SESSION, SID)
+    assert env.store.get_session_root(SID) is None
+
+
+@pytest.mark.parametrize("slot", [0, 1])
+async def test_redirected_worktree_blocks_launch_and_continuation(
+    env: Env, monkeypatch: pytest.MonkeyPatch, slot: int
+) -> None:
+    _, trees = await _task(env)
+    assert await env.roots.codex_folders(SESSION) == tuple(trees[1:])
+    monkeypatch.setattr(
+        "viki_agent.code.session_roots.chain_has_reparse",
+        lambda path, *, strict: path == trees[slot] and strict,
+    )
+    with pytest.raises(StartError):
+        await env.roots.resolve(SESSION)
+    with pytest.raises(StartError):
+        await env.roots.codex_folders(SESSION)
+    with pytest.raises(RootError):
+        await env.roots.continue_in(SESSION, SID)
+    assert env.store.get_session_root(SID) is None

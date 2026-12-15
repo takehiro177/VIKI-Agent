@@ -95,7 +95,21 @@ async function longDraft(page: Page, textarea: Locator, text: string): Promise<s
   return text;
 }
 
+function assertFaceSize(face: { width: number; height: number }, mobile: boolean): void {
+  expect(Math.abs(face.width - face.height)).toBeLessThanOrEqual(1);
+  expect(face.width).toBeGreaterThanOrEqual(96);
+  expect(face.width).toBeLessThanOrEqual(160);
+  if (mobile) expect(Math.abs(face.width - 96)).toBeLessThanOrEqual(1);
+}
+
 async function assertOpeningFits(page: Page): Promise<void> {
+  expect(
+    await page
+      .locator(".empty-brand")
+      .getByRole("img", { name: "VIKI Agent", exact: true })
+      .count(),
+  ).toBe(1);
+  expect(await page.locator(".empty-acronym").count()).toBe(0);
   const geometry = await page.evaluate(async () => {
     await document.fonts.ready;
     await new Promise<void>((resolve) =>
@@ -112,13 +126,7 @@ async function assertOpeningFits(page: Page): Promise<void> {
     const columnRect = column.getBoundingClientRect();
     const emptyStyle = getComputedStyle(empty);
     const brandStyle = getComputedStyle(brand);
-    const selectors = [
-      ".empty-title",
-      ".empty-sub",
-      ".empty-brand-face",
-      ".empty-wordmark",
-      ".empty-acronym",
-    ];
+    const selectors = [".empty-title", ".empty-sub", ".empty-brand-face", ".empty-wordmark"];
     const elements = selectors.map((selector) => {
       const element = scroll.querySelector<HTMLElement>(selector);
       if (!element) throw new Error(`${selector} is missing from the conversation`);
@@ -191,11 +199,8 @@ async function assertOpeningFits(page: Page): Promise<void> {
   }
   const face = geometry.elements.find((rect) => rect.selector === ".empty-brand-face");
   if (!face) throw new Error("Bot face geometry is missing");
-  expect(Math.abs(face.width - face.height)).toBeLessThanOrEqual(1);
-  expect(face.width).toBeGreaterThanOrEqual(96);
-  expect(face.width).toBeLessThanOrEqual(160);
-  if (geometry.viewport.width === 400) expect(Math.abs(face.width - 96)).toBeLessThanOrEqual(1);
-  for (const selector of [".empty-wordmark", ".empty-acronym"]) {
+  assertFaceSize(face, geometry.viewport.width === 400);
+  for (const selector of [".empty-wordmark", ".empty-sub"]) {
     const rect = geometry.elements.find((element) => element.selector === selector);
     expect(rect?.text).toBeTruthy();
     if (geometry.viewport.width === 400) {
@@ -260,7 +265,11 @@ test("full Chief draft task thread opening fits beside the unsent main draft", a
       element.setSelectionRange(element.value.length, element.value.length);
     });
     await page.keyboard.insertText("\nMain unsent edit.");
-    expect(await mainTextarea.inputValue()).toBe(`${draft}\nMain unsent edit.`);
+    const mainText = `${draft}\nMain unsent edit.`;
+    expect(await mainTextarea.inputValue()).toBe(mainText);
+    await expect
+      .poll(async () => (await privateJson(`/api/v2/drafts/${sessionId}`)).text)
+      .toBe(mainText);
     expect((await privateJson(`/api/v2/profile-sessions/${sessionId}`)).started).toBe(false);
 
     await page
@@ -273,17 +282,11 @@ test("full Chief draft task thread opening fits beside the unsent main draft", a
       .getByText("Task thread", { exact: true })
       .waitFor();
     const review = page.getByText(/Profile instructions · Chief · revision/);
-    const drafts = page.locator(".composer-slot > .local-drafts");
     await review.waitFor({ state: "visible" });
-    await drafts.getByText("Other drafts in this window", { exact: true }).waitFor();
-    await expect
-      .poll(() =>
-        drafts
-          .locator("button")
-          .filter({ hasText: new RegExp(`^Draft ${sessionId.slice(0, 8)}`) })
-          .count(),
-      )
-      .toBe(1);
+    const threadId = await page.evaluate(() => sessionStorage.getItem("viki.selected"));
+    expect(threadId).toBeTruthy();
+    expect(threadId).not.toBe(sessionId);
+    expect(await page.locator(".local-drafts").count()).toBe(0);
 
     const textarea = page.getByRole("textbox", { name: "Message", exact: true });
     await longDraft(page, textarea, draft);
@@ -307,9 +310,26 @@ test("full Chief draft task thread opening fits beside the unsent main draft", a
     expect(overflow.scrollHeight).toBeGreaterThan(overflow.clientHeight + 1);
     await assertOpeningFits(page);
     expect(await review.isVisible()).toBe(true);
-    expect(await drafts.getByText("Other drafts in this window", { exact: true }).isVisible()).toBe(
-      true,
-    );
+    expect(await page.locator(".local-drafts").count()).toBe(0);
+    await expect
+      .poll(async () => (await privateJson(`/api/v2/drafts/${threadId}`)).text)
+      .toBe(edited);
+    expect((await privateJson(`/api/v2/profile-sessions/${threadId}`)).started).toBe(false);
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page
+      .getByRole("region", { name: "Bot activity", exact: true })
+      .getByRole("button", { name: "Settings for Chief", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Open conversation", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "Bot chat", exact: true })
+      .getByText("Main Bot chat", { exact: true })
+      .waitFor();
+    expect(await page.evaluate(() => sessionStorage.getItem("viki.selected"))).toBe(sessionId);
+    await expect.poll(() => mainTextarea.inputValue()).toBe(mainText);
+    expect((await privateJson(`/api/v2/drafts/${sessionId}`)).text).toBe(mainText);
+    expect((await privateJson(`/api/v2/profile-sessions/${sessionId}`)).started).toBe(false);
   } finally {
     await page.close();
   }
@@ -332,9 +352,7 @@ test("reopens the same unstarted prepared conversation after page reload", async
     ).toBe("none");
     const faceBox = await face.boundingBox();
     if (!faceBox) throw new Error("Bot face has no bounding box");
-    expect(faceBox.width).toBeGreaterThanOrEqual(96);
-    expect(faceBox.width).toBeLessThanOrEqual(160);
-    expect(Math.abs(faceBox.width - faceBox.height)).toBeLessThanOrEqual(1);
+    assertFaceSize(faceBox, false);
     const avatarBox = await face.locator(".avatar").boundingBox();
     if (!avatarBox) throw new Error("Bot avatar has no bounding box");
     expect(avatarBox.x).toBeGreaterThanOrEqual(faceBox.x);
@@ -375,7 +393,7 @@ test("reopens the same unstarted prepared conversation after page reload", async
     await page.setViewportSize({ width: 400, height: 700 });
     const narrowFace = await face.boundingBox();
     if (!narrowFace) throw new Error("Bot face has no bounding box at narrow width");
-    expect(Math.abs(narrowFace.width - 96)).toBeLessThanOrEqual(1);
+    assertFaceSize(narrowFace, true);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.reload();
     await page.getByRole("region", { name: "Bot activity", exact: true }).waitFor();

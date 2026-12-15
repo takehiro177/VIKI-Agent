@@ -19,6 +19,7 @@ from viki_agent.turn_input import Attachment
 VERSION = 2
 
 TurnStatus = Literal["success", "cancelled", "error"]
+AgentProvider = Literal["claude", "codex"]
 # A Bot-owned session's part: the Bot's own chat, a chat opened with it, or anything else it owns.
 BotRole = Literal["main", "chat", "run"]
 ErrorCode = Literal[
@@ -87,6 +88,16 @@ class ModelOption:
 
 
 @dataclass(frozen=True, kw_only=True)
+class CodexModelOption(ModelOption):
+    reasoning_efforts: tuple[str, ...] = ()
+    default_reasoning_effort: str | None = None
+    is_default: bool = False
+
+    def effective_effort(self, choice: str | None) -> str | None:
+        return choice if choice in self.reasoning_efforts else self.default_reasoning_effort
+
+
+@dataclass(frozen=True, kw_only=True)
 class QuestionOption:
     label: str
     description: str = ""
@@ -144,6 +155,7 @@ class SessionRow:
     bot: bool = False  # Bot ownership recorded by the app; the sessions route adds it
     bot_id: str | None = None  # the owning Bot; the sessions route sets it with bot_role
     bot_role: BotRole | None = None
+    provider: AgentProvider = "claude"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -163,7 +175,7 @@ class SessionsResult:
 
     sessions: list[SessionRow]
     state: Literal["ready", "partial", "error"]
-    reason: Literal["", "time_budget", "read_failed", "project_unreadable"] = ""
+    reason: Literal["", "time_budget", "scan_budget", "read_failed", "project_unreadable"] = ""
     omitted: int = 0  # transcripts without a row because of `reason`; by-design skips never count
 
 
@@ -285,11 +297,17 @@ class SessionStarted(Event):
     resumed: bool = False
     additional_folders: list[str] = field(default_factory=list)  # this spawn's --add-dir folders
     code_copy: CodeCopy | None = None
+    provider: AgentProvider = "claude"
+    vault_edits: bool = False
 
     def data(self) -> dict[str, Any]:
         data = super().data()
         if self.code_copy is None:
             del data["code_copy"]
+        if self.provider == "claude":
+            del data["provider"]
+        if not self.vault_edits:
+            del data["vault_edits"]
         return data
 
 
@@ -380,12 +398,12 @@ class ThinkingDelta(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class ThinkingDone(Event):
-    """Final summarized thinking; `text` may be empty ("Thought · 6s")."""
+    """Final summarized thinking. Without text or a duration, the active row ends quietly."""
 
     TYPE: ClassVar[str] = "thinking.done"
     block_id: str
     text: str
-    duration_ms: int
+    duration_ms: int | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -488,6 +506,12 @@ class QuestionAsked(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class VaultEditPreview:
+    old_text: str | None  # None means a create-only save
+    new_text: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class PermissionRequested(Event):
     TYPE: ClassVar[str] = "permission.requested"
     tool_use_id: str
@@ -503,6 +527,19 @@ class PermissionRequested(Event):
     reason: str = ""
     agent: str = ""  # set when a subagent asks
     plan: str = ""  # markdown, for kind == "plan"
+    vault_edit: VaultEditPreview | None = None
+    host_command: str | None = None
+    file_change: str | None = None
+
+    def data(self) -> dict[str, Any]:
+        data = super().data()
+        if self.vault_edit is None:
+            del data["vault_edit"]
+        if self.host_command is None:
+            del data["host_command"]
+        if self.file_change is None:
+            del data["file_change"]
+        return data
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -560,6 +597,29 @@ class Status(Event):
     TYPE: ClassVar[str] = "status"
     state: str = ""  # "requesting", "compacting", ... ("" when only the mode changed)
     mode: str = ""  # the permission mode, when the CLI reports one
+    model: str = ""  # the model configured for the next Codex turn
+    effort: str | None = None  # the effort configured for the next Codex turn
+
+    def data(self) -> dict[str, Any]:
+        data = super().data()
+        if not self.model:
+            del data["model"]
+        if self.effort is None:
+            del data["effort"]
+        return data
+
+
+@dataclass(frozen=True, kw_only=True)
+class CodexVaultAccess(Event):
+    TYPE: ClassVar[str] = "session.codex_vault_access"
+    enabled: bool
+    active: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class CodexHostAccess(Event):
+    TYPE: ClassVar[str] = "session.codex_host_access"
+    root: str | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -609,8 +669,8 @@ class BackgroundChanged(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class VaultSessions(Event):
-    """Who is live in the vault: other claude sessions whose cwd is the vault (the banner and
-    Wrap up), and this app's own live sessions (a reloaded page opens any it does not track)."""
+    """Report other Claude sessions in the vault for the banner and this app's live sessions
+    so a reloaded page can reopen chats it does not track."""
 
     TYPE: ClassVar[str] = "vault.sessions"
     others: list[OtherSession] = field(default_factory=list)
@@ -627,6 +687,12 @@ class KanbanChanged(Event):
 
 
 # --- end of turn ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class ContextUpdated(Event):
+    TYPE: ClassVar[str] = "context.updated"
+    context_percent: int
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -677,6 +743,8 @@ CLIENT_MESSAGES: dict[str, tuple[str, ...]] = {
         "?after_seq",
         "?existing_only",
         "?expected_model",
+        "?provider",
+        "?expected_effort",
     ),
     "history.more": ("session_id", "generation", "request_id", "?before_uuid"),
     "session.detach": ("session_id", "request_id"),
@@ -702,6 +770,8 @@ CLIENT_MESSAGES: dict[str, tuple[str, ...]] = {
     ),
     "session.set_model": ("session_id", "generation", "command_id", "model"),
     "session.set_effort": ("session_id", "generation", "command_id", "effort"),
+    "session.set_vault_edits": ("session_id", "generation", "command_id", "allow"),
+    "session.set_host_access": ("session_id", "generation", "command_id", "allow"),
     "session.set_mode": ("session_id", "generation", "command_id", "mode"),
     "session.close": ("session_id", "generation", "command_id", "?turn_id"),
     "open.url": ("url",),

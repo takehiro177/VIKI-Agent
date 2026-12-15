@@ -423,10 +423,8 @@ test("active quotes append only the exact ref and use the existing external edit
   await openCodeFile();
   fireEvent.click(within(codeContent()).getByText("1"));
   fireEvent.click(within(codeContent()).getByText("2"), { shiftKey: true });
-  await click(screen.getByRole("button", { name: "Open in VS Code" }));
-  expect(socket.sent.filter((message) => message.type === "open.code")).toEqual([
-    { type: "open.code", workspace_id: A, path: "a.ts", line: 1 },
-  ]);
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
+  expect(socket.sent.filter((message) => message.type === "open.code")).toEqual([]);
   await click(screen.getByRole("button", { name: "Quote in chat" }));
   expect(composer()).toBe(box);
   expect(box.value).toBe("look here\n`a.ts:1-2`\n");
@@ -493,7 +491,7 @@ test.each(["close", "registration"] as const)(
     }
     await act(async () => {
       stale.onQuote({ workspaceId: A, text: "`a.ts:1`" });
-      stale.onOpenInEditor(A, "a.ts", 1);
+      expect(stale).not.toHaveProperty("onOpenInEditor");
     });
     expect(composer().value).toBe("keep guarded draft");
     expect(

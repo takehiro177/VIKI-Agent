@@ -205,7 +205,7 @@ test("two panes: each keeps its own pill and chip; only the focused one gets Ses
 
   expect(within(paneB).queryByRole("button", { name: /subagent running/ })).toBeNull();
   expect(modeChip(paneB).textContent).toContain("Plan");
-  expect(within(paneB).getByRole("button", { name: "Session actions" })).toBeTruthy();
+  expect(within(paneB).queryByRole("button", { name: "Session actions" })).toBeNull();
 
   // A real press: pointerdown activates pane A (it was unfocused) before the click lands on the
   // very same pill — proving it was never unmounted in between.

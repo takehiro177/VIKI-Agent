@@ -72,7 +72,7 @@ interface WatchItem {
   defaultOn?: false;
 }
 
-const WATCH_ITEMS: readonly WatchItem[] = [
+export const WATCH_ITEMS: readonly WatchItem[] = [
   {
     key: "decision.watch.tasks",
     id: "watch-tasks",
@@ -157,6 +157,10 @@ const WATCH_ITEMS: readonly WatchItem[] = [
   },
 ];
 
+export function watching(item: WatchItem, values: Readonly<Record<string, unknown>>): boolean {
+  return item.defaultOn === false ? values[item.key] === true : values[item.key] !== false;
+}
+
 const WATCH_GROUPS: ReadonlyArray<{ group: WatchGroup; title: Key }> = [
   { group: "vault", title: "decision_page.watch.group.vault" },
   { group: "app", title: "decision_page.watch.group.app" },
@@ -192,8 +196,7 @@ export function WatchRow({
     }
   }
 
-  const on = (item: WatchItem): boolean =>
-    item.defaultOn === false ? values[item.key] === true : values[item.key] !== false;
+  const on = (item: WatchItem) => watching(item, values);
   const onCount = WATCH_ITEMS.filter(on).length;
   const cadenceRaw = values["decision.cadence"];
   const cadence: CadenceValue = cadenceRaw === "5m" || cadenceRaw === "15m" ? cadenceRaw : "change";

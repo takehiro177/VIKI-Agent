@@ -14,8 +14,7 @@ import pytest
 from tests.persistence.test_storage import (
     _STAMP,
     SID,
-    _after_step_50,
-    _after_step_52,
+    _after_steps_50_to_54,
     _downgrade_lesson_scores,
     _workspace,
 )
@@ -92,13 +91,13 @@ def _v49_store(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_is_50(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 52 and storage.BOT_LESSON_SCORE_SCHEMA_STEP == 50
+    assert storage.SCHEMA_VERSION == 54 and storage.BOT_LESSON_SCORE_SCHEMA_STEP == 50
     assert storage.WORKER_SCHEMA_STEP == 49
     assert storage.BOT_LESSON_SCORE_SCHEMAS == {"bot_lesson_scores": _DDL}
     assert storage.LEARNING_TABLES[-1] == "bot_lesson_scores"
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (54,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='bot_lesson_scores' "
             "ORDER BY type,name"
@@ -120,8 +119,8 @@ def test_v49_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
-        assert _every_row(connection) == _after_step_52(_after_step_50(before))
+        assert connection.execute("PRAGMA user_version").fetchone() == (54,)
+        assert _every_row(connection) == _after_steps_50_to_54(before)
     (backup,) = tmp_path.glob("app.sqlite3.v49-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
         store._validate(saved, (49,))  # the store's own check, at the version it names
@@ -178,7 +177,7 @@ def test_an_interrupted_migration_leaves_v49_untouched(
     assert database.read_bytes() == before
     assert not list(tmp_path.glob(".viki-migration-*"))
     AppState(tmp_path / "state.json", Prefs())  # the next open migrates cleanly
-    assert _read(database) == _after_step_52(_after_step_50(rows))
+    assert _read(database) == _after_steps_50_to_54(rows)
 
 
 @pytest.mark.parametrize(

@@ -1,171 +1,46 @@
-"""Schema step 52: the saved actions table (`decision_saved_actions`), one row per idea the owner
-saved as an action, codes and stamps only. A build through 51 refuses the store by its header."""
+"""Schema step 52 binds Codex sessions before a CLI process can create their threads."""
 
 from __future__ import annotations
 
 import contextlib
-import hashlib
-import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _STAMP, _after_step_52, _downgrade_saved_actions
-from tests.persistence.test_storage_schema46 import _id
+from tests.persistence.test_storage import _SCOPE, _STAMP, OTHER, SID, _downgrade_codex_sessions
 from tests.persistence.test_storage_schema50 import _every_row, _read
-from tests.persistence.test_storage_schema51 import _ITEM
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
 
-# The versions a v51 build recognises: its header check refuses any other before SQLite opens.
-_V51_BUILD = tuple(range(1, 52))
-SCOPE = _id(4000)
-_DDL = """CREATE TABLE decision_saved_actions (
-    name TEXT PRIMARY KEY NOT NULL CHECK(length(name) BETWEEN 8 AND 32 AND name GLOB 'act_my_*'
-        AND name NOT GLOB '*[^a-z_]*' AND name NOT GLOB '*__*' AND name NOT GLOB '*_'),
-    scope TEXT NOT NULL CHECK(length(scope) = 36 AND scope NOT GLOB '*[^0-9a-f-]*'
-        AND length(replace(scope,'-','')) = 32 AND substr(scope,9,1) = '-'
-        AND substr(scope,14,1) = '-' AND substr(scope,19,1) = '-' AND substr(scope,24,1) = '-'),
-    proposal_id TEXT NOT NULL UNIQUE CHECK(length(proposal_id) = 36
-        AND proposal_id NOT GLOB '*[^0-9a-f-]*' AND length(replace(proposal_id,'-','')) = 32
-        AND substr(proposal_id,9,1) = '-' AND substr(proposal_id,14,1) = '-'
-        AND substr(proposal_id,19,1) = '-' AND substr(proposal_id,24,1) = '-'),
-    shape TEXT NOT NULL CHECK(length(shape) = 64 AND shape NOT GLOB '*[^0-9a-f]*'),
-    line_kind TEXT NOT NULL CHECK(line_kind IN
-        ('chat','terminal','limit','card','pull','worktree','check','task')),
-    flag TEXT NOT NULL CHECK(length(flag) BETWEEN 1 AND 24 AND flag NOT GLOB '*[^a-z_]*'),
-    steps TEXT NOT NULL CHECK(steps IN
-        ('open','draft','plan','open draft','open plan','draft plan','open draft plan')),
-    draft TEXT CHECK(draft IS NULL OR draft IN ('carry_on','handoff','step_back','status')),
-    state TEXT NOT NULL CHECK(state IN ('shadow','on','retired')),
-    by_itself INTEGER NOT NULL CHECK(by_itself IN (0,1)),
-    created_at TEXT NOT NULL CHECK(length(created_at) = 24),
-    shadow_until TEXT NOT NULL CHECK(length(shadow_until) = 24),
-    updated_at TEXT NOT NULL CHECK(length(updated_at) = 24),
-    turned_on_at TEXT CHECK(turned_on_at IS NULL OR length(turned_on_at) = 24),
-    retired_at TEXT CHECK(retired_at IS NULL OR length(retired_at) = 24),
-    revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 1000000),
-    UNIQUE(scope, shape),
-    CHECK((draft IS NULL) = (instr(steps,'draft') = 0)),
-    CHECK(draft IS NULL OR line_kind = 'chat'),
-    CHECK(by_itself = 0 OR instr(steps,'plan') > 0),
-    CHECK(state <> 'on' OR turned_on_at IS NOT NULL),
-    CHECK((state = 'retired') = (retired_at IS NOT NULL))
-) STRICT"""
-_INSERT = f"INSERT INTO decision_saved_actions VALUES ({','.join('?' * 16)})"
-_SHAPE = hashlib.sha256(b"saved shape").hexdigest()
-# Each id below breaks exactly one of the five id checks, so each check is pinned on its own.
-_BAD_IDS = {
-    "length": "00000000-0000-4000-8000-0000000040-00",
-    "upper-case": "00000000-0000-4000-8000-00000000400A",
-    "not-hex": "00000000-0000-4000-8000-00000000400g",
-    "five-dashes": "00000000-0000-4000-8000-00000000-000",
-    "dash-9": "0000000-00000-4000-8000-000000004000",
-    "dash-14": "00000000-000-04000-8000-000000004000",
-    "dash-19": "00000000-0000-400-08000-000000004000",
-    "dash-24": "00000000-0000-4000-800-0000000004000",
-}
 
-
-def _row(**changes: Any) -> tuple[Any, ...]:
-    """A valid row in column order, `saved_actions.SavedRow`'s, with `changes` applied."""
-    row = {
-        "name": "act_my_chat_failed",
-        "scope": SCOPE,
-        "proposal_id": _id(4100),
-        "shape": _SHAPE,
-        "line_kind": "chat",
-        "flag": "failed",
-        "steps": "open draft plan",
-        "draft": "carry_on",
-        "state": "shadow",
-        "by_itself": 1,
-        "created_at": _STAMP,
-        "shadow_until": _STAMP,
-        "updated_at": _STAMP,
-        "turned_on_at": None,
-        "retired_at": None,
-        "revision": 1,
-    }
-    assert set(changes) <= set(row)
-    return tuple({**row, **changes}.values())
-
-
-def _v51_store(tmp_path: Path) -> Path:
-    """A populated v51 store as that build left it: a current store without decision_saved_actions,
-    holding an action's item row, its version set back to 51."""
+def test_step_52_preserves_claude_sessions_and_fences_v51_readers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
-    with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        _downgrade_saved_actions(connection)
-        connection.execute(
-            _ITEM,
-            (
-                SCOPE,
-                hashlib.sha256(b"action item").hexdigest(),
-                "act_chat_left_unopened",
-                _id(1),
-                _STAMP,
-                _STAMP,
-            ),
-        )
+    state.remember(SID, mode="plan", effort="high", model="preserved-claude-model")
+    database = state.database_path
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        _downgrade_codex_sessions(connection)
         connection.execute("PRAGMA user_version=51")
         connection.commit()
         state.store._validate(connection, (51,))
-    return state.database_path
-
-
-def test_fresh_store_is_52(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == storage.DECISION_SAVED_SCHEMA_STEP == 52
-    assert storage.DECISION_ACTIONS_SCHEMA_STEP == 51
-    assert storage.DECISION_ACTIONS_SCHEMA_STEP in storage._RECOGNISED_VERSIONS
-    assert storage.DECISION_SAVED_SCHEMAS == {"decision_saved_actions": _DDL}
-    database = AppState(tmp_path / "state.json", Prefs()).database_path
-    with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
-        rows = connection.execute(
-            "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='decision_saved_actions' "
-            "ORDER BY type,name"
-        ).fetchall()
-        assert connection.execute("SELECT count(*) FROM decision_saved_actions").fetchone() == (0,)
-    # The autoindexes of the primary key, proposal_id and (scope, shape), and the table.
-    assert rows == [
-        ("index", "sqlite_autoindex_decision_saved_actions_1", None),
-        ("index", "sqlite_autoindex_decision_saved_actions_2", None),
-        ("index", "sqlite_autoindex_decision_saved_actions_3", None),
-        ("table", "decision_saved_actions", _DDL),
-    ]
-
-
-def test_v51_store_upgrades_with_backup(tmp_path: Path) -> None:
-    """Step 52 adds the empty table beside a v51 backup that validates; every row stays."""
-    database = _v51_store(tmp_path)
     before = _read(database)
-    assert [row[2] for row in before["decision_items"]] == ["act_chat_left_unopened"]
-    assert "decision_saved_actions" not in before
 
-    store = AppState(tmp_path / "state.json", Prefs()).store
+    migrated = AppState(tmp_path / "state.json", Prefs())
+    store = migrated.store
+    assert storage.CODEX_SESSIONS_SCHEMA_STEP == 52
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (52,)
-        assert _every_row(connection) == _after_step_52(before)
-    (backup,) = tmp_path.glob("app.sqlite3.v51-backup-*.sqlite3")
-    with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
-        store._validate(saved, (51,))  # the store's own check, at the version it names
-        assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
-        assert saved.execute("PRAGMA user_version").fetchone() == (51,)
-        assert _every_row(saved) == before
-
-
-def test_a_v51_build_refuses_v52_and_restores_from_backup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Rollback is the v51 build and the v51 backup: that build refuses the v52 store by its
-    header, before SQLite opens it, and leaves it unchanged; the backup opens under it."""
-    database = _v51_store(tmp_path)
-    before = _read(database)
-    store = AppState(tmp_path / "state.json", Prefs()).store
-    (backup,) = tmp_path.glob("app.sqlite3.v51-backup-*.sqlite3")
+        assert connection.execute("PRAGMA user_version").fetchone() == (54,)
+        assert _every_row(connection) == {
+            **before,
+            "codex_sessions": [],
+            "decision_saved_actions": [],
+        }
+    assert migrated.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-claude-model")
+    assert store.codex_session(SID) is None
+    store.create_codex_session(OTHER, _SCOPE, "gpt-example", _STAMP)
     upgraded = database.read_bytes()
 
     def refuse(*_args: Any, **_kwargs: Any) -> sqlite3.Connection:
@@ -173,115 +48,33 @@ def test_a_v51_build_refuses_v52_and_restores_from_backup(
 
     with monkeypatch.context() as patch:
         patch.setattr(sqlite3, "connect", refuse)
-        with pytest.raises(storage.StateError) as failure, store._connection(versions=_V51_BUILD):
+        with pytest.raises(storage.StateError) as failure, store._connection(versions=(51,)):
             pytest.fail("The v52 store was admitted under v51")
     assert failure.value.code == "incompatible"
     assert database.read_bytes() == upgraded
 
-    shutil.copyfile(backup, database)
-    with store._connection(versions=_V51_BUILD) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (51,)
-        assert _every_row(connection) == before
+    (backup,) = tmp_path.glob("app.sqlite3.v51-backup-*.sqlite3")
+    with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
+        store._validate(saved, (51,))
+        assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+        assert _every_row(saved) == before
 
 
-@pytest.mark.parametrize(
-    "changes",
-    [
-        pytest.param({"name": "act_my_"}, id="name-short"),
-        pytest.param({"name": "act_my_" + "a" * 26}, id="name-long"),
-        pytest.param({"name": "act_chat_failed"}, id="name-not-saved"),
-        pytest.param({"name": "act_my_Chat"}, id="name-upper-case"),
-        pytest.param({"name": "act_my_chat1"}, id="name-digit"),
-        pytest.param({"name": "act_my_chat__failed"}, id="name-double-underscore"),
-        pytest.param({"name": "act_my_chat_"}, id="name-trailing-underscore"),
-        pytest.param({"name": b"act_my_chat_failed"}, id="name-blob"),
-        pytest.param({"name": None}, id="name-null"),
-        *(
-            pytest.param({column: value}, id=f"{column}-{label}")
-            for column in ("scope", "proposal_id")
-            for label, value in _BAD_IDS.items()
-        ),
-        pytest.param({"scope": None}, id="scope-null"),
-        pytest.param({"proposal_id": None}, id="proposal-null"),
-        pytest.param({"shape": _SHAPE[:63]}, id="shape-short"),
-        pytest.param({"shape": _SHAPE.upper()}, id="shape-upper-case"),
-        pytest.param({"shape": "g" * 64}, id="shape-not-hex"),
-        pytest.param({"line_kind": "chats"}, id="line-kind"),
-        pytest.param({"flag": ""}, id="flag-empty"),
-        pytest.param({"flag": "a" * 25}, id="flag-long"),
-        pytest.param({"flag": "Failed"}, id="flag-upper-case"),
-        pytest.param({"steps": "plan open"}, id="steps-order"),
-        pytest.param({"steps": ""}, id="steps-empty"),
-        pytest.param({"draft": "carry"}, id="draft-unknown"),
-        pytest.param({"steps": "open plan"}, id="draft-without-step"),
-        pytest.param({"draft": None}, id="draft-step-without-draft"),
-        pytest.param({"line_kind": "terminal", "flag": "failed"}, id="draft-off-chat"),
-        pytest.param({"state": "active"}, id="state"),
-        pytest.param({"by_itself": 2}, id="by-itself-two"),
-        pytest.param({"by_itself": "yes"}, id="by-itself-text"),
-        pytest.param({"steps": "open draft", "by_itself": 1}, id="by-itself-without-plan"),
-        *(
-            pytest.param({name: value}, id=f"{name}-{label}")
-            for name in ("created_at", "shadow_until", "updated_at")
-            for label, value in (("short", "2026"), ("null", None))
-        ),
-        pytest.param({"state": "on", "turned_on_at": "2026"}, id="turned-on-at"),
-        pytest.param({"state": "retired", "retired_at": "2026"}, id="retired-at"),
-        pytest.param({"state": "on"}, id="on-without-stamp"),
-        pytest.param({"state": "retired"}, id="retired-without-stamp"),
-        pytest.param({"retired_at": _STAMP}, id="stamp-without-retired"),
-        pytest.param({"revision": 0}, id="revision-zero"),
-        pytest.param({"revision": 1_000_001}, id="revision-high"),
-        pytest.param({"revision": "one"}, id="revision-text"),
-    ],
-)
-def test_the_table_checks_refuse_bad_values(tmp_path: Path, changes: dict[str, Any]) -> None:
-    with AppState(tmp_path / "state.json", Prefs()).store._connection(write=True) as connection:
-        with pytest.raises(sqlite3.IntegrityError):
-            connection.execute(_INSERT, _row(**changes))
-        connection.execute(_INSERT, _row())
+def test_step_53_preserves_existing_codex_threads_with_edits_off(tmp_path: Path) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    store = state.store
+    store.create_codex_session(SID, _SCOPE, "gpt-example", _STAMP, effort="high")
+    store.bind_codex_thread(SID, OTHER)
+    with contextlib.closing(sqlite3.connect(state.database_path)) as old:
+        old.execute("DROP TABLE decision_saved_actions")
+        old.execute("ALTER TABLE codex_sessions DROP COLUMN vault_write_identity")
+        old.execute("PRAGMA user_version=52")
+        old.commit()
+        store._validate(old, (52,))
 
-
-def test_the_table_takes_every_edge_and_keeps_names_offers_and_shapes_unique(
-    tmp_path: Path,
-) -> None:
-    accepted = [
-        _row(),
-        _row(name="act_my_a", proposal_id=_id(4101), shape="0" * 64),
-        _row(name="act_my_" + "a" * 25, proposal_id=_id(4102), shape="1" * 64),
-        _row(
-            name="act_my_check_failed",
-            proposal_id=_id(4103),
-            shape="2" * 64,
-            line_kind="check",
-            steps="open",
-            draft=None,
-            by_itself=0,
-            state="on",
-            turned_on_at=_STAMP,
-            revision=1_000_000,
-        ),
-        _row(
-            name="act_my_worktree_behind",
-            proposal_id=_id(4104),
-            shape="3" * 64,
-            line_kind="worktree",
-            flag="a" * 24,
-            steps="plan",
-            draft=None,
-            state="retired",
-            retired_at=_STAMP,
-        ),
-        _row(name="act_my_other_scope", scope=_id(4001), proposal_id=_id(4105)),
-    ]
-    with AppState(tmp_path / "state.json", Prefs()).store._connection(write=True) as connection:
-        connection.executemany(_INSERT, accepted)
-        for duplicate in (
-            _row(proposal_id=_id(4106), shape="4" * 64),  # the name again
-            _row(name="act_my_offer_again", shape="4" * 64),  # the offer again
-            _row(name="act_my_shape_again", proposal_id=_id(4106)),  # the scope's shape again
-        ):
-            with pytest.raises(sqlite3.IntegrityError):
-                connection.execute(_INSERT, duplicate)
-        rows = connection.execute("SELECT * FROM decision_saved_actions ORDER BY name").fetchall()
-    assert sorted(rows) == sorted(accepted)
+    upgraded = AppState(tmp_path / "state.json", Prefs()).store
+    row = upgraded.codex_session(SID)
+    assert row is not None
+    assert row["thread_id"] == OTHER and row["vault_write_identity"] is None
+    assert upgraded.codex_preferences(SID) == ("gpt-example", "high")
+    assert len(list(tmp_path.glob("app.sqlite3.v52-backup-*.sqlite3"))) == 1

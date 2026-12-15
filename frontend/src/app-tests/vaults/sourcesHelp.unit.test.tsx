@@ -107,9 +107,22 @@ function fakeVaultApi(overrides: Partial<VaultApi> = {}): VaultApi {
 
 /** Renders the app over a vault-backed chat and opens its one live session. */
 async function openChat(
-  options: { shell?: ReturnType<typeof fakeShellApi>; vaultApi?: VaultApi; strict?: boolean } = {},
+  options: {
+    shell?: ReturnType<typeof fakeShellApi>;
+    vaultApi?: VaultApi;
+    strict?: boolean;
+    provider?: "codex";
+  } = {},
 ) {
-  const rest = fakeRest({ sessions: [sessionRow({ session_id: SID, title: "Notes" })] });
+  const rest = fakeRest({
+    sessions: [
+      sessionRow({
+        session_id: SID,
+        title: "Notes",
+        ...(options.provider ? { provider: options.provider } : {}),
+      }),
+    ],
+  });
   const { viki, socket } = fakeViki();
   const app = (
     <App
@@ -273,6 +286,131 @@ test("an ordinary vault on a Windows shell opens a prefilled Vault editor from S
     "12:34",
     "Report text.md",
     expect.stringContaining("# Report text"),
+  );
+});
+
+test.each(["ordinary", "protected", "existing_readonly"] as const)(
+  "a Codex reply drafts a project skill only in a writable vault (%s)",
+  async (policy) => {
+    const { shell, workspace } = workspaceShell({ policy, root_physical_id: "12:34" });
+    const createNote = vi.fn(async () => ({
+      operation_id: "11111111-1111-4111-8111-111111111111",
+      status: "saved" as const,
+      cleanup_pending: false,
+    }));
+    const { socket } = await openChat({
+      shell,
+      vaultApi: fakeVaultApi({ createNote }),
+      provider: "codex",
+    });
+    const skill =
+      "---\nname: example\ndescription: Synthetic project skill\n---\n\n# Instructions\n";
+
+    await act(async () => {
+      socket.receive(frame(1, "turn.started", { turn_id: "t1" }));
+      socket.receive(
+        frame(2, "text.done", {
+          block_id: "txt1",
+          text: `Review the skill.\n\n\`\`\`markdown\n${skill}\`\`\``,
+        }),
+      );
+      socket.receive(
+        frame(3, "turn.done", {
+          status: "success",
+          usage: USAGE,
+          context_percent: null,
+          duration_ms: 1,
+        }),
+      );
+    });
+
+    expect(screen.queryByText("Read-only")).toBeNull();
+    if (policy !== "ordinary") {
+      expect(screen.queryByRole("button", { name: /^Mode:/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Draft in vault" })).toBeNull();
+      expect(createNote).not.toHaveBeenCalled();
+      return;
+    }
+
+    expect(screen.getByRole("button", { name: "Mode: Manual. Change mode" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Draft in vault" }));
+    const path = screen.getByLabelText<HTMLInputElement>("Note path");
+    expect(path.value).toBe("");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Markdown").value).toBe(skill);
+    expect(createNote).not.toHaveBeenCalled();
+    const ref = ".agents/skills/example/SKILL.md";
+    fireEvent.change(path, { target: { value: ref } });
+    fireEvent.click(screen.getByRole("button", { name: "Create note" }));
+    await waitFor(() =>
+      expect(createNote).toHaveBeenCalledExactlyOnceWith(
+        workspace.workspace_id,
+        workspace.policy_revision,
+        "12:34",
+        ref,
+        skill,
+      ),
+    );
+  },
+);
+
+test.each([true, false])(
+  "Codex offers the mode menu when vault edits are available (%s)",
+  async (enabled) => {
+    const { shell } = workspaceShell({ policy: "ordinary", root_physical_id: "12:34" });
+    const { socket } = await openChat({ shell, provider: "codex" });
+    act(() => {
+      socket.receive(
+        frame(1, "session.started", {
+          model: "gpt-x",
+          mode: enabled ? "default" : "read-only",
+          effort: "medium",
+          commands: [],
+          agents: [],
+          models: [],
+          cli_version: "0.177.4",
+          resumed: true,
+          ...(enabled ? { vault_edits: true } : {}),
+        }),
+      );
+    });
+
+    expect(screen.queryByText("Read-only")).toBeNull();
+    const mode = screen.queryByRole("button", { name: "Mode: Manual. Change mode" });
+    expect(Boolean(mode)).toBe(enabled);
+  },
+);
+
+test("Codex offers only supported note modes and follows the server's saved choice", async () => {
+  const { shell } = workspaceShell({ policy: "ordinary", root_physical_id: "12:34" });
+  const { socket } = await openChat({ shell, provider: "codex" });
+  act(() =>
+    socket.receive({
+      v: 2,
+      type: "session.synced",
+      session_id: SID,
+      generation: GENERATION,
+      request_id: "",
+      seq: 0,
+      data: { provider: "codex", mode: "plan" },
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Mode: Plan/ }));
+  const menu = within(screen.getByRole("menu"));
+  expect(menu.getAllByRole("menuitem")).toHaveLength(4);
+  expect(menu.getByText("Accept edits")).toBeTruthy();
+  fireEvent.click(menu.getByText("Auto"));
+  await waitFor(() =>
+    expect(socket.sent).toContainEqual(
+      expect.objectContaining({ type: "session.set_mode", session_id: SID, mode: "auto" }),
+    ),
+  );
+  expect(screen.getByRole("button", { name: /^Mode: Plan/ })).toBeTruthy();
+  act(() => {
+    socket.receive(frame(1, "status", { state: "idle", mode: "auto" }));
+    socket.receive(frame(2, "turn.started", { turn_id: "t1" }));
+  });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Mode: Auto/ }).disabled).toBe(
+    true,
   );
 });
 

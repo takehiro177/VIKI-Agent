@@ -27,7 +27,6 @@ export interface CodePreviewProps {
   activeId: string | null;
   request: CodeOpenRequest;
   onQuote: (quote: CodeQuote) => void;
-  onOpenInEditor: (workspaceId: string, ref: string, line: number | null) => void;
   onClose: () => void;
   fontSize: number;
   lineWrap: boolean;
@@ -71,7 +70,6 @@ export function CodePreview({
   activeId,
   request,
   onQuote,
-  onOpenInEditor,
   onClose,
   fontSize,
   lineWrap,
@@ -137,7 +135,7 @@ export function CodePreview({
       : !request.folder.root_physical_id || request.folder.aliased || !folder?.persistent
         ? "This folder can't be saved to now."
         : file?.newline === "mixed"
-          ? "This file mixes line endings, so it opens read-only. Edit it in VS Code."
+          ? "This file mixes line endings, so it opens read-only."
           : [...request.path].length > 512
             ? "This file's path is too long to save from VIKI."
             : !file ||
@@ -146,7 +144,7 @@ export function CodePreview({
                 file.encoding === null ||
                 file.newline === null ||
                 file.reason !== null
-              ? "This file can't be edited here. Open it in VS Code."
+              ? "This file can't be edited here."
               : elsewhere !== null
                 ? `Editing in ${ownerLabel(elsewhere)}.`
                 : null;
@@ -344,9 +342,6 @@ export function CodePreview({
                 workspaceId: request.folder.workspace_id,
                 text: `\`${ref}:${start === end ? start : `${start}-${end}`}\``,
               });
-            }}
-            onOpen={(line) => {
-              if (isCurrent()) onOpenInEditor(request.folder.workspace_id, file.path, line);
             }}
           />
         ) : null}

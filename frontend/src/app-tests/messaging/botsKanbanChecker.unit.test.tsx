@@ -1352,7 +1352,7 @@ test("a fresh task thread opens with its Bot identity and leaves the main chat a
   });
   const uuid = vi.spyOn(crypto, "randomUUID").mockReturnValue(threadId);
   await settled();
-  expect(railBots().getByRole("button", { name: /Shared team task · thread/ })).toBeTruthy();
+  expect(railBots().getByRole("button", { name: /# Shared team task/ })).toBeTruthy();
   await openBots();
   await click("Planner");
   await click("New task thread");

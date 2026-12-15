@@ -26,6 +26,7 @@ export interface ContextMeterProps {
   /** 0-100, already computed by the caller. */
   percent: number;
   sessionId: string;
+  provider?: "claude" | "codex";
   api?: ContextApi;
   onOpenPage?: () => void;
 }
@@ -91,7 +92,7 @@ function autoCompactLine(report: ContextReport): string {
   return AUTO_COMPACT_NOT_REPORTED_TEXT;
 }
 
-export function ContextMeter({ percent, sessionId, api, onOpenPage }: ContextMeterProps) {
+export function ContextMeter({ percent, sessionId, provider, api, onOpenPage }: ContextMeterProps) {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ right: number; bottom: number } | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "loading" });
@@ -208,7 +209,7 @@ export function ContextMeter({ percent, sessionId, api, onOpenPage }: ContextMet
         className="context-ring"
         role="img"
         aria-label={label}
-        title={`${label}. Reported by Claude Code after the last reply.`}
+        title={`${label}. ${provider === "codex" ? "Last reported by Codex." : "Reported by Claude Code after the last reply."}`}
       >
         {ring}
       </span>

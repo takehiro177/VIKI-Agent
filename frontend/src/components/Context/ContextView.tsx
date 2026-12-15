@@ -24,6 +24,7 @@ import "./ContextView.css";
 export interface ContextViewChat {
   sessionId: string;
   title: string;
+  codexPercent?: number | null;
 }
 
 export interface ContextViewProps {
@@ -200,7 +201,7 @@ export function ContextView({
   }, [decisionRequest]);
   const [state, setState] = useState<LoadState | null>(null);
   const [retry, setRetry] = useState(0);
-  const sessionId = chat?.sessionId ?? null;
+  const sessionId = chat?.codexPercent !== undefined ? null : (chat?.sessionId ?? null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies(refreshKey): a parent-driven reload trigger, not read in the body.
   // biome-ignore lint/correctness/useExhaustiveDependencies(retry): the Try again button's reload trigger, not read in the body.
@@ -231,6 +232,13 @@ export function ContextView({
   const panelContent =
     showTabs && tab === "decision" ? (
       decision
+    ) : chat?.codexPercent !== undefined ? (
+      <p>
+        {chat.codexPercent === null
+          ? "Codex has not reported context use for this chat."
+          : `Codex reports ${chat.codexPercent}% of the context window used.`}{" "}
+        A category breakdown is unavailable.
+      </p>
     ) : (
       <ContextPanel
         chat={chat}

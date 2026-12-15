@@ -40,6 +40,7 @@ from viki_agent import (
 )
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.app import diagnostics, window_icon
+from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.data_api import LocationsService, ResetService
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.app.exports import ExportService
@@ -632,6 +633,7 @@ def _kill_windows(windows: window.WindowManager) -> None:
 
 
 WINDOW_HOST_FLAG = "--window-host="
+VAULT_SWITCH_EXIT = 20  # desktop/main.mjs relaunches only on this explicit owner action
 
 
 def _window_host_pid(args: Sequence[str]) -> int | None:
@@ -913,7 +915,19 @@ def _serve_on(
         on_last_closed=last_window_closed,
         host=host,
     )
+    switching = False
+
+    def switch_vault() -> None:
+        # The launch owns the catalog, provider grants and service roots. Drain it as a
+        # whole so the new window gets a new token, manager and workspace together.
+        nonlocal switching
+        if uvi is not None and not uvi.should_exit:
+            switching = True
+            _stop_opening(windows)
+            uvi.should_exit = True
+
     app = server.create_app(
+        switch_vault=switch_vault,
         config=cfg,
         token=token,
         manager=manager,
@@ -934,6 +948,7 @@ def _serve_on(
         app_version=_app_version(),
         window_host=host,
         accounts=accounts,
+        codex_login=CodexLogin(cfg.data_dir),
     )
 
     def stop_magpie() -> None:
@@ -974,7 +989,7 @@ def _serve_on(
     if windows.first_failed:
         # The window never opened, so the app served nothing and has just shut itself down.
         return _give_up(MSG_NO_WINDOW, 6, later)
-    return 0
+    return VAULT_SWITCH_EXIT if switching else 0
 
 
 def _serve_recovery(
@@ -1416,10 +1431,8 @@ def _main(argv: Sequence[str] | None, later: list[str]) -> int:
     # hooks) inherits it.
     winproc.prepend_user_bin(os.environ)
     env = winproc.scrub_env(os.environ)
-    # scrub_env returns a copy; the contract is to scrub the launcher's own process environment,
-    # since anything winproc.open_external hands off (open.url's vscode:// handler, for one) or
-    # that reads os.environ directly (the SDK's CLAUDE_CODE_STREAM_CLOSE_TIMEOUT) inherits it,
-    # not this local variable.
+    # scrub_env returns a copy. External URL handlers inherit the launcher's environment,
+    # and the SDK reads CLAUDE_CODE_STREAM_CLOSE_TIMEOUT directly from os.environ.
     for key in set(os.environ) - env.keys():
         del os.environ[key]
     try:
@@ -1476,12 +1489,13 @@ def _main(argv: Sequence[str] | None, later: list[str]) -> int:
             # first window that never opens. A second launch that only wakes the running one
             # returns above and never reaches this line, so it never visits the keychain.
             protection.set_key_source(protection.keychain_source(cfg.data_dir))
-        return _serve(
-            cfg,
-            env,
-            args=sys.argv[1:] if argv is None else argv,
-            later=later,
-        )
+        args = sys.argv[1:] if argv is None else argv
+        while True:
+            result = _serve(cfg, env, args=args, later=later)
+            # A browser launch owns its lock across the switch. Electron owns the host
+            # pipes and starts a fresh server itself after this process releases the lock.
+            if result != VAULT_SWITCH_EXIT or _window_host_pid(args) is not None:
+                return result
     except Exception:
         # Nothing else surfaces this in the windowless launcher: no console, no parent to report
         # to. Logged with the full traceback, then re-raised so the exit code still reflects it.

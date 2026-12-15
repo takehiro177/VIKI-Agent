@@ -21,12 +21,11 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from viki_agent.api_json import failure, json_response, unique_object
-from viki_agent.vaults.vault import is_bot_memory_ref
 from viki_agent.vaults.vault_mutation import (
     INSTRUCTION_REFS,
     MAX_PUBLICATION_BYTES,
     MutationError,
-    _safe_ref,
+    note_ref,
 )
 from viki_agent.vaults.vault_publication import (
     REQUEST_LEASE_WAIT_S,
@@ -61,7 +60,6 @@ def _valid_ref(value: object) -> bool:
         or not 1 <= len(value) <= 512
         or not value.casefold().endswith(".md")
         or value.startswith("/")
-        or is_bot_memory_ref(value)
         or "\\" in value
         or ":" in value
         or any(ord(character) < 32 for character in value)
@@ -71,7 +69,7 @@ def _valid_ref(value: object) -> bool:
         return False
     # The writer's own check: excluded names at any depth, NTFS names, the Markdown suffix.
     try:
-        _safe_ref(value)
+        note_ref(value)
     except MutationError:
         return False
     return True
@@ -230,6 +228,15 @@ def vault_write_routes(
         if not _canonical_uuid(workspace_id) or not _valid_ref(ref):
             raise PublicationError("invalid_ref")
         revision, physical_id, content, expected = await _body(request)
+        parts = ref.split("/")
+        # Installing a project skill uses the note editor's create-only Save. Let the
+        # journalled writer build precisely this skill's directory chain under its lease.
+        create_folders = (
+            expected is None
+            and len(parts) == 4
+            and parts[:2] == [".agents", "skills"]
+            and parts[3] == "SKILL.md"
+        )
         outcome = await service.save(
             workspace_id,
             revision,
@@ -237,6 +244,7 @@ def vault_write_routes(
             ref,
             content,
             expected_sha256=expected,
+            create_folders=create_folders,
             wait_s=lease_wait_s,
         )
         return json_response(asdict(outcome), 409 if outcome.status == "conflict" else 200)

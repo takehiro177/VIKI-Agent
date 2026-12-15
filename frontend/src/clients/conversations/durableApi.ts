@@ -1,5 +1,7 @@
 /** Authenticated, bounded access to the durable draft, turn-command and approval services. */
+
 import type { NativeRequest, SnapshotItem } from "../../protocol";
+import type { ChatContinuation } from "../../state/chatHandoff";
 import type { VaultExcerptPart } from "../../state/excerptApi";
 import { type Attachment, parseAttachments } from "../../turnInput";
 
@@ -75,6 +77,8 @@ export interface TargetDescriptor {
 }
 
 export interface CommandInput {
+  /** Recovery must never resend a continuation as a context-free message. */
+  continued?: true;
   command_id: string;
   session_id: string;
   generation: string;
@@ -169,7 +173,7 @@ export interface DurableApi {
   getTarget(sessionId: string): Promise<TargetDescriptor>;
   /** Read-only exact draft-revision recovery after browser command metadata is lost. */
   getDraftCommand(sessionId: string, revision: number): Promise<CommandReceipt | null>;
-  submitCommand(input: CommandInput): Promise<CommandReceipt>;
+  submitCommand(input: CommandInput, continuation?: ChatContinuation): Promise<CommandReceipt>;
   getCommand(commandId: string): Promise<CommandReceipt>;
   listCommands(options?: PageOptions): Promise<CommandPage>;
   getSubmission(commandId: string): Promise<CommandSubmission>;
@@ -605,7 +609,8 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
         throw error;
       }
     },
-    async submitCommand(input) {
+    async submitCommand(input, continuation) {
+      if (Boolean(input.continued) !== Boolean(continuation)) invalidInput();
       if (
         !uuid(input.command_id) ||
         !uuid(input.session_id) ||
@@ -618,11 +623,16 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
         session_id: input.session_id,
         generation: input.generation,
         draft_revision: input.draft_revision,
+        ...(continuation ? { continuation } : {}),
       });
-      if (encoder.encode(body).byteLength > MAX_COMMAND_BODY_BYTES)
+      if (encoder.encode(body).byteLength > (continuation ? 65536 : MAX_COMMAND_BODY_BYTES))
         throw new DurableApiError(0, "too_large");
       const receipt = parseReceipt(
-        await request("/api/v2/commands", "POST", body),
+        await request(
+          continuation ? "/api/v2/commands?continue=1" : "/api/v2/commands",
+          "POST",
+          body,
+        ),
         input.command_id,
       );
       if (

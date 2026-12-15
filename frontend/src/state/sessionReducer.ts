@@ -1,6 +1,7 @@
 /** Pure generation-scoped event reduction. Snapshots reconstruct live state separately from
  * transcript history; native request identities prevent stale answers from closing new cards.
  */
+
 import type {
   Envelope,
   HistoryItem,
@@ -9,6 +10,7 @@ import type {
   SessionSnapshot,
   UserMessageData,
 } from "../protocol";
+import { splitContinuation } from "./chatHandoff";
 import type {
   Block,
   Card,
@@ -56,11 +58,36 @@ function reduceEnvelope(
       return {
         ...base,
         info: envelope.data,
-        mode: envelope.data.mode,
+        // A reviewed host process reports its sandbox. It must not replace
+        // the chat's saved note policy when host access ends.
+        mode:
+          (view.provider === "codex" || envelope.data.provider === "codex") &&
+          envelope.data.mode === "read-only" &&
+          view.mode
+            ? view.mode
+            : envelope.data.mode,
         blocked: null,
         closed: false,
         error: null,
+        ...(view.codexVaultAccess
+          ? {
+              codexVaultAccess: {
+                ...view.codexVaultAccess,
+                active:
+                  view.codexVaultAccess.enabled &&
+                  !["plan", "read-only"].includes(envelope.data.mode),
+              },
+            }
+          : {}),
       };
+    case "session.codex_vault_access":
+      return {
+        ...base,
+        info: null,
+        codexVaultAccess: envelope.data,
+      };
+    case "session.codex_host_access":
+      return { ...base, info: null, codexHostAccess: envelope.data };
     case "session.blocked":
       return { ...base, blocked: envelope.data };
     case "session.closed":
@@ -130,7 +157,7 @@ function reduceEnvelope(
                   `steer-${envelope.data.steer_id}`,
                   "error",
                   "not_sent",
-                  "This message didn't reach Claude Code. Find its text in Drafts and send history.",
+                  `This message didn't reach ${view.provider === "codex" ? "Codex" : "Claude Code"}. Find its text in Send history.`,
                 ),
               )
             : view.turns,
@@ -174,12 +201,29 @@ function reduceEnvelope(
         ...base,
         turns: applyToTurns(view.turns, envelope, String(seq), false, undefined, completionSeq),
       };
-    case "status":
+    case "status": {
+      const { model, effort } = envelope.data;
+      const codex = view.provider === "codex" || view.info?.provider === "codex";
       return {
         ...base,
+        ...(codex
+          ? {
+              ...(model !== undefined ? { codexModel: model } : {}),
+              ...(effort !== undefined ? { codexEffort: effort } : {}),
+              info:
+                view.info && (!envelope.data.mode || model !== undefined || effort !== undefined)
+                  ? {
+                      ...view.info,
+                      ...(model !== undefined ? { model } : {}),
+                      ...(effort !== undefined ? { effort } : {}),
+                    }
+                  : null,
+            }
+          : {}),
         mode: envelope.data.mode || view.mode,
         compacting: envelope.data.state === "compacting",
       };
+    }
     case "compacted":
       return {
         ...base,
@@ -188,6 +232,8 @@ function reduceEnvelope(
       };
     case "rate_limit":
       return { ...base, rateLimit: envelope.data };
+    case "context.updated":
+      return { ...base, contextPercent: envelope.data.context_percent };
     case "background.changed":
       return {
         ...base,
@@ -264,6 +310,13 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
   const state = snapshot.data.state;
   return {
     ...view,
+    ...(sameGeneration && before.provider
+      ? {
+          provider: before.provider,
+          codexModel: before.codexModel ?? null,
+          codexEffort: before.codexEffort ?? null,
+        }
+      : {}),
     seq: snapshot.seq,
     info: state.info,
     mode: state.mode,
@@ -326,6 +379,11 @@ export function applyHistoryPage(view: SessionView, page: HistoryPage["data"]): 
   let turns: Turn[] = [];
   for (const [index, item] of page.events.entries()) {
     if (item.type === "user.message") {
+      // Codex history groups all steers under one native turn.done, even when the
+      // second message arrived before the first output. Match live handoff semantics.
+      const last = turns.at(-1);
+      if (view.provider === "codex" && last?.user && last.status === "running")
+        turns = replaceTurn(turns, turns.length - 1, { ...last, status: "success", steered: true });
       const turn = newTurn(`${prefix}-${turns.length}`, item.data);
       const cut = [...item.data.text].length === HISTORY_TEXT_LIMIT;
       turns = [...turns, cut ? { ...turn, userCut: true } : turn];
@@ -373,11 +431,13 @@ export function answerCard(view: SessionView, toolUseId: string): SessionView {
 }
 
 function newTurn(id: string, user: UserMessageData | null): Turn {
+  const content = splitContinuation(user?.text ?? "");
   return {
+    ...(content.earlier ? { earlier: content.earlier } : {}),
     id,
     user: user
       ? {
-          text: user.text,
+          text: content.text,
           command: user.command,
           at: user.at,
           ...(user.attachments?.length
@@ -491,15 +551,20 @@ function applyToTurns(
       return streamed(turns, "text", item.data.block_id, item.data.text, true, null);
     case "thinking.delta":
       return streamed(turns, "thinking", item.data.block_id, item.data.text, false, null);
-    case "thinking.done":
-      return streamed(
-        turns,
-        "thinking",
-        item.data.block_id,
-        item.data.text,
-        true,
-        history ? null : item.data.duration_ms,
-      );
+    case "thinking.done": {
+      const { block_id, text, duration_ms } = item.data;
+      if (!text && duration_ms === null) {
+        const last = turns.at(-1);
+        if (!last) return turns;
+        const blocks = last.blocks.filter(
+          (block) => block.kind !== "thinking" || block.id !== block_id,
+        );
+        return blocks.length === last.blocks.length
+          ? turns
+          : replaceTurn(turns, turns.length - 1, { ...last, blocks });
+      }
+      return streamed(turns, "thinking", block_id, text, true, history ? null : duration_ms);
+    }
     case "tool.started": {
       const row: ToolRowView = {
         id: item.data.block_id,

@@ -148,7 +148,6 @@ export const catalog = defineCatalog({
     "projects.tab.previews": "Previews",
     "projects.more": "More",
     "projects.more.open_terminal": "Open terminal",
-    "projects.more.open_in_vs_code": "Open in VS Code",
     "projects.more.copy_path": "Copy path",
     "projects.more.remove": "Remove worktree…",
     "projects.more.update_from_base": "Update from base",

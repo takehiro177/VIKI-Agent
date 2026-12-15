@@ -874,10 +874,7 @@ const INITIAL_OPEN: Record<string, ReadonlySet<string>> = {
 
 export function Explorer(props: ExplorerProps): ReactElement {
   const { shown, cue, views, choice, onChoice, chat, project, vault, bot, codeApi } = props;
-  const uid = useId();
   const [query, setQuery] = useState("");
-  // The dimmed view being hovered or focused: its reason shows in words, not only as a tooltip.
-  const [asked, setAsked] = useState<ExplorerView | null>(null);
   const [openMap, setOpenMap] = useState<Record<string, ReadonlySet<string>>>(INITIAL_OPEN);
   const view = choice.view;
   const reads = useViewReads(shown, view, cue);
@@ -934,7 +931,7 @@ export function Explorer(props: ExplorerProps): ReactElement {
   const states = VIEW_ORDER.map((id) => views.find((state) => state.id === id)).filter(
     (state): state is ExplorerViewState => state !== undefined,
   );
-  const askedReason = states.find((state) => state.id === asked && !state.enabled)?.reason ?? null;
+  const available = states.filter((state) => state.enabled);
   const caption =
     view === "chat" && chat
       ? chat.worktree
@@ -953,40 +950,20 @@ export function Explorer(props: ExplorerProps): ReactElement {
 
   return (
     <section className="explorer" aria-label="Explorer">
-      <fieldset className="explorer-switch" aria-label={t("explorer.group")}>
-        {states.map((state) => (
-          <span key={state.id} className="explorer-seg-cell">
+      {available.length > 0 && (
+        <fieldset className="explorer-switch" aria-label={t("explorer.group")}>
+          {available.map((state) => (
             <button
+              key={state.id}
               type="button"
               className="explorer-seg"
               aria-pressed={view === state.id}
-              // Not `disabled`: a disabled button takes no hover or focus, so its reason would not show.
-              aria-disabled={state.enabled ? undefined : true}
-              aria-describedby={state.reason ? `${uid}-${state.id}` : undefined}
-              title={state.reason ?? undefined}
-              onMouseEnter={() => setAsked(state.id)}
-              onMouseLeave={() => setAsked(null)}
-              onFocus={() => setAsked(state.id)}
-              onBlur={() => setAsked(null)}
-              onClick={() => {
-                if (state.enabled) pick(state.id);
-              }}
+              onClick={() => pick(state.id)}
             >
               {state.label}
             </button>
-            {state.reason && (
-              <span id={`${uid}-${state.id}`} className="sr-only">
-                {state.reason}
-              </span>
-            )}
-          </span>
-        ))}
-      </fieldset>
-      {askedReason && (
-        // aria-hidden: the sr-only description on the button already gives a screen reader this text.
-        <p className="explorer-line explorer-reason" aria-hidden="true">
-          {askedReason}
-        </p>
+          ))}
+        </fieldset>
       )}
       <div className="explorer-tools">
         <label className="explorer-find">
@@ -1057,7 +1034,12 @@ export function Explorer(props: ExplorerProps): ReactElement {
           <span className="explorer-read" aria-hidden="true" />
           {t("explorer.legend.read")}
         </span>
-        <span>{t("explorer.legend.git")}</span>
+        <span className="explorer-legend-item">
+          <span className="work-row-letter is-modified">M</span>Modified
+        </span>
+        <span className="explorer-legend-item">
+          <span className="work-row-letter is-added">A</span>Added
+        </span>
       </div>
       {props.hint && <p className="explorer-hint">{t("explorer.hint")}</p>}
     </section>

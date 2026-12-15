@@ -10,14 +10,13 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "onboarding.title": "Welcome to VIKI",
-    "onboarding.choose.create_desc":
-      "Create a new vault folder that Claude Code and VIKI keep in sync.",
+    "onboarding.choose.create_desc": "Create a folder for your Markdown notes.",
     "onboarding.choose.open_desc": "Register an existing folder as a read-only vault.",
     "onboarding.choose.later_desc": "Skip for now and keep working in the shared temporary folder.",
     "onboarding.back": "Back",
 
     "onboarding.guide.lead":
-      "Steps 1 and 2 let you start chatting. Step 3 is needed for notes, Bots, Kanban and the persona, and everything under Optional can wait.",
+      "Set up the agent you want to chat with. Create or open a vault if you want to work with notes.",
     "onboarding.guide.steps": "Setup steps",
     "onboarding.guide.state.checking": "Checking…",
     "onboarding.guide.state.done": "Done",
@@ -27,14 +26,14 @@ export const catalog = defineCatalog({
     "onboarding.guide.state.restart": "Restart needed",
     "onboarding.guide.claude.title": "Install Claude Code",
     "onboarding.guide.claude.body":
-      "VIKI Agent runs every chat through Claude Code, Anthropic's command-line tool, on this computer. VIKI Agent doesn't install or change it.",
+      "Claude Code chats use Anthropic’s command-line tool on this computer.",
     "onboarding.guide.claude.found": "Found Claude Code {version}.",
     "onboarding.guide.claude.found_unknown": "Found Claude Code.",
     "onboarding.guide.claude.older":
       "This version is older than the ones VIKI Agent was tested with ({min} to {max}). Update it, then select Check Claude Code in Settings › Providers.",
     "onboarding.guide.model.title": "Sign in to Claude, or connect a model",
     "onboarding.guide.model.body":
-      "Use your Claude plan through Claude Code's own sign-in, or connect your own model: a cloud API or a local model server. An API key or cloud provider set up in Claude Code works too.",
+      "Use your Claude plan through Claude Code’s sign-in, or connect a model from a cloud API or a local server. An API key or cloud provider set up in Claude Code works too.",
     "onboarding.guide.model.waiting":
       "Finish step 1 first. Chats on a model connection run through Claude Code too.",
     "onboarding.guide.model.connection_version":
@@ -48,7 +47,13 @@ export const catalog = defineCatalog({
       "New chats are set to use a model connection that no longer exists. Choose another default model, or connect a model, in Settings › Providers.",
     "onboarding.guide.model.connection_unread":
       "New chats are set to use a model connection, but the list of connections couldn't be read here. Check it in Settings › Providers.",
-    "onboarding.guide.model.connection": "New chats use your model connection.",
+    "onboarding.guide.model.connection": "New Claude Code chats use your model connection.",
+    "onboarding.guide.codex.title": "Install Codex CLI",
+    "onboarding.guide.codex.body":
+      "Codex chats use the OpenAI Codex CLI, version 0.166.0 or later.",
+    "onboarding.guide.codex.account.title": "Sign in to Codex",
+    "onboarding.guide.codex.account.body":
+      "Sign in with ChatGPT for VIKI Agent. Choose Codex beside the message box when you start a chat.",
     "onboarding.guide.vault.title": "Create or open a vault",
     "onboarding.guide.vault.body":
       "A vault is a folder of Markdown notes that you and VIKI share. Notes, Bots, Kanban and the persona need one. Without one, chats still run in a shared temporary folder.",
@@ -95,14 +100,14 @@ export const catalog = defineCatalog({
       "That folder already holds something, or is already registered as a vault.",
     "onboarding.create.open_existing_button": "Open as an existing folder",
 
-    "onboarding.open.path_label": "Folder path",
+    "onboarding.open.path_label": "Vault folder",
     "onboarding.open.submit": "Open",
     "onboarding.open.registered_readonly": "This folder is registered as read-only.",
 
     "onboarding.select.selecting": "Selecting…",
-    "onboarding.select.restart_required": "Switches on the next launch.",
+    "onboarding.select.restart_required": "Switching vaults…",
     "onboarding.select.failed_registered":
-      "The vault is registered. To use it on the next launch, select it from Settings › Vault.",
+      "The vault is registered. Select it in Settings › Vault to try again.",
     "onboarding.select.go_to_workspaces": "Go to the Vault page",
 
     "field.example_path": "D:\\VIKI\\Vaults\\My notes",
@@ -110,13 +115,9 @@ export const catalog = defineCatalog({
     "field.example_path_linux": "/home/you/VIKI/Vaults/My notes",
 
     "onboarding.picker.browse": "Browse…",
-    "onboarding.picker.reason.unsupported":
-      "This computer can't show a folder picker, so type the path.",
-    "onboarding.picker.reason.no_program":
-      "Install zenity or kdialog to pick folders, or type the path.",
-    "onboarding.picker.reason.no_display":
-      "No display is available for a folder picker, so type the path.",
-    "onboarding.picker.reason.unknown":
-      "The folder picker isn't available right now, so type the path.",
+    "onboarding.picker.reason.unsupported": "This computer can't show a folder picker.",
+    "onboarding.picker.reason.no_program": "Install zenity or kdialog to pick folders.",
+    "onboarding.picker.reason.no_display": "No display is available for a folder picker.",
+    "onboarding.picker.reason.unknown": "The folder picker isn't available right now.",
   },
 });

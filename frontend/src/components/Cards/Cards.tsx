@@ -39,14 +39,16 @@ export const CAPACITY_FAILED =
 
 /** What the ledger's own state proves, in the user's words. `delivered_locally` means the
  * request's future resolved here — never that the tool ran. */
-function deliveryLine(receipt: ApprovalReceipt | null): string {
+function deliveryLine(receipt: ApprovalReceipt | null, vaultEdit = false): string {
   if (!receipt) return "";
   switch (receipt.state) {
     case "recorded":
     case "delivering":
-      return "Sending to Claude Code.";
+      return vaultEdit ? "Recording the vault edit decision." : "Sending to Claude Code.";
     case "delivered_locally":
-      return "Sent to Claude Code. Check the conversation to see whether it ran.";
+      return vaultEdit
+        ? "Decision received. Check the conversation for the save result."
+        : "Sent to Claude Code. Check the conversation to see whether it ran.";
     case "unknown":
       return "Delivery is unconfirmed. Check the conversation record.";
     default:
@@ -61,10 +63,17 @@ function deliveryLine(receipt: ApprovalReceipt | null): string {
 /** The note under the actions: a definite refusal first, then an unheard result. "" renders none.
  * A recorded choice answers the question the uncertainty line asks, so that line goes with it —
  * otherwise a recovered ambiguous answer would contradict the record printed right above it. */
-function noteFor(approval: ApprovalView | undefined, answerState: string): string {
+function noteFor(
+  approval: ApprovalView | undefined,
+  answerState: string,
+  vaultEdit = false,
+): string {
   if (approval?.phase === "recorded") return "";
   if (approval?.refusal === "capacity") return CAPACITY_FAILED;
-  if (approval?.refusal === "save") return SAVE_FAILED;
+  if (approval?.refusal === "save")
+    return vaultEdit
+      ? "The decision could not be saved. Check the storage location, then choose again."
+      : SAVE_FAILED;
   if (approval?.refusal === "over") return REQUEST_OVER;
   if (answerState === "unknown" || approval?.phase === "ambiguous") return UNCERTAIN_RESULT;
   return "";
@@ -105,13 +114,18 @@ function recordedLines(choice: ApprovalChoice | null, isPlan: boolean): string[]
 function RecordRegion({
   approval,
   isPlan = false,
+  vaultEdit = false,
   id,
 }: {
   approval: ApprovalView;
   isPlan?: boolean;
+  vaultEdit?: boolean;
   id?: string;
 }): ReactElement {
-  const lines = [...recordedLines(approval.choice, isPlan), deliveryLine(approval.receipt)];
+  const lines = [
+    ...recordedLines(approval.choice, isPlan),
+    deliveryLine(approval.receipt, vaultEdit),
+  ];
   return (
     <div id={id} className="card-record jp" role="status">
       {lines
@@ -214,7 +228,9 @@ export function PermissionCard({
     approval?.refusal === "over" ||
     approval?.refusal === "capacity";
   const isPlan = data.kind === "plan";
-  const note = noteFor(approval, answerState);
+  const vaultEdit = data.vault_edit;
+  const preview = data.file_change ?? data.host_command;
+  const note = noteFor(approval, answerState, Boolean(vaultEdit));
   // The box the request is read in, a command or a plan: both scroll past a set height.
   const boxRef = useRef<HTMLDivElement>(null);
   const overflowing = useOverflowing(boxRef);
@@ -222,9 +238,18 @@ export function PermissionCard({
   const planParts = splitPlanDetails(plan.text);
   const hidden =
     plan.hidden ||
-    [data.tool, data.summary, data.reason, data.agent].some((text) => visibleText(text).hidden);
+    [
+      data.tool,
+      data.summary,
+      data.reason,
+      data.agent,
+      vaultEdit?.old_text,
+      vaultEdit?.new_text,
+      preview,
+    ].some((text) => text != null && visibleText(text).hidden);
   const described = [
     isPlan ? `${cardId}-outcome` : `${cardId}-target`,
+    preview !== undefined ? `${cardId}-preview` : "",
     !isPlan && data.reason ? `${cardId}-reason` : "",
     hidden || overflowing ? `${cardId}-notes` : "",
   ];
@@ -282,12 +307,50 @@ export function PermissionCard({
         </div>
       ) : (
         <>
-          <div id={`${cardId}-target`} className="card-tool mono" ref={boxRef}>
+          <div
+            id={`${cardId}-target`}
+            className="card-tool mono"
+            ref={vaultEdit || preview !== undefined ? undefined : boxRef}
+          >
             <span className="card-tool-name">
               <DecisionText text={data.tool} />
             </span>{" "}
             <DecisionText text={data.summary} />
           </div>
+          {vaultEdit ? (
+            <section
+              aria-label="Note changes"
+              className="card-tool card-vault-edit mono"
+              ref={boxRef}
+              tabIndex={overflowing ? 0 : undefined}
+            >
+              {vaultEdit.old_text !== null ? (
+                <>
+                  <div className="card-edit-label">Replace this text</div>
+                  <div>
+                    <DecisionText text={vaultEdit.old_text} />
+                  </div>
+                </>
+              ) : null}
+              <div className="card-edit-label">
+                {vaultEdit.old_text === null ? "New file contents" : "With"}
+              </div>
+              <div>
+                {vaultEdit.new_text ? <DecisionText text={vaultEdit.new_text} /> : "(empty text)"}
+              </div>
+            </section>
+          ) : null}
+          {preview !== undefined ? (
+            <section
+              id={`${cardId}-preview`}
+              aria-label={data.file_change !== undefined ? "File changes" : "Command to run"}
+              className="card-tool mono"
+              ref={boxRef}
+              tabIndex={overflowing ? 0 : undefined}
+            >
+              <DecisionText text={preview} />
+            </section>
+          ) : null}
           {data.reason ? (
             <div id={`${cardId}-reason`} className="card-reason">
               <DecisionText text={data.reason} />
@@ -297,7 +360,12 @@ export function PermissionCard({
       )}
       <DecisionNotes id={`${cardId}-notes`} hidden={hidden} overflowing={overflowing} />
       {recorded && approval ? (
-        <RecordRegion id={`${cardId}-outcome`} approval={approval} isPlan={isPlan} />
+        <RecordRegion
+          id={`${cardId}-outcome`}
+          approval={approval}
+          isPlan={isPlan}
+          vaultEdit={Boolean(vaultEdit)}
+        />
       ) : (
         <div
           className="card-actions jp"
@@ -323,7 +391,9 @@ export function PermissionCard({
           <span id={`${cardId}-outcome`} className="card-note">
             {isPlan
               ? "Approving exits plan mode and continues."
-              : "Permission applies to this request only"}
+              : vaultEdit?.old_text === null
+                ? "Allow once creates this note and any missing parent folders."
+                : "Permission applies to this request only"}
           </span>
         </div>
       )}

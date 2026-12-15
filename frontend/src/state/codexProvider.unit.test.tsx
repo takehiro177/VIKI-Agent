@@ -1,0 +1,56 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import type { CodexProviderApi, CodexStatus } from "../clients/app/codexProviderApi";
+import { CodexAccountCard } from "../components/Settings/CodexAccount";
+import { useCodexProvider } from "./codexProvider";
+
+afterEach(cleanup);
+
+function Account({ api }: { api: CodexProviderApi }) {
+  const account = useCodexProvider(api, true);
+  return <CodexAccountCard account={account} onOpenUrl={vi.fn()} />;
+}
+
+test.each(["immediate", "polled", "cancel"])(
+  "the prior account stays ready after a sign-in attempt (%s)",
+  async (ending) => {
+    const ready: CodexStatus = { state: "ready", models: [], login_pending: false };
+    const failed = { ...ready, login_failed: true };
+    let status = ready;
+    const api: CodexProviderApi = {
+      status: async () => status,
+      limits: vi.fn(),
+      startLogin: async () => {
+        status =
+          ending === "immediate"
+            ? failed
+            : { state: "unavailable", models: [], login_pending: true };
+      },
+      cancelLogin: async () => {
+        status = ready;
+      },
+    };
+    render(<Account api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
+    if (ending !== "immediate") {
+      const cancel = await screen.findByRole("button", { name: "Cancel sign-in" });
+      if (ending === "cancel") fireEvent.click(cancel);
+      else {
+        status = failed;
+        fireEvent.focus(window);
+      }
+    }
+    if (ending === "cancel") {
+      await screen.findByText("Ready");
+    } else {
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "Couldn't confirm Codex sign-in",
+      );
+      expect(screen.getByText("Ready")).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Check Codex" }));
+      });
+    }
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);

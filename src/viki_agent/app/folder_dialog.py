@@ -201,6 +201,9 @@ if sys.platform == "win32":
     _CoTaskMemFree = _ole32.CoTaskMemFree
     _CoTaskMemFree.argtypes = (wintypes.LPVOID,)
     _CoTaskMemFree.restype = None
+    _set_thread_dpi = _user32.SetThreadDpiAwarenessContext
+    _set_thread_dpi.argtypes = (ctypes.c_void_p,)
+    _set_thread_dpi.restype = ctypes.c_void_p
     _GetForegroundWindow = _user32.GetForegroundWindow
     _GetForegroundWindow.argtypes = ()
     _GetForegroundWindow.restype = wintypes.HWND
@@ -289,8 +292,19 @@ if sys.platform == "win32":
                 _release(item)
         return paths
 
+    @contextmanager
+    def _dialog_dpi() -> Iterator[None]:
+        # PER_MONITOR_AWARE_V2 follows the owner's monitor. Restore the pooled worker's
+        # context even on cancellation or COM failure.
+        previous = _set_thread_dpi(-4)
+        try:
+            yield
+        finally:
+            if previous:
+                _set_thread_dpi(previous)
+
     def _pick_windows(title: str, multiple: bool, owner: int | None) -> list[str] | None:
-        with _apartment():
+        with _dialog_dpi(), _apartment():
             dialog = _dialog(title, multiple)
             results = ctypes.c_void_p()
             try:

@@ -6,6 +6,7 @@ import type { CardRead } from "./kanbanBody";
 import {
   type CardRunView,
   cardRuns,
+  cardStopped,
   KANBAN_BODY_CAP,
   type KanbanCard,
   type KanbanListing,
@@ -18,6 +19,8 @@ import {
   kanbanStopped,
   needsYouSet,
   runStopped,
+  type StartKeys,
+  type StopRule,
   startTarget,
   wakeTarget,
 } from "./kanbanCards";
@@ -804,6 +807,129 @@ describe("runStopped", () => {
     it("leaves a working card with a marker stopped", () => {
       expect(runStopped(bareCard("working"), endedView(), ENDED_S - 60, read(HANDED))).toBe(true);
     });
+  });
+});
+
+describe("cardStopped", () => {
+  const ENDED_MS = Date.UTC(2026, 10, 17, 10, 0, 0);
+  const ENDED_S = ENDED_MS / 1000;
+  const START_SESSION = "11111111-1111-4111-8111-111111111111";
+  const RETRY_SESSION = "22222222-2222-4222-8222-222222222222";
+  const KEYS: StartKeys = { start: START_SESSION, retry: RETRY_SESSION };
+  const wView = (over: Partial<BotCardRun> = {}): CardRunView => ({
+    bot: bot("a", "pa", "Engineer"),
+    run: run("kanban/x.md", { ended_at: new Date(ENDED_MS).toISOString(), ...over }),
+  });
+  const read = (source: string): CardRead => ({
+    source,
+    sha256: "a".repeat(64),
+    body: { what: null, now: null, needs: null, done: null, verdict: null },
+  });
+  const HANDED = "## Handoff\n- 2026-12-10 · writer · todo · this card · next part · none\n";
+  const WAITING = '---\nwaits: "[[Write the brief]]"\n---\n';
+
+  it("row 1: a live run on the card is never stopped", () => {
+    expect(cardStopped(bareCard("working"), wView(), true, ENDED_S - 60, null, KEYS)).toBe(false);
+  });
+
+  it("row 2: no W, a live W or a modified time that is unknown or later than W's end is not stopped", () => {
+    const live = wView({ state: "live", ended_at: null });
+    expect(cardStopped(bareCard("working"), null, false, ENDED_S - 60, null, KEYS)).toBe(false);
+    expect(cardStopped(bareCard("working"), live, false, ENDED_S - 60, null, KEYS)).toBe(false);
+    expect(cardStopped(bareCard("working"), wView(), false, undefined, null, KEYS)).toBe(false);
+    expect(cardStopped(bareCard("working"), wView(), false, ENDED_S + 1, null, KEYS)).toBe(false);
+    expect(cardStopped(bareCard("working"), wView(), false, ENDED_S, null, KEYS)).toBe(true);
+  });
+
+  it("row 3: a working card, or a todo card with no marker, is stopped", () => {
+    expect(cardStopped(bareCard("working"), wView(), false, ENDED_S, read(HANDED), KEYS)).toBe(
+      true,
+    );
+    expect(cardStopped(bareCard("todo"), wView(), false, ENDED_S, null, KEYS)).toBe(true);
+    expect(cardStopped(bareCard("todo"), wView(), false, ENDED_S, read("plain\n"), KEYS)).toBe(
+      true,
+    );
+  });
+
+  it("row 3 and 4: a handed card is stopped only when W is the start or retry keyed session", () => {
+    const handed = read(HANDED);
+    const at = (session_id: string, keys: StartKeys | null) =>
+      cardStopped(bareCard("todo"), wView({ session_id }), false, ENDED_S, handed, keys);
+    expect(at(START_SESSION, KEYS)).toBe(true);
+    expect(at(RETRY_SESSION, KEYS)).toBe(true);
+    expect(at("33333333-3333-4333-8333-333333333333", KEYS)).toBe(false);
+    expect(cardStopped(bareCard("todo"), wView(), false, ENDED_S, handed, KEYS)).toBe(false);
+  });
+
+  it("row 3: keys not derived yet (null, or one still null) count as stopped", () => {
+    const handed = read(HANDED);
+    const other = wView({ session_id: "33333333-3333-4333-8333-333333333333" });
+    expect(cardStopped(bareCard("todo"), other, false, ENDED_S, handed, null)).toBe(true);
+    expect(
+      cardStopped(bareCard("todo"), other, false, ENDED_S, handed, {
+        start: START_SESSION,
+        retry: null,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps T2's guard: a todo card with a waits line is not stopped", () => {
+    expect(cardStopped(bareCard("todo"), wView(), false, ENDED_S, read(WAITING), KEYS)).toBe(false);
+  });
+
+  it("is false for any status other than todo or working", () => {
+    expect(cardStopped(bareCard("review"), wView(), false, ENDED_S, null, KEYS)).toBe(false);
+  });
+});
+
+describe("kanbanStopped and needsYouSet with a stop rule", () => {
+  const engineer = bot("e", "pe", "Engineer");
+  const endedS = (NOW - 2 * H) / 1000;
+  const setup = () => {
+    const entries = [
+      item("kanban/a.md", {}, { status: "todo" }),
+      item("kanban/b.md", {}, { status: "working" }),
+      item("kanban/c.md", {}, { status: "todo" }),
+    ];
+    const listing = listingOf(
+      entries.map((e) => e.ref),
+      { modified: new Map(entries.map((e) => [e.ref, endedS - 60])) },
+    );
+    const lanes = kanbanLanes(listing, new Map(entries.map((e) => [e.ref, e])), NOW);
+    return { listing, lanes };
+  };
+  const endedRun = (ref: string): [string, CardRunView] => [
+    ref,
+    { bot: engineer, run: run(ref, { ended_at: new Date(NOW - 2 * H).toISOString() }) },
+  ];
+  const refs = (cards: KanbanCard[]) => cards.map((c) => c.ref);
+
+  it("takes the rule's stopped refs, less the away ones, and none whose newest run is live", () => {
+    const { listing, lanes } = setup();
+    const runs = new Map<string, CardRunView>([
+      endedRun("kanban/a.md"),
+      endedRun("kanban/b.md"),
+      [
+        "kanban/c.md",
+        { bot: engineer, run: run("kanban/c.md", { state: "live", ended_at: null }) },
+      ],
+    ]);
+    const rule: StopRule = {
+      stopped: new Set(["kanban/a.md", "kanban/b.md", "kanban/c.md"]),
+      away: new Set(["kanban/b.md"]),
+    };
+    expect(refs(kanbanStopped(lanes, listing, runs, undefined, rule))).toEqual(["kanban/a.md"]);
+    expect(
+      refs(needsYouSet(lanes, listing, runs, undefined, undefined, undefined, rule).stopped),
+    ).toEqual(["kanban/a.md"]);
+  });
+
+  it("ignores today's run test when a rule is given, and uses it when none is", () => {
+    const { listing, lanes } = setup();
+    const runs = new Map<string, CardRunView>([endedRun("kanban/a.md")]);
+    const none: StopRule = { stopped: new Set(), away: new Set() };
+    expect(kanbanStopped(lanes, listing, runs, undefined, none)).toEqual([]);
+    expect(refs(kanbanStopped(lanes, listing, runs))).toEqual(["kanban/a.md"]);
   });
 });
 

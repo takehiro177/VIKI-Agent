@@ -19,7 +19,7 @@ import { modelLabel, useConnectionLabels } from "./modelLabel";
 export interface RunningRow {
   sessionId: string;
   title: string;
-  busy: boolean;
+  status: "syncing" | "unavailable" | "busy" | "idle";
   since: string;
 }
 
@@ -139,7 +139,7 @@ export function RunningWork({
               <li key={row.sessionId} className="session-organizer">
                 <p>{row.title}</p>
                 <p>
-                  {row.busy ? "busy" : "idle"}
+                  {row.status}
                   {since ? ` · since ${since}` : ""}
                 </p>
                 {identity ? (
@@ -187,10 +187,18 @@ export function RunningWork({
                   <button type="button" onClick={() => onOpen(row.sessionId)}>
                     Open
                   </button>
-                  <button type="button" disabled={!row.busy} onClick={() => onStop(row.sessionId)}>
+                  <button
+                    type="button"
+                    disabled={row.status !== "busy"}
+                    onClick={() => onStop(row.sessionId)}
+                  >
                     Stop
                   </button>
-                  <button type="button" onClick={() => onClose(row.sessionId)}>
+                  <button
+                    type="button"
+                    disabled={row.status !== "busy" && row.status !== "idle"}
+                    onClick={() => onClose(row.sessionId)}
+                  >
                     Close
                   </button>
                 </div>

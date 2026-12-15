@@ -497,7 +497,8 @@ test("a Bot's Home shows a chip with facts, the usage line, a lesson with Apply 
   expect(readOf(DONE_REF)).toBe(0);
   await click(home().getByRole("button", { name: new RegExp(`^${t("bots.home.group.closed")}`) }));
   expect(readOf(DONE_REF)).toBe(1);
-  expect(home().getByText(t("kanban.card.checker_pass"))).toBeTruthy();
+  expect(home().getByText(t("kanban.card.reported_pass"))).toBeTruthy();
+  expect(home().queryByText(t("kanban.card.checker_pass"))).toBeNull();
 });
 
 test("the chip opens the worktree's page", async () => {
@@ -528,7 +529,7 @@ test("a Home that is not on screen reads no lessons or pull requests; on screen 
   expect(shown.roots).toBeGreaterThan(hidden.roots);
 });
 
-test("Work selected and a plain chat in front make no Bot Home read; back on Home they run again", async () => {
+test("Work refreshes worktree and PR data while leaving lessons on Home", async () => {
   const app = mount();
   await settled();
   await openBotChat();
@@ -536,16 +537,17 @@ test("Work selected and a plain chat in front make no Bot Home read; back on Hom
   expect(first.usage).toBe(0);
   expect(first.pulls).toBe(1);
 
-  // Work selected: the Bot's Home is not drawn, so nothing is read for it.
+  // Work shows project data without showing vault-wide counts or the Bot's Home.
   await click(screen.getByRole("tab", { name: "Work" }));
   expect(homeOrNull()).toBeNull();
-  expect(homeReads(app)).toEqual(first);
+  expect(screen.getByRole("region", { name: "Bot work" })).toBeTruthy();
+  expect(homeReads(app)).toEqual({ ...first, roots: first.roots + 1, pulls: first.pulls + 1 });
 
   // Back on Home it reads the lessons and the projects again.
   await click(screen.getByRole("tab", { name: "Home" }));
   const back = homeReads(app);
   expect(back.overview).toBe(first.overview + 1);
-  expect(back.pulls).toBe(first.pulls + 1);
+  expect(back.pulls).toBe(first.pulls + 2);
 
   // A plain chat has no Bot Home.
   await openPlainChat();

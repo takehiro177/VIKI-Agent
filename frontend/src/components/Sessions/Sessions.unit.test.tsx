@@ -1008,7 +1008,7 @@ test("in a tab the folder caption gives way before the title, on the selected ta
 
 test("a chat or terminal tab stops shrinking while its title has room; a file tab does not", () => {
   expect(ruleIn(sessionsCss, ".session-tab:not(:has(.session-tab-stem))")).toMatch(
-    /min-width:\s*min\(150px, 100%\)/,
+    /min-width:\s*min\(220px, 100%\)/,
   );
   // The plain rule keeps the old floor for anything else; a file tab gets the chat tabs' floor,
   // or its title shrinks to ".t" beside pin, menu and close.
@@ -1253,7 +1253,7 @@ test("a tab row without lead or pinnable renders exactly as before", () => {
   );
   expect(container.querySelector(".session-tab-lead")).toBeNull();
   expect(container.querySelector(".session-tab-select")?.innerHTML).toBe(
-    '<span class="session-tab-label">Chat</span>',
+    '<span class="session-tab-label" title="Chat">Chat</span>',
   );
   expect(screen.getByRole("button", { name: "Pin: Chat" })).not.toBeNull();
 });

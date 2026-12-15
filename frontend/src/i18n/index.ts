@@ -17,7 +17,9 @@ import { catalog as appearance } from "./appearance";
 import { catalog as botHues } from "./botHues";
 import { catalog as bots } from "./bots";
 import { catalog as botUsage } from "./botUsage";
+import { catalog as chatAgents } from "./chatAgents";
 import { catalog as chatHome } from "./chatHome";
+import { catalog as codex } from "./codex";
 import { catalog as commands } from "./commands";
 import { catalog as common } from "./common";
 import { catalog as data } from "./data";
@@ -58,6 +60,8 @@ export const en = {
   ...botHues.en,
   ...common.en,
   ...commands.en,
+  ...chatAgents.en,
+  ...codex.en,
   ...errorsCommon.en,
   ...errorsSettings.en,
   ...errorsWorkspaces.en,
@@ -98,11 +102,13 @@ export type Key = keyof typeof en;
  * `{...a, ...b}` with the same key in both just keeps `b`'s value). Not for component use. */
 export const modules = {
   accounts,
+  chatAgents,
   bots,
   botUsage,
   botHues,
   common,
   commands,
+  codex,
   errorsCommon,
   errorsSettings,
   errorsWorkspaces,

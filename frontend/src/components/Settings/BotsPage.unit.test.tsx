@@ -54,51 +54,39 @@ function setup(over: Partial<Parameters<typeof BotsPage>[0]> = {}, help = false)
   return props;
 }
 
-test("lists the three rules and each switched-on project with its card tag", async () => {
+test("lists enabled projects without the rule list", async () => {
   setup();
   expect(screen.getByRole("heading", { level: 2, name: "Bots" })).toBeTruthy();
-  expect(screen.getAllByRole("listitem").length).toBe(3);
-  expect(
-    screen.getByText(
-      "The card is in To do. A code card has exactly one project/<slug> tag naming a registered project; a card with no project tag is worked in the vault.",
-    ),
-  ).toBeTruthy();
-  expect(
-    screen.getByText(
-      "A code card's project is switched to Bots work on their own, in Projects › the project › Settings; a vault card's vault is switched on, in Settings › Vault.",
-    ),
-  ).toBeTruthy();
-  expect(screen.getByText("Its owner seat has a Bot.")).toBeTruthy();
-  expect(await screen.findByText("Card tag: project/alpha")).toBeTruthy();
-  expect(screen.getByText("Card tag: project/beta")).toBeTruthy();
+  expect(screen.queryByRole("listitem")).toBeNull();
+  expect(await screen.findByText("project/alpha")).toBeTruthy();
+  expect(screen.getByText("project/beta")).toBeTruthy();
   expect(screen.queryByText(/gamma/)).toBeNull();
   expect(screen.queryByText("Bots of this vault")).toBeNull();
 });
 
 test("only switched-on projects are listed; none shows the empty line", async () => {
   setup({ autoIds: new Set(["p2"]) });
-  expect(await screen.findByText("Card tag: project/beta")).toBeTruthy();
+  expect(await screen.findByText("project/beta")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Open Alpha settings" })).toBeNull();
   cleanup();
   setup({ autoIds: new Set() });
-  expect(await screen.findByText("No project is switched to Bots work on their own.")).toBeTruthy();
+  expect(await screen.findByText("Add a Bot from the Bots menu in the sidebar.")).toBeTruthy();
 });
 
 test("an older server's list without projects shows the empty line", async () => {
   setup({ botsApi: api([], false) });
-  expect(await screen.findByText("No project is switched to Bots work on their own.")).toBeTruthy();
+  expect(await screen.findByText("Add a Bot from the Bots menu in the sidebar.")).toBeTruthy();
 });
 
-test("the vault row says on or off and Open Vault settings calls its handler", async () => {
+test("only a paused vault shows the link to its settings", async () => {
   const onOpenVault = vi.fn();
   setup({ onOpenVault });
-  expect(await screen.findByText("This vault")).toBeTruthy();
-  expect(screen.getByText("Bots work on their own: off")).toBeTruthy();
+  expect(await screen.findByText("Automatic vault tasks are paused.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open Vault settings" }));
   expect(onOpenVault).toHaveBeenCalledTimes(1);
   cleanup();
-  setup({ vaultAuto: true });
-  expect(await screen.findByText("Bots work on their own: on")).toBeTruthy();
+  setup({ vaultAuto: true, onOpenVault });
+  await screen.findByText("project/alpha");
   expect(screen.queryByRole("button", { name: "Open Vault settings" })).toBeNull();
 });
 
@@ -133,8 +121,8 @@ test("the guide button shows only with a help host and opens the agents topic", 
   expect(screen.getByTestId("help").textContent).toBe('{"kind":"topic","id":"agents"}');
 });
 
-test("settings search for Bots and 'work on their own' finds the bots page", () => {
-  for (const query of ["Bots", "work on their own"]) {
+test("settings search for Bots and project routing finds the bots page", () => {
+  for (const query of ["Bots", "project routing"]) {
     expect(searchSettings({}, query).map((group) => group.page)).toContain("bots");
   }
 });
@@ -142,7 +130,7 @@ test("settings search for Bots and 'work on their own' finds the bots page", () 
 test("the page makes no write call", async () => {
   const botsApi = api([]);
   setup({ botsApi });
-  await screen.findByText("Card tag: project/alpha");
+  await screen.findByText("project/alpha");
   expect(Object.keys(botsApi)).toEqual(["list"]);
 });
 
@@ -150,6 +138,7 @@ test("a seat Bot whose profile differs from its starter shows the Team text card
   const seat = TEAM.find((s) => s.starter && s.profileId) as (typeof TEAM)[number];
   const bot = {
     bot_id: "seat-bot",
+    workspace_id: "v1",
     profile_id: seat.profileId,
     profile: { revision: 1, archived: false, identity: { name: seat.name } },
     launch: null,
@@ -176,6 +165,7 @@ const PROFILE = "11111111-1111-4111-8111-111111111111";
 function stuck(over: Partial<BotLaunch> = {}, id = "b1"): BotRow {
   return {
     bot_id: id,
+    workspace_id: "v1",
     profile_id: PROFILE,
     profile: { revision: 3, archived: false, identity: { name: "Engineer" } },
     launch: {
@@ -227,7 +217,7 @@ test("Bots that can't start are listed with their words; a startable Bot is not"
   expect(screen.getAllByRole("button", { name: "Switch to opus" }).length).toBe(1);
   cleanup();
   setup({ botsApi: api([ready]) });
-  await screen.findByText("Card tag: project/alpha");
+  await screen.findByText("project/alpha");
   expect(screen.queryByText("Bots that can't start a chat")).toBeNull();
 });
 
@@ -284,10 +274,20 @@ test("no button without a closest model or without a profile client", async () =
 
 test("projects are Settings rows: name as label, tag as description, button in the control", async () => {
   setup();
-  await screen.findByText("Card tag: project/alpha");
+  await screen.findByText("project/alpha");
   const found = screen.getByText("Alpha", { selector: ".settings-row-label span" });
   const alpha = found.closest(".settings-row") as HTMLElement;
-  expect(alpha.querySelector(".settings-row-desc")?.textContent).toBe("Card tag: project/alpha");
+  expect(alpha.querySelector(".settings-row-desc")?.textContent).toBe("project/alpha");
   expect(alpha.querySelector(".settings-row-control button")?.textContent).toContain("Alpha");
   expect(document.querySelectorAll("ul").length).toBe(0);
+});
+
+test("without routes, the active vault can edit its Bot profiles directly", async () => {
+  const onOpenProfile = vi.fn();
+  const current = { ...stuck(), launch: null };
+  const other = { ...current, workspace_id: "other", bot_id: "other" };
+  setup({ botsApi: api([current, other], false), onOpenProfile });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Engineer profile" }));
+  expect(onOpenProfile).toHaveBeenCalledWith(PROFILE);
+  expect(screen.queryByText("Project routing")).toBeNull();
 });

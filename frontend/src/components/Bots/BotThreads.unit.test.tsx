@@ -207,7 +207,7 @@ const WORKSPACE = "11111111-1111-4111-8111-111111111111";
 const BOT = "22222222-2222-4222-8222-222222222222";
 const MEMORY_REF = `bot-memory/${BOT}/MEMORY.md`;
 
-function editable(onOpenInEditor?: (ref: string) => void) {
+function editable() {
   const props = setup();
   const uuidBot = {
     ...bot,
@@ -241,14 +241,7 @@ function editable(onOpenInEditor?: (ref: string) => void) {
     workspace_id: WORKSPACE,
     bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
   }));
-  props.view.rerender(
-    <BotThreads
-      {...props}
-      bot={uuidBot}
-      memoryApi={memoryApi as never}
-      {...(onOpenInEditor ? { onOpenInEditor } : {})}
-    />,
-  );
+  props.view.rerender(<BotThreads {...props} bot={uuidBot} memoryApi={memoryApi as never} />);
   return { props, memoryApi };
 }
 
@@ -332,14 +325,12 @@ it("reports a failed edit preparation in the viewer and keeps the edit", async (
   expect(props.onPrepared).not.toHaveBeenCalled();
 });
 
-it("passes Open in VS Code to the memory dialog", async () => {
-  const onOpenInEditor = vi.fn();
-  editable(onOpenInEditor);
+it("keeps the memory dialog in VIKI", async () => {
+  editable();
   await act(async () => {});
   fireEvent.click(screen.getByRole("button", { name: "View memory" }));
   await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "Open in VS Code" }));
-  expect(onOpenInEditor).toHaveBeenCalledExactlyOnceWith(MEMORY_REF);
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
 });
 
 it("holds one memory request while preparation is still in flight", async () => {

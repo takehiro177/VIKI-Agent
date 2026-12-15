@@ -20,6 +20,7 @@ from viki_agent.api_json import failure as _failure
 from viki_agent.api_json import json_response as _json
 from viki_agent.media.assets import AssetDownload, AssetError, AssetService
 from viki_agent.media.avatars import AVATAR_SOURCE_BYTES
+from viki_agent.media.document_text import MAX_DOCUMENT, extract_text
 from viki_agent.turn_input import (
     CLAUDE_MAX_ATTACHMENT_BYTES,
     CLAUDE_MAX_DIMENSION,
@@ -235,10 +236,28 @@ def asset_routes(
             if not permit.transferred:
                 release(permit)
 
+    async def document_text(request: Request, name: str) -> Response:
+        size = _length(request, MAX_DOCUMENT)
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > MAX_DOCUMENT:
+                return _failure("too_large", "Choose a document up to 10 MiB.", 413)
+            data.extend(chunk)
+        if size is not None and size != len(data):
+            raise AssetError("incomplete")
+        try:
+            text = await run_sync(extract_text, name, bytes(data))
+        except ValueError:
+            return _failure("no_text", "No readable text. Try a smaller text export.", 422)
+        return _json({"text": text}, 200)
+
     async def upload(request: Request) -> Response:
         async def work(permit: _MutationPermit) -> Response:
-            # No purpose is a chat attachment; exactly one `avatar` is an avatar's source image.
+            # A document is converted to editable text inside this intake slot.
+            # Only image uploads enter the asset store.
             purposes = request.headers.getlist(PURPOSE_HEADER)
+            if purposes == ["document-text"]:
+                return await document_text(request, _name(request))
             if purposes and purposes != ["avatar"]:
                 raise AssetError("invalid_purpose")
             # A chat attachment passes None: the service resolves its cap when called.

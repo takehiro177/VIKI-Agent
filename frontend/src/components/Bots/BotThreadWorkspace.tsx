@@ -1,13 +1,23 @@
-import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { AssetsApi } from "../../clients/media/assetsApi";
 import { t, tf } from "../../i18n/t";
 import {
   type BotThreadStore,
   isSteerWaiting,
+  MAX_THREAD_MEMBERS,
   type TeamThread,
   type ThreadMember,
   type ThreadSnapshot,
   threadDirective,
+  threadOptions,
   threadReply,
   threadTurn,
 } from "../../state/botThreads";
@@ -19,7 +29,7 @@ import type { ComposerActivity } from "../Composer/Composer";
 import { MediaComposer } from "../Composer/MediaComposer";
 import { Loading } from "../Loading/Loading";
 import { BotFace } from "./BotFace";
-import { BotRecipient, BotTag, BotThreadStrip } from "./BotThreadParts";
+import { BotRecipient, BotTag, BotThreadStrip, botMention } from "./BotThreadParts";
 import { BotHuesContext, botHue } from "./botHues";
 import "./BotThreadWorkspace.css";
 
@@ -394,7 +404,7 @@ function ThreadLog({
   );
 }
 
-/** One thread's message box: the **To** picker, the Bot strip, Send, Steer and Stop, plus the two
+/** One thread's message box: the @ recipient chooser, the Bot strip, Send, Steer and Stop, plus the two
  * lines that explain a box with no Bot or no send right. Every store call is addressed with
  * `thread.id`, so the box acts on the thread it draws whatever the store has selected. The
  * picker's choice (`first`) lives with the caller. */
@@ -409,6 +419,7 @@ function ThreadComposer({
   assets,
   activityOf,
   first,
+  choices,
   onFirst,
 }: {
   store: BotThreadStore;
@@ -421,6 +432,7 @@ function ThreadComposer({
   assets?: AssetsApi | undefined;
   activityOf(sessionId: string | null): ComposerActivity;
   first: string;
+  choices: readonly ThreadMember[] | undefined;
   onFirst(key: string): void;
 }) {
   const identity = useIdentity();
@@ -432,7 +444,79 @@ function ThreadComposer({
   const firstKey = enabled.find((member) => member.key === first)?.key ?? enabled[0]?.key ?? "";
   const threadRunning = thread.phase === "running" && running;
   const workingMember = thread.members.find((member) => member.key === thread.activeMember);
-  const to = enabled.find((member) => member.key === firstKey) ?? enabled[0];
+  const available =
+    choices && canStart && !snapshot.loading && !snapshot.error
+      ? threadOptions(thread, choices).filter(
+          (option) =>
+            option.enabled ||
+            (enabled.length < MAX_THREAD_MEMBERS && !!(option.bot || option.seat)),
+        )
+      : enabled;
+  const mention = botMention(text, available);
+  const missingRecipient = !mention.target && first !== "" && first !== firstKey;
+  const needsSelection =
+    missingRecipient || mention.incomplete || mention.target?.enabled === false;
+  const to =
+    enabled.find((member) => member.key === (mention.target?.key ?? firstKey)) ?? enabled[0];
+  const menuId = useId();
+  const wrap = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<"auto" | "open" | "closed">("auto");
+  const [highlight, setHighlight] = useState(0);
+  const options =
+    running || menu === "closed"
+      ? []
+      : menu === "open"
+        ? available
+        : mention.target && !mention.target.enabled
+          ? [mention.target]
+          : mention.matches;
+  const index = highlight < options.length ? highlight : 0;
+  const pick = (option: ThreadMember) => {
+    if (!option.enabled) store.toggle(thread.id, option);
+    onFirst(option.key);
+    if (menu !== "open" || mention.target) store.edit(thread.id, mention.rest);
+    setMenu("closed");
+    wrap.current?.querySelector("textarea")?.focus();
+  };
+  const suggestions = options.length
+    ? {
+        id: menuId,
+        activeId: `${menuId}-${index}`,
+        onKey(key: string) {
+          if (key === "Escape") setMenu("closed");
+          else if (key === "ArrowDown" || key === "ArrowUp")
+            setHighlight(
+              (index + (key === "ArrowDown" ? 1 : -1) + options.length) % options.length,
+            );
+          else if ((key === "Tab" || key === "Enter") && options[index]) pick(options[index]);
+          else return false;
+          return true;
+        },
+        menu: (
+          <div className="bot-mentions" role="listbox" aria-label="Mention a Bot" id={menuId}>
+            {options.map((bot, i) => (
+              <button
+                type="button"
+                tabIndex={-1}
+                key={bot.key}
+                id={`${menuId}-${i}`}
+                role="option"
+                aria-selected={i === index}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => pick(bot)}
+              >
+                <BotTag bot={bot} />
+                {!bot.enabled ? <span className="bot-mention-add">Add to thread</span> : null}
+              </button>
+            ))}
+          </div>
+        ),
+      }
+    : undefined;
+  const activeOption = suggestions?.activeId;
+  useLayoutEffect(() => {
+    if (activeOption) document.getElementById(activeOption)?.scrollIntoView?.({ block: "nearest" });
+  }, [activeOption]);
   const speaker = (threadRunning ? workingMember : undefined) ?? to;
   const activity: ComposerActivity = threadRunning
     ? workingMember?.sessionId
@@ -454,7 +538,8 @@ function ThreadComposer({
       !canStart ||
       !canSend ||
       !sourceReady ||
-      !text.trim() ||
+      needsSelection ||
+      !mention.body.trim() ||
       !enabled.length ||
       current.messages.length >= 200
     );
@@ -465,7 +550,8 @@ function ThreadComposer({
     if (!enabled.length) return t("bots.thread.noBots");
     if (running) return t("bots.thread.otherRunning");
     if (current.messages.length >= 200) return t("bots.thread.capacity");
-    if (!text.trim()) return t("bots.thread.needsText");
+    if (needsSelection) return "Choose a Bot with @.";
+    if (!mention.body.trim()) return t("bots.thread.needsText");
     return undefined;
   }
   /** Why Steer is blocked; `submitDisabled` while running is simply whether this has an answer. */
@@ -480,7 +566,7 @@ function ThreadComposer({
     <>
       {/* Keyed like App's chat composer: dictation and other in-box state stay with one
           thread's draft. */}
-      <div key={thread.id} className="bot-thread-composer" data-bot-hue={hueOf(speaker)}>
+      <div key={thread.id} ref={wrap} className="bot-thread-composer" data-bot-hue={hueOf(speaker)}>
         <IdentityContext.Provider
           value={{ ...identity, assistantName: speaker?.name ?? "", unresolved: false }}
         >
@@ -491,7 +577,11 @@ function ThreadComposer({
             destinationLabel={to?.name ?? ""}
             editorKey={thread.id}
             value={thread.draft}
-            onEdit={(value) => store.edit(thread.id, value)}
+            onEdit={(value) => {
+              setMenu("auto");
+              setHighlight(0);
+              store.edit(thread.id, value);
+            }}
             label={t("bots.thread.prompt")}
             sendLabel={t("bots.thread.send")}
             placeholder={tf("bots.thread.talkTo", { name: speaker?.name ?? "" })}
@@ -505,15 +595,19 @@ function ThreadComposer({
                 needsYou={needsYouKeys}
               />
             }
+            suggestions={suggestions}
             recipient={
-              <BotRecipient
-                label={t("bots.thread.to")}
-                bots={enabled}
-                // While this thread runs, Enter steers the working Bot: name it here too.
-                value={(threadRunning ? workingMember?.key : undefined) ?? firstKey}
-                disabled={running}
-                onChange={onFirst}
-              />
+              speaker ? (
+                <BotRecipient
+                  bot={speaker}
+                  disabled={running}
+                  onPick={() => {
+                    setMenu(suggestions ? "closed" : "open");
+                    setHighlight(0);
+                    wrap.current?.querySelector("textarea")?.focus();
+                  }}
+                />
+              ) : null
             }
             submitDisabled={
               threadRunning ? steerBlocked(thread) !== undefined : sendDisabled(thread)
@@ -521,7 +615,22 @@ function ThreadComposer({
             blockedReason={threadRunning ? steerBlocked(thread) : sendBlocked(thread)}
             onSend={(value) => {
               if (threadRunning) void store.steer(thread.id, value);
-              else void store.send(thread.id, value, to?.key, thread.attachments ?? []);
+              else {
+                const address = botMention(value, available);
+                if (
+                  missingRecipient ||
+                  address.incomplete ||
+                  address.target?.enabled === false ||
+                  !address.body.trim()
+                )
+                  return Promise.resolve(false);
+                void store.send(
+                  thread.id,
+                  address.body,
+                  address.target?.key ?? firstKey,
+                  thread.attachments ?? [],
+                );
+              }
               return Promise.resolve(true);
             }}
             onStop={() => store.stop()}
@@ -547,6 +656,7 @@ export function BotThreadPane({
   store,
   snapshot,
   workspaceId,
+  choices,
   canStart,
   canSend,
   sendBlockedReason,
@@ -564,6 +674,7 @@ export function BotThreadPane({
   snapshot: ThreadSnapshot;
   /** `undefined`: the app does not know the vault yet. `null`: no vault is open. */
   workspaceId: string | null | undefined;
+  choices?: readonly ThreadMember[] | undefined;
   canStart: boolean;
   canSend: boolean;
   sendBlockedReason: string;
@@ -602,7 +713,7 @@ export function BotThreadPane({
   return (
     <section
       className="bot-thread-pane"
-      aria-label={thread.title || t("bots.thread.untitled")}
+      aria-label={`# ${thread.title.replace(/^#\s*/u, "") || t("bots.thread.untitled")}`}
       data-front={front ? "true" : undefined}
     >
       <ThreadLog
@@ -628,6 +739,7 @@ export function BotThreadPane({
           assets={assets}
           activityOf={activityOf}
           first={first}
+          choices={choices}
           onFirst={setFirst}
         />
       ) : null}

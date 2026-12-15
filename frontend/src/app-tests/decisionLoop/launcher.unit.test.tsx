@@ -75,6 +75,7 @@ function readySettings(effective: Record<string, unknown> = {}, read_only = fals
 function mount(
   options: {
     decisionApi?: FakeDecisionLoopApi;
+    withProjects?: boolean;
     shell?: FakeShellApi;
     contextApi?: ContextApi;
     sessions?: SessionRow[];
@@ -95,6 +96,29 @@ function mount(
       shell={shell}
       profileApi={profiles}
       {...(options.decisionApi ? { decisionApi: options.decisionApi } : {})}
+      {...(options.withProjects
+        ? {
+            codeApi: {
+              tree: pending,
+              file: pending,
+              search: pending,
+              changes: pending,
+              diff: pending,
+              save: pending,
+            },
+            rootsApi: {
+              roots: async () => ({ roots: [], truncated: false }),
+              worktrees: async () => ({ worktrees: [], truncated: false }),
+              record: pending,
+              create: pending,
+              done: pending,
+              remove: pending,
+              archives: pending,
+              cleanup: pending,
+              restore: pending,
+            },
+          }
+        : {})}
       {...(options.contextApi ? { contextApi: options.contextApi } : {})}
       {...(options.vaultApi ? { vaultApi: options.vaultApi } : {})}
       {...(options.capturesApi ? { capturesApi: options.capturesApi } : {})}
@@ -212,6 +236,60 @@ test("opening the launcher re-checks behind the loading kit, then lists every it
     method: "observe",
     args: ["shown", items.map((item) => item.item_key)],
   });
+});
+
+test("a late workspace listing keeps a launcher draft in the same active workspace", async () => {
+  const shell = fakeShellApi({ settings: readySettings() });
+  const read = shell.workspaces;
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  shell.workspaces = async () => {
+    await wait;
+    return read();
+  };
+  const api = createFakeDecisionLoopApi();
+  api.fail("launcher", "unavailable");
+  api.fail("openLauncher", "unavailable");
+  mount({ decisionApi: api, shell });
+  await settled();
+  const dialog = await openPanel();
+  const box = dialog.getByRole("textbox", { name: "Message VIKI" });
+  fireEvent.change(box, { target: { value: "What do you watch?" } });
+  release();
+  await settled();
+  const current = within(screen.getByRole("dialog", { name: "VIKI" }));
+  const draft = current.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" });
+  expect(draft.value).toBe("What do you watch?");
+  await click(current.getByRole("button", { name: "Retry" }));
+  expect(draft.value).toBe("What do you watch?");
+});
+
+test("a failed Decision read leaves the draft box available and Retry rechecks the panel", async () => {
+  const api = createFakeDecisionLoopApi();
+  api.fail("launcher", "unavailable");
+  api.fail("openLauncher", "unavailable");
+  mount({ decisionApi: api });
+  await settled();
+  const dialog = await openPanel();
+  expect(dialog.getByRole("textbox", { name: "Message VIKI" })).toBeTruthy();
+  expect(dialog.getByRole("alert").textContent).toContain("Couldn't load suggestions");
+  expect(dialog.queryByText("Nothing needs you right now.")).toBeNull();
+  await click(dialog.getByRole("button", { name: "Retry" }));
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(dialog.getByText(examples().items[0]?.what ?? "")).toBeTruthy();
+});
+
+test("failed rechecks cannot show or count cached actionable items as freshly checked", async () => {
+  const api = createFakeDecisionLoopApi();
+  api.fail("openLauncher", "busy");
+  mount({ decisionApi: api });
+  await settled();
+  const dialog = await openPanel();
+  expect(dialog.queryByText(examples().items[0]?.what ?? "")).toBeNull();
+  expect(api.requests.map((request) => request.method)).not.toContain("observe");
+  expect(dialog.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
 
 test("Escape closes the panel and gives the focus back to the launcher", async () => {
@@ -480,22 +558,19 @@ test("Open Messaging changes nothing in a build without Messaging", async () => 
   expect(pageHeading()).toBeNull();
 });
 
-test("a code_look item: Open in Code sends open.code for its folder, Take a look starts the mission", async () => {
+test("a code_look item: Open project stays inside VIKI, Take a look starts the mission", async () => {
   const api = createFakeDecisionLoopApi();
-  const { socket } = mount({ decisionApi: api });
+  const { socket } = mount({ decisionApi: api, withProjects: true });
   await settled();
   await openPanel();
   const item = examples().items.find((found) => found.candidate === "code_look");
   const open = item?.actions.find((action) => action.type === "open_code");
   if (!item || !open?.workspace_id)
     throw new Error("the example launcher lacks the code_look item");
-  await click(within(card(item.what)).getByRole("button", { name: "Open in Code" }));
+  await click(within(card(item.what)).getByRole("button", { name: "Open project" }));
   await settled();
-  expect(socket.sent).toContainEqual({
-    type: "open.code",
-    workspace_id: open.workspace_id,
-    path: "",
-  });
+  expect(socket.sent.some((frame) => frame.type === "open.code")).toBe(false);
+  expect(screen.getByRole("heading", { name: "Projects", level: 1 })).toBeTruthy();
   // The panel closes on a navigation; reopen it for the second action.
   await openPanel();
   await click(within(card(item.what)).getByRole("button", { name: "Take a look" }));
@@ -859,53 +934,61 @@ test("the weekly check card's Skip this week posts review_seen, keeps the panel 
   expect(screen.queryByText("Skip this week")).toBeNull();
 });
 
-test("VIKI's chat: the first send starts a chat, saves it and sends; Open in main window selects it", async () => {
-  const { socket, shell } = mount({ decisionApi: createFakeDecisionLoopApi() });
+test("Decision answers locally, keeps one conversation across opens and never resumes a legacy chat", async () => {
+  const savedId = "7d3b1c52-5c1e-4a43-9d55-2f0c4a1f6e10";
+  const shell = fakeShellApi({ settings: readySettings({ "decision.launcher_session": savedId }) });
+  const { socket } = mount({ decisionApi: createFakeDecisionLoopApi(), shell });
   await settled();
   const dialog = await openPanel();
-  expect(dialog.getByText("Ask VIKI anything.")).toBeTruthy();
   const box = dialog.getByRole("textbox", { name: "Message VIKI" });
   fireEvent.change(box, { target: { value: "What is due today?" } });
   await act(async () => void fireEvent.keyDown(box, { key: "Enter" }));
   await settled();
-
-  const saved = patches(shell).find((changes) =>
-    Object.hasOwn(changes as object, "decision.launcher_session"),
-  ) as Record<string, string> | undefined;
-  const id = saved?.["decision.launcher_session"] ?? "";
-  expect(id).toMatch(UUID);
+  expect(dialog.getByRole("log").textContent).toContain("10-projects/garden-planner/tasks.md");
+  act(() => {
+    fireEvent.keyDown(window, { key: "Escape" });
+  });
+  const reopened = await openPanel();
+  expect(reopened.getByRole("log").textContent).toContain("What is due today?");
   expect(
-    socket.sent.some((frame) => frame.type === "session.open" && frame.session_id === id),
-  ).toBe(true);
-  expect(socket.sent).toContainEqual(
-    expect.objectContaining({ type: "turn.send", session_id: id, text: "What is due today?" }),
-  );
-  expect(dialog.queryByText("Ask VIKI anything.")).toBeNull();
-  expect(dialog.queryByRole("alert")).toBeNull();
-
-  await click(dialog.getByRole("button", { name: "Open in main window" }));
-  await settled();
-  expect(panel()).toBeNull();
-  expect(sessionStorage.getItem("viki.selected")).toBe(id);
+    socket.sent.some((frame) => frame.type === "turn.send" || frame.type === "session.open"),
+  ).toBe(false);
+  expect(patches(shell)).toEqual([]);
 });
 
-test("VIKI's chat reopens the saved chat, and New conversation clears it", async () => {
-  const savedId = "7d3b1c52-5c1e-4a43-9d55-2f0c4a1f6e10";
-  const shell = fakeShellApi({
-    settings: readySettings({ "decision.launcher_session": savedId }),
-  });
-  const { socket } = mount({ decisionApi: createFakeDecisionLoopApi(), shell });
+test("applying a proposal preserves the separate unsent question across panel opens", async () => {
+  const { shell } = mount({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
-  expect(socket.sent.some((frame) => frame.session_id === savedId)).toBe(false);
   const dialog = await openPanel();
-  expect(
-    socket.sent.some((frame) => frame.type === "session.open" && frame.session_id === savedId),
-  ).toBe(true);
-  expect(dialog.queryByText("Ask VIKI anything.")).toBeNull();
-  await click(dialog.getByRole("button", { name: "New conversation" }));
+  const box = dialog.getByRole("textbox", { name: "Message VIKI" });
+  fireEvent.change(box, { target: { value: "What needs me?" } });
+  await click(dialog.getByRole("button", { name: "Fewer nudges" }));
+  await click(dialog.getByRole("button", { name: "Apply change" }));
+  expect(patches(shell)).toEqual([{ "decision.nudges_per_hour": 1 }]);
+  await click(dialog.getByRole("button", { name: "Close Decision" }));
+  const reopened = await openPanel();
+  const draft = reopened.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" });
+  expect(draft.value).toBe("What needs me?");
+  await act(async () => void fireEvent.keyDown(draft, { key: "Enter" }));
+  await click(reopened.getByRole("button", { name: "Close Decision" }));
+  const sent = await openPanel();
+  expect(sent.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" }).value).toBe("");
+  expect(sent.getByRole("log").textContent).toContain("What needs me?");
+});
+
+test("Decision's local conversation proposes a real setting and opens its controls", async () => {
+  const { shell } = mount({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
-  expect(patches(shell)).toEqual([{ "decision.launcher_session": "" }]);
-  expect(dialog.getByText("Ask VIKI anything.")).toBeTruthy();
+  const dialog = await openPanel();
+  await click(dialog.getByRole("button", { name: "Fewer nudges" }));
+  expect(patches(shell)).toEqual([]);
+  await click(dialog.getByRole("button", { name: "Apply change" }));
+  expect(patches(shell)).toEqual([{ "decision.nudges_per_hour": 1 }]);
+  await click(dialog.getByRole("button", { name: "Notification settings" }));
+  await settled();
+  expect(panel()).toBeNull();
+  expect(pageHeading()).toBeTruthy();
+  expect(document.querySelector("#reach-body")?.hasAttribute("hidden")).toBe(false);
 });
 
 test("See what was sent opens Context & loadout on its Decision tab", async () => {

@@ -6,7 +6,6 @@ import { commandState, DraftRecovery } from "./DraftRecovery";
 afterEach(cleanup);
 
 const DRAFT_ID = "11111111-1111-4111-8111-111111111111";
-const NEXT_DRAFT = "22222222-2222-4222-8222-222222222222";
 const COMMAND_ID = "33333333-3333-4333-8333-333333333333";
 const NEXT_COMMAND = "44444444-4444-4444-8444-444444444444";
 const GENERATION = "55555555-5555-4555-8555-555555555555";
@@ -56,9 +55,8 @@ function api(): DurableApi {
 }
 
 async function open(): Promise<void> {
-  fireEvent.click(screen.getByText("Drafts and send history"));
-  await waitFor(() => expect(screen.getByLabelText("Saved drafts")).toBeTruthy());
-  await screen.findByLabelText(`Restore text from draft ${DRAFT_ID}`);
+  fireEvent.click(screen.getByText("Send history", { selector: "summary" }));
+  await screen.findByLabelText(`Restore text from send ${COMMAND_ID}`);
 }
 
 test("opening lists metadata only; each exact body requires an explicit recovery click", async () => {
@@ -73,53 +71,15 @@ test("opening lists metadata only; each exact body requires an explicit recovery
   expect(durable.getSubmission).not.toHaveBeenCalled();
   expect(durable.submitCommand).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByLabelText(`Restore text from draft ${DRAFT_ID}`));
-  await waitFor(() => expect(onRestore).toHaveBeenCalledWith("Saved text"));
+  expect(durable.listDrafts).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText(`Restore text from send ${COMMAND_ID}`));
-  await waitFor(() => expect(onRestore).toHaveBeenCalledWith("Sent text"));
-  expect(onRestore).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(onRestore).toHaveBeenCalledWith("Sent text", DRAFT_ID, undefined));
+  expect(onRestore).toHaveBeenCalledTimes(1);
   expect(durable.submitCommand).not.toHaveBeenCalled();
 });
 
-test("draft revision drift and read failure preserve the list and never restore text", async () => {
+test("next page uses the server cursor", async () => {
   const durable = api();
-  const onRestore = vi.fn();
-  vi.mocked(durable.getDraft).mockResolvedValueOnce({
-    key: DRAFT_ID,
-    revision: 3,
-    saved_at: NOW,
-    text: "Edit from another window",
-  });
-  render(<DraftRecovery api={durable} onRestore={onRestore} />);
-  await open();
-  fireEvent.click(screen.getByLabelText(`Restore text from draft ${DRAFT_ID}`));
-  expect(
-    await screen.findByText("The saved draft changed. Refresh the list and select it again."),
-  ).toBeTruthy();
-  expect(onRestore).not.toHaveBeenCalled();
-  expect(screen.getByLabelText(`Restore text from draft ${DRAFT_ID}`)).toBeTruthy();
-
-  vi.mocked(durable.getDraft).mockRejectedValueOnce(new Error("secret plaintext"));
-  fireEvent.click(screen.getByLabelText(`Restore text from draft ${DRAFT_ID}`));
-  expect(
-    await screen.findByText("Couldn't read the draft text. Your current input is still available."),
-  ).toBeTruthy();
-  expect(screen.queryByText("secret plaintext")).toBeNull();
-  expect(onRestore).not.toHaveBeenCalled();
-});
-
-test("next pages use the server cursor, and a failed page keeps the current records", async () => {
-  const durable = api();
-  vi.mocked(durable.listDrafts)
-    .mockResolvedValueOnce({
-      drafts: [{ key: DRAFT_ID, revision: 2, saved_at: NOW, bytes: 9 }],
-      next_after: DRAFT_ID,
-    })
-    .mockRejectedValueOnce(new Error("sensitive server failure"))
-    .mockResolvedValueOnce({
-      drafts: [{ key: NEXT_DRAFT, revision: 1, saved_at: NOW, bytes: 4 }],
-      next_after: null,
-    });
   vi.mocked(durable.listCommands)
     .mockResolvedValueOnce({ commands: [receipt()], next_after: COMMAND_ID })
     .mockResolvedValueOnce({
@@ -128,22 +88,11 @@ test("next pages use the server cursor, and a failed page keeps the current reco
     });
   render(<DraftRecovery api={durable} onRestore={vi.fn()} />);
   await open();
-  const drafts = screen.getByLabelText("Saved drafts");
   const commands = screen.getByLabelText("Send history");
-  fireEvent.click(within(drafts).getByText("Next page"));
-  await screen.findByText("Couldn't read the saved drafts.");
-  expect(within(drafts).getByLabelText(`Restore text from draft ${DRAFT_ID}`)).toBeTruthy();
-  expect(vi.mocked(durable.listDrafts)).toHaveBeenLastCalledWith({ after: DRAFT_ID });
-  fireEvent.click(within(drafts).getByText("Next page"));
-  await within(drafts).findByLabelText(`Restore text from draft ${NEXT_DRAFT}`);
-  expect(within(drafts).queryByLabelText(`Restore text from draft ${DRAFT_ID}`)).toBeNull();
-
   fireEvent.click(within(commands).getByText("Next page"));
   await within(commands).findByLabelText(`Restore text from send ${NEXT_COMMAND}`);
   expect(vi.mocked(durable.listCommands)).toHaveBeenLastCalledWith({ after: COMMAND_ID });
-  expect(
-    within(commands).getByText("Dispatch started. Arrival at Claude Code is unconfirmed."),
-  ).toBeTruthy();
+  expect(within(commands).getByText("Dispatch started. Delivery is unconfirmed.")).toBeTruthy();
 });
 
 test("a not_dispatched attachment refusal points at the submission's own recovery, not the draft", async () => {
@@ -151,14 +100,12 @@ test("a not_dispatched attachment refusal points at the submission's own recover
   // in Send history's own Restore text, never the generic not-sent line the other reasons
   // still get.
   expect(commandState(receipt({ state: "not_dispatched", reason: "unsupported_attachment" }))).toBe(
-    "An attached image could not be used, so this was not sent to Claude Code. Restore the text from Drafts and send history → Send history → Restore text.",
+    "An attached image could not be used, so this was not sent. Restore the text from Send history → Restore text.",
   );
   expect(commandState(receipt({ state: "not_dispatched", reason: "attachment_unavailable" }))).toBe(
-    "An attached image could not be used, so this was not sent to Claude Code. Restore the text from Drafts and send history → Send history → Restore text.",
+    "An attached image could not be used, so this was not sent. Restore the text from Send history → Restore text.",
   );
-  expect(commandState(receipt({ state: "not_dispatched", reason: "cancelled" }))).toBe(
-    "Not sent to Claude Code.",
-  );
+  expect(commandState(receipt({ state: "not_dispatched", reason: "cancelled" }))).toBe("Not sent.");
 
   const durable = api();
   vi.mocked(durable.listCommands).mockResolvedValueOnce({
@@ -169,7 +116,7 @@ test("a not_dispatched attachment refusal points at the submission's own recover
   await open();
   expect(
     screen.getByText(
-      "An attached image could not be used, so this was not sent to Claude Code. Restore the text from Drafts and send history → Send history → Restore text.",
+      "An attached image could not be used, so this was not sent. Restore the text from Send history → Restore text.",
     ),
   ).toBeTruthy();
 });
@@ -179,7 +126,7 @@ test("every excerpt refusal names the quote and points at the submission's own r
   // must not fall through to the bare not-sent line, which says nothing about the quote or where
   // the text now lives.
   const EXCERPT_LINE =
-    "An excerpt could not be used, so this was not sent to Claude Code. Restore the text from Drafts and send history → Send history → Restore text.";
+    "An excerpt could not be used, so this was not sent. Restore the text from Send history → Restore text.";
   for (const reason of [
     "excerpt_with_command",
     "excerpt_wrong_vault",
@@ -190,7 +137,7 @@ test("every excerpt refusal names the quote and points at the submission's own r
     expect(commandState(receipt({ state: "not_dispatched", reason }))).toBe(EXCERPT_LINE);
   // Only a refused state carries it: the same reason on an unknown receipt keeps its own line.
   expect(commandState(receipt({ state: "unknown", reason: "excerpt_stale" }))).toBe(
-    "Arrival at Claude Code and the execution result are unconfirmed.",
+    "Delivery and the execution result are unconfirmed.",
   );
 
   const durable = api();
@@ -205,8 +152,13 @@ test("every excerpt refusal names the quote and points at the submission's own r
 
 test("status refresh changes only the chosen receipt; malicious metadata stays text", async () => {
   const durable = api();
-  vi.mocked(durable.listDrafts).mockResolvedValueOnce({
-    drafts: [{ key: DRAFT_ID, revision: 2, saved_at: "<img src=x onerror=alert(1)>", bytes: 9 }],
+  vi.mocked(durable.listCommands).mockResolvedValueOnce({
+    commands: [
+      receipt({
+        created_at: "<img src=x onerror=alert(1)>",
+        updated_at: "<img src=x onerror=alert(1)>",
+      }),
+    ],
     next_after: null,
   });
   render(<DraftRecovery api={durable} onRestore={vi.fn()} />);
@@ -217,9 +169,7 @@ test("status refresh changes only the chosen receipt; malicious metadata stays t
   await act(async () => {
     fireEvent.click(screen.getByLabelText(`Refresh status for send ${COMMAND_ID}`));
   });
-  expect(
-    screen.getByText("Arrival at Claude Code and the execution result are unconfirmed."),
-  ).toBeTruthy();
+  expect(screen.getByText("Delivery and the execution result are unconfirmed.")).toBeTruthy();
   expect(durable.getSubmission).not.toHaveBeenCalled();
   expect(durable.submitCommand).not.toHaveBeenCalled();
 });
@@ -242,14 +192,7 @@ test("every command record this panel reads is reported to the caller", async ()
 
 test("pending and empty lists use English without reading or sending saved text", async () => {
   const durable = api();
-  let drafts: () => void = () => {};
   let commands: () => void = () => {};
-  vi.mocked(durable.listDrafts).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        drafts = () => resolve({ drafts: [], next_after: null });
-      }),
-  );
   vi.mocked(durable.listCommands).mockImplementationOnce(
     () =>
       new Promise((resolve) => {
@@ -257,9 +200,9 @@ test("pending and empty lists use English without reading or sending saved text"
       }),
   );
   render(<DraftRecovery api={durable} onRestore={vi.fn()} />);
-  fireEvent.click(screen.getByText("Drafts and send history"));
+  fireEvent.click(screen.getByText("Send history", { selector: "summary" }));
   await screen.findAllByText("Loading…");
-  expect(screen.getAllByRole("status")).toHaveLength(2);
+  expect(screen.getAllByRole("status")).toHaveLength(1);
   expect(
     screen.getByText(
       "Restored text opens in a new message box. Your current input stays available.",
@@ -269,10 +212,9 @@ test("pending and empty lists use English without reading or sending saved text"
   expect(durable.getSubmission).not.toHaveBeenCalled();
   expect(durable.submitCommand).not.toHaveBeenCalled();
   await act(async () => {
-    drafts();
     commands();
   });
-  expect(screen.getByText("No saved drafts.")).toBeTruthy();
+  expect(durable.listDrafts).not.toHaveBeenCalled();
   expect(screen.getByText("No send history.")).toBeTruthy();
   expect(screen.queryByRole("status")).toBeNull();
 });

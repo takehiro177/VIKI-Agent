@@ -1,15 +1,16 @@
 # VIKI Agent: contributor rules
 
-VIKI Agent is a local chat UI for a VIKI vault (`<vault>`). A
-Python server (Starlette/uvicorn, 127.0.0.1:8765) spawns Anthropic's **unmodified** `claude`
-executable (`claude.exe` on Windows) per chat session over stream-json, maps its frames to a small
-event protocol, and serves a React UI in a Chromium app window (Edge `--app` on Windows; a
-Chromium-family browser's app window on macOS and Linux). The UI can also run in the Electron
-app's own window (`desktop/`, ADR-053), which starts the server itself and needs none of those
-browsers installed. It runs on three platforms
-— Windows 11, macOS on Apple silicon, and desktop Linux with glibc 2.28 or later — on the user's
-Claude subscription login by default: same CLAUDE.md, skills, hooks and permissions as the terminal,
-except that a Bot session skips the vault's own instruction files (hard rule 4).
+VIKI Agent is a local chat UI for a VIKI vault (`<vault>`). Its Python server
+(Starlette/uvicorn, 127.0.0.1:8765) runs stock Claude Code or Codex per ordinary chat. The
+Claude driver uses stream-json, and the Codex driver uses the CLI's stdio app-server protocol.
+Both map their frames to the app's event protocol. The server serves a React UI in a Chromium
+app window (Edge `--app` on Windows, a Chromium-family browser on macOS and Linux) or the
+Electron app's own window (`desktop/`, ADR-053). VIKI Agent supports Windows 11, macOS on
+Apple silicon, and desktop Linux with glibc 2.28 or later.
+The composer selects the agent. In an ordinary chat, continuing with the other agent keeps the
+tab and sends recent conversation text with the next explicit message. Each agent owns its own
+native session. Claude Code uses its own sign-in, instructions,
+skills, hooks and permissions. A Bot session skips the vault's own instruction files (hard rule 4).
 An explicitly selected model connection instead sends Claude Code's inference through the
 capability-authenticated loopback gateway (`llm/gateway.py`) to the user's configured endpoint.
 The gateway supports Chat Completions, Responses API and Anthropic Messages; Claude Code still
@@ -38,6 +39,12 @@ implemented one.
   `bot_usage_calls`) keeps token counts and ids per model call of Bot-owned sessions, copied from
   their transcripts without their text; it is not a transcript index (ADR-087). No ORM, transcript
   database or vector store.
+- Format 52 adds `codex_sessions`, which binds a VIKI chat id and its scope to the Codex thread
+  created for it. Store the binding before the first turn goes to Codex. Claude chats keep their
+  original ids and preferences. Read Codex transcript pages and titles through its app-server,
+  and keep message text out of the binding table.
+  Format 53 adds the per-chat protected-vault opt-in to that binding. Existing chats migrate
+  with it off.
 - Vault bootstrap and writes, and any optional private Git synchronization, require the validated
   per-vault services and policy gates. On Windows, macOS and Linux the app bootstraps a new or
   empty vault folder, and in an admitted ordinary vault it saves single notes and renames, moves,
@@ -53,7 +60,7 @@ implemented one.
   governed by the bundled Magpie scope below.
 - Keep the process, authentication, Claude Code permission and privacy invariants below. Nothing
   allows a provider flag, a dependency, a dynamic driver loader or an automatic retry by
-  implication. A new integration needs its own compatibility evidence.
+  implication; the one retry it allows is a Kanban card's fresh start (see Product scope). A new integration needs its own compatibility evidence.
 - Model connections are capped at 8 and sealed with `protection` in the existing app settings
   document (`chat.llm_connections`). Only keys entered by the user in Providers are unsealed;
   no provider credential store is read or copied. Settings and diagnostics exports omit this
@@ -74,6 +81,53 @@ implemented one.
   the model connection its profile pins as `runtime.model`; a routine run of that profile uses
   the native default model instead, an Agents › Profiles chat on that profile refuses to start,
   and the app's default model connection routes none of them (ADR-080).
+- **Codex:** start the stock, user-installed `codex app-server` through `winproc` on stdio.
+  Require a reported Codex CLI version of 0.166.0 or later. Sign-in uses `account/login/start`
+  on the owner's button press, with the authorized OpenAI URL opened in the system browser.
+  Codex owns its sign-in and transcripts under the app's private `<data>/codex` profile. VIKI
+  prepares the private directory, reads its account state and models over RPC and keeps native
+  credentials in Codex. This profile has its own sign-in. Bind only ordinary window chats to
+  Codex. Each launch rechecks the original workspace or trusted project or ready worktree
+  and any additional trusted roots selected for the chat.
+  Request read-only for vault and chat-only sessions by default. Request workspace-write for a
+  trusted code root or when the owner selects **Allow vault edits** for a Codex chat in the
+  registered protected vault. Store the vault's registration and physical identity and policy
+  revision as a grant fingerprint. Recheck it on start, resume and before dispatching a writable
+  turn. Require Codex to report the requested sandbox before using the thread. In Auto and
+  Accept edits the writable roots are the trusted project or opted-in protected vault and
+  the validated additional folders for that chat. Manual keeps commands read-only and reviews
+  individual file changes inside those roots. Approval receipts omit proposed file contents.
+  Temporary write roots are excluded, command network access is off
+  and escalation is denied by default. Revoking vault write closes that runtime before the next
+  turn starts read-only. **Ask for host access** is a separate, in-memory choice for a registered
+  ordinary vault or a single trusted project or ready worktree. It retains the base sandbox and
+  asks Codex for user-reviewed command approvals. VIKI checks the reported policy and reviewer,
+  the bound folder's identity and policy, and the command's working folder. The native card shows
+  the whole command and accepts only Allow once or Deny. A command that Codex runs outside the
+  sandbox uses the owner's account rights. VIKI supplies its vault MCP capability only in
+  restricted vault mode. Turning host approvals off closes the runtime and cancels its pending
+  requests. Reopening a closed chat starts restricted. Resume only the thread bound to the chat.
+  No automatic retries or
+  respawns of a chat process, and no Claude launch settings or VIKI Agent CLI keys in Codex.
+  Start and resume send fixed VIKI guidance asking Codex to check applicable `AGENTS.md`
+  instructions. Keep local project configuration untrusted and file text out of developer
+  instructions. Only an admitted ordinary vault may expose the single `viki_vault` MCP tool.
+  The native per-tool `approve` setting routes `edit_note` to VIKI for a create-only Markdown
+  note or one exact text replacement. New Codex chats use the explicit app mode setting or
+  Manual when unset. A mode choice does not opt a protected chat into edits. Manual keeps
+  the existing Allow once review for every edit. Auto and Accept edits require it for hidden
+  paths, `SKILL.md`, `memory/` and `system/memory/`. A shared project edit from a chat
+  using the note tool needs review too. Plan grants no edit or host capability. Changing
+  mode between turns retires the current process, with the saved mode applied on the next send.
+  Only the journalled publication service writes, with the original vault identity,
+  policy revision and expected SHA-256 or absence. It applies the same folder, ref, filesystem
+  and protection checks as the note editor. An edit pending when its turn stops or closes loses
+  its approval authority. Approval receipts keep the target and choice. Edit text stays in the
+  live review and Codex's native history.
+  A Markdown block in a Codex reply can seed the existing New note editor in an admitted ordinary
+  vault. The owner chooses the ref and saves through the journalled publication service.
+  The create-only Save can create missing parent folders for `.agents/skills/<name>/SKILL.md`
+  under the same lease and ref checks.
 - **Bundled Magpie:** `llm/magpie.py` supervises the pinned stock Magpie CLI and its dashboard.
   Magpie manages providers, routing groups, retries and failover behind the saved
   connection; pinning that connection does not pin its ultimate upstream provider or model.
@@ -218,8 +272,9 @@ route or control only once it is implemented and tested. The read and wire contr
    `MemoryService`'s journalled save when the owner applies a sealed learning proposal (ADR-088);
    no Bot, run or hook writes one (the write fence and the push guard of hard rule 5 refuse a Bot's
    file-tool write and shell command naming those places, a guard rail a script can get around).
-   Every other vault change through a
-   VIKI chat happens inside `claude`, where the user's hooks and log apply.
+   Other vault changes through a VIKI chat happen inside the native agent. Claude Code uses the
+   user's hooks and log. Codex uses its native sandbox under the protected-vault opt-in or the
+   owner's reviewed host commands for eligible chats (Scope).
    Magpie-managed features and exports follow the separate bundled Magpie scope. Vault handles are held
    only for one save, operation step, recovery step or bounded vault read; every other vault or
    provider-home read is open-read-close, and a text read names its `encoding=`.
@@ -414,7 +469,12 @@ route or control only once it is implemented and tested. The read and wire contr
    requests carrying an Origin, and accepts no window token; only
    the static bundle is open. The `/api/agent/` surface likewise accepts only a chat process's own
    key, refuses any Origin and accepts no window token; a safety-list change instead waits for
-   Apply at `/api/v2/agent-changes`, which accepts only the window token. TrustedHost
+   Apply at `/api/v2/agent-changes`, which accepts only the window token. `/api/codex/vault-mcp`
+   accepts only the current Codex process's revocable capability, refuses Origin and has no
+   route to answer its own approvals. Codex reads the capability from its process environment
+   for the fixed loopback MCP server, and its shell environment excludes that variable. The
+   owner answers through the window's approval route with the full edit preview in the chat.
+   TrustedHost
    `127.0.0.1:8765`/`localhost:8765`;
    Origin checked before `accept()`; strict CSP. Markdown renders without raw HTML; links only
    http/https/mailto, opened through `open.url`; tool output, hook text, reasons, snippets and
@@ -468,11 +528,11 @@ route or control only once it is implemented and tested. The read and wire contr
   `desktop/package-lock.json` and used only by `desktop/`. `nuitka==4.2.2` in the
   `build` dependency group, run by `scripts/compile.py` to compile the app and by
   `scripts/compiled_smoke_app.py` on Windows for its test stand-ins (ADR-054); it is never a
-  runtime import. `electron-builder` 26.17.0, pinned exactly in `desktop/package.json` as a
+  runtime import. `electron-builder` 26.18.1, pinned exactly in `desktop/package.json` as a
   build-only devDependency, run only by `desktop/build/dist.mjs` to build the installers
-  (ADR-055); that file's `overrides` give it cross-spawn 7.1.1, minimatch 11.0.10 and tar 8.0.2,
-  releases with no advisory open against them on 2026-12-06 (the advisories cover cross-spawn 7
-  below 7.1.0, minimatch 7 to 11.0.9 and tar below 8.0.2). The tar override also reaches
+  (ADR-055); that file's `overrides` give it cross-spawn 7.1.1, minimatch 11.0.10, tar 8.0.2
+  and plist 5.1.3. The advisories cover cross-spawn 7 below 7.1.0, minimatch 7 to 11.0.9,
+  tar below 8.0.2 and plist below 5.0.1. The tar override also reaches
   node-gyp, whose header download needs tar 7's stream form, and on Windows cross-spawn 7.1.1
   runs a batch file it finds in PATH with the working folder in `%~dp0` (fixed in 7.1.2),
   which breaks `npm.cmd` and `node-gyp.cmd`; both overrides hold only while `npmRebuild`
@@ -483,7 +543,7 @@ route or control only once it is implemented and tested. The read and wire contr
   `@xterm/addon-unicode11` 0.9.0, pinned exactly in `frontend/package.json`, locked in
   `frontend/package-lock.json` and imported only under `frontend/src/components/Terminals/`, for
   the terminal tabs.
-- **CLI flags:** only those in `build_argv`, plus `login_argv`. No `--append-system-prompt`,
+- **Claude CLI flags:** only those in `build_argv`, plus `login_argv`. No `--append-system-prompt`,
   `--allowedTools`, `--disallowedTools`, `--strict-mcp-config`, `--max-turns`, `--bare`,
   `--setting-sources`, `--system-prompt`, `--agent`, `--agents`, and no permission-bypass
   flags. `--mcp-config` only as hard rule 4 allows; `--strict-mcp-config` only under hard rule 4's
@@ -500,7 +560,9 @@ route or control only once it is implemented and tested. The read and wire contr
   check runs only through `desktop/updates.mjs`, asked by the server while `updates.check` is on
   or on **Check now**, which shows a notice and opens the releases page; self-install waits for
   signed builds per OS (ADR-055). No automatic respawn of `claude` or of a terminal and no
-  automatic turn retries (the browser WebSocket's reconnect backoff is the one exception). No
+  automatic turn retries (a Kanban card's one retry and an Ops delivery are fresh card starts, as
+  an automatic first start is, and neither follows a run its owner stopped; the browser
+  WebSocket's reconnect backoff is the one exception). No
   driver registry or plugin loader; the terminal agent list (`code/terminal_roster.py` `AGENTS`)
   is static data in the source, not read from disk or settings. A control that is not
   implemented must not claim a completed operation. Voice is optional.

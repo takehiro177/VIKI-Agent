@@ -25,6 +25,7 @@ from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import RoutineService, parse_stamp, stamp
 from viki_agent.automation.tasks import Attempt, TaskStore
 from viki_agent.messaging import bots, bots_api, card_claims, card_runs
+from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
 from viki_agent.messaging.bot_threads import BotThreadService
 from viki_agent.profiles.service import ProfileService
 from viki_agent.state import AppState, Prefs
@@ -193,7 +194,7 @@ def _group_member(service: bots.BotService, bot: dict[str, Any], session_id: str
 
 
 _CARD_RUN_KEYS = {"ref", "kind", "review_key", "fixes", "state", "started_at", "ended_at"}
-_CARD_RUN_OPTIONAL_KEYS = {"session_id"}
+_CARD_RUN_OPTIONAL_KEYS = {"session_id", "starts", "stopped"}
 _REVIEW_KEY = re.compile(r"[0-9a-f]{64}")
 
 
@@ -214,7 +215,9 @@ def _is_uuid(value: object) -> bool:
 
 def client_accepts(runs: object) -> bool:
     """The window client's rules for a Bot row's `card_runs` (botsApi.ts `cardRuns`): at most 16
-    entries of exactly these keys (plus an optional `session_id`, a uuid when present), a
+    entries of exactly these keys (plus an optional `session_id`, a uuid when present, and an
+    optional `starts`, an integer 0-256, and an optional `stopped`, only `True` and only on an
+    ended run), a
     `kanban/` ref of at most 200 code points, a known kind, a review key of 64 lowercase hex for
     a check or fix and null otherwise, `fixes` an integer 0-2, a stamped start, and `ended_at`
     null exactly while live."""
@@ -227,6 +230,8 @@ def client_accepts(runs: object) -> bool:
         ref, kind, key, fixes = run["ref"], run["kind"], run["review_key"], run["fixes"]
         return (
             ("session_id" not in run or _is_uuid(run["session_id"]))
+            and ("starts" not in run or (type(run["starts"]) is int and 0 <= run["starts"] <= 256))
+            and ("stopped" not in run or (run["stopped"] is True and run["state"] == "ended"))
             and isinstance(ref, str)
             and ref.startswith("kanban/")
             and len(ref) <= 200
@@ -791,6 +796,7 @@ def test_rows_carry_each_bots_newest_card_runs_with_review_key_and_card_fix_coun
             "started_at": _at(1),
             "ended_at": None,
             "session_id": task,
+            "starts": 1,
         },
         {
             "ref": "kanban/a.md",
@@ -808,6 +814,47 @@ def test_rows_carry_each_bots_newest_card_runs_with_review_key_and_card_fix_coun
     assert [(run["kind"], run["fixes"]) for run in listed[other["bot_id"]]] == [("fix", 1)]
     assert all(client_accepts(runs) for runs in listed.values())
     assert service.get(_bot(service)["bot_id"])["card_runs"] == []
+
+
+def test_a_run_its_owner_stopped_reaches_the_row_as_true_the_client_takes(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    task = _owned_chat(service, bot)
+    with service.store._connection(write=True) as connection:
+        run, _ = card_runs.bind_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=task,
+            ref="kanban/a.md",
+            kind="task",
+            thread_id=None,
+            now=_at(0),
+        )
+        assert card_runs.set_live(connection, run, False, _at(1))
+    finished = stamp(_NOW)
+    EpisodeStore(service.store).record(
+        Episode(
+            _id(),
+            bot["workspace_id"],
+            bot["bot_id"],
+            task,
+            "task",
+            finished,
+            finished,
+            "cancelled",
+            False,
+            0,
+            (),
+            False,
+        )
+    )
+    rows = service.get(bot["bot_id"])["card_runs"]
+    assert [row.get("stopped") for row in rows] == [True]
+    assert client_accepts(rows)
+    assert not client_accepts([{**rows[0], "stopped": False}])
+    assert not client_accepts([{**rows[0], "stopped": "true"}])
+    assert not client_accepts([{**rows[0], "state": "live", "ended_at": None}])
 
 
 def test_bind_auto_cards_marks_remembered_runs_and_failures_read_empty(

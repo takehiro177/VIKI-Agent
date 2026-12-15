@@ -79,6 +79,12 @@ def test_an_automatic_starts_codes_answer_409() -> None:
         "card_started",
         "card_seat",
         "auto_budget",
+        "retry_early",
+        "retry_used",
+        "ops_busy",
+        "ops_capped",
+        "ops_given",
+        "owner_stopped",
     ):
         assert STATUS[code] == 409, code
 

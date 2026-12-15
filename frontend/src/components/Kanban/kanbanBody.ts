@@ -18,6 +18,9 @@ export interface CardBody {
   needs: { question: string; options: CardOption[] } | null;
   done: { done: number; total: number } | null;
   verdict: "PASS" | "FAIL" | null;
+  /** Card-authored details for the owner. They carry no permission or verdict authority. */
+  criteria?: string;
+  findings?: string;
 }
 
 export interface CardRead {
@@ -200,12 +203,21 @@ export function parseCardBody(source: string): CardBody {
   const lines = stripFrontMatter(normalized).split("\n");
   const summary = sectionText(lines, findSection(lines, "summary", 0));
   const needsSection = findNeedsSection(lines, 0);
+  const criteria = sectionText(lines, findSection(lines, "done when", 0)).trimEnd();
+  const check = sectionText(lines, findSection(lines, "check", 0));
+  const findings = check
+    .split("\n")
+    .filter((line) => !VERDICT_RE.test(line.trim()))
+    .join("\n")
+    .trim();
   return {
     what: firstPrefixed(summary, "What:"),
     now: firstPrefixed(summary, "Now:"),
     needs: needsSection === null ? null : parseNeeds(sectionText(lines, needsSection)),
-    done: parseDone(sectionText(lines, findSection(lines, "done when", 0))),
-    verdict: parseVerdict(sectionText(lines, findSection(lines, "check", 0))),
+    done: parseDone(criteria),
+    verdict: parseVerdict(check),
+    ...(criteria ? { criteria } : {}),
+    ...(findings ? { findings } : {}),
   };
 }
 

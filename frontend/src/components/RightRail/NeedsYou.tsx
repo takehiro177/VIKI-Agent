@@ -57,7 +57,7 @@ import {
 } from "react";
 import type { Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
-import type { NativeDecision } from "../../state/decisions";
+import { hasCodexPreview, type NativeDecision } from "../../state/decisions";
 import type { NeedRow, NeedsYou as NeedsYouData, ProposalNeed } from "../../state/needsYou";
 import { runKey } from "../../state/runGroups";
 import { visibleLine } from "../Cards/visibleText";
@@ -73,7 +73,8 @@ type NativeKind = "tool" | "plan" | "question";
 
 function nativeKind(item: NativeDecision): NativeKind {
   if (item.kind === "question") return "question";
-  return item.inline ? "tool" : "plan";
+  const reviewInChat = item.card.kind === "permission" && hasCodexPreview(item.card.data);
+  return item.inline || reviewInChat ? "tool" : "plan";
 }
 
 /** One clipped line naming the request, in the request's own words: hidden characters are written
@@ -93,7 +94,7 @@ function nativeStateWord(kind: NativeKind): string {
 
 /** `bots.thread.untitled`, the same fallback the thread view itself shows, for an empty title. */
 function threadTitle(row: ThreadRow): string {
-  return row.title || t("bots.thread.untitled" as Key);
+  return `# ${row.title.replace(/^#\s*/u, "") || t("bots.thread.untitled" as Key)}`;
 }
 
 /** The row's one sentence, named when `bot` resolves, else the generic fallback. Neither

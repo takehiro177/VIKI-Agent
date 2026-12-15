@@ -1,32 +1,57 @@
-/* VIKI's chat. Lives inside the launcher panel, which decides the panel's own size via flex
-   layout (LauncherPanel.css's `.dloop-panel-chat` and
-   `.dloop-panel-body`'s 45% cap). Prefix `dloop-chat-`; `.dloop-*` elsewhere belongs to the
-   Decision page (DecisionLoopPage.css) — a different surface reusing the same family of names. */
-
+/* The panel's suggestions and conversation each have their own scroll position. */
 .dloop-chat {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.dloop-chat-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.dloop-chat-action {
-  color: var(--t2);
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.45;
 }
 
 .dloop-chat-messages {
   flex: 1 1 0;
-  min-height: 96px;
+  min-height: 124px;
   overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
-.dloop-chat-empty {
+.dloop-chat-start,
+.dloop-chat-turn {
+  display: grid;
+  gap: 6px;
+  margin-block: 4px 8px;
+}
+
+.dloop-chat-messages p {
   margin: 0;
+  white-space: pre-line;
+}
+
+.dloop-chat-question {
   color: var(--t2);
+  justify-self: end;
+  padding: 4px 8px;
+  background: var(--fill-hi);
+  border-radius: 6px;
+}
+
+.dloop-chat-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dloop-chat .composer-mic[aria-hidden="true"] {
+  display: none;
+}
+
+.dloop-chat .composer-box {
+  font-size: 14px;
+  /* Scroll after three lines so a long draft keeps Send in reach. */
+  padding-block: 2px;
+  max-height: 76px;
+}
+
+.dloop-chat .composer {
+  padding-inline-start: 12px;
 }

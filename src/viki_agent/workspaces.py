@@ -1674,7 +1674,12 @@ class WorkspaceService:
     # --- selection and the active workspace -----------------------------------------------
 
     def select(
-        self, command_id: str, workspace_id: str | None, acknowledged: Sequence[str] = ()
+        self,
+        command_id: str,
+        workspace_id: str | None,
+        acknowledged: Sequence[str] = (),
+        *,
+        before_commit: Callable[[], None] | None = None,
     ) -> None:
         """Record the choice. Selection is idempotent, so `command_id` only names the intent.
 
@@ -1697,6 +1702,8 @@ class WorkspaceService:
                 if not inspection.root_available:
                     raise WorkspaceError("root_unavailable")
                 _refuse_unacknowledged(inspection, acknowledged)
+        if before_commit is not None:
+            before_commit()
         self._store.select_workspace(workspace_id)
 
     def selected_id(self) -> str | None:

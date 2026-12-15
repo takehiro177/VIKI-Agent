@@ -1,8 +1,6 @@
 /** A project's Settings tab: Trust (the policy panel), the Share with vault chats switch (writes
  * `chat.workspace_ids`, at most `MAX_SHARED`), the Bots work on their own switch (writes
- * `bots.auto_projects`), the Claude account pick, Open in VS Code and Remove from list. The app owns
- * navigation: this section only reports a removal, a finished focus request and an Open in VS Code
- * click. */
+ * `bots.auto_projects`), the Claude account and Remove from list. */
 import { type ReactElement, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ShellApi, WorkspaceJson } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
@@ -37,8 +35,6 @@ export interface ProjectSettingsProps {
   onFocusDone?: () => void;
   /** Called after the project left the list (a 404 counts: it is already gone). */
   onRemoved?: () => void;
-  /** Without it there is no Open in VS Code button. */
-  onOpenInVsCode?: (workspaceId: string) => void;
 }
 
 /** One state chip: protected first since it is never trust-gated, then whether the folder is
@@ -81,7 +77,6 @@ export function ProjectSettings({
   focusTrust = false,
   onFocusDone,
   onRemoved,
-  onOpenInVsCode,
 }: ProjectSettingsProps): ReactElement {
   const ids = useId();
   const id = folder.workspace_id;
@@ -334,19 +329,6 @@ export function ProjectSettings({
       ) : null}
 
       <div className="settings-actions">
-        {onOpenInVsCode ? (
-          <button
-            type="button"
-            className="btn alt sm"
-            aria-disabled={!folder.root_available}
-            title={folder.root_available ? undefined : t("projects.why.missing")}
-            onClick={() => {
-              if (folder.root_available) onOpenInVsCode(id);
-            }}
-          >
-            {t("projects.more.open_in_vs_code")}
-          </button>
-        ) : null}
         {canRemove ? (
           <button
             ref={removeRef}

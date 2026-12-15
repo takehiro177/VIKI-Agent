@@ -169,16 +169,16 @@
       "mit": "Copyright (c) 2019-present, VoidZero Inc. and Vite contributors",
       "note": "Vite 8.2.4's modulepreload polyfill ships inside the frontend bundle; build.license covers JS chunks only and misses it (fonts arrive by CSS @import too, same gap). Source: https://github.com/vitejs/vite/releases/tag/v8.2.4"
     },
-    "extra:electron-builder@26.17.0": {
+    "extra:electron-builder@26.18.1": {
       "licence": "MIT",
       "mit": "Copyright (c) 2015 Loopline Systems",
-      "note": "electron-builder 26.17.0's .deb postinstall/postremove scripts, MIT. Source: https://github.com/electron-userland/electron-builder/releases/tag/electron-builder@26.17.0"
+      "note": "electron-builder 26.18.1's .deb postinstall/postremove scripts, MIT. Source: https://github.com/electron-userland/electron-builder/releases/tag/electron-builder@26.18.1"
     },
     "extra:nsis@3.0.4.1": {
       "licence": "zlib/libpng (NSIS); LGPL-2.1-or-later (StdUtils, nsis7z); unknown (UAC, nsProcess, WinShell, SpiderBanner)",
       "platforms": ["win32"],
       "texts": ["lgpl-2.1"],
-      "note": "NSIS, via electron-builder 26.17.0's nsis-resources-3.4.1.7z payload, ships no licence files for its plug-ins: StdUtils and nsis7z (LGPL-2.1-or-later, text above; nsis7z 'follows 7-Zip source code license' per nsis.sourceforge.io), UAC, nsProcess, WinShell and SpiderBanner (licence unknown). NSIS itself is zlib/libpng; its bundled bzip2 and LZMA modules carry their own terms. Source: https://nsis.sourceforge.io/Download"
+      "note": "NSIS, via electron-builder 26.18.1's nsis-resources-3.4.1.7z payload, ships no licence files for its plug-ins: StdUtils and nsis7z (LGPL-2.1-or-later, text above; nsis7z 'follows 7-Zip source code license' per nsis.sourceforge.io), UAC, nsProcess, WinShell and SpiderBanner (licence unknown). NSIS itself is zlib/libpng; its bundled bzip2 and LZMA modules carry their own terms. Source: https://nsis.sourceforge.io/Download"
     },
     "extra:libraries-dev-border-beam@1.3.0": {
       "licence": "MIT",

@@ -488,7 +488,7 @@ function durableWithSubmission(): FakeDurable {
 /** Restores that one body over and over until the editor store refuses the next editor (state/
  * editors.ts MAX_EDITORS = 64) — the only honest way to reach the cap is through the real UI. */
 async function fillEditors(limit: number): Promise<void> {
-  fireEvent.click(screen.getByText("Drafts and send history"));
+  fireEvent.click(screen.getByText("Send history", { selector: "summary" }));
   const restore = await screen.findByLabelText(`Restore text from send ${CAP_COMMAND}`);
   fillingEditors = true;
   for (let index = 0; index < limit; index++) {

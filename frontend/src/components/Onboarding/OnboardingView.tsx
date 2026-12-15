@@ -1,19 +1,28 @@
 /**
- * The first-run view: a three-step setup guide (Claude Code, sign-in or a model connection, a
- * vault) whose third step holds three cards — Create, Open, Set up later — that swap for the
+ * The first-run guide offers setup for the selected chat agent and a shared vault step.
+ * Create, Open and Set up later swap the guide for the
  * matching form when chosen (same view, `mode`); Back returns to the guide, Escape on a form
  * returns to the guide (Escape on the guide itself is App's own return-to-chat rule — not this
  * component's concern).
  */
 import { type ReactElement, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import type { CodexProviderApi } from "../../clients/app/codexProviderApi";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
 import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
 import type { CreateVaultResult, PolicyInspection, ShellApi } from "../../clients/app/shellApi";
 import { type CommandState, commandFor, type Navigation } from "../../commands";
 import { t, tf } from "../../i18n/t";
+import type { ChatAgent } from "../../state/chatAgents";
+import { type CodexAccount, useCodexProvider } from "../../state/codexProvider";
 import type { ShellStore } from "../../state/shell";
 import { useSnapshot } from "../../state/viki";
+import {
+  CODEX_CLI_SETUP_URL,
+  CodexAccountControls,
+  CodexAccountMessage,
+} from "../Cards/CodexSignIn";
 import { SignInStrip } from "../Cards/SignInStrip";
+import { AgentChip } from "../Composer/AgentChip";
 import { useConnectionLabels } from "../Profiles/modelLabel";
 import { CreateVaultForm } from "./CreateVaultForm";
 import "./Onboarding.css";
@@ -40,6 +49,7 @@ export interface OnboardingViewProps {
   onOpenUrl?: (url: string) => void;
   /** Claude Code's sign-in; absent: step 2 shows no Sign in button. */
   signIn?: ProviderLoginApi;
+  codexProviderApi?: CodexProviderApi;
 }
 
 const OPTIONAL_KEYS = [
@@ -62,11 +72,15 @@ export function OnboardingView({
   renderInspection,
   onOpenUrl,
   signIn,
+  codexProviderApi,
 }: OnboardingViewProps): ReactElement {
   const snapshot = useSnapshot(store);
   const modelConnections = useContext(ModelConnectionsContext);
   const h1Ref = useRef<HTMLHeadingElement>(null);
   const [openPrefill, setOpenPrefill] = useState<string | undefined>(undefined);
+  const [agent, setAgent] = useState<ChatAgent>("claude");
+  const choosingCodex = agent === "codex" && codexProviderApi !== undefined;
+  const codex = useCodexProvider(codexProviderApi, mode === "choose" && choosingCodex);
 
   // The effect body never reads `mode`; the dependency is deliberate so the h1 refocuses on
   // every entry to this view, including a swap between the cards and a form.
@@ -103,7 +117,7 @@ export function OnboardingView({
   const defaultModel = snapshot.settings?.effective["chat.default_model"];
   const connectionDefault =
     typeof defaultModel === "string" && defaultModel.startsWith("viki-llm/");
-  const connections = useConnectionLabels(connectionDefault, defaultModel);
+  const connections = useConnectionLabels(!choosingCodex && connectionDefault, defaultModel);
   const steps = setupSteps(snapshot, connections);
   const goToProviders = (): void => onNavigate({ view: "settings", page: "providers" });
   const providerSetup = (
@@ -120,113 +134,122 @@ export function OnboardingView({
       {mode === "choose" ? (
         <>
           <p className="onboarding-lead">{t("onboarding.guide.lead")}</p>
+          {codexProviderApi && (
+            <AgentChip agent={agent} draft carriesContext={false} onChoose={setAgent} />
+          )}
           <ol className="setup-steps" aria-label={t("onboarding.guide.steps")}>
-            <SetupStep
-              id="setup-step-claude"
-              number={1}
-              title={t("onboarding.guide.claude.title")}
-              state={steps.claude.state}
-              body={t("onboarding.guide.claude.body")}
-            >
-              {steps.claude.state === "needed" ? (
-                <>
-                  <p>{t(steps.claude.problem)}</p>
-                  <div className="setup-actions">
-                    {onOpenUrl !== undefined && (
-                      <button
-                        type="button"
-                        className="btn alt sm"
-                        onClick={() => onOpenUrl(CLAUDE_SETUP_URL)}
-                      >
-                        {t("providers.setup.guide")}
-                      </button>
-                    )}
-                    {providerSetup}
-                  </div>
-                </>
-              ) : steps.claude.state === "done" ? (
-                <>
-                  <p>
-                    {steps.claude.version === ""
-                      ? t("onboarding.guide.claude.found_unknown")
-                      : tf("onboarding.guide.claude.found", { version: steps.claude.version })}
-                  </p>
-                  {steps.claude.older && (
+            {choosingCodex ? (
+              <CodexSetupSteps account={codex} {...(onOpenUrl ? { onOpenUrl } : {})} />
+            ) : (
+              <>
+                <SetupStep
+                  id="setup-step-claude"
+                  number={1}
+                  title={t("onboarding.guide.claude.title")}
+                  state={steps.claude.state}
+                  body={t("onboarding.guide.claude.body")}
+                >
+                  {steps.claude.state === "needed" ? (
+                    <>
+                      <p>{t(steps.claude.problem)}</p>
+                      <div className="setup-actions">
+                        {onOpenUrl !== undefined && (
+                          <button
+                            type="button"
+                            className="btn alt sm"
+                            onClick={() => onOpenUrl(CLAUDE_SETUP_URL)}
+                          >
+                            {t("providers.setup.guide")}
+                          </button>
+                        )}
+                        {providerSetup}
+                      </div>
+                    </>
+                  ) : steps.claude.state === "done" ? (
                     <>
                       <p>
-                        {tf("onboarding.guide.claude.older", {
-                          min: steps.claude.tested[0],
-                          max: steps.claude.tested[1],
+                        {steps.claude.version === ""
+                          ? t("onboarding.guide.claude.found_unknown")
+                          : tf("onboarding.guide.claude.found", { version: steps.claude.version })}
+                      </p>
+                      {steps.claude.older && (
+                        <>
+                          <p>
+                            {tf("onboarding.guide.claude.older", {
+                              min: steps.claude.tested[0],
+                              max: steps.claude.tested[1],
+                            })}
+                          </p>
+                          <div className="setup-actions">{providerSetup}</div>
+                        </>
+                      )}
+                    </>
+                  ) : null}
+                </SetupStep>
+                <SetupStep
+                  id="setup-step-model"
+                  number={2}
+                  title={t("onboarding.guide.model.title")}
+                  state={steps.model.state}
+                  body={t("onboarding.guide.model.body")}
+                >
+                  {"connection" in steps.model ? (
+                    <>
+                      <p>
+                        {t(
+                          steps.model.connection === "missing"
+                            ? "onboarding.guide.model.connection_missing"
+                            : "onboarding.guide.model.connection_unread",
+                        )}
+                      </p>
+                      <div className="setup-actions">{providerSetup}</div>
+                    </>
+                  ) : steps.model.state === "needed" && steps.model.billing ? (
+                    <>
+                      <p>{t("workspaces.setup.billing")}</p>
+                      <div className="setup-actions">{providerSetup}</div>
+                    </>
+                  ) : steps.model.state === "needed" && steps.model.connectionMin !== undefined ? (
+                    <>
+                      <p>
+                        {tf("onboarding.guide.model.connection_version", {
+                          min: steps.model.connectionMin,
                         })}
                       </p>
                       <div className="setup-actions">{providerSetup}</div>
                     </>
-                  )}
-                </>
-              ) : null}
-            </SetupStep>
-            <SetupStep
-              id="setup-step-model"
-              number={2}
-              title={t("onboarding.guide.model.title")}
-              state={steps.model.state}
-              body={t("onboarding.guide.model.body")}
-            >
-              {"connection" in steps.model ? (
-                <>
-                  <p>
-                    {t(
-                      steps.model.connection === "missing"
-                        ? "onboarding.guide.model.connection_missing"
-                        : "onboarding.guide.model.connection_unread",
-                    )}
-                  </p>
-                  <div className="setup-actions">{providerSetup}</div>
-                </>
-              ) : steps.model.state === "needed" && steps.model.billing ? (
-                <>
-                  <p>{t("workspaces.setup.billing")}</p>
-                  <div className="setup-actions">{providerSetup}</div>
-                </>
-              ) : steps.model.state === "needed" && steps.model.connectionMin !== undefined ? (
-                <>
-                  <p>
-                    {tf("onboarding.guide.model.connection_version", {
-                      min: steps.model.connectionMin,
-                    })}
-                  </p>
-                  <div className="setup-actions">{providerSetup}</div>
-                </>
-              ) : steps.model.state === "needed" || steps.model.state === "unchecked" ? (
-                <>
-                  <p>
-                    {t(
-                      steps.model.state === "needed"
-                        ? "onboarding.guide.model.signed_out"
-                        : "onboarding.guide.model.unchecked",
-                    )}
-                  </p>
-                  {signIn !== undefined && <SignInStrip api={signIn} context="setup" />}
-                  {modelConnections !== null && (
-                    <div className="setup-actions">
-                      <button type="button" className="btn alt sm" onClick={goToProviders}>
-                        {t("llm.setup")}
-                      </button>
-                    </div>
-                  )}
-                </>
-              ) : steps.model.state === "waiting" ? (
-                <p>{t("onboarding.guide.model.waiting")}</p>
-              ) : steps.model.state === "done" ? (
-                <p>
-                  {t(
-                    steps.model.route === "connection"
-                      ? "onboarding.guide.model.connection"
-                      : "onboarding.guide.model.signed_in",
-                  )}
-                </p>
-              ) : null}
-            </SetupStep>
+                  ) : steps.model.state === "needed" || steps.model.state === "unchecked" ? (
+                    <>
+                      <p>
+                        {t(
+                          steps.model.state === "needed"
+                            ? "onboarding.guide.model.signed_out"
+                            : "onboarding.guide.model.unchecked",
+                        )}
+                      </p>
+                      {signIn !== undefined && <SignInStrip api={signIn} context="setup" />}
+                      {modelConnections !== null && (
+                        <div className="setup-actions">
+                          <button type="button" className="btn alt sm" onClick={goToProviders}>
+                            {t("llm.setup")}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  ) : steps.model.state === "waiting" ? (
+                    <p>{t("onboarding.guide.model.waiting")}</p>
+                  ) : steps.model.state === "done" ? (
+                    <p>
+                      {t(
+                        steps.model.route === "connection"
+                          ? "onboarding.guide.model.connection"
+                          : "onboarding.guide.model.signed_in",
+                      )}
+                    </p>
+                  ) : null}
+                </SetupStep>
+              </>
+            )}
             <SetupStep
               id="setup-step-vault"
               number={3}
@@ -337,6 +360,60 @@ function SetupStep({ id, number, title, state, body, children }: SetupStepProps)
       <p>{body}</p>
       {children}
     </li>
+  );
+}
+
+function CodexSetupSteps({
+  account,
+  onOpenUrl,
+}: {
+  account: CodexAccount;
+  onOpenUrl?: (url: string) => void;
+}): ReactElement {
+  const signedIn = account.status?.state === "ready" && !account.status.login_pending;
+  const installed = account.status?.state === "ready" || account.status?.state === "signed_out";
+  return (
+    <>
+      <SetupStep
+        id="setup-step-codex"
+        number={1}
+        title={t("onboarding.guide.codex.title")}
+        state={
+          installed ? "done" : account.busy ? "checking" : account.status ? "needed" : "unchecked"
+        }
+        body={t("onboarding.guide.codex.body")}
+      >
+        {!installed && onOpenUrl && (
+          <button
+            type="button"
+            className="btn alt sm"
+            onClick={() => onOpenUrl(CODEX_CLI_SETUP_URL)}
+          >
+            {t("codex.account.guide")}
+          </button>
+        )}
+      </SetupStep>
+      <SetupStep
+        id="setup-step-codex-account"
+        number={2}
+        title={t("onboarding.guide.codex.account.title")}
+        state={
+          signedIn
+            ? "done"
+            : account.busy || account.status?.login_pending
+              ? "checking"
+              : installed
+                ? "needed"
+                : "waiting"
+        }
+        body={t("onboarding.guide.codex.account.body")}
+      >
+        <p>
+          <CodexAccountMessage account={account} />
+        </p>
+        <CodexAccountControls account={account} />
+      </SetupStep>
+    </>
   );
 }
 

@@ -80,6 +80,8 @@ export interface StartOptions {
   bots?: boolean;
   /** With `bots`: bootstrap the Start with VIKI template, so the vault holds the Kanban pack. */
   team?: boolean;
+  /** Run a synthetic Codex app-server against the ordinary scratch vault created by bots. */
+  codex?: boolean;
   /** Use the reviewed CLI version for a synthetic model connection fixture. */
   modelConnections?: boolean;
   /** A scratch run's loopback port; a free one is taken when omitted. Never with `live`, and
@@ -98,12 +100,14 @@ export async function startServer({
   voice = false,
   bots = false,
   team = false,
+  codex = false,
   modelConnections = false,
   port: requestedPort,
   timeoutMs = 30_000,
 }: StartOptions): Promise<Server> {
   if (bots && live) throw new Error("Bot tests require scratch mode; live + bots is refused.");
   if (team && !bots) throw new Error("Team vaults need bots mode.");
+  if (codex && !bots) throw new Error("Synthetic Codex needs the ordinary Bot test vault.");
   if (modelConnections && (live || !fixture))
     throw new Error("Model connection tests require scratch mode and a synthetic fixture.");
   if (live && requestedPort !== undefined)
@@ -146,6 +150,7 @@ export async function startServer({
         ...(voice ? ["--voice"] : []),
         ...(bots ? ["--bots"] : []),
         ...(team ? ["--bots-team"] : []),
+        ...(codex ? ["--codex"] : []),
         ...(modelConnections ? ["--model-connections"] : []),
         "--fixture",
         fixture ?? "",

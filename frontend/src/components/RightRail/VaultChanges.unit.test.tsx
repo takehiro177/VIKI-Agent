@@ -118,3 +118,10 @@ test("note names render as text, not markup", () => {
   draw({ changes: { paths: [{ path: "<b>x.md", change: "added" }], truncated: false } });
   expect(screen.getByText("<b>x.md")).toBeTruthy();
 });
+
+test("this chat's changed notes are visible before expanding a long list", () => {
+  draw({ changes: { paths: paths(8), truncated: false }, dirty: 8, mine: ["n/note7.md"] });
+  const list = screen.getAllByRole("listitem");
+  expect(list[0]?.textContent).toContain("note7.md");
+  expect(list[1]?.textContent).toContain("note0.md");
+});

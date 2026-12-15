@@ -40,7 +40,7 @@ import {
  * form is not. A build older than v5 reads a v5 text as no layout at all and starts with a single
  * pane (`parseLayout`'s version gate, then `usePanes`'s fallback). A preview tab (see
  * `PaneLayout.preview`) is never written: `serializeLayout` closes each one first
- * (`withoutPreviews`), so opening or replacing one changes neither form.
+ * (`withoutTransientTabs`), so opening or replacing one changes neither form.
  */
 
 export const MAX_LAYOUT_CHARS = 8192;
@@ -178,12 +178,10 @@ export function withoutTerminals(l: PaneLayout): PaneLayout {
     : stripped;
 }
 
-/** `l` with every preview tab closed (the active tab falls to its neighbour, as for any close):
- * what a saved form holds, since a preview never outlives its window. `l` itself when it has none,
- * so a layout without previews serializes to the same bytes it always did. A hand-built layout may
- * lack the field. */
-export function withoutPreviews(l: PaneLayout): PaneLayout {
-  return (l.preview ?? []).reduce((next, tab) => closeTab(next, tab), l);
+/** Remove window-local tabs before saving. An unsent editor has no session for another
+ * window to reopen. Its contents belong to the encrypted draft service. */
+export function withoutTransientTabs(l: PaneLayout): PaneLayout {
+  return [...(l.preview ?? []), ...Object.keys(l.drafts ?? {})].reduce(closeTab, l);
 }
 
 /** Whether a build that reads only v1 to v4 would accept `l` as written: every group holds only
@@ -263,7 +261,7 @@ function fitWithThreads(l: PaneLayout, v: 4 | 5): { text: string; dropped: Reado
 }
 
 export function serializeLayout(l: PaneLayout, options: SerializeOptions = {}): string {
-  const whole = withoutPreviews(l);
+  const whole = withoutTransientTabs(l);
   const settingForm = withoutTerminals(whole);
   // Each form picks its version on its own; one that keeps v1 to v4's rules writes what it wrote
   // before v5. A thread tab makes both forms v4; without one, this writes exactly what v1 to v3 wrote.

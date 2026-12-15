@@ -598,7 +598,7 @@
         "kind": "report",
         "level": "list",
         "what": "A message you sent may not have reached Claude Code.",
-        "why": "Check the chat before you send it again; Drafts and send history keeps its text.",
+        "why": "Check the chat before resending. Find the message in Send history.",
         "evidence": [],
         "actions": [
           {
@@ -946,6 +946,7 @@
         "created_at": "2026-10-21T10:05:00.000Z",
         "candidate": "inbox",
         "level": "silent",
+        "context": "2 in the inbox · Oldest 2026-10-20 10:00+00:00",
         "reason": "inbox_below_nudge",
         "why": "a few notes in the inbox",
         "feedback": "right_to_hold"
@@ -955,6 +956,7 @@
         "created_at": "2026-10-20T18:30:00.000Z",
         "candidate": "routine",
         "level": "silent",
+        "context": "Scheduled 2026-10-21 08:00+00:00",
         "reason": "routine_later",
         "why": "a routine runs soon",
         "feedback": null
@@ -1664,6 +1666,7 @@
       {
         "id": "69a85af7-0708-4498-9e54-6920f9378cc0",
         "at": "2026-10-21T14:02:00.000Z",
+        "context": "0 overdue · 2 due that day · 1 due soon",
         "entry": "decision",
         "topic": "tasks_due",
         "level": "badge",
@@ -1674,6 +1677,7 @@
       {
         "id": "1cb1aece-b18a-46ee-962f-c8346104dc7d",
         "at": "2026-10-21T10:05:00.000Z",
+        "context": "",
         "entry": "report",
         "topic": "unwatched",
         "level": null,
@@ -1696,6 +1700,7 @@
         "id": "287012d26416912533449255733ff6202b794dcc9c0d7c5d825fba2494a8e906",
         "at": "2026-10-21T14:02:00.000Z",
         "created_at": "2026-10-21T14:02:00.000Z",
+        "context": "due today; linked to one of your goals",
         "title": "Two garden planner tasks are due today",
         "topic": "tasks_due",
         "state": "open",
@@ -1706,6 +1711,7 @@
         "id": "30971fff12b29139a3f5ceb65c3e75cc65c7dbc25827b5d10b59620b3b6971b0",
         "at": "2026-10-21T13:58:00.000Z",
         "created_at": "2026-10-21T13:58:00.000Z",
+        "context": "needs your decision",
         "title": "A chat is waiting for your permission",
         "topic": "approvals",
         "state": "done",

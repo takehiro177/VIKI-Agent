@@ -70,7 +70,7 @@ async function openApp(): Promise<Page> {
 
 /** Ctrl+, is the shortcut the app menu's own row documents. */
 async function openSettings(page: Page): Promise<void> {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
 }
 

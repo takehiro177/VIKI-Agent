@@ -17,7 +17,12 @@ export interface Actions {
   openSession(sessionId: string): void;
   openExistingSession(sessionId: string): void;
   observeHistorySession?(sessionId: string): () => void;
-  newSession(sessionId?: string, expectedModel?: string | null): string;
+  newSession(
+    sessionId?: string,
+    expectedModel?: string | null,
+    provider?: "codex",
+    expectedEffort?: string,
+  ): string;
   prepareTarget(sessionId: string): Promise<{ session_id: string; generation: string } | null>;
   createFork(
     sourceId: string,
@@ -32,6 +37,8 @@ export interface Actions {
   interrupt(sessionId: string): Promise<ControlOutcome>;
   setModel(sessionId: string, model: string): Promise<ControlOutcome>;
   setEffort(sessionId: string, effort: string): Promise<ControlOutcome>;
+  setVaultEdits(sessionId: string, allow: boolean): Promise<ControlOutcome>;
+  setHostAccess(sessionId: string, allow: boolean): Promise<ControlOutcome>;
   setMode(sessionId: string, mode: string): Promise<ControlOutcome>;
   /** A refused view can be dismissed locally unless an expected turn requires a close receipt. */
   closeSession(
@@ -39,16 +46,8 @@ export interface Actions {
     expected?: { generation: string; turnId: string },
   ): Promise<ControlOutcome>;
   openUrl(url: string): void;
+  /** Compatibility with older windows. The server ignores this message. */
   openVault(path: string): void;
-  /** `worktreeId` targets one worktree: sent as the optional `worktree_id` field, never in `path`. */
-  openCode(
-    workspaceId: string,
-    path: string,
-    line: number | null,
-    worktreeId?: string | null,
-  ): void;
-  openBotMemory(workspaceId: string, path: string): void;
-  openTranscript(sessionId: string): void;
   /** True proves browser socket handoff only, same as `send`: never durable or native
    * acceptance. Reads the window's `ui` nonce from `location.search` itself (`MagpiePanel`'s own
    * pattern) and sends nothing for a missing or malformed one. */
@@ -292,8 +291,11 @@ export function createViki(options: VikiOptions): Viki {
     if (message.request_id !== client.subscriptionId(id)) return;
     if (message.type === "session.open.refused") {
       const modelReviewRequired = message.data?.reason === "model_review_required";
+      const codexStart = client.hasProviderExpectation(id);
       if (
-        (modelReviewRequired ? !client.hasModelExpectation(id) : !existingOnly.has(id)) ||
+        (modelReviewRequired
+          ? !client.hasModelExpectation(id)
+          : !existingOnly.has(id) && !codexStart) ||
         !client.isCurrentConnection(client.connectionId) ||
         message.generation !== "" ||
         message.seq !== 0 ||
@@ -303,7 +305,7 @@ export function createViki(options: VikiOptions): Viki {
       )
         return;
       // A refused comparison waits for an explicit Reopen; reconnect must not retry it.
-      if (modelReviewRequired) client.untrack(id);
+      if (modelReviewRequired || codexStart) client.untrack(id);
       store.update(id, (v) => ({
         ...v,
         synced: false,
@@ -328,7 +330,11 @@ export function createViki(options: VikiOptions): Viki {
     }
     store.dispatch(message);
     if (message.type === "session.synced" && view(id)?.synced) {
-      client.confirmSubscription(id, message.request_id);
+      // After the Codex binding is committed, reconnect can only reattach. A missing binding
+      // cannot open a different provider or fabricate a replacement for the original thread.
+      const codex = message.data.provider === "codex" || client.hasProviderExpectation(id);
+      if (codex) existingOnly.add(id);
+      client.confirmSubscription(id, message.request_id, codex);
       const current = view(id);
       // A "busy" first page also leaves historyCursor undefined; only the explicit reload
       // button may retry it, never a resync (no automatic retry).
@@ -392,17 +398,18 @@ export function createViki(options: VikiOptions): Viki {
         return null;
       return receipt.data.target;
     },
-    newSession(id = crypto.randomUUID(), expectedModel) {
+    newSession(id = crypto.randomUUID(), expectedModel, provider, expectedEffort) {
       explicit.add(id);
       tracked.add(id);
       store.update(id, (v) => ({
         ...v,
+        ...(provider ? { provider } : {}),
         historyCursor: null,
         ...(v.openRefused || expectedModel !== undefined
           ? { openRefused: null, synced: false }
           : {}),
       }));
-      client.track(id, cursorOf(id), existingOnly.has(id), expectedModel);
+      client.track(id, cursorOf(id), existingOnly.has(id), expectedModel, provider, expectedEffort);
       store.update(id, (v) => ({ ...v, requestId: client.subscriptionId(id) }));
       return id;
     },
@@ -502,6 +509,22 @@ export function createViki(options: VikiOptions): Viki {
         command_id,
         mode,
       })),
+    setVaultEdits: (id, allow) =>
+      control(id, (generation, command_id) => ({
+        type: "session.set_vault_edits",
+        session_id: id,
+        generation,
+        command_id,
+        allow,
+      })),
+    setHostAccess: (id, allow) =>
+      control(id, (generation, command_id) => ({
+        type: "session.set_host_access",
+        session_id: id,
+        generation,
+        command_id,
+        allow,
+      })),
     async closeSession(id, expected) {
       if (expected && view(id)?.generation !== expected.generation) return "rejected";
       // A refused open has no subscribed actor to close.
@@ -527,21 +550,6 @@ export function createViki(options: VikiOptions): Viki {
     },
     openVault(path) {
       client.send({ type: "open.vault", path });
-    },
-    openCode(workspace_id, path, line, worktreeId) {
-      client.send({
-        type: "open.code",
-        workspace_id,
-        path,
-        ...(line === null ? {} : { line }),
-        ...(worktreeId ? { worktree_id: worktreeId } : {}),
-      });
-    },
-    openBotMemory(workspace_id, path) {
-      client.send({ type: "open.bot_memory", workspace_id, path });
-    },
-    openTranscript(session_id) {
-      client.send({ type: "open.transcript", session_id });
     },
     checkForUpdates() {
       const ui = new URLSearchParams(window.location.search).get("ui");

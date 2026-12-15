@@ -9,8 +9,7 @@ Where permission requests and questions from a running chat wait for you. Open i
 **Open Approvals** in **Needs you**, then choose **Allow once** or **Deny**.
 
 ### Archive
-Hides a chat from the list without keeping its own transcript, so Claude Code's 30-day
-default still decides how long the original is kept.
+Hides a chat from the active list. Each agent keeps its own transcript.
 
 ### Between chats
 
@@ -34,7 +33,9 @@ pick it up; the card template also sets `type: card`.
 What you see as a tab in VIKI Agent's window. Opening an old session's chat resumes it; closing the tab leaves its record untouched.
 
 ### Context window
-How much of a session's Claude Code context budget is used, shown as a percentage in a ring beside the model in the message box. Select it, then **Open Context & loadout** for the full report.
+How much context a chat has used, shown as a percentage in a ring beside the model when
+the agent reports it. In a Claude Code chat, select the ring and choose **Open Context & loadout**
+for the full report.
 
 ### Decision
 VIKI Agent's proactive loop: it observes supported signals, evaluates attention and checks
@@ -86,11 +87,13 @@ cards' `owner/<seat>` tag. A routine set to **Only when a card is waiting** skip
 time when no `todo` card waits for its seat. **Not started** on a seat means its conversation has no message yet.
 
 ### Session
-A single conversation with Claude Code, the CLI — its turns, tool use and running
-process all track to one session, whether or not a chat tab is open for it.
+A conversation with Claude Code or Codex. Its turns and tool activity belong to the session
+even when you close its tab.
 
 ### Skill
-Packaged instructions Claude Code can load for a task. See what is installed under **Browse Skills** in the right sidebar's **Connectors** tab.
+Packaged instructions an agent can load for a task. Claude Code chats list skills under
+**Browse Skills** in the right sidebar's **Connectors** tab. In a Codex message, mention a
+skill as `$<name>`.
 
 ### Stage
 Where a worktree stands: Needs you, Merged, Ready to merge, Working, In review, Setting up, Idle or Missing. Most stages have one main button in **Projects**.

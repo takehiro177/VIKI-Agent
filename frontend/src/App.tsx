@@ -17,14 +17,14 @@ import {
 } from "react";
 import type { Rest } from "./api";
 import type { AgentChangesApi } from "./clients/app/agentChangesApi";
+import type { CodexProviderApi } from "./clients/app/codexProviderApi";
 import type { ProviderLoginApi } from "./clients/app/providerLoginApi";
-import {
-  type ClaudeAccountView,
-  type CreateVaultResult,
-  type SettingsView as SettingsDocument,
-  type ShellApi,
+import type {
+  ClaudeAccountView,
+  CreateVaultResult,
+  ShellApi,
   ShellApiError,
-  type WorkspaceJson,
+  WorkspaceJson,
 } from "./clients/app/shellApi";
 import { openRuns, type RoutineItem, type RoutinesApi } from "./clients/automation/routinesApi";
 import {
@@ -78,6 +78,7 @@ import {
   DecisionLoopApiError,
   type ItemAction,
   type ItemView,
+  type LauncherView,
   type PageFacts,
 } from "./clients/decisionLoop/types";
 import type { AssetsApi } from "./clients/media/assetsApi";
@@ -105,6 +106,7 @@ import { type Identity, IdentityContext } from "./components/Avatar/identity";
 import { botErrorText } from "./components/Bots/BotChatActivity";
 import { BotChatBar } from "./components/Bots/BotChatBar";
 import { BotFace } from "./components/Bots/BotFace";
+import { BotMemoryDialog } from "./components/Bots/BotMemoryDialog";
 import type { BotRoutinesProps } from "./components/Bots/BotRoutines";
 import { BotsView } from "./components/Bots/BotsView";
 import { BotTaskSplit } from "./components/Bots/BotTaskSplit";
@@ -140,8 +142,10 @@ import {
   SAVE_FAILED,
   UNCERTAIN_RESULT,
 } from "./components/Cards/Cards";
+import { CodexAccountControls, CodexAccountMessage } from "./components/Cards/CodexSignIn";
 import { ErrorCard, RateLimitCard } from "./components/Cards/ErrorCard";
 import { SignInStrip } from "./components/Cards/SignInStrip";
+import { AgentChip, agentLabel } from "./components/Composer/AgentChip";
 import type { ComposerActivity } from "./components/Composer/Composer";
 import { commandState, DraftRecovery, excerptRefusal } from "./components/Composer/DraftRecovery";
 import { withExcerpt } from "./components/Composer/ExcerptChips";
@@ -149,7 +153,7 @@ import { McpServersButton } from "./components/Composer/McpServers";
 import { MediaComposer, type MediaComposerProps } from "./components/Composer/MediaComposer";
 import { useModelChoice } from "./components/Composer/modelChoice";
 import { NewChatAccount } from "./components/Composer/NewChatAccount";
-import { type PrestartChip, usePrestartChip } from "./components/Composer/prestartChip";
+import { type Held, type PrestartChip, usePrestartChip } from "./components/Composer/prestartChip";
 import { ContextMeter } from "./components/Context/ContextMeter";
 import { ContextView } from "./components/Context/ContextView";
 import { DecisionTab, type RequestedCall } from "./components/Context/DecisionTab";
@@ -167,6 +171,7 @@ import { RevisionSearch } from "./components/ConversationTools/RevisionSearch";
 // biome-ignore lint/suspicious/noShadowRestrictedNames: see above
 import { DataView } from "./components/Data/DataView";
 import { DecisionLoopPage } from "./components/DecisionLoop/DecisionLoopPage";
+import { useDecisionChat } from "./components/DecisionLoop/decisionChat";
 import { LAUNCHER_SIZE, Launcher } from "./components/DecisionLoop/Launcher";
 import { LauncherChat } from "./components/DecisionLoop/LauncherChat";
 import {
@@ -189,10 +194,8 @@ import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
 import { ConfirmDialog } from "./components/Dialog/ConfirmDialog";
-import { HeaderMenu } from "./components/Header/HeaderMenu";
-import { HeaderTrail, type ToolsToggle } from "./components/Header/HeaderTrail";
+import { HeaderTrail, type ModeChoice, type ToolsToggle } from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
-import { WRAP_UP_PROMPT } from "./components/Header/wrapUp";
 import { HelpCenter } from "./components/Help/HelpCenter";
 import { Icon } from "./components/Icon/Icon";
 import {
@@ -200,8 +203,10 @@ import {
   type CheckLaunchResult,
   type PublishLaunchResult,
 } from "./components/Kanban/CardCheckRunner";
+import { CardHealRunner, type HealLaunchResult } from "./components/Kanban/CardHealRunner";
 import { CardStartRunner, type StartLaunchResult } from "./components/Kanban/CardStartRunner";
 import type { CheckAction } from "./components/Kanban/cardChecks";
+import type { HealView, OpsAction, RetryAction } from "./components/Kanban/cardHeals";
 import type { CardCopyState, PublishAction } from "./components/Kanban/cardPublishes";
 import type { StartAction, StartMessage } from "./components/Kanban/cardStarts";
 import { KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
@@ -216,6 +221,8 @@ import {
   checkThreadMessage,
   fixThreadMessage,
   handoffThreadMessage,
+  opsThreadMessage,
+  resumePlainThreadMessage,
   resumeThreadMessage,
   startPlainThreadMessage,
   startThreadMessage,
@@ -235,6 +242,7 @@ import { MessagingView } from "./components/Messaging/MessagingView";
 import { FolderPickerProvider } from "./components/Onboarding/FolderPicker";
 import { OnboardingView } from "./components/Onboarding/OnboardingView";
 import { PathForm } from "./components/Onboarding/PathForm";
+import { VaultSwitchBlocked } from "./components/Onboarding/useVaultAction";
 import type { DropPayload } from "./components/Panes/paneDrop";
 import { type AgentsSectionId, AgentsView } from "./components/Profiles/AgentsView";
 import type { BotMcpOffStore } from "./components/Profiles/BotMcpServers";
@@ -267,8 +275,10 @@ import { RecoveryView } from "./components/Recovery/RecoveryView";
 import { AgentRuns } from "./components/RightRail/AgentRuns";
 import { BetweenChats } from "./components/RightRail/BetweenChats";
 import { BotHome } from "./components/RightRail/BotHome";
+import { BotWork } from "./components/RightRail/BotWork";
 import { BotWrittenFiles } from "./components/RightRail/BotWrittenFiles";
 import { BranchTree, TREE_FOLD } from "./components/RightRail/BranchTree";
+import { cardWorktrees } from "./components/RightRail/botHomeWork";
 import { ChatHome, OUTLINE_FOLD } from "./components/RightRail/ChatHome";
 import { ConnectorsTab } from "./components/RightRail/ConnectorsTab";
 import { Explorer, type ProjectViewData, type WorktreeLine } from "./components/RightRail/Explorer";
@@ -290,7 +300,7 @@ import { SHARED_FOLD, SharedProjects } from "./components/RightRail/SharedProjec
 import { SkillActivity } from "./components/RightRail/SkillActivity";
 import { SkillsSummary } from "./components/RightRail/SkillsSummary";
 import { NOTES_FOLD, VaultChanges } from "./components/RightRail/VaultChanges";
-import { VaultTiles } from "./components/RightRail/VaultTiles";
+import { VaultWork } from "./components/RightRail/VaultWork";
 import { WorkBranch } from "./components/RightRail/WorkBranch";
 import { WorkPullRequest } from "./components/RightRail/WorkPullRequest";
 import { WorkTab } from "./components/RightRail/WorkTab";
@@ -334,6 +344,7 @@ import { ChatSources } from "./components/Sources/ChatSources";
 import { usePublishSources } from "./components/Sources/publishSources";
 import type { NoteDraft } from "./components/Sources/saveAsNote";
 import { useSourcesEnv } from "./components/Sources/sourcesEnv";
+import { CodexLimitMeter } from "./components/StatusBar/CodexLimitMeter";
 import { GitChip } from "./components/StatusBar/GitChip";
 import { notReadyNotice } from "./components/StatusBar/notReady";
 import { PlanLimitMeter } from "./components/StatusBar/PlanLimitMeter";
@@ -392,10 +403,20 @@ import {
 } from "./state/botTree";
 import { branchTree } from "./state/branchTree";
 import { listingNote } from "./state/catalog";
+import {
+  type ChatAgent,
+  codexChoices,
+  codexModelOption,
+  continuationPlace,
+  sessionAgent,
+  useAgentDrafts,
+} from "./state/chatAgents";
+import { confirmMode, type SwitchDraft, switchBlocked, useChatSwitch } from "./state/chatSwitch";
 import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
+import { useCodexProvider } from "./state/codexProvider";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
 import { useDecisionLauncher } from "./state/decisionLoop";
-import { collectDecisions, type NativeDecision } from "./state/decisions";
+import { canAnswerFromSummary, collectDecisions, type NativeDecision } from "./state/decisions";
 import {
   type DecisionsApi,
   isActionProposalItem,
@@ -464,6 +485,7 @@ import {
   groups as paneGroups,
   pinTab,
   rebindTerminal,
+  replaceChatTab,
   resize as resizePane,
   retainTabs,
   splitFile,
@@ -505,8 +527,8 @@ import { useCardArrivals, useRunNotifications } from "./state/runNotifications";
 import {
   isArchiveOnly,
   missingRecords,
+  sessionLabel as nativeSessionLabel,
   organizedSessions,
-  sessionLabel,
 } from "./state/sessionOrganization";
 import {
   codeFolderOf,
@@ -657,6 +679,42 @@ const DONE_KEEP_CODES: Record<string, DecisionJson["reason"]> = {
 };
 /** A keep decision with no dates, for wording a kept reason `done` refused with. */
 const KEEP_SHELL = { action: "keep", idle_since: null, eligible_at: null, bytes: null } as const;
+
+/** The card-line refusals an automatic start (and a heal) waits out: they clear by themselves or
+ * once the owner frees worktrees, the Bot's profile can't start a chat yet, or a card read failed
+ * (`vault_unavailable`). */
+const CARD_START_WAITS = [
+  "card_held",
+  "card_busy",
+  "tasks_full",
+  "unavailable",
+  "overloaded",
+  "card_cleaning",
+  "limit",
+  "folder_busy",
+  "provider_unavailable",
+  "models_unread",
+  "model_unlisted",
+  "launch_blocked",
+  "vault_unavailable",
+];
+
+/** What the heal runner reads from a refused or lost retry or Ops delivery:
+ * `held` for `auto_held`, `auto_full`, `ops_busy` and `ops_capped`, which every card of that kind
+ * would get; `busy` (the session is kept) for `retry_early`, `CARD_START_WAITS` and a lost answer,
+ * any error that is not the client's own; `used` for `retry_used` and `ops_given`; `spent` for
+ * `auto_budget`; `stopped` for `owner_stopped`; `failed` for `no_thread` (the claim landed but no
+ * thread started); `refused` for every other code. */
+function healAnswer(error: unknown): HealLaunchResult {
+  if (!(error instanceof CardLineApiError)) return "busy";
+  const { code } = error;
+  if (code === "no_thread") return "failed";
+  if (["auto_held", "auto_full", "ops_busy", "ops_capped"].includes(code)) return "held";
+  if (code === "retry_used" || code === "ops_given") return "used";
+  if (code === "auto_budget") return "spent";
+  if (code === "owner_stopped") return "stopped";
+  return code === "retry_early" || CARD_START_WAITS.includes(code) ? "busy" : "refused";
+}
 
 /** What Clean up or Remove from list did: removed, or archived with its branch kept. */
 function doneText(decision: DecisionJson): string {
@@ -832,6 +890,7 @@ export interface AppProps {
   /** Opens Claude Code's sign-in console from a not-signed-in card; without it, or
    * off Windows, the card's own words are all. */
   providerLoginApi?: ProviderLoginApi;
+  codexProviderApi?: CodexProviderApi;
   /** Pending settings/routine changes a chat's agent CLI asked the window to make: the Apply
    * card right after the readiness banner. Without it nothing renders there. */
   agentChangesApi?: AgentChangesApi;
@@ -863,6 +922,13 @@ export interface AppProps {
    * capabilities, no settings, every command the shell always offered still enabled — which is
    * what the frozen `<App viki rest durable />` suites render. */
   shell?: ShellApi;
+}
+
+/** The live report can arrive before the session subscription accepts controls. */
+function runningStatus(view: SessionView | undefined): RunningRow["status"] {
+  if (view?.openRefused) return "unavailable";
+  if (!view?.synced) return "syncing";
+  return presence(view) === "idle" ? "idle" : "busy";
 }
 
 /** Running work's `since`: the first NON-HISTORY user turn's own timestamp, never a clock App
@@ -953,15 +1019,15 @@ function historyErrorCopy(code: NonNullable<SessionView["historyError"]>): strin
 function dispatchRefusalCopy(code: DispatchRefusalCode): string {
   switch (code) {
     case "turn_running":
-      return "Draft saved. Can't send while a reply is in progress. Stop it or wait for it to finish, then send.";
+      return "Can't send while a reply is in progress. Stop it or wait for it to finish, then send.";
     case "closed":
-      return "Draft saved. Can't send because this conversation is closed.";
+      return "Can't send because this conversation is closed.";
     case "stale_generation":
-      return "Draft saved. Can't send because the conversation was updated. Send again.";
+      return "Can't send because the conversation was updated. Send again.";
     case "unsupported_attachment":
-      return "Draft saved. Can't send because the attached image doesn't meet the size or format requirements. Remove the attachment, or replace it with an image that meets them.";
+      return "Can't send because the attached image doesn't meet the size or format requirements. Remove the attachment, or replace it with an image that meets them.";
     case "attachment_unavailable":
-      return "Draft saved. Can't send because the attached image is no longer on this PC. Remove the attachment, or replace the image.";
+      return "Can't send because the attached image is no longer on this PC. Remove the attachment, or replace the image.";
   }
 }
 
@@ -1109,6 +1175,14 @@ function openChatIn(l: PaneLayout, id: string | null): PaneLayout {
   return id === null ? clearActive(onChat) : openTab(onChat, id);
 }
 
+/** A draft occupies its final tab position, but has no session to restore on another launch. */
+function openDraftIn(layout: PaneLayout, key: string): PaneLayout {
+  const next = openChatIn(layout, key);
+  if (next.drafts?.[key] || !groupOf(next, key)) return next;
+  const number = Math.max(0, ...Object.values(next.drafts ?? {})) + 1;
+  return { ...next, drafts: { ...next.drafts, [key]: number } };
+}
+
 /** `l` with a new tab for `file` moved into pane `groupId` at `zone` (a centre drop joins that
  * pane's strip, whatever it holds, as `moveTab` does); `l` itself when the tabs are at their cap
  * or the move does not fit. */
@@ -1179,8 +1253,6 @@ function TabStrip({
 /** How long after the last keystroke the launcher still holds a nudge's pulse. */
 const TYPING_HOLD_MS = 3_000;
 const HOUR_MS = 60 * 60 * 1000;
-/** The panel's line when VIKI's chat did not confirm a send; the composer keeps the text. */
-const LAUNCHER_SEND_UNCONFIRMED = "VIKI didn't confirm that message. The text stays in the box.";
 
 /** The settings one of the launcher menu's choices writes: a 24-character UTC stamp an hour out or
  * at 08:00 local tomorrow (the Decision page's own Pause until tomorrow), or "" to end a pause or
@@ -1263,8 +1335,7 @@ function launcherButton(): HTMLElement | null {
   return document.querySelector<HTMLElement>("button.dloop-launcher");
 }
 
-/** The open launcher panel, as `navigate`'s modal origin: a Vault view admits leaving from under
- * it (VaultBrowser's `canLeave`). */
+/** Only the full-window launcher needs a modal origin for VaultBrowser's canLeave. */
 function launcherPanelOrigin(): HTMLElement | undefined {
   return document.querySelector<HTMLElement>('.dloop-panel[aria-modal="true"]') ?? undefined;
 }
@@ -1302,7 +1373,7 @@ interface DecisionLauncherProps {
   onStarted: (sessionIds: string) => void;
   onNotice: (text: string | null) => void;
   /** VIKI's chat, drawn at the open panel's foot. */
-  renderChat: () => ReactNode;
+  renderChat: (view: LauncherView | null, checking: boolean, refresh: () => void) => ReactNode;
 }
 
 /** VIKI's launcher and its panel. A component of its own so
@@ -1399,7 +1470,7 @@ function DecisionLauncher({
   }
 
   /** Alt+V/Alt+T opening the panel: unlike the click's own toggle() above, the focus stays
-   * wherever it already was — useModalFocus then restores it there on close — since the panel's
+   * wherever it already was — the panel then restores it there on close — since the panel's
    * own initialFocus="message" (below) sends the very first focus into Message VIKI instead. */
   function openFromKey(): void {
     setKeyOpened(true);
@@ -1524,9 +1595,8 @@ function DecisionLauncher({
 
   // Alt+V opens or closes the panel from anywhere in the window; Alt+T, while a voice
   // handler is given, opens the panel first when it is closed, then starts or ends VIKI's voice
-  // conversation. Called unconditionally, before the early return below, since it is a
-  // hook: view's own nullness must never skip it.
-  useLauncherShortcuts(view !== null, {
+  // conversation. The panel can retry a failed read even when there are no suggestions yet.
+  useLauncherShortcuts(visible, {
     panel: () => (open ? onClose() : openFromKey()),
     ...(onVoice
       ? {
@@ -1538,7 +1608,6 @@ function DecisionLauncher({
       : {}),
   });
 
-  if (view === null) return null;
   return (
     <>
       <Launcher
@@ -1553,6 +1622,9 @@ function DecisionLauncher({
       {open ? (
         <LauncherPanel
           view={view}
+          onRetry={launcher.open}
+          loadError={launcher.error}
+          feedbackFailed={view !== null && launcher.error !== null}
           checking={checking}
           anchor={{ right: position.right, bottom: position.bottom, size: LAUNCHER_SIZE }}
           returnFocus={launcherButton}
@@ -1564,7 +1636,7 @@ function DecisionLauncher({
           }
           onMenu={choose}
           onReview={handleReview}
-          chat={renderChat()}
+          chat={renderChat(view, checking, refresh)}
           nowMs={Date.now()}
           savedSize={typeof savedPanelSize === "string" ? savedPanelSize : null}
           onSaveSize={(value) => {
@@ -1599,6 +1671,7 @@ function runReviewIdentities(sessions: Readonly<Record<string, SessionView>>) {
 /** Keep each pane's model controls and pending picks with its own mounted editor. */
 function SessionMediaComposer({
   sessionId,
+  preferenceKey,
   sessionView,
   binding,
   newChat,
@@ -1607,12 +1680,15 @@ function SessionMediaComposer({
   refreshKey,
   actions,
   prestarts,
+  picks,
   destinationLabel,
   accounts,
+  codex,
   ...props
 }: Omit<MediaComposerProps, "destinationLabel"> & {
   destinationLabel: (connections: readonly ConnectionLabel[]) => string;
   editorKey: string;
+  preferenceKey: string;
   sessionId: string | null;
   sessionView: SessionView | undefined;
   binding: ProfileSessionIdentity | null | "unbound" | undefined;
@@ -1622,16 +1698,30 @@ function SessionMediaComposer({
   refreshKey: unknown;
   actions: Viki["actions"];
   prestarts: RefObject<Map<string, PrestartChip>>;
+  picks: Map<string, Held>;
   /** The extra Claude accounts this launch runs; a new chat offers them only when there is one. */
   accounts: readonly ClaudeAccountView[];
+  codex?:
+    | {
+        model: string;
+        models: NonNullable<MediaComposerProps["models"]>;
+        effort: string;
+        efforts: readonly string[];
+        defaultEffort: string | null;
+        onDraftModel: (value: string) => void;
+        onDraftEffort: (value: string) => void;
+      }
+    | undefined;
 }): ReactElement {
   const info = sessionView?.info ?? null;
   const connections = useConnectionLabels(Boolean(info?.model.startsWith("viki-llm/")), refreshKey);
   const prestart = usePrestartChip({
     api: prefsApi,
     models: modelCatalog,
-    chatKey: props.editorKey,
+    chatKey: preferenceKey,
+    picks,
     enabled:
+      !codex &&
       prefsApi !== undefined &&
       info === null &&
       binding === "unbound" &&
@@ -1639,27 +1729,29 @@ function SessionMediaComposer({
     refreshKey,
   });
   useLayoutEffect(() => {
-    prestarts.current.set(props.editorKey, prestart);
+    prestarts.current.set(preferenceKey, prestart);
     return () => {
-      prestarts.current.delete(props.editorKey);
+      prestarts.current.delete(preferenceKey);
     };
-  }, [prestarts, props.editorKey, prestart]);
+  }, [prestarts, preferenceKey, prestart]);
   const choice = useModelChoice({
     sessionId: sessionId ?? "",
     allowCurrentModel: info === null,
-    model: info?.model ?? prestart.chip?.model ?? "",
-    effort: info?.effort ?? prestart.chip?.effort ?? "",
+    model: codex?.model ?? info?.model ?? prestart.chip?.model ?? "",
+    effort: codex?.effort ?? info?.effort ?? prestart.chip?.effort ?? "",
     error: sessionView?.error ?? null,
     setModel: (id, value) => actions.setModel(id, value).finally(prestart.refresh),
     setEffort: (id, value) => actions.setEffort(id, value).finally(prestart.refresh),
     labelOf: (value) =>
-      (info?.models ?? prestart.chip?.models)?.find((m) => m.value === value)?.label ?? value,
+      (codex?.models ?? info?.models ?? prestart.chip?.models)?.find((m) => m.value === value)
+        ?.label ?? value,
   });
   const chip = info ?? prestart.chip;
   const modelReviewRequired = sessionView?.openRefused === "model_review_required";
   const profile = binding !== undefined && binding !== "unbound";
   // Only a chat that has not started can choose: the server refuses an account for one that has.
   const choosesAccount =
+    !codex &&
     accounts.length > 0 &&
     prefsApi !== undefined &&
     sessionId === null &&
@@ -1681,21 +1773,38 @@ function SessionMediaComposer({
           }
         : {})}
       destinationLabel={destinationLabel(connections.labels)}
-      {...(chip
+      {...(codex
         ? {
-            ...(!profile ? { models: chip.models } : {}),
-            model: chip.model,
-            effort: chip.effort,
-            onModel: sessionId ? choice.pickModel : (value) => prestart.hold("model", value),
-            onEffort: sessionId ? choice.pickEffort : (value) => prestart.hold("effort", value),
+            models: codex.models,
+            model: codex.model,
+            onModel: sessionId
+              ? (value) => {
+                  if (value) choice.pickModel(value);
+                }
+              : codex.onDraftModel,
+            effort: codex.effort,
+            modelEfforts: codex.efforts,
+            modelDefaultEffort: codex.defaultEffort,
+            onEffort: sessionId ? choice.pickEffort : codex.onDraftEffort,
             modelNote: choice.note,
-            modelDisabledReason: modelReviewRequired
-              ? t("llm.reopen")
-              : sessionId && !sessionView?.synced
-                ? t("common.state.loading")
-                : undefined,
+            modelDisabledReason:
+              sessionId && !sessionView?.synced ? t("common.state.loading") : undefined,
           }
-        : {})}
+        : chip
+          ? {
+              ...(!profile ? { models: chip.models } : {}),
+              model: chip.model,
+              effort: chip.effort,
+              onModel: sessionId ? choice.pickModel : (value) => prestart.hold("model", value),
+              onEffort: sessionId ? choice.pickEffort : (value) => prestart.hold("effort", value),
+              modelNote: choice.note,
+              modelDisabledReason: modelReviewRequired
+                ? t("llm.reopen")
+                : sessionId && !sessionView?.synced
+                  ? t("common.state.loading")
+                  : undefined,
+            }
+          : {})}
     />
   );
 }
@@ -1753,6 +1862,7 @@ export function App({
   previewsApi,
   storageApi,
   providerLoginApi,
+  codexProviderApi,
   agentChangesApi,
   contextApi,
   limitsApi,
@@ -1970,10 +2080,8 @@ export function App({
     Partial<Record<RailSide, { value: number | null; dirty: boolean }>>
   >({});
   const currentRailChanges = useRef(railChanges);
-  const railGate = useRef({ pending: false, reload: false, mounted: true });
-  const [railPending, setRailPending] = useState(false);
-  const [railProblem, setRailProblem] = useState("");
-  const [railReview, setRailReview] = useState<SettingsDocument | null>(null);
+  const railGate = useRef({ pending: false, mounted: true });
+  const [railProblem, setRailProblem] = useState(false);
   useEffect(() => {
     railGate.current.mounted = true;
     return () => {
@@ -1984,75 +2092,50 @@ export function App({
     currentRailChanges.current = changes;
     setRailChanges(changes);
   }
-  async function saveRailWidth(side: RailSide) {
-    const request = currentRailChanges.current[side];
-    if (!request?.dirty || railGate.current.pending || railGate.current.reload) return;
-    const snapshot = shellStore.getSnapshot();
-    const settings = snapshot.settings;
-    if (
-      typeof shell?.patchSettings !== "function" ||
-      snapshot.settingsStatus !== "ready" ||
-      !settings?.keys[railKeys[side]] ||
-      settings.read_only ||
-      settings.values === null ||
-      snapshot.recovery
-    ) {
-      railGate.current.reload = true;
-      setRailProblem(
-        settings?.read_only
-          ? "Rail widths remain local because settings are read-only."
-          : "Rail widths remain local because settings are unavailable.",
-      );
-      return;
-    }
-    railGate.current.pending = true;
-    setRailPending(true);
-    setRailProblem("");
+  // One write at a time. A second drag supersedes only its own side. A stale revision
+  // leaves both measurements local until the user explicitly retries.
+  async function saveRailWidths(refresh = false) {
+    const gate = railGate.current;
+    if (gate.pending) return;
+    gate.pending = true;
+    setRailProblem(false);
     try {
-      // No await precedes patch: its existing store pins this document's revision immediately.
-      await shellStore.patch({ [railKeys[side]]: request.value });
-      if (!railGate.current.mounted) return;
-      // Each accepted local commit owns a new object. An older settlement cannot replace it.
-      if (currentRailChanges.current[side] === request)
-        updateRailChanges({
-          ...currentRailChanges.current,
-          [side]: { ...request, dirty: false },
-        });
-      setRailReview(null);
-    } catch (error) {
-      if (!railGate.current.mounted) return;
-      railGate.current.reload = true;
-      setRailReview(error instanceof ShellApiError ? error.current : null);
-      setRailProblem(
-        error instanceof ShellApiError && error.code === "stale_revision"
-          ? "Settings changed in another window. Reload current values before saving rail widths."
-          : "Rail widths could not be saved. Reload current values before saving.",
-      );
+      if (refresh) await shellStore.refreshSettings();
+      while (gate.mounted) {
+        const changes = currentRailChanges.current;
+        const sides = (["left", "right"] as const).filter((side) => changes[side]?.dirty);
+        if (!sides.length) return;
+        const snapshot = shellStore.getSnapshot();
+        const settings = snapshot.settings;
+        if (!shell?.patchSettings || snapshot.recovery || settings?.read_only) return;
+        if (
+          snapshot.settingsStatus !== "ready" ||
+          !settings?.values ||
+          sides.some((side) => !settings.keys[railKeys[side]])
+        ) {
+          setRailProblem(true);
+          return;
+        }
+        await shellStore.patch(
+          Object.fromEntries(sides.map((side) => [railKeys[side], changes[side]?.value ?? null])),
+        );
+        if (!gate.mounted) return;
+        const remaining = { ...currentRailChanges.current };
+        for (const side of sides) {
+          if (remaining[side] === changes[side]) delete remaining[side];
+        }
+        updateRailChanges(remaining);
+      }
+    } catch {
+      if (gate.mounted) setRailProblem(true);
     } finally {
-      railGate.current.pending = false;
-      if (railGate.current.mounted) setRailPending(false);
+      gate.pending = false;
     }
   }
   function commitRailWidth(side: RailSide, value: number | null) {
     if (value !== null && (!Number.isFinite(value) || value <= 0)) return;
     updateRailChanges({ ...currentRailChanges.current, [side]: { value, dirty: true } });
-    void saveRailWidth(side);
-  }
-  async function reloadRailWidths() {
-    if (railGate.current.pending || typeof shell?.settings !== "function") return;
-    railGate.current.pending = true;
-    setRailPending(true);
-    await shellStore.refreshSettings();
-    railGate.current.pending = false;
-    if (!railGate.current.mounted) return;
-    const snapshot = shellStore.getSnapshot();
-    const ready = snapshot.settingsStatus === "ready" && snapshot.settings?.read_only === false;
-    railGate.current.reload = !ready;
-    setRailReview(snapshot.settings);
-    setRailProblem(
-      ready ? "" : "Current settings are unavailable or read-only. Widths remain local.",
-    );
-    setRailPending(false);
+    if (!railProblem) void saveRailWidths();
   }
   const railWidths = { left: null as number | null, right: null as number | null };
   for (const side of ["left", "right"] as const) {
@@ -2067,47 +2150,17 @@ export function App({
         ? stored
         : null;
   }
-  const railWidthReview =
-    railPending || railProblem || Object.values(railChanges).some((change) => change?.dirty) ? (
-      <section className="readiness-banner" aria-label="Rail width review">
-        <div>
-          <p role="status">
-            {railPending
-              ? "Saving or loading rail width settings. Local changes remain available."
-              : railProblem ||
-                "Rail widths have local changes. Review current values before saving."}
-          </p>
-          {(["left", "right"] as const).map((side) => {
-            const change = railChanges[side];
-            if (!change?.dirty) return null;
-            const fallback = side === "left" ? 272 : 320;
-            const current = (railReview ?? shellSnapshot.settings)?.effective[railKeys[side]];
-            return (
-              <p key={side}>
-                {side} rail: current {String(current ?? fallback)} pixels; requested{" "}
-                {change.value ?? fallback} pixels{change.value === null ? " (default)" : ""}.{" "}
-                <button
-                  type="button"
-                  className="btn go sm"
-                  disabled={railPending || railGate.current.reload}
-                  onClick={() => void saveRailWidth(side)}
-                >
-                  Save {side} rail width
-                </button>
-              </p>
-            );
-          })}
-          <button
-            type="button"
-            className="btn alt sm"
-            disabled={railPending || typeof shell?.settings !== "function"}
-            onClick={() => void reloadRailWidths()}
-          >
-            Reload current rail widths
-          </button>
-        </div>
-      </section>
-    ) : null;
+  const railSaveNotice = railProblem ? (
+    <div className="rail-save-notice" role="status">
+      Sidebar size saved for this window only.
+      <button type="button" className="btn txt sm" onClick={() => void saveRailWidths(true)}>
+        Retry
+      </button>
+      <button type="button" className="btn txt sm" onClick={() => setRailProblem(false)}>
+        Dismiss
+      </button>
+    </div>
+  ) : null;
   // One avatar object-URL cache per App, reached through IdentityContext by every reader;
   // disposed on unmount so no blob: URL outlives the window.
   const [avatarUrls] = useState(() => (avatars ? createAvatarUrls(avatars) : null));
@@ -2240,6 +2293,7 @@ export function App({
       ...hued,
       list: async (signal?: AbortSignal) => {
         const answer = await hued.list(signal);
+        if (signal?.aborted) return answer;
         for (const row of answer.bots) markBotSession(row.chat_session_id, row.profile_id);
         noteCheckerVaults(answer.bots);
         setBotNames((prev) => {
@@ -2329,7 +2383,28 @@ export function App({
     if (!normalMode) return;
     routinesStore?.refresh();
   }, [liveKey, routinesStore, normalMode]);
-  const restSnapshot = useSnapshot(restStore);
+  // Native histories remain independently resumable. Keep the same display title while
+  // the first turn is starting, including before the new native transcript has been listed.
+  const chatSwitch = useChatSwitch(viki, editors, durable);
+  const { continuations, nextAgents, switching } = chatSwitch;
+  const nativeSnapshot = useSnapshot(restStore);
+  const restSnapshot = useMemo(() => {
+    if (!continuations.size) return nativeSnapshot;
+    const sessions = nativeSnapshot.sessions.map((row) => {
+      const link = continuations.get(row.session_id);
+      return link ? { ...row, title: link.title } : row;
+    });
+    return { ...nativeSnapshot, sessions };
+  }, [nativeSnapshot, continuations]);
+  const sessionLabel = useCallback<typeof nativeSessionLabel>(
+    (id, rows, labels) => {
+      const title = continuations.get(id)?.title;
+      return title && !labels.some((item) => item.session_id === id && item.title)
+        ? title
+        : nativeSessionLabel(id, rows, labels);
+    },
+    [continuations],
+  );
   const rails = restSnapshot.rails;
 
   // Session roots: read at mount, and again each time the sessions listing settles (it goes to
@@ -2376,6 +2451,7 @@ export function App({
       root: { workspace_id: string; worktree_id: string | null },
       draft?: string,
       onlyIfStill?: boolean,
+      draftAgent?: ChatAgent,
     ) => Promise<string | null>
   >(async () => "unavailable");
   // Also in's store keeps the `start` it was given for a failed row's Retry, so that call must
@@ -2418,6 +2494,12 @@ export function App({
   // ref, shown under that card until a later check of it is claimed.
   const [kanbanBump, setKanbanBump] = useState(0);
   const [checkNotes, setCheckNotes] = useState<ReadonlyMap<string, string>>(new Map());
+  // The heal runner's view of the stopped cards: which are healing, and their chips. Null while
+  // the runner is unmounted (scope off, offline), so Kanban, the badge and Home keep today's
+  // rule; each takes it only for its own vault (`healFor`).
+  const [heal, setHeal] = useState<HealView | null>(null);
+  const healFor = (workspaceId: string): HealView | null =>
+    heal?.workspaceId === workspaceId ? heal : null;
   // A "Trust this project" or project Remove request: the project page remounts (its `key` takes
   // the serial) on its Settings tab, and `focus` holds until the trust button has focus.
   const [projectLanding, setProjectLanding] = useState<{
@@ -2467,6 +2549,7 @@ export function App({
   const selectionGeneration = useRef(0);
   const scrollBySession = useRef(new Map<string, SavedScroll>());
   const [newEditorId, setNewEditorId] = useState<string>(() => crypto.randomUUID());
+  const agentDrafts = useAgentDrafts();
   // New-chat keys this window minted and has not yet started: seeded with that initial id,
   // joined by each key restoreText mints, and left by handleSend's new-chat branch once it hands
   // the key to viki.actions.newSession (it has started). The pre-start chip's `enabled` offers
@@ -2476,6 +2559,7 @@ export function App({
   const mintedRef = useRef<Set<string>>(new Set([newEditorId]));
   const emptyPaneEditors = useRef(new Map<string, string>());
   const prestarts = useRef(new Map<string, PrestartChip>());
+  const [picks] = useState(() => new Map<string, Held>());
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [fileFinderOpen, setFileFinderOpen] = useState(false);
   const [decisionsOpen, setDecisionsOpen] = useState(false);
@@ -2623,6 +2707,7 @@ export function App({
   // and focused there when it is already docked, else the drawer showRuns also opens.
   const agentsList = useRef<HTMLElement | null>(null);
   const [runsFocus, setRunsFocus] = useState(0);
+  const [rightRailRequest, setRightRailRequest] = useState(0);
   // Local refusal or an unconfirmed control result leaves the editor text available for review.
   const [sendRefusals, setSendRefusals] = useState<Readonly<Record<string, string | null>>>({});
   const [rightRailPanel, setRightRailPanel] = useState<RailTabId>("home");
@@ -2664,7 +2749,9 @@ export function App({
   // Arming creates an independent editor; its first send admits the fork target before
   // saving and submitting the exact text through the durable service.
   const [forkArmedFrom, setForkArmedFrom] = useState<string | null>(null);
-  const [forkEditorId, setForkEditorId] = useState<string | null>(null);
+  const [lastForkEditorId, setLastForkEditorId] = useState<string | null>(null);
+  // Empty panes have a null session id, which also matches a disarmed fork's source.
+  const forkEditorId = forkArmedFrom === null ? null : lastForkEditorId;
   const currentForkEditor = useRef(forkEditorId);
   currentForkEditor.current = forkEditorId;
   // Each session's profile binding, as far as this window knows it: bound (the identity it runs
@@ -2734,6 +2821,9 @@ export function App({
   const [skillsVisit, setSkillsVisit] = useState(0);
   const attemptedForks = useRef(new Set<string>());
   const sendingKeys = useRef(new Set<string>());
+  const [codexAccessPending, setCodexAccessPending] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // Editor keys whose task split (BotTaskSplit) is still starting its threads: that composer
   // holds Send, as while it submits, until the chain ends, whatever the window shows meanwhile.
   const [splitting, setSplitting] = useState<ReadonlySet<string>>(new Set());
@@ -2982,7 +3072,8 @@ export function App({
           return;
         // The app menu is a menu, not a dialog, so the modal guard above does not cover it; it
         // closes itself on Escape and the view must not move out from under that.
-        if (document.querySelector('[role="menu"]')) return;
+        if (document.querySelector('[role="menu"], .dloop-panel .resize-handle[data-dragging]'))
+          return;
         if (escapeRef.current()) event.preventDefault();
       }
     }
@@ -3042,6 +3133,7 @@ export function App({
   function chatSinkAllowed(id: string): boolean {
     return (
       isChatTab(id) &&
+      !newestPanes.current.drafts?.[id] &&
       threadTabOf(newestPanes.current, id) === undefined &&
       !botThreads.getSnapshot().threads.some((thread) => thread.id === id)
     );
@@ -3049,7 +3141,7 @@ export function App({
 
   /** Every deliberate selection goes through here, so the window remembers one thing and one
    * thing only: what the user last chose to look at. */
-  function select(sessionId: string | null): void {
+  function select(sessionId: string | null, draftTab?: string): void {
     if (sessionId !== null && (archivingNow.current.has(sessionId) || !chatSinkAllowed(sessionId)))
       return;
     selectionGeneration.current += 1;
@@ -3076,7 +3168,23 @@ export function App({
     selectionRef.current = sessionId;
     setSelectedIdState(sessionId);
     rememberSelection(sessionId);
-    updatePanes((l) => openChatIn(l, sessionId));
+    updatePanes((layout) => {
+      // The landing editor has no tab. Keep it on the strip when leaving a draft,
+      // including one with only an agent, account, mode or model selected.
+      const editor = editors.getSnapshot().editors[newEditorId];
+      const keepLanding =
+        selectedIdState === null &&
+        (sessionId !== null || draftTab !== undefined) &&
+        focusedGroup(layout).active === null &&
+        mintedRef.current.has(newEditorId) &&
+        (editor?.text ||
+          editor?.attachments.length ||
+          picks.has(newEditorId) ||
+          agentDrafts.codex.has(newEditorId) ||
+          agentDrafts.modes.has(newEditorId));
+      const next = keepLanding ? openDraftIn(layout, newEditorId) : layout;
+      return draftTab ? openDraftIn(next, draftTab) : openChatIn(next, sessionId);
+    });
   }
 
   // Read once per page load, then consumed. `undefined` means "not read yet"; null means there is
@@ -3091,7 +3199,40 @@ export function App({
   // this naturally reads back as null on the very next render — no extra effect needed.
   const selectedId =
     selectedIdState !== null && appSnapshot.sessions[selectedIdState] ? selectedIdState : null;
+  const selectedTab = selectedId ?? (panes.layout.drafts?.[newEditorId] ? newEditorId : null);
   const selectedView = selectedId ? appSnapshot.sessions[selectedId] : undefined;
+  const { replyLanded, liveTurn } = turnCues(selectedView?.turns);
+  const codexEnabled =
+    codexProviderApi !== undefined && shellSnapshot.capabilities?.features.codex === true;
+  const codexWorkspaceReady =
+    codexEnabled &&
+    shellSnapshot.capabilities?.storage.state === "ready" &&
+    shellSnapshot.capabilities.workspace.active?.root_available === true &&
+    !shellSnapshot.recovery;
+  function chatAgentOf(id: string): ChatAgent {
+    return sessionAgent(id, appSnapshot.sessions[id], restSnapshot.sessions);
+  }
+  function chatUsesCodex(id: string): boolean {
+    return chatAgentOf(id) === "codex";
+  }
+  const selectedCodex = selectedId
+    ? chatUsesCodex(selectedId)
+    : agentDrafts.agent(newEditorId) === "codex";
+  const codexAuthError = selectedCodex
+    ? (selectedView?.turns
+        .at(-1)
+        ?.blocks.findLast(
+          (block) =>
+            block.kind === "notice" && block.tone === "error" && block.subject === "not_logged_in",
+        ) ?? (selectedView?.error?.code === "not_logged_in" ? selectedView.error : undefined))
+    : undefined;
+  const codexAccount = useCodexProvider(
+    codexEnabled ? codexProviderApi : undefined,
+    (nav.view === "settings" && nav.page === "providers") ||
+      (nav.view === "chat" &&
+        (selectedCodex || (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex"))),
+    codexAuthError,
+  );
   // One list of saved connections for the marks and tooltips of every open chat; the Composer
   // keeps its own call for the chat in front. Read only while some chat runs on a connection.
   const customChatOpen = Object.values(appSnapshot.sessions).some(
@@ -3106,15 +3247,27 @@ export function App({
   const chatRunsOn = (id: string) => {
     const info = appSnapshot.sessions[id]?.info ?? null;
     const model = info?.model ?? null;
+    const codex = chatUsesCodex(id);
+    const codexModel = model ?? appSnapshot.sessions[id]?.codexModel ?? null;
     return {
       model,
+      codex,
       connection: model ? connectionName(model, connectionLabels.labels) : null,
-      runsOn: info ? runsOn(info.model, info.effort, info.models, connectionLabels.labels) : null,
+      runsOn: codex
+        ? [
+            agentLabel("codex"),
+            info?.models.find((item) => item.value === codexModel)?.label ?? codexModel,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : info
+          ? runsOn(info.model, info.effort, info.models, connectionLabels.labels)
+          : null,
     };
   };
   const chatWho = (id: string): LiveNowWho => {
-    const { model, connection } = chatRunsOn(id);
-    return { kind: "chat", model, connection };
+    const { model, connection, codex } = chatRunsOn(id);
+    return { kind: "chat", model, connection, ...(codex ? { provider: "codex" as const } : {}) };
   };
   const [cardTarget, setCardTarget] = useState<{
     sessionId: string;
@@ -3408,7 +3561,10 @@ export function App({
       ),
     );
     const newChat =
-      selectedIdState === null && visitSerial > 0 && kindOf(focusedGroup(panes.layout)) === "chat";
+      selectedIdState === null &&
+      !panes.layout.drafts?.[newEditorId] &&
+      visitSerial > 0 &&
+      kindOf(focusedGroup(panes.layout)) === "chat";
     const retained = dropped.reduce(closeTab, panes.layout);
     const restoredLayout = newChat ? openChatIn(retained, null) : retained;
     if (dropped.length || newChat)
@@ -3467,6 +3623,7 @@ export function App({
     panes.layout,
     viki,
     selectedIdState,
+    newEditorId,
     visitSerial,
     archiveMetadataReady,
     archivedIds,
@@ -3532,8 +3689,8 @@ export function App({
   }, [appSnapshot.sessions]);
   // A tab drops silently once a complete listing shows its chat is gone: not held here, not
   // listed and not live. A partial or failed listing proves nothing, so nothing drops then.
-  // Only a drop touches the layout, so a pane left with no active tab keeps none. File,
-  // terminal and thread tabs are not chats, so this keeps them. A listing proves nothing until
+  // Only a drop touches the layout, so a pane left with no active tab keeps none. Keep drafts,
+  // files, terminals and threads outside this check. A listing proves nothing until
   // the server's live report is in and the restore has reopened its chats: a chat with no
   // transcript and no process yet, opened a moment before a reload, is in neither list.
   useEffect(() => {
@@ -3544,6 +3701,7 @@ export function App({
     )
       return;
     const keep = new Set([
+      ...Object.keys(newestPanes.current.drafts ?? {}),
       ...Object.keys(appSnapshot.sessions),
       ...Object.keys(viki.store.getSnapshot().sessions),
       ...restSnapshot.sessions.map((row) => row.session_id),
@@ -3613,7 +3771,7 @@ export function App({
   // answer was the defect. `heldIds` is every session this window has open, which is what the
   // rail's own "live" chip means — the app is holding
   // this conversation, whether or not a process is attached. `liveIds` is the narrower, honest
-  // set: the ones with a claude process. The cap, the toast and Wrap up all mean that one.
+  // set: the ones with a claude process. The cap and the toast all mean that one.
   const heldIds = new Set(Object.keys(appSnapshot.sessions));
   const botChatIds = new Set(botSessions.keys());
   for (const row of restSnapshot.sessions) if (row.bot) botChatIds.add(row.session_id);
@@ -3851,12 +4009,29 @@ export function App({
    * has none, and "Shared thread" while the thread store holds no such thread in this vault. */
   const tabRow = (id: string) => {
     const row = { session_id: id, revision: 0, pinned: false, archived: false };
+    const draftNumber = panes.layout.drafts?.[id];
+    if (draftNumber) {
+      const codex = agentDrafts.agent(id) === "codex";
+      return {
+        ...row,
+        title: `Draft ${draftNumber}`,
+        lead: (
+          <ChatMark
+            model={null}
+            connection={null}
+            size={14}
+            {...(codex ? { provider: "codex" } : {})}
+          />
+        ),
+        hint: agentLabel(codex ? "codex" : "claude"),
+      };
+    }
     if (isThreadTab(id)) {
       const thread = threadInVault(threadOf(panes.layout, id));
       const state = thread ? threadStateOf(thread, appSnapshot.sessions) : null;
       return {
         ...row,
-        title: thread ? thread.title || t("bots.thread.untitled") : "Shared thread",
+        title: `# ${thread ? thread.title.replace(/^#\s*/u, "") || t("bots.thread.untitled") : "Shared thread"}`,
         pinnable: false as const,
         lead: <Icon name="threads" size={14} />,
         ...(state ? { mark: <StateMark state={state} size={14} /> } : {}),
@@ -3885,7 +4060,12 @@ export function App({
             decorative
           />
         ) : (
-          <ChatMark model={chat.model} connection={chat.connection} size={14} />
+          <ChatMark
+            model={chat.model}
+            connection={chat.connection}
+            size={14}
+            {...(chat.codex ? { provider: "codex" } : {})}
+          />
         ),
         ...(chat.runsOn ? { hint: `${node?.name ?? "VIKI"} · ${chat.runsOn}` } : {}),
         ...(state ? { mark: <StateMark state={state} size={14} /> } : {}),
@@ -3921,7 +4101,7 @@ export function App({
     return {
       sessionId: id,
       title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
-      busy: runningView ? presence(runningView) !== "idle" : false,
+      status: runningStatus(runningView),
       since: runningView ? firstUserAt(runningView) : "",
     };
   });
@@ -3939,7 +4119,9 @@ export function App({
       if (terminalId !== undefined) terminalNotices.seen(terminalId);
     } else if (isThreadTab(id)) showThread(id);
     else if (!isChatTab(id)) return;
-    else if (viki.store.getSnapshot().sessions[id]) select(id);
+    else if (newestPanes.current.drafts?.[id]) {
+      if (allowEditor(id)) selectDraft(id);
+    } else if (viki.store.getSnapshot().sessions[id]) select(id);
     else openSession(id, true);
   }
   /** Thread tab `tab` active in its pane, which takes the focus, as `showTerminal` shows a
@@ -4108,6 +4290,12 @@ export function App({
    * (`chatSinkAllowed`) and that this window can give an editor is placed; a chat this window does
    * not hold opens existing-only, quietly. */
   function placeChat(groupId: string, id: string, zone: Zone, before?: string): void {
+    if (newestPanes.current.drafts?.[id]) {
+      if (!allowEditor(id)) return;
+      updatePanes((l) => moveTab(l, id, { group: groupId, zone, ...(before ? { before } : {}) }));
+      selectDraft(id);
+      return;
+    }
     if (archivingNow.current.has(id) || !UUID.test(id) || !chatSinkAllowed(id) || !allowEditor(id))
       return;
     updatePanes((l) => moveTab(l, id, { group: groupId, zone, ...(before ? { before } : {}) }));
@@ -4212,10 +4400,11 @@ export function App({
     // A split file pane's tab had the keyboard: the Message box or the active tab button takes it
     // (`messageBoxWish`), so the focus never falls to the page body.
     if (wasFile) messageBoxWish.current = next;
-    if (selectionRef.current !== id && selectedIdState !== id) return;
+    if (selectionRef.current !== id && selectedIdState !== id && selectedTab !== id) return;
     if (kindOf(focusedGroup(next)) === "file") return;
     const active = paneGroups(next).find((group) => group.id === next.focusedChat)?.active ?? null;
-    if (active === null || !isChatTab(active) || archivingNow.current.has(active)) select(null);
+    if (active === null || !isChatTab(active) || archivingNow.current.has(active))
+      selectDraft(undefined, id);
     else showChat(active);
   }
   const currentCloseChatTab = useRef(closeChatTab);
@@ -4257,12 +4446,8 @@ export function App({
       const next = focusGroup(l, groupId);
       return emptyKey ? clearActive(next) : next;
     });
-    if (emptyKey) {
-      setNewEditorId(emptyKey);
-      handleUnboundSession(emptyKey);
-      setForkArmedFrom(null);
-      select(null);
-    } else if (group && kindOf(group) === "chat" && group.active !== null) showChat(group.active);
+    if (emptyKey) selectDraft(emptyKey);
+    else if (group && kindOf(group) === "chat" && group.active !== null) showChat(group.active);
   }
   // A new pane may open while the right rail docks and the layout has room for one more.
   const canSplit =
@@ -4314,7 +4499,7 @@ export function App({
    * goes last, so the focus leaves the pane once, for the chat it lands on. */
   function closePane(groupId: string): void {
     const closing = paneGroups(newestPanes.current).find((group) => group.id === groupId);
-    const selected = selectionRef.current;
+    const selected = selectedTab;
     for (const tab of closing?.tabs ?? []) if (tab !== selected) closeChatTab(tab);
     if (selected !== null && closing?.tabs.includes(selected)) closeChatTab(selected);
   }
@@ -4373,7 +4558,13 @@ export function App({
       }
       return items;
     }
-    if (kindOf(own) === "chat" && sessionWindowsApi && !recovery && !staleWindow)
+    if (
+      kindOf(own) === "chat" &&
+      !panes.layout.drafts?.[id] &&
+      sessionWindowsApi &&
+      !recovery &&
+      !staleWindow
+    )
       items.push({
         label: windowPending.has(id) ? "Opening window…" : "New window",
         disabled: () => windowPending.has(id),
@@ -4396,7 +4587,7 @@ export function App({
       const focused = focusedGroup(l);
       const own =
         kindOf(focused) === "file" || (focused.active !== null && !isChatTab(focused.active));
-      const tab = own ? focused.active : selectionRef.current;
+      const tab = own ? focused.active : selectedTab;
       return tab !== null && splitTab(tab, "right");
     }
     if (key === "close") {
@@ -4485,7 +4676,13 @@ export function App({
     ? Object.values(selectedDigest).some((group) => group.length > 0)
     : false;
   const cliVersion = selectedView?.info ? selectedView.info.cli_version : undefined;
-  const notReady = notReadyNotice(shellSnapshot);
+  const showCodexStatus =
+    normalMode &&
+    nav.view === "chat" &&
+    (selectedId && nextAgents.has(selectedId)
+      ? nextAgents.get(selectedId)?.agent === "codex"
+      : selectedCodex);
+  const notReady = notReadyNotice(shellSnapshot, !showCodexStatus);
   let notice: string | undefined;
   if (appSnapshot.status === "unauthorized") notice = "not signed in · relaunch VIKI Agent";
   // Outside a recovery window, both reads start at mount before capabilities resolve the launch
@@ -4866,6 +5063,7 @@ export function App({
     botsApi && botsAvailable && typeof teamVaultId === "string" ? botsApi : null,
     teamVaultId,
     `${ownerKey}|${botsChanged}`,
+    nav.view !== "bots" || botsSection !== "team",
   );
   // A thread's first send can make its Bot (the relay's `fillSeat`) and bind the member to it: no
   // session row with a `bot_id` appears for a thread turn's chat, so `ownerKey` does not move and
@@ -4888,6 +5086,17 @@ export function App({
     .sort()
     .join(",");
   const railBotRows = railBots.bots;
+  const railCardWorktrees = cardWorktrees({
+    groups: projectGroups,
+    ...(projectsSnapshot.pulls ? { pulls: projectsSnapshot.pulls } : {}),
+    ...(projectsSnapshot.health ? { health: projectsSnapshot.health } : {}),
+    vaultId: teamVaultId ?? "",
+    refs: new Set(
+      (railBotRows ?? []).flatMap((bot) =>
+        bot.workspace_id === teamVaultId ? (bot.card_runs ?? []).map((run) => run.ref) : [],
+      ),
+    ),
+  });
   useEffect(() => {
     if (!railBotRows || boundBotIds === "") return;
     const held = new Set(railBotRows.map((row) => row.bot_id));
@@ -5043,7 +5252,35 @@ export function App({
   if (chatOnScreen === null) livePin.current = null;
   else if (livePin.current?.sessionId !== chatOnScreen)
     livePin.current = { sessionId: chatOnScreen, live: lastLiveNowIds.current.has(chatOnScreen) };
-  const liveNowSessions = liveNowOf(appSnapshot, lookups, livePin.current);
+  // Keep the single conversation in the list while its earlier messages are visible.
+  // A change in another window or a draft makes that earlier session a separate row again.
+  const earlierRows = new Set<string>();
+  let segment = chatOnScreen;
+  while (segment && !earlierRows.has(segment)) {
+    const link = continuations.get(segment);
+    if (!link || !appSnapshot.sessions[segment]?.turns.some((turn) => turn.earlier)) break;
+    const before = appSnapshot.sessions[link.parent];
+    const draft = editorSnapshot.editors[link.parent];
+    if (
+      !before ||
+      before.generation !== link.generation ||
+      before.seq !== link.seq ||
+      before.cards.length ||
+      before.background ||
+      before.error ||
+      before.turns.at(-1)?.status === "running" ||
+      draft?.text ||
+      draft?.attachments.length ||
+      draft?.pendingCommand ||
+      archivedIds.has(link.parent)
+    )
+      break;
+    earlierRows.add(link.parent);
+    segment = link.parent;
+  }
+  const liveNowSessions = liveNowOf(appSnapshot, lookups, livePin.current).filter(
+    (row) => !earlierRows.has(row.sessionId),
+  );
   const liveNowIds = new Set(liveNowSessions.map((session) => session.sessionId));
   lastLiveNowIds.current = liveNowIds;
   // What SessionList's own colour bar reads (`organization.colorOf`): none without organization.
@@ -5076,9 +5313,13 @@ export function App({
       : groupSessions(rows, now);
   const allGrouped = grouping(sidebarSessions);
   const listGrouped =
-    liveNowIds.size === 0
+    liveNowIds.size === 0 && earlierRows.size === 0
       ? allGrouped
-      : grouping(sidebarSessions.filter((row) => !liveNowIds.has(row.session_id)));
+      : grouping(
+          sidebarSessions.filter(
+            (row) => !liveNowIds.has(row.session_id) && !earlierRows.has(row.session_id),
+          ),
+        );
   // One object identity for as long as both clients live: `VaultBrowser` keys its listing,
   // bookmark and note reads on `api`, so a fresh object per render would re-read on every render.
   const vaultBrowserApi = useMemo(
@@ -5104,11 +5345,11 @@ export function App({
     activeVault.root_available
       ? botMemoryReader
       : undefined;
-  // The ref is the one the reader lists: `bot-memory/<bot>/<file>` in a vault, else `<bot>/<file>`.
-  const botMemoryEditorOpener = (vault: { workspace_id: string; policy: string }) =>
-    vault.policy === "ordinary"
-      ? viki.actions.openVault
-      : (ref: string) => viki.actions.openBotMemory(vault.workspace_id, ref);
+  const [memoryReader, setMemoryReader] = useState<{
+    botId: string;
+    workspaceId: string;
+    ref: string;
+  } | null>(null);
   const botActivityMemory =
     botMemoryApi &&
     botHere &&
@@ -5134,7 +5375,6 @@ export function App({
               }
             : {}),
           onOpenUrl: viki.actions.openUrl,
-          onOpenInEditor: botMemoryEditorOpener(activeVault),
           // Appends to this chat's unsent draft; refuses when a send or conflict holds the draft.
           onDraftReplacement: async (request: string): Promise<boolean> => {
             const sessionId = selectedId;
@@ -5176,6 +5416,18 @@ export function App({
           rootPhysicalId: activeVault.root_physical_id,
         }
       : null;
+  const openNoteDraftRef = useRef(openNoteDraft);
+  openNoteDraftRef.current = openNoteDraft;
+  const writeWorkspaceId = writeScope?.workspaceId;
+  const draftMarkdownInVault = useCallback(
+    (content: string) => {
+      const current = shellStore.getSnapshot();
+      if (writeWorkspaceId === undefined || current.workspaces?.active_id !== writeWorkspaceId)
+        return;
+      openNoteDraftRef.current({ ref: "", content });
+    },
+    [shellStore, writeWorkspaceId],
+  );
   // The vault whose code cards the window starts, checks and publishes by itself: an ordinary or a
   // protected one, whose Bots edit the cards. The app saves to an ordinary vault only (`writeScope`);
   // a read-only vault starts no card. A vault opened from an existing folder counts; only one still
@@ -5312,7 +5564,12 @@ export function App({
   // for a closed or not-yet-live selection. An armed fork's editor writes to its own key
   // (`editorKey`) instead; the column still follows the selected source chat.
   const chatKey = selectedId ?? (selectedIdState === null ? newEditorId : null);
-  const chatBinding = chatKey === null ? undefined : bindings.get(chatKey);
+  const chatBinding =
+    chatKey === null
+      ? undefined
+      : selectedId !== null && selectedCodex
+        ? "unbound"
+        : bindings.get(chatKey);
   // The chat column's own identity. With no profile client, no key, or an unbound key: the same
   // `identity` object, so the nested provider below changes nothing. A bound identity replaces
   // the assistant name and adds the `profile` chip data. Unknown, or bound with no identity:
@@ -5351,7 +5608,17 @@ export function App({
     () =>
       profileLaunchApi
         ? (signal: AbortSignal) =>
-            profileLaunchApi.models("claude", signal).then((view) => view.models)
+            profileLaunchApi.models("claude", signal).then((view) =>
+              // A fresh install has not observed a Claude chat yet. Offer CLI aliases
+              // without treating them as a verified catalog for profile launches.
+              view.models.length
+                ? view.models
+                : ["default", "sonnet", "opus", "haiku"].map((value) => ({
+                    value,
+                    label: value,
+                    description: "Claude Code alias · availability depends on your account",
+                  })),
+            )
         : undefined,
     [profileLaunchApi],
   );
@@ -5368,7 +5635,7 @@ export function App({
   // "running" qualifies: a turn that finished (success/cancelled/error) is never "running" again.
   const lastTurn = selectedView?.turns.at(-1);
   const runningComposer = lastTurn?.status === "running";
-  function activityFor(selectedView: SessionView | undefined): ComposerActivity {
+  function activityFor(selectedView: SessionView | undefined, codex = false): ComposerActivity {
     const lastTurn = selectedView?.turns.at(-1);
     const runningComposer = lastTurn?.status === "running";
     if (!online)
@@ -5422,11 +5689,10 @@ export function App({
       };
     }
     if (lastTurn?.status === "error") return { state: "error", label: "Reply failed" };
-    if (!selectedView?.info && !commandFor("session.new", shellSnapshot, view).enabled)
+    if (!codex && !selectedView?.info && !commandFor("session.new", shellSnapshot, view).enabled)
       return { state: "error", label: "Session start unavailable" };
     return { state: "idle", label: selectedView ? "No reply in progress" : "Start a conversation" };
   }
-  const { replyLanded, liveTurn } = turnCues(selectedView?.turns);
   // The independent fork draft stays with its source selection even after that source closes.
   const editorKey =
     forkArmedFrom === selectedIdState && forkEditorId
@@ -5502,20 +5768,21 @@ export function App({
     }
   }, [editorSnapshot.editors]);
 
+  const editorAvailable = editors.capacityAvailable(editorKey);
   useEffect(() => {
     // A recovery window serves no /api/v2/drafts route; asking anyway would only collect 404s.
     // Declared defence, not a guard with a reachable case today: the one read this window makes
     // is the mount-time one, which leaves before capabilities can report recovery, and the
     // recovery view renders no rail and no composer, so nothing can change `editorKey` after it.
     if (
+      !editorAvailable ||
       durableSuspended.current ||
       handoffBlocked ||
       (selectedView?.openRefused && selectedView.openRefused !== "model_review_required")
     )
       return;
     editors.select(editorKey);
-    void editors.ensure(editorKey);
-  }, [editors, editorKey, handoffBlocked, selectedView?.openRefused]);
+  }, [editors, editorKey, editorAvailable, handoffBlocked, selectedView?.openRefused]);
 
   const visibleEditorKeys =
     visibleMultiPanes &&
@@ -5530,6 +5797,7 @@ export function App({
             const view = group.active ? appSnapshot.sessions[group.active] : undefined;
             if (
               group.active &&
+              !panes.layout.drafts?.[group.active] &&
               (!view || (view.openRefused && view.openRefused !== "model_review_required"))
             )
               return [];
@@ -5578,7 +5846,7 @@ export function App({
     if (archivingNow.current.has(sessionId) || !chatSinkAllowed(sessionId)) return;
     setDrawer(null);
     if (!allowEditor(sessionId)) return;
-    if (existingOnly) viki.actions.openExistingSession(sessionId);
+    if (existingOnly || chatUsesCodex(sessionId)) viki.actions.openExistingSession(sessionId);
     else viki.actions.openSession(sessionId);
     select(sessionId);
     setForkArmedFrom(null);
@@ -5624,7 +5892,15 @@ export function App({
     const card = view?.cards.find(
       (candidate) => candidate.kind === "permission" && candidate.data.tool_use_id === toolUseId,
     );
-    if (!view || !card || !view.synced || snapshot.status !== "open" || !card.nativeRequest) {
+    if (
+      !view ||
+      !card ||
+      card.kind !== "permission" ||
+      !canAnswerFromSummary(card.data) ||
+      !view.synced ||
+      snapshot.status !== "open" ||
+      !card.nativeRequest
+    ) {
       return Promise.reject(new Error("not_ready"));
     }
     return approvals.decide(card, sessionId, view.generation ?? "", { kind: "permission", allow });
@@ -5634,7 +5910,7 @@ export function App({
     // The table refuses `session.new`: the button keeps its place and its focus, the click does
     // nothing, and the reason is the readiness banner the button already points at. No error
     // card — nothing failed, the app simply knows better than to try.
-    if (sessionsBlocked) return;
+    if (newChatBlocked) return;
     // New session always opens Chat: a non-chat view has nowhere to show the new editor, or the
     // toast and banner below. A cancelled unsaved-work prompt leaves the user's view unchanged,
     // exactly as `navigate` already does for every other entry into Chat.
@@ -5646,6 +5922,10 @@ export function App({
     }
     // Whatever refused earlier no longer holds — a stale toast has nothing left to say.
     setToastOpen(false);
+    if (codexWorkspaceReady) {
+      restoreText("");
+      return;
+    }
     const id = crypto.randomUUID();
     if (!allowEditor(id)) return;
     // Minted here for a plain chat, so no profile can be bound to it.
@@ -5665,10 +5945,12 @@ export function App({
     record: (id: string) => Promise<void>,
     onlyIfStill: boolean,
     draft?: string,
+    draftAgent?: ChatAgent,
   ): Promise<RootsApiError | null> {
     if (!rootsApi || sessionStart.current.pending || !sessionStart.current.mounted)
       return new RootsApiError("unavailable");
-    if (sessionsBlocked) return new RootsApiError("unavailable");
+    const chooseAgent = codexWorkspaceReady && draftAgent !== undefined;
+    if (sessionsBlocked && !chooseAgent) return new RootsApiError("unavailable");
     // The chat column's toast is not on screen in the Projects view, so the limit is answered in
     // words by the page that asked rather than by opening it.
     if (liveIds.size >= maxLiveSessions) return new RootsApiError("too_many_sessions");
@@ -5676,6 +5958,7 @@ export function App({
     // `allowEditor` would set a refusal note in the chat column, where the user cannot see it.
     if (!editors.capacityAvailable(id)) return new RootsApiError("unavailable");
     const origin = currentNavigation.current;
+    const selection = selectionGeneration.current;
     sessionStart.current.pending = true;
     try {
       try {
@@ -5683,10 +5966,19 @@ export function App({
       } catch (error) {
         return error instanceof RootsApiError ? error : new RootsApiError("unavailable");
       }
-      if (!sessionStart.current.mounted || (onlyIfStill && currentNavigation.current !== origin))
+      if (
+        !sessionStart.current.mounted ||
+        (onlyIfStill &&
+          (currentNavigation.current !== origin ||
+            (chooseAgent && selectionGeneration.current !== selection)))
+      )
         return null;
       if (!navigate({ view: "chat" })) return null;
       setToastOpen(false);
+      if (chooseAgent) {
+        showAgentDraft(id, draft ?? "", [], draftAgent);
+        return null;
+      }
       handleUnboundSession(id);
       viki.actions.newSession(id);
       startedHereRef.current.add(id);
@@ -5702,7 +5994,7 @@ export function App({
 
   /** A chat started from Projects in a project's main checkout or one of its worktrees: Start chat,
    * New chat, an issue's start (with its `draft`) and the chat New worktree opens. */
-  startSessionInRef.current = async (root, draft, onlyIfStill = false) => {
+  startSessionInRef.current = async (root, draft, onlyIfStill = false, draftAgent = "claude") => {
     const refusal = await startRecordedSession(
       async (id) => {
         if (!rootsApi) throw new RootsApiError("unavailable");
@@ -5716,6 +6008,7 @@ export function App({
       },
       onlyIfStill,
       draft,
+      draftAgent,
     );
     return refusal?.code ?? null;
   };
@@ -6118,6 +6411,7 @@ export function App({
   // composer's new-session branch are three entry points for one rule, and the rule is the
   // table's (commands.ts). A later gate added there reaches all three by itself.
   const sessionsBlocked = !commandFor("session.new", shellSnapshot, view).enabled;
+  const newChatBlocked = sessionsBlocked && !codexWorkspaceReady;
 
   /** True once it is fine to drop whatever is unsaved right now: nothing is held, or the user
    * confirmed losing it. Shared by `navigate` and the Agents tab switch, which unmounts the
@@ -6390,8 +6684,9 @@ export function App({
     const opener = restore.context.opener;
     let target = opener && eligibleNavigationOpener(opener) ? opener : null;
     const identity = opener ? openerIdentities.current.get(opener) : undefined;
-    const identityScope =
-      identity?.scope === "right-rail-panel"
+    const identityScope = opener?.closest('[data-region="left-rail"]')
+      ? document.querySelector<HTMLElement>('[data-region="left-rail"]')
+      : identity?.scope === "right-rail-panel"
         ? document.querySelector<HTMLElement>(
             `[data-region="right-rail"] [role="tabpanel"][data-tab="${CSS.escape(identity.tab)}"]`,
           )
@@ -6703,8 +6998,10 @@ export function App({
    * drawer. */
   function showRuns(): void {
     selectRightRail("home");
-    if (layout.rightDocked) setRunsFocus((n) => n + 1);
-    else setDrawer("right");
+    if (layout.rightDocked) {
+      setRightRailRequest((n) => n + 1);
+      setRunsFocus((n) => n + 1);
+    } else setDrawer("right");
   }
 
   function openVault(folder: string, modalOrigin?: HTMLElement): void {
@@ -6940,33 +7237,250 @@ export function App({
   /** The row menu's Fork and BlockedCard's onFork both land here: select the source (so the
    * user types the fork's opening message into a conversation they can see) and arm the send. */
   function armFork(sourceId: string): void {
+    if (chatUsesCodex(sourceId)) return;
     setDrawer(null);
     const forkId = crypto.randomUUID();
     if (!allowEditor(forkId)) return;
     // The server refuses to fork a profile session (profile_locked), so a fork is always plain.
     handleUnboundSession(forkId);
     openSession(sourceId);
-    setForkEditorId(forkId);
+    setLastForkEditorId(forkId);
     setForkArmedFrom(sourceId);
   }
 
   /** Opens `text` in a NEW editor, keeping the current one. False when this window has no editor
    * left: then nothing was opened, and the caller must not say a draft exists. */
-  function restoreText(text: string, attachments: readonly Attachment[] = []): boolean {
+  function restoreText(
+    text: string,
+    attachments: readonly Attachment[] = [],
+    agent: ChatAgent = "claude",
+  ): boolean {
     const key = crypto.randomUUID();
     // Clears any earlier refusal (a cut prompt this action itself may have just named) before
     // allowEditor sets its own, so a stale refusal never stays up above the prompt it restores.
     setRefusalNote(null);
     if (!allowEditor(key)) return false;
+    showAgentDraft(key, text, attachments, agent);
+    return true;
+  }
+
+  function showAgentDraft(
+    key: string,
+    text: string,
+    attachments: readonly Attachment[],
+    agent: ChatAgent,
+  ): void {
     // A fresh new-chat editor: its first send starts a plain chat under this id.
-    handleUnboundSession(key);
     mintedRef.current.add(key); // minted as new: the pre-start chip may offer a held pick
-    editors.edit(key, text);
+    agentDrafts.choose(key, agent);
+    if (text) editors.edit(key, text);
     if (attachments.length) editors.attach(key, attachments);
+    selectDraft(key);
+  }
+
+  /** Reuse the surviving pane's unsent draft. Once its id has become a session, only an
+   * explicit selection may send to it again. */
+  function selectDraft(explicit?: string, closed?: string): void {
+    const layout = newestPanes.current;
+    const group = layout.focusedChat ?? layout.focused;
+    let key = explicit ?? emptyPaneEditors.current.get(group) ?? newEditorId;
+    if (
+      explicit === undefined &&
+      (key === closed || !mintedRef.current.has(key) || layout.drafts?.[key])
+    ) {
+      key = crypto.randomUUID();
+      mintedRef.current.add(key);
+    }
+    if (mintedRef.current.has(key)) handleUnboundSession(key);
+    const tab =
+      explicit && mintedRef.current.has(key) && (codexWorkspaceReady || layout.drafts?.[key]);
+    if (!tab) emptyPaneEditors.current.set(group, key);
     setNewEditorId(key);
     setForkArmedFrom(null);
-    select(null);
-    return true;
+    select(null, tab ? key : undefined);
+  }
+
+  function consumeDraft(key: string): void {
+    mintedRef.current.delete(key);
+    picks.delete(key);
+    updatePanes((layout) => {
+      if (!layout.drafts?.[key]) return layout;
+      const drafts = { ...layout.drafts };
+      delete drafts[key];
+      return { ...layout, drafts };
+    });
+    for (const [group, draft] of emptyPaneEditors.current)
+      if (draft === key) emptyPaneEditors.current.delete(group);
+  }
+
+  function chooseDraftAgent(key: string, agent: ChatAgent): void {
+    if (sendingKeys.current.has(key) || !mintedRef.current.has(key)) return;
+    agentDrafts.choose(key, agent);
+    setSendRefusals((current) => ({ ...current, [key]: null }));
+  }
+
+  function switchPlace(source: SessionView) {
+    return continuationPlace(source, roots, Boolean(rootsApi));
+  }
+
+  function continueWithAgent(id: string, agent: ChatAgent): void {
+    if (selectionRef.current !== id || !codexWorkspaceReady || sendingKeys.current.has(id)) return;
+    const source = viki.store.getSnapshot().sessions[id];
+    const cancel = agent === chatAgentOf(id);
+    if (!source || (!cancel && switchBlocked(source, switchPlace(source)))) return;
+    const previous = nextAgents.get(id);
+    if (previous) {
+      agentDrafts.forget(previous.key);
+      picks.delete(previous.key);
+    }
+    const draft = cancel ? null : { agent, key: crypto.randomUUID() };
+    if (draft) agentDrafts.choose(draft.key, agent);
+    chatSwitch.choose(id, draft);
+    setSendRefusals((current) => ({ ...current, [id]: null }));
+  }
+
+  async function sendContinuation(id: string, draft: SwitchDraft, text: string): Promise<boolean> {
+    const { agent, key } = draft;
+    const source = viki.store.getSnapshot().sessions[id];
+    const refused = (note: string) => {
+      setSendRefusals((current) => ({ ...current, [id]: note }));
+      return false;
+    };
+    if (
+      !source ||
+      !codexWorkspaceReady ||
+      agent === chatAgentOf(id) ||
+      (bindings.get(id) !== "unbound" && !chatUsesCodex(id))
+    )
+      return refused(t("chat.agent.wait"));
+    if (codexAccessPending.has(id)) return refused(t("codex.access.change_pending"));
+    const place = switchPlace(source);
+    const blocked = switchBlocked(source, place);
+    if (blocked) return refused(blocked);
+    const existing = editors.getSnapshot().editors[id];
+    if (existing?.pendingCommand || existing?.conflictRevision != null || existing?.submitting)
+      return false;
+    if (existing?.attachments.length || excerptsByEditor[id]?.length || text.startsWith("/"))
+      return refused(t("chat.agent.text_only"));
+    if (agent === "codex") {
+      const block = codexSendBlocked(key, false);
+      if (block) return refused(block);
+    } else if (sessionsBlocked) return refused(readinessSentence());
+    if (liveIds.size >= maxLiveSessions) {
+      setToastOpen(true);
+      return false;
+    }
+    sendingKeys.current.add(id);
+    setSendRefusals((current) => ({ ...current, [id]: null }));
+    try {
+      const prestart = prestarts.current.get(key);
+      const preview = prestart?.preview(key);
+      const result = await chatSwitch.send({
+        source,
+        agent,
+        title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
+        text,
+        place,
+        rootsApi,
+        writableVault: Boolean(
+          writeScope || (activeVault?.persistent && activeVault.policy === "protected"),
+        ),
+        current: () => composerTargetMatches(id, id) && !archivingNow.current.has(id),
+        ...(agent === "claude" && prestart?.holds(key)
+          ? { savePreferences: (targetId: string) => prestart.commit(key, targetId) }
+          : {}),
+        onOpen: (targetId) => {
+          handleUnboundSession(targetId);
+          if (agent === "codex") startCodexChat(targetId, key);
+          else if (preview) viki.actions.newSession(targetId, preview.model);
+          else viki.actions.newSession(targetId);
+        },
+      });
+      if ("note" in result) return refused(result.note);
+      agentDrafts.forget(key);
+      picks.delete(key);
+      startedHereRef.current.add(result.targetId);
+      updatePanes((layout) => replaceChatTab(layout, id, result.targetId));
+      if (selectionRef.current === id) select(result.targetId);
+      return result.accepted;
+    } finally {
+      sendingKeys.current.delete(id);
+    }
+  }
+
+  function codexSendBlocked(key: string, hasImages: boolean): string | undefined {
+    if (!codexWorkspaceReady) return t("codex.send.workspace_unavailable");
+    if (codexAccessPending.has(key)) return t("codex.access.change_pending");
+    if (hasImages) return t("codex.send.text_only");
+    if (codexAccount.status?.state !== "ready" || codexAccount.status.login_pending)
+      return t("codex.send.account_required");
+    const pick = agentDrafts.codex.get(key)?.model;
+    if (pick && !codexAccount.status.models.some((model) => model.value === pick))
+      return t("codex.send.switch_model");
+    return undefined;
+  }
+
+  function startCodexChat(key: string, preferenceKey = key): void {
+    const pick = agentDrafts.codex.get(preferenceKey);
+    viki.actions.newSession(key, pick?.model ?? null, "codex", pick?.effort);
+  }
+
+  async function changeChatPermission(
+    key: string,
+    isDraft: boolean,
+    change: { kind: "vault" | "host"; allow: boolean } | { kind: "mode"; mode: ModeChoice },
+  ) {
+    const revoking = change.kind !== "mode" && !change.allow;
+    if ((!revoking && sendingKeys.current.has(key)) || codexAccessPending.has(key)) return;
+    if (isDraft && change.kind === "mode") {
+      agentDrafts.mode(key, change.mode);
+      setSendRefusals((current) => ({ ...current, [key]: null }));
+      return;
+    }
+    setCodexAccessPending((current) => new Set(current).add(key));
+    setSendRefusals((current) => ({ ...current, [key]: null }));
+    try {
+      if (isDraft) {
+        if (!allowEditor(key)) return;
+        consumeDraft(key);
+        startCodexChat(key);
+        select(key);
+      }
+      const ready = await viki.actions.prepareTarget(key);
+      if (ready && isDraft) {
+        const mode = agentDrafts.modes.get(key);
+        agentDrafts.forget(key);
+        if (mode && !(await confirmMode(viki, key, mode))) {
+          setSendRefusals((current) => ({ ...current, [key]: t("chat.agent.mode_failed") }));
+          return;
+        }
+      }
+      const result = ready
+        ? await (change.kind === "mode"
+            ? viki.actions.setMode(key, change.mode)
+            : change.kind === "vault"
+              ? viki.actions.setVaultEdits(key, change.allow)
+              : viki.actions.setHostAccess(key, change.allow))
+        : null;
+      if (result !== "applied") {
+        setSendRefusals((current) => ({
+          ...current,
+          [key]: t(
+            change.kind === "host"
+              ? "codex.access.host_change_failed"
+              : change.kind === "mode"
+                ? "chat.agent.mode_failed"
+                : "codex.access.vault_write_change_failed",
+          ),
+        }));
+      }
+    } finally {
+      setCodexAccessPending((current) => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+    }
   }
 
   function allowEditor(key: string): boolean {
@@ -7058,7 +7572,8 @@ export function App({
 
   async function handleSend(text: string, key = editorKey, id = selectedId): Promise<boolean> {
     // Freeze the displayed raw preference before a held effort/model save can await a reply.
-    const preview = prestarts.current.get(key)?.preview(key);
+    const codex = id ? chatUsesCodex(id) : agentDrafts.agent(key) === "codex";
+    const preview = codex ? undefined : prestarts.current.get(key)?.preview(key);
     const setSendRefusal = (note: string | null) =>
       setSendRefusals((current) => ({ ...current, [key]: note }));
     if (viki.store.getSnapshot().sessions[key]?.openRefused === "model_review_required")
@@ -7068,6 +7583,8 @@ export function App({
       return false;
     }
     if (!composerTargetMatches(key, id)) return false;
+    const nextAgent = id === key ? nextAgents.get(key) : undefined;
+    if (nextAgent && !sendingKeys.current.has(key)) return sendContinuation(key, nextAgent, text);
     const excerptParts = excerptsByEditor[key] ?? [];
     const attachments = (editors.getSnapshot().editors[key]?.attachments ?? []).map((item) => ({
       ...item,
@@ -7081,6 +7598,13 @@ export function App({
     const steering = Boolean(id) && !forkArmed;
     if (sendingKeys.current.has(key) || (runningComposer && !steering)) return false;
     setSendRefusal(null);
+    if (codex) {
+      const blocked = codexSendBlocked(key, attachments.length > 0);
+      if (blocked) {
+        setSendRefusal(blocked);
+        return false;
+      }
+    }
     if (
       excerptParts.length > 0 &&
       sentExcerpts.current.size + pendingExcerptEditors.current.size >= 64
@@ -7135,10 +7659,10 @@ export function App({
           }
         }
       } else {
-        if (!selectedId) {
+        if (id === null) {
           // Same gate as the New session button, in the same words: the draft is already saved
           // and stays in the box, and no error card is produced.
-          if (sessionsBlocked) {
+          if (!codex && sessionsBlocked) {
             setSendRefusal(readinessSentence());
             return false;
           }
@@ -7149,6 +7673,7 @@ export function App({
           // A pick held for this new chat is written before its first session.open, so that
           // start runs it. Nothing held, nothing awaited: the open goes out at once.
           if (
+            !codex &&
             prestarts.current.get(key)?.holds(key) &&
             !(await prestarts.current.get(key)?.commit(key))
           ) {
@@ -7156,8 +7681,9 @@ export function App({
             return false;
           }
           if (!composerTargetMatches(key, id)) return false;
-          mintedRef.current.delete(key); // started: a later drafts-list pick gets no hold path
-          if (preview) viki.actions.newSession(key, preview.model);
+          consumeDraft(key);
+          if (codex) startCodexChat(key);
+          else if (preview) viki.actions.newSession(key, preview.model);
           else viki.actions.newSession(key);
           startedHereRef.current.add(key);
           select(key);
@@ -7168,6 +7694,14 @@ export function App({
         if (viki.store.getSnapshot().sessions[key]?.openRefused !== "model_review_required")
           setSendRefusal("Can't confirm the destination. The text remains.");
         return false;
+      }
+      const pickedMode = agentDrafts.modes.get(key);
+      if (codex || pickedMode) {
+        agentDrafts.forget(key);
+        if (pickedMode && !(await confirmMode(viki, key, pickedMode))) {
+          setSendRefusal(t("chat.agent.mode_failed"));
+          return false;
+        }
       }
       const receipt = await editors.submit(key, target.generation, text, attachments, excerptParts);
       // The chips belong to the message that carried them; the next turn starts without them.
@@ -7194,45 +7728,6 @@ export function App({
       sendingKeys.current.delete(key);
       pendingExcerptEditors.current.delete(key);
     }
-  }
-
-  /** Wrap up: the convention goes out as an ordinary turn, so the hooks, the log and the commit
-   * are claude's doing under the vault's own rules — this app never writes the vault itself. It
-   * goes through handleSend rather than around it, so every rule that governs a typed message
-   * governs this one: with nothing selected it opens a session and sends into it, and while a
-   * fork is armed it becomes the fork's opening message. */
-  function handleWrapUp(): void {
-    // handleSend refuses while a turn runs, so editing the box first would leave the convention
-    // sitting in the composer with nothing sent — and the user reading it as done.
-    if (runningComposer) {
-      setRefusalNote("A reply is in progress. Wait for it to finish, then wrap up.");
-      return;
-    }
-    if (editors.getSnapshot().editors[editorKey]?.text) {
-      setRefusalNote(
-        "There's a draft in progress. Send it, or move it to another message box, then wrap up.",
-      );
-      return;
-    }
-    editors.edit(editorKey, WRAP_UP_PROMPT);
-    void handleSend(WRAP_UP_PROMPT);
-  }
-
-  /** This app's OTHER live sessions, titled — what Wrap up has to wait for besides `others`.
-   *
-   * `others` comes from vault.sessions, which is built by subtracting own_pids(): every process
-   * this app runs. So the list Wrap up was given could not, by construction, contain a sibling of
-   * the session being wrapped up — while wrapUp.ts's own docstring promised it was disabled for
-   * "another window of this app's" too. The prompt runs `git add -A`, so a sibling mid-edit is
-   * precisely the case the feature exists to prevent, and it was the one case it could not see.
-   */
-  function otherLiveTitles(): string[] {
-    return [...liveIds]
-      .filter((id) => id !== selectedId)
-      .map((id) => {
-        const row = restSnapshot.sessions.find((r) => r.session_id === id);
-        return row ? rowTitle(row) : "";
-      });
   }
 
   /** The toast's own rows: the live sessions in tracking order, named from the REST list (a
@@ -7361,37 +7856,16 @@ export function App({
   const [launcherNotice, setLauncherNotice] = useState<string | null>(null);
   const [vikiStarted, setVikiStarted] = useState("");
   const vikiStartedIds = useMemo(() => new Set(vikiStarted.split(" ")), [vikiStarted]);
-  // VIKI's own chat: the saved `decision.launcher_session`, unless this window has started or
-  // cleared one since while the settings document still holds the value that change replaced
-  // (`over`): its save is still on its way, or was refused.
-  const savedLauncherChat = effectiveSettings?.["decision.launcher_session"];
-  const [launcherChatOverride, setLauncherChatOverride] = useState<{
-    id: string | null;
-    over: unknown;
-  } | null>(null);
-  const launcherChatId =
-    launcherChatOverride !== null && launcherChatOverride.over === savedLauncherChat
-      ? launcherChatOverride.id
-      : typeof savedLauncherChat === "string" && UUID.test(savedLauncherChat)
-        ? savedLauncherChat
-        : null;
-  // VIKI's own voice conversation, bound to VIKI's chat in the open panel; closing the panel ends
-  // it (`chatShown`). Its session key changes, ending a running loop, whenever VIKI's chat id
-  // changes from a real one: New conversation, or another window's chat arriving with the settings
-  // document, whose answers the loop must not read out or send into. A change from null keeps the
-  // key, so this window's own first send, which turns a null id into a real one, keeps the loop
-  // running. `launcherVoiceChat` is the id the key last followed, adjusted while rendering.
-  const [launcherVoiceEpoch, setLauncherVoiceEpoch] = useState(0);
-  const [launcherVoiceChat, setLauncherVoiceChat] = useState(launcherChatId);
-  if (launcherVoiceChat !== launcherChatId) {
-    setLauncherVoiceChat(launcherChatId);
-    if (launcherVoiceChat !== null) setLauncherVoiceEpoch((epoch) => epoch + 1);
-  }
+  // Capabilities identify the active workspace before the listing arrives. Using a temporary
+  // key in between would remount Message VIKI and discard a question typed during startup.
+  const launcherThread = useDecisionChat(
+    shellSnapshot.workspaces?.active_id ?? activeWorkspaceId ?? "scratch",
+  );
   const launcherVoice = useHandsFree({
     dictationApi,
-    view: launcherChatId === null ? undefined : appSnapshot.sessions[launcherChatId],
+    view: launcherThread.voiceView,
     readAloud: readAloudSettings,
-    sessionKey: `launcher:${launcherVoiceEpoch}`,
+    sessionKey: `launcher:${launcherThread.scope}`,
     parser: markdownParser,
     chatShown: launcherPanelOpen,
   });
@@ -7425,17 +7899,6 @@ export function App({
     launcherVoice.toggle();
     return true;
   }
-  // The panel's replies offer no Read (renderMessagesFor's `panel`): VIKI's voice
-  // conversation already speaks its answers, a Read started there would end that conversation
-  // (useHandsFree's half-duplex `read` exit), the small chat stays uncluttered, and Open in main
-  // window offers Read.
-  const panelReadAloud = useMemo(
-    () => ({
-      ...readAloudSettings,
-      controller: { ...readAloudSettings.controller, supported: false },
-    }),
-    [readAloudSettings],
-  );
 
   function openDecisionTab(origin?: HTMLElement, callId?: string): void {
     if (contextApi && navigate({ view: "context" }, undefined, origin)) {
@@ -7444,7 +7907,7 @@ export function App({
     }
   }
 
-  /** A chat the launcher names (an item's chat, VIKI's own): in the chat view, selected when this
+  /** A chat a launcher item names: in the chat view, selected when this
    * window holds it, else opened existing-only. `origin` is the open panel. */
   function showLauncherChat(sessionId: string, origin?: HTMLElement): void {
     if (view !== "chat" && !navigate({ view: "chat" }, undefined, origin)) return;
@@ -7485,7 +7948,8 @@ export function App({
         if (messagingApi) navigate({ view: "messaging" }, undefined, origin);
         return;
       case "open_code":
-        if (action.workspace_id) viki.actions.openCode(action.workspace_id, "", null);
+        if (projectsOn && action.workspace_id)
+          openProjectsPage({ kind: "project", workspaceId: action.workspace_id }, origin);
         return;
       case "open_routine":
         if (routinesStore && action.routine_id)
@@ -7524,13 +7988,6 @@ export function App({
   function openLauncherPanel(): void {
     setLauncherNotice(null);
     setLauncherOpen(true);
-    // VIKI's chat from an earlier launch: opened existing-only, so its transcript shows.
-    if (
-      launcherChatId !== null &&
-      !archivingNow.current.has(launcherChatId) &&
-      !viki.store.getSnapshot().sessions[launcherChatId]
-    )
-      viki.actions.openExistingSession(launcherChatId);
   }
 
   function closeLauncherPanel(): void {
@@ -7538,50 +7995,11 @@ export function App({
     setLauncherOpen(false);
   }
 
-  /** VIKI's chat's send: the first starts a chat of its own, saved as
-   * `decision.launcher_session`; later ones go to that chat, opened existing-only when this
-   * window does not hold it. False, with the panel's line, when no send was confirmed. */
-  async function sendToLauncherChat(text: string): Promise<boolean> {
-    setLauncherNotice(null);
-    let id = launcherChatId;
-    if (
-      viki.store.getSnapshot().status !== "open" ||
-      (id !== null && archivingNow.current.has(id)) ||
-      (id === null && (sessionsBlocked || liveIds.size >= maxLiveSessions))
-    ) {
-      // The limit alone, with nothing else wrong — the socket open, no id to miss and no other
-      // refusal — gets the full sentence (the number and the way out); every other refusal here,
-      // a dropped socket included, keeps the generic "didn't confirm" line.
-      setLauncherNotice(
-        viki.store.getSnapshot().status === "open" &&
-          id === null &&
-          !sessionsBlocked &&
-          liveIds.size >= maxLiveSessions
-          ? t("shell.limit.full")
-          : LAUNCHER_SEND_UNCONFIRMED,
-      );
-      return false;
-    }
-    if (id === null) {
-      id = crypto.randomUUID();
-      // Minted here for a plain chat, so no profile can be bound to it.
-      handleUnboundSession(id);
-      viki.actions.newSession(id);
-      startedHereRef.current.add(id);
-      setLauncherChatOverride({ id, over: savedLauncherChat });
-      if (decisionWritable)
-        void shellStore.patch({ "decision.launcher_session": id }).catch(() => {});
-    } else if (!viki.store.getSnapshot().sessions[id]) viki.actions.openExistingSession(id);
-    const sent = await viki.actions.send(id, text);
-    if (!sent) setLauncherNotice(LAUNCHER_SEND_UNCONFIRMED);
-    return sent;
-  }
-
-  /** The open panel's foot: its line after a refused action, then VIKI's own chat. Its mic is the
-   * window's DictationContext, as the main box's is; with one, it also offers VIKI's voice
-   * conversation (`launcherVoice`, Alt+T). */
-  function renderLauncherChat(): ReactNode {
-    const chatView = launcherChatId === null ? undefined : appSnapshot.sessions[launcherChatId];
+  function renderLauncherChat(
+    view: LauncherView | null,
+    checking: boolean,
+    refresh: () => void,
+  ): ReactNode {
     return (
       <>
         {launcherNotice ? (
@@ -7590,25 +8008,19 @@ export function App({
           </p>
         ) : null}
         <LauncherChat
-          sessionId={launcherChatId}
-          messages={
-            launcherChatId === null ? null : renderMessagesFor(launcherChatId, chatView, true)
-          }
-          running={chatView?.turns.at(-1)?.status === "running"}
-          onSend={sendToLauncherChat}
-          onStop={() => {
-            if (launcherChatId !== null) void viki.actions.interrupt(launcherChatId);
+          key={launcherThread.scope}
+          thread={launcherThread}
+          view={view}
+          checking={checking}
+          values={decisionSettings?.values != null ? decisionSettings.effective : null}
+          writable={decisionWritable}
+          patch={async (changes) => {
+            await shellStore.patch(changes);
+            refresh();
           }}
-          onNewConversation={() => {
-            setLauncherChatOverride({ id: null, over: savedLauncherChat });
-            if (decisionWritable)
-              void shellStore.patch({ "decision.launcher_session": "" }).catch(() => {});
-          }}
-          onOpenInMain={() => {
-            if (launcherChatId === null) return;
-            const origin = launcherPanelOrigin();
+          onOpenDecision={(row) => {
             closeLauncherPanel();
-            showLauncherChat(launcherChatId, origin);
+            openDecisionFromLauncher(row);
           }}
           {...(dictationApi
             ? { handsFree: launcherVoice, voiceShortcut: launcherShortcutHint("voice") }
@@ -7628,15 +8040,10 @@ export function App({
    * The main column passes the selection; a call for any other chat (another pane's) gets no
    * main-only state: turn selection and its quote, branch and reuse actions, the search jump, the
    * history gap and Retry… (it fills the main composer). With tabs, every chat is its tab's
-   * panel; every chat keeps its own saved scroll. `panel` is the launcher panel's VIKI chat:
-   * never the main column's state, and no empty state, Read or tab panel. */
-  function renderMessagesFor(
-    sid: string | null,
-    view: SessionView | undefined,
-    panel = false,
-  ): ReactNode {
+   * panel and every chat keeps its own saved scroll. */
+  function renderMessagesFor(sid: string | null, view: SessionView | undefined): ReactNode {
     if (staleWindow) return <StaleWindow />;
-    const main = !panel && sid === selectedId;
+    const main = sid === selectedId;
     if (
       main &&
       (handoffBlocked || (view?.openRefused && view.openRefused !== "model_review_required"))
@@ -7659,6 +8066,7 @@ export function App({
               type="button"
               className="btn txt sm"
               onClick={() => {
+                if (archivingNow.current.has(sid)) return;
                 viki.actions.openExistingSession(sid);
                 explicitVisit.current = {
                   id: sid,
@@ -7669,14 +8077,27 @@ export function App({
               Try this conversation again
             </button>
           ) : null}
-          <button type="button" className="btn txt sm" onClick={() => select(null)}>
+          <button type="button" className="btn txt sm" onClick={() => selectDraft()}>
             Go to conversations
           </button>
         </div>
       );
+    const codex = sid !== null && chatUsesCodex(sid);
+    const previous = sid && continuations.get(sid)?.parent;
+    const root = sid === null ? undefined : roots.roots.get(sid);
+    const canDraftMarkdown =
+      main &&
+      codex &&
+      writeScope !== null &&
+      vaultApi !== undefined &&
+      !recovery &&
+      (root
+        ? root.workspace_id === writeScope.workspaceId && root.worktree_id === null
+        : !rootsApi || roots.rootsComplete);
     const hasContent =
       view !== undefined &&
       (view.turns.length > 0 ||
+        previous ||
         view.cards.length > 0 ||
         view.blocked !== null ||
         view.rateLimit !== null ||
@@ -7711,7 +8132,8 @@ export function App({
             onOpenSession: openSidebarSession,
           }
         : {};
-    if (!view || !sid || !hasContent) return panel ? null : <EmptyState {...landingActions} />;
+    if (!view || !sid || !hasContent)
+      return <EmptyState tabId={organization ? (sid ?? selectedTab) : null} {...landingActions} />;
     return (
       <>
         {/* Keyed by session: the scroll box is Shell's and outlives any one conversation, so
@@ -7719,6 +8141,15 @@ export function App({
             inherits the outgoing one's scroll offset and auto-follow state — land mid-transcript
             with follow off and a streaming reply arrives below the fold. BlockedCard's one-shot
             latch leaks the same way, leaving its buttons dead on the next session's card. */}
+        {previous && !view.turns.some((turn) => turn.earlier) && (
+          <button
+            type="button"
+            className="earlier-open"
+            onClick={() => openSidebarSession(previous)}
+          >
+            {t("chat.agent.full_history")}
+          </button>
+        )}
         {view.historyError ? (
           <div className="history-note jp" role="status">
             {historyErrorCopy(view.historyError)}
@@ -7731,27 +8162,11 @@ export function App({
                 Reload
               </button>
             ) : null}
-            {view.historyError !== "transcript_missing" ? (
-              <button
-                type="button"
-                className="btn txt sm"
-                onClick={() => viki.actions.openTranscript(sid)}
-              >
-                Open conversation record
-              </button>
-            ) : null}
           </div>
         ) : null}
         {view.truncated ? (
           <div className="history-note jp" role="status">
             This window leaves out some of the older run content.
-            <button
-              type="button"
-              className="btn txt sm"
-              onClick={() => viki.actions.openTranscript(sid)}
-            >
-              Open conversation record
-            </button>
           </div>
         ) : null}
         {/* Skip this note whenever a note above already offers the same button, or says the
@@ -7764,27 +8179,20 @@ export function App({
         view.turns.some((turn) => turn.history && promptCut(turn)) ? (
           <div className="history-note jp" role="status">
             This window cuts off part of a long sent message partway through.
-            <button
-              type="button"
-              className="btn txt sm"
-              onClick={() => viki.actions.openTranscript(sid)}
-            >
-              Open conversation record
-            </button>
           </div>
         ) : null}
         <ArtifactContext.Provider
-          value={conversationSearch ? { api: conversationSearch, sessionId: sid } : null}
+          value={!codex && conversationSearch ? { api: conversationSearch, sessionId: sid } : null}
         >
           <Conversation
             key={view.sessionId}
             view={view}
-            readAloud={panel ? panelReadAloud : readAloudSettings}
+            onOpenPrevious={previous ? () => openSidebarSession(previous) : undefined}
             historyGap={
               main && historyGap?.session === sid && historyGap.generation === view.generation
             }
             jumpTo={main ? turnJump : undefined}
-            tabPanel={!panel && Boolean(organization)}
+            tabPanel={Boolean(organization)}
             initialScroll={scrollBySession.current.get(view.sessionId)}
             onRememberScroll={(position: SavedScroll) =>
               scrollBySession.current.set(view.sessionId, position)
@@ -7794,6 +8202,7 @@ export function App({
             {...(displayName ? { userLabel: displayName } : {})}
             onOpenUrl={viki.actions.openUrl}
             onLoadOlder={() => viki.actions.loadOlder(sid)}
+            {...(canDraftMarkdown ? { onDraftMarkdown: draftMarkdownInVault } : {})}
             {...(main
               ? {
                   onRetryTurn: (turn: Turn) =>
@@ -7823,12 +8232,20 @@ export function App({
                     }),
                   onQuoteTurn: quoteIntoDraft,
                   onBranchTurn: (turn: Turn) =>
-                    restoreText(`${quotedTurn(turn)}\n\n`, turn.user?.attachments),
+                    restoreText(
+                      `${quotedTurn(turn)}\n\n`,
+                      turn.user?.attachments,
+                      codex ? "codex" : "claude",
+                    ),
                   onReusePrompt: (turn: Turn) => {
                     const user = turn.user;
                     if (!user) return;
                     if (!promptCut(turn)) {
-                      restoreText(withoutVoiceTag(rejoinPrompt(user)), user.attachments);
+                      restoreText(
+                        withoutVoiceTag(rejoinPrompt(user)),
+                        user.attachments,
+                        codex ? "codex" : "claude",
+                      );
                       return;
                     }
                     // Only this window's copy was cut: opening it would pass part of the prompt
@@ -7878,7 +8295,7 @@ export function App({
             the offset is theirs to carry. BlockedCard below keeps the full width: it sits at
             column level, because it is about the session, not about a reply. */}
         <div className="card-column">
-          {view.cards.map((card) => renderCard(card, sid, view, !panel))}
+          {view.cards.map((card) => renderCard(card, sid, view, true))}
         </div>
         {view.blocked ? (
           <BlockedCard
@@ -7892,11 +8309,14 @@ export function App({
         {view.error ? (
           <ErrorCard
             data={view.error}
+            codex={codex}
             // Submitted-text recovery below lets the user inspect uncertain attempts first.
             onRaiseLimit={openLimitSetting}
           />
         ) : null}
-        {view.error?.code === "not_logged_in" && signIn ? <SignInStrip api={signIn} /> : null}
+        {!codex && view.error?.code === "not_logged_in" && signIn ? (
+          <SignInStrip api={signIn} />
+        ) : null}
       </>
     );
   }
@@ -7920,6 +8340,7 @@ export function App({
             store={shellStore}
             snapshot={shellSnapshot}
             onOpenUrl={viki.actions.openUrl}
+            codexAccount={codexEnabled ? codexAccount : undefined}
           />
         );
       case "workspaces":
@@ -8066,6 +8487,16 @@ export function App({
         title={view === "bots" ? t("bots.config") : "Profiles"}
         api={profileApi}
         botSettings={view === "bots"}
+        {...(view === "bots" &&
+        codexWorkspaceReady &&
+        activeVault?.kind === "vault" &&
+        activeVault.workspace_id === activeWorkspaceId
+          ? {
+              onCodexRole: (context: string) => {
+                if (navigate({ view: "chat" })) restoreText(context, [], "codex");
+              },
+            }
+          : {})}
         accountPicking={accountPicking(shellStore, shellSnapshot)}
         defaultModel={
           typeof shellSnapshot.settings?.effective["chat.default_model"] === "string"
@@ -8442,8 +8873,10 @@ export function App({
    * Never selects or shows the thread. With `auto` (the start runner's automatic start), the
    * claim carries `auto: true` under the given session id, plus `start_key` when the action has
    * one (a hand-off, where the session id is the keyed one); a todo card's first message follows
-   * `auto.message` (`first`, `handoff` or `wait_over`). A thread that does not start rejects
-   * with `no_thread`. */
+   * `auto.message` (`first`, `handoff` or `wait_over`). With `auto.retry` (the heal runner's one
+   * retry of a stopped card) the claim adds `retry: true` and the message is the resume text
+   * whatever the card's status (`resumePlainThreadMessage` for a plain card). A thread that does
+   * not start rejects with `no_thread`. */
   async function startCardLine(
     vaultId: string,
     card: KanbanCard,
@@ -8453,6 +8886,7 @@ export function App({
       signal: AbortSignal;
       startKey: string | null;
       message: StartMessage;
+      retry?: true;
     },
   ): Promise<void> {
     if (!cardLineApi || !botsApi || !profileLaunchApi) throw new CardLineApiError("unavailable");
@@ -8466,8 +8900,9 @@ export function App({
     // A todo card is picked up fresh; a working one was stopped mid-run and continues.
     const seated = checksHere(vaultId);
     const plain = card.project === undefined;
-    const text =
-      card.status === "todo"
+    const text = auto?.retry
+      ? (plain ? resumePlainThreadMessage : resumeThreadMessage)(card.ref, seated)
+      : card.status === "todo"
         ? auto?.message === "handoff"
           ? handoffThreadMessage(card.ref, seated, plain)
           : auto?.message === "wait_over"
@@ -8487,6 +8922,7 @@ export function App({
         session_id: sessionId,
         ...(auto ? { auto: true } : {}),
         ...(auto?.startKey ? { start_key: auto.startKey } : {}),
+        ...(auto?.retry ? { retry: true as const } : {}),
       },
       auto?.signal,
     );
@@ -8521,7 +8957,7 @@ export function App({
   /** The start runner's one start (`CardStartRunner`): `startCardLine` with `auto: true`
    * under the runner's session id, so a retry after `busy` replays the same claim. `busy` for the
    * refusals that clear by themselves or once the owner frees worktrees (`card_held`,
-   * `card_busy`, `tasks_full`, `overloaded`, `card_cleaning`, `limit`, `folder_busy`), the four
+   * `card_busy`, `tasks_full`, `overloaded`, `card_cleaning`, `vault_unavailable`, `limit`, `folder_busy`), the four
    * launch codes (`provider_unavailable`, `models_unread`, `model_unlisted`, `launch_blocked`:
    * the Bot's profile can't start a chat now, and fixing it lets the card start by itself), blocked
    * sessions or no task-thread room (`unavailable` from the shared body) and a lost request (any
@@ -8547,21 +8983,89 @@ export function App({
       if (!(error instanceof CardLineApiError)) return "busy";
       if (error.code === "no_thread") return "failed";
       if (error.code === "auto_held" || error.code === "auto_full") return "held";
-      const waits = [
-        "card_held",
-        "card_busy",
-        "tasks_full",
-        "unavailable",
-        "overloaded",
-        "card_cleaning",
-        "limit",
-        "folder_busy",
-        "provider_unavailable",
-        "models_unread",
-        "model_unlisted",
-        "launch_blocked",
-      ];
-      return waits.includes(error.code) ? "busy" : "refused";
+      return CARD_START_WAITS.includes(error.code) ? "busy" : "refused";
+    }
+  }
+
+  /** The heal runner's one retry (`CardHealRunner`): `startCardLine` with `auto: true`, the retry
+   * key as the start key and `retry: true`, under the key's own session id, so a retry after
+   * `busy` replays the same claim. The answers are `healAnswer`'s. */
+  async function launchCardRetry(
+    action: RetryAction,
+    signal: AbortSignal,
+    sessionId: string,
+  ): Promise<HealLaunchResult> {
+    try {
+      await startCardLine(action.bot.workspace_id, action.card, action.bot.bot_id, {
+        sessionId,
+        signal,
+        startKey: action.key,
+        message: "first",
+        retry: true,
+      });
+      return "started";
+    } catch (error) {
+      return healAnswer(error);
+    }
+  }
+
+  /** The heal runner's one Ops delivery (`CardHealRunner`): claims the Ops Bot's keyed task run
+   * through the card line's Ops route (`cardLineApi.ops`, under the key's own session id), then
+   * starts that Bot's task thread under the same id with the trouble's message
+   * (`opsThreadMessage`). Everything the thread needs is checked before the claim, as
+   * `startCardLine` does; a thread that does not start gives the claim back (`unclaim`, no
+   * signal) and answers `failed`. The answers are `healAnswer`'s. */
+  async function launchCardOps(
+    action: OpsAction,
+    signal: AbortSignal,
+    sessionId: string,
+  ): Promise<HealLaunchResult> {
+    try {
+      if (!cardLineApi || !botsApi || !profileLaunchApi) throw new CardLineApiError("unavailable");
+      const vaultId = action.bot.workspace_id;
+      const { bot } = await botsApi.get(action.bot.bot_id);
+      if (
+        bot.bot_id !== action.bot.bot_id ||
+        bot.workspace_id !== vaultId ||
+        bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id
+      )
+        throw new CardLineApiError("unavailable");
+      const text = opsThreadMessage(action.ref, action.trouble);
+      const room = botTaskRoom(bot);
+      if (text === null || sessionsBlocked || room === null)
+        throw new CardLineApiError("unavailable");
+      if (room === 0) throw new CardLineApiError("tasks_full");
+      await cardLineApi.ops(
+        vaultId,
+        { ref: action.ref, bot_id: bot.bot_id, session_id: sessionId, ops_key: action.key },
+        signal,
+      );
+      const result = await startTaskThreads(
+        {
+          launch: profileLaunchApi,
+          actions: viki.actions,
+          editors,
+          onPrepared: (preview) => {
+            handleProfileSession(preview.session_id, preview.identity ?? null);
+            markBotSession(preview.session_id, preview.profile_id);
+          },
+        },
+        bot,
+        [text],
+        signal,
+        [sessionId],
+      );
+      if (result.started.length === 0) {
+        // The thread never opened: the claim goes back at once, with no signal (a cancelled runner
+        // still gives it back); a lost call leaves it to end on its own.
+        try {
+          await cardLineApi.unclaim(vaultId, { ref: action.ref, session_id: sessionId });
+        } catch {}
+        throw new CardLineApiError("no_thread");
+      }
+      return "started";
+    } catch (error) {
+      return healAnswer(error);
     }
   }
 
@@ -8784,6 +9288,7 @@ export function App({
     return {
       store: botThreads,
       snapshot: botThreadSnapshot,
+      choices: railBotRows && teamVaultId ? threadMembers(railBotRows, teamVaultId) : undefined,
       // Passed as the app holds it: `undefined` is "not read yet", which the pane must not read as
       // "no vault" (`null`).
       workspaceId: teamVaultId,
@@ -8808,8 +9313,8 @@ export function App({
   }
 
   /** Shows a Projects page (null: the tree alone), going to Projects first when elsewhere. */
-  function openProjectsPage(selection: ProjectsSelection | null): void {
-    if (view !== "projects" && !navigate({ view: "projects" })) return;
+  function openProjectsPage(selection: ProjectsSelection | null, origin?: HTMLElement): void {
+    if (view !== "projects" && !navigate({ view: "projects" }, undefined, origin)) return;
     setProjectsNote(null);
     setProjectLanding(null);
     setProjectsSelection(selection);
@@ -9041,7 +9546,6 @@ export function App({
               setProjectLanding(null);
               if (currentNavigation.current.view === "projects") setProjectsSelection(null);
             }}
-            onOpenInVsCode={(id) => viki.actions.openCode(id, "", null)}
           />
         }
         rootsApi={rootsApi}
@@ -9136,20 +9640,6 @@ export function App({
             });
         }}
         onTrust={() => openProjectTrust(row.workspaceId)}
-        // A ready worktree of a trusted, present project opens in VS Code; the server opens
-        // nothing for a Bot's copy or a Bot-made tree or an untrusted or missing project,
-        // so its page does not offer it there.
-        {...(worktree?.state === "ready" &&
-        !worktree.bot_copy &&
-        worktree.origin !== "bot" &&
-        !row.bot &&
-        folder.policy === "ordinary" &&
-        folder.root_available
-          ? {
-              onOpenInVsCode: () =>
-                viki.actions.openCode(row.workspaceId, "", null, worktree.worktree_id),
-            }
-          : {})}
         {...(terminalEntries
           ? {
               onOpenTerminal: () =>
@@ -9217,6 +9707,7 @@ export function App({
               }}
               asking={askingSessions}
               cardChip={(ref: string) => cardExtras(activeVault.workspace_id, ref)}
+              heal={healFor(activeVault.workspace_id)}
               {...(cardLineApi ? cardLineProps(activeVault.workspace_id, cardLineApi) : {})}
             />
           ) : (
@@ -9325,7 +9816,6 @@ export function App({
                     memoryApi: botMemoryApi,
                     onOpenNote: openVaultNote,
                     onOpenUrl: viki.actions.openUrl,
-                    ...(activeVault ? { onOpenInEditor: botMemoryEditorOpener(activeVault) } : {}),
                   }
                 : {})}
               {...(botMemoryApi && botsApi
@@ -9610,10 +10100,8 @@ export function App({
       return (
         <>
           {renderBack(goBack)}
-          <h1 ref={focusOnMount} tabIndex={-1} className="sr-only">
-            Capabilities
-          </h1>
           <CapabilitiesView
+            headingRef={focusOnMount}
             chats={runningRows}
             {...(nativeAssetsApi ? { nativeApi: nativeAssetsApi } : {})}
             {...(inventoryApi ? { inventoryApi } : {})}
@@ -9652,7 +10140,15 @@ export function App({
       return (
         <ContextView
           api={contextApi}
-          chat={selectedId ? { sessionId: selectedId, title: headerTitle } : null}
+          chat={
+            selectedId
+              ? {
+                  sessionId: selectedId,
+                  title: headerTitle,
+                  ...(selectedCodex ? { codexPercent: contextPercent ?? null } : {}),
+                }
+              : null
+          }
           busy={runningComposer}
           refreshKey={replyLanded}
           onBack={goBack}
@@ -9809,7 +10305,7 @@ export function App({
             : {})}
           {...(noteRequest.ref ? { initialRef: noteRequest.ref } : {})}
           {...(noteRequest.draft && writeScope ? { initialDraft: noteRequest.draft } : {})}
-          {...(excerpts
+          {...(excerpts && !nextAgents.has(editorKey)
             ? {
                 onAttachExcerpt: (part) =>
                   setEditorExcerpts(editorKey, (parts) => withExcerpt(parts, part)),
@@ -9893,6 +10389,7 @@ export function App({
           onNavigate={navigate}
           onOpenUrl={viki.actions.openUrl}
           {...(signIn ? { signIn } : {})}
+          {...(codexEnabled && codexProviderApi ? { codexProviderApi } : {})}
           renderInspection={(inspection, workspaceId) => (
             <PolicyPanel
               workspaceId={workspaceId}
@@ -10029,7 +10526,7 @@ export function App({
     const sid = item.origin.session_id;
     const view = snapshot.sessions[sid];
     const card = view?.cards.find((open) => open.nativeRequest?.request_id === item.revision);
-    if (!view || !card) return;
+    if (!view || card?.kind !== "permission" || !canAnswerFromSummary(card.data)) return;
     if (snapshot.status !== "open")
       throw Object.assign(new Error("not_open"), {
         ownerText: "The app is not connected, so nothing was sent. Try again once it reconnects.",
@@ -10055,41 +10552,44 @@ export function App({
   }
 
   // A recovery window has exactly one view and offers no navigation drawer or inbox.
-  const topBar = (
-    <TopBar
-      navigationInSidebar
-      onNewSession={handleNewSession}
-      view={view}
-      {...(botsAvailable ? { onBots: () => onCommand("bots.open") } : {})}
-      appMenu={
-        <>
-          <HelpMenu
-            {...(shell !== undefined && !recovery
-              ? {
-                  onSetupGuide: () => {
-                    if (navigate({ view: "onboarding", onboardingMode: "choose" }))
-                      void shellStore.refreshCapabilities();
-                  },
-                }
-              : {})}
-          />
-          <AppMenu snapshot={shellSnapshot} view={view} onCommand={onCommand} />
-        </>
-      }
-      rails={
-        !recovery
+  const utilityMenu = (
+    <>
+      <HelpMenu
+        {...(shell !== undefined && !recovery
           ? {
-              ...(layout.leftDocked
-                ? {}
-                : { left: { ...railToggle("left"), attention: liveNowAttention(liveNowRows) } }),
-              ...(view !== "chat" || layout.rightDocked
-                ? {}
-                : { right: { ...railToggle("right"), attention: needs.count } }),
+              onSetupGuide: () => {
+                if (navigate({ view: "onboarding", onboardingMode: "choose" }))
+                  void shellStore.refreshCapabilities();
+              },
             }
-          : {}
-      }
-    />
+          : {})}
+      />
+      <AppMenu snapshot={shellSnapshot} view={view} onCommand={onCommand} />
+    </>
   );
+  // Only show a compact toolbar when a drawer needs an opener or there is no sidebar.
+  const standalone = recovery || !layout.leftDocked;
+  const topBar =
+    standalone || (view === "chat" && !layout.rightDocked) ? (
+      <TopBar
+        navigationInSidebar
+        onNewSession={handleNewSession}
+        view={view}
+        appMenu={standalone ? utilityMenu : null}
+        rails={
+          !recovery
+            ? {
+                ...(layout.leftDocked
+                  ? {}
+                  : { left: { ...railToggle("left"), attention: liveNowAttention(liveNowRows) } }),
+                ...(view !== "chat" || layout.rightDocked
+                  ? {}
+                  : { right: { ...railToggle("right"), attention: needs.count } }),
+              }
+            : {}
+        }
+      />
+    ) : null;
 
   const appReadiness =
     shell !== undefined &&
@@ -10115,14 +10615,10 @@ export function App({
       </section>
     ) : null;
 
-  // The right panel (docked, or open as the drawer) shows the vault counts in its Work tab's
-  // tiles; the status bar carries them unless that tab is on screen, so neither place
-  // duplicates the other. The context ring lives in the composer, not here.
   const rightPanelShown = view === "chat" && (layout.rightDocked || drawer === "right");
 
   // The Work tab's code slot: the chat's worktree (`chatTree`) with its stage, main button and
-  // branch. Above the status bar, which keeps the vault counts in a worktree chat (the tab draws no
-  // tiles).
+  // branch.
   const workRow = projectRowOf(chatTree?.worktreeId ?? null);
 
   // The Work tab reads GitHub and git only while someone can see it: tab selected, sidebar on
@@ -10185,7 +10681,7 @@ export function App({
   // A reply re-reads the rails (the changed notes) only while the vault Work tab is shown; the ref
   // keeps the first render, and a render with the same reply, from reading.
   // A vault chat keeps its vault slots beside a worktree it made (`chatTreeMade`); a worktree chat's
-  // tab draws none, and the status bar keeps the vault counts.
+  // tab draws none.
   const vaultSlots = workRow === null || chatTreeMade;
   const vaultWork = vaultSlots && !chatCodeFolder && vaultSurfaces(shellSnapshot);
   const vaultWorkShown = workShown && vaultWork;
@@ -10198,38 +10694,38 @@ export function App({
     if (vaultWorkShownRef.current) void restStore.refreshRails();
   }, [replyLanded, restStore]);
 
-  const statusBar = (
-    <StatusBar
-      // No git chip in a recovery window, for the same reason as the notice above: `railsStatus`
-      // is stuck at "error" from a read that could only 404, and observeGit reports that as
-      // "unknown", so the chip would say "Git · status unknown" about a window with no vault
-      // that never asked.
-      git={
-        <GitChip
-          {...(git && !recovery && vaultSurfaces(shellSnapshot) ? { vault: git } : {})}
-          {...(lastCommit ? { lastCommit } : {})}
-          {...(workspaceName ? { vaultName: workspaceName } : {})}
-        />
-      }
-      {...(rails &&
-      vaultSurfaces(shellSnapshot) &&
-      (!rightPanelShown || rightRailPanel !== "work" || !vaultSlots)
-        ? { vaultCounts: rails.counts }
-        : {})}
-      {...(notice !== undefined ? { notice } : {})}
-      planLimit={
-        limitsApi && normalMode ? (
-          // The reading is account-wide, but a reply that landed in another chat may have moved
-          // it, so a chat switch reads again too.
-          <PlanLimitMeter
-            api={limitsApi}
-            refreshKey={`${selectedId ?? ""}:${replyLanded}`}
-            nowMs={now}
+  const statusBar =
+    view === "chat" ? (
+      <StatusBar
+        // No git chip in a recovery window, for the same reason as the notice above: `railsStatus`
+        // is stuck at "error" from a read that could only 404, and observeGit reports that as
+        // "unknown", so the chip would say "Git · status unknown" about a window with no vault
+        // that never asked.
+        git={
+          <GitChip
+            {...(git && !recovery && vaultSurfaces(shellSnapshot) ? { vault: git } : {})}
+            {...(lastCommit ? { lastCommit } : {})}
+            {...(workspaceName ? { vaultName: workspaceName } : {})}
           />
-        ) : undefined
-      }
-    />
-  );
+        }
+        {...(notice !== undefined ? { notice } : {})}
+        planLimit={
+          showCodexStatus ? (
+            codexProviderApi &&
+            codexAccount.status?.state === "ready" &&
+            !codexAccount.status.login_pending &&
+            !codexAccount.busy &&
+            !codexAccount.error ? (
+              <CodexLimitMeter key={`${selectedId ?? ""}:${replyLanded}`} api={codexProviderApi} />
+            ) : undefined
+          ) : limitsApi && normalMode ? (
+            // The reading is account-wide, but a reply that landed in another chat may have moved
+            // it, so a chat switch reads again too.
+            <PlanLimitMeter api={limitsApi} refreshKey={`${selectedId ?? ""}:${replyLanded}`} />
+          ) : undefined
+        }
+      />
+    ) : null;
 
   // Ctrl+P is taken only in the chat view with no thread in front and a folder to search (the
   // Files tab's own); anywhere else the key stays the browser's or the terminal's.
@@ -10660,6 +11156,7 @@ export function App({
   const decisionLauncher =
     launcherShown && decisionApi ? (
       <DecisionLauncher
+        key={`decision-${launcherThread.scope}`}
         api={decisionApi}
         windowId={decisionWindowId}
         chat={view === "chat" ? selectedId : null}
@@ -10735,6 +11232,7 @@ export function App({
 
   const leftRail = (
     <LeftRail
+      utilities={standalone ? null : utilityMenu}
       {...(!recovery
         ? {
             currentView: view,
@@ -10763,8 +11261,8 @@ export function App({
             onNewConversation: handleNewSession,
             ...(newMenu ? { newMenu } : {}),
             newSession: {
-              disabled: sessionsBlocked,
-              ...(sessionsBlocked && view === "chat" ? { describedBy: "readiness-reason" } : {}),
+              disabled: newChatBlocked,
+              ...(newChatBlocked && view === "chat" ? { describedBy: "readiness-reason" } : {}),
             },
             routinesAttention: attentionCount(routinesSnapshot.items, appSnapshot.sessions),
             kanbanNeeds,
@@ -10774,6 +11272,8 @@ export function App({
                   bots: (
                     <BotsSection
                       tree={tree}
+                      worktrees={railCardWorktrees}
+                      providerOf={(id) => (chatUsesCodex(id) ? "codex" : "claude")}
                       read={teamVaultId === null ? "no_vault" : railBots.read}
                       nowMs={now}
                       onFold={toggleFold}
@@ -10891,7 +11391,6 @@ export function App({
             if (view === "chat" || navigate({ view: "chat" }, undefined, sidebarModalOrigin()))
               armFork(sessionId);
           },
-          onOpenTranscript: viki.actions.openTranscript,
           onCloseSession: requestClose,
         }}
         {...(organization
@@ -11317,6 +11816,7 @@ export function App({
         asking={askingSessions}
         changes={appSnapshot.kanban?.[homeVault.workspace_id] ?? 0}
         online={online}
+        heal={healFor(homeVault.workspace_id)}
         onCount={(n) => setKanbanNeeds(n ?? 0)}
       />
     ) : null;
@@ -11394,7 +11894,7 @@ export function App({
       }}
       actions={(row, now) => {
         const { card } = row.item;
-        if (card.kind !== "permission" || card.data.kind !== "tool") return undefined;
+        if (card.kind !== "permission" || !row.item.inline) return undefined;
         const sessionId = row.item.origin.session_id;
         if (sessionId === selectedId || visiblePaneChats.has(sessionId)) return undefined;
         const toolUseId = card.data.tool_use_id;
@@ -11619,10 +12119,24 @@ export function App({
   // changed list is missing keeps the "N uncommitted" line the tab falls back to.
   const vaultChanges =
     vaultWork && rails && gitObservation.state === "known" ? rails.changes : undefined;
+  // Only Git knows whether a file this chat edited is new or has since been deleted.
+  const vaultActivity = useMemo(() => {
+    const rows = vaultRows(vaultChanges, chatChangedPaths)?.rows ?? [];
+    return {
+      listed: rows.length,
+      added: rows
+        .filter(
+          (row) =>
+            row.mine &&
+            (row.change === "added" || row.change === "untracked") &&
+            /\.md$/i.test(row.path),
+        )
+        .map((row) => row.path),
+      deleted: new Set(rows.filter((row) => row.change === "deleted").map((row) => row.path)),
+    };
+  }, [vaultChanges, chatChangedPaths]);
   const vaultNotes =
-    vaultChanges !== undefined &&
-    (gitObservation.dirty ?? 0) > 0 &&
-    (vaultRows(vaultChanges, chatChangedPaths)?.rows.length ?? 0) > 0 ? (
+    vaultChanges !== undefined && (gitObservation.dirty ?? 0) > 0 && vaultActivity.listed > 0 ? (
       <VaultChanges
         changes={vaultChanges}
         dirty={gitObservation.dirty}
@@ -11677,6 +12191,13 @@ export function App({
     !botHomeShown &&
     !botPending &&
     selectedView !== undefined;
+  const botRail = railThreadId !== null || botHomeShown || botPending;
+  const workBot =
+    railThreadId === null && botViewHere
+      ? (railBotRows?.find(
+          (bot) => bot.bot_id === botViewHere.botId && bot.workspace_id === teamVaultId,
+        ) ?? botViewHere.bot)
+      : null;
   const rightRail = (
     <RightRail pinned={pinnedNeeds} about={aboutTitle}>
       <RailTabs
@@ -11721,6 +12242,7 @@ export function App({
                   {...(botsApi ? { botsApi } : {})}
                   changes={appSnapshot.kanban?.[homeVault?.workspace_id ?? ""] ?? 0}
                   online={online}
+                  heal={homeVault ? healFor(homeVault.workspace_id) : null}
                   refreshKey={botRoutineRefreshKey}
                   write={writeScope && vaultApi ? { api: vaultApi, ...writeScope } : null}
                   onWake={wakeBot}
@@ -11820,47 +12342,49 @@ export function App({
                 }
               : {})}
             agents={
-              <section
-                className="rail-agents"
-                ref={agentsList}
-                tabIndex={-1}
-                aria-label={`${identity.assistantName} and subagents`}
-              >
-                <div className="rail-agents-head">
-                  <span className="lbl">{`${identity.assistantName} and subagents`}</span>
-                  {agentsCount ? <span className="rail-agents-count">{agentsCount}</span> : null}
-                </div>
-                <AgentRuns
-                  sessions={appSnapshot.sessions}
-                  selectedId={selectedId}
-                  labelOf={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
-                  nowMs={now}
-                  reviewed={reviewedRuns}
-                  onReviewed={markReviewed}
-                  onJump={jumpToRun}
-                  {...(plainHome ? { shells: shellRows(appSnapshot.sessions) } : {})}
-                  api={subagentsApi}
-                  hideNeeds
-                  runs={runsApi}
-                  stops={stops}
-                  requests={requests}
-                  onDecide={decideRequest}
-                />
-                <details className="agents-library">
-                  <summary className="lbl">
-                    {`Library · ${agents.length} subagent${agents.length === 1 ? "" : "s"}`}
-                  </summary>
-                  <AgentsSection
-                    agents={agents}
-                    running={running}
-                    vikiOnline={online}
+              botRail ? null : (
+                <section
+                  className="rail-agents"
+                  ref={agentsList}
+                  tabIndex={-1}
+                  aria-label={`${identity.assistantName} and subagents`}
+                >
+                  <div className="rail-agents-head">
+                    <span className="lbl">{`${identity.assistantName} and subagents`}</span>
+                    {agentsCount ? <span className="rail-agents-count">{agentsCount}</span> : null}
+                  </div>
+                  <AgentRuns
+                    sessions={appSnapshot.sessions}
+                    selectedId={selectedId}
+                    labelOf={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
                     nowMs={now}
+                    reviewed={reviewedRuns}
+                    onReviewed={markReviewed}
+                    onJump={jumpToRun}
+                    {...(plainHome ? { shells: shellRows(appSnapshot.sessions) } : {})}
+                    api={subagentsApi}
+                    hideNeeds
+                    runs={runsApi}
+                    stops={stops}
+                    requests={requests}
+                    onDecide={decideRequest}
                   />
-                </details>
-              </section>
+                  <details className="agents-library">
+                    <summary className="lbl">
+                      {`Library · ${agents.length} subagent${agents.length === 1 ? "" : "s"}`}
+                    </summary>
+                    <AgentsSection
+                      agents={agents}
+                      running={running}
+                      vikiOnline={online}
+                      nowMs={now}
+                    />
+                  </details>
+                </section>
+              )
             }
             betweenChats={
-              betweenChatsApi && !recovery && !botPending ? (
+              betweenChatsApi && !recovery && !botRail ? (
                 <BetweenChats
                   api={betweenChatsApi}
                   labelOf={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
@@ -11872,7 +12396,7 @@ export function App({
               ) : null
             }
             upNext={
-              botHomeShown || botPending ? null : (
+              botRail ? null : (
                 <UpNextSection
                   routines={
                     routinesStore ? (
@@ -11896,48 +12420,125 @@ export function App({
           />
         }
         work={
-          <WorkTab
-            {...(rails && vaultSurfaces(shellSnapshot) && vaultSlots
-              ? {
-                  tiles: (
-                    <VaultTiles
-                      counts={rails.counts}
-                      {...(vaultApi && !recovery && shellSnapshot.workspaces?.chat_only === false
-                        ? {
-                            onOpen: (folder: string) =>
-                              folder === "00-inbox" && capturesApi
-                                ? openTriage()
-                                : openVault(folder),
-                          }
-                        : {})}
-                    />
-                  ),
+          botRail ? (
+            workShown && teamVaultId && (railThread || workBot?.workspace_id === teamVaultId) ? (
+              <BotWork
+                key={teamVaultId}
+                workspaceId={teamVaultId}
+                bot={workBot}
+                bots={railBotRows ?? []}
+                thread={railThread ?? null}
+                sessionId={railThread ? null : selectedId}
+                status={
+                  railThread
+                    ? railThread.phase
+                    : workBot
+                      ? botStatus(workBot, teamLive, teamVaultId).text
+                      : ""
                 }
-              : {})}
-            {...(vaultSurfaces(shellSnapshot) && vaultSlots && gitObservation.dirty !== null
-              ? { uncommitted: gitObservation.dirty }
-              : {})}
-            {...(vaultNotes ? { notes: vaultNotes } : {})}
-            {...(sharedRows.length > 0
-              ? {
-                  shared: (
-                    <SharedProjects
-                      rows={sharedRows}
-                      onOpen={(workspaceId) => openProjectsPage({ kind: "project", workspaceId })}
-                      open={foldOpen(folds, SHARED_FOLD, true)}
-                      onToggle={() => setFold(SHARED_FOLD, !foldOpen(folds, SHARED_FOLD, true))}
-                    />
-                  ),
+                titleOf={lookups.titleOf}
+                worktrees={railCardWorktrees}
+                projects={
+                  botHomeProjects ? { ...botHomeProjects, pulls: projectsSnapshot.pulls } : null
                 }
-              : {})}
-            {...(workCode ? { code: workCode } : {})}
-            {...(workPull ? { pull: workPull } : {})}
-            {...(workBranch ? { branch: workBranch } : {})}
-            {...(workTree ? { tree: workTree } : {})}
-          />
+                usage={botUsageApi}
+                cue={
+                  railThread
+                    ? `${railThread.id}:${railThread.messages.length}:${railThread.phase}`
+                    : cue
+                }
+                changes={appSnapshot.kanban?.[teamVaultId] ?? 0}
+                openChat={(id) => {
+                  if (workBot && id === workBot.chat_session_id) openBotMainChat(workBot);
+                  else if (navigate({ view: "chat" })) openSession(id, true);
+                }}
+                openWorktree={(workspaceId, worktreeId) =>
+                  openProjectsPage({ kind: "worktree", workspaceId, worktreeId })
+                }
+              />
+            ) : workShown ? (
+              <p className="rail-empty">
+                {botPending ? "Loading Bot work…" : "Bot work unavailable."}
+              </p>
+            ) : null
+          ) : (
+            <WorkTab
+              {...(rails && vaultSurfaces(shellSnapshot) && vaultSlots
+                ? {
+                    tiles: (
+                      <VaultWork
+                        name={workspaceName}
+                        git={gitObservation}
+                        nowMs={now}
+                        counts={
+                          restSnapshot.railsStatus === "error" ||
+                          rails.counts_state === "error" ||
+                          rails.counts_state === "unknown"
+                            ? null
+                            : rails.counts
+                        }
+                        additions={vaultActivity.added}
+                        deleted={vaultActivity.deleted}
+                        digest={workShown && vaultWork && selectedInVault ? selectedDigest : null}
+                        {...(vaultApi && !recovery && shellSnapshot.workspaces?.chat_only === false
+                          ? {
+                              onOpenNote: openVaultNote,
+                              onOpen: (folder: string) =>
+                                folder === "00-inbox" && capturesApi
+                                  ? openTriage()
+                                  : openVault(folder),
+                            }
+                          : {})}
+                      />
+                    ),
+                  }
+                : {})}
+              {...(vaultSurfaces(shellSnapshot) && vaultSlots && gitObservation.dirty !== null
+                ? { uncommitted: gitObservation.dirty }
+                : {})}
+              {...(vaultNotes ? { notes: vaultNotes } : {})}
+              {...(sharedRows.length > 0
+                ? {
+                    shared: (
+                      <SharedProjects
+                        rows={sharedRows}
+                        onOpen={(workspaceId) => openProjectsPage({ kind: "project", workspaceId })}
+                        open={foldOpen(folds, SHARED_FOLD, true)}
+                        onToggle={() => setFold(SHARED_FOLD, !foldOpen(folds, SHARED_FOLD, true))}
+                      />
+                    ),
+                  }
+                : {})}
+              {...(workCode ? { code: workCode } : {})}
+              {...(workPull ? { pull: workPull } : {})}
+              {...(workBranch ? { branch: workBranch } : {})}
+              {...(workTree ? { tree: workTree } : {})}
+            />
+          )
         }
         connectors={
           <ConnectorsTab
+            key={
+              selectedCodex
+                ? JSON.stringify([
+                    selectedView?.mode,
+                    selectedView?.codexHostAccess?.root,
+                    selectedView?.codexVaultAccess?.enabled,
+                  ])
+                : undefined
+            }
+            codex={selectedCodex && railThreadId === null}
+            manage={
+              selectedCodex && railThreadId === null ? (
+                <button
+                  type="button"
+                  className="btn txt sm"
+                  onClick={() => navigate({ view: "settings", page: "providers" })}
+                >
+                  {t("codex.account.manage")}
+                </button>
+              ) : null
+            }
             active={rightRailPanel === "connectors"}
             subject={railSubject(selectedId, botHere?.botId ?? null, railThreadId)}
             inventoryApi={inventoryApi}
@@ -12029,8 +12630,8 @@ export function App({
                         : {})}
                       onOpenSkills={openSkills}
                       onOpenMemory={(ref) => {
-                        if (botMemoryVaultId !== null)
-                          viki.actions.openBotMemory(botMemoryVaultId, ref);
+                        if (botMemoryVaultId !== null && botViewId !== null)
+                          setMemoryReader({ workspaceId: botMemoryVaultId, botId: botViewId, ref });
                       }}
                       onVaultRead={() => void restStore.refreshRails()}
                     />
@@ -12083,7 +12684,9 @@ export function App({
       <BotHuesContext.Provider value={botHueControls}>{node}</BotHuesContext.Provider>
     );
     return shellApi ? (
-      <FolderPickerProvider api={shellApi}>{withHues}</FolderPickerProvider>
+      <VaultSwitchBlocked.Provider value={blockUnload}>
+        <FolderPickerProvider api={shellApi}>{withHues}</FolderPickerProvider>
+      </VaultSwitchBlocked.Provider>
     ) : (
       withHues
     );
@@ -12138,7 +12741,7 @@ export function App({
     online &&
     checkerVaults.has(lineScope.workspaceId) ? (
       <CardCheckRunner
-        key={lineScope.workspaceId}
+        key={`check-${lineScope.workspaceId}`}
         api={vaultApi}
         workspaceId={lineScope.workspaceId}
         botsApi={botsApi}
@@ -12177,6 +12780,34 @@ export function App({
       />
     ) : null;
 
+  // The window-side card healer, beside the starter on the same condition: a stopped card's one
+  // retry, then its delivery to the Ops Bot; it hands its heal view to Kanban, the badge and Home.
+  const cardHealRunner =
+    (autoIds.size > 0 || autoVault) &&
+    lineScope &&
+    vaultApi &&
+    activeVault?.kind === "vault" &&
+    !codeActive &&
+    botsApi &&
+    botsAvailable &&
+    profileLaunchApi &&
+    cardLineApi &&
+    online ? (
+      <CardHealRunner
+        key={`heal-${lineScope.workspaceId}`}
+        api={vaultApi}
+        workspaceId={lineScope.workspaceId}
+        botsApi={botsApi}
+        changes={appSnapshot.kanban?.[lineScope.workspaceId] ?? 0}
+        online={online}
+        autoIds={autoIds}
+        autoVault={autoVault}
+        retry={launchCardRetry}
+        ops={launchCardOps}
+        onHeal={setHeal}
+      />
+    ) : null;
+
   if (view !== "chat")
     return withFolderPicker(
       <IdentityContext.Provider value={identity}>
@@ -12196,7 +12827,7 @@ export function App({
           view={
             <>
               {appReadiness}
-              {railWidthReview}
+              {railSaveNotice}
               {lateFailureNotice}
               {renderView()}
             </>
@@ -12223,6 +12854,7 @@ export function App({
         {decisionLauncher}
         {cardCheckRunner}
         {cardStartRunner}
+        {cardHealRunner}
       </IdentityContext.Provider>,
     );
 
@@ -12268,14 +12900,14 @@ export function App({
     tabs.length > 0 &&
     !archiveOpen &&
     (shownSideTab !== null ||
-      (selectedId !== null && tabs.some((tab) => tab.session_id === selectedId)));
+      (selectedTab !== null && tabs.some((tab) => tab.session_id === selectedTab)));
   const stripInHeader = tabsAsTitle || visibleMultiPanes;
   const sessionTabs = (
     <TabStrip
       files={panes.layout.files}
       preview={panes.layout.preview}
       sessions={tabs}
-      selectedId={shownSideTab ?? selectedId}
+      selectedId={shownSideTab ?? selectedTab}
       onSelect={showChat}
       onClose={closeChatTab}
       onKeep={keepFileTab}
@@ -12336,46 +12968,125 @@ export function App({
   // The search button: the panel sits above the pane tree, not per pane, so the one-pane
   // header and the focused pane's header pass it to headerTrail below; the archive header gets
   // its own HeaderTrail.
-  const toolsToggle: ToolsToggle | undefined =
-    archives && assets
-      ? {
-          open: toolsOpen,
-          panelId: toolsPanelId,
-          onToggle: () => setToolsOpen((open) => !open),
-          buttonRef: toolsButton,
-        }
-      : undefined;
-  /** The header's running-agents pill and mode chip for `id`'s own session (a bound chat locks
-   * the chip), plus the ⋯ menu when `id` is the selected chat and the search button when `tools`
-   * is given (only the one-pane header passes it). Called for every pane, selected or not, so the
-   * pointerdown that activates an unfocused pane never unmounts the pill or chip before its click
-   * lands — only the ⋯ menu, which only the selected chat gets, comes and goes. */
-  function headerTrail(id: string | null, selected: boolean, tools?: ToolsToggle): ReactNode {
+  const toolsToggle: ToolsToggle | undefined = !recovery
+    ? {
+        open: toolsOpen,
+        historyOnly: !archives || !assets,
+        panelId: toolsPanelId,
+        onToggle: () => setToolsOpen((open) => !open),
+        buttonRef: toolsButton,
+      }
+    : undefined;
+  /** Keep each pane's controls mounted as it gains focus. */
+  function headerTrail(id: string | null, draftKey: string, tools?: ToolsToggle): ReactNode {
     const binding = id === null ? undefined : bindings.get(id);
     const trailView = id === null ? undefined : appSnapshot.sessions[id];
+    const codex = id === null ? agentDrafts.agent(draftKey) === "codex" : chatUsesCodex(id);
+    const place = chatPlace(id ?? draftKey);
+    const inProject = place?.kind === "main" || place?.kind === "worktree";
+    const root = roots.roots.get(id ?? draftKey);
+    const writableVault = writeScope !== null && !inProject && !root;
+    const draft = id === null && mintedRef.current.has(draftKey) && (!codex || codexWorkspaceReady);
+    const projectAvailable = root
+      ? [root.workspace_id, ...(root.additional_workspace_ids ?? [])].every((workspaceId) =>
+          codeFolders.some((folder) => folder.workspace_id === workspaceId && shareable(folder)),
+        )
+      : false;
+    const projectDraft =
+      draft && inProject && projectAvailable && !root?.additional_workspace_ids?.length;
+    const vaultPolicy =
+      draft &&
+      !root &&
+      activeVault?.persistent &&
+      activeVault.root_available &&
+      !shellSnapshot.workspaces?.chat_only &&
+      activeVault.bootstrap !== "pending"
+        ? activeVault.policy
+        : null;
+    const vaultAccess = trailView?.codexVaultAccess;
+    const hostAccess = trailView?.codexHostAccess;
+    const kind =
+      vaultAccess || vaultPolicy === "protected"
+        ? "vault"
+        : (hostAccess && (!root || projectAvailable || hostAccess.root)) ||
+            projectDraft ||
+            vaultPolicy === "ordinary"
+          ? "host"
+          : undefined;
+    const controlKey = draft ? draftKey : id;
+    const hostRoot = hostAccess?.root;
+    const accessEnabled = kind === "vault" ? Boolean(vaultAccess?.enabled) : Boolean(hostRoot);
+    const mode = trailView?.mode;
+    const preference =
+      draft && (!codex || shellSnapshot.settings?.sources["chat.default_mode"] === "setting")
+        ? effectiveSettings?.["chat.default_mode"]
+        : undefined;
+    const choice = mode || (draft && agentDrafts.modes.get(draftKey)) || preference;
+    const selectedMode: ModeChoice =
+      choice === "plan" || choice === "acceptEdits" || choice === "auto" ? choice : "default";
+    const notesMissing =
+      writableVault &&
+      !vaultAccess &&
+      !hostRoot &&
+      !!trailView?.info &&
+      !trailView.info.vault_edits &&
+      trailView.info.mode === "read-only";
+    const editable =
+      kind === "vault"
+        ? accessEnabled
+        : Boolean(
+            (inProject && projectAvailable) ||
+              writableVault ||
+              (!root && mode === "workspace-write"),
+          );
+    const codexAccess = notesMissing
+      ? "vault-edits-unavailable"
+      : editable
+        ? "vault-edits"
+        : "read-only";
+    const codexMode = codex && (kind !== undefined || codexAccess === "vault-edits");
     return (
       <HeaderTrail
         running={id === null ? 0 : (runningBySession.get(id) ?? 0)}
         onShowRuns={showRuns}
-        mode={trailView?.mode ?? ""}
-        modeLocked={binding !== undefined && binding !== "unbound"}
+        mode={codexMode || (!codex && draft) ? selectedMode : codex ? "" : (mode ?? "")}
+        modeLocked={
+          (binding !== undefined && binding !== "unbound") ||
+          (codexMode &&
+            (appSnapshot.status !== "open" ||
+              codexAccessPending.has(id ?? draftKey) ||
+              (id !== null && (!trailView?.synced || trailView.closed)) ||
+              trailView?.turns.at(-1)?.status === "running"))
+        }
+        codexAccess={codex ? codexAccess : undefined}
+        codexAccessControl={
+          codex && kind && controlKey !== null
+            ? {
+                kind,
+                enabled: accessEnabled,
+                ...(hostRoot ? { root: hostRoot } : {}),
+                disabled:
+                  appSnapshot.status !== "open" ||
+                  codexAccessPending.has(controlKey) ||
+                  (id !== null && (!trailView?.synced || trailView.closed)) ||
+                  (kind === "host" && !accessEnabled && selectedMode === "plan") ||
+                  (!accessEnabled && trailView?.turns.at(-1)?.status === "running"),
+                onChange: (allow) => void changeChatPermission(controlKey, draft, { kind, allow }),
+              }
+            : undefined
+        }
         onMode={(mode) => {
-          if (id !== null) void viki.actions.setMode(id, mode);
+          if (draft || codexMode)
+            void changeChatPermission(id ?? draftKey, draft, { kind: "mode", mode });
+          else if (id !== null) void viki.actions.setMode(id, mode);
         }}
         {...(tools ? { tools } : {})}
       >
-        <ChatPlaceChip place={chatPlace(id)} />
-        {selected ? (
-          <HeaderMenu
-            others={appSnapshot.others}
-            ownLive={otherLiveTitles()}
-            onWrapUp={handleWrapUp}
-          />
-        ) : null}
+        <ChatPlaceChip place={place} />
       </HeaderTrail>
     );
   }
-  const headerActions = <>{headerTrail(selectedId, true, toolsToggle)}</>;
+  const headerActions = <>{headerTrail(selectedId, newEditorId, toolsToggle)}</>;
   const chatMessages = (
     <IdentityContext.Provider value={archiveOpen || staleWindow ? identity : chatIdentity}>
       {archiveOpen ? (
@@ -12479,15 +13190,6 @@ export function App({
         activeId={codeActive ? activeWorkspaceId : null}
         request={request}
         onQuote={(quote) => quotePane(tab, quote, request)}
-        onOpenInEditor={(workspaceId, ref, line) => {
-          if (
-            fileRequests.current.get(tab) === request &&
-            admittedCodeRequest(request, currentFileApi.current) &&
-            workspaceId === request.folder.workspace_id &&
-            ref === request.path
-          )
-            viki.actions.openCode(workspaceId, ref, line);
-        }}
         onClose={() => closeChatTab(tab)}
         fontSize={codeFontPx}
         lineWrap={effectiveSettings?.["workbench.line_wrap"] === true}
@@ -12713,6 +13415,11 @@ export function App({
     const editorKey = key;
     const editor = editorSnapshot.editors[key];
     const forkArmed = id === forkArmedFrom && key === forkEditorId;
+    const switchDraft = id && !forkArmed ? nextAgents.get(id) : undefined;
+    const switchingTo = switchDraft?.agent;
+    const preferenceKey = switchDraft?.key ?? key;
+    const agent = switchingTo ?? (id ? chatAgentOf(id) : agentDrafts.agent(editorKey));
+    const codex = agent === "codex";
     // The same bound/unbound/unknown read `headerTrail`'s `modeLocked` uses, and the value
     // SessionMediaComposer's own model-chip gating reads below. A profile chat steers like any
     // chat whose Claude Code version has recorded steer evidence; elsewhere the server answers
@@ -12727,12 +13434,43 @@ export function App({
       ? sessionLabel(id, restSnapshot.sessions, metadata.sessions)
       : "Untitled session";
     const runningComposer = selectedView?.turns.at(-1)?.status === "running";
-    const composerActivity = activityFor(selectedView);
+    const composerActivity = activityFor(selectedView, codex);
     const lastPrompt = selectedView ? lastUserText(selectedView) : "";
-    const commands = selectedView?.info ? menuCommands(selectedView.info.commands) : [];
+    // Until Send opens the destination, the selected session still belongs to the source.
+    const commands =
+      !switchingTo && selectedView?.info ? menuCommands(selectedView.info.commands) : [];
     const hasHistoryTurn = selectedView?.turns.some((turn) => turn.history) ?? false;
     const resumedHere = selectedView?.turns.some((turn) => !turn.history) ?? false;
     const excerptParts = excerptsByEditor[key] ?? [];
+    const hasImages = Boolean(editor?.attachments.length);
+    const continuationBlocked = selectedView
+      ? switchBlocked(selectedView, switchPlace(selectedView))
+      : undefined;
+    const switchBlockedReason = switchingTo
+      ? codexAccessPending.has(key)
+        ? t("codex.access.change_pending")
+        : hasImages || excerptParts.length || editor?.text.startsWith("/")
+          ? t("chat.agent.text_only")
+          : continuationBlocked
+      : undefined;
+    const codexBlocked = codex ? codexSendBlocked(preferenceKey, hasImages) : undefined;
+    const {
+      models: codexModels,
+      model: codexModel,
+      effort: codexEffort,
+      efforts: codexEfforts,
+      defaultEffort: codexDefaultEffort,
+    } = codexChoices(
+      switchingTo ? undefined : selectedView,
+      agentDrafts.codex.get(preferenceKey),
+      codexAccount.status?.models ?? [],
+    );
+    const draftAgentChoice = id === null && mintedRef.current.has(editorKey) && !forkArmed;
+    const showAgentControl =
+      codexWorkspaceReady &&
+      (binding === "unbound" || (id !== null && chatUsesCodex(id))) &&
+      !forkArmed &&
+      (draftAgentChoice || (id !== null && selectedView?.synced && !selectedView.closed));
     const paneRefusal = sendRefusals[key] ?? null;
     const owner = `${region}:${key}`;
     // Shell can mount its new slot before its measured-mode report reaches App.
@@ -12771,7 +13509,7 @@ export function App({
     return (
       <IdentityContext.Provider value={focused ? chatIdentity : id ? identityFor(id) : identity}>
         {hasHistoryTurn ? <HistoryNote resumed={resumedHere} /> : null}
-        {focused && profileLaunchApi && selectedId && !forkArmed ? (
+        {!(id && chatUsesCodex(id)) && focused && profileLaunchApi && selectedId && !forkArmed ? (
           <ProfileSessionReview
             api={profileLaunchApi}
             sessionId={selectedId}
@@ -12791,7 +13529,7 @@ export function App({
             <button
               type="button"
               className="btn txt sm"
-              onClick={() => restoreText(editor?.text ?? "", editor?.attachments)}
+              onClick={() => restoreText(editor?.text ?? "", editor?.attachments, agent)}
             >
               Open in a new message box
             </button>
@@ -12812,7 +13550,8 @@ export function App({
               onClick={() => {
                 setSendRefusals((current) => ({ ...current, [key]: null }));
                 prestarts.current.get(key)?.refresh();
-                viki.actions.newSession(key);
+                if (codex) startCodexChat(key);
+                else viki.actions.newSession(key);
               }}
             >
               {t("llm.reopen")}
@@ -12821,6 +13560,31 @@ export function App({
         )}
         {focused ? <HandsFreeNotice key="voice-notice" handsFree={paneHandsFree} /> : null}
         {focused ? <HandsFreeStrip key="voice-strip" handsFree={paneHandsFree} /> : null}
+        {codex && codexAccount.status?.state !== "ready" && (
+          <div className="history-note">
+            <CodexAccountMessage account={codexAccount} />
+            <CodexAccountControls account={codexAccount} />
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => navigate({ view: "settings", page: "providers" })}
+            >
+              {t("settings.tab.providers")}
+            </button>
+          </div>
+        )}
+        {codex && hasImages && (
+          <div className="history-note" role="status">
+            {t("codex.send.text_only")}
+            <button
+              type="button"
+              className="btn txt sm"
+              onClick={() => editors.attach(editorKey, [])}
+            >
+              {t("codex.send.remove_media")}
+            </button>
+          </div>
+        )}
         {botTaskTarget ? (
           <BotTaskSplit
             text={editor?.text ?? ""}
@@ -12871,18 +13635,83 @@ export function App({
             onOpen={(sessionId) => openSession(sessionId, true)}
           />
         ) : null}
+        {switchingTo && (
+          <div className="agent-switch-note" role="status">
+            {switchBlockedReason ?? tf("chat.agent.next", { agent: agentLabel(switchingTo) })}
+          </div>
+        )}
         <SessionMediaComposer
-          sessionId={selectedId}
-          sessionView={selectedView}
-          binding={binding}
-          newChat={mintedRef.current.has(editorKey)}
+          sessionId={switchingTo ? null : selectedId}
+          preferenceKey={preferenceKey}
+          sessionView={switchingTo ? undefined : selectedView}
+          binding={switchingTo ? "unbound" : binding}
+          newChat={Boolean(switchingTo) || mintedRef.current.has(editorKey)}
           prefsApi={sessionPrefsApi}
           modelCatalog={prestartModels}
           refreshKey={shellSnapshot.settings?.revision ?? null}
           actions={viki.actions}
           prestarts={prestarts}
-          accounts={extraAccounts(shellSnapshot.capabilities)}
+          picks={picks}
+          accounts={switchingTo ? [] : extraAccounts(shellSnapshot.capabilities)}
           api={assets}
+          textOnly={codex || Boolean(switchingTo)}
+          {...(switchingTo
+            ? { placeholder: tf("chat.agent.message", { assistant: identity.assistantName }) }
+            : codex
+              ? {
+                  placeholder: tf("codex.message.placeholder", {
+                    assistant: identity.assistantName,
+                  }),
+                }
+              : {})}
+          {...(showAgentControl
+            ? {
+                agentControl: (
+                  <AgentChip
+                    agent={agent}
+                    draft={draftAgentChoice}
+                    carriesContext={Boolean(selectedView)}
+                    disabled={Boolean(
+                      editor?.submitting || editor?.pendingCommand || switching.has(editorKey),
+                    )}
+                    {...(!switchingTo && continuationBlocked ? { continuationBlocked } : {})}
+                    onChoose={(agent) => {
+                      if (id === null) chooseDraftAgent(editorKey, agent);
+                      else continueWithAgent(id, agent);
+                    }}
+                  />
+                ),
+              }
+            : {})}
+          {...(codex
+            ? {
+                codex: {
+                  model: codexModel,
+                  effort: codexEffort,
+                  efforts: codexEfforts,
+                  defaultEffort: codexDefaultEffort,
+                  models: [
+                    ...(id === null || switchingTo || !codexModel
+                      ? [{ value: "", label: t("codex.model.default"), description: "" }]
+                      : []),
+                    ...codexModels,
+                  ],
+                  onDraftModel: (value: string) => {
+                    if (sendingKeys.current.has(editorKey)) return;
+                    const option = codexModelOption(codexModels, value);
+                    agentDrafts.model(
+                      preferenceKey,
+                      value || null,
+                      option?.reasoning_efforts ?? [],
+                    );
+                  },
+                  onDraftEffort: (value: string) => {
+                    if (sendingKeys.current.has(editorKey)) return;
+                    agentDrafts.effort(preferenceKey, value);
+                  },
+                },
+              }
+            : {})}
           focused={captureFocused}
           dictationAllowed={!archivingNow.current.has(editorKey) && !launcherPanelOpen}
           handsFree={paneHandsFree.bridge}
@@ -12901,16 +13730,31 @@ export function App({
             : {})}
           attachments={editor?.attachments ?? []}
           onAttachments={(attachments) => editors.attach(editorKey, attachments)}
-          destinationLabel={(connections) =>
-            selectedId
-              ? `Claude${selectedView?.info?.model ? ` · ${modelLabel(selectedView.info.model, null, connections, t("profiles.model.connected"))}` : ""} · "${headerTitle}"`
-              : "Claude · New conversation"
+          destinationLabel={(connections) => {
+            if (switchingTo) return agentLabel(switchingTo);
+            return codex
+              ? [
+                  agentLabel("codex"),
+                  codexModels.find((item) => item.value === codexModel)?.label ?? codexModel,
+                  selectedId ? headerTitle : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : selectedId
+                ? `Claude${selectedView?.info?.model ? ` · ${modelLabel(selectedView.info.model, null, connections, t("profiles.model.connected"))}` : ""} · "${headerTitle}"`
+                : "Claude · New conversation";
+          }}
+          blockedReason={
+            switchBlockedReason ??
+            codexBlocked ??
+            composerBlockedReason(editor) ??
+            (splitRunning || switching.has(editorKey) ? "Sending…" : undefined)
           }
-          blockedReason={composerBlockedReason(editor) ?? (splitRunning ? "Sending…" : undefined)}
           key={editorKey}
           running={runningComposer}
-          steer={Boolean(selectedId) && !forkArmed}
+          steer={Boolean(selectedId) && !forkArmed && !switchingTo}
           activity={composerActivity}
+          quietWhenIdle={!selectedView && binding === "unbound"}
           editorKey={editorKey}
           value={editor?.text ?? ""}
           onEdit={(text, start, end) => editors.edit(editorKey, text, start, end)}
@@ -12918,13 +13762,15 @@ export function App({
           onSelection={(start, end) => editors.setSelection(editorKey, start, end)}
           submitDisabled={Boolean(
             modelReviewRequired ||
+              switchBlockedReason ||
+              codexBlocked ||
               splitRunning ||
               editor?.submitting ||
               editor?.pendingCommand ||
               editor?.conflictRevision != null,
           )}
           onSend={(text) => handleSend(text, editorKey, selectedId)}
-          {...(vaultKnowledgeApi && writeScope
+          {...(!switchingTo && !codex && vaultKnowledgeApi && writeScope
             ? { keepInVault: { api: vaultKnowledgeApi, ...writeScope } }
             : {})}
           onStop={() => {
@@ -12935,12 +13781,32 @@ export function App({
           {...(excerpts && activeWorkspaceId
             ? {
                 excerpts: excerptParts,
+                excerptAgent: switchingTo ? null : agent,
                 onExcerptsChange: (parts) => setEditorExcerpts(editorKey, parts),
                 excerptApi: excerpts,
                 excerptWorkspaceId: activeWorkspaceId,
               }
             : {})}
-          {...(inventoryApi && mcpServersApi
+          {...(!switchingTo && codex && inventoryApi && selectedId
+            ? {
+                mcpControl: (
+                  <button
+                    type="button"
+                    className="model-chip"
+                    aria-label="MCP servers"
+                    title="MCP servers"
+                    onClick={() => {
+                      selectRightRail("connectors");
+                      if (layout.rightDocked) setRightRailRequest((n) => n + 1);
+                      else setDrawer("right");
+                    }}
+                  >
+                    MCP
+                  </button>
+                ),
+              }
+            : {})}
+          {...(!switchingTo && !codex && inventoryApi && mcpServersApi
             ? {
                 mcpControl: (
                   <McpServersButton
@@ -12960,14 +13826,15 @@ export function App({
                 },
               }
             : {})}
-          {...(selectedId && selectedView && selectedView.contextPercent !== null
+          {...(!switchingTo && selectedId && selectedView && selectedView.contextPercent !== null
             ? {
                 contextControl: (
                   <ContextMeter
                     key={selectedId}
                     percent={selectedView.contextPercent}
                     sessionId={selectedId}
-                    {...(contextApi
+                    provider={codex ? "codex" : "claude"}
+                    {...(!codex && contextApi
                       ? { api: contextApi, onOpenPage: () => navigate({ view: "context" }) }
                       : {})}
                   />
@@ -12975,75 +13842,81 @@ export function App({
               }
             : {})}
         />
-        <div className="draft-status jp" role="status">
-          {editor?.dispatchRefusal
-            ? dispatchRefusalCopy(editor.dispatchRefusal)
-            : editor?.status === "saved"
-              ? "Draft saved"
-              : editor?.status === "saving"
-                ? "Saving draft…"
-                : editor?.status === "conflict"
-                  ? "The draft changed in another window. Review the saved draft."
-                  : editor?.status === "unavailable"
-                    ? editor.error === "attachment_unavailable"
-                      ? "Can't save the draft. The attached image is no longer on this PC. Remove the attachment or replace the image."
-                      : "Can't save the draft. The text stays in this window."
-                    : "Loading draft…"}
-          {editor?.status === "unavailable" &&
-          !editor.pendingCommand &&
-          editor.conflictRevision === null ? (
-            <button
-              type="button"
-              className="btn txt sm"
-              onClick={() => void editors.flush(editorKey)}
-            >
-              Retry save
-            </button>
-          ) : null}
-          {editor?.pendingCommand ? (
-            <button
-              type="button"
-              className="btn txt sm"
-              onClick={() => void editors.recoverPending(editorKey)}
-            >
-              Check send result
-            </button>
-          ) : null}
-          {editor?.pendingCommand && !editor.submitting && !editor.lastReceipt ? (
-            <button
-              type="button"
-              className="btn txt sm"
-              onClick={() => void editors.retryPending(editorKey)}
-            >
-              Recheck the same send's receipt
-            </button>
-          ) : null}
-          {editor?.conflictRevision != null ? (
-            <button
-              type="button"
-              className="btn txt sm"
-              onClick={() => void editors.reviewConflict(editorKey)}
-            >
-              Review the saved draft
-            </button>
-          ) : null}
-          {editor?.lastReceipt ? <p>{commandState(editor.lastReceipt)}</p> : null}
-          {editor?.acceptedUncleared ? (
-            <>
-              <p>
-                Check the send history, then tidy up the message box. The text also remains in the
-                send history.
-              </p>
+        {editor &&
+        (editor.dispatchRefusal ||
+          editor.status === "conflict" ||
+          editor.status === "unavailable" ||
+          editor.pendingCommand ||
+          editor.conflictRevision != null ||
+          editor.acceptedUncleared ||
+          editor.lastReceipt?.state === "unknown" ||
+          editor.lastReceipt?.state === "not_dispatched") ? (
+          <div className="draft-status jp" role="status">
+            {editor.dispatchRefusal
+              ? dispatchRefusalCopy(editor.dispatchRefusal)
+              : editor.status === "conflict"
+                ? "This message changed in another window."
+                : editor.status === "unavailable"
+                  ? editor.error === "attachment_unavailable"
+                    ? "Attachment unavailable. Remove or replace it."
+                    : "Could not save this message. Your text is still here."
+                  : null}
+            {editor?.status === "unavailable" &&
+            !editor.pendingCommand &&
+            editor.conflictRevision === null ? (
               <button
                 type="button"
                 className="btn txt sm"
-                onClick={() => editors.releaseAccepted(editorKey)}
+                onClick={() => void editors.flush(editorKey)}
               >
-                Checked the record · Continue editing
+                Retry save
               </button>
-            </>
-          ) : null}
-        </div>
+            ) : null}
+            {editor?.pendingCommand ? (
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => void editors.recoverPending(editorKey)}
+              >
+                Check send result
+              </button>
+            ) : null}
+            {editor?.pendingCommand && !editor.submitting && !editor.lastReceipt ? (
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => void editors.retryPending(editorKey)}
+              >
+                Recheck the same send's receipt
+              </button>
+            ) : null}
+            {editor?.conflictRevision != null ? (
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => void editors.reviewConflict(editorKey)}
+              >
+                Review the saved draft
+              </button>
+            ) : null}
+            {editor?.lastReceipt ? <p>{commandState(editor.lastReceipt)}</p> : null}
+            {editor?.acceptedUncleared ? (
+              <>
+                <p>
+                  Check the send history, then tidy up the message box. The text also remains in the
+                  send history.
+                </p>
+                <button
+                  type="button"
+                  className="btn txt sm"
+                  onClick={() => editors.releaseAccepted(editorKey)}
+                >
+                  Checked the record · Continue editing
+                </button>
+              </>
+            ) : null}
+          </div>
+        ) : null}
         {editor?.conflictDraft ? (
           <div className="draft-conflict jp">
             <p>Saved draft</p>
@@ -13059,54 +13932,16 @@ export function App({
               type="button"
               className="btn txt sm"
               onClick={() => {
-                restoreText(editor.conflictDraft?.text ?? "", editor.conflictDraft?.attachments);
+                restoreText(
+                  editor.conflictDraft?.text ?? "",
+                  editor.conflictDraft?.attachments,
+                  agent,
+                );
               }}
             >
               Open the saved text in another message box
             </button>
           </div>
-        ) : null}
-        {focused ? (
-          <DraftRecovery
-            key="draft-recovery"
-            api={durable}
-            onRestore={restoreText}
-            onCommandState={settleExcerpts}
-          />
-        ) : null}
-        {focused &&
-        Object.values(editorSnapshot.editors).some(
-          (entry) => entry.key !== editorKey && (entry.text || entry.attachments.length > 0),
-        ) ? (
-          <details className="local-drafts jp">
-            <summary>Other drafts in this window</summary>
-            <ul>
-              {Object.values(editorSnapshot.editors)
-                .filter(
-                  (entry) =>
-                    entry.key !== editorKey && (entry.text || entry.attachments.length > 0),
-                )
-                .map((entry) => (
-                  <li key={entry.key}>
-                    <button
-                      type="button"
-                      className="btn txt sm"
-                      onClick={() => {
-                        setForkArmedFrom(null);
-                        if (appSnapshot.sessions[entry.key]) select(entry.key);
-                        else {
-                          setNewEditorId(entry.key);
-                          select(null);
-                        }
-                      }}
-                    >
-                      Draft {entry.key.slice(0, 8)} ·{" "}
-                      {entry.status === "saved" ? "saved" : "unsaved"}
-                    </button>
-                  </li>
-                ))}
-            </ul>
-          </details>
         ) : null}
       </IdentityContext.Provider>
     );
@@ -13120,14 +13955,16 @@ export function App({
     const group = all[index];
     if (group && kindOf(group) === "file") return filePaneSlots(group, label);
     const focused = groupId === (panes.layout.focusedChat ?? panes.layout.focused);
-    const id = all[index]?.active ?? null;
+    const activeTab = all[index]?.active ?? null;
+    const draft = activeTab !== null && panes.layout.drafts?.[activeTab] ? activeTab : null;
+    const id = draft ? null : activeTab;
     if (group && id !== null && fileOf(panes.layout.files, id))
       return fileTabSlots(group, label, focused);
     if (group && id !== null && isTerminalTab(id)) return terminalPaneSlots(group, label, focused);
     if (group && id !== null && isThreadTab(id)) return threadPaneSlots(group, label, focused);
     const paneView = id === null ? undefined : appSnapshot.sessions[id];
     const key =
-      id === forkArmedFrom && forkEditorId ? forkEditorId : (id ?? emptyPaneEditor(groupId));
+      id === forkArmedFrom && forkEditorId ? forkEditorId : (activeTab ?? emptyPaneEditor(groupId));
     const paneComposer =
       id === null || paneView || (focused && key === editorKey)
         ? renderComposer(
@@ -13140,7 +13977,7 @@ export function App({
         : null;
     let messages: ReactNode;
     if (focused) messages = chatMessages;
-    else if (id === null) messages = <EmptyState />;
+    else if (id === null) messages = <EmptyState tabId={draft} />;
     else if (paneView)
       messages = (
         <IdentityContext.Provider value={identityFor(id)}>
@@ -13175,7 +14012,7 @@ export function App({
                 files={panes.layout.files}
                 preview={panes.layout.preview}
                 sessions={(all[index]?.tabs ?? []).filter(tabDrawn).map(tabRow)}
-                selectedId={selectedId}
+                selectedId={selectedTab}
                 onSelect={showChat}
                 onClose={closeChatTab}
                 onKeep={keepFileTab}
@@ -13186,7 +14023,7 @@ export function App({
                 folderOf={tabFolderOf}
                 asTitle
                 paneLabel={label}
-                activeId={id}
+                activeId={activeTab}
               />
             }
           />
@@ -13202,7 +14039,7 @@ export function App({
               Stop
             </button>
           ) : null}
-          {headerTrail(id, focused, focused ? toolsToggle : undefined)}
+          {headerTrail(id, key, focused ? toolsToggle : undefined)}
           {focused && botChat?.sessionId === id ? (
             <BotChatBar
               bot={botChat.bot}
@@ -13226,6 +14063,7 @@ export function App({
         railWidths={railWidths}
         onRailWidthCommit={commitRailWidth}
         onRightCollapsedChange={setRightRailCollapsed}
+        rightRailRequest={rightRailRequest}
         rails={{ drawer, onClose: () => setDrawer(null) }}
         topBar={topBar}
         leftRail={leftRail}
@@ -13263,7 +14101,9 @@ export function App({
           <>
             {backTarget.context ? renderBack(goBack) : null}
             {organization && tabs.length > 0 && !stripInHeader ? sessionTabs : null}
-            {archives && assets ? (
+            <ReconnectBanner status={appSnapshot.status} everOpen={everOpenRef.current} />
+            <VaultBanner others={appSnapshot.others} />
+            {!recovery ? (
               <section
                 className="conversation-tools"
                 id={toolsPanelId}
@@ -13283,9 +14123,23 @@ export function App({
                   toolsButton.current?.focus();
                 }}
               >
+                {!archiveOpen ? (
+                  <DraftRecovery
+                    key="draft-recovery"
+                    api={durable}
+                    onRestore={(text, sourceKey, attachments) =>
+                      restoreText(
+                        text,
+                        attachments,
+                        agentDrafts.codex.has(sourceKey) ? "codex" : chatAgentOf(sourceKey),
+                      )
+                    }
+                    onCommandState={settleExcerpts}
+                  />
+                ) : null}
                 {selectedView && !archiveOpen ? (
                   <>
-                    {conversationSearch ? (
+                    {!selectedCodex && conversationSearch ? (
                       <RevisionSearch
                         key={selectedView.sessionId}
                         api={conversationSearch}
@@ -13337,21 +14191,23 @@ export function App({
                     ) : null}
                   </>
                 ) : null}
-                <ArchiveTools
-                  api={archives}
-                  assets={assets}
-                  archive={
-                    selectedView && selectedTurns.size
-                      ? selectedArchive(selectedView, selectedTurns, headerTitle)
-                      : undefined
-                  }
-                  onImport={setArchiveOpen}
-                  recordMissing={selectedView?.historyError === "transcript_missing"}
-                />
+                {archives && assets && (
+                  <ArchiveTools
+                    api={archives}
+                    assets={assets}
+                    archive={
+                      selectedView && selectedTurns.size
+                        ? selectedArchive(selectedView, selectedTurns, headerTitle)
+                        : undefined
+                    }
+                    onImport={setArchiveOpen}
+                    recordMissing={selectedView?.historyError === "transcript_missing"}
+                  />
+                )}
               </section>
             ) : null}
             {appReadiness}
-            {railWidthReview}
+            {railSaveNotice}
             {lateFailureNotice}
             {tabWindowNote ? (
               <div className="readiness-banner">
@@ -13373,10 +14229,10 @@ export function App({
                 </button>
               </div>
             ) : null}
-            <ReconnectBanner status={appSnapshot.status} everOpen={everOpenRef.current} />
-            <VaultBanner others={appSnapshot.others} />
-            <ChatOnlyBanner snapshot={shellSnapshot} onCommand={onCommand} />
-            <ReadinessBanner snapshot={shellSnapshot} onCommand={onCommand} />
+            <div className="chat-setup-notices">
+              <ChatOnlyBanner snapshot={shellSnapshot} onCommand={onCommand} />
+              {!selectedCodex && <ReadinessBanner snapshot={shellSnapshot} onCommand={onCommand} />}
+            </div>
             {agentChangesApi ? (
               <AgentChanges
                 api={agentChangesApi}
@@ -13441,15 +14297,6 @@ export function App({
                 activeId={codeActive ? activeWorkspaceId : null}
                 request={codeRequest}
                 onQuote={(quote) => quoteSidebar(quote, codeRequest)}
-                onOpenInEditor={(workspaceId, ref, line) => {
-                  if (
-                    currentCodeRequest.current === codeRequest &&
-                    admittedCodeRequest(codeRequest) &&
-                    workspaceId === codeRequest.folder.workspace_id &&
-                    ref === codeRequest.path
-                  )
-                    viki.actions.openCode(workspaceId, ref, line);
-                }}
                 onClose={closeCodePreview}
                 fontSize={
                   typeof codeFontSize === "number" &&
@@ -13480,6 +14327,23 @@ export function App({
       {decisionLauncher}
       {cardCheckRunner}
       {cardStartRunner}
+      {cardHealRunner}
+      {memoryReader &&
+      botViewHere &&
+      botMemoryApi &&
+      memoryReader.workspaceId === botMemoryVaultId &&
+      memoryReader.botId === botViewId &&
+      botMemoryKept === "app" ? (
+        <BotMemoryDialog
+          api={botMemoryApi}
+          workspaceId={memoryReader.workspaceId}
+          bot={{ bot_id: memoryReader.botId, name: botViewName }}
+          kept="app"
+          initialRef={memoryReader.ref}
+          onOpenUrl={viki.actions.openUrl}
+          onClose={() => setMemoryReader(null)}
+        />
+      ) : null}
     </IdentityContext.Provider>
   );
 

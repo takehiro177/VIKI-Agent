@@ -1,13 +1,12 @@
 # Security and privacy
 
-VIKI Agent serves its window from a local loopback address. By default, it starts the installed
-Claude Code CLI on the sign-in Claude Code is set up with, such as your Claude plan or an API
-key. An explicit custom model connection uses VIKI's local gateway to send inference to the
-endpoint you choose.
+VIKI Agent serves its window from a local loopback address. Ordinary chats can use the
+installed Claude Code or Codex CLI. Claude Code uses its own sign-in or a custom model
+connection through VIKI's local gateway. Codex uses a separate sign-in in the app's Codex profile.
 
 > [!IMPORTANT]
-> Claude Code can send prompts, tool results and other conversation data to its provider as part
-> of a chat. Review what you send and which files you let its tools read.
+> The CLI you choose can send prompts, tool results and other conversation data to its
+> provider. Review what you send and which files you let its tools read.
 
 VIKI Agent is independent and is not affiliated with or endorsed by Anthropic.
 **Settings › Diagnostics and About** and the **Your data and privacy** topic in **Help** list
@@ -20,18 +19,76 @@ completes in Claude Code's flow. VIKI does not open Claude Code's credential fil
 copy of your sign-in. Its billing check reads Claude Code's settings files and keeps only the
 names of settings that would bill another account.
 
-Chats VIKI starts on its own, routines and Bot threads run Claude Code on your sign-in the same
-way a chat you start does, so they count against your plan or bill the account your Claude
-Code uses. Anthropic's
+Chats VIKI starts on its own, routines and Bot threads run Claude Code. They count against your
+plan or bill the account your Claude Code uses. Anthropic's
 [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says the
 advertised usage limits for Pro, Max and Ultra plans "assume ordinary, individual usage of
 Claude Code and the Agent SDK". Anthropic sets how a Claude plan may be used with other
 applications and can change it; an API key, a cloud provider or your own model connection is
 billed by usage instead of drawing on plan limits.
 
-To keep chats on your Claude subscription, turn off **Let Claude Code use its other sign-in
-methods** in **Settings › Chat**: a chat then does not start when Claude Code is set up to bill
-another account. See [Configuration](configuration.md#claude-code-environment).
+To keep Claude Code chats on your Claude subscription, turn off **Let Claude Code use its
+other sign-in methods** in **Settings › Chat**. A Claude Code chat refuses to start if its
+settings would bill another account. See [Configuration](configuration.md#claude-code-environment).
+
+## Codex sign-in and chats
+
+Under **Settings › Providers › Codex**, select **Sign in with ChatGPT** to open Codex's sign-in
+in your browser. Codex manages that sign-in and its chat history in a private profile under
+VIKI Agent's data folder. Reopening a Codex chat uses its existing thread.
+
+Codex sends the conversation and the results of its tools to the provider it signs in to.
+By default, VIKI asks Codex to run commands with network access off and declines requests for elevated
+permissions. On start and resume, VIKI asks Codex to check the working folder's applicable
+`AGENTS.md` instructions. VIKI keeps the local Codex project configuration untrusted.
+If signing in again fails, VIKI shows a sign-in error. **Ready** can still refer to the previous account.
+
+Codex uses the mode chosen in **Settings › Chat › Default mode**. Without an explicit app
+setting it starts in **Manual**. Claude Code's local permission settings do not select a
+Codex mode. VIKI saves the choice with the chat. A mode change ends the current process
+between turns and clears any host access approval.
+
+In an ordinary vault with note editing enabled, **Accept edits** and **Auto** allow Markdown
+note creation and exact text replacements through VIKI. Hidden paths, `SKILL.md`, `memory/`
+and `system/memory/` require review. **Manual** requires **Allow once** for every edit.
+VIKI checks the registration, write policy and expected file hash or absence before saving.
+The shell stays read-only. Edits to shared projects from these chats need separate review.
+A skill save can create missing folders for `.agents/skills/<name>/SKILL.md`. Use
+**Draft in vault** on a Markdown block to review and save it in the note editor yourself.
+
+A new chat in a registered protected vault starts **Read-only**. **Allow vault edits**
+opts that chat into native file changes. VIKI checks the registration, physical identity and
+policy revision. Clearing the checkbox stops the current turn and revokes access. VIKI's
+note editor and publication services still refuse to write to protected vaults.
+
+In a trusted project, a ready worktree or an opted-in protected vault, **Manual** keeps
+the shell read-only. Review the file paths and full proposal in the chat before choosing
+**Allow once** or **Deny**. The approval receipt keeps the target and decision. Codex
+maintains its own history. **Accept edits** and **Auto** both use the same Codex sandbox.
+The approved folder and the trusted folders selected for the chat can receive changes.
+VIKI rechecks the selection before dispatch. Temporary write roots are excluded and network
+access for commands is off. Codex makes these changes directly outside VIKI's note journal.
+**Plan** disables edits, the note tool and host approval.
+
+**Ask for host access** lets Codex request approval for a command in a registered ordinary vault,
+trusted project or ready worktree. VIKI confirms the folder and its trust and asks Codex to use
+the existing sandbox with the user as the reviewer. The chat shows the exact command and its
+working folder. Codex can run an approved command outside the sandbox with the file, network and
+local service access of your OS account, including access beyond the starting folder. Codex's
+managed restrictions still apply.
+
+VIKI supplies its reviewed vault edit tool and its capability only in restricted vault mode.
+Clear **Ask for host access** to close the runtime and cancel pending approvals. Completed actions keep
+their effects. Reopening a closed chat uses the restricted defaults until you enable host
+approvals again. [Codex app-server approvals](https://learn.chatgpt.com/docs/app-server#approvals)
+
+Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
+Your next **Send** shares up to six completed exchanges with the other provider. Each message
+is limited to 1,600 characters. This text may contain private information from earlier replies.
+VIKI quotes it as background in the new provider's first request. The provider's history may
+retain it. VIKI leaves out tool events, reasoning blocks, images and attached vault excerpts.
+A reply can still quote a note. Choose **New chat** to send a message without sharing earlier
+exchanges.
 
 ## Custom model connections
 
@@ -361,18 +418,14 @@ outside terminal window, is removed: no route, module or process start for it ex
 See [Using VIKI Agent](using-the-app.md#terminals) for what a tab's state mark means and how to start
 one.
 
-### Open in VS Code for a worktree
+### Files and transcripts
 
-The window's **Open in VS Code** on a worktree page sends the `open.code` event with the project's id
-and the worktree's id and an empty path. The server opens a folder only when all of these hold:
-
-- the project passes the same trusted-folder check as a terminal start;
-- the worktree belongs to that project and is ready;
-- the worktree is not a Bot's: a worktree a Bot made (its `origin` is `bot`) and a Bot's worktree in any state are both refused, so the Bot worktree area stays closed;
-- the folder resolves to a directory with no link or junction in its path.
-
-Otherwise nothing opens and no reply is sent. A request with a worktree id and a non-empty path opens nothing.
-The status bar's Git chip reads your vault only, never a project folder.
+Use the project and worktree views to inspect changes in the app. Read a conversation
+from its history or use **Find, select and export** to save a copy. Older windows may send
+requests to open a vault, worktree, Bot memory or transcript in an external editor. The server
+ignores those requests. The Git chip in the status bar reports the repository containing the
+vault. A note's history requires a Git repository rooted at the vault itself. If the vault is a
+subfolder of a larger project, the note inspector leaves that project's commits out.
 
 ### GitHub issues and pull requests
 
@@ -1148,9 +1201,11 @@ window says:
   claimed chat doesn't start, the window takes the claim back at once, but only while its session
   never prepared. The worktree stays, so the card counts as never started. A prepared session's
   run is kept and still counts, so your **Stop** stays sticky.
+- **Delivering to Ops:** `POST /api/v2/kanban/{vault_id}/ops` takes the window token only and
+  claims a task run for the Ops Bot on a stuck card (see [The card healer](#the-card-healer)).
 - **What the window asks again:** it asks again, with the same session id, after `auto_held`,
   `auto_full`, `card_held`, `card_busy`, `tasks_full`, `overloaded` (other card requests in
-  flight), the four profile-check codes above (so a fixed Bot's card starts by itself), `card_cleaning` (the card's earlier worktree is still being cleaned up), `limit` (VIKI
+  flight), the four profile-check codes above (so a fixed Bot's card starts by itself), `card_cleaning` (the card's earlier worktree is still being cleaned up), `vault_unavailable` (the server could not read the card just then), `limit` (VIKI
   Agent keeps at most 32 worktrees, until you remove one), `folder_busy` (VIKI Agent is busy
   with the project for another task), a Bot with no room for another task chat or blocked sessions, and an
   answer that did not arrive. It tries those cards again on each new Kanban read, and about a
@@ -1180,6 +1235,50 @@ window says:
   or vault switch does.
 - **Label:** "Started by itself" on the card comes from server memory only, so it ends with an app
   restart.
+
+#### The card healer
+
+While a VIKI Agent window is open, the window can retry a stopped card once and hand a stuck card
+to the Ops Bot. The scope is the card starter's: a plain card needs its vault out of
+`bots.manual_vaults` (on by default), and a code card needs its project in `bots.auto_projects`.
+Both are fresh card starts in a new session, as an automatic first start is, and not a respawn or a
+resent turn. Like Start, both take the window token only, and the server decides every time.
+
+- **The retry:** `CardLine.start(retry=True)` is a keyed automatic Start (`auto` and the retry
+  key, else `invalid_body`) of a `todo` or `working` card. `_require_retry` reads the card's newest
+  run that is not a Bot-thread run: none is `card_changed`; a live one is `card_held`; one that
+  ended after a turn its owner stopped is `owner_stopped`; one that ended less than `RETRY_WAIT_S`
+  (60 seconds) before now is `retry_early`. A retry key whose session a `card_runs` row or a
+  prepared session already holds is `retry_used`, unless it replays its own live, never-prepared
+  claim. Then the keyed Start's `auto_budget` applies. The dry run takes no `retry`.
+- **The Ops route:** `POST /api/v2/kanban/{vault_id}/ops` takes the window token only and the body
+  `{ref, bot_id, session_id, ops_key}`. It claims a task run for the Ops Bot under
+  `keyed_session(vault id, ref, ops key)` (any other session id is `invalid_body`), on a card in
+  any status: it makes no status check. Its scope is `kanban.work_card`'s read of the card: a code
+  card's project must be in `bots.auto_projects`, and a plain card, or one that cannot be read, needs its vault
+  out of `bots.manual_vaults`. It adds `ops_busy` (the Bot has a live task run), `ops_capped`
+  (`MAX_OPS_RUNS_DAY`, 6 task runs started in the last 24 hours), `ops_given` (a run or prepared
+  session already holds the key's session), `auto_full` (the cap of 2) and `auto_held` to the
+  refusals. It has no start budget, so a card that spent its 8 starts is still Ops's to unstick.
+  The card is remembered as started by itself, so **Stop all** interrupts the Ops run
+  (`stop_auto`). Its claimed task row is what lets the Ops session open the card's Bot worktree
+  when the card has one; a code card that never started has no copy, so the run is in the vault and
+  no worktree is made. When the hold or the Stop-all count moved since the admission, the delivery
+  gives its claim back as `unclaim` does.
+- **The window decides:** which trouble a card has, and so which key and text, is the window's
+  reading of the card. The server doesn't read the card's trouble, only its scope.
+- **The owner's stop is final:** a retry (`owner_stopped`, 409) and an Ops delivery refuse a card
+  whose newest non-thread run, for Ops of a Bot other than Ops, ended after its owner stopped it.
+  The server reads that from the run's session's newest `bot_episodes` row
+  (`bot_episodes.owner_stopped`): `cancelled` is a stop, and a Bot whose history was pruned past
+  the run counts as stopped. The recorder writes a turn cut by a `requested` close as `cancelled`.
+  `rows_for_bot` sends the same fact as `stopped`, so the window agrees. Nothing is written to the
+  card, so the rule holds after a restart.
+- **The claim timer:** a task run bound to a session that starts no turn within `CLAIM_START_S`
+  ends, as a claim does (`card_run`, a fresh task bind that is not a replay), so a window that
+  claimed a card and never opened its chat leaves a stopped card the retry can take.
+- **Not the card's text:** the healer writes no card. Ops's one move is its own, in the vault, under
+  the vault's permission rules and the card-run fence.
 
 #### Worker chats
 
@@ -1596,10 +1695,9 @@ Claude Code's effective settings.
   change) for the earlier notes; its **View memory** opens the file dialog. The
   **Memory** button in a Bot chat's Home header opens the same dialog when the
   active vault's policy matches the Bot's. The dialog lists exact paths; **Open in Vault** (only
-  for vault-kept memory), **Open in VS Code**, **Edit**, **Refresh memory** and **Close** act on
+  for vault-kept memory), **Edit**, **Refresh memory** and **Close** act on
   that list. It marks an incomplete list and file or title details it could not read.
-- **Editing:** **Open in VS Code** hands the file to VS Code, which edits it directly. **Save** in
-  the dialog's in-app editor writes nothing: it prepares an unsent request, appended to the chat's
+- **Editing** uses the in-app editor. When you select **Save**, it prepares an unsent request, appended to the chat's
   unsent draft or as a new task thread's draft. It is never sent for you, and the write fence
   refuses the Bot's own file-writing tools in that folder.
 - **Location and exports:** memory records are vault notes and go with vault backups; earlier

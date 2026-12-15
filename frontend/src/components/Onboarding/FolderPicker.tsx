@@ -3,7 +3,7 @@
  * per `api` instance and hands the result down through context, so every `PathForm` that opts
  * into a Browse… button shares one status read instead of one each; unavailable with a null
  * reason until that read settles, or if it fails. `useFolderPicker` is the hook a field reads:
- * `null` outside a provider (the field then stays input-only), otherwise the live status plus
+ * `null` outside a provider (the selected folder remains read-only), otherwise the live status plus
  * `pick`, a thin call-through to `ShellApi.pickFolders` with `(title, multiple)` swapped to put
  * the commonly-passed title first. `pickerReasonText` turns the status's `reason` into the
  * catalog sentence explaining why the picker is not available.

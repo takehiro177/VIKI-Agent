@@ -1,0 +1,1343 @@
+"""The Codex adapter over VIKI's in-process replay pipe, without a provider account."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+import pytest
+
+from viki_agent import protection, winproc
+from viki_agent.drivers.base import PermissionAnswer, StartError, SteerDriver, SteerRefused
+from viki_agent.drivers.codex.driver import CodexDriver, history_events
+from viki_agent.drivers.codex.transport import (
+    MIN_VERSION,
+    CodexRPC,
+    CodexRPCError,
+    find_cli,
+    list_models,
+    read_account,
+)
+from viki_agent.events import (
+    ContextUpdated,
+    Error,
+    Event,
+    PermissionRequested,
+    RequestAnswered,
+    RequestCancelled,
+    SteerEnded,
+    TextDelta,
+    TextDone,
+    ThinkingDelta,
+    ThinkingDone,
+    ToolDone,
+    ToolStarted,
+    TurnDone,
+)
+from viki_agent.turn_input import TurnInput
+
+from replay import Entry, FakeChild, FakeSpawner, Frame, expect, out
+
+HANG_GUARD_S = 30
+THREAD = "018d1234-7777-7999-8aaa-123456789012"
+TURN = "018d1234-7777-7999-8aaa-123456789013"
+HOST_POLICY = {
+    "granular": {
+        "sandbox_approval": True,
+        "rules": True,
+        "skill_approval": False,
+        "request_permissions": False,
+        "mcp_elicitations": False,
+    }
+}
+
+
+def _spawn(monkeypatch: pytest.MonkeyPatch, script: list[Entry], root: Path) -> FakeSpawner:
+    spawner = FakeSpawner(script)
+    private_parent = root / "data"
+    protection.create_private_directory(private_parent)
+
+    async def start(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str]) -> FakeChild:
+        assert list(argv) == [str(root / "codex.exe"), "app-server"]
+        assert cwd == private_parent
+        assert env["CODEX_HOME"] == str(private_parent / "codex")
+        assert "VIKI_AGENT_KEY" not in env
+        assert "OPENAI_API_KEY" not in {name.upper() for name in env}
+        assert "CODEX_ACCESS_TOKEN" not in {name.upper() for name in env}
+        protection.require_private_directory(private_parent / "codex")
+        return await spawner(argv, cwd, env)
+
+    monkeypatch.setenv("VIKI_AGENT_KEY", "inherited-test-key")
+    monkeypatch.setenv("openai_api_key", "inherited-test-key")
+    monkeypatch.setenv("CODEX_ACCESS_TOKEN", "inherited-test-key")
+    monkeypatch.setenv("CODEX_HOME", str(root / "ignored"))
+    monkeypatch.setattr(winproc, "spawn", start)
+    return spawner
+
+
+def _reply(id: int, result: Frame) -> Entry:
+    return out({"id": id, "result": result})
+
+
+def _call(id: int, method: str) -> Entry:
+    return expect({"id": id, "method": method})
+
+
+def _notify(method: str, **params: object) -> Entry:
+    return out({"method": method, "params": params})
+
+
+def _hello(root: Path, version: str = MIN_VERSION) -> list[Entry]:
+    return [
+        _call(1, "initialize"),
+        _reply(
+            1,
+            {
+                "userAgent": f"viki-agent/{version} (synthetic)",
+                "codexHome": str(root / "data" / "codex"),
+            },
+        ),
+        expect({"method": "initialized"}),
+    ]
+
+
+def _setup(root: Path) -> list[Entry]:
+    return [
+        *_hello(root),
+        _call(2, "account/read"),
+        _reply(2, {"account": {"type": "chatgpt"}, "requiresOpenaiAuth": True}),
+        _call(3, "model/list"),
+        _reply(3, {"data": [{"model": "gpt-x"}, {"model": "gpt-y"}], "nextCursor": None}),
+    ]
+
+
+def _start_result(cwd: Path, sandbox: Frame | None = None) -> Frame:
+    return {
+        "thread": {"id": THREAD, "cwd": str(cwd)},
+        "cwd": str(cwd),
+        "model": "gpt-x",
+        "sandbox": {"type": "readOnly", "networkAccess": False} if sandbox is None else sandbox,
+        "approvalPolicy": "never",
+    }
+
+
+def _command_request(cwd: Path, request_id: str = "command", **overrides: object) -> Entry:
+    return out(
+        {
+            "id": request_id,
+            "method": "item/commandExecution/requestApproval",
+            "params": {
+                "threadId": THREAD,
+                "turnId": TURN,
+                "itemId": "native-command",
+                "kind": "command",
+                "command": "docker version",
+                "cwd": str(cwd),
+                **overrides,
+            },
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "allow,keep_scope,changed",
+    [(True, True, False), (False, True, False), (True, False, False), (True, True, True)],
+)
+async def test_manual_codex_edits_are_reviewed_once_in_the_authorized_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow: bool, keep_scope: bool, changed: bool
+) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    report = {**_start_result(root), "approvalPolicy": "on-request", "approvalsReviewer": "user"}
+
+    def change(key: str, path: Path) -> Entry:
+        return _notify(
+            "item/started",
+            threadId=THREAD,
+            turnId=TURN,
+            item={
+                "id": key,
+                "type": "fileChange",
+                "status": "inProgress",
+                "changes": [{"path": str(path), "kind": {"type": "add"}, "diff": "+New text"}],
+            },
+        )
+
+    def ask(key: str, **extra: object) -> Entry:
+        return out(
+            {
+                "id": key,
+                "method": "item/fileChange/requestApproval",
+                "params": {"itemId": key, "threadId": THREAD, "turnId": TURN, **extra},
+            }
+        )
+
+    decision = "accept" if allow and keep_scope and not changed else "decline"
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, report),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _reply(5, {"turn": {"id": TURN}}),
+            ask("unknown"),
+            expect({"id": "unknown", "result": {"decision": "decline"}}),
+            change("outside", tmp_path / "other.md"),
+            ask("outside"),
+            expect({"id": "outside", "result": {"decision": "decline"}}),
+            change("broad", root / "ok.md"),
+            ask("broad", grantRoot=str(tmp_path)),
+            expect({"id": "broad", "result": {"decision": "decline"}}),
+            change("inside", root / "notes.md"),
+            ask("inside"),
+            expect({"id": "inside", "result": {"decision": decision}}),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        ],
+        tmp_path,
+    )
+    trusted = True
+
+    async def check_scope() -> None:
+        if not trusted:
+            raise StartError("bad_request", "Changed project")
+
+    cards: list[PermissionRequested] = []
+    waiting, done = asyncio.Event(), asyncio.Event()
+
+    def emit(event: Event) -> None:
+        if isinstance(event, PermissionRequested):
+            cards.append(event)
+            waiting.set()
+        if isinstance(event, TurnDone):
+            done.set()
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        root,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=emit,
+        writable=True,
+        vault_mode="default",
+        check_roots=check_scope,
+    )
+    try:
+        assert (await driver.open()).mode == "default"
+        await driver.send("Edit the note")
+        await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
+        (card,) = cards
+        assert "notes.md" in card.summary and "+New text" not in card.summary
+        assert (
+            card.file_change and "notes.md" in card.file_change and "+New text" in card.file_change
+        )
+        if changed:
+            (root / "notes.md").write_text("Someone else's note", encoding="utf-8")
+        trusted = keep_scope
+        assert driver.respond(card.tool_use_id, PermissionAnswer(allow=allow))
+        assert not driver.respond(card.tool_use_id, PermissionAnswer(allow=True))
+        await asyncio.wait_for(done.wait(), HANG_GUARD_S)
+        assert not driver.pending()
+    finally:
+        await driver.close()
+
+
+@pytest.mark.parametrize("mode", ["plan", "auto", "acceptEdits"])
+async def test_native_codex_project_mode_and_additional_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    root, extra = tmp_path / "main folder", tmp_path / "共有プロジェクト"
+    root.mkdir()
+    extra.mkdir()
+    sandbox: Frame = (
+        {"type": "readOnly", "networkAccess": False}
+        if mode == "plan"
+        else {
+            "type": "workspaceWrite",
+            "writableRoots": [str(extra)],
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+            "networkAccess": False,
+        }
+    )
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(root, sandbox)),
+            _call(5, "turn/start"),
+            _reply(5, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        root,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=lambda _event: None,
+        writable=True,
+        vault_mode=mode,
+        additional_roots=(str(extra),),
+    )
+    try:
+        assert (await driver.open()).mode == mode
+        await driver.send("Check the other folder")
+        seen = spawner.children[0].process.replayer.seen
+        assert seen[5]["params"]["sandboxPolicy"] == sandbox
+        config = seen[4]["params"]["config"]["sandbox_workspace_write"]
+        assert config["writable_roots"] == ([] if mode == "plan" else [str(extra)])
+        assert ("windows" in seen[4]["params"]["config"]) == (sys.platform == "win32")
+        assert seen[5]["params"]["sandboxPolicy"]["networkAccess"] is False
+    finally:
+        await driver.close()
+
+
+def test_reviewed_edits_are_bounded_by_native_roots_on_every_platform(tmp_path: Path) -> None:
+    root = tmp_path / "Project with spaces"
+    shared = tmp_path / "共有"
+    root.mkdir()
+    shared.mkdir()
+    driver = CodexDriver(
+        tmp_path / "codex",
+        root,
+        home=tmp_path / "profile",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=lambda _event: None,
+        writable=True,
+        vault_mode="default",
+        additional_roots=(str(shared),),
+    )
+    original = shared / "original.md"
+    original.write_text("Only one name", encoding="utf-8")
+    (root / "alias.md").hardlink_to(original)
+    for name in ("alias.md", str(shared)):
+        assert (
+            driver._edit_preview([{"kind": {"type": "update"}, "path": name, "diff": "+draft"}])
+            is None
+        )
+    for name in ("work.md", str(shared / "予定.md")):
+        assert driver._edit_preview([{"kind": {"type": "add"}, "path": name, "diff": "+draft"}])
+    for name in (
+        "../outside.md",
+        str(tmp_path / "sibling.md"),
+        ".git/config",
+        ".codex/config.toml",
+    ):
+        assert (
+            driver._edit_preview(
+                [
+                    {
+                        "kind": {"type": "update", "move_path": name},
+                        "path": "work.md",
+                        "diff": "+draft",
+                    }
+                ]
+            )
+            is None
+        )
+    if sys.platform != "win32":
+        link = root / "linked"
+        link.symlink_to(tmp_path, target_is_directory=True)
+        assert (
+            driver._edit_preview(
+                [{"kind": {"type": "add"}, "path": "linked/note.md", "diff": "+draft"}]
+            )
+            is None
+        )
+    else:
+        assert (
+            driver._edit_preview(
+                [{"kind": {"type": "add"}, "path": "file.txt:stream", "diff": "+draft"}]
+            )
+            is None
+        )
+
+
+async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        *_setup(tmp_path),
+        _call(4, "thread/start"),
+        _reply(4, _start_result(tmp_path)),
+        _call(5, "turn/start"),
+        _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+        _notify(
+            "item/agentMessage/delta", threadId="elsewhere", turnId=TURN, itemId="a", delta="wrong"
+        ),
+        _notify("item/agentMessage/delta", threadId=THREAD, turnId=TURN, itemId="a", delta="Hi"),
+        _notify(
+            "item/completed",
+            threadId=THREAD,
+            turnId=TURN,
+            item={"type": "agentMessage", "id": "a", "text": "Hi there"},
+        ),
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        _reply(5, {"turn": {"id": TURN}}),
+        _call(6, "turn/start"),
+        # A delayed final notification for the first reply must not register the next one.
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "interrupted"}),
+        _notify("turn/completed", threadId=THREAD, turn={"id": "second", "status": "completed"}),
+        _reply(6, {"turn": {"id": "second"}}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    (tmp_path / "AGENTS.md").write_text("Synthetic workspace guidance", encoding="utf-8")
+    saved: list[str] = []
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model="gpt-x",
+        thread_id=None,
+        save_thread=saved.append,
+        emit=events.append,
+    )
+    try:
+        started = await driver.open()
+        assert started.model == "gpt-x"
+        assert saved == []  # The CLI's new thread is not yet materialized.
+        await driver.send("hello")
+        assert saved == [THREAD]
+        assert not driver.busy
+        assert events[0] == TextDelta(block_id="a", text="Hi")
+        assert events[1] == TextDone(block_id="a", text="Hi there")
+        assert isinstance(events[2], TurnDone) and events[2].status == "success"
+        with pytest.raises(StartError):
+            await driver.set_model("invented-model")
+        await driver.set_model("gpt-y")
+        await driver.send("continue")
+        assert isinstance(events[-1], TurnDone) and events[-1].status == "success"
+    finally:
+        await driver.close()
+    child = spawner.children[0]
+    seen = child.process.replayer.seen
+    assert seen[4]["params"]["sandbox"] == "read-only"
+    guidance = seen[4]["params"]["developerInstructions"]
+    assert "VIKI" in guidance and "AGENTS.md" in guidance
+    assert "Synthetic workspace guidance" not in guidance
+    assert seen[5]["params"]["input"] == [{"type": "text", "text": "hello"}]
+    assert seen[4]["params"]["config"]["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
+    assert seen[4]["params"]["config"]["features"]["hooks"] is False
+    if sys.platform == "win32":
+        assert seen[4]["params"]["config"]["windows"] == {"sandbox": "unelevated"}
+        assert seen[4]["params"]["config"]["features"]["prefer_mxc"] is True
+    assert seen[5]["params"]["model"] == "gpt-x"
+    assert seen[5]["params"]["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+    assert seen[6]["params"]["model"] == "gpt-y"
+    assert child.released and not child.killed
+
+
+async def test_codex_resume_checks_native_folder_before_it_can_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    different = tmp_path / "other"
+    different.mkdir()
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/read"),
+            _reply(4, {"thread": {"id": THREAD, "cwd": str(different)}}),
+        ],
+        tmp_path,
+    )
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD,
+        save_thread=lambda _id: pytest.fail("should not write"),
+        emit=lambda _event: None,
+    )
+    with pytest.raises(StartError, match="different folder"):
+        await driver.open()
+    child = spawner.children[0]
+    assert child.process.replayer.seen[-1]["method"] == "thread/read"
+    assert child.released
+
+
+async def test_codex_context_uses_latest_sample_and_preserves_unknown_on_resume(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def usage(turn_id: str, last: Frame, window: int | None, thread: str = THREAD) -> Entry:
+        return _notify(
+            "thread/tokenUsage/updated",
+            threadId=thread,
+            turnId=turn_id,
+            tokenUsage={
+                "last": last,
+                "total": {"totalTokens": 500_000},
+                "modelContextWindow": window,
+            },
+        )
+
+    def start(turn_id: str) -> Entry:
+        return _notify("turn/started", threadId=THREAD, turn={"id": turn_id})
+
+    def done(turn_id: str) -> Entry:
+        return _notify(
+            "turn/completed", threadId=THREAD, turn={"id": turn_id, "status": "completed"}
+        )
+
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/read"),
+            _reply(4, {"thread": {"id": THREAD, "cwd": str(tmp_path)}}),
+            _call(5, "thread/resume"),
+            usage("earlier", {"totalTokens": 37_000}, 100_000),
+            _reply(5, _start_result(tmp_path)),
+            _call(6, "turn/start"),
+            start(TURN),
+            usage(TURN, {"totalTokens": 20_000}, 100_000, thread="other"),
+            usage("earlier", {"totalTokens": 20_000}, 100_000),
+            usage(TURN, {}, 100_000),
+            usage(TURN, {"totalTokens": 12_000}, None),
+            done(TURN),
+            _reply(6, {"turn": {"id": TURN}}),
+            _call(7, "turn/start"),
+            start("second"),
+            usage("second", {"totalTokens": 0}, 100_000),
+            done("second"),
+            usage("second", {"totalTokens": 101_000}, 100_000),
+            _reply(7, {"turn": {"id": "second"}}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD,
+        save_thread=lambda _: pytest.fail("should not rebind"),
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        assert events == [ContextUpdated(context_percent=37)]
+        await driver.send("Check the file")
+        await driver.send("Continue")
+    finally:
+        await driver.close()
+    assert [event.context_percent for event in events if isinstance(event, ContextUpdated)] == [
+        37,
+        0,
+        100,
+    ]
+    assert [event.context_percent for event in events if isinstance(event, TurnDone)] == [None, 0]
+
+
+async def test_codex_shows_file_targets_and_native_limit_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    edit = {
+        "type": "fileChange",
+        "id": "change",
+        "status": "declined",
+        "changes": [{"path": "note.md", "kind": {"type": "update"}, "diff": "synthetic"}],
+    }
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(tmp_path)),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _notify("item/completed", threadId=THREAD, turnId=TURN, item=edit),
+            _notify(
+                "turn/completed",
+                threadId=THREAD,
+                turn={
+                    "id": TURN,
+                    "status": "failed",
+                    "error": {
+                        "codexErrorInfo": "usageLimitExceeded",
+                        "message": "raw provider detail",
+                    },
+                },
+            ),
+            _reply(5, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: None,
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        await driver.send("Update the note")
+    finally:
+        await driver.close()
+    start, done, turn, error = events
+    assert isinstance(start, ToolStarted) and start.row.rest == "note.md"
+    assert (
+        isinstance(done, ToolDone) and done.is_error and done.preview == "update note.md\nsynthetic"
+    )
+    assert isinstance(turn, TurnDone) and turn.status == "error"
+    assert (
+        isinstance(error, Error)
+        and error.message == "This Codex account has reached its usage limit."
+    )
+    history = history_events([{"id": TURN, "status": "failed", "items": [edit]}])
+    assert history[1:3] == [start, done]
+
+
+async def test_codex_never_resumes_a_missing_saved_thread_as_new(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/read"),
+            out({"id": 4, "error": {"code": -32600, "message": "provider detail"}}),
+        ],
+        tmp_path,
+    )
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD,
+        save_thread=lambda _id: pytest.fail("should not replace"),
+        emit=lambda _event: None,
+    )
+    with pytest.raises(StartError) as raised:
+        await driver.open()
+    assert raised.value.code == "transcript_missing"
+    assert "provider detail" not in raised.value.message
+    assert spawner.children[0].process.replayer.seen[-1]["method"] == "thread/read"
+
+
+@pytest.mark.parametrize(
+    "scenario", ["unrestricted", "vault_write", "outside_project", "missing_shared_folder"]
+)
+async def test_codex_refuses_an_unsafe_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scenario: str
+) -> None:
+    sandbox = (
+        {"type": "dangerFullAccess"}
+        if scenario == "unrestricted"
+        else {
+            "type": "workspaceWrite",
+            "writableRoots": [str(tmp_path.parent)] if scenario == "outside_project" else [],
+            "networkAccess": False,
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+        }
+    )
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(tmp_path, sandbox)),
+        ],
+        tmp_path,
+    )
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: pytest.fail("should not write"),
+        emit=lambda _: None,
+        writable=scenario in ("outside_project", "missing_shared_folder"),
+        additional_roots=(str(tmp_path / "extra"),) if scenario == "missing_shared_folder" else (),
+    )
+    with pytest.raises(StartError, match="permissions"):
+        await driver.open()
+    assert spawner.children[0].released
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("writableRoots", None),
+        ("networkAccess", True),
+        ("excludeTmpdirEnvVar", False),
+        ("excludeSlashTmp", False),
+    ],
+)
+async def test_codex_refuses_to_resume_protected_vault_with_wider_permissions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str, value: object
+) -> None:
+    policy: Frame = {
+        "type": "workspaceWrite",
+        "writableRoots": [],
+        "networkAccess": False,
+        "excludeTmpdirEnvVar": True,
+        "excludeSlashTmp": True,
+    }
+    policy[field] = [str(tmp_path.parent)] if field == "writableRoots" else value
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/read"),
+            _reply(4, {"thread": {"id": THREAD, "cwd": str(tmp_path)}}),
+            _call(5, "thread/resume"),
+            _reply(5, _start_result(tmp_path, policy)),
+        ],
+        tmp_path,
+    )
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD,
+        save_thread=lambda _id: pytest.fail("must keep the original binding"),
+        emit=lambda _: None,
+        check_vault=lambda: None,
+    )
+    with pytest.raises(StartError, match="permissions"):
+        await driver.open()
+    assert spawner.children[0].released
+
+
+async def test_codex_steers_the_current_turn_even_when_completion_beats_the_receipt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        *_setup(tmp_path),
+        _call(4, "thread/start"),
+        _reply(4, _start_result(tmp_path)),
+        _call(5, "turn/start"),
+        _reply(5, {"turn": {"id": TURN}}),
+        _call(6, "turn/steer"),
+        out({"id": 6, "error": {"code": -32602, "message": "refused"}}),
+        _call(7, "turn/steer"),
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        _reply(7, {"turnId": TURN}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=events.append,
+    )
+    assert isinstance(driver, SteerDriver)
+    try:
+        await driver.open()
+        await driver.send("Review the plan")
+        with pytest.raises(SteerRefused):
+            await driver.steer(TurnInput("Rejected"), "first")
+        assert driver.busy and driver.alive
+        await driver.steer(TurnInput("Check the dates too"), "second")
+        assert events[-2] == SteerEnded(steer_id="second", outcome="started")
+        assert isinstance(events[-1], TurnDone)
+        assert not driver.busy
+        with pytest.raises(SteerRefused):
+            await driver.steer(TurnInput("Too late"), "third")
+    finally:
+        await driver.close()
+    calls = spawner.children[0].process.replayer.seen
+    assert calls[7]["params"] == {
+        "threadId": THREAD,
+        "expectedTurnId": TURN,
+        "input": [{"type": "text", "text": "Check the dates too"}],
+    }
+
+
+async def test_codex_stops_by_native_turn_id_and_declines_escalation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    permissions = {
+        "type": "workspaceWrite",
+        "writableRoots": [],
+        "networkAccess": False,
+        "excludeTmpdirEnvVar": True,
+        "excludeSlashTmp": True,
+    }
+    script = [
+        *_setup(tmp_path),
+        _call(4, "thread/start"),
+        _reply(4, _start_result(tmp_path, permissions)),
+        _call(5, "turn/start"),
+        _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+        _notify(
+            "item/reasoning/summaryTextDelta",
+            threadId=THREAD,
+            turnId=TURN,
+            itemId="reason",
+            summaryIndex=0,
+            delta="Check the folder first.",
+        ),
+        _command_request(tmp_path, "req"),
+        expect({"id": "req", "result": {"decision": "decline"}}),
+        _reply(5, {"turn": {"id": TURN}}),
+        _call(6, "turn/interrupt"),
+        _reply(6, {}),
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "interrupted"}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=events.append,
+        writable=True,
+    )
+    try:
+        await driver.open()
+        await driver.send("check the folder")
+        await driver.interrupt()
+        assert driver.alive
+        assert not driver.busy
+        assert events[-2] == ThinkingDone(
+            block_id="reason", text="Check the folder first.", duration_ms=None
+        )
+        assert isinstance(events[-1], TurnDone) and events[-1].status == "cancelled"
+    finally:
+        await driver.close()
+    seen = spawner.children[0].process.replayer.seen
+    assert seen[5]["params"]["sandboxPolicy"] == permissions
+    assert seen[5]["params"]["approvalPolicy"] == "never"
+    assert "capabilities" not in seen[0]["params"]
+    assert seen[6]["result"] == {"decision": "decline"}
+    assert seen[7]["params"] == {"threadId": THREAD, "turnId": TURN}
+
+
+@pytest.mark.parametrize("allow,scope_kept", [(True, True), (False, True), (True, False)])
+async def test_codex_host_decision_checks_scope_and_replies_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow: bool, scope_kept: bool
+) -> None:
+    root = tmp_path / "workspace"
+    cwd = root / "nested"
+    cwd.mkdir(parents=True)
+    accepted = allow and scope_kept
+    reported = {**_start_result(root), "approvalPolicy": HOST_POLICY, "approvalsReviewer": "user"}
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, reported),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _command_request(cwd, "wrong-turn", turnId="earlier-turn"),
+            expect({"id": "wrong-turn", "result": {"decision": "decline"}}),
+            _command_request(tmp_path, "outside-root"),
+            expect({"id": "outside-root", "result": {"decision": "decline"}}),
+            _command_request(cwd, "stdin", kind="writeStdin"),
+            expect({"id": "stdin", "result": {"decision": "decline"}}),
+            _command_request(cwd, "network-rule", networkApprovalContext={"host": "example.org"}),
+            expect({"id": "network-rule", "result": {"decision": "decline"}}),
+            _reply(5, {"turn": {"id": TURN}}),
+            _command_request(cwd),
+            expect({"id": "command", "result": {"decision": "accept" if accepted else "decline"}}),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        ],
+        tmp_path,
+    )
+    cards: list[PermissionRequested] = []
+    events: list[Event] = []
+    waiting, finished = asyncio.Event(), asyncio.Event()
+    trusted = True
+
+    async def check_scope() -> None:
+        if not trusted:
+            raise StartError("bad_request", "The folder has changed.")
+
+    def emit(event: Event) -> None:
+        events.append(event)
+        if isinstance(event, PermissionRequested):
+            cards.append(event)
+            waiting.set()
+        if isinstance(event, TurnDone):
+            finished.set()
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        root,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: None,
+        emit=emit,
+        check_host=check_scope,
+    )
+    try:
+        await driver.open()
+        await driver.send("Check the local Docker service")
+        await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
+        (card,) = cards
+        assert card.host_command == "docker version" and card.summary == str(cwd)
+        assert driver.pending() == [card.tool_use_id]
+        trusted = scope_kept
+        assert driver.respond(card.tool_use_id, PermissionAnswer(allow=allow))
+        assert not driver.respond(card.tool_use_id, PermissionAnswer(allow=True))
+        await asyncio.wait_for(finished.wait(), HANG_GUARD_S)
+        assert not driver.pending()
+        expected = RequestAnswered if scope_kept else RequestCancelled
+        assert any(isinstance(event, expected) for event in events)
+    finally:
+        await driver.close()
+    seen = spawner.children[0].process.replayer.seen
+    assert seen[0]["params"]["capabilities"] == {"experimentalApi": True}
+    assert seen[4]["params"]["approvalPolicy"] == HOST_POLICY
+    assert seen[5]["params"]["approvalPolicy"] == HOST_POLICY
+    assert seen[5]["params"]["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+
+
+@pytest.mark.parametrize(
+    "reported",
+    [
+        {"approvalPolicy": "never"},
+        {"approvalsReviewer": "auto_review"},
+        {"sandbox": {"type": "dangerFullAccess"}},
+    ],
+)
+async def test_codex_host_access_requires_reported_user_review_and_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reported: Frame
+) -> None:
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(
+                4,
+                {
+                    **_start_result(tmp_path),
+                    "approvalPolicy": HOST_POLICY,
+                    "approvalsReviewer": "user",
+                    **reported,
+                },
+            ),
+        ],
+        tmp_path,
+    )
+
+    async def check_scope() -> None:
+        pass
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _id: pytest.fail("Codex wrote an unconfirmed binding"),
+        emit=lambda _event: None,
+        check_host=check_scope,
+    )
+    with pytest.raises(StartError, match="permissions"):
+        await driver.open()
+    assert spawner.children[0].released
+
+
+async def test_codex_rpc_filters_account_and_walks_cli_catalog(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        *_hello(tmp_path),
+        _call(2, "account/read"),
+        _reply(
+            2, {"account": {"type": "chatgpt", "email": "synthetic"}, "requiresOpenaiAuth": True}
+        ),
+        _call(3, "model/list"),
+        _reply(3, {"data": [{"model": "gpt-x", "displayName": "GPT X"}], "nextCursor": "more"}),
+        _call(4, "model/list"),
+        _reply(4, {"data": [{"model": "custom-model"}, {"model": "hidden", "hidden": True}]}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=tmp_path / "data" / "codex")
+    try:
+        await rpc.open()
+        assert rpc.version == MIN_VERSION and rpc.active
+        assert await read_account(rpc) == (True, "chatgpt")
+        assert [(m.value, m.label) for m in await list_models(rpc)] == [
+            ("gpt-x", "GPT X"),
+            ("custom-model", "custom-model"),
+        ]
+    finally:
+        await rpc.close()
+    seen = spawner.children[0].process.replayer.seen
+    assert seen[2]["params"] == {"refreshToken": False}
+    assert seen[-1]["params"]["cursor"] == "more"
+
+
+async def test_codex_rpc_rejects_older_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    spawner = _spawn(monkeypatch, _hello(tmp_path, "0.90.0")[:-1], tmp_path)
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=tmp_path / "data" / "codex")
+    with pytest.raises(CodexRPCError, match=MIN_VERSION):
+        await rpc.open()
+    assert not rpc.active and spawner.children[0].released
+
+
+async def test_codex_rpc_bad_line_retires_process_without_frame_in_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        *_hello(tmp_path),
+        _call(2, "account/read"),
+        out({"type": "fake.raw", "text": "secret\n" + "remaining output\n" * 5000}),
+        out({"type": "fake.stderr", "text": "stderr must drain without being logged"}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    exited = asyncio.Event()
+    rpc = CodexRPC(
+        tmp_path / "codex.exe",
+        tmp_path / "data",
+        home=tmp_path / "data" / "codex",
+        on_exit=exited.set,
+    )
+    await rpc.open()
+    try:
+        with pytest.raises(CodexRPCError) as raised:
+            await read_account(rpc)
+        assert raised.value.reason == "protocol" and "secret" not in str(raised.value)
+        await asyncio.wait_for(exited.wait(), HANG_GUARD_S)
+    finally:
+        await rpc.close()
+    child = spawner.children[0]
+    assert child.released
+    assert child.process.stdout.at_eof() and child.process.stderr.at_eof()
+
+
+async def test_codex_rpc_refuses_a_profile_that_is_not_a_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spawner = _spawn(monkeypatch, [], tmp_path)
+    home = tmp_path / "data" / "codex"
+    home.touch()
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=home)
+    with pytest.raises(CodexRPCError) as raised:
+        await rpc.open()
+    assert raised.value.reason == "profile" and home.is_file()
+    assert spawner.children == []
+
+
+async def test_codex_rpc_refuses_when_cli_reports_a_different_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = [
+        _call(1, "initialize"),
+        _reply(1, {"userAgent": f"viki-agent/{MIN_VERSION}", "codexHome": str(tmp_path)}),
+    ]
+    spawner = _spawn(monkeypatch, script, tmp_path)
+    rpc = CodexRPC(tmp_path / "codex.exe", tmp_path / "data", home=tmp_path / "data" / "codex")
+    with pytest.raises(CodexRPCError) as raised:
+        await rpc.open()
+    assert raised.value.reason == "profile" and spawner.children[0].released
+    assert len(spawner.children[0].process.replayer.seen) == 1
+
+
+def test_codex_executable_override_requires_absolute_existing_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("VIKI_CODEX_CLI", "codex.exe")
+    assert find_cli() is None
+    executable = tmp_path / "codex.exe"
+    executable.touch(mode=0o700)
+    monkeypatch.setenv("VIKI_CODEX_CLI", str(executable))
+    assert find_cli() == executable
+
+
+def test_codex_history_projects_the_same_text_and_tool_events() -> None:
+    events = history_events(
+        [
+            {
+                "id": TURN,
+                "status": "completed",
+                "startedAt": 1700000000,
+                "items": [
+                    {
+                        "type": "userMessage",
+                        "id": "u",
+                        "content": [{"type": "text", "text": "check"}],
+                    },
+                    {
+                        "type": "commandExecution",
+                        "id": "c",
+                        "command": "ls",
+                        "status": "completed",
+                        "aggregatedOutput": "test.txt",
+                        "exitCode": 0,
+                    },
+                    {"type": "agentMessage", "id": "a", "text": "Done"},
+                ],
+            }
+        ]
+    )
+    assert [event.TYPE for event in events] == [
+        "user.message",
+        "turn.started",
+        "tool.started",
+        "tool.done",
+        "text.done",
+        "turn.done",
+    ]
+    assert isinstance(events[3], ToolDone) and events[3].preview == "ls\n\ntest.txt"
+    assert events[4] == TextDone(block_id="a", text="Done")
+
+
+async def test_codex_replays_a_readable_turn_with_the_same_completed_history(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    scope = {"threadId": THREAD, "turnId": TURN}
+    empty = {"type": "reasoning", "id": "no-summary", "summary": [], "content": []}
+    thought = {
+        "type": "reasoning",
+        "id": "thought",
+        "summary": ["Read the sample.", "Check the change."],
+        "content": [],
+    }
+    read = {
+        "type": "commandExecution",
+        "id": "read",
+        "command": "Get-Content sample.txt",
+        "commandActions": [
+            {
+                "type": "read",
+                "command": "Get-Content sample.txt",
+                "path": "sample.txt",
+                "name": "sample.txt",
+            }
+        ],
+        "status": "completed",
+        "exitCode": 0,
+        "aggregatedOutput": "sample output",
+    }
+    edit = {
+        "type": "fileChange",
+        "id": "edit",
+        "changes": [{"path": "sample.txt", "kind": {"type": "update"}, "diff": "-before\n+after"}],
+        "status": "completed",
+    }
+    failed = {
+        "type": "commandExecution",
+        "id": "check",
+        "command": "check sample.txt",
+        "status": "failed",
+        "exitCode": 1,
+        "aggregatedOutput": None,
+    }
+    answer = {"type": "agentMessage", "id": "answer", "text": "I updated the sample."}
+    turn = {
+        "id": TURN,
+        "status": "completed",
+        "durationMs": 40_000,
+        "items": [empty, thought, read, edit, failed, answer],
+    }
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(tmp_path)),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _notify("item/started", **scope, item=empty),
+            _notify("item/completed", **scope, item=empty),
+            _notify(
+                "item/reasoning/summaryTextDelta",
+                **scope,
+                itemId="thought",
+                summaryIndex=0,
+                delta="Read the sample.",
+            ),
+            _notify(
+                "item/reasoning/summaryTextDelta",
+                **scope,
+                itemId="thought",
+                summaryIndex=1,
+                delta="Check the change.",
+            ),
+            _notify("item/completed", **scope, item=thought),
+            _notify("item/started", **scope, item={**read, "status": "inProgress"}),
+            _notify("item/commandExecution/outputDelta", **scope, itemId="read", delta="partial"),
+            _notify("item/completed", **scope, item=read),
+            _notify("item/completed", **scope, item=edit),
+            _notify("item/started", **scope, item={**failed, "status": "inProgress"}),
+            _notify("item/commandExecution/outputDelta", **scope, itemId="check", delta="check "),
+            _notify("item/commandExecution/outputDelta", **scope, itemId="check", delta="failed"),
+            _notify("item/completed", **scope, item=failed),
+            _notify("item/agentMessage/delta", **scope, itemId="answer", delta="I updated"),
+            _notify("item/completed", **scope, item=answer),
+            _notify("turn/completed", threadId=THREAD, turn=turn),
+            _reply(5, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: None,
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        await driver.send("Update the sample")
+    finally:
+        await driver.close()
+
+    assert events[:2] == [
+        ThinkingDelta(block_id="no-summary", text=""),
+        ThinkingDone(block_id="no-summary", text="", duration_ms=None),
+    ]
+    assert events[2:5] == [
+        ThinkingDelta(block_id="thought", text="Read the sample."),
+        ThinkingDelta(block_id="thought", text="\n\nCheck the change."),
+        ThinkingDone(
+            block_id="thought", text="Read the sample.\n\nCheck the change.", duration_ms=None
+        ),
+    ]
+    tools = [event for event in events if isinstance(event, ToolStarted)]
+    assert [(event.row.head, event.row.rest) for event in tools] == [
+        ("Read", "sample.txt"),
+        ("Edit", "sample.txt"),
+        ("Command", "check sample.txt"),
+    ]
+    results = [event for event in events if isinstance(event, ToolDone)]
+    assert [event.preview for event in results] == [
+        "Get-Content sample.txt\n\nsample output",
+        "update sample.txt\n-before\n+after",
+        "check sample.txt\n\ncheck failed",
+    ]
+    assert results[2].is_error and results[2].tail == "→ exit 1"
+    assert events[-3:-1] == [
+        TextDelta(block_id="answer", text="I updated"),
+        TextDone(block_id="answer", text="I updated the sample."),
+    ]
+    assert isinstance(events[-1], TurnDone) and events[-1].duration_ms == 40_000
+    # Native history can only supply the output Codex saved for each command.
+    archived = {
+        **turn,
+        "items": [
+            empty,
+            thought,
+            read,
+            edit,
+            {**failed, "aggregatedOutput": "check failed"},
+            answer,
+        ],
+    }
+    assert history_events([archived])[1:] == [
+        event for event in events[2:] if not isinstance(event, ThinkingDelta | TextDelta)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("command", "actions", "head", "target"),
+    [
+        ("ls", [{"type": "listFiles", "command": "ls", "path": None}], "List", "/sample"),
+        (
+            "rg needle src",
+            [{"type": "search", "command": "rg needle src", "query": "needle", "path": "src"}],
+            "Search",
+            "needle in src",
+        ),
+        (
+            "ls | count",
+            [
+                {"type": "listFiles", "command": "ls", "path": None},
+                {"type": "unknown", "command": "count"},
+            ],
+            "Command",
+            "ls | count",
+        ),
+    ],
+)
+def test_codex_labels_only_single_recognized_actions(
+    command: str, actions: list[Frame], head: str, target: str
+) -> None:
+    item = {
+        "type": "commandExecution",
+        "id": "command",
+        "command": command,
+        "cwd": "/sample",
+        "commandActions": actions,
+        "status": "completed",
+    }
+    _, started, done, _ = history_events([{"id": TURN, "status": "completed", "items": [item]}])
+    assert isinstance(started, ToolStarted)
+    assert (started.row.head, started.row.rest) == (head, target)
+    assert isinstance(done, ToolDone) and done.preview == command
+
+
+@pytest.mark.parametrize(
+    ("result", "error", "expected"),
+    [
+        ({"content": [{"type": "text", "text": "A result"}]}, None, "A result"),
+        ({"content": [], "structuredContent": {"count": 3}}, None, '{"count": 3}'),
+        (None, {"message": "Search was unavailable"}, "Search was unavailable"),
+    ],
+)
+def test_codex_mcp_rows_show_the_server_and_the_reported_result_or_error(
+    result: Frame | None, error: Frame | None, expected: str
+) -> None:
+    item = {
+        "type": "mcpToolCall",
+        "id": "lookup",
+        "server": "example",
+        "tool": "search",
+        "status": "failed" if error is not None else "completed",
+        "result": result,
+        "error": error,
+    }
+    _, started, done, _ = history_events([{"id": TURN, "status": "completed", "items": [item]}])
+    assert isinstance(started, ToolStarted) and started.row.rest == "example/search"
+    assert isinstance(done, ToolDone) and done.preview == expected
+    assert done.is_error == (error is not None)
+
+
+def test_codex_caps_diff_previews_by_utf8_bytes_and_lines() -> None:
+    items = [
+        {
+            "type": "fileChange",
+            "id": item_id,
+            "changes": [{"path": "sample.txt", "kind": {"type": "update"}, "diff": diff}],
+            "status": "completed",
+        }
+        for item_id, diff in (("wide", "+" + "\U0001f642" * 2_048), ("long", "+sample\n" * 100))
+    ]
+    events = history_events([{"id": TURN, "status": "completed", "items": items}])
+    previews = [event.preview for event in events if isinstance(event, ToolDone)]
+    assert len(previews) == 2
+    for preview in previews:
+        assert preview.startswith("update sample.txt\n+")
+        assert preview.endswith("…")
+        assert len(preview.encode("utf-8")) <= 2_048
+        assert len(preview.splitlines()) <= 40

@@ -416,6 +416,30 @@ async def test_a_claim_whose_session_turns_in_time_ends_with_its_turn(
     assert row(store, run_id) == ENDED
 
 
+async def test_a_claimed_task_run_that_never_turns_ends(store: SessionStore) -> None:
+    run_id, session = seed(store, kind="task")
+    watch, notes = make(store, claim_start_s=TINY_S)
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task", claimed=True)
+    await notes.until(2)  # tracked, then ended: the window's send never started a turn
+    assert row(store, run_id) == ENDED
+
+
+async def test_a_claimed_task_run_whose_session_turns_in_time_ends_with_its_turn(
+    store: SessionStore,
+) -> None:
+    run_id, session = seed(store, kind="task")
+    watch, notes = make(store, claim_start_s=TINY_S)
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task", claimed=True)
+    claim = timer(watch, session)
+    feed(watch, session, "turn.started")
+    assert claim.cancelled()
+    await drained(watch)
+    assert row(store, run_id) == LIVE
+    feed(watch, session, "turn.done")
+    await notes.until(2)
+    assert row(store, run_id) == ENDED
+
+
 # --- routine bindings
 
 

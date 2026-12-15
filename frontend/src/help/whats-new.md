@@ -1,9 +1,22 @@
 # What's new
 
+## Unreleased
+
+- **Chat permissions.** Choose Manual, Accept edits, Auto or Plan for Claude Code and Codex. Set the default in Settings › Chat. Codex starts in Manual until you choose a default.
+- **Switch agents.** Continue a conversation in the same trusted projects and worktrees. You can change agents while drafting your first message.
+- **Follow up while Codex works.** Use Steer to send another instruction. If Codex cannot take it, the text stays in the message box.
+- **Review file changes.** Check each proposed change in Manual. Choosing a mode leaves protected vault access off until you allow edits.
+- **Connectors.** Search Codex skills by name and description, see their source and check which servers have connected.
+
 ## VIKI Agent 0.2.0
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.
 
+- **Switch agents in a chat.** Choose Claude Code or Codex for your next message. VIKI keeps the tab and your draft. Your next send shares up to six recent exchanges as context.
+- **Codex vault edits.** Auto saves ordinary notes in a writable vault. Manual asks first. Plan leaves files unchanged. Skill changes still need review.
+- **Usage and tools.** Both agents show five-hour and weekly usage and reset times when available. Open **Connectors** to see MCP servers, their tools and active skills.
+- **Bot review.** Check daily usage and token breakdowns in **Usage**. **Needs you** shows waiting questions, blockers and the evidence behind a review.
+- **Stopped cards heal.** A card whose Bot stopped tries once more by itself, unless you stopped it yourself; one that still stalls, loops or has no Bot goes to your Ops Bot, and a healing card leaves Needs you.
 - **Sentence-case labels.** Section labels such as **Live now**, **Today** and **Bots** read in sentence case in the same small mono style.
 - **Chat rows show their state with the Live now marks.** A chat that is working, needs you or has finished shows the same glyphs as Live now, in place of a moving edge.
 - **Flatter surfaces.** The left sidebar is one solid surface, Bot faces in a thread, a running skill call and the small wordmark show without a glow, and Kanban lanes keep their colour on the state icon and count.
@@ -48,7 +61,7 @@ window, before its first message, keeps its tab; it used to drop out and leave a
 - **A chat's Home shows its status, an outline of your prompts and the background commands Claude Code reports.** The commands show in a chat that is not a Bot's or a thread's.
 - **A fuller Work tab.** In a worktree chat, the right sidebar's **Work** tab shows the pull request with its checks, the **Changes** against the base and the **Commits** ahead of it, and its name carries a mark while the worktree needs you; it ends with **Branches · {project}**, the project's worktrees as a branch tree. In a vault chat it lists the notes changed since the last commit and the projects shared with the chat.
 - **A checked card publishes by itself.** In a project switched to **Bots work on their own**, a code card the Checker passed pushes the checked commit and opens its draft pull request without asking you, once per check, and shows "Draft PR opened by itself"; services connected to the repository, such as preview deploys, can run on it, and a public repository makes the work public. After an app restart, or when a hold applies, the card waits for your **Publish**. **Merge #n** on the card's worktree page now finishes the card too; a merge made on GitHub shows "Merged — Approve to finish".
-- **Bots work on their own.** A project switch lets a To do code card start by itself while a window is open, at most 2 at once (a stopped card waits for your **Start**), and lets Claude Code's auto mode decide most commands of a code card's Bots instead of you; a push guard refuses their pushes and GitHub changes in the spellings it recognises, so protect important branches on GitHub too. **Needs you** also shows a card whose chat waits for you.
+- **Bots work on their own.** A project switch lets a To do code card start by itself while a window is open, at most 2 at once (a stopped card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for you), and lets Claude Code's auto mode decide most commands of a code card's Bots instead of you; a push guard refuses their pushes and GitHub changes in the spellings it recognises, so protect important branches on GitHub too. **Needs you** also shows a card whose chat waits for you.
 - **Start a code card on Kanban.** Engineer and Checker share one worktree, and you publish its draft pull request from the card.
 - **Pull requests from Projects.** Worktrees open draft pull requests, mark them ready and merge them from the window, then clean up.
 - **Git health in Projects.** Projects show changes, ahead and behind on every worktree. Update from base, Pull, Push and Abort merge work from the worktree page.
@@ -93,7 +106,7 @@ window, before its first message, keeps its tab; it used to drop out and leave a
 
 The first public release of VIKI Agent.
 
-- **Your own Claude Code.** Every chat runs Claude Code with the instructions, skills, hooks and permissions it applies in that folder, and asks for your permission with **Allow once** and **Deny**.
+- **Your own Claude Code.** Start a Claude Code chat with the instructions, skills, hooks and permissions it applies in that folder. When a tool needs approval, VIKI asks for your permission with **Allow once** and **Deny**.
 - **Bring your own model.** Chats use the sign-in your Claude Code is set up with, such as your Claude plan, an API key or a cloud provider. To use another model, add a connection in **Settings › Providers**: a model or routing group from Magpie, or a direct connection, including a model server on this computer.
 - **Vault.** Browse your notes in the Vault view and quote one into a chat. In an ordinary vault on a supported drive, you can save, rename, move, archive, delete and restore notes.
 - **Decision.** Turn on **Proactive VIKI** to let VIKI suggest or start work within **What VIKI may do**. Several grants start as **Allowed**, so review them first.

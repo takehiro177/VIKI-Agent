@@ -379,6 +379,8 @@ export interface PageMissions {
 
 /** Held back in the last 7 days (at most 50). */
 export interface HeldBackRow {
+  /** Short context from this record. Absent on older servers. */
+  context?: string;
   episode_id: string;
   created_at: string;
   candidate: DecisionCandidate;
@@ -916,6 +918,8 @@ export interface DataSummaryView {
 }
 
 export interface DataDecisionRow {
+  /** Short context from this record. Absent on older servers. */
+  context?: string;
   id: string;
   at: string;
   entry: "decision" | "report";
@@ -927,6 +931,8 @@ export interface DataDecisionRow {
 }
 
 export interface DataSuggestionRow {
+  /** Short context from this record. Absent on older servers. */
+  context?: string;
   id: string;
   at: string;
   created_at: string;

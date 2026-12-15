@@ -134,3 +134,12 @@ def test_a_failure_logs_the_subcommand_and_type_and_no_ref_or_path(
     assert message == "vault: git log failed (RuntimeError)"
     assert ref not in message and str(tmp_path) not in message
     assert ref not in caplog.text and tmp_path.name not in caplog.text
+
+
+def test_nested_vault_does_not_report_the_containing_projects_commits(tmp_path: Path) -> None:
+    project = _repo(tmp_path / "project")
+    vault = project / "notes"
+    vault.mkdir()
+    _commit(project, "notes/a.md", "draft", "project commit")
+
+    assert note_history(vault, "a.md") == NoteHistory((), "unknown")

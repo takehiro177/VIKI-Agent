@@ -84,9 +84,9 @@ export function BotLearningCard({ api, bot, disabled, auto, pollMs = 3000 }: Bot
 
   const running = overview?.bot_id === botId ? overview.running : null;
   useEffect(() => {
-    if (!running) return;
+    if (overview?.bot_id !== botId || !overview.running) return;
     return visibleTimeout(() => setAttempt((value) => value + 1), pollMs);
-  }, [running, pollMs]);
+  }, [overview, botId, pollMs]);
 
   async function act(action: () => Promise<unknown>): Promise<void> {
     if (disabled || busy) return;
@@ -103,7 +103,7 @@ export function BotLearningCard({ api, bot, disabled, auto, pollMs = 3000 }: Bot
   }
 
   const ready = overview?.bot_id === botId ? overview : null;
-  if (!ready) {
+  if (!ready || failed) {
     return (
       <section className="bot-learning-card" aria-label={t("bots.learning")}>
         <h3>{t("bots.learning")}</h3>

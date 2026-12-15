@@ -1,41 +1,40 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { textDelta, turnStarted, view } from "../../accept/m2b/fakes";
+import { decisionLoopExamples } from "../../clients/decisionLoop/fake";
 import type { HandsFreeComposerEvent, HandsFreeState } from "../../voice/handsFree";
 import type { UseHandsFree } from "../../voice/useHandsFree";
-import { Conversation } from "../Conversation/Conversation";
+import { answerDecision, useDecisionChat } from "./decisionChat";
 import { LauncherChat, type LauncherChatProps } from "./LauncherChat";
 
 afterEach(cleanup);
 
-const NOW = Date.parse("2026-10-21T14:02:00.000Z");
-
-/** Gap 2's own fake layout (scrollBehavior.unit.test.tsx's helper): a real browser gives
- * `.dloop-chat-messages` its `max-height`-bounded `scrollHeight`/`clientHeight`; jsdom reports 0
- * for both unless told otherwise. */
-function hostMetrics(host: HTMLElement, height: number): void {
-  Object.defineProperty(host, "scrollHeight", { value: height, configurable: true });
-  Object.defineProperty(host, "clientHeight", { value: 400, configurable: true });
+function mount(overrides: Partial<LauncherChatProps> = {}) {
+  const patch = vi.fn(async (_changes: Record<string, unknown>) => ({}));
+  const onOpenDecision = vi.fn();
+  function Host({ scope, values }: { scope: string; values?: Record<string, unknown> }) {
+    const thread = useDecisionChat(scope);
+    return (
+      <LauncherChat
+        key={scope}
+        thread={thread}
+        view={decisionLoopExamples().launcher}
+        values={values ?? {}}
+        writable
+        checking={false}
+        patch={patch}
+        onOpenDecision={onOpenDecision}
+        {...overrides}
+      />
+    );
+  }
+  const result = render(<Host scope="vault" />);
+  return { ...result, patch, onOpenDecision, Host };
 }
 
-function mount(overrides: Partial<LauncherChatProps> = {}) {
-  const onSend = vi.fn(async () => true);
-  const onStop = vi.fn();
-  const onNewConversation = vi.fn();
-  const onOpenInMain = vi.fn();
-  const { container } = render(
-    <LauncherChat
-      sessionId={null}
-      messages={<p>unused while there is no session</p>}
-      running={false}
-      onSend={onSend}
-      onStop={onStop}
-      onNewConversation={onNewConversation}
-      onOpenInMain={onOpenInMain}
-      {...overrides}
-    />,
-  );
-  return { container, onSend, onStop, onNewConversation, onOpenInMain };
+async function ask(text: string) {
+  const box = screen.getByRole("textbox", { name: "Message VIKI" });
+  fireEvent.change(box, { target: { value: text } });
+  await act(async () => void fireEvent.keyDown(box, { key: "Enter" }));
 }
 
 const HANDS_FREE_OFF: HandsFreeState = {
@@ -63,151 +62,240 @@ function fakeHandsFree(state: HandsFreeState): UseHandsFree {
   };
 }
 
-test("with no session, LauncherChat shows the empty line instead of the caller's messages, and disables both header actions", () => {
-  mount({ messages: <p>should not show</p> });
-  expect(screen.getByText("Ask VIKI anything.")).toBeTruthy();
-  expect(screen.queryByText("should not show")).toBeNull();
-  expect(
-    (screen.getByRole("button", { name: "New conversation" }) as HTMLButtonElement).disabled,
-  ).toBe(true);
-  expect(
-    (screen.getByRole("button", { name: "Open in main window" }) as HTMLButtonElement).disabled,
-  ).toBe(true);
+test("answers use real evidence, follow-up questions use the same item and the next item", async () => {
+  const { patch } = mount();
+  expect(screen.queryByRole("button", { name: /New conversation|Open in main window/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "What needs me?" }));
+  expect(screen.getByText(/10-projects.*tasks.md/).textContent).toContain("Draft a plan");
+  await ask("Why?");
+  expect(screen.getAllByText(/10-projects.*tasks.md/)).toHaveLength(2);
+  await ask("What else?");
+  expect(screen.getByText(/A chat is waiting/)).toBeTruthy();
+  expect(patch).not.toHaveBeenCalled();
 });
 
-test("with a session, LauncherChat renders the caller's messages, not the empty line, and enables both header actions", () => {
-  mount({ sessionId: "sess-1", messages: <p>hello from the transcript</p> });
-  expect(screen.getByText("hello from the transcript")).toBeTruthy();
-  expect(screen.queryByText("Ask VIKI anything.")).toBeNull();
+test("writes only a reviewed Decision setting and announces a failed save before retry", async () => {
+  const { patch } = mount();
+  patch.mockRejectedValueOnce(new Error());
+  await ask("Watch pull requests");
   expect(
-    (screen.getByRole("button", { name: "New conversation" }) as HTMLButtonElement).disabled,
-  ).toBe(false);
-  expect(
-    (screen.getByRole("button", { name: "Open in main window" }) as HTMLButtonElement).disabled,
-  ).toBe(false);
+    screen.getByText(/uses the GitHub CLI to read pull requests and check results/),
+  ).toBeTruthy();
+  expect(patch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
+  expect(await screen.findByText("Saved")).toBeTruthy();
+  expect(patch).toHaveBeenCalledTimes(2);
+  expect(patch).toHaveBeenCalledWith({ "decision.watch.pulls": true });
+  expect(screen.queryByRole("button", { name: "Apply change" })).toBeNull();
 });
 
-test("New conversation and Open in main window call their own prop once enabled", () => {
-  const { onNewConversation, onOpenInMain } = mount({ sessionId: "sess-1", messages: <p>hi</p> });
-  fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-  fireEvent.click(screen.getByRole("button", { name: "Open in main window" }));
-  expect(onNewConversation).toHaveBeenCalledTimes(1);
-  expect(onOpenInMain).toHaveBeenCalledTimes(1);
+test("asks about one topic, remembers it for a follow-up and offers the real check intervals", async () => {
+  const { patch } = mount();
+  await ask("Are you watching pull requests?");
+  expect(screen.queryByRole("button", { name: "Apply change" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Turn it on" }));
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message VIKI" }));
+  expect(
+    screen.getByText(/uses the GitHub CLI to read pull requests and check results/),
+  ).toBeTruthy();
+  expect(patch).not.toHaveBeenCalled();
+  await ask("How often do you check?");
+  fireEvent.click(screen.getByRole("button", { name: "Check every 15 minutes" }));
+  expect(screen.getByText(/all watched topics every 15 minutes/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
+  expect(await screen.findByText("Saved")).toBeTruthy();
+  expect(patch).toHaveBeenCalledExactlyOnceWith({ "decision.cadence": "15m" });
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message VIKI" }));
 });
 
-test("the composer underneath is labelled Message VIKI, not Composer's own default", () => {
+test("specific requests respect negation and do not treat a topic preference as a global change", () => {
+  const { launcher } = decisionLoopExamples();
+  const key = "decision.watch.pulls";
+  expect(answerDecision("Please be more proactive about PRs", launcher, {}).proposal).toMatchObject(
+    { key, value: true },
+  );
+  expect(
+    answerDecision("Let me know when tasks are due", launcher, { "decision.watch.tasks": false })
+      .proposal,
+  ).toMatchObject({ key: "decision.watch.tasks", value: true });
+  expect(
+    answerDecision("Don't notify me about PRs", launcher, { [key]: true }).proposal,
+  ).toMatchObject({ key, value: false });
+  expect(answerDecision("Don't notify me about PRs", launcher, {}).proposal).toBeUndefined();
+  expect(answerDecision("Don't turn off PRs", launcher, { [key]: true }).proposal).toBeUndefined();
+  expect(answerDecision("Don't watch my inbox", launcher, {}).text).toContain(
+    "Off also stops inbox suggestions",
+  );
+  for (const question of [
+    "Check inbox every 5 minutes",
+    "Fewer nudges about tasks",
+    "How many nudges per day?",
+    "Don't stop nudges",
+    "Watch PRs only",
+  ]) {
+    expect(answerDecision(question, launcher, {}).proposal).toBeUndefined();
+  }
+});
+
+test("follow-ups don't borrow context from a later episode with the same item key", () => {
+  const { launcher } = decisionLoopExamples();
+  const answer = answerDecision("What's due?", launcher, {});
+  const items = launcher.items.map((item) => ({
+    ...item,
+    episode_id: crypto.randomUUID(),
+    what: "A chat mentioned tasks",
+  }));
+  expect(answerDecision("Why?", { ...launcher, items }, {}, answer).text).toContain("closed");
+  const chats = items.filter((item) => item.candidate === "approvals");
+  expect(answerDecision("What's due?", { ...launcher, items: chats }, {}).itemKey).toBeUndefined();
+});
+
+test("the launcher composer does not advertise the main window's attachment and slash menus", () => {
   const { container } = mount();
-  expect(container.querySelector("textarea")?.getAttribute("aria-label")).toBe("Message VIKI");
+  expect(container.querySelector("textarea")?.placeholder).toBe(
+    "Ask about suggestions or change a setting",
+  );
+  expect(container.querySelector(".composer-icon")).toBeNull();
 });
 
-test("a typed message is sent through the given onSend", () => {
-  const { container, onSend } = mount();
-  const box = container.querySelector("textarea") as HTMLTextAreaElement;
-  fireEvent.change(box, { target: { value: "hello VIKI" } });
-  fireEvent.keyDown(box, { key: "Enter" });
-  expect(onSend).toHaveBeenCalledWith("hello VIKI");
+test.each([true, false])(
+  "settings questions work without a fresh view, checking=%s",
+  async (checking) => {
+    const { patch } = mount({ checking, view: checking ? decisionLoopExamples().launcher : null });
+    expect(screen.queryByText("Send unavailable")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "What do you watch?" }));
+    expect(screen.getByText(/Topics turned on/)).toBeTruthy();
+    expect(screen.queryByText(/Proactive VIKI is/)).toBeNull();
+    await ask("Fewer nudges");
+    expect(screen.getByText(/from 2 to 1/)).toBeTruthy();
+    expect(patch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ "decision.nudges_per_hour": 1 });
+  },
+);
+
+test("a re-check neither answers from stale items nor guesses weekly feedback", async () => {
+  mount({ checking: true });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" });
+  for (const question of ["What needs me?", "Any weekly feedback?"]) {
+    await ask(question);
+    expect(box.value).toBe(question);
+    expect(screen.getByRole("alert").textContent).toContain("Still checking suggestions");
+    expect(screen.queryByText(/tasks.md|No weekly check|waiting for review/)).toBeNull();
+  }
+  await ask("How often do you check?");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(box.value).toBe("");
+  expect(screen.getByText(/VIKI checks all watched topics/)).toBeTruthy();
 });
 
-test("while running, the composer shows Stop, which calls the given onStop", () => {
-  const { onStop } = mount({ running: true });
-  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-  expect(onStop).toHaveBeenCalledTimes(1);
+test("unreadable settings cannot supply made-up defaults or a proposal", async () => {
+  const props: Partial<LauncherChatProps> = { values: null };
+  const { patch, Host, rerender } = mount(props);
+  await ask("Fewer nudges");
+  expect(screen.getByRole("alert").textContent).toContain("settings are unavailable");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" }).value).toBe(
+    "Fewer nudges",
+  );
+  expect(screen.queryByRole("button", { name: "Apply change" })).toBeNull();
+  expect(patch).not.toHaveBeenCalled();
+  props.values = { "decision.nudges_per_hour": 1 };
+  rerender(<Host scope="vault" />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await ask("Fewer nudges");
+  expect(screen.getByText(/from 1 to 0/)).toBeTruthy();
 });
 
-// With a real Conversation as `messages` (as App.tsx's renderMessagesFor
-// hands it in), the messages box is the scroll host Conversation's own auto-follow expects.
-test("a new reply auto-scrolls the messages box to the bottom when it was already there", () => {
-  const onSend = vi.fn(async () => true);
-  const first = view([turnStarted, textDelta("one")]);
-  const { container, rerender } = render(
-    <LauncherChat
-      sessionId="sess-1"
-      messages={<Conversation view={first} nowMs={NOW} onOpenUrl={vi.fn()} />}
-      running={false}
-      onSend={onSend}
-      onStop={vi.fn()}
-      onNewConversation={vi.fn()}
-      onOpenInMain={vi.fn()}
-    />,
+test("trying to ask during Apply keeps the draft and clears the notice when saving finishes", async () => {
+  const { patch } = mount();
+  let finish = () => {};
+  patch.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({});
+      }),
   );
-  const host = container.querySelector(".dloop-chat-messages") as HTMLElement;
-  hostMetrics(host, 1000);
-  rerender(
-    <LauncherChat
-      sessionId="sess-1"
-      messages={<Conversation view={first} nowMs={NOW} onOpenUrl={vi.fn()} />}
-      running={false}
-      onSend={onSend}
-      onStop={vi.fn()}
-      onNewConversation={vi.fn()}
-      onOpenInMain={vi.fn()}
-    />,
+  await ask("Fewer nudges");
+  fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
+  await ask("What needs me?");
+  expect(screen.getByRole("alert").textContent).toContain("Still saving");
+  await act(async () => finish());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" }).value).toBe(
+    "What needs me?",
   );
-  expect(host.scrollTop).toBe(1000 - 400);
-
-  // A reply lands, growing the content the way VIKI's answer does in the panel.
-  Object.defineProperty(host, "scrollHeight", { value: 1900, configurable: true });
-  rerender(
-    <LauncherChat
-      sessionId="sess-1"
-      messages={
-        <Conversation view={view([textDelta(" two")], first)} nowMs={NOW} onOpenUrl={vi.fn()} />
-      }
-      running={false}
-      onSend={onSend}
-      onStop={vi.fn()}
-      onNewConversation={vi.fn()}
-      onOpenInMain={vi.fn()}
-    />,
-  );
-  expect(host.scrollTop).toBe(1900 - 400);
 });
 
-test("a new reply leaves the messages box alone when the user had scrolled up", () => {
-  const onSend = vi.fn(async () => true);
-  const first = view([turnStarted, textDelta("one")]);
-  const { container, rerender } = render(
-    <LauncherChat
-      sessionId="sess-1"
-      messages={<Conversation view={first} nowMs={NOW} onOpenUrl={vi.fn()} />}
-      running={false}
-      onSend={onSend}
-      onStop={vi.fn()}
-      onNewConversation={vi.fn()}
-      onOpenInMain={vi.fn()}
-    />,
+test("an unavailable snapshot keeps the question editable until suggestions load", async () => {
+  const props: Partial<LauncherChatProps> = { view: null };
+  const { Host, rerender, patch } = mount(props);
+  await ask("What needs me?");
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" });
+  expect(box.value).toBe("What needs me?");
+  expect(screen.getByText("Retry loading suggestions before sending your question.")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "What needs me?" }).disabled).toBe(
+    true,
   );
-  const host = container.querySelector(".dloop-chat-messages") as HTMLElement;
-  hostMetrics(host, 1000);
-  rerender(
-    <LauncherChat
-      sessionId="sess-1"
-      messages={<Conversation view={first} nowMs={NOW} onOpenUrl={vi.fn()} />}
-      running={false}
-      onSend={onSend}
-      onStop={vi.fn()}
-      onNewConversation={vi.fn()}
-      onOpenInMain={vi.fn()}
-    />,
-  );
-  host.scrollTop = 100;
-  host.dispatchEvent(new Event("scroll"));
-  Object.defineProperty(host, "scrollHeight", { value: 1900, configurable: true });
+  props.view = decisionLoopExamples().launcher;
+  rerender(<Host scope="vault" />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(box.value).toBe("What needs me?");
+  await act(async () => void fireEvent.keyDown(box, { key: "Enter" }));
+  expect(screen.getByText(/10-projects.*tasks.md/).textContent).toContain("Draft a plan");
+  expect(box.value).toBe("");
+  expect(patch).not.toHaveBeenCalled();
+});
 
-  rerender(
-    <LauncherChat
-      sessionId="sess-1"
-      messages={
-        <Conversation view={view([textDelta(" two")], first)} nowMs={NOW} onOpenUrl={vi.fn()} />
-      }
-      running={false}
-      onSend={onSend}
-      onStop={vi.fn()}
-      onNewConversation={vi.fn()}
-      onOpenInMain={vi.fn()}
-    />,
+test("switching vaults discards unsent questions even on a return to the first vault", () => {
+  const { Host, rerender } = mount();
+  const editor = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message VIKI" });
+  fireEvent.change(editor(), { target: { value: "Question for vault one" } });
+  rerender(<Host scope="other" />);
+  expect(editor().value).toBe("");
+  rerender(<Host scope="vault" />);
+  expect(editor().value).toBe("");
+});
+
+test("a changed preference makes a pending request stale and switching vaults drops the whole exchange", async () => {
+  const { patch, Host, rerender } = mount();
+  await ask("Fewer nudges");
+  expect(screen.getByText(/from 2 to 1/)).toBeTruthy();
+  rerender(<Host scope="vault" values={{ "decision.nudges_per_hour": 0 }} />);
+  expect(screen.getByText(/Settings changed/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
+  expect(patch).not.toHaveBeenCalled();
+  rerender(<Host scope="other" />);
+  expect(screen.queryByText(/from 2 to 1/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Apply change" })).toBeNull();
+});
+
+test("read-only settings and unknown questions cannot change anything", async () => {
+  const { patch } = mount({ writable: false });
+  await ask("Stop watching inbox");
+  expect(screen.getByText("Settings are read-only.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
+  await ask("Delete every file");
+  expect(screen.queryByRole("button", { name: "Apply change" })).toBeNull();
+  expect(screen.getByText(/I can explain suggestions/)).toBeTruthy();
+  expect(patch).not.toHaveBeenCalled();
+});
+
+test("off, paused, empty, topic-specific and ambiguous requests use the active snapshot", () => {
+  const { launcher } = decisionLoopExamples();
+  expect(answerDecision("What needs me?", { ...launcher, state: "off" }, {}).link).toBe(
+    "proactive",
   );
-  expect(host.scrollTop).toBe(100);
+  expect(
+    answerDecision("What needs me?", { ...launcher, state: "paused", items: [] }, {}).text,
+  ).toContain("paused");
+  expect(answerDecision("What's due?", launcher, {}).itemKey).toBe(launcher.items[0]?.item_key);
+  expect(answerDecision("Watch approvals and inbox", launcher, {}).proposal).toBeUndefined();
+  expect(answerDecision("What do you watch?", launcher, {}).text).not.toContain(
+    "Topics turned on · Pull requests",
+  );
 });
 
 // The composer's voice controls, wired only when the caller gives a handsFree loop.

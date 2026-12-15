@@ -15,9 +15,11 @@ import {
   olderFoldKey,
 } from "../../state/botTree";
 import { timeLabel } from "../../state/rows";
+import { AgentIcon } from "../AgentMark/AgentMark";
 import { BotFace } from "../Bots/BotFace";
 import { READINESS_TEXT } from "../Bots/teamReadiness";
 import { Icon } from "../Icon/Icon";
+import { type CardWorktree, chipFacts } from "../RightRail/botHomeWork";
 import { StateMark } from "./StateMark";
 import "./BotsSection.css";
 
@@ -36,6 +38,8 @@ export interface ThreadRow {
 
 export interface BotsSectionProps {
   tree: BotTree;
+  worktrees?: ReadonlyMap<string, CardWorktree>;
+  providerOf?(sessionId: string): "claude" | "codex";
   read: BotsSectionRead;
   nowMs: number;
   onFold(key: string): void;
@@ -75,6 +79,8 @@ const BLOCKED_REASON = {
 
 export function BotsSection({
   tree,
+  worktrees,
+  providerOf,
   read,
   nowMs,
   onFold,
@@ -128,6 +134,8 @@ export function BotsSection({
               <li key={node.bot.bot_id}>
                 <BotItem
                   node={node}
+                  worktrees={worktrees}
+                  providerOf={providerOf}
                   nowMs={nowMs}
                   onFold={onFold}
                   onOpenBot={onOpenBot}
@@ -234,6 +242,8 @@ export function BotsSection({
 }
 
 interface BotItemProps {
+  worktrees: BotsSectionProps["worktrees"];
+  providerOf: BotsSectionProps["providerOf"];
   node: BotTreeBot;
   nowMs: number;
   onFold(key: string): void;
@@ -244,6 +254,8 @@ interface BotItemProps {
 
 function BotItem({
   node,
+  worktrees,
+  providerOf,
   nowMs,
   onFold,
   onOpenBot,
@@ -257,6 +269,10 @@ function BotItem({
     <li key={chat.sessionId}>
       <ChatItem
         chat={chat}
+        name={name}
+        run={bot.card_runs?.find((run) => run.session_id === chat.sessionId)}
+        worktrees={worktrees}
+        provider={providerOf?.(chat.sessionId) ?? "claude"}
         nowMs={nowMs}
         // The main chat is the Bot's own front door: it opens through the Bot, which can start it.
         onClick={(row) => {
@@ -326,14 +342,35 @@ function BotItem({
 
 function ChatItem({
   chat,
+  name,
+  run,
+  worktrees,
+  provider,
   nowMs,
   onClick,
 }: {
   chat: BotTreeChat;
+  name: string;
+  run: NonNullable<BotRow["card_runs"]>[number] | undefined;
+  worktrees: BotsSectionProps["worktrees"];
+  provider: "claude" | "codex";
   nowMs: number;
   /** Gets the row's own button, from which the caller reads the modal it sits in. */
   onClick(row: HTMLElement): void;
 }): ReactElement {
+  const worktree = run ? worktrees?.get(run.ref) : undefined;
+  const fallback =
+    run?.ref.split("/").pop()?.replace(/\.md$/iu, "") || (chat.main ? "Main chat" : "Task chat");
+  const title =
+    !chat.title.trim() || chat.title === name || chat.title === "Untitled session"
+      ? fallback
+      : chat.title;
+  const pull = worktree?.row?.pull;
+  const pr = pull && pull.kind !== "none" ? `#${pull.number}` : "";
+  const state = chat.state ?? (run?.state === "live" ? "working" : null);
+  const details = [run?.kind, worktree?.name, worktree && chipFacts(worktree).text]
+    .filter(Boolean)
+    .join(" · ");
   const reason = chat.blocked ? BLOCKED_REASON[chat.blocked] : null;
   const aside = reason?.word ?? (chat.modified ? timeLabel(chat.modified, nowMs) : "");
   return (
@@ -342,17 +379,34 @@ function ChatItem({
       className="rail-bot-chat"
       aria-current={chat.selected ? "true" : undefined}
       data-blocked={chat.blocked ? "true" : undefined}
-      title={reason?.sentence}
+      title={reason?.sentence ?? [title, details].filter(Boolean).join("\n")}
       onClick={(event) => onClick(event.currentTarget)}
     >
       <span className="rail-bot-glyph">
-        {chat.state ? (
-          <StateMark state={chat.state} size={14} />
-        ) : chat.main ? (
-          <Icon name="home" size={14} />
+        {state ? (
+          <StateMark state={state} size={14} />
+        ) : (
+          <span aria-hidden="true" title={provider === "claude" ? "Claude Code" : "Codex"}>
+            <AgentIcon agent={provider} size={14} />
+          </span>
+        )}
+      </span>
+      <span className="rail-bot-chat-lines">
+        <span className="rail-bot-chat-title">{title}</span>
+        {!state || run ? (
+          <span className="sr-only">{provider === "claude" ? "Claude Code" : "Codex"}</span>
+        ) : null}
+        {run || state ? (
+          <span className="rail-bot-chat-work">
+            {state ? <AgentIcon agent={provider} size={14} /> : null}
+            <span>
+              {[run?.kind, worktree?.name].filter(Boolean).join(" · ") ||
+                (provider === "claude" ? "Claude Code" : "Codex")}
+            </span>
+            {pr ? <strong>{pr}</strong> : null}
+          </span>
         ) : null}
       </span>
-      <span className="rail-bot-chat-title">{chat.main ? "Main chat" : chat.title}</span>
       {aside ? <span className="rail-bot-chat-aside">{aside}</span> : null}
     </button>
   );
@@ -388,11 +442,9 @@ function ThreadItem({
             <StateMark state={row.state} size={14} />
           </span>
         ) : null}
-        {/* Two elements, so the title is cut with an ellipsis and the tag stays whole beside it.
-            The real spaces keep the button's accessible name reading title, tag, age. */}
         <span className="rail-bot-name rail-thread-name">
-          <span className="rail-thread-title">{title}</span>{" "}
-          <span className="rail-thread-tag">· thread</span>
+          <span className="rail-thread-tag">#</span>{" "}
+          <span className="rail-thread-title">{title.replace(/^#\s*/u, "")}</span>
         </span>{" "}
         {age ? <span className="rail-bot-meta">{age}</span> : null}
       </button>

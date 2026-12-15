@@ -158,8 +158,7 @@ test("the recipient is named To, defaults to the first enabled Bot, sends with i
     attachments: files,
   });
   const { store } = await renderThread(thread);
-  const recipient = screen.getByRole<HTMLSelectElement>("combobox", { name: "To" });
-  expect(recipient.value).toBe("chief");
+  expect(screen.getByRole("button", { name: "To @Chief" })).toBeTruthy();
   const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message the thread" });
   expect(box.value).toBe("hello team");
   expect(box.getAttribute("maxlength")).toBe("8000");
@@ -330,8 +329,7 @@ test("while this thread runs, the box names the working Bot, not the next send's
   expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe(
     tf("bots.thread.talkTo", { name: "Checker" }),
   );
-  const to = screen.getByRole("combobox", { name: t("bots.thread.to") }) as HTMLSelectElement;
-  expect(to.value).toBe("checker");
+  const to = screen.getByRole<HTMLButtonElement>("button", { name: "To @Checker" });
   expect(to.disabled).toBe(true);
 });
 
@@ -715,11 +713,11 @@ test("the pane has no message box unless it is the front thread, but still draws
     "text in my log",
   );
   expect(screen.queryByRole("textbox", { name: t("bots.thread.prompt") })).toBeNull();
-  expect(screen.queryByRole("combobox", { name: t("bots.thread.to") })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^To @/ })).toBeNull();
   expect(screen.queryByRole("button", { name: t("bots.thread.send") })).toBeNull();
   rerender(<BotThreadPane {...props} front />);
   expect(screen.getByRole("textbox", { name: t("bots.thread.prompt") })).toBeTruthy();
-  expect(screen.getByRole("combobox", { name: t("bots.thread.to") })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^To @/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: t("bots.thread.send") })).toBeTruthy();
 });
 
@@ -829,7 +827,7 @@ test("a pane with no failure note draws no reload button", async () => {
 test("a thread without a title is labelled with the catalog's word for it", async () => {
   const untitled = baseThread({ id: "mine", title: "" });
   await renderPane({ threads: [untitled] });
-  expect(screen.getByRole("region", { name: t("bots.thread.untitled") })).toBeTruthy();
+  expect(screen.getByRole("region", { name: `# ${t("bots.thread.untitled")}` })).toBeTruthy();
 });
 
 test.each(["loading", "unavailable"] as const)(
@@ -1204,4 +1202,75 @@ test("a pane behind the front one with no message does not invite a message it h
   expect(line.className).toContain("bot-thread-empty");
   expect(line.getAttribute("role")).toBeNull();
   expect(screen.queryByRole("list", { name: t("bots.thread.log") })).toBeNull();
+});
+
+test("@ suggestions keep typing in the editor and route a selection to its member key", async () => {
+  const members = [
+    member("chief", "Chief"),
+    member("checker", "Checker"),
+    member("off", "Away", { enabled: false }),
+  ];
+  const thread = baseThread({ draft: "@", members });
+  const { store, props, rerender } = await renderThread(thread);
+  const box = screen.getByRole("textbox");
+  expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(["Chief", "Checker"]);
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(store.send).not.toHaveBeenCalled();
+  expect(store.edit).toHaveBeenCalledWith("thread", "");
+  expect(screen.getByRole("button", { name: "To @Checker" })).toBeTruthy();
+  rerender(
+    <BotThreadPane
+      {...props}
+      snapshot={{ ...props.snapshot, threads: [{ ...thread, draft: "Review code" }] }}
+    />,
+  );
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(store.send).toHaveBeenCalledWith("thread", "Review code", "checker", []);
+});
+
+test("a pasted @ address routes the message without the prefix, and an unknown Bot never falls through", async () => {
+  const members = [member("chief", "Chief"), member("checker", "Checker")];
+  const { store } = await renderThread(baseThread({ members, draft: "@Checker verify" }));
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  expect(store.send).toHaveBeenCalledWith("thread", "verify", "checker", []);
+  cleanup();
+  const unknown = await renderThread(baseThread({ members, draft: "@Unknown verify" }));
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  expect(unknown.store.send).not.toHaveBeenCalled();
+});
+
+test("@ shows available Bots and adds a new participant only on explicit selection", async () => {
+  const chief = member("chief", "Chief");
+  const writer = member("writer", "Writer", {
+    enabled: false,
+    botId: "w",
+    bot: { bot_id: "w" } as NonNullable<ThreadMember["bot"]>,
+  });
+  const thread = baseThread({ draft: "@Writer sketch an outline", members: [chief] });
+  const { store, props, rerender } = await renderThread(thread);
+  rerender(<BotThreadPane {...props} choices={[chief, writer]} />);
+  const add = screen.getByRole("option", { name: /Writer.*Add to thread/ });
+  expect(store.toggle).not.toHaveBeenCalled();
+  const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send to team" });
+  expect(send.disabled).toBe(true);
+  fireEvent.click(add);
+  expect(store.toggle).toHaveBeenCalledWith("thread", expect.objectContaining({ key: "writer" }));
+  expect(store.edit).toHaveBeenCalledWith("thread", "sketch an outline");
+  expect(store.send).not.toHaveBeenCalled();
+  expect(send.disabled).toBe(true);
+  const updated = {
+    ...thread,
+    draft: "sketch an outline",
+    members: [chief, { ...writer, enabled: true }],
+  };
+  rerender(
+    <BotThreadPane
+      {...props}
+      choices={[chief, writer]}
+      snapshot={{ ...props.snapshot, threads: [updated] }}
+    />,
+  );
+  fireEvent.click(send);
+  expect(store.send).toHaveBeenCalledWith("thread", "sketch an outline", "writer", []);
 });

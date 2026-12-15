@@ -168,6 +168,30 @@ def _scan(
         after = last
 
 
+def work(store: SessionStore, workspace_id: str, *, now: datetime) -> dict[str, Any]:
+    """A bounded view of the existing log for the rail. Leave transcript capture to turn end
+    and explicit dashboard requests. Local-day and cache accounting match the dashboard."""
+    first, start, end = _period(now, 7)
+    dates = [(first + timedelta(days=n)).isoformat() for n in range(7)]
+    with store._connection() as connection:
+        rows, _, _ = _scan(connection, workspace_id, start, end)
+    days: dict[tuple[str, str], list[int]] = {}
+    last: dict[tuple[str, str], str] = {}
+    for session_id, day, _, _, bot_id, _, _, _, i, o, read, write, _, _, at in rows:
+        key = (session_id, bot_id)
+        counts = days.setdefault(key, [0] * 7)
+        index = dates.index(day)
+        counts[index] = _safe(counts[index] + int(i) + int(o) + int(read) + int(write))
+        last[key] = max(at, last.get(key, ""))
+    recent = sorted(days, key=lambda key: (last[key], key), reverse=True)[:512]
+    return {
+        "workspace_id": workspace_id,
+        "dates": dates,
+        "sessions": [{"session_id": key[0], "bot_id": key[1], "days": days[key]} for key in recent],
+        "omitted": len(days) - len(recent),
+    }
+
+
 def summary(
     store: SessionStore,
     workspace_id: str,

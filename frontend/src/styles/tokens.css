@@ -192,6 +192,14 @@
   --context-messages: #c2410c;
 }
 
+/* File status accents used by Review and the right sidebar. */
+html {
+  --file-add: var(--label-green);
+  --file-modify: var(--label-orange);
+  --file-remove: var(--label-red);
+  --file-chat: var(--label-purple);
+}
+
 /* Kanban status lanes: one scoped data colour per status, built only from the session label hues;
    Other and Couldn't read stay neutral; chrome stays monochrome. */
 .kanban {
@@ -394,7 +402,7 @@
      50       settings review
      45       data reset dialog
      45       rail drawer (its backdrop and its panel)
-     44 / 43  VIKI panel (its panel, then its backdrop)
+     44       VIKI panel
      40       session-limit toast
      30       VIKI launcher
      6        slash menu, model menu

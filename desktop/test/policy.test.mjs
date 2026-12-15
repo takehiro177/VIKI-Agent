@@ -400,16 +400,30 @@ test("contextMenuTemplate on non-editable empty selection offers nothing", () =>
 const pkg = JSON.parse(readFileSync(join(DESKTOP_ROOT, "package.json"), "utf8"));
 
 test("package.json pins exactly two devDependencies and one dependency", () => {
-  assert.deepEqual(pkg.devDependencies, { electron: "44.9.3", "electron-builder": "26.17.0" });
+  assert.deepEqual(pkg.devDependencies, { electron: "44.9.3", "electron-builder": "26.18.1" });
   assert.deepEqual(pkg.dependencies, { "electron-updater": "6.8.10" });
 });
 
-test("package.json overrides only the vulnerable ranges of cross-spawn, minimatch and tar, each with a release that has no open advisory", () => {
+test("package.json pins the reviewed packaging dependency overrides", () => {
   assert.deepEqual(pkg.overrides, {
     "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
-    "minimatch@>=7.0.0 <11.0.10": "11.0.10",
+    "@electron/asar@3": "4.3.4",
+    "minimatch@>=3.0.0 <11.0.10": "11.0.10",
     "tar@>=7.0.0 <8.0.2": "8.0.2",
+    "plist@<5.0.1": "5.1.3",
   });
+});
+
+test("the builder uses a single, build-only brace-expansion through minimatch", () => {
+  // Older minimatch calls require("brace-expansion") directly. Version 5 exports an object.
+  // ASAR 4 uses the named minimatch API. The old dir-compare filter API is confined to
+  // universal macOS builds, which build.test.mjs excludes from the native targets.
+  const { packages } = JSON.parse(readFileSync(join(DESKTOP_ROOT, "package-lock.json"), "utf8"));
+  const expansions = Object.entries(packages)
+    .filter(([path]) => path.endsWith("node_modules/brace-expansion"))
+    .map(([, pkg]) => [pkg.version, pkg.dev]);
+  assert.deepEqual(expansions, [["5.1.4", true]]);
+  assert.equal(packages["node_modules/minimatch"].dependencies["brace-expansion"], "^5.0.12");
 });
 
 test("the tar and cross-spawn overrides hold only while native rebuilds stay off", () => {
@@ -446,5 +460,5 @@ const npmrc = readFileSync(join(DESKTOP_ROOT, ".npmrc"), "utf8");
 test(".npmrc pins the supply-chain gates", () => {
   assert.match(npmrc, /^ignore-scripts=true$/m);
   assert.match(npmrc, /^save-exact=true$/m);
-  assert.match(npmrc, /^before=2026-12-01T00:00:00Z$/m);
+  assert.match(npmrc, /^before=2026-12-09T00:00:00Z$/m);
 });

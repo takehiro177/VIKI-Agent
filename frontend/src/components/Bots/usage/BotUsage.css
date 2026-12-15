@@ -11,6 +11,16 @@
   width: 100%;
   min-width: 0;
   color: var(--t1);
+  container: usage / inline-size;
+}
+
+.bot-usage > .page-head {
+  margin-block-end: 0;
+}
+
+.bot-usage .page-title {
+  justify-self: start;
+  outline-offset: 3px;
 }
 
 .bot-usage [role="alert"] {
@@ -22,6 +32,7 @@
 }
 
 .bot-usage-period [aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--usage-series);
   color: var(--or);
 }
 
@@ -32,6 +43,34 @@
   display: grid;
   gap: 24px;
   min-width: 0;
+  container-type: inline-size;
+}
+
+.bot-usage-overview {
+  display: grid;
+  gap: 24px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 34%);
+  border-block: 1px solid var(--hair);
+  padding-block: 16px;
+}
+
+@container (width < 730px) {
+  .bot-usage-overview {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
+@container (width < 350px) {
+  .bot-usage-share {
+    grid-template-columns: 1fr auto;
+    column-gap: 4px;
+  }
+  .bot-usage-share .bot-usage-counts {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
 }
 
 .bot-usage-body[aria-busy="true"] {
@@ -86,9 +125,64 @@
   font-weight: 500;
 }
 
+.bot-usage-comparison-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.bot-usage-comparison-head .btn {
+  margin-inline-start: auto;
+}
+
 .bot-usage-bybot-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 16px;
   min-width: 0;
+}
+
+@container usage (width < 620px) {
+  .bot-usage > .page-head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .bot-usage .page-head > .bot-usage-period {
+    grid-column: 1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr) auto;
+    gap: 4px;
+  }
+  .bot-usage-period .btn {
+    padding-inline: 4px;
+    white-space: normal;
+  }
+  .bot-usage-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: baseline;
+    gap: 16px 8px;
+    overflow-wrap: anywhere;
+  }
+  .bot-usage-tiles {
+    display: contents;
+  }
+  .bot-usage-hero-value {
+    font-size: 28px;
+  }
+  .bot-usage-tile-value {
+    font-size: 20px;
+  }
+}
+
+@container usage (width < 345px) {
+  .bot-usage .page-head > .bot-usage-period,
+  .bot-usage-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

@@ -173,9 +173,8 @@ export const catalog = defineCatalog({
     "decision_page.model.version.latest": "Follows TypeSafe's latest stable version.",
     "decision_page.model.version.preview": "Follows TypeSafe's preview version.",
     "decision_page.privacy.intro":
-      "Titles, note paths, facts in words, and note excerpts cut to your Send level go to the Decision model, so a short note can go whole. Chats go only by their titles; their messages are not sent to that model. You can exclude folders or tags from these requests.",
-    "decision_page.privacy.never_hint":
-      'Add a folder ending in "/" (for example Private/) or a tag starting with "#" (for example #personal).',
+      "The model receives titles, paths and facts. Chat messages stay out. An excerpt can include a whole short note.",
+    "decision_page.privacy.never_hint": "Exclude a folder like Private/ or a tag like #personal.",
     "decision_page.privacy.remove": "Remove {entry}",
     "decision_page.do.description": "For each kind of work, choose whether VIKI may start it.",
     "decision_page.do.legend.off": "VIKI doesn't start it.",

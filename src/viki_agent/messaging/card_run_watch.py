@@ -177,8 +177,9 @@ class CardRunWatch:
         `workspace_id`. Tracking a run this watch holds as live there again changes nothing; one
         it holds as ended (a replayed bind reopened its row) is watched as live again, like a
         fresh track, and the session's turn, background and steer state stay as folded. A
-        claimed run (a check or fix, claimed before its thread starts) ends unless its session
-        starts a turn within `claim_start_s`; a session already quiet after a turn ends its run
+        claimed run (a check or fix, claimed before its thread starts, or a fresh task bind, which
+        the window writes before its first message) ends unless its session starts a turn within
+        `claim_start_s`; a session already quiet after a turn ends its run
         as that turn's end would, and one already closed ends it at once. Logs instead of
         raising."""
         try:

@@ -34,7 +34,7 @@ export const catalog = defineCatalog({
     "common.state.saved": "Saved",
 
     "common.chip.not_found": "Not found",
-    "common.workspace.restart_required": "Switches on the next launch.",
+    "common.workspace.restart_required": "Switching vaults…",
 
     "common.confirm.irreversible": "This can't be undone.",
 

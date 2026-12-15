@@ -816,7 +816,9 @@ def test_a_second_run_keeps_the_folder_of_a_run_whose_port_answers(
     monkeypatch.setattr(harness, "SCRATCH", scratch)
     scratch_of = harness._scratch  # pyright: ignore[reportPrivateUsage]
     with _loopback(listening=True) as first, _loopback(listening=True) as second:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "other-config"))
         scratch_of(scratch / str(first), "")
+        assert "CLAUDE_CONFIG_DIR" not in os.environ
         marker = scratch / str(first) / "vault" / "marker.md"
         marker.write_text("the first run's\n", encoding="utf-8")
 

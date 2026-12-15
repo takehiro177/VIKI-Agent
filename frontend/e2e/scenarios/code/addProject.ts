@@ -4,14 +4,12 @@
  * The dialog's Trust… button closes it and opens that project's page on its Settings tab; the
  * panel's own "Trust this folder" is there.
  *
- * The typed path field shows at once only where the OS folder picker is unavailable (a headless
- * runner); elsewhere it sits behind "Type a path instead". The server answers the status the page
- * read at load, so this branch never races that read.
+ * Use the real Add project picker with a synthetic dialog result.
  *
  * Every label used here is the `en` catalog row: the harness's Edge asks for English.
  */
 import type { Locator, Page } from "playwright-core";
-import { TEST_TOKEN } from "../../harness";
+import { chooseFolder } from "../../folderPicker";
 import { navigateSidebar } from "../../sidebar-navigation";
 
 export interface AddProjectOptions {
@@ -25,7 +23,7 @@ export function projectName(folder: string): string {
 }
 
 /**
- * Add Project… → typed path → Add → Trust… → Trust this folder with every acknowledgement → Apply.
+ * Add Project… → choose folder → Trust… → Trust this folder with every acknowledgement → Apply.
  * Leaves the window on the project's page, Settings tab, trusted, and answers that page.
  */
 export async function addProject(
@@ -35,10 +33,6 @@ export async function addProject(
   { checkFocus = false }: AddProjectOptions = {},
 ): Promise<Locator> {
   const name = projectName(folder);
-  const picker = await page.request.get(`${origin}/api/v2/folders/pick`, {
-    headers: { authorization: `Bearer ${TEST_TOKEN}` },
-  });
-  const { available } = (await picker.json()) as { available: boolean };
 
   // The Projects view, with its tree: an empty list has no tree landmark to wait for, and a page
   // open at a narrow width replaces the tree until "← Projects" brings it back.
@@ -52,10 +46,12 @@ export async function addProject(
     .click();
 
   const dialog = page.getByRole("dialog", { name: "Add project…", exact: true });
-  if (available)
-    await dialog.getByRole("button", { name: "Type a path instead", exact: true }).click();
-  await dialog.getByLabel("Project folder path").fill(folder);
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await chooseFolder(
+    page,
+    dialog.getByRole("button", { name: "Add project…", exact: true }),
+    origin,
+    folder,
+  );
   await dialog.getByRole("button", { name: "Trust…", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
 

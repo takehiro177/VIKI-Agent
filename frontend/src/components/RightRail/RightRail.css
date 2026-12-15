@@ -217,3 +217,9 @@
     outline: 2px solid Highlight;
   }
 }
+
+.tile-added {
+  color: var(--file-add);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

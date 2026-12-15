@@ -9,7 +9,6 @@ interface FileViewProps {
   file: CodeFile;
   canQuote: boolean;
   onQuote: (ref: string, start: number, end: number) => void;
-  onOpen: (line: number | null) => void;
 }
 
 interface Selection {
@@ -71,7 +70,6 @@ const copy = {
   newline: { lf: "LF", crlf: "CRLF", cr: "CR", mixed: "Mixed", none: "None" },
   size: (n: number) => `${n} bytes`,
   quote: "Quote in chat",
-  open: "Open in VS Code",
   notQuotable: "Only files in the active project can be quoted",
   noSelection: "Select the lines to quote first",
   reasons: {
@@ -123,7 +121,7 @@ function lineChunks(lines: readonly SourceLine[], tokens: readonly CodeToken[]) 
   });
 }
 
-export function FileView({ file, canQuote, onQuote, onOpen }: FileViewProps) {
+export function FileView({ file, canQuote, onQuote }: FileViewProps) {
   const uid = useId();
   const [picked, setPicked] = useState<Selection | null>(null);
   const [highlighted, setHighlighted] = useState<{
@@ -219,9 +217,6 @@ export function FileView({ file, canQuote, onQuote, onOpen }: FileViewProps) {
             {quoteHint}
           </span>
         ) : null}
-        <button type="button" onClick={() => onOpen(selection === null ? null : selection.start)}>
-          {copy.open}
-        </button>
       </div>
       {lines === null ? (
         file.reason !== null ? (

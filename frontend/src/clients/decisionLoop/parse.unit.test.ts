@@ -53,6 +53,23 @@ describe("parses every example", () => {
   it("page", () => {
     expect(parsePage(EXAMPLES.page)).toEqual(EXAMPLES.page);
   });
+  it("preserves up to 400 characters of context on weekly and data rows", () => {
+    const limit = "x".repeat(400);
+    const held = some(EXAMPLES.page.held_back[0]);
+    const weekly = (context: unknown) =>
+      parsePage({ ...EXAMPLES.page, held_back: [{ ...held, context }] });
+    expect(weekly(limit)?.held_back[0]?.context).toBe(limit);
+    expect(weekly(`${limit}x`)).toBeNull();
+    expect(weekly(null)).toBeNull();
+    for (const data of [EXAMPLES.data_decisions, EXAMPLES.data_suggestions]) {
+      const records = (context: unknown) =>
+        parseDataRecords({ ...data, rows: [{ ...data.rows[0], context }] });
+      expect(records(limit)?.rows[0]).toEqual({ ...data.rows[0], context: limit });
+      expect(records(`${limit}x`)).toBeNull();
+      expect(records("bad\ncontext")).toBeNull();
+      expect(records({})).toBeNull();
+    }
+  });
   it("parses the learning block exactly", () => {
     expect(parsePage(EXAMPLES.page)?.learning).toEqual(EXAMPLES.page.learning);
   });
@@ -508,6 +525,7 @@ function mutations(
 
 /**
  * The mutation labels that legitimately still parse:
+ * - an older server omits the context line in a history or weekly check row;
  * - dropping an evidence chip's only `session_id` (its chat-id field) leaves exactly the
  *   plain-label shape `itemEvidence` also accepts (`{label}`, with neither a note pair nor a
  *   chat id), so the item, and the launcher it sits in, both stay valid;
@@ -523,7 +541,7 @@ function mutations(
  * Every other generated mutation is expected to fail the whole parse.
  */
 const EXPECTED_TO_STILL_PARSE =
-  /evidence\.\d+\.session_id is dropped|learning\.bias\.(start|now) is negative|learning\.topics\.\d+\.(start|now) is negative|missions\.workers is dropped|root\.workers is dropped|^picture[ .]|root\.picture is dropped|^items\.\d+\.candidate is too long|^(held_back|recent)\.\d+\.candidate is too long|^muted\.\d+ is too long/;
+  /^(held_back|rows)\.\d+\.context is dropped|evidence\.\d+\.session_id is dropped|learning\.bias\.(start|now) is negative|learning\.topics\.\d+\.(start|now) is negative|missions\.workers is dropped|root\.workers is dropped|^picture[ .]|root\.picture is dropped|^items\.\d+\.candidate is too long|^(held_back|recent)\.\d+\.candidate is too long|^muted\.\d+ is too long/;
 
 /** Runs every one-field mutation of `example` through `parse` and asserts each is refused,
  * except the one documented case above, which this asserts still parses. */

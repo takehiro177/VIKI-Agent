@@ -14,7 +14,7 @@ Check **Dictation language**, **Dictation model** and **Dictation runs on**, in 
 
 ## Read aloud
 
-Select **Read aloud** under a finished reply to hear it. Choose its voice through **Read replies aloud with**, in **Settings** › **Chat**:
+To hear replies during a hands-free conversation, choose a voice in **Settings** › **Chat** under **Read replies aloud with**.
 
 | Read replies aloud with | What it does |
 |---|---|
@@ -24,7 +24,7 @@ Select **Read aloud** under a finished reply to hear it. Choose its voice throug
 
 Once installed, pick a **Natural voice** for each language, and select **Preview** to hear it first.
 
-While a reply is read aloud, an **AI voice** label shows beside its controls; a hands-free conversation shows it in its strip.
+An **AI voice** label appears in the hands-free strip during playback.
 
 ## Hands-free conversation
 
@@ -38,7 +38,7 @@ Open its **Voice options** chevron to switch voices. Turn on **Speak while VIKI 
 
 ## Good to know
 
-If a reply is not read aloud, a note beside that reply's own **Read aloud** button explains why. Below 800 pixels wide, the window hides the **Voice options** chevron to save space.
+The hands-free strip shows playback problems. Below 800 pixels wide, the window hides the **Voice options** chevron to save space.
 
 When no system voice fits, the hands-free strip explains how to add one for your operating system, with an **Open Windows voice settings** button on Windows. When dictation is not set up, the strip offers **Set up dictation…**, which opens **Settings** › **Chat**.
 

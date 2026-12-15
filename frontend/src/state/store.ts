@@ -133,7 +133,25 @@ export class AppStore {
         before.seq > message.seq
       )
         return;
-      this.setView(message.session_id, { ...before, seq: message.seq, synced: true });
+      this.setView(message.session_id, {
+        ...before,
+        ...(message.data.provider === "codex"
+          ? {
+              provider: "codex",
+              codexModel: typeof message.data.model === "string" ? message.data.model : null,
+              codexEffort: typeof message.data.effort === "string" ? message.data.effort : null,
+              ...(message.data.vault_access ? { codexVaultAccess: message.data.vault_access } : {}),
+              ...(message.data.host_access ? { codexHostAccess: message.data.host_access } : {}),
+            }
+          : {}),
+        ...(message.data.mode
+          ? { mode: message.data.mode }
+          : message.data.vault_access?.enabled === false
+            ? { mode: "read-only" }
+            : {}),
+        seq: message.seq,
+        synced: true,
+      });
       return;
     }
     const view = before ?? emptyView(message.session_id);
@@ -150,6 +168,18 @@ export class AppStore {
     if (message.type === "session.started" && report) {
       const startedSince = new Set(report.startedSince).add(message.session_id);
       next.live = { ids: report.ids, startedSince };
+    } else if (
+      report &&
+      (message.type === "session.codex_vault_access" ||
+        message.type === "session.codex_host_access" ||
+        (message.type === "status" && after.provider === "codex" && message.data.mode))
+    ) {
+      // Access changes retire the runtime without closing the chat.
+      const ids = new Set(report.ids);
+      const startedSince = new Set(report.startedSince);
+      ids.delete(message.session_id);
+      startedSince.delete(message.session_id);
+      next.live = { ids, startedSince };
     }
     this.commit(next, message.type === "text.delta" || message.type === "thinking.delta");
   }

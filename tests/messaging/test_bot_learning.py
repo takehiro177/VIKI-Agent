@@ -16,7 +16,7 @@ from tests.messaging.test_bots import _bind_chat, _bot, _group_member, _owned_ch
 from tests.messaging.test_bots import service as service
 from tests.vaults.test_memory import CREATED, NOON, Harness, _harness
 from viki_agent.app.settings import McpOff
-from viki_agent.automation.routines import stamp
+from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.messaging import bot_episodes, bot_learning
 from viki_agent.messaging.bot_episodes import Episode, EpisodeRecorder, EpisodeStore, SessionInfo
 from viki_agent.messaging.bot_fence import MSG_CARD_RUN, MSG_MCP_ALL
@@ -98,6 +98,155 @@ async def test_a_watched_turn_becomes_one_episode_and_web_tools_taint_it(
     assert store.untaint(task)
     assert not store.tainted(task)
     assert len(store.episodes(bot["bot_id"], limit=10)) == 2
+
+
+async def test_a_turn_cut_by_a_requested_close_is_one_cancelled_episode(
+    service: BotService,
+) -> None:
+    bot = _bot(service)
+    store = EpisodeStore(service.store)
+    tasks: set[asyncio.Task[Any]] = set()
+    clock = iter(NOW + timedelta(seconds=n) for n in range(100))
+    recorder = EpisodeRecorder(store, tasks=tasks, now=lambda: next(clock))
+    info = SessionInfo(bot["bot_id"], bot["workspace_id"], "task")
+    cut, gone, idle, done = (str(uuid.uuid4()) for _ in range(4))
+    lessons = ("33333333-3333-4333-8333-000000000001",)
+    for session in (cut, gone, idle, done):
+        recorder.watch(session, info, lessons)
+
+    def feed(session: str, *envelopes: dict[str, Any]) -> None:
+        for envelope in envelopes:
+            recorder.observe(session, envelope)
+
+    feed(
+        cut,
+        _envelope("turn.started"),
+        _envelope("tool.started", tool="WebSearch"),
+        _envelope("session.closed", reason="requested"),
+    )
+    feed(gone, _envelope("turn.started"), _envelope("session.closed", reason="browser_gone"))
+    feed(idle, _envelope("session.closed", reason="requested"))
+    feed(
+        done,
+        _envelope("turn.started"),
+        _envelope("turn.done", status="success"),
+        _envelope("session.closed", reason="requested"),
+    )
+    await asyncio.gather(*tasks)
+
+    written = store.episodes(bot["bot_id"], limit=10, include_tainted=True)
+    episodes = {e.session_id: e for e in written}
+    assert set(episodes) == {cut, done}  # a browser_gone or idle close writes none
+    assert episodes[done].status == "success"
+    stopped = episodes[cut]
+    assert (stopped.status, stopped.tools, stopped.kind) == ("cancelled", 1, "task")
+    assert stopped.tainted and store.tainted(cut)  # built as a turn.done would build it
+    assert stopped.lessons == lessons and not stopped.reflected
+    assert parse_stamp(stopped.finished_at) > parse_stamp(stopped.started_at)
+    assert recorder.watching(cut) is None  # the close still forgets the session
+
+
+# --- owner_stopped
+
+
+def _turn(
+    store: EpisodeStore,
+    bot_id: str,
+    session: str,
+    status: str,
+    seconds: int,
+    *,
+    episode_id: str | None = None,
+) -> None:
+    finished = stamp(NOW + timedelta(seconds=seconds))
+    store.record(
+        Episode(
+            episode_id or str(uuid.uuid4()),
+            str(uuid.uuid4()),
+            bot_id,
+            session,
+            "task",
+            finished,
+            finished,
+            cast(Any, status),
+            False,
+            0,
+            (),
+            False,
+        )
+    )
+
+
+def _at(seconds: int) -> str:
+    return stamp(NOW + timedelta(seconds=seconds))
+
+
+def test_owner_stopped_reads_the_sessions_newest_turn(service: BotService) -> None:
+    store = EpisodeStore(service.store)
+    bot, other = str(uuid.uuid4()), str(uuid.uuid4())
+    stopped, ended, failed, resumed, tied, fresh, elsewhere = (str(uuid.uuid4()) for _ in range(7))
+    _turn(store, bot, stopped, "success", 10)
+    _turn(store, bot, stopped, "cancelled", 20)
+    _turn(store, bot, ended, "success", 20)
+    _turn(store, bot, failed, "error", 20)
+    _turn(store, bot, resumed, "cancelled", 20)
+    _turn(store, bot, resumed, "success", 30)  # the owner resumed it and the Bot finished
+    # Same finish time: the later episode id is the newer turn.
+    _turn(store, bot, tied, "cancelled", 20, episode_id="00000000-0000-4000-8000-000000000001")
+    _turn(store, bot, tied, "success", 20, episode_id="00000000-0000-4000-8000-000000000002")
+    _turn(store, other, elsewhere, "cancelled", 20)  # another Bot's row is not this Bot's
+    sessions = (stopped, ended, failed, resumed, tied, fresh, elsewhere)
+    runs = {session: _at(0) for session in sessions}
+    with service.store._connection() as connection:
+        assert bot_episodes.owner_stopped(connection, bot, runs) == {stopped}
+        assert bot_episodes.owner_stopped(connection, bot, {}) == frozenset()
+        # A session with no row at all is not stopped while the Bot's history is whole.
+        assert bot_episodes.owner_stopped(connection, bot, {fresh: _at(0)}) == frozenset()
+
+
+def test_owner_stopped_reads_a_pruned_history_as_stopped(
+    service: BotService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bot_episodes, "MAX_EPISODES_PER_BOT", 3)
+    store = EpisodeStore(service.store)
+    bot, quiet = str(uuid.uuid4()), str(uuid.uuid4())
+    done, unknown, before = (str(uuid.uuid4()) for _ in range(3))
+    _turn(store, bot, done, "success", 10)
+    with service.store._connection() as connection:
+        # Below the cap nothing was pruned, so a session without a row has no episode.
+        assert bot_episodes.owner_stopped(connection, bot, {unknown: _at(5)}) == frozenset()
+    _turn(store, bot, quiet, "success", 11)
+    _turn(store, bot, quiet, "success", 12)
+    _turn(store, bot, quiet, "success", 13)  # at the cap now: the oldest row (10 s) is gone
+    runs = {done: _at(5), unknown: _at(5), before: _at(11)}
+    with service.store._connection() as connection:
+        # The history starts at 11 s: a run that began at 5 s may have lost its episode.
+        assert bot_episodes.owner_stopped(connection, bot, {unknown: _at(5)}) == {unknown}
+        # A run that began at 11 s or later would still find its row, so no row is none.
+        assert bot_episodes.owner_stopped(connection, bot, {before: _at(11)}) == frozenset()
+        # A session that has a row is read from it, whatever was pruned.
+        assert bot_episodes.owner_stopped(connection, bot, {quiet: _at(5)}) == frozenset()
+        assert bot_episodes.owner_stopped(connection, bot, runs) == {done, unknown}
+
+
+def test_owner_stopped_runs_at_most_two_statements_each_on_the_bot_index(
+    service: BotService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bot_episodes, "MAX_EPISODES_PER_BOT", 3)
+    store = EpisodeStore(service.store)
+    bot, known, unknown = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    for seconds in (10, 11, 12):
+        _turn(store, bot, known, "success", seconds)
+    with service.store._connection() as connection:
+        for runs, count in (({known: _at(0)}, 1), ({known: _at(0), unknown: _at(0)}, 2)):
+            statements: list[str] = []
+            connection.set_trace_callback(statements.append)
+            bot_episodes.owner_stopped(connection, bot, runs)
+            connection.set_trace_callback(None)
+            assert len(statements) == count
+            for sql in statements:
+                plan = [row[-1] for row in connection.execute("EXPLAIN QUERY PLAN " + sql)]
+                assert any("bot_episodes_bot" in step and "bot_id=" in step for step in plan), plan
 
 
 def test_taint_reaches_every_member_of_a_bot_thread(service: BotService) -> None:

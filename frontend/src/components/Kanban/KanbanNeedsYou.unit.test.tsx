@@ -144,6 +144,7 @@ describe("KanbanNeedsYou", () => {
         item({
           card: card({ status: "review", ageDays: 1 }),
           read: read({ done: { done: 3, total: 5 }, verdict: "FAIL" }),
+          review: { verdict: "FAIL", note: null, eligible: null },
           ownerTags: <span data-testid="owner">Engineer</span>,
         }),
       ],
@@ -213,6 +214,98 @@ describe("KanbanNeedsYou", () => {
     const { onAnswer } = setup({ items: [target] });
     fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.approve") }));
     expect(onAnswer).toHaveBeenCalledWith(target, { kind: "approve" });
+  });
+
+  it("puts waiting chats, blockers and failed checks ahead of routine closures", () => {
+    const reviewed = item({
+      card: card({ ref: "kanban/report.md", title: "Report", status: "review" }),
+      read: read({ done: { done: 1, total: 1 }, findings: "Tested", verdict: "PASS" }),
+      review: { verdict: "PASS", note: null, eligible: null },
+    });
+    const failed = item({
+      card: card({ ref: "kanban/fail.md", title: "Fix", status: "review" }),
+      read: read({ verdict: "FAIL" }),
+      review: { verdict: "FAIL", note: "capped", eligible: null },
+    });
+    const blocked = item({ card: card({ ref: "kanban/b.md", title: "Blocked work" }) });
+    const asking = item({
+      card: card({ ref: "kanban/chat.md", status: "working", title: "Question" }),
+      asking: { botName: "Chief", sessionId: "chat" },
+    });
+    const unresolved = item({
+      card: card({ ref: "kanban/u.md", title: "Unverified", status: "review" }),
+      read: read({ verdict: "PASS" }),
+    });
+    setup({ items: [reviewed, unresolved, failed, blocked, asking] });
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
+      "Question",
+      "Blocked work",
+      "Fix",
+      "Unverified",
+      "Report",
+    ]);
+    expect(screen.getAllByText(t("kanban.card.checker_pass"))).toHaveLength(1);
+    expect(screen.getByText(t("kanban.needs.check_capped"))).toBeTruthy();
+  });
+
+  it("distinguishes the card's claim from a current check and lets the owner edit the request", () => {
+    const target = item({
+      botName: "Writer",
+      card: card({ status: "review" }),
+      read: read({ criteria: "- [x] Run tests", verdict: "PASS", findings: "<b>Passed</b>" }),
+    });
+    const { onAnswer } = setup({ items: [target] });
+    expect(screen.queryByText(t("kanban.card.checker_pass"))).toBeNull();
+    expect(screen.getByText(t("kanban.needs.no_check"))).toBeTruthy();
+    fireEvent.click(screen.getByText(t("kanban.needs.details")));
+    expect(screen.getByText("<b>Passed</b>")).toBeTruthy();
+    expect(screen.getByText("- [x] Run tests")).toBeTruthy();
+    expect(screen.getByText(/card says PASS/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.request_evidence") }));
+    expect(onAnswer).not.toHaveBeenCalled();
+    const note = screen.getByLabelText(t("kanban.needs.send_back_label")) as HTMLTextAreaElement;
+    expect(note.value).toBe(t("kanban.needs.evidence_request"));
+    expect(document.activeElement).toBe(note);
+    fireEvent.change(note, { target: { value: "Attach the missing result." } });
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.send_back") }));
+    expect(onAnswer).toHaveBeenCalledWith(target, {
+      kind: "send_back",
+      note: "Attach the missing result.",
+    });
+  });
+
+  it("does not promote approval when a matching pass still lacks evidence", () => {
+    const target = item({
+      botName: "Writer",
+      card: card({ status: "review" }),
+      read: read({ done: { done: 1, total: 1 }, verdict: "PASS" }),
+      review: { verdict: "PASS", note: null, eligible: null },
+    });
+    const { onAnswer } = setup({ items: [target] });
+    expect(screen.getByText(t("kanban.needs.no_findings"))).toBeTruthy();
+    const approve = screen.getByRole("button", { name: "Approve" });
+    expect(approve.classList.contains("go")).toBe(false);
+    fireEvent.click(approve);
+    expect(onAnswer).toHaveBeenCalledWith(target, { kind: "approve" });
+  });
+
+  it("can ask a blocked Bot for a specific decision without sending or overwriting text", () => {
+    const target = item({
+      card: card({ status: "blocked" }),
+      botName: "Engineer",
+      read: read({ needs: null }),
+    });
+    const { onAnswer } = setup({ items: [target] });
+    expect(screen.getByText(t("kanban.needs.no_question"))).toBeTruthy();
+    const label = t("kanban.needs.ask_recommendation");
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    const box = screen.getByLabelText(t("kanban.needs.reply_label")) as HTMLTextAreaElement;
+    expect(box.value).toBe(t("kanban.needs.clarify_note"));
+    expect(onAnswer).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: "Check it again" } });
+    expect(screen.queryByRole("button", { name: label })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.reply_send") }));
+    expect(onAnswer).toHaveBeenCalledWith(target, { kind: "reply", text: "Check it again" });
   });
 
   it("defaults a review card's question when its card names none", () => {
@@ -400,7 +493,7 @@ describe("KanbanNeedsYou asking items", () => {
       tf("kanban.needs.title_count", { count: 1 }),
     );
     expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(
-      "0 blocked, 0 to review and 1 waiting in a chat, oldest first",
+      "1 waiting in a chat · 0 blocked · 0 to review",
     );
   });
 
@@ -411,7 +504,7 @@ describe("KanbanNeedsYou asking items", () => {
       onOpenChat: vi.fn(),
     });
     expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(
-      "0 blocked, 0 to review, 1 stopped and 1 waiting in a chat, oldest first",
+      "1 waiting in a chat · 0 blocked · 1 stopped · 0 to review",
     );
   });
 

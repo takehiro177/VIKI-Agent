@@ -85,9 +85,15 @@ const TABLE_CELL_NODE_WEIGHT = 4;
  * deadline (Markdown.tsx). */
 export const MAX_MARKDOWN_NODES = 40_000;
 
-/** CodeBlock (Markdown.tsx) renders each `pre` inside two divs beside a CopyButton, whose label
- * is one text node: 4 DOM nodes the hast tree does not hold, so the hast count adds them. */
+/** CodeBlock (Markdown.tsx) wraps each `pre` in two divs with a Copy button and its label. */
 const PRE_NODE_WEIGHT = 4;
+
+export function isMarkdownCodeClass(classes: unknown): boolean {
+  return (
+    Array.isArray(classes) &&
+    (classes.includes("language-markdown") || classes.includes("language-md"))
+  );
+}
 
 /** Walks with an explicit stack: the input is hostile, and recursion is what overflows.
  * MAX_MARKDOWN_DEPTH bounds every node's depth, a table cell's contents included. The walk also
@@ -134,7 +140,19 @@ function clean(tree: HastRoot): number {
   let nodes = 0;
   const stack: HastNode[] = [tree];
   for (let node = stack.pop(); node; node = stack.pop()) {
-    nodes += node.type === "element" && node.tagName === "pre" ? 1 + PRE_NODE_WEIGHT : 1;
+    nodes += 1;
+    if (node.type === "element" && node.tagName === "pre") {
+      nodes += PRE_NODE_WEIGHT;
+      const props = node.children?.[0]?.properties;
+      // A completed Markdown fence in a vault chat can render a draft button and its label.
+      if (
+        props &&
+        typeof props === "object" &&
+        "className" in props &&
+        isMarkdownCodeClass(props.className)
+      )
+        nodes += 2;
+    }
     delete node.position;
     const children = node.children;
     if (!children) continue;

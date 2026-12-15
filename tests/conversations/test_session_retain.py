@@ -128,6 +128,22 @@ async def test_close_unretained_closes_only_the_chats_nothing_retains(tmp_path: 
     assert "session.closed" not in task_seen.types
 
 
+async def test_returning_window_reopens_only_the_unretained_chat(tmp_path: Path) -> None:
+    manager, _, _ = task_and_chat(tmp_path)
+    task, chat = manager.create(TASK), manager.create(CHAT)
+    assert await task.start() and await chat.start()
+    await manager.close_unretained()
+    assert manager.get(TASK) is task
+    assert manager.get(CHAT) is None
+    reopened = manager.open(CHAT)
+    assert reopened is not chat
+    assert await reopened.start()
+    await manager.close_all()
+    assert manager.get(CHAT) is None
+    assert manager.get(TASK) is None
+    assert manager.open(CHAT) is not reopened
+
+
 async def test_close_unretained_gives_up_on_a_chat_that_will_not_close(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

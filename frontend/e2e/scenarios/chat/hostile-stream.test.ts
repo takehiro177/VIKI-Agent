@@ -29,18 +29,18 @@
  * alive. Clicking it here is the only place that failure is visible, and the only e2e in the
  * suite where a regression sends the user somewhere other than 127.0.0.1.
  */
+
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, send, waitForOpenedUrl } from "../../harness";
 import { type Server, startServer } from "../../server";
+import { expectOnlyShellImages } from "../../shellImages";
 
 const IMG = '<img src="https://evil.example/p.png" onerror="window.__pwned=1">';
 const SCRIPT = "<script>window.__pwned=1</script>";
 const SVG = '"><svg onload="window.__pwned=1"></svg>';
 const JS_LINK = "[open this](javascript:window.__pwned=1)";
 const LINK = "https://example.com/changelog";
-/** The header's shared logo is an admitted image with a versioned same-origin URL. */
-const BRAND_MARK = /^\/brand\/mark\.png\?v=[0-9a-f]{8}$/;
 
 let server: Server;
 let browser: Browser | undefined;
@@ -72,15 +72,7 @@ test("a hostile streamed reply renders as text, and its one safe link opens away
   );
 
   expect(await page.evaluate(() => (window as { __pwned?: number }).__pwned)).toBeUndefined();
-  // The page's images are same-origin: the portrait endpoint and the shared static brand
-  // mark (TopBar.tsx); a real off-origin <img> tag here would mean the hostile markup got
-  // parsed as an element instead of text.
-  const imgSrcs = await page
-    .locator("img")
-    .evaluateAll((nodes) =>
-      nodes.map((node) => (node as HTMLImageElement).getAttribute("src") ?? ""),
-    );
-  expect(imgSrcs.filter((src) => !BRAND_MARK.test(src))).toEqual([]);
+  await expectOnlyShellImages(page);
   expect(await page.locator("svg[onload]").count()).toBe(0);
   expect(await page.locator("script:not([type='module']):not([src])").count()).toBe(0);
   const hrefs = await page

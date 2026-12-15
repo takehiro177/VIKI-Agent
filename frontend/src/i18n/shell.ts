@@ -131,7 +131,5 @@ export const catalog = defineCatalog({
     "shell.limit.raise": "Or raise the limit in Settings.",
     "shell.limit.change": "Change limit",
     "shell.limit.error_title": "Session limit reached",
-    "shell.limit.full":
-      "The most sessions allowed at once are running. Close one, or raise the limit in Settings › Chat.",
   },
 });

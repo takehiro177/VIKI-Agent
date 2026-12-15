@@ -45,7 +45,7 @@ async function openApp(options: PageOptions = {}): Promise<Page> {
 /** Ctrl+, is the shortcut the app menu's own row documents (`e2e/scenarios/shell/settings.test.ts`'s own
  * pattern), then the Appearance tab. */
 async function openAppearance(page: Page): Promise<void> {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
   await page.getByRole("tab", { name: /Appearance/ }).click();
 }
@@ -76,7 +76,7 @@ async function closeSettings(page: Page): Promise<void> {
 /** Ctrl+, alone: Settings opens on its own default landing tab (General), which is where the
  * identity avatar fields live. */
 async function openSettings(page: Page): Promise<void> {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
 }
 
@@ -305,12 +305,11 @@ test("forced colors leave every erasable indicator visible", async () => {
   // subagent-permission.jsonl) is reachable, but it renders the same AgentFace the routing row
   // above already covers.
 
-  // The header's own `⋯` menu (HeaderMenu.css); its one row is enabled with no other session
-  // holding the vault.
-  await page.locator('[aria-label="Session actions"]').click();
-  const headerItem = page.locator(".header-menu .mi").first();
-  await headerItem.hover();
-  expect(await headerItem.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe("none");
+  // Chat actions now live on the selected tab. Its menu must retain a visible hover cue.
+  await page.locator('.session-tab[data-selected="true"] .session-tab-menu').click();
+  const action = page.locator('.menu-panel .mi:not([aria-disabled="true"])').first();
+  await action.hover();
+  expect(await action.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe("none");
   await page.keyboard.press("Escape");
 
   // The app menu (AppMenu.css): an enabled row.

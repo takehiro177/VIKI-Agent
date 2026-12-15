@@ -196,6 +196,31 @@ test.each([null, "model-a"])(
   },
 );
 
+test("a confirmed Codex session reconnects existing-only", () => {
+  const { client, sockets } = setup([1]);
+  client.connect();
+  sockets[0]?.open();
+  client.track("a", () => ({ generation: null, seq: 0 }), false, "gpt-a", "codex");
+  expect(sockets[0]?.sent.at(-1)).toMatchObject({
+    type: "session.open",
+    provider: "codex",
+    expected_model: "gpt-a",
+  });
+
+  client.confirmSubscription("a", client.subscriptionId("a") ?? "", true);
+  sockets[0]?.drop();
+  vi.advanceTimersByTime(1);
+  sockets[1]?.open();
+  expect(sockets[1]?.sent.at(-1)).toEqual({
+    type: "session.open",
+    session_id: "a",
+    after_seq: 0,
+    existing_only: true,
+    request_id: expect.any(String),
+  });
+  client.close();
+});
+
 test("an auth-typed message passed to send() is dropped, never queued or delivered", () => {
   const { client, sockets } = setup([100, 200]);
   client.send({ type: "auth", token: "sneaky" } as unknown as ClientMessage);

@@ -41,7 +41,9 @@ class Stack:
     is that pair), with each Kanban notification, the watch's reconcile, pend and close, routine
     recovery and the Bot runtime's begin recorded in order."""
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claim_start_s: float | None = None
+    ) -> None:
         self.events: list[object] = []
         self.notified: list[str] = []  # each kanban_changed workspace id, in order
         self.changed = asyncio.Event()
@@ -56,6 +58,8 @@ class Stack:
 
         class Watch(CardRunWatch):
             def __init__(self, *args: Any, **kwargs: Any) -> None:
+                if claim_start_s is not None:
+                    kwargs["claim_start_s"] = claim_start_s
                 super().__init__(*args, **kwargs)
                 stack.watches.append(self)
 
@@ -343,6 +347,74 @@ async def test_a_chat_bound_again_after_a_restart_is_watched_again_unless_its_ca
         await stack.finish(resumed)
         assert stack.run(first) == ("task", "ended", 0)
     assert len(stack.watches) == 2
+
+
+def _claim_timer(watch: CardRunWatch, session_id: str) -> asyncio.TimerHandle | None:
+    """The watch's claim-start timer on `session_id`'s run, if one is armed."""
+    run = watch._sessions[session_id].run
+    assert run is not None
+    return run.timer
+
+
+async def test_a_fresh_task_bind_is_watched_as_claimed_and_a_replayed_one_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = Stack(tmp_path, monkeypatch)
+    idle = stack.chat()
+    async with stack.serving():
+        bot = await stack.create()
+        task, claimed, thread_id = stack.chat(), _id(), _id()
+        member = stack.chat(thread_id)
+        assert (await stack.card_run(bot, session_id=task)).status_code == 201
+        assert (await stack.card_run(bot, session_id=idle, ref="kanban/idle.md")).status_code == 201
+        threaded = await stack.card_run(
+            bot, session_id=member, ref="kanban/other.md", kind="thread", thread_id=thread_id
+        )
+        assert threaded.status_code == 201, threaded.text
+        checked = await stack.card_run(
+            bot, session_id=claimed, ref="kanban/third.md", kind="check", review_key="a" * 64
+        )
+        assert checked.status_code == 201, checked.text
+        watch = stack.watches[0]
+        # A fresh task bind is on the claim-start timer, as a check claim is; a thread bind is not.
+        assert _claim_timer(watch, task) is not None
+        assert _claim_timer(watch, claimed) is not None
+        assert _claim_timer(watch, member) is None
+        # A turn in time cancels the timer, and the run lives on until that turn ends.
+        timer = _claim_timer(watch, task)
+        stack.observe(task, "turn.started")
+        assert timer is not None and timer.cancelled()
+        assert stack.run(_run_id(stack, task)) == ("task", "live", 1)
+        count = len(stack.notified)
+        stack.observe(task, "turn.done")
+        await stack.notifies(count + 1)
+        assert stack.run(_run_id(stack, task)) == ("task", "ended", 0)
+    async with stack.serving():
+        # A bind replayed after a restart reopens its row, but nothing is armed for it.
+        again = await stack.card_run(bot, session_id=idle, ref="kanban/idle.md")
+        assert again.status_code == 200 and again.json()["replayed"] is True
+        assert stack.run(again.json()["run_id"]) == ("task", "live", 1)
+        assert _claim_timer(stack.watches[1], idle) is None
+
+
+def _run_id(stack: Stack, session_id: str) -> str:
+    with stack.store._connection() as connection:
+        row = connection.execute(
+            "SELECT run_id FROM card_runs WHERE session_id=?", (session_id,)
+        ).fetchone()
+    return str(row[0])
+
+
+async def test_a_fresh_task_bind_whose_session_starts_no_turn_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = Stack(tmp_path, monkeypatch, claim_start_s=0.01)
+    async with stack.serving():
+        bot = await stack.create()
+        bound = await stack.card_run(bot, session_id=stack.chat())
+        assert bound.status_code == 201, bound.text
+        await stack.notifies(2)  # tracked, then ended: its chat never started a turn
+        assert stack.run(bound.json()["run_id"]) == ("task", "ended", 0)
 
 
 async def test_claims_check_then_send_back_until_the_card_is_capped(

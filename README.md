@@ -24,9 +24,9 @@
 
 </div>
 
-VIKI Agent is a local app for proactive coding. **Decision** notices work worth doing and can start
-it within the limits you set. **Claude Code** does the work, on the model you bring. A **Bot team**
-works your Kanban cards, and a **Markdown vault** keeps what you learn for the next task.
+VIKI Agent is a local app for proactive coding and working with a **Markdown vault**. Start a
+chat with **Claude Code** or **Codex** to work on notes and code. **Decision** starts eligible
+work within the limits you set. A **Bot team** uses Claude Code to handle Kanban cards.
 
 [![Watch the VIKI Agent launch film: Vault, Decision, Bots and Kanban](docs/assets/videos/viki-agent-cinematic-launch.png)](https://takehiro177.github.io/VIKI-Agent/#cinematic-launch)
 
@@ -249,8 +249,13 @@ a local or cloud endpoint you connect directly.
 
 ## Supported agents
 
-VIKI's chats, Decision and Bots run on Claude Code. In a terminal tab, start your shell or any of
-these 19 coding agents you have installed:
+Choose **Claude Code** or **Codex** beside the message box in a new chat. Both use the same
+conversation view, vault and project controls, and tool activity. To take recent messages to the other
+agent, open the agent menu in an existing chat and choose **Continue with Codex** or
+**Continue with Claude Code**. Your next send includes up to six recent exchanges as context.
+Your draft stays unchanged and you continue in the same tab.
+
+In a terminal tab, you can start your shell or any of these 19 installed coding agents.
 
 <p>
   <a href="https://claude.com/claude-code"><kbd><img src="frontend/public/logos/agents/claude.svg" alt="" width="16" height="16" valign="middle" /> Claude Code</kbd></a> &nbsp;
@@ -278,14 +283,16 @@ Each icon comes from the agent maker's own site: [where each one comes from](doc
 
 ## Bring your own model
 
-VIKI Agent runs Claude Code, Anthropic's unmodified `claude` executable, with the instructions,
-skills, hooks and permissions Claude Code applies in that folder. Behind it, use your Claude plan,
-an API key or cloud provider you set up in Claude Code, or a tool-calling model of your own from
-**Settings › Providers › Chat models**: through Magpie, a third-party router VIKI Agent runs for
-you that keeps your provider keys, or an endpoint you connect directly (Chat Completions, Responses
-API or Anthropic Messages). VIKI Agent does not open Claude Code's credential file and keeps no
-copy of your sign-in. Your provider bills your usage. The window is local, but each request goes to
-the model provider you use; a local model server keeps inference on your computer.
+Claude Code uses the sign-in, instructions, skills, hooks and permissions it applies in that
+folder. **Settings › Providers › Chat models** also connects Claude Code to a tool-calling model
+through Magpie or directly through a Chat Completions, Responses API or Anthropic Messages
+endpoint. A local model server keeps inference on your computer.
+
+Codex uses the installed Codex CLI. Open **Settings › Providers › Codex** and select
+**Sign in with ChatGPT** to use its separate profile in VIKI Agent. Both agents use the
+chat's default mode in trusted folders. Choose **Manual** to review edits, **Accept edits**
+or **Auto** to allow routine changes, or **Plan** to keep files unchanged.
+See the [chat and permission guide](docs/using-the-app.md#chat-and-approve-work).
 
 ## Download
 
@@ -321,7 +328,8 @@ uv run viki-agent
 
 You need Python 3.14 or newer, uv, Node.js 24 with npm and a Chromium-family browser, on Windows 11,
 Apple-silicon macOS or Linux (x86_64 or aarch64, glibc 2.28 or later). A source checkout runs the
-Claude Code that `uv sync` installs; for Magpie, run `uv run python scripts/prepare_magpie.py` once.
+Claude Code that `uv sync` installs. To use Codex, install Codex CLI 0.166.0 or later. For
+Magpie, run `uv run python scripts/prepare_magpie.py` once.
 [Full setup](docs/getting-started.md) covers the optional Electron window and the drives that note
 saves, worktrees and Git actions need.
 

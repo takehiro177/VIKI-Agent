@@ -111,24 +111,16 @@
 .session-tab-select .session-tab-label.conversation-title {
   flex: 1 1 auto;
 }
-/* A chat or terminal tab stops shrinking while a few letters of its title still fit beside its
-   buttons (and a terminal's icon and state mark): at the plain 110px nothing of the title is left.
-   The strip scrolls instead. A file tab has the same floor, set on its own rule above. */
+/* Give the title a predictable measure even when the strip overflows. Keyboard
+   focus and selection scroll within this strip, leaving the pane itself in place. */
 .session-tab:not(:has(.session-tab-stem)) {
-  min-width: min(150px, 100%);
+  flex: 0 0 auto;
+  min-width: min(220px, 100%);
+  max-width: min(300px, 100%);
 }
-/* A Bot's chat leads with the Bot's face and may carry a state mark, beside a chat tab's three
-   buttons: at the plain basis its title keeps four letters, at the floor one. Such a tab asks for
-   more and stops shrinking sooner; the strip scrolls instead. */
-.session-tab:has(.session-tab-lead .bot-face) {
-  flex-basis: 230px;
-  max-width: 260px;
-  min-width: min(190px, 100%);
-}
-/* A chat that leads with VIKI's sphere or a connection's tile (14px plus its 6px margin) keeps the
-   title a few letters at the floor, as a Bot's face does above. */
-.session-tab:has(.session-tab-lead > .viki-mark, .session-tab-lead > .mark-tile) {
-  min-width: min(170px, 100%);
+.session-tabs {
+  scrollbar-width: thin;
+  overscroll-behavior-inline: contain;
 }
 /* A file tab's label: the stem and extension sit side by side so the extension never shrinks. */
 .session-tab-label:has(.session-tab-stem) {

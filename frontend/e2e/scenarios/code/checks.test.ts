@@ -23,7 +23,7 @@ import { execFileSync } from "node:child_process";
 // @ts-expect-error see above
 import { mkdirSync, writeFileSync } from "node:fs";
 // @ts-expect-error see above
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { appUrl, launchEdge, waitForText } from "../../harness";
@@ -163,7 +163,13 @@ test.runIf(["win32", "darwin", "linux"].includes(process.platform))(
     await worktree.getByRole("tab", { name: "Checks", exact: true }).click();
 
     // A slow check ends through Cancel.
-    await addCheck(page, "slow", WINDOWS ? "ping -n 30 127.0.0.1" : "sleep 30");
+    // ICMP may be denied, causing ping to exit before the Cancel button is visible.
+    const python = resolve("..", ".venv", "Scripts", "python.exe");
+    await addCheck(
+      page,
+      "slow",
+      WINDOWS ? `"${python}" -c "import time; time.sleep(30)"` : "sleep 30",
+    );
     await rowFor(page, "slow").getByRole("button", { name: "Run", exact: true }).click();
     await page.getByRole("heading", { name: "Output of slow" }).waitFor();
     await page.getByRole("button", { name: "Back to the list" }).click();

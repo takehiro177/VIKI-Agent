@@ -673,6 +673,8 @@ def test_item_records_filters_pages_and_opens_bodies_after_read(
         (key(4), "", None),
         (key(3), "Title 3", "chat"),
     ]
+    assert page["rows"][0]["context"] == ""  # unreadable sealed body
+    assert body("Title 3").why in page["rows"][1]["context"]
     assert page["next"] == {"at": stamp(NOW + timedelta(minutes=3)), "id": key(3)}
     second = agenda.item_records(SCOPE, before=(page["next"]["at"], page["next"]["id"]), limit=2)
     assert [(row["id"], row["kept"]) for row in second["rows"]] == [

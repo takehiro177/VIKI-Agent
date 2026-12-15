@@ -262,3 +262,35 @@ test("ArrowRight on the last tab wraps to Home", async () => {
   expect(tab("Home").getAttribute("aria-selected")).toBe("true");
   expect(document.activeElement).toBe(tab("Home"));
 });
+
+test("changing Codex edit mode retires the displayed tools before the new inventory returns", async () => {
+  const first = { ...inventory, skills: ["daily"] };
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(first)
+    .mockImplementation(() => new Promise(() => {}));
+  const rest = fakeRest({
+    sessions: [sessionRow({ session_id: "s1", provider: "codex", title: "Codex review session" })],
+  });
+  const { viki, socket } = fakeViki();
+  const { container } = render(
+    <App viki={viki} rest={rest} durable={fakeDurable()} inventoryApi={{ get }} />,
+  );
+  act(() => socket.open());
+  await waitFor(() => expect(container.querySelector('[data-session-id="s1"]')).toBeTruthy());
+  fireEvent.click(container.querySelector('[data-session-id="s1"]') as HTMLElement);
+  const start = started("s1");
+  act(() =>
+    socket.receive({ ...start, data: { ...start.data, provider: "codex", vault_edits: true } }),
+  );
+  fireEvent.click(tab("Connectors"));
+  expect(await screen.findByText("daily")).toBeTruthy();
+  expect(get).toHaveBeenCalledTimes(1);
+  act(() =>
+    socket.receive({ ...start, seq: 2, type: "status", data: { state: "idle", mode: "plan" } }),
+  );
+  await settled();
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("daily")).toBeNull();
+  viki.client.close();
+});

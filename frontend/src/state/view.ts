@@ -6,6 +6,8 @@ import type {
   ArtifactResult,
   ArtifactStart,
   BackgroundShell,
+  CodexHostAccess,
+  CodexVaultAccess,
   ErrorData,
   NativeRequest,
   PermissionRequestedData,
@@ -88,6 +90,7 @@ export interface NoticeBlock {
 export type Block = TextBlock | ThinkingBlock | ToolBlock | RoutingBlock | NoticeBlock;
 
 export interface Turn {
+  earlier?: import("./chatHandoff").EarlierMessages;
   /** turn.started's turn_id; for history turns and before turn.started, a local id. */
   id: string;
   user: import("../protocol").UserMessageData | null;
@@ -95,7 +98,7 @@ export interface Turn {
   status: "running" | TurnStatus;
   usage: Usage | null;
   durationMs: number;
-  /** Built from a history page (no durations, hooks or usage). */
+  /** Built from a history page. Codex can report a turn duration there. */
   history: boolean;
   /** True when this window holds only a cut copy of the turn's prompt: a `session.snapshot` item
    * the server cut at its bound (`src/viki_agent/conversations/stream_state.py`'s `original_bytes`, absent from the frozen
@@ -143,6 +146,12 @@ export type Card =
 
 export interface SessionView {
   sessionId: string;
+  /** Set by the synchronization barrier for Codex, including before a process is running. */
+  provider?: "codex";
+  codexModel?: string | null;
+  codexEffort?: string | null;
+  codexVaultAccess?: CodexVaultAccess;
+  codexHostAccess?: CodexHostAccess;
   generation: string | null;
   requestId: string | null;
   synced: boolean;

@@ -351,8 +351,8 @@ async def _body(
 ) -> dict[str, Any]:
     """The request's one JSON object, at most `limit` bytes, with the keys of `shape`, those in
     `optional` only when sent. A root request naming `folders` is a task across folders, with
-    `_TASK_BODY`'s keys instead (`purpose` only when sent); any other root request is
-    `_ROOT_BODY`'s three keys, so one naming `additional_workspace_ids` is `invalid_body`."""
+    `_TASK_BODY`'s keys instead. A continuation names only its source and target ids.
+    Any other root request uses `_ROOT_BODY`. Clients cannot supply paths or extra folders."""
     if request.headers.get("content-type", "").split(";", 1)[
         0
     ].strip().lower() != "application/json" or any(
@@ -374,7 +374,9 @@ async def _body(
         value = json.loads(encoded.decode("utf-8"), object_pairs_hook=unique_object)
     except ValueError, RecursionError:
         raise CodeError("invalid_body") from None
-    if shape is _ROOT_BODY and isinstance(value, dict) and "folders" in value:
+    if shape is _ROOT_BODY and isinstance(value, dict) and "copy_from" in value:
+        shape = {"session_id": _uuid, "copy_from": _uuid}
+    elif shape is _ROOT_BODY and isinstance(value, dict) and "folders" in value:
         shape, optional = _TASK_BODY, _TASK_OPTIONAL
     if not isinstance(value, dict):
         raise CodeError("invalid_body")
@@ -441,9 +443,12 @@ def root_routes(
         body = await _body(request, _ROOT_BODY)
         if "folders" in body:
             return await start_task_root(body)
-        root, created = await roots.prepare(
-            body["session_id"], body["workspace_id"], body["worktree_id"]
-        )
+        if "copy_from" in body:
+            root, created = await roots.continue_in(body["copy_from"], body["session_id"])
+        else:
+            root, created = await roots.prepare(
+                body["session_id"], body["workspace_id"], body["worktree_id"]
+            )
         return json_response({"root": _projected(root)}, 201 if created else 200)
 
     async def start_task_root(body: dict[str, Any]) -> Response:

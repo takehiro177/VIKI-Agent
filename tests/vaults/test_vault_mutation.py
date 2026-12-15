@@ -336,6 +336,35 @@ async def test_shared_git_common_directory_serializes_separate_roots(tmp_path: P
     await asyncio.wait_for(task, timeout=HANG_GUARD_S)
 
 
+if sys.platform == "win32":
+
+    @pytest.mark.parametrize("parent,expected", [(r"C:\vault", None), (r"C:\other", 2), (None, 2)])
+    def test_only_a_verified_same_parent_can_use_a_simple_rename(
+        monkeypatch: pytest.MonkeyPatch, parent: str | None, expected: int | None
+    ) -> None:
+        handles = {1: r"C:\vault\stage.tmp", 2: parent}
+        monkeypatch.setattr(native, "_normalized_name", handles.get)
+        calls: list[tuple[int, int | None, bool]] = []
+
+        def rename(
+            handle: int,
+            _status: object,
+            buffer: ctypes.Array[ctypes.c_char],
+            _size: int,
+            _kind: int,
+        ) -> int:
+            info = native._NtFileRenameInformation.from_buffer(buffer)
+            calls.append((handle, info.RootDirectory, bool(info.ReplaceIfExists)))
+            return 0
+
+        monkeypatch.setattr(native, "_NtSetInformationFile", rename)
+        native._rename_handle_relative_no_replace(1, 2, "note.md")
+        assert calls == [(1, expected, False)]
+        with pytest.raises(MutationError):
+            native._rename_handle_relative_no_replace(1, 2, "../note.md")
+        assert len(calls) == 1
+
+
 async def test_create_only_publication_is_handle_relative_and_verified(tmp_path: Path) -> None:
     root = _root(tmp_path)
     coordinator, publication = MutationCoordinator(), VaultPublication()

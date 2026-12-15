@@ -194,6 +194,53 @@ def test_create_then_replace_and_a_stale_hash_is_a_conflict(tmp_path: Path) -> N
         assert note.read_bytes() == b"second\n"
 
 
+def test_project_skill_create_adds_only_its_parents_in_a_writable_vault(tmp_path: Path) -> None:
+    ref = ".agents/skills/example/SKILL.md"
+    content = b"---\nname: example\ndescription: Synthetic skill\n---\n"
+    with launch(tmp_path) as app:
+        workspace = app.create_vault("skill")
+        vault = Path(workspace.root.display)
+        skill = vault / ref
+        assert not skill.parent.exists()
+        denied = app.client.put(f"/api/v2/vaults/{workspace.workspace_id}/notes/{ref}")
+        assert denied.status_code == 401
+        assert not skill.parent.exists()
+
+        created = app.save(workspace, ref, content, None)
+        assert created.status_code == 200, created.text
+        assert skill.read_bytes() == content
+        assert set(tree(vault / ".agents")) == {
+            "skills",
+            "skills/example",
+            "skills/example/SKILL.md",
+        }
+        collision = app.save(workspace, ref, b"changed\n", None)
+        assert collision.status_code == 409
+        assert skill.read_bytes() == content
+        assert app.rows() == [] and leftovers(vault) == []
+
+        invalid = app.save(workspace, ".agents/skills/.git/SKILL.md", content, None)
+        assert invalid.status_code == 400 and not (vault / ".agents/skills/.git").exists()
+        other = app.save(workspace, ".agents/skills/missing/other.md", content, None)
+        assert other.status_code == 503 and not (vault / ".agents/skills/missing").exists()
+
+
+@pytest.mark.parametrize("protected", [False, True])
+def test_project_skill_create_does_not_add_folders_in_a_read_only_vault(
+    tmp_path: Path, protected: bool
+) -> None:
+    with launch(tmp_path) as app:
+        vault = app.vaults / "read-only"
+        vault.mkdir()
+        workspace, _ = app.spaces.register_existing(str(uuid.uuid4()), str(vault))
+        if protected:
+            app.spaces.set_policy(str(uuid.uuid4()), workspace.workspace_id, 1, "protected", [])
+        refused = app.save(workspace, ".agents/skills/example/SKILL.md", b"# Skill\n", None)
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "ordinary_workspace_required"
+        assert list(vault.iterdir()) == []
+
+
 def test_a_conflict_is_discarded_and_a_relaunch_publishes_nothing(tmp_path: Path) -> None:
     """A refused draft leaves no row or stage, so no restart can publish it."""
     with launch(tmp_path) as app:

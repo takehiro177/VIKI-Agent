@@ -31,3 +31,41 @@
 .rail-mcp-settings {
   margin-top: 8px;
 }
+
+.rail-mcp-row {
+  align-items: baseline;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--b1);
+}
+.rail-mcp-name {
+  font-weight: 500;
+}
+.rail-server-tools {
+  min-inline-size: 0;
+}
+.rail-server-tools summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.rail-tool-count {
+  font-size: 11px;
+  color: var(--t2);
+  margin-inline-start: 6px;
+}
+.rail-server-tools ul {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+.rail-server-tools li {
+  color: var(--t2);
+  font-size: 11px;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.rail-mcp-status {
+  font-size: 12px;
+}
+.rail-connector-refresh {
+  margin-block-start: 6px;
+}

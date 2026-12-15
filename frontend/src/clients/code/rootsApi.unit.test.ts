@@ -63,6 +63,14 @@ test("roots sends a Bearer GET and parses rows", async () => {
   expect(init.body).toBeUndefined();
 });
 
+test("a multi-project continuation references only the source and destination ids", async () => {
+  const row = { session_id: S, workspace_id: W, worktree_id: null, additional_workspace_ids: [T] };
+  const fetchImpl = reply({ root: row }, 201);
+  expect(await createRootsApi("tok", fetchImpl).copyForContinuation?.(S, T)).toEqual(row);
+  const [url, init] = call(fetchImpl);
+  expect(url).toBe("/api/v2/session-roots");
+  expect(JSON.parse(String(init.body))).toEqual({ session_id: S, copy_from: T });
+});
 test("record posts exactly the three fields", async () => {
   const row = { session_id: S, workspace_id: W, worktree_id: T };
   const fetchImpl = reply({ root: row }, 201);

@@ -48,7 +48,7 @@ import { ClaudeAccountsField } from "./ClaudeAccountsField";
 import { ACCOUNTS_KEY } from "./claudeAccounts";
 import { ModelDefaultField } from "./ModelDefaultField";
 import { PackVoicesField } from "./PackVoicesField";
-import { keyDesc, keyLabel, keysOnPage, pageDescription, sectionsOf, tabLabel } from "./pages";
+import { keyDesc, keyLabel, keysOnPage, sectionsOf, tabLabel } from "./pages";
 import { ReadAloudVoicesField } from "./ReadAloudVoicesField";
 import { type RowStatus, SettingRow } from "./SettingRow";
 import { VoiceboxField } from "./VoiceboxField";
@@ -68,6 +68,7 @@ export interface DocumentPageProps {
   headingId: string;
   /** The read-only notice's id when the document is read-only, else null. */
   readOnlyNoticeId: string | null;
+  onSetup?: () => void;
   patch: (changes: Record<string, unknown>) => Promise<SettingsPatchResult>;
   /** A 409 the review panel owns, with the changes that caused it. */
   onConflict: (error: ShellApiError, changes: Record<string, unknown>) => void;
@@ -99,6 +100,7 @@ export function DocumentPage({
   headingId,
   readOnlyNoticeId,
   patch,
+  onSetup,
   onConflict,
   accounts = [DEFAULT_ACCOUNT],
   signIn,
@@ -320,7 +322,7 @@ export function DocumentPage({
         <div className="settings-row-label">
           <span id={labelId}>{label}</span>
           {desc !== "" && <p className="settings-row-desc">{desc}</p>}
-          {settings.keys[key]?.personal === true && (
+          {!key.startsWith("identity.") && settings.keys[key]?.personal === true && (
             <p className="settings-row-desc">{t("settings.row.personal_excluded")}</p>
           )}
         </div>
@@ -344,7 +346,7 @@ export function DocumentPage({
     );
   }
 
-  const showOnboarding = page === "general" && "onboarding.completed" in settings.keys;
+  const showOnboarding = page === "general" && onSetup !== undefined;
   const sections = sectionsOf(known);
   const dictationPanel =
     page === "chat" && dictation !== null ? (
@@ -374,8 +376,6 @@ export function DocumentPage({
           {pageError}
         </p>
       )}
-      <p className="settings-page-intro">{pageDescription(page)}</p>
-      {readOnlyNoticeId === null && <p className="settings-note">{t("settings.save.automatic")}</p>}
       {sections.map((section, index) => (
         <div className="settings-card" key={section.title ?? "untitled"}>
           {section.title !== null && (
@@ -383,6 +383,9 @@ export function DocumentPage({
               <h3 className="settings-card-title">{section.title}</h3>
             </div>
           )}
+          {section.keys.some(
+            (key) => key.startsWith("identity.") && settings.keys[key]?.personal,
+          ) && <p className="settings-row-desc">{t("settings.row.personal_excluded")}</p>}
           {section.keys.map(row)}
           {dictationPanel !== null && index === sections.length - 1 && dictationPanel}
         </div>
@@ -401,39 +404,9 @@ export function DocumentPage({
               <p className="settings-row-desc">{t("settings.general.onboarding.desc")}</p>
             </div>
             <div className="settings-row-control">
-              <button
-                type="button"
-                className="btn alt sm"
-                aria-disabled={readOnlyNoticeId !== null || undefined}
-                {...(readOnlyNoticeId === null ? {} : { "aria-describedby": readOnlyNoticeId })}
-                onClick={() => {
-                  if (readOnlyNoticeId !== null) return;
-                  enqueue("onboarding.completed", null);
-                }}
-              >
+              <button type="button" className="btn alt sm" onClick={onSetup}>
                 {t("settings.general.show_onboarding_again")}
               </button>
-              <div className="settings-row-status">
-                {status["onboarding.completed"] != null && (
-                  <span className="settings-row-saved" role="status">
-                    {status["onboarding.completed"] === "saving" ? (
-                      <Spinner className="spinner-late" />
-                    ) : (
-                      <Check />
-                    )}
-                    {t(
-                      status["onboarding.completed"] === "saving"
-                        ? "common.state.saving"
-                        : "common.state.saved",
-                    )}
-                  </span>
-                )}
-              </div>
-              {errors["onboarding.completed"] && (
-                <p className="settings-error" role="alert">
-                  {errors["onboarding.completed"]}
-                </p>
-              )}
             </div>
           </div>
         </div>

@@ -21,7 +21,6 @@ import { DictationContext } from "../../voice/dictationContext";
 import type { DictationWebSocket } from "../../voice/dictationSocket";
 import type { CaptureOptions, DictationApi, VoiceStatus } from "../../voice/dictationTypes";
 import { createReadAloud } from "../../voice/readAloud";
-import { withSpokenAnswerRequest } from "../../voice/spokenAnswer";
 import * as ReadAloudModule from "../../voice/useReadAloudSettings";
 
 beforeEach(() => {
@@ -408,84 +407,38 @@ test("Alt+V closing the panel ends VIKI's voice conversation; reopened, it is of
   expect(voice.startCapture).toHaveBeenCalledTimes(1);
 });
 
-test("a capture's final in the panel sends VIKI's first message, saves the new chat and waits Thinking", async () => {
+test("hands-free reads the local Decision answer without starting a provider chat", async () => {
   const voice = voiceService();
-  const { socket, shell } = mount({ voice: voice.api });
+  const { socket, shell, spoken } = mount({ voice: voice.api });
   await settled();
   await key("KeyT");
   await hear(voice.sockets[0], "What is due today?");
-
-  const saved = patches(shell).find((changes) =>
-    Object.hasOwn(changes as object, "decision.launcher_session"),
-  ) as Record<string, string> | undefined;
-  const chatId = saved?.["decision.launcher_session"] ?? "";
-  expect(chatId).toMatch(UUID);
+  expect(within(openPanel()).getByRole("log").textContent).toContain("What is due today?");
+  expect(within(openPanel()).getByRole("log").textContent).not.toContain("[voice]");
+  expect(spoken.join(" ")).toContain("garden planner");
+  expect(patches(shell)).toEqual([]);
   expect(
-    socket.sent.some((frame) => frame.type === "session.open" && frame.session_id === chatId),
-  ).toBe(true);
-  const sent = socket.sent.find((frame) => frame.type === "turn.send");
-  expect(sent?.session_id).toBe(chatId);
-  expect(String(sent?.text).startsWith("What is due today?")).toBe(true);
-  expect(sent?.text).toBe(withSpokenAnswerRequest("What is due today?"));
-  expect(panel()?.querySelector(".hands-free-strip")?.textContent).toContain("Thinking");
-  expect(panelToggle()?.getAttribute("aria-pressed")).toBe("true");
+    socket.sent.some((frame) => frame.type === "turn.send" || frame.type === "session.open"),
+  ).toBe(false);
 });
 
-test("VIKI's chat changing underneath (another window's save) ends its voice conversation, and nothing from the other chat is spoken", async () => {
+test("a regular chat's finished turn never enters the Decision conversation", async () => {
   const other = "4c0f8d36-3c43-4a5e-9a2b-0d1f2e3c4b5a";
   const voice = voiceService();
-  const { socket, shell, spoken } = mount({
+  const { socket, spoken } = mount({
     voice: voice.api,
     sessions: [sessionRow({ session_id: other, title: "Trip budget" })],
   });
   await settled();
-  // This window holds the other chat, its reply finished.
   await click(document.querySelector(`[data-session-id="${other}"]`));
+  await key("KeyT");
   act(() => {
     for (const frame of finishedTurn(other, 1, "Your trip budget is ready.")) socket.receive(frame);
   });
   await settled();
-
-  // Voice on in VIKI's panel: its first message starts VIKI's chat, and VIKI thinks there.
-  await key("KeyT");
-  await hear(voice.sockets[0], "What is due today?");
-  expect(panel()?.querySelector(".hands-free-strip")?.textContent).toContain("Thinking");
-
-  // Another window makes the other chat VIKI's; this window adopts that document with its next
-  // settings write (here the panel menu's End focus).
-  const before = shell.data.settings;
-  shell.data.settings = {
-    ...before,
-    revision: before.revision + 1,
-    values: { ...before.values, "decision.launcher_session": other },
-    effective: { ...before.effective, "decision.launcher_session": other },
-  };
-  await click(within(openPanel()).getAllByRole("button", { name: "More" })[0] ?? null);
-  await click(screen.getByRole("menuitem", { name: "End focus" }));
-
   expect(spoken).toEqual([]);
-  expect(panelToggle()?.getAttribute("aria-pressed")).toBe("false");
-  expect(
-    within(openPanel()).getByText("Hands-free stopped because you switched chats."),
-  ).toBeTruthy();
-});
-
-test("New conversation ends a running voice conversation with the switched-chats notice", async () => {
-  const savedId = "7d3b1c52-5c1e-4a43-9d55-2f0c4a1f6e10";
-  const shell = fakeShellApi({
-    settings: readySettings({ "decision.launcher_session": savedId }),
-  });
-  const voice = voiceService();
-  mount({ voice: voice.api, shell });
-  await settled();
-  await key("KeyT");
+  expect(within(openPanel()).getByRole("log").textContent).not.toContain("Trip budget");
   expect(panelToggle()?.getAttribute("aria-pressed")).toBe("true");
-
-  await click(within(openPanel()).getByRole("button", { name: "New conversation" }));
-  expect(panelToggle()?.getAttribute("aria-pressed")).toBe("false");
-  expect(
-    within(openPanel()).getByText("Hands-free stopped because you switched chats."),
-  ).toBeTruthy();
 });
 
 test("without a DictationContext, VIKI's chat has no Hands-free button and Alt+T only opens the panel", async () => {

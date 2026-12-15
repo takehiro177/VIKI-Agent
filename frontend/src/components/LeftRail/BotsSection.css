@@ -194,6 +194,29 @@
   color: var(--t3);
 }
 
+.rail-bot-chat-lines {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.rail-bot-chat-work {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  color: var(--t3);
+  font-size: 12px;
+}
+.rail-bot-chat-work > span {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.rail-bot-chat-work strong {
+  font-weight: 500;
+  color: var(--t1);
+}
 .rail-bot-chat-title {
   flex: 1;
   min-width: 0;
@@ -226,15 +249,10 @@
   color: var(--t3);
 }
 
-/* The name is one text line high and wraps: the tag shows only when it fits whole beside the whole
-   title. Otherwise it drops to a second flex line, which the box clips, and the title keeps the
-   row (cut by its own ellipsis only when it alone is longer than the row). The tag stays in the
-   DOM either way, so the button's accessible name still reads "· thread". The height is the name's
-   line height (.rail-bot-name). */
+/* Keep the thread prefix visible when the name is truncated. */
 .rail-thread-name {
   display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
+  align-items: center;
   column-gap: 4px;
   height: 20px;
   overflow: hidden;

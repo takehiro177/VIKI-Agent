@@ -25,6 +25,7 @@ import {
 import { t, tf } from "../../i18n/t";
 import { ACCENT_LABELS } from "../../state/accentLabels";
 import { useReportUnsavedWork } from "../../state/unsavedWork";
+import { AgentIcon } from "../AgentMark/AgentMark";
 import { Avatar } from "../Avatar/Avatar";
 import { AvatarField } from "../Avatar/AvatarField";
 import { BotAvatar } from "../Bots/BotAvatar";
@@ -258,6 +259,7 @@ export function ProfilesView({
   workspaceId,
   workspaces,
   onPrepared,
+  onCodexRole,
   initialSelectedId,
   bots,
   onOpenBot,
@@ -291,6 +293,8 @@ export function ProfilesView({
   /** Bot settings' per-server switches. Without it the section is not drawn. */
   mcpOff?: BotMcpOffStore;
   /** The prepared session and the identity it is bound to, from the prepare answer itself. */
+  /** Opens an ordinary, editable Codex chat. Bot authority and model settings stay here. */
+  onCodexRole?(context: string): void;
   onPrepared?(sessionId: string, identity: ProfileSessionIdentity | null): void;
 }): ReactElement {
   const { set: setBotLook } = useContext(BotHuesContext);
@@ -1007,9 +1011,14 @@ export function ProfilesView({
           <div>
             <dt>{t("profiles.runtime.runsOn")}</dt>
             <dd>
-              {document.runtime.provider === "claude"
-                ? t("profiles.runtime.claudeCode")
-                : document.runtime.provider}
+              {document.runtime.provider === "claude" ? (
+                <>
+                  <AgentIcon agent="claude" size={14} />
+                  {t("profiles.runtime.claudeCode")}
+                </>
+              ) : (
+                document.runtime.provider
+              )}
             </dd>
           </div>
           <div>
@@ -1132,9 +1141,6 @@ export function ProfilesView({
           ) : null}
           <div className="bot-settings-catalog-head">
             <h2>{t("profiles.catalog.title")}</h2>
-            <p className="page-intro" role="note">
-              {t("bots.config.help")}
-            </p>
             <div className="page-actions profiles-toolbar">
               <label>
                 <input
@@ -1451,7 +1457,10 @@ export function ProfilesView({
                 </fieldset>
                 <fieldset disabled={mutating || Boolean(definition?.archived)}>
                   <legend>{t("profiles.modelPermissions")}</legend>
-                  <p>
+                  <p className="profile-runtime-line">
+                    {document.runtime.provider === "claude" ? (
+                      <AgentIcon agent="claude" size={16} />
+                    ) : null}
                     {t("profiles.runtime.runsOn")}:{" "}
                     {document.runtime.provider === "claude"
                       ? t("profiles.runtime.claudeCode")
@@ -1470,6 +1479,32 @@ export function ProfilesView({
                     >
                       {t("profiles.runtime.useClaudeCode")}
                     </button>
+                  ) : null}
+                  {botSettings && onCodexRole && definition && !newId ? (
+                    <details className="profile-codex-role">
+                      <summary>
+                        <AgentIcon agent="codex" size={16} /> Use this role in Codex
+                      </summary>
+                      <p>
+                        Review the name, purpose and instructions in a separate Codex chat. Bot
+                        tasks, tools and memory stay in Claude Code.
+                      </p>
+                      <button
+                        type="button"
+                        className="btn alt sm"
+                        disabled={dirty || definition.archived || mutating}
+                        onClick={() => {
+                          const { identity, instructions } = definition.document;
+                          onCodexRole(
+                            [`Role: ${identity.name}`, identity.purpose, instructions]
+                              .filter(Boolean)
+                              .join("\n\n"),
+                          );
+                        }}
+                      >
+                        Open Codex chat
+                      </button>
+                    </details>
                   ) : null}
                   <ProfileModelField
                     value={document.runtime.model}
@@ -1645,79 +1680,89 @@ export function ProfilesView({
                 </button>
                 {mutationError ? <p role="alert">{mutationError}</p> : null}
               </form>
-              <details className="profile-advanced">
-                <summary>{t("profiles.advanced")}</summary>
-                <p>Profile ID: {profileId}</p>
-                <section aria-label="Provenance">
-                  <h3>Provenance</h3>
-                  <p>Kind: {document.provenance.kind}</p>
-                  <pre>{json(document.provenance)}</pre>
-                </section>
-                {definition ? (
-                  <>
-                    <section aria-label="Revision">
-                      <h3>Revision</h3>
-                      <p>
-                        Selected {definition.revision}
-                        {"; current "}
-                        {definition.current_revision}
-                        {"; state "}
-                        {definition.state_revision}
-                      </p>
-                      <p>{definition.archived ? "Archived" : "Active"}</p>
-                    </section>
-                    {dirty ? <p>Save or discard this edit first.</p> : null}
-                    <button
-                      type="button"
-                      disabled={mutating || dirty}
-                      onClick={() => void toggleArchived()}
-                    >
-                      {definition.archived ? "Unarchive" : "Archive"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn alt sm"
-                      disabled={mutating || dirty}
-                      onClick={() => void duplicate()}
-                    >
-                      {t("profiles.duplicateAsClaudeCode")}
-                    </button>
-                    <section aria-label="Compare revisions">
-                      <h3>Compare revisions</h3>
-                      <label>
-                        Left revision{" "}
-                        <input
-                          type="number"
-                          min="1"
-                          value={leftRevision}
-                          onChange={(event) => setLeftRevision(event.target.value)}
-                        />
-                      </label>
-                      <label>
-                        Right revision{" "}
-                        <input
-                          type="number"
-                          min="1"
-                          value={rightRevision}
-                          onChange={(event) => setRightRevision(event.target.value)}
-                        />
-                      </label>
-                      <button type="button" onClick={() => void compare()}>
-                        Compare
+              {!botSettings || definition ? (
+                <details className="profile-advanced">
+                  <summary>{botSettings ? "Manage profile" : t("profiles.advanced")}</summary>
+                  {!botSettings ? (
+                    <>
+                      <p>Profile ID: {profileId}</p>
+                      <section aria-label="Provenance">
+                        <h3>Provenance</h3>
+                        <p>Kind: {document.provenance.kind}</p>
+                        <pre>{json(document.provenance)}</pre>
+                      </section>
+                    </>
+                  ) : null}
+                  {definition ? (
+                    <>
+                      {!botSettings ? (
+                        <section aria-label="Revision">
+                          <h3>Revision</h3>
+                          <p>
+                            Selected {definition.revision}
+                            {"; current "}
+                            {definition.current_revision}
+                            {"; state "}
+                            {definition.state_revision}
+                          </p>
+                          <p>{definition.archived ? "Archived" : "Active"}</p>
+                        </section>
+                      ) : null}
+                      {dirty ? <p>Save or discard this edit first.</p> : null}
+                      <button
+                        type="button"
+                        disabled={mutating || dirty}
+                        onClick={() => void toggleArchived()}
+                      >
+                        {definition.archived ? "Unarchive" : "Archive"}
                       </button>
-                      {compareError ? <p role="alert">{compareError}</p> : null}
-                      {comparison?.changes.length === 0 ? <p>No differences found.</p> : null}
-                      {comparison?.changes.map((change) => (
-                        <div key={change.field}>
-                          <h4>{change.field}</h4>
-                          <pre>{profileValue(change.field, change.before, modelText)}</pre>
-                          <pre>{profileValue(change.field, change.after, modelText)}</pre>
-                        </div>
-                      ))}
-                    </section>
-                  </>
-                ) : null}
-              </details>
+                      <button
+                        type="button"
+                        className="btn alt sm"
+                        disabled={mutating || dirty}
+                        onClick={() => void duplicate()}
+                      >
+                        {t("profiles.duplicateAsClaudeCode")}
+                      </button>
+                      {!botSettings || definition.current_revision > 1 ? (
+                        <section aria-label="Compare revisions">
+                          <h3>Compare revisions</h3>
+                          <label>
+                            Left revision{" "}
+                            <input
+                              type="number"
+                              min="1"
+                              value={leftRevision}
+                              onChange={(event) => setLeftRevision(event.target.value)}
+                            />
+                          </label>
+                          <label>
+                            Right revision{" "}
+                            <input
+                              type="number"
+                              min="1"
+                              value={rightRevision}
+                              onChange={(event) => setRightRevision(event.target.value)}
+                            />
+                          </label>
+                          <button type="button" onClick={() => void compare()}>
+                            Compare
+                          </button>
+                          {compareError ? <p role="alert">{compareError}</p> : null}
+                          {comparison?.changes.length === 0 ? <p>No differences found.</p> : null}
+                          {comparison?.changes.map((change) => (
+                            <div key={change.field}>
+                              <h4>{change.field}</h4>
+                              <pre>{profileValue(change.field, change.before, modelText)}</pre>
+                              <pre>{profileValue(change.field, change.after, modelText)}</pre>
+                            </div>
+                          ))}
+                        </section>
+                      ) : null}
+                    </>
+                  ) : null}
+                </details>
+              ) : null}
               {EXECUTION_FIELD_GROUPS.some((group) => group.isSet(document)) ? (
                 <section
                   aria-label={t("profiles.cannotApplyChat")}
@@ -1749,7 +1794,7 @@ export function ProfilesView({
                   </button>
                 </section>
               ) : null}
-              {definition ? (
+              {definition && !botSettings ? (
                 <section aria-label={t("profiles.tryChat")} className="profile-try-chat">
                   <h3>{t("profiles.tryChat")}</h3>
                   <p>

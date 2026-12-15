@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { RoutineItem, RoutinesApi } from "../../clients/automation/routinesApi";
+import { createFakeDecisionLoopApi } from "../../clients/decisionLoop/fake";
 import type { BotCardRun, BotRow, BotsApi, BotThreads } from "../../clients/messaging/botsApi";
 import type { SavedBotThread } from "../../clients/messaging/botThreadGroups";
 import {
@@ -71,6 +72,13 @@ const bot: BotRow = {
   routine_ids: ["r-bot"],
   delivery: { enabled: false, available: false, reason: "not_connected" },
   latest_delivery: null,
+};
+const checker: BotRow = {
+  ...bot,
+  bot_id: "00000000-0000-4000-8000-0000000000c1",
+  profile_id: "00000000-0000-4000-8000-0000000000c3",
+  chat_session_id: "00000000-0000-4000-8000-0000000000c2",
+  profile: { revision: 1, archived: false, identity: { ...identity, name: "Checker" } },
 };
 const prepared: PreparedProfilePreview = {
   launchable: true,
@@ -179,6 +187,7 @@ interface SetupOptions {
   threads?: SavedBotThread[];
   /** Further Bots beside the research seat's. */
   more?: BotRow[];
+  decisionApi?: AppProps["decisionApi"];
   /** The REST fake, to list the chats a restored layout names, and the clients that draw a tab
    * strip (organization, session windows) in the window that restores it. */
   rest?: AppProps["rest"];
@@ -290,6 +299,7 @@ function setup(vaultApi: VaultApi, cardRuns: BotCardRun[] = [], options: SetupOp
     profileLaunchApi: launch,
     routinesApi,
     vaultApi,
+    ...(options.decisionApi ? { decisionApi: options.decisionApi } : {}),
     ...(options.betweenChats
       ? { betweenChatsApi: { list: vi.fn(() => new Promise<never>(() => {})) } }
       : {}),
@@ -372,7 +382,7 @@ const savedThread: SavedBotThread = {
   },
 };
 
-test("a shared thread tab in front of a Bot's chat shows Participants, not the Bot's Home, and keeps Up next", async () => {
+test("a shared thread tab in front of a Bot's chat shows Participants, not the Bot's Home, and hides global routines", async () => {
   // Wide enough to dock both rails, so the tab strip and the thread's tab are drawn.
   vi.stubGlobal("matchMedia", (query: string) => ({
     media: query,
@@ -406,9 +416,7 @@ test("a shared thread tab in front of a Bot's chat shows Participants, not the B
   await settled();
   expect(screen.getByText("Participants")).toBeTruthy();
   expect(activity()).toBeNull();
-  // Up next stays beside a thread: only a Bot's chat without a thread tab drops it for Home, and
-  // this is the line that tells `botHomeShown` apart from a thread (Participants win either way).
-  expect(app.container.querySelector(".rail-up-next")).not.toBeNull();
+  expect(app.container.querySelector(".rail-up-next")).toBeNull();
 });
 
 const OTHER = "00000000-0000-4000-8000-000000000009";
@@ -465,9 +473,7 @@ test("a Bot's chat Home has no status card, Outline or shell row, with a shell r
   await openBotChat();
   expect(activity()).not.toBeNull();
   expect(chatHomeParts(app)).toEqual({ card: null, shell: null, outline: null });
-  // The order a Bot's Home always had: its activity, then its agents; no Up next.
-  const rail = app.container.querySelector(".rail-agents") as Element;
-  expect((activity() as Node).compareDocumentPosition(rail)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(app.container.querySelector(".rail-agents")).toBeNull();
   expect(app.container.querySelector(".rail-up-next")).toBeNull();
 });
 
@@ -502,16 +508,8 @@ test("a thread's Home has no status card, Outline or shell row, even with a shel
   await settled();
   expect(screen.getByText("Participants")).toBeTruthy();
   expect(chatHomeParts(app)).toEqual({ card: null, shell: null, outline: null });
-  // Participants lead, then agents, then Up next: the order before the chat slot existed.
-  const parts = [
-    screen.getByText("Participants"),
-    app.container.querySelector(".rail-agents") as Element,
-    app.container.querySelector(".rail-up-next") as Element,
-  ];
-  for (let i = 1; i < parts.length; i++)
-    expect((parts[i - 1] as Node).compareDocumentPosition(parts[i] as Node)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
+  expect(app.container.querySelector(".rail-agents")).toBeNull();
+  expect(app.container.querySelector(".rail-up-next")).toBeNull();
 });
 
 /** The vault reads a window makes from the moment `panel` is selected until a Bot's chat is in
@@ -579,19 +577,44 @@ test("the Kanban view opened from a Bot's chat reads once and leaves no Home beh
 test("the Kanban count and the Checker launcher, side by side, share no key and read a bounded number of times", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const vaultApi = cardVault([{ ref: NEEDS_REF, title: "Check me", status: "review" }]);
-  const checker: BotRow = {
-    ...bot,
-    bot_id: "00000000-0000-4000-8000-0000000000c1",
-    profile_id: "00000000-0000-4000-8000-0000000000c3",
-    chat_session_id: "00000000-0000-4000-8000-0000000000c2",
-    profile: { revision: 1, archived: false, identity: { ...identity, name: "Checker" } },
-  };
   setup(vaultApi, [], { more: [checker] });
   await settled();
   await settled();
   expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
   // Two reads when settled (the count's and the launcher's), with one to spare; a remount loop reads on every turn.
   expect(reads(vaultApi)).toBeLessThanOrEqual(3);
+});
+
+test("Decision launcher stays mounted alongside the Checker when VIKI has started chats", async () => {
+  const vaultApi = cardVault([]);
+  const decisionApi = createFakeDecisionLoopApi();
+  decisionApi.data.launcher.started = [LIVE_RUN];
+  // A duplicate workspace key remounts the launcher when its started list updates App.
+  // Hold any second read so that regression fails the count instead of looping in act().
+  const read = vi
+    .spyOn(decisionApi, "launcher")
+    .mockResolvedValueOnce(decisionApi.data.launcher)
+    .mockImplementation(() => new Promise<never>(() => {}));
+  const open = vi.spyOn(decisionApi, "openLauncher");
+  setup(vaultApi, [], {
+    more: [checker],
+    decisionApi,
+    rest: fakeRest({ sessions: [sessionRow({ session_id: LIVE_RUN, title: "Trip plan" })] }),
+  });
+  await settled();
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(reads(vaultApi)).toBe(2); // Kanban count and the online Checker.
+  expect(screen.getByText("Started by VIKI")).toBeTruthy();
+  const launcher = () => document.querySelectorAll("button.dloop-launcher");
+  expect(launcher()).toHaveLength(1);
+  const button = launcher().item(0);
+  await act(async () => void fireEvent.click(button));
+  await click("Close Decision");
+  await settled();
+  expect(launcher()).toHaveLength(1);
+  expect(launcher().item(0)).toBe(button);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(open).toHaveBeenCalledTimes(1);
 });
 
 test("the rail's Kanban button names the cards waiting for the owner", async () => {

@@ -205,7 +205,7 @@ test.each([
   [320, 600, 1.5],
   [1280, 450, 1.5],
 ])(
-  "new-conversation wordmark is prominent and fits %s×%s at scale %s",
+  "new-conversation wordmark scales with the pane and the message field fits %s×%s at scale %s",
   async (width, height, scale) => {
     const { page } = await open(width, height, scale);
     try {
@@ -223,16 +223,15 @@ test.each([
           height: tileBox.height,
           width: tileBox.width,
           paneWidth: paneBox.width,
-          fits: [...brand.querySelectorAll<Element>(".tile-wordmark, .empty-acronym")].every(
-            (node) => {
-              const box = node.getBoundingClientRect();
-              return (
-                box.left >= paneBox.left - 1 &&
-                box.right <= paneBox.right + 1 &&
-                node.scrollWidth <= node.clientWidth + 1
-              );
-            },
-          ),
+          acronym: Boolean(brand.querySelector(".empty-acronym")),
+          fits: [...brand.querySelectorAll<Element>(".tile-wordmark")].every((node) => {
+            const box = node.getBoundingClientRect();
+            return (
+              box.left >= paneBox.left - 1 &&
+              box.right <= paneBox.right + 1 &&
+              node.scrollWidth <= node.clientWidth + 1
+            );
+          }),
           horizontalScroll: pane.scrollWidth > pane.clientWidth + 1,
         };
       });
@@ -241,6 +240,7 @@ test.each([
       expect(probe.tileCount).toBeGreaterThan(800);
       expect(probe.fits).toBe(true);
       expect(probe.horizontalScroll).toBe(false);
+      expect(probe.acronym).toBe(false);
       if (width >= 1440 && scale === 1) {
         expect(probe.height, JSON.stringify(probe)).toBeGreaterThanOrEqual(60);
         expect(probe.width, JSON.stringify(probe)).toBeGreaterThan(probe.paneWidth * 0.6);

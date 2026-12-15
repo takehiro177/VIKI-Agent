@@ -24,8 +24,7 @@ afterEach(cleanup);
 
 const REGIONS = [
   "shell",
-  "topbar",
-  "wordmark",
+  "app-menu",
   "new-session",
   "left-rail",
   "conversation",
@@ -36,7 +35,7 @@ const REGIONS = [
   "statusbar",
 ];
 
-test("renders every region the layout acceptance test looks for", () => {
+test("renders the navigation and workspace regions on desktop", () => {
   const { container } = render(
     <App durable={fakeDurable()} viki={fakeViki().viki} rest={fakeRest()} />,
   );
@@ -720,7 +719,9 @@ test("a non-dispatch-refusal send failure still shows the generic send-result no
   expect(screen.getByRole("alert").textContent).toContain(
     "Can't confirm the send result. Check the draft's status and the send history.",
   );
-  expect(container.querySelector(".draft-status")?.textContent).toContain("Can't save the draft.");
+  expect(container.querySelector(".draft-status")?.textContent).toContain(
+    "Could not save this message.",
+  );
 });
 
 test("a socket error after durable acceptance cannot undo the submitted copy or restore text", async () => {

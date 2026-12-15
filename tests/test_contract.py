@@ -19,6 +19,7 @@ PROTOCOL = (Path(__file__).parents[1] / "frontend" / "src" / "protocol.ts").read
 UNLOAD = (Path(__file__).parents[1] / "frontend" / "src" / "state" / "unload.ts").read_text(
     encoding="utf-8"
 )
+_TS_INTERFACE = re.compile(r"export interface (\w+)(?: extends (\w+))? \{([^{}]*)\}")
 NESTED = (
     events.CodeCopy,
     ArtifactStart,
@@ -26,6 +27,8 @@ NESTED = (
     ArtifactResult,
     events.Command,
     events.ModelOption,
+    events.CodexModelOption,
+    events.VaultEditPreview,
     events.QuestionOption,
     events.Question,
     events.ToolRow,
@@ -47,8 +50,9 @@ NESTED = (
 
 def _ts_interfaces() -> dict[str, set[str]]:
     found = {}
-    for name, body in re.findall(r"export interface (\w+) \{([^{}]*)\}", PROTOCOL):
-        found[name] = set(re.findall(r"^\s*(\w+)\??:", body, flags=re.M))
+    for name, parent, body in _TS_INTERFACE.findall(PROTOCOL):
+        fields = set(re.findall(r"^\s*(\w+)\??:", body, flags=re.M))
+        found[name] = fields | found[parent] if parent else fields
     return found
 
 
@@ -116,14 +120,14 @@ def _ts_literal_fields() -> dict[str, dict[str, set[str]]]:
     """Per interface, the fields typed as string literals (inline, or through an alias)."""
     aliases = _ts_aliases()
     found: dict[str, dict[str, set[str]]] = {}
-    for name, body in re.findall(r"export interface (\w+) \{([^{}]*)\}", PROTOCOL):
+    for name, parent, body in _TS_INTERFACE.findall(PROTOCOL):
         fields = {}
         for field_name, field_type in re.findall(r"^\s*(\w+)\??: ([^;]+);", body, flags=re.M):
             if '"' in field_type:
                 fields[field_name] = _ts_literals(field_type)
             elif field_type.strip() in aliases:
                 fields[field_name] = aliases[field_type.strip()]
-        found[name] = fields
+        found[name] = found[parent] | fields if parent else fields
     return found
 
 

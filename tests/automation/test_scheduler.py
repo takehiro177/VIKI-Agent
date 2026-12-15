@@ -1981,6 +1981,23 @@ async def test_future_manual_cutover_does_not_hide_the_daily_slot_it_follows(
     await _close(scheduler)
 
 
+async def test_expired_early_start_does_not_block_other_routines(store: SessionStore) -> None:
+    clock = FakeClock(NINE - timedelta(minutes=1))
+    scheduler, runner = _scheduler(store, clock)
+    schedule = _daily_schedule(
+        times=["09:00"], timezone="Asia/Tokyo", start_date="0001-01-01", end_date="2025-12-31"
+    )
+    expired = scheduler.routines.create(_ident(), _document_raw(schedule=schedule))[0]["routine_id"]
+    _enable(scheduler, expired)
+    due = _create(scheduler, ["09:00"])
+    _enable(scheduler, due)
+    _move(clock, NINE)
+    await _pass(scheduler)
+    assert [attempt.routine_id for attempt in runner.started] == [due]
+    assert _occurrences(store, expired) == []
+    await _close(scheduler)
+
+
 @pytest.mark.parametrize("start_date", ["9999-12-15", "9999-12-31"])
 async def test_upper_start_date_does_not_block_another_due_routine(
     store: SessionStore, start_date: str

@@ -24,7 +24,8 @@ import { t } from "../../../i18n/t";
 import { runElapsed } from "../../../state/runGroups";
 import { formatT } from "../../StatusBar/PlanLimitMeter";
 import { Choice, type ChoiceOption, DecisionRow, Switch, useRowOpen } from "../DecisionRow";
-import { candidateLabel, RULES_ONLY_MODEL_STATES } from "../wording";
+import { candidateLabel, localClock, RULES_ONLY_MODEL_STATES } from "../wording";
+import { localDate } from "./DataParts";
 import type { DataFocus } from "./DataRows";
 import { type Grant, GrantLine } from "./GrantLine";
 
@@ -658,6 +659,28 @@ export interface HowRowProps extends DecisionRowsProps {
   onOpenData: (target: DataFocus["target"]) => void;
 }
 
+/** The stored reason is a rule name, never show an internal code as an explanation. */
+function holdReason(row: HeldBackRow): string {
+  switch (row.reason.replace(/^rules:/, "")) {
+    case "inbox_below_nudge":
+      return "The inbox was below the reminder threshold.";
+    case "due_soon":
+      return "No tasks were due that day or overdue.";
+    case "routine_later":
+      return "The next run was more than 12 hours away.";
+    case "routines_paused":
+      return "Routines were paused.";
+    case "runs_working":
+      return "No completed runs were ready to review.";
+    case "needs_decision_model":
+      return "This suggestion needed a Decision model review.";
+    case "score":
+      return "The model rated this below the threshold for a suggestion.";
+    default:
+      return row.why || row.context ? "" : "No further details were saved.";
+  }
+}
+
 export function HowRow({
   page,
   writable,
@@ -715,36 +738,15 @@ export function HowRow({
     <DecisionRow
       id="how"
       name="How VIKI is doing"
-      description="A record of what VIKI showed you and what it held back. Once a week, tell VIKI whether holding things back was right; your answers help tune when it speaks up."
+      description="Review last week’s skipped suggestions and tune future reminders."
       status={toCheck > 0 ? `${formatNumber(toCheck)} to check` : "Nothing to do now"}
       control={null}
       open={open}
       onToggle={toggle}
     >
-      <p className="dloop-hint">
-        Only two parts here need you: the Weekly check, and Report a missing suggestion when VIKI
-        missed something. The rest is a record to read.
-      </p>
-
-      <h3>Last 30 days</h3>
-      <p className="dloop-hint">
-        Read only. How many suggestions VIKI showed you, and how you answered them.
-      </p>
-      <p>{counts}</p>
-      <div className="dloop-button-row">
-        <button type="button" className="btn txt sm" onClick={() => onOpenData("answers")}>
-          {t("decision_page.data.see_answers")}
-        </button>
-        <button type="button" className="btn txt sm" onClick={() => onOpenData("decisions")}>
-          {t("decision_page.data.see_all")}
-        </button>
-      </div>
-
       <h3>Weekly check</h3>
       <p className="dloop-hint">
-        Needs you, once a week. Up to 10 things VIKI kept quiet about last week, picked at random.
-        Choose Right to hold if staying quiet was right, or Should have told me if you wanted to see
-        it. While Learning is on, it uses your answers to tune when and how loudly VIKI speaks up.
+        Would you have wanted a reminder at the time? Skip any you’re unsure about.
       </p>
       {page.held_back.length === 0 ? (
         <p>Nothing to check from last week. No action needed.</p>
@@ -752,16 +754,23 @@ export function HowRow({
         <p>All answered. No action needed until next week.</p>
       ) : null}
       {page.held_back.length === 0 ? null : (
-        <ul>
+        <ul className="dloop-weekly">
           {page.held_back.map((row: HeldBackRow) => (
             <li key={row.episode_id}>
-              <span>
+              <time dateTime={row.created_at}>
+                {localDate(row.created_at)} · {localClock(row.created_at)}
+              </time>
+              <strong>
                 {row.why === ""
                   ? candidateLabel(row.candidate)
                   : `${candidateLabel(row.candidate)} — ${row.why}`}
-              </span>{" "}
+              </strong>
+              {row.context ? <p>{row.context}</p> : null}
+              {holdReason(row) && holdReason(row) !== row.why && holdReason(row) !== row.context ? (
+                <p className="dloop-hint">{holdReason(row)}</p>
+              ) : null}
               {row.feedback === null ? (
-                <>
+                <div className="dloop-button-row">
                   <button
                     type="button"
                     className="btn alt sm"
@@ -778,7 +787,7 @@ export function HowRow({
                   >
                     Should have told me
                   </button>
-                </>
+                </div>
               ) : (
                 <span className="chip">{`Your answer: ${FEEDBACK_WORDS[row.feedback]}`}</span>
               )}
@@ -789,8 +798,7 @@ export function HowRow({
 
       <h3>Something VIKI missed</h3>
       <p className="dloop-hint">
-        Optional, any time. If VIKI never raised something you needed, report it. It counts as one
-        should have told me in the 30-day numbers; it does not record what was missed.
+        Adds one missed reminder to your feedback. No content is recorded.
       </p>
       {reported ? (
         <p role="status">Recorded.</p>
@@ -804,6 +812,16 @@ export function HowRow({
           Report a missing suggestion
         </button>
       )}
+      <h3>Last 30 days</h3>
+      <p>{counts}</p>
+      <div className="dloop-button-row">
+        <button type="button" className="btn txt sm" onClick={() => onOpenData("answers")}>
+          {t("decision_page.data.see_answers")}
+        </button>
+        <button type="button" className="btn txt sm" onClick={() => onOpenData("decisions")}>
+          {t("decision_page.data.see_all")}
+        </button>
+      </div>
       {error !== null ? (
         <p role="alert" className="dloop-error">
           {error}

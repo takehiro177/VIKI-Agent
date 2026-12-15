@@ -1,4 +1,4 @@
-"""What a session needs from an agent driver. v1 has one implementation: drivers.claude.
+"""What a session needs from an agent driver.
 
 A driver runs one agent process for one chat session and reports everything through the
 `emit` callback it was built with, as `events.py` events in order. There is no registry:
@@ -44,6 +44,10 @@ class StartError(Exception):
         self.message = message
 
 
+class SteerRefused(Exception):
+    """The active turn did not accept this message. Leave that turn running."""
+
+
 class SendError(Exception):
     """A terminal send failure with a safe message. `unsent` is True only when the driver
     refused before writing anything to the provider; otherwise native receipt is unknown."""
@@ -56,7 +60,8 @@ class SendError(Exception):
 
 
 class AgentDriver(Protocol):
-    alive: bool  # the process has started and not exited
+    @property
+    def alive(self) -> bool: ...  # the process has started and not exited
 
     @property
     def pid(self) -> int | None: ...

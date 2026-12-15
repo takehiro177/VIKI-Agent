@@ -99,6 +99,7 @@ export interface ShellProps {
    * docked (a drawer shows its tabs whatever the docked rail's collapse), so it tracks what is
    * on screen. */
   onRightCollapsedChange?: (collapsed: boolean) => void;
+  rightRailRequest?: number;
 }
 
 const BOTH_DOCKED: LayoutMode = { leftDocked: true, rightDocked: true };
@@ -129,6 +130,7 @@ export function Shell({
   railWidths,
   onRailWidthCommit,
   onRightCollapsedChange,
+  rightRailRequest = 0,
 }: ShellProps) {
   const id = useId();
   const leftRequest = railWidths?.left ?? null;
@@ -139,6 +141,12 @@ export function Shell({
     right: clampResize(rightRequest ?? 320, 240, 560),
   });
   const [collapsed, setCollapsed] = useState({ left: false, right: false });
+  const previousRequest = useRef(rightRailRequest);
+  useLayoutEffect(() => {
+    if (previousRequest.current === rightRailRequest) return;
+    previousRequest.current = rightRailRequest;
+    setCollapsed((current) => (current.right ? { ...current, right: false } : current));
+  }, [rightRailRequest]);
   const rightCollapsed = collapsed.right && layout.rightDocked;
   useLayoutEffect(
     () => onRightCollapsedChange?.(rightCollapsed),

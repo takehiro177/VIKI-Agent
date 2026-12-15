@@ -3,6 +3,7 @@
  * snapshot. Pure state — no React, no I/O — so the inbox and the card column can share one
  * source of what is still open and what this window knows about it.
  */
+import type { PermissionRequestedData } from "../protocol";
 import type { VaultProposalItem } from "./decisionsApi";
 import type { Card, SessionView } from "./view";
 
@@ -14,7 +15,7 @@ export interface NativeDecision {
   id: string;
   origin: { workspace_id: string | null; session_id: string; turn_id: string };
   revision: string;
-  provider: "Claude Code";
+  provider: "Claude Code" | "Codex";
   actor: string;
   action: string;
   resource: string;
@@ -25,6 +26,18 @@ export interface NativeDecision {
 /** What the inbox holds: native cards derived from the view snapshot, plus the vault proposals
  * the decisions route returns. `collectDecisions` yields only the native kind. */
 export type DecisionItem = NativeDecision | VaultProposalItem;
+
+export function hasCodexPreview(request: PermissionRequestedData): boolean {
+  return (
+    request.vault_edit !== undefined ||
+    request.host_command !== undefined ||
+    request.file_change !== undefined
+  );
+}
+
+export function canAnswerFromSummary(request: PermissionRequestedData): boolean {
+  return request.kind === "tool" && !hasCodexPreview(request);
+}
 
 /** Cuts to at most 200 code points without splitting a surrogate pair. */
 function cutResource(value: string): string {
@@ -49,7 +62,8 @@ export function collectDecisions(
       const action = card.kind === "permission" ? card.data.tool : "AskUserQuestion";
       const resource =
         card.kind === "permission" ? card.data.summary : (card.data.questions[0]?.question ?? "");
-      const inline = card.kind === "permission" && card.data.kind === "tool";
+      const isCodex =
+        view.provider === "codex" || (card.kind === "permission" && hasCodexPreview(card.data));
       items.push({
         kind: card.kind,
         id: `${sessionId}:${card.data.tool_use_id}`,
@@ -59,11 +73,11 @@ export function collectDecisions(
           turn_id: nativeRequest.turn_id,
         },
         revision: nativeRequest.request_id,
-        provider: "Claude Code",
+        provider: isCodex ? "Codex" : "Claude Code",
         actor,
         action,
         resource: cutResource(resource),
-        inline,
+        inline: card.kind === "permission" && canAnswerFromSummary(card.data),
         card,
       });
     }

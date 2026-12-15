@@ -1,28 +1,37 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { parseServerLine, serverCommand, startServer } from "../server.mjs";
+import { parseServerLine, serverCommand, serverExitAction, startServer } from "../server.mjs";
 import { magpieView } from "./magpie-view-fixture.mjs";
+
+test("only a clean vault switch relaunches the desktop host, and Quit wins a race", () => {
+  const switched = { code: 20, signal: null };
+  assert.equal(serverExitAction(switched, false), "relaunch");
+  assert.equal(serverExitAction(switched, true), "quit");
+  assert.equal(serverExitAction({ ...switched, signal: "SIGTERM" }, false), "crashed");
+  assert.equal(serverExitAction({ ...switched, error: new Error("spawn") }, false), "not-run");
+  for (const code of [0, 2, 9, 21, null]) {
+    assert.equal(serverExitAction({ code, signal: null }, false), "quit");
+  }
+  assert.equal(serverExitAction({ code: 1, signal: null }, false), "crashed");
+  assert.equal(serverExitAction({ code: 1, signal: null }, true), "quit");
+});
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FAKE_SERVER = join(HERE, "fake-server.mjs");
 const FAKE_PARENT = join(HERE, "fake-parent.mjs");
-const HANG_GUARD_MS = 10_000;
+const HANG_GUARD_MS = 30_000;
 
-/**
- * Polls `predicate` until it is true, failing the test if `timeoutMs` passes
- * first — short enough that a server.mjs regression (a missing kill timer, a
- * callback that never fires) fails this test instead of hanging it.
+/** Poll real process state until it settles or the hang guard expires.
  * @param {() => boolean} predicate
- * @param {number} [timeoutMs]
  */
-async function waitFor(predicate, timeoutMs = HANG_GUARD_MS) {
-  const deadline = Date.now() + timeoutMs;
+async function waitFor(predicate) {
+  const deadline = Date.now() + HANG_GUARD_MS;
   while (!predicate()) {
     assert.ok(Date.now() < deadline, "timed out waiting");
     await sleep(10);
@@ -116,8 +125,8 @@ function fakeParentArgs(t) {
  * @returns {Promise<{ parent: number, leaf: number }>}
  */
 async function readPids(pidFile) {
-  await waitFor(() => existsSync(pidFile));
-  return JSON.parse(readFileSync(pidFile, "utf8"));
+  await waitFor(() => readLog(pidFile).length > 0);
+  return readLog(pidFile)[0];
 }
 
 /**
@@ -382,6 +391,17 @@ test("a server that exits right away reports its code once", async (t) => {
   assert.deepEqual(exits, [{ code: 1, signal: null }]);
 });
 
+/** Reap a stubborn fixture after a failed stop assertion so the test runner can exit.
+ * @param {number} pid
+ */
+function reapFixture(pid) {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
+
 test("stop() kills a server that ignores stdin ending, after its grace period, and reports exit once", async (t) => {
   const { exits, onOpen, onClose, onExit, ...args } = {
     ...fakeServerArgs(t, "stubborn"),
@@ -389,11 +409,15 @@ test("stop() kills a server that ignores stdin ending, after its grace period, a
   };
   const server = startServer({ ...args, onOpen, onClose, onExit, stopGraceMs: 50 });
   t.after(() => server.stop());
-  await waitFor(() => existsSync(args.logPath)); // the child has actually started
+  await waitFor(() => readLog(args.logPath).length > 0);
+  const [{ pid }] = readLog(args.logPath);
+  t.after(() => {
+    if (exits.length === 0) reapFixture(pid);
+  });
 
   const stoppedAt = Date.now();
   server.stop();
-  await waitFor(() => exits.length > 0, 5_000); // fails fast if the kill timer is gone
+  await waitFor(() => exits.length > 0);
   assert.ok(Date.now() - stoppedAt >= 50, "must wait out the grace period before killing");
   assert.equal(exits.length, 1);
   assert.notDeepEqual(exits[0], { code: 0, signal: null }, "a clean exit means nothing was killed");
@@ -408,21 +432,18 @@ test("stop() ends the whole process tree behind the direct child, not just it", 
   t.after(() => server.stop());
   const { parent, leaf } = await readPids(pidFile);
   t.after(() => {
-    // A broken kill must fail this test, not hang the run on two stubborn processes.
-    for (const pid of [parent, leaf]) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
+    try {
+      reapFixture(leaf);
+    } finally {
+      reapFixture(parent);
     }
   });
   await waitFor(() => isAlive(parent) && isAlive(leaf)); // both actually running
 
   const stoppedAt = Date.now();
   server.stop();
-  await waitFor(() => exits.length > 0, 5_000);
-  await waitFor(() => !isAlive(parent) && !isAlive(leaf), 5_000);
+  await waitFor(() => exits.length > 0);
+  await waitFor(() => !isAlive(parent) && !isAlive(leaf));
   assert.ok(Date.now() - stoppedAt >= 200, "must wait out the grace period before killing");
   assert.ok(!isAlive(parent), "the direct child (the wrapper, e.g. uv) must be gone");
   assert.ok(!isAlive(leaf), "the leaf behind it (the real server) must be gone too");

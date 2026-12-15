@@ -66,13 +66,13 @@ export function reviewRefusal(code: string): string {
 
 const KINDS: Record<ReviewKind, string> = {
   text: "",
-  binary: "Binary file: commit it in a terminal or VS Code.",
+  binary: "Binary file: commit it in a terminal.",
   symlink: "Link: commit it in a terminal.",
   submodule: "Submodule: commit it in a terminal.",
   nested_repository: "A separate repository inside this folder: VIKI does not commit it.",
   filtered: "Git LFS or another filter handles this file: commit it in a terminal.",
   private: "Private file: VIKI does not show or commit it.",
-  too_large: "Too large to review in VIKI: commit it in a terminal or VS Code.",
+  too_large: "Too large to review in VIKI: commit it in a terminal.",
   unmerged: "Unmerged: resolve it in a terminal.",
   unsupported_name: "VIKI can't handle this file name: commit it in a terminal.",
   other: "Git's index and this folder disagree about this file: fix it in a terminal.",

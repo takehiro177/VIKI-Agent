@@ -287,6 +287,48 @@ _CHECK_REASONS = {"commit_checks": "checks_not_run"}
 _TRIAGE_REASONS = {"inbox_triage": "inbox_unsorted"}
 
 
+_COUNT_LABELS = {
+    "approvals": {"native": "chat requests", "proposals": "proposals"},
+    "tasks_due": {"overdue": "overdue", "today": "due that day", "soon": "due soon"},
+    "inbox": {"count": "in the inbox"},
+    "agent_runs": {"working": "running", "review": "ready for review"},
+    "uncommitted": {"dirty": "changes"},
+    "skill_offer": {"chats": "related chats"},
+    "learn_source": {"links": "source links"},
+    "note_link": {"pairs": "possible note links"},
+    "note_superseded": {"pairs": "possible replacements"},
+    "tasks_ticked": {"ticked": "completed tasks"},
+}
+
+
+def recorded_context(topic: str, raw: str) -> str:
+    """Only typed, known facts from that episode. Do not surface arbitrary JSON or ids."""
+    try:
+        facts = json.loads(raw)
+    except ValueError, TypeError, RecursionError:
+        return ""
+    if not isinstance(facts, dict):
+        return ""
+    parts = [
+        f"{count} {label}"
+        for key, label in _COUNT_LABELS.get(topic, {}).items()
+        if type(count := facts.get(key)) is int and 0 <= count <= 1_000_000_000
+    ]
+    if topic == "routine" and facts.get("paused") is True:
+        return "Routines were paused."
+    if topic == "routine" or topic == "inbox":
+        key, label = ("next_run", "Scheduled") if topic == "routine" else ("oldest", "Oldest")
+        value = facts.get(key)
+        if isinstance(value, str):
+            try:
+                at = datetime.fromisoformat(value)
+            except ValueError:
+                pass
+            else:
+                parts.append(f"{label} {at.isoformat(' ', timespec='minutes')}")
+    return " · ".join(parts)
+
+
 def evidence_key(evidence: Mapping[str, object]) -> str:
     """The sha256 hex of *evidence*'s canonical JSON: stable key order, stamps for datetimes."""
     canonical = json.dumps(

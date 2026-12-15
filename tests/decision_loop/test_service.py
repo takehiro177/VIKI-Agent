@@ -2450,6 +2450,22 @@ async def test_data_summary_is_scoped_and_reports_key_changes(rig: Rig) -> None:
     assert (await rig.service.data())["key"]["updated"] > saved["updated"]
 
 
+async def test_only_the_matching_decision_shows_the_current_suggestion(rig: Rig) -> None:
+    first = put(rig, "Old", level="silent")
+    current = put(
+        rig, "New", key=first.item_key, version=2, evidence=(EvidenceLabel("New evidence"),)
+    )
+    rig.clock.advance(WEEK.total_seconds())
+    page = await rig.service.page()
+    reasons = {row["episode_id"]: row["why"] for row in page["recent"]}
+    assert reasons == {first.episode_id: "", current.episode_id: current.body.why}
+    assert [(row["why"], row["context"]) for row in page["held_back"]] == [("", "")]
+    detail = await rig.service.record("decisions", first.episode_id)
+    assert detail["why"] == "" and detail["evidence"] == []
+    detail = await rig.service.record("decisions", current.episode_id)
+    assert detail["evidence"] == [{"label": "New evidence"}]
+
+
 async def test_data_records_and_details_use_the_active_scope(rig: Rig) -> None:
     listed = put(rig, "Listed")
     put(rig, "Other", scope=OTHER_SCOPE)

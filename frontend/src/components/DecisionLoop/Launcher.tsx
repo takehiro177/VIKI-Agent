@@ -1,8 +1,7 @@
 /**
- * The launcher: the floating circle that shows and hides the panel. It owns no data of its
- * own — `view` is the server's `LauncherView`, kept fresh
- * by its caller; `position` is whatever `useLauncherPosition` returned for this
- * mount, spread straight onto the button; `typingUntilMs`/`reducedMotion` are presence and motion
+ * The launcher floats in a large window and stays in the header when the panel would
+ * fill the window. Its caller supplies the latest view, or null if suggestions are
+ * unavailable. `typingUntilMs`/`reducedMotion` are presence and motion
  * facts the caller already tracks (the latter folding together the OS preference and the app's
  * own Settings › Appearance override, the same two signals `ActivityOrb/useActivityPresentation.ts`
  * reads). This file only turns those into one of eight "looks" plus an independent "is VIKI
@@ -67,14 +66,14 @@ const BRIGHTEN_MS = 6000;
 const REDUCED_CUE_MS = 2000;
 
 export interface LauncherProps {
-  view: LauncherView;
+  view: LauncherView | null;
   open: boolean;
   onToggle: () => void;
   position: UseLauncherPositionResult;
   /** `Date.now()` ms until which the user is treated as typing; see the module doc. */
   typingUntilMs: number;
   reducedMotion: boolean;
-  /** The keyboard shortcut that opens or closes VIKI's panel (`useLauncherShortcuts`): shown
+  /** The keyboard shortcut that opens or closes Decision (`useLauncherShortcuts`): shown
    * as `aria-keyshortcuts` and the button's tooltip. Absent, neither attribute is set. */
   shortcut?: { aria: string; label: string };
 }
@@ -169,8 +168,10 @@ export function Launcher({
   const [brightening, setBrightening] = useState(false);
   // Lazy initial values: each captures *this* mount's own view as its baseline, the same render
   // whose number must never itself count as "a new one arriving" (the module doc's mount rule).
-  const prevNudgeRef = useRef(view.nudge);
-  const prevGlowRef = useRef(view.glow);
+  const nudge = view?.nudge;
+  const glow = view?.glow;
+  const prevNudgeRef = useRef(nudge);
+  const prevGlowRef = useRef(glow);
   const pendingPulseRef = useRef(false);
   const pulseEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const brightenEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -185,9 +186,9 @@ export function Launcher({
   }, []);
 
   useEffect(() => {
-    if (view.nudge !== prevNudgeRef.current) {
-      prevNudgeRef.current = view.nudge;
-      pendingPulseRef.current = true;
+    if (nudge !== prevNudgeRef.current) {
+      pendingPulseRef.current = nudge !== undefined && prevNudgeRef.current !== undefined;
+      prevNudgeRef.current = nudge;
     }
     if (!pendingPulseRef.current) return;
 
@@ -213,11 +214,12 @@ export function Launcher({
     // which reruns this effect (its dependency changed) and reschedules from the new value.
     const timer = setTimeout(firePulse, wait);
     return () => clearTimeout(timer);
-  }, [view.nudge, typingUntilMs, reducedMotion]);
+  }, [nudge, typingUntilMs, reducedMotion]);
 
   useEffect(() => {
-    if (view.glow === prevGlowRef.current) return;
-    prevGlowRef.current = view.glow;
+    const previous = prevGlowRef.current;
+    prevGlowRef.current = glow;
+    if (glow === undefined || previous === undefined || previous === glow) return;
     setBrightening(true);
     if (brightenEndTimerRef.current !== null) clearTimeout(brightenEndTimerRef.current);
     brightenEndTimerRef.current = setTimeout(
@@ -227,12 +229,13 @@ export function Launcher({
       },
       reducedMotion ? REDUCED_CUE_MS : BRIGHTEN_MS,
     );
-  }, [view.glow, reducedMotion]);
+  }, [glow, reducedMotion]);
 
-  const look = resolveLook(view, pulsing);
-  const workingArc = showsWorkingArc(look, view.working);
+  const look = view ? resolveLook(view, pulsing) : "idle";
+  const workingArc = showsWorkingArc(look, view?.working ?? 0);
   const className = [
     "dloop-launcher",
+    position.compact ? "dloop-launcher-compact" : "",
     `dloop-launcher-look-${look}`,
     workingArc ? "dloop-launcher-working" : "",
     workingArc && !reducedMotion ? "dloop-launcher-cue-spin" : "",
@@ -245,7 +248,7 @@ export function Launcher({
   // here is exactly its intended use, so the click a browser fires right after a drag's
   // pointer-up never also toggles the panel.
   function handleClick(): void {
-    if (position.endedDrag()) return;
+    if (position.endedDrag() && !position.compact) return;
     onToggle();
   }
 
@@ -253,15 +256,16 @@ export function Launcher({
     <button
       type="button"
       className={className}
-      style={{ right: position.right, bottom: position.bottom }}
+      style={position.compact ? undefined : { right: position.right, bottom: position.bottom }}
       data-dragging={position.dragging}
-      aria-label={accessibleName(view, look, workingArc)}
+      aria-label={view ? accessibleName(view, look, workingArc) : "VIKI"}
       aria-expanded={open}
       aria-haspopup="dialog"
       aria-keyshortcuts={shortcut?.aria}
       title={shortcut ? `VIKI's panel (${shortcut.label})` : undefined}
       onClick={handleClick}
-      {...position.bind}
+      onLostPointerCapture={position.bind.onPointerCancel}
+      {...(position.compact ? {} : position.bind)}
     >
       <img
         className="dloop-launcher-mark"
@@ -271,7 +275,7 @@ export function Launcher({
       />
       <span className="dloop-launcher-ring" aria-hidden="true" />
       {workingArc ? <span className="dloop-launcher-arc" aria-hidden="true" /> : null}
-      {look === "badge" ? <span className="dloop-launcher-badge">{view.count}</span> : null}
+      {look === "badge" && view ? <span className="dloop-launcher-badge">{view.count}</span> : null}
       {look === "question" ? <span className="dloop-launcher-badge">?</span> : null}
     </button>
   );

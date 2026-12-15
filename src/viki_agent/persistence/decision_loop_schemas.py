@@ -1,5 +1,5 @@
 """App-owned decision-loop state: episodes, preferences, items, model calls, missions and the key,
-from step 25 the wordings proposed for Decision's questions, and from step 52 the saved actions.
+from step 25 the wordings proposed for Decision's questions, and from step 54 the saved actions.
 
 Stamps are 24 characters, ids 36 and hashes 64 lower-case hex. Every vocabulary is spelled out
 as a literal, so the DDL a store validates against changes only with a schema step. A candidate
@@ -170,9 +170,9 @@ DECISION_PROPOSAL_SCHEMAS = {
 ) STRICT""",
 }
 
-DECISION_SAVED_SCHEMA_STEP = 52
+DECISION_SAVED_SCHEMA_STEP = 54
 
-# Step 52: one row per saved action, an idea the owner saved, in `saved_actions.SavedRow`'s
+# Step 54: one row per saved action, an idea the owner saved, in `saved_actions.SavedRow`'s
 # column order. Codes and stamps only, unsealed. A name is `action_registry.is_saved_name`, a scope
 # and a proposal id a lower-case UUID; one shape per scope, one row per offer. Rows are never
 # deleted: Retire sets `retired`.

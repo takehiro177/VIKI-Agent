@@ -137,7 +137,12 @@ function InstructionRow({ file }: { file: InstructionFile }) {
         <span className="chip dim">{t("workspaces.instruction.too_large")}</span>
       ) : null}
       {file.sha256 !== null ? <span className="mono">{file.sha256.slice(0, 12)}</span> : null}
-      {file.head !== null ? <pre className="policy-instruction-head mono">{file.head}</pre> : null}
+      {file.head !== null ? (
+        <details>
+          <summary>Preview {file.path}</summary>
+          <pre className="policy-instruction-head mono">{file.head}</pre>
+        </details>
+      ) : null}
     </li>
   );
 }

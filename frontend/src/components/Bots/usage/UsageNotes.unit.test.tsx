@@ -77,6 +77,27 @@ function summary(overrides: Partial<UsageSummary> = {}): UsageSummary {
 }
 
 describe("UsageNotes", () => {
+  test("meters compare actual counts, distinguish zero from missing and expose partial coverage", () => {
+    render(
+      <UsageNotes
+        summary={summary({
+          totals: { input: 300, output: 500, cache_read: 100, cache_write: 100, calls: 10 },
+          kinds: [kindRow("routine", 0, 0)],
+          coverage: { ...ZERO_COVERAGE, pending: 1 },
+        })}
+      />,
+    );
+    const cache = screen.getByRole("meter", { name: "Cache reads / input" }) as HTMLMeterElement;
+    expect(cache.value).toBe(100);
+    expect(cache.max).toBe(500);
+    expect(screen.getByText("100 / 500")).toBeTruthy();
+    const routine = screen.getByRole("meter", { name: "Routine runs" }) as HTMLMeterElement;
+    expect(routine.value).toBe(0);
+    expect(routine.max).toBe(1000);
+    expect(screen.queryByRole("meter", { name: "Subagents" })).toBeNull();
+    expect(screen.getByText(/still being read/).closest("details")).toBeNull();
+    expect(screen.getByText(/Claude Code removes/).closest("details")?.open).toBe(false);
+  });
   test("shows every measured fact when every denominator is positive", () => {
     render(
       <UsageNotes
@@ -93,7 +114,7 @@ describe("UsageNotes", () => {
         })}
       />,
     );
-    expect(screen.getByRole("heading", { name: "Measured facts" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Token breakdown" })).toBeTruthy();
     expect(screen.getByText("Cache reads were 20% of input-side tokens.")).toBeTruthy();
     expect(screen.getByText("An average call carried 50 tokens of context.")).toBeTruthy();
     expect(screen.getByText("Routine runs used 30% of all tokens.")).toBeTruthy();

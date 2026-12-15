@@ -25,23 +25,18 @@ Check these requirements before you install.
   snap and Flatpak launchers are skipped. See [Configuration](configuration.md) to select an
   explicit executable.
 - **VIKI Agent's own window:** needs no installed browser.
-- **Claude Code:** a source checkout runs the copy of Claude Code that `uv sync` installs with
+- **Claude Code.** A source checkout runs the copy of Claude Code that `uv sync` installs with
   the Claude Agent SDK. The compiled app and installer builds run your own Claude Code, installed
   with Anthropic's installer. On Windows: `irm https://claude.ai/install.ps1 | iex`. On macOS or
   Linux: `curl -fsSL https://claude.ai/install.sh | bash`. See
   [Anthropic's setup guide](https://code.claude.com/docs/en/setup).
+- **Codex.** Install Codex CLI 0.166.0 or later for Codex chats. See the
+  [Codex CLI setup guide](https://developers.openai.com/codex/cli).
 - **GitHub CLI (`gh`):** optional. It reads a project's issues and pull requests; without it the
   buttons read **Push, then open on GitHub**.
 
-The app uses the existing Claude Code CLI without installing or modifying it. Connect a model
-through either route:
-
-- **Claude Code sign-in:** your Claude plan, or an API key or cloud provider you set up in
-  Claude Code. A chat that is not signed in offers **Sign in** for your Claude plan on Windows,
-  macOS and Linux.
-- **Your own model:** add a cloud API or local model server in **Settings → Providers**.
-  Custom connections need a tool-calling model and support Chat Completions, Responses API and
-  Anthropic Messages.
+Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins.
+Bots, routines and proactive work that VIKI starts use Claude Code.
 
 ## Install the released app
 
@@ -84,13 +79,24 @@ uv run viki-agent
 
 ### First launch
 
-The first launch opens the setup guide on **Welcome to VIKI**. It lists the steps with their state and an action for each:
+The first launch opens the setup guide on **Welcome to VIKI**. Choose **Claude Code** or
+**Codex** in the guide. You can also manage either sign-in in **Settings › Providers**.
 
-1. **Install Claude Code** (needed). VIKI Agent runs every chat through Claude Code and doesn't install it. Anthropic's setup guide and the install commands are in **Settings → Providers**. Restart VIKI Agent after installing.
-2. **Sign in to Claude, or connect a model** (needed). **Sign in** opens Claude Code's own sign-in, and VIKI Agent checks it when a chat starts. Or save a model connection and select **Use for new chats**.
-3. **Create or open a vault** (needed for notes, Bots, Kanban and the persona). Choose **Create a vault**, **Open a folder** or **Set up later**. **Open a folder** registers an existing folder read-only: you can browse its notes and chat about them, and the app's own note saving stays off there. A folder that already has its own Claude Code instructions, hooks, settings or Git repository asks you to confirm them before chats run there. Without a vault, chats still run in a shared temporary folder. A vault you create or open starts being used after the next restart. To work on code, open **Projects**, choose **Add project…** and trust the folder on its **Settings** tab.
+- For **Claude Code**, select **Sign in** for your Claude plan if prompted. The app also uses
+  an API key or cloud provider you configured in Claude Code. To use a model you connected
+  through VIKI, open **Chat models** and select **Use for new chats** on that connection. See
+  [Using your own model](using-the-app.md#using-your-own-model).
+- For **Codex**, follow **Install Codex CLI** and **Sign in to Codex**. Select **Sign in with
+  ChatGPT** and finish in your browser. Select **Check Codex** to refresh the status. The
+  Codex card in **Settings › Providers** shows **Ready** when the CLI and sign-in are ready.
+  This sign-in is separate from Codex in your terminal.
 
-The guide also lists optional features: Bots and Kanban, model connections, projects, routines, voice and messaging. To open the guide again, use **Help → Setup guide**.
+Choose **Create a vault**, **Open a folder** or **Set up later**. Opening a folder registers it
+read-only for VIKI saves. If that folder already has its own Claude Code instructions, hooks,
+settings or Git repository, review those before you confirm it. With **Set up later**, you can
+chat without a vault. A new vault selection takes effect after you restart VIKI Agent. To work
+on code, open **Projects**, choose **Add project…** and trust the folder on its **Settings** tab.
+To return to the guide, use **Help › Setup guide**.
 
 A new vault can start from either of these:
 
@@ -99,12 +105,9 @@ A new vault can start from either of these:
 - **Blank folder:** holds only a welcome note, and `.viki/vault.json` too if you tick
   **Write portable metadata**.
 
-Send a message in a new conversation to start chatting.
-
-- **Claude Code sign-in:** complete sign-in in Claude Code if it is missing.
-- **Your own model:** save its endpoint, model ID and optional key in **Settings → Providers**,
-  then select **Use for new chats**. See
-  [Using your own model](using-the-app.md#using-your-own-model).
+Open **New session**, choose **Claude Code** or **Codex** beside the message box, then send a
+message. For model selection, switching agents and reviewing changes, see
+[Chat and approve work](using-the-app.md#chat-and-approve-work).
 
 ### Stop and update
 
@@ -215,8 +218,8 @@ This needs:
 - **Linux:** gcc and patchelf.
 
 The result is the folder `dist/compiled/viki-agent.dist/`. Start `viki-agent` (`viki-agent.exe`
-on Windows) in that folder. It runs without Python, uv or Node, and uses the Claude Code you
-install.
+on Windows) in that folder. It runs without Python, uv or Node. Install the CLI for the agent
+you want to use.
 
 The GPU (CUDA) backend's files, and `--check` (`scripts/voice_setup.py` above), still need a
 checkout; CPU dictation installs from **Settings › Chat** instead. The compiled app's own folder

@@ -15,8 +15,6 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "settings.title": "Settings",
-    "settings.intro":
-      "Names, appearance, chat defaults, providers, vault, Bots, Persona, privacy and diagnostics.",
     "settings.nav.label": "Settings sections",
 
     "settings.page.general.hint": "Names, avatars, Projects",
@@ -24,30 +22,24 @@ export const catalog = defineCatalog({
     "settings.page.chat.hint": "Chat defaults and voice",
     "settings.page.providers.hint": "Claude Code and model connections",
     "settings.page.workspaces.hint": "Your vault and other vaults",
-    "settings.page.bots.hint": "When cards start by themselves",
+    "settings.page.bots.hint": "Team instructions and project routing",
     "settings.page.persona.hint": "AGENTS.md, CLAUDE.md and Persona",
     "settings.page.privacy.hint": "Previews and paths in diagnostics",
     "settings.page.diagnostics.hint": "App details and troubleshooting",
-    "settings.page.general.desc":
-      "Choose the names and pictures shown in chats, and how code appears.",
-    "settings.page.appearance.desc":
-      "Preview changes as you make them. Select Apply to keep them or Cancel to go back. Restore defaults saves immediately.",
+    "settings.page.general.desc": "Names, avatars and code display.",
+    "settings.page.appearance.desc": "Theme, text size, density and motion.",
     "settings.page.chat.desc":
       "Set defaults for new chats and choose how you speak to VIKI and hear replies.",
     "settings.page.providers.desc":
-      "Check Claude Code, which runs your chats. You can also connect a local or hosted model.",
+      "Set up Claude Code or Codex for chats, or connect a local or hosted model for Claude Code.",
     "settings.page.workspaces.desc":
       "Your vault holds your notes and is where chats start. Switch to another vault here.",
-    "settings.page.bots.desc":
-      "See when a Kanban card starts by itself: the projects switched to Bots work on their own, and the tag a card carries to run in each one. Bots that can't start a chat are listed with the reason.",
+    "settings.page.bots.desc": "Team instructions, assigned projects and Bots that need attention.",
     "settings.page.persona.desc":
       "Read and edit your vault's AGENTS.md and CLAUDE.md, and choose how the assistant responds in its Persona section.",
-    "settings.page.privacy.desc":
-      "Choose which instruction previews appear and whether diagnostics include folder paths.",
+    "settings.page.privacy.desc": "Choose whether diagnostics include folder paths.",
     "settings.page.diagnostics.desc":
       "Check the app's version, see where data goes, and inspect details to help troubleshoot a problem.",
-    "settings.save.automatic":
-      "Changes save automatically. Text fields save when you leave the field or press Enter.",
 
     "settings.tab.general": "General",
     "settings.tab.appearance": "Appearance and Accessibility",
@@ -55,22 +47,10 @@ export const catalog = defineCatalog({
     "settings.tab.providers": "Providers",
     "settings.tab.workspaces": "Vault",
     "settings.tab.bots": "Bots",
-    "settings.bots.rules_title": "When a card starts by itself",
-    "settings.bots.rule_switch":
-      "A code card's project is switched to Bots work on their own, in Projects › the project › Settings; a vault card's vault is switched on, in Settings › Vault.",
-    "settings.bots.rule_tag":
-      "The card is in To do. A code card has exactly one project/<slug> tag naming a registered project; a card with no project tag is worked in the vault.",
-    "settings.bots.rule_bot": "Its owner seat has a Bot.",
-    "settings.bots.rules_note":
-      "A VIKI Agent window has to be open on the vault, and at most 2 such cards run at once. This page only shows these settings; change each one where it lives.",
-    "settings.bots.vault_title": "This vault",
-    "settings.bots.vault_on": "Bots work on their own: on",
-    "settings.bots.vault_off": "Bots work on their own: off",
     "settings.bots.open_vault": "Open Vault settings",
-    "settings.bots.projects_title": "Projects switched on",
-    "settings.bots.projects_empty": "No project is switched to Bots work on their own.",
+    "settings.bots.projects_title": "Project routing",
     "settings.bots.open_project": "Open {project} settings",
-    "settings.bots.project_tag": "Card tag: project/{slug}",
+    "settings.bots.project_tag": "project/{slug}",
     "settings.bots.no_vault": "Open a vault to see its Bots.",
     "settings.bots.unavailable": "Bots aren't available in this window.",
     "settings.bots.read_failed": "The Bots couldn't be read. Open this page again to try again.",
@@ -100,10 +80,6 @@ export const catalog = defineCatalog({
     "settings.bots.team_text_done": "Updated {count} Bots.",
     "settings.vault.lead":
       "Your vault holds your notes and is where chats start. A project's trust, sharing and Claude account are on its page in Projects.",
-    "settings.vault.auto": "Bots work on their own",
-    "settings.vault.auto_desc":
-      "While a VIKI Agent window is open on this vault, a To do card with no project tag whose owner seat has a Bot starts by itself, at most 2 cards at once with the code cards; a stopped card waits for your Start. Its chats work in the vault itself, among your notes. Claude Code's auto mode decides most of their steps instead of asking you; what it still asks shows in Needs you on Kanban. A guard refuses the Bots' pushes and GitHub changes, and their rules tell them to ask you before deleting, sending or paying.",
-    "settings.vault.auto_why": "Only the open, saved vault can switch this on.",
     "settings.vault.account_heading": "Claude account per vault",
     "settings.vault.account_hint":
       "New chats in a vault run on the account chosen here, unless the chat or its Bot chooses another.",
@@ -118,9 +94,9 @@ export const catalog = defineCatalog({
     "settings.row.reset_unavailable":
       "No custom value is saved here, so there is nothing to reset.",
     "settings.row.personal_excluded": "Excluded from exports by default.",
-    "settings.general.show_onboarding_again": "Show first-run setup on next launch",
-    "settings.general.onboarding.label": "First-run setup",
-    "settings.general.onboarding.desc": "Shows the first-run setup again on the next launch.",
+    "settings.general.show_onboarding_again": "Open setup",
+    "settings.general.onboarding.label": "Setup guide",
+    "settings.general.onboarding.desc": "Set up a chat agent and choose a vault.",
 
     "settings.search.label": "Search settings",
     "settings.search.placeholder": "Search settings",
@@ -140,17 +116,13 @@ export const catalog = defineCatalog({
       "Close VIKI Agent and copy the whole app data folder somewhere safe. For settings saved by a newer version, use that version. For damaged settings, restore a complete backup made while VIKI Agent was closed.",
 
     "settings.key.identity_display_name.label": "Display name",
-    "settings.key.identity_display_name.desc":
-      "The name shown next to your messages in the conversation.",
+    "settings.key.identity_display_name.desc": "Shown beside your messages.",
     "settings.key.identity_assistant_name.label": "Assistant name",
-    "settings.key.identity_assistant_name.desc":
-      "The name used to refer to the assistant. It does not change the window title.",
+    "settings.key.identity_assistant_name.desc": "Used in standard chats.",
     "settings.key.identity_user_avatar_id.label": "Your avatar",
-    "settings.key.identity_user_avatar_id.desc":
-      "Shown next to your messages. Leave it unset to show no picture.",
+    "settings.key.identity_user_avatar_id.desc": "Optional.",
     "settings.key.identity_assistant_avatar_id.label": "Assistant avatar",
-    "settings.key.identity_assistant_avatar_id.desc":
-      "Shown beside the assistant's replies and at the top of the right panel in ordinary chats. Bot and profile replies use their own pictures.",
+    "settings.key.identity_assistant_avatar_id.desc": "Bots and profiles keep their own pictures.",
     "settings.key.workbench_code_font_size.label": "Code font size",
     "settings.key.workbench_code_font_size.desc":
       "Text size of code files and the editor in Projects, in pixels.",
@@ -174,7 +146,7 @@ export const catalog = defineCatalog({
 
     "settings.key.chat_default_mode.label": "Default mode",
     "settings.key.chat_default_mode.desc":
-      "Choose when Claude Code asks for your approval in new chats.",
+      "Choose a permission mode for new Claude Code and Codex chats. Without a choice, Claude Code uses its own setting and Codex starts in Manual.",
     "settings.key.chat_default_effort.label": "Default effort",
     "settings.key.chat_default_effort.desc":
       "The model's reasoning effort in new chats: how much it thinks before answering.",

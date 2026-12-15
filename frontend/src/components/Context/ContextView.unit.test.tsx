@@ -392,3 +392,16 @@ it("renders ContextItems below the bar", async () => {
   renderView({ api: { get }, chat: { sessionId: "a", title: "Chat A" } });
   expect(await screen.findByRole("heading", { name: "Breakdown", level: 2 })).toBeTruthy();
 });
+
+it("shows Codex occupancy without asking Claude for a breakdown", () => {
+  const get = vi.fn();
+  renderView({
+    api: { get },
+    chat: { sessionId: "a", title: "Chat A", codexPercent: 43 },
+    decision: <p>Review</p>,
+  });
+  expect(screen.getByText(/Codex reports 43%/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Decision" }));
+  expect(screen.getByText("Review")).toBeTruthy();
+  expect(get).not.toHaveBeenCalled();
+});

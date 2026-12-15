@@ -1237,6 +1237,33 @@ describe("VaultBrowser", () => {
     confirmSpy.mockRestore();
   });
 
+  it("protects a new draft when editing the note behind it", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      const api = vaultApi({
+        entries: vi.fn(async () => scan([{ ref: "one.md", title: "One" }])),
+        note: vi.fn(async () => note("one.md", "original")),
+      });
+      render(
+        <VaultBrowser workspaceId={W1} api={api} write={write(writeApi())} onOpenUrl={vi.fn()} />,
+      );
+      await debounce();
+      fireEvent.click(screen.getByRole("button", { name: "One" }));
+      await act(async () => Promise.resolve());
+      fireEvent.click(screen.getByRole("button", { name: "New note" }));
+      const path = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Note path" });
+      const text = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Markdown" });
+      fireEvent.change(path(), { target: { value: "two.md" } });
+      fireEvent.change(text(), { target: { value: "draft" } });
+      fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(path().value).toBe("two.md");
+      expect(text().value).toBe("draft");
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it("asks before discarding a dirty draft when New note is clicked", async () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     const api = vaultApi({

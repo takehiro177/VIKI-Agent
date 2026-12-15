@@ -181,6 +181,9 @@ class StreamState:
         item = self._item(envelope)
         if kind == "session.started":
             self.state.update(info=data, mode=data["mode"], blocked=None, closed=False, error=None)
+        elif kind in {"session.codex_host_access", "session.codex_vault_access"}:
+            # Both access changes retire the process behind this description.
+            self.state["info"] = None
         elif kind == "session.blocked":
             self.state["blocked"] = data
         elif kind == "session.closed":
@@ -199,9 +202,17 @@ class StreamState:
         elif kind == "status":
             if data["mode"]:
                 self.state["mode"] = data["mode"]
+            info = self.state["info"]
+            if info is not None and info.get("provider") == "codex":
+                self.state["info"] = {
+                    **info,
+                    **{key: data[key] for key in ("model", "effort") if key in data},
+                }
             self.state["compacting"] = data["state"] == "compacting"
         elif kind == "rate_limit":
             self.state["rate_limit"] = data
+        elif kind == "context.updated":
+            self.state["context_percent"] = data["context_percent"]
         elif kind in {"question.asked", "permission.requested"}:
             self._remove_card(data["tool_use_id"])
             record = _Record(

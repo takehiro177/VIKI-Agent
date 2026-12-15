@@ -184,7 +184,8 @@
 
 .composer-box {
   flex: 1;
-  min-width: 0;
+  /* The agent, model and Stop controls can also crowd the field in a desktop pane. */
+  min-width: min(120px, 100%);
   box-sizing: border-box;
   padding: 15px 0;
   border: none;
@@ -345,27 +346,11 @@
   margin-left: 2px; /* the key-cap's gap after the word */
 }
 
-/* S (below 800px). At 400 CSS px the pill is 368px wide and its contents have to fit:
-   the textarea's 120px floor + 12 gap + the chip's 110 cap + 10 gap + the 36px submit + 20 of
-   padding = 308px, and 292px while the Stop pill stands in for the chip and submit. What goes is
-   decoration only — the plus mark and the mic are both aria-hidden in Composer.tsx, neither is a
-   control, and the Esc hint on the Stop pill is a reminder of a key that goes on working. */
+/* S (below 800px). Hide the decorative plus and mic and the Esc hint on the Stop pill. */
 @media not all and (min-width: 800px) {
-  .composer {
-    padding: 0 8px 0 12px;
-  }
-
   .composer-icon,
   .composer-mic {
     display: none;
-  }
-
-  .composer-actions {
-    gap: 8px;
-  }
-
-  .composer-box {
-    min-width: 120px;
   }
 
   .composer-stop .kbd {

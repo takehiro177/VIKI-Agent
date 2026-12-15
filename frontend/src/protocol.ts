@@ -24,6 +24,12 @@ export interface ModelOption {
   description: string;
 }
 
+export interface CodexModelOption extends ModelOption {
+  reasoning_efforts: readonly string[];
+  default_reasoning_effort: string | null;
+  is_default: boolean;
+}
+
 export interface QuestionOption {
   label: string;
   description: string;
@@ -64,6 +70,7 @@ export type BotRole = "main" | "chat" | "run";
 /** One transcript in the sessions list (REST). Live state comes from the socket, not here. */
 export interface SessionRow {
   session_id: string;
+  provider?: "claude" | "codex";
   title: string;
   first_prompt: string;
   entrypoint: string;
@@ -85,7 +92,12 @@ export interface SearchHit {
 }
 
 export type SessionsState = "ready" | "partial" | "error";
-export type SessionsReason = "" | "time_budget" | "read_failed" | "project_unreadable";
+export type SessionsReason =
+  | ""
+  | "time_budget"
+  | "scan_budget"
+  | "read_failed"
+  | "project_unreadable";
 export type SearchState = "ready" | "partial" | "superseded" | "error";
 export type SearchReason =
   | ""
@@ -213,12 +225,14 @@ export interface CodeCopy {
 }
 
 export interface SessionStartedData {
+  provider?: "claude" | "codex";
+  vault_edits?: boolean;
   model: string;
   mode: string;
   effort: string;
   commands: Command[];
   agents: string[];
-  models: ModelOption[];
+  models: (ModelOption | CodexModelOption)[];
   cli_version: string;
   resumed: boolean;
   additional_folders?: string[];
@@ -256,7 +270,7 @@ export interface ThinkingDeltaData {
 export interface ThinkingDoneData {
   block_id: string;
   text: string;
-  duration_ms: number;
+  duration_ms: number | null;
 }
 export interface ArtifactStart {
   artifact_id: string;
@@ -338,6 +352,13 @@ export interface PermissionRequestedData {
   reason: string;
   agent: string;
   plan: string;
+  vault_edit?: VaultEditPreview;
+  host_command?: string;
+  file_change?: string;
+}
+export interface VaultEditPreview {
+  old_text: string | null;
+  new_text: string;
 }
 export interface RequestCancelledData {
   tool_use_id: string;
@@ -359,6 +380,8 @@ export interface HookData {
 export interface StatusData {
   state: string;
   mode: string;
+  model?: string;
+  effort?: string;
 }
 export interface CompactedData {
   trigger: string;
@@ -396,6 +419,10 @@ export interface VaultSessionsData {
 export interface KanbanChangedData {
   workspace_id: string;
 }
+export interface ContextUpdatedData {
+  context_percent: number;
+}
+
 export interface TurnDoneData {
   status: TurnStatus;
   usage: Usage;
@@ -409,11 +436,22 @@ export interface ErrorData {
 }
 
 /** Event type → its data. The keys are the wire `type` strings. */
+export interface CodexVaultAccess {
+  enabled: boolean;
+  active: boolean;
+}
+
+export interface CodexHostAccess {
+  root: string | null;
+}
+
 export interface EventMap {
   "session.open.refused": SessionOpenRefusedData;
   "session.started": SessionStartedData;
   "session.blocked": SessionBlockedData;
   "session.closed": SessionClosedData;
+  "session.codex_vault_access": CodexVaultAccess;
+  "session.codex_host_access": CodexHostAccess;
   "user.message": UserMessageData;
   "turn.started": TurnStartedData;
   "text.delta": TextDeltaData;
@@ -438,6 +476,7 @@ export interface EventMap {
   "background.changed": BackgroundChangedData;
   "vault.sessions": VaultSessionsData;
   "kanban.changed": KanbanChangedData;
+  "context.updated": ContextUpdatedData;
   "turn.done": TurnDoneData;
   error: ErrorData;
 }
@@ -509,7 +548,14 @@ export interface SessionSynced {
   generation: string;
   request_id: string;
   seq: number;
-  data: Record<string, never>;
+  data: {
+    provider?: "codex";
+    model?: string | null;
+    effort?: string | null;
+    mode?: "auto" | "default" | "manual" | "acceptEdits" | "plan";
+    vault_access?: CodexVaultAccess;
+    host_access?: CodexHostAccess;
+  };
 }
 
 export interface HistoryPage {
@@ -564,7 +610,9 @@ export type ClientMessage =
       generation?: string;
       after_seq?: number;
       existing_only?: boolean;
+      provider?: "codex";
       expected_model?: string | null;
+      expected_effort?: string;
     }
   | {
       type: "history.more";
@@ -622,6 +670,20 @@ export type ClientMessage =
       generation: string;
       command_id: string;
       mode: string;
+    }
+  | {
+      type: "session.set_vault_edits";
+      session_id: string;
+      generation: string;
+      command_id: string;
+      allow: boolean;
+    }
+  | {
+      type: "session.set_host_access";
+      session_id: string;
+      generation: string;
+      command_id: string;
+      allow: boolean;
     }
   | {
       type: "session.close";

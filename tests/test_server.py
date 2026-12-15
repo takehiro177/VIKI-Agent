@@ -425,122 +425,39 @@ def test_open_url_opens_an_uppercase_scheme_because_the_renderer_draws_it(tmp_pa
         assert app.opened.empty()
 
 
-# --- open.vault path pitfalls ------------------------------------------------------------------
+# --- legacy editor requests -------------------------------------------------------------------
 
 
-def test_open_vault_rejects_a_different_drive_letter(tmp_path: Path) -> None:
-    with running(tmp_path) as app, authed(app.client) as ws:
-        ws.send_json({"type": "open.vault", "path": "Z:\\nonexistent\\file.md"})
-        ws.send_json({"type": "open.vault", "path": "30-knowledge/x.md"})
-        target = "vscode://file/" + (app.vault / "30-knowledge" / "x.md").resolve().as_posix()
-        assert app.opened.get(timeout=3) == target
-        assert app.opened.empty()
-
-
-def test_open_vault_allows_dot_dot_inside_but_never_leaves_the_vault(tmp_path: Path) -> None:
-    (tmp_path / "outside-of-vault.md").write_text("x", encoding="utf-8")  # exists: only
-    # containment can refuse it
-    with running(tmp_path) as app, authed(app.client) as ws:
-        target = "vscode://file/" + (app.vault / "30-knowledge" / "x.md").resolve().as_posix()
-        ws.send_json({"type": "open.vault", "path": "30-knowledge/../30-knowledge/x.md"})
-        assert app.opened.get(timeout=3) == target
-        ws.send_json({"type": "open.vault", "path": "../outside-of-vault.md"})
-        ws.send_json({"type": "open.vault", "path": "30-knowledge/../../outside-of-vault.md"})
-        ws.send_json({"type": "open.vault", "path": "30-knowledge/x.md"})  # barrier
-        assert app.opened.get(timeout=3) == target
-        assert app.opened.empty()
-
-
-def test_open_vault_escapes_what_a_vscode_url_parses_specially(tmp_path: Path) -> None:
-    """VS Code ends a `vscode://file` path at "#" or "?" and percent-decodes it: unescaped, a
-    memory file Claude Code named `feedback_c#_style.md` would open `feedback_c`, and `%2F` in a
-    name would reach another folder than the one the containment check saw."""
-    with running(tmp_path) as app, authed(app.client) as ws:
-        memory = app.vault / "bot-memory" / "11111111-1111-4111-8111-111111111111"
-        memory.mkdir(parents=True)
-        for name in ("feedback_c#_style.md", "x%41y.md"):
-            (memory / name).write_text("x\n", encoding="utf-8")
-        ref = memory.relative_to(app.vault).as_posix()
-        ws.send_json({"type": "open.vault", "path": f"{ref}/feedback_c#_style.md"})
-        first = app.opened.get(timeout=3)
-        ws.send_json({"type": "open.vault", "path": f"{ref}/x%41y.md"})
-        second = app.opened.get(timeout=3)
-        assert app.opened.empty()
-    folder = "vscode://file/" + memory.resolve().as_posix()
-    assert (first, second) == (f"{folder}/feedback_c%23_style.md", f"{folder}/x%2541y.md")
-
-
-def test_open_vault_escapes_the_whole_path_and_a_question_mark_whatever_the_platform(
+def test_local_editor_requests_never_reach_the_system_opener(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No Windows file name holds "?", so resolution is stubbed: this pins the escaping alone,
-    over the whole resolved path, a vault root holding "#" included."""
-    monkeypatch.setattr(server, "_vault_target", lambda _vault, _raw: Path("C:/my#vault/a?b%c.md"))
-    with running(tmp_path) as app, authed(app.client) as ws:
-        ws.send_json({"type": "open.vault", "path": "30-knowledge/x.md"})
-        assert app.opened.get(timeout=3) == "vscode://file/C:/my%23vault/a%3Fb%25c.md"
-        assert app.opened.empty()
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        pytest.fail("a legacy request resolved a local file")
 
-
-def test_open_transcript_escapes_its_record_path_the_same_way(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    record = Path("C:/home/#1/a?b%c.jsonl")
-    monkeypatch.setattr(EmptyCatalog, "transcript_path", lambda _self, _session_id: record)
-    with running(tmp_path) as app, authed(app.client) as ws:
+    with running(tmp_path) as app, authed(app.client) as ws, monkeypatch.context() as patch:
+        patch.setattr(EmptyCatalog, "transcript_path", forbidden)
+        # Keep even an anchored path out of the resolver. A UNC name could contact a host.
+        patch.setattr(Path, "resolve", forbidden)
+        for path in (
+            "30-knowledge/x.md",
+            "30-knowledge\\x.md",
+            "30-knowledge\\..\\..\\x.md",
+            "../x.md",
+            "a%23b.md",
+            "Z:/x.md",
+            "\\\\attacker.example\\share\\x.md",
+            "Z:\\nonexistent\\file.md",
+            "C:\\Windows\\win.ini",
+            "\\bare-root.md",
+        ):
+            ws.send_json({"type": "open.vault", "path": path})
         ws.send_json({"type": "open.transcript", "session_id": NEW})
-        assert app.opened.get(timeout=3) == "vscode://file/C:/home/%231/a%3Fb%25c.jsonl"
+        for kind in ("open.code", "open.bot_memory"):
+            ws.send_json({"type": kind, "workspace_id": str(uuid.uuid4()), "path": "file.md"})
+        ws.send_json({"type": "open.url", "url": "vscode://file/local.md"})
+        ws.send_json({"type": "open.url", "url": "https://example.org/"})
+        assert app.opened.get(timeout=30) == "https://example.org/"
         assert app.opened.empty()
-
-
-def test_vault_target_rejects_anchored_paths_before_touching_the_filesystem(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """a UNC path ("\\\\host\\share\\x") must never reach Path.resolve() — on loopback it
-    still goes to the SMB redirector, and against a real remote host that blocks the event loop
-    (every session's stream, not only this command) for the SMB connect timeout. A drive-letter
-    or bare-root path must be rejected the same way, before any filesystem call, not only after
-    resolving it turns out to land outside the vault."""
-
-    def must_not_resolve(self: Path, *a: Any, **k: Any) -> Path:
-        raise AssertionError(f"resolve() must not be called for an anchored path: {self}")
-
-    monkeypatch.setattr(Path, "resolve", must_not_resolve)
-    vault = tmp_path / "vault"
-    for anchored in (
-        "\\\\attacker.example\\share\\x.md",
-        "Z:\\nonexistent\\file.md",
-        "C:\\Windows\\win.ini",
-        "\\bare-root.md",
-    ):
-        assert server._vault_target(vault, anchored) is None
-
-
-async def _thread_ident() -> int:
-    return threading.get_ident()
-
-
-def test_open_vault_resolves_off_the_event_loop_thread(tmp_path: Path) -> None:
-    """_vault_target (resolve() + is_file(), filesystem calls) must run off the event loop
-    thread — dispatch used to call it directly, so a slow resolve (a real UNC host, a slow
-    disk) would block every session's stream, not only this open.vault command. Compares
-    against the app's own event-loop thread (via its TestClient portal), not the test's thread:
-    the TestClient already runs the whole app on a thread other than the test's."""
-    caller_threads: queue.Queue[int] = queue.Queue()
-    real = server._vault_target
-
-    def spy(vault: Path, raw: str) -> Path | None:
-        caller_threads.put(threading.get_ident())
-        return real(vault, raw)
-
-    with running(tmp_path) as app, authed(app.client) as ws:
-        loop_thread = ws.portal.call(_thread_ident)
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(server, "_vault_target", spy)
-            ws.send_json({"type": "open.vault", "path": "30-knowledge/x.md"})
-            target = "vscode://file/" + (app.vault / "30-knowledge" / "x.md").resolve().as_posix()
-            assert app.opened.get(timeout=3) == target
-    assert caller_threads.get(timeout=3) != loop_thread
 
 
 # --- malformed frames -------------------------------------------------------------------------
@@ -1025,10 +942,9 @@ def test_a_full_session_flow_never_touches_the_vault_or_home(tmp_path: Path) -> 
             assert _receipt_v2(ws, command)["data"]["status"] == "applied"
             _history_v2(ws, target)
             ws.send_json({"type": "open.vault", "path": "30-knowledge/x.md"})
-            opened_url = (
-                "vscode://file/" + (app.vault / "30-knowledge" / "x.md").resolve().as_posix()
-            )
-            assert app.opened.get(timeout=3) == opened_url
+            ws.send_json({"type": "open.url", "url": "https://example.org/"})
+            assert app.opened.get(timeout=30) == "https://example.org/"
+            assert app.opened.empty()
             command = _mutate_v2(ws, target, "session.close")
             assert calls.get(timeout=3) == "closed"
             assert recv(ws)["type"] == "session.closed"

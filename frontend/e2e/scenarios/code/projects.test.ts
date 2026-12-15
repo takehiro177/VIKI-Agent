@@ -408,7 +408,7 @@ test("a worktree's change is reviewed, committed, integrated into main and pushe
   await worktree.getByRole("tab", { name: "Changes", exact: true }).click();
   const review = worktree.locator(".review");
   const entry = review.locator(".review-entry", { hasText: "shared.txt" });
-  await entry.locator(".chip", { hasText: /^Modified$/ }).waitFor();
+  await entry.getByTitle("Modified", { exact: true }).waitFor();
 
   // Its diff, then back to the list.
   await entry.locator("button.review-path-button").click();
@@ -480,8 +480,11 @@ test("Add project… registers a folder and Trust lands on its Settings tab, foc
 
   // The Settings tab holds the project's own controls.
   await project.getByRole("switch", { name: "Share with vault chats", exact: true }).waitFor();
-  await project.getByRole("button", { name: "Open in VS Code", exact: true }).waitFor();
+  await project.getByRole("switch", { name: "Bots work on their own", exact: true }).waitFor();
   await project.getByRole("button", { name: "Remove from list", exact: true }).waitFor();
+  expect(await project.getByRole("button", { name: "Open in VS Code", exact: true }).count()).toBe(
+    0,
+  );
 
   // The project is in the tree, trusted; the vault's settings page keeps no list of projects.
   const tree = await openProjects(page);
@@ -563,6 +566,119 @@ test("Also in makes one named worktree in two trusted projects, each on viki/<na
   }
   await page.close();
 }, 240_000);
+
+test("Continue with Codex works before and after unsharing a project", async () => {
+  server = await startServer({ git: true, fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
+  pathsOf(server.scratch);
+  makeSharedRepository();
+  if (!browser) throw new Error("Browser unavailable");
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    // The scratch server has no Codex login. Only advertise the menu for this browser.
+    await page.route(`${server.origin}/api/v2/capabilities`, async (route) => {
+      const response = await route.fetch();
+      const caps = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...caps, features: { ...caps.features, codex: true } },
+      });
+    });
+    await page.goto(appUrl(server.port));
+    const project = await addProject(page, server.origin, CODE);
+    const share = (checked: boolean) =>
+      project.getByRole("switch", { name: "Share with vault chats", checked });
+    await share(false).click();
+    await share(true).waitFor();
+    await navigateSidebar(page, "Chat");
+    await page.locator(".empty").waitFor();
+    await send(page, "prime directive 1?");
+    await waitForText(page, ".reply", "Never edit or overwrite anything in");
+    await waitForCount(page, ".composer-stop", 0);
+    const draft = page.getByRole("textbox", { name: "Message", exact: true });
+    await draft.fill("Keep going");
+    const agent = page.getByRole("button", { name: "Agent: Claude Code" });
+    const item = page.getByRole("menuitem", { name: /Continue with Codex/ });
+    await agent.click();
+    expect(await item.getAttribute("aria-disabled")).toBeNull();
+    await item.click();
+    await page.getByRole("button", { name: "Agent: Codex" }).click();
+    await page.getByRole("menuitem", { name: /Continue with Claude Code/ }).click();
+    expect(await draft.inputValue()).toBe("Keep going");
+    await openProjectsPage(page, "code");
+    await project.getByRole("tab", { name: "Settings" }).click();
+    await share(true).click();
+    await share(false).waitFor();
+    await navigateSidebar(page, "Chat");
+    await agent.click();
+    await item.click();
+    await page.getByRole("button", { name: "Agent: Codex" }).waitFor();
+    expect(await sharedProjectIds(page)).toEqual([]);
+    await page.getByRole("button", { name: /Mode: .*Change mode/ }).click();
+    const menu = page.getByRole("menu");
+    await menu.waitFor();
+    expect(await menu.getByRole("menuitemcheckbox", { name: "Allow vault edits" }).count()).toBe(0);
+    await page.keyboard.press("Escape");
+    expect(await draft.inputValue()).toBe("Keep going");
+    expect(await page.locator(".user-turn").count()).toBe(1);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a protected vault offers the same four modes for Codex and Claude Code", async () => {
+  server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
+  if (!browser) throw new Error("Browser unavailable");
+  const page = await browser.newPage({ viewport: { width: 620, height: 580 } });
+  try {
+    // Show protected-vault controls only in the browser. No real vault or Codex process.
+    await page.route(`${server.origin}/api/v2/capabilities`, async (route) => {
+      const response = await route.fetch();
+      const caps = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...caps, features: { ...caps.features, codex: true } },
+      });
+    });
+    await page.route(`${server.origin}/api/v2/workspaces`, async (route) => {
+      const response = await route.fetch();
+      const listing = await response.json();
+      const workspaces = listing.workspaces.map((row: { workspace_id: string }) =>
+        row.workspace_id === listing.active_id ? { ...row, policy: "protected" } : row,
+      );
+      await route.fulfill({ response, json: { ...listing, workspaces } });
+    });
+    await page.goto(appUrl(server.port));
+    await page.locator(".empty").waitFor();
+    const draft = page.getByRole("textbox", { name: "Message", exact: true });
+    await draft.fill("Keep this draft");
+    await page.getByRole("button", { name: "Agent: Claude Code" }).click();
+    await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
+    const chip = page.getByRole("button", { name: "Mode: Manual. Change mode" });
+    await chip.focus();
+    expect(await page.getByRole("button", { name: "Read-only" }).count()).toBe(0);
+    await page.keyboard.press("ArrowDown");
+    const menu = page.getByRole("menu");
+    await menu.waitFor();
+    expect(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await menu.locator(".chip-model-label").allTextContents()).toEqual([
+      "Manual",
+      "Accept edits",
+      "Auto",
+      "Plan",
+      "Allow vault edits",
+    ]);
+    expect(
+      await menu
+        .getByRole("menuitemcheckbox", { name: "Allow vault edits" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    await page.keyboard.press("Escape");
+    expect(await draft.inputValue()).toBe("Keep this draft");
+    expect(await page.locator(".user-turn").count()).toBe(0);
+  } finally {
+    await page.close();
+  }
+});
 
 /** The project ids vault chats share: the effective `chat.workspace_ids` setting. */
 async function sharedProjectIds(page: Page): Promise<string[]> {

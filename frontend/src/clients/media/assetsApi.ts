@@ -105,6 +105,7 @@ function uploadError(
 export interface AssetsApi {
   upload(file: File, options?: UploadOptions): Promise<UploadedAttachment>;
   read(assetId: string, signal?: AbortSignal): Promise<Blob>;
+  documentText?(file: File): Promise<string>;
   capabilities?(signal?: AbortSignal): Promise<AttachmentLimits & { maxDimension: number }>;
   relink?(assetId: string, file: File, signal?: AbortSignal): Promise<void>;
 }
@@ -282,5 +283,30 @@ export function createAssetsApi(token: string, fetchImpl: typeof fetch = fetch):
     });
   }
 
-  return { upload, read, capabilities, relink };
+  async function documentText(file: File): Promise<string> {
+    const response = await fetchImpl("/api/v2/assets", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "x-file-name": encodedName(uploadName(file.name)),
+        "x-viki-asset-purpose": "document-text",
+        "content-type": "application/octet-stream",
+      },
+      body: file,
+      signal: AbortSignal.timeout(ASSET_TIMEOUT_MS),
+    });
+    const data = await boundedJson(response, 2 * 1024 * 1024);
+    if (
+      !response.ok ||
+      !data ||
+      typeof data !== "object" ||
+      !("text" in data) ||
+      typeof data.text !== "string" ||
+      !data.text.trim() ||
+      utf8Length(data.text) > 256 * 1024
+    )
+      throw new AssetsApiError(response.status, "no_text");
+    return data.text;
+  }
+  return { upload, read, capabilities, relink, documentText };
 }

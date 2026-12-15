@@ -111,7 +111,7 @@ function wordmark(container: HTMLElement): string | null {
   return container.querySelector('[data-region="wordmark"]')?.textContent ?? null;
 }
 
-test("a pinned profile identity names the header, reply and composer; the top bar names VIKI Agent", async () => {
+test("a pinned profile identity names the header, reply and composer; the desktop has no extra wordmark", async () => {
   const inspect = vi.fn<ProfileLaunchApi["inspect"]>(async (sessionId) =>
     sessionId === "profile-session"
       ? preview("profile-session")
@@ -142,7 +142,7 @@ test("a pinned profile identity names the header, reply and composer; the top ba
   // The header draws the pair.
   expect(chipTexts().filter((t) => t === "Planner · r1")).toHaveLength(1);
   expect(chipTexts().filter((t) => t === "Profile")).toHaveLength(1);
-  expect(wordmark(container)).toBe("VIKI Agent");
+  expect(wordmark(container)).toBeNull();
 
   // A bound chat's mode is the profile's, not the user's to change here (AGENTS.md: a profile
   // session's picks are always server-refused).
@@ -163,7 +163,7 @@ test("a pinned profile identity names the header, reply and composer; the top ba
   expect(textarea?.getAttribute("placeholder")).toContain("Planner");
 
   // The top bar never took on the profile's name.
-  expect(wordmark(container)).toBe("VIKI Agent");
+  expect(wordmark(container)).toBeNull();
 
   // A brand-new (ordinary) session: the inspection answers 404, so it stays VIKI.
   socket.sent.length = 0;
@@ -331,7 +331,7 @@ test("a chat whose binding is not known yet shows no assistant name or face unti
 
   expect(await emptySub(container)).toBe(NEUTRAL_EMPTY);
   expectUnresolved(container);
-  expect(wordmark(container)).toBe("VIKI Agent");
+  expect(wordmark(container)).toBeNull();
 
   // A reply while still unknown: no name in its name row, no face.
   act(() => socket.receive(userMessage("s-1", 2)));
@@ -341,7 +341,7 @@ test("a chat whose binding is not known yet shows no assistant name or face unti
   await held.answer("s-1", preview("s-1"));
   expect(chatColumn(container).querySelector(".reply-name")?.textContent).toBe("Planner");
   expect(placeholder(container)).toContain("Planner");
-  expect(wordmark(container)).toBe("VIKI Agent");
+  expect(wordmark(container)).toBeNull();
   viki.client.close();
 });
 
@@ -511,7 +511,7 @@ test("a closed chat shows the app identity, and so does its reopened draft's fir
   viki.client.close();
 });
 
-test("with nothing selected the column follows the new-chat editor's key, a closed bound chat's draft included", async () => {
+test("a fresh chat keeps its own identity and never offers a closed profile chat as a draft", async () => {
   const held = heldInspect();
   const { container, viki, socket } = renderBound(held.inspect, ["s-1"]);
   await openRow(container, "s-1");
@@ -523,10 +523,9 @@ test("with nothing selected the column follows the new-chat editor's key, a clos
   fireEvent.click(screen.getByText("New session"));
   expect(placeholder(container)).toContain("VIKI");
 
-  fireEvent.click(await screen.findByRole("button", { name: /Draft s-1/ }));
-  expect(composerBox(container).value).toBe("unsent");
-  expect(placeholder(container)).toContain("Planner");
-  expect(chatColumn(container).querySelector(".empty-sub")?.textContent).toContain("Planner");
+  expect(screen.queryByRole("button", { name: /Draft s-1/ })).toBeNull();
+  expect(composerBox(container).value).toBe("");
+  expect(chatColumn(container).querySelector(".empty-sub")?.textContent).not.toContain("Planner");
   viki.client.close();
 });
 

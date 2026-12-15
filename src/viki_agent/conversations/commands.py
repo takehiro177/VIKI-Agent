@@ -23,6 +23,7 @@ from viki_agent.conversations.drafts import (
     draft_scope,
     require_private_store,
 )
+from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.conversations.turn_parts import ExcerptPart
 from viki_agent.state import AppState
 from viki_agent.storage import CommandRow, DraftRecord, StateError
@@ -332,7 +333,7 @@ class CommandService:
                 (item for item in self._decode(row).attachments if item.asset_id == asset_id), None
             )
 
-    def accept(self, value: CommandInput) -> tuple[CommandRecord, bool]:
+    def accept(self, value: CommandInput, *, context: str = "") -> tuple[CommandRecord, bool]:
         value = _input(value)
         snapshot_refs: tuple[tuple[str, str], ...] = ()
 
@@ -354,6 +355,15 @@ class CommandService:
                 raise CommandError("draft_conflict")
             submitted = decode_draft(self._scope, value.session_id, draft)
             submitted_turn = TurnInput(submitted.text, submitted.attachments, submitted.parts)
+            if context and (
+                submitted.text.startswith("/")
+                or submitted.attachments
+                or submitted.parts
+                # History readers mark an exact-limit prompt as potentially truncated.
+                or len(submitted.text) + len(context) >= MAX_TEXT_CHARS
+                or submitted_turn.text_bytes + len(context.encode("utf-8")) > MAX_TEXT_BYTES
+            ):
+                raise CommandError("invalid_command")
             if not submitted_turn.sendable:
                 raise CommandError("empty_draft")
             if not claude_accepts(submitted_turn):

@@ -34,6 +34,14 @@ test("the items box caps at 45% so VIKI's chat gets the rest of the panel", () =
   expect(rule).toMatch(/max-height:\s*45%/);
 });
 
+test("items keep a scrollable area and long drafts grow to three lines", () => {
+  const items = ruleIn(panelCss, ".dloop-panel-body:has(.dloop-panel-items)");
+  expect(items).toMatch(/min-height:\s*96px/);
+  const box = ruleIn(chatCss, ".dloop-chat .composer-box");
+  expect(box).toMatch(/padding-block:\s*2px/);
+  expect(box).toMatch(/max-height:\s*76px/);
+});
+
 test("the chat region grows to fill the rest and lays out as a column, so the composer stays at the foot", () => {
   const chatRegion = ruleIn(panelCss, ".dloop-panel-chat");
   expect(chatRegion).toMatch(/flex:\s*1 1 auto/);
@@ -45,10 +53,7 @@ test("the chat region grows to fill the rest and lays out as a column, so the co
 
 test("the chat region and its own .dloop-chat keep min-height at its default auto, so neither shrinks below its content", () => {
   // Leaving out min-height: 0 here is deliberate: at the default auto, a flex item's
-  // automatic minimum size comes from its content, so dloop-panel-body (which does keep
-  // min-height: 0, above) gives way first, down to 0 and scrolling, before this region or
-  // .dloop-chat below it gives up any of the Composer's own height. Asserting plain absence
-  // rather than a specific value, since "auto" is simply never declared.
+  // automatic minimum size comes from its content, so the items above give way first.
   expect(ruleIn(panelCss, ".dloop-panel-chat")).not.toMatch(/min-height/);
   expect(ruleIn(panelCss, ".dloop-panel-chat > .dloop-chat")).not.toMatch(/min-height/);
 });
@@ -61,7 +66,7 @@ test("LauncherChat.css's message box grows with the panel instead of a fixed var
   expect(chatCss).not.toMatch(/--dloop-chat-max/);
   const rule = ruleIn(chatCss, ".dloop-chat-messages");
   expect(rule).toMatch(/flex:\s*1 1 0/);
-  expect(rule).toMatch(/min-height:\s*96px/);
+  expect(rule).toMatch(/min-height:\s*124px/);
   expect(rule).toMatch(/overflow-y:\s*auto/);
 });
 

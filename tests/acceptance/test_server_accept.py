@@ -755,33 +755,47 @@ def test_open_url_passes_only_web_and_mail_links(tmp_path: Path) -> None:
         assert app.opened.empty()
 
 
-def test_open_vault_opens_only_existing_files_inside_the_vault(tmp_path: Path) -> None:
+async def _finish_socket_commands() -> None:
+    # The link can reach the opener before an earlier file lookup finishes. Wait for
+    # admitted socket commands as in test_server_v2 before checking for extra launches.
+    tasks = [
+        task
+        for task in asyncio.all_tasks()
+        if task.get_coro().__qualname__.endswith(".connected_socket.<locals>.dispatch")
+    ]
+    if tasks:
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=30)
+
+
+def test_legacy_open_vault_never_launches_an_editor_even_for_a_real_note(tmp_path: Path) -> None:
     (tmp_path / "outside.md").write_text("x", encoding="utf-8")
     with running(tmp_path) as app, authed(app.client) as ws:
-        target = "vscode://file/" + (app.vault / "30-knowledge" / "x.md").resolve().as_posix()
+        assert (app.vault / "30-knowledge" / "x.md").is_file()
         for path in (
             "../outside.md",
             str(tmp_path / "outside.md"),
             "30-knowledge/missing.md",
             "30-knowledge",
             "30-knowledge/x.md",
+            "30-knowledge\\x.md",
         ):
             ws.send_json({"type": "open.vault", "path": path})
-        assert app.opened.get(timeout=3) == target
-        ws.send_json({"type": "open.vault", "path": "30-knowledge\\x.md"})
-        assert app.opened.get(timeout=3) == target
+        # A valid link still reaches the opener on the same connection.
+        ws.send_json({"type": "open.url", "url": "https://example.org/note"})
+        assert app.opened.get(timeout=30) == "https://example.org/note"
+        ws.portal.call(_finish_socket_commands)
         assert app.opened.empty()
 
 
-def test_open_transcript_opens_the_session_record_and_only_a_real_one(tmp_path: Path) -> None:
-    """The row menu's third item. The client names a session, never a path: an id with no
-    transcript opens nothing, and no message can steer the opener at a file of its choosing."""
+def test_legacy_open_transcript_keeps_existing_and_missing_records_local(tmp_path: Path) -> None:
     with running(tmp_path) as app, authed(app.client) as ws:
-        ws.send_json({"type": "open.transcript", "session_id": NEW})  # no transcript
-        ws.send_json({"type": "open.transcript", "session_id": OLD})
-        expected = app.catalog.transcript_path(OLD)
-        assert expected is not None
-        assert app.opened.get(timeout=3) == "vscode://file/" + expected.as_posix()
+        assert app.catalog.transcript_path(NEW) is None
+        assert app.catalog.transcript_path(OLD) is not None
+        for session_id in (NEW, OLD):
+            ws.send_json({"type": "open.transcript", "session_id": session_id})
+        ws.send_json({"type": "open.url", "url": "https://example.org/chat"})
+        assert app.opened.get(timeout=30) == "https://example.org/chat"
+        ws.portal.call(_finish_socket_commands)
         assert app.opened.empty()
 
 

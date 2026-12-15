@@ -164,6 +164,13 @@ test("re-clamps on resize but never saves merely from clamping", () => {
   });
   expect(result.current.right).toBe(132);
   expect(result.current.bottom).toBe(132);
+  expect(result.current.compact).toBe(true);
+  vi.stubGlobal("innerWidth", 1024);
+  vi.stubGlobal("innerHeight", 768);
+  fireEvent(window, new Event("resize"));
+  expect(result.current.compact).toBe(false);
+  expect(result.current.right).toBe(900);
+  expect(result.current.bottom).toBe(700);
   advance(500);
   expect(onSave).not.toHaveBeenCalled();
 });
@@ -214,6 +221,61 @@ test("onPointerCancel restores the drag's start position and saves nothing", () 
   expect(result.current.bottom).toBe(176);
   advance(500);
   expect(onSave).not.toHaveBeenCalled();
+});
+
+test("pausing mid-drag and then cancelling after a resize keeps the launcher on screen and saves nothing", () => {
+  const onSave = vi.fn();
+  const { result } = renderHook(() =>
+    useLauncherPosition({ saved: "600,500", writable: true, onSave, size: 100 }),
+  );
+  send(result.current.bind.onPointerDown, fakePointer({ clientX: 400, clientY: 200 }));
+  send(result.current.bind.onPointerMove, fakePointer({ clientX: 420, clientY: 200 }));
+  advance(500);
+  expect(onSave).not.toHaveBeenCalled();
+  stubWindow(400, 450);
+  fireEvent(window, new Event("resize"));
+  send(result.current.bind.onPointerCancel, fakePointer({ clientX: 420, clientY: 200 }));
+  expectInsideWindow(result.current, 100, 1);
+  stubWindow(1024, 768);
+  fireEvent(window, new Event("resize"));
+  expect(result.current.right).toBe(600);
+  expect(result.current.bottom).toBe(500);
+  advance(500);
+  expect(onSave).not.toHaveBeenCalled();
+});
+
+test("a drag saves the release point even when the last pointer move fell short", () => {
+  const onSave = vi.fn();
+  const { result } = renderHook(() => useLauncherPosition({ saved: null, writable: true, onSave }));
+  send(result.current.bind.onPointerDown, fakePointer({ clientX: 100, clientY: 100 }));
+  send(result.current.bind.onPointerMove, fakePointer({ clientX: 90, clientY: 100 }));
+  send(result.current.bind.onPointerUp, fakePointer({ clientX: 85, clientY: 100 }));
+  expect(result.current.right).toBe(35);
+  advance(300);
+  expect(onSave).toHaveBeenCalledWith("35,176");
+});
+
+test("cancelling a subsequent press keeps an earlier keyboard move's pending save", () => {
+  const onSave = vi.fn();
+  const { result } = renderHook(() => useLauncherPosition({ saved: null, writable: true, onSave }));
+  send(result.current.bind.onKeyDown, fakeKey({ key: "ArrowLeft", altKey: true }));
+  send(result.current.bind.onPointerDown, fakePointer({ clientX: 100, clientY: 100 }));
+  send(result.current.bind.onPointerCancel, fakePointer({ clientX: 100, clientY: 100 }));
+  advance(300);
+  expect(onSave).toHaveBeenCalledWith("36,176");
+});
+
+test("when a drag produced no click, the next press can still open the panel", () => {
+  const { result } = renderHook(() =>
+    useLauncherPosition({ saved: null, writable: true, onSave: vi.fn() }),
+  );
+  const here = fakePointer({ clientX: 90, clientY: 100 });
+  send(result.current.bind.onPointerDown, fakePointer({ clientX: 100, clientY: 100 }));
+  send(result.current.bind.onPointerMove, here);
+  send(result.current.bind.onPointerUp, here);
+  send(result.current.bind.onPointerDown, here);
+  send(result.current.bind.onPointerUp, here);
+  expect(result.current.endedDrag()).toBe(false);
 });
 
 test("a non-left button or a non-primary pointer never starts a drag", () => {
@@ -393,6 +455,22 @@ test("a saved change during a drag does not move the launcher mid-drag", () => {
   expect(result.current.bottom).toBe(176);
   send(result.current.bind.onPointerUp, fakePointer({ clientX: 90, clientY: 100 }));
   expect(result.current.dragging).toBe(false);
+});
+
+test("another window can return the launcher to this window's last saved position", () => {
+  const onSave = vi.fn();
+  const { result, rerender } = renderHook(
+    (saved: string) => useLauncherPosition({ saved, writable: true, onSave }),
+    { initialProps: "20,176" },
+  );
+  send(result.current.bind.onKeyDown, fakeKey({ key: "ArrowUp", altKey: true }));
+  advance(300);
+  rerender("20,192");
+  rerender("20,208");
+  expect(result.current.bottom).toBe(208);
+  rerender("20,192");
+  expect(result.current.bottom).toBe(192);
+  expect(onSave).toHaveBeenCalledTimes(1);
 });
 
 test("a malformed later value keeps the current position", () => {

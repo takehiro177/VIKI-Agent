@@ -6,7 +6,7 @@ See where VIKI keeps your data, export or back up your vault, and reset the app 
 
 **Settings** › **Diagnostics and About** shows the same list.
 
-- Chats, routines and Bots: What you send, attach or let a tool read goes to your own Claude Code, which sends it to the selected model provider under your account. Its tools, such as web fetch and MCP servers, can reach other sites under your permission rules.
+- Chats, routines and Bots: The agent you choose sends chat prompts, attachments and tool results to its model provider under your account. Routines and Bots use Claude Code. Claude Code tools such as web fetch and MCP servers can reach other sites under your permission rules.
 - Model connections: For a saved model connection, VIKI Agent forwards Claude Code's model requests to the endpoint you chose, using the key you entered. Test connection sends a short prompt. List models requests model IDs.
 - VIKI Agent itself: No VIKI account, payment or usage reporting. Nothing goes to VIKI Agent's maker.
 - Update check: The installed app asks GitHub whether a newer VIKI Agent release exists, a minute after it starts and every 6 hours while Check for updates automatically is on, and when you choose Check now. GitHub counts each check as a download of the release's update file. Download opens the release page in your web browser; the app downloads and installs nothing itself.
@@ -16,9 +16,10 @@ See where VIKI keeps your data, export or back up your vault, and reset the app 
 - Decision: Off until you turn on Proactive VIKI and save a TypeSafe key. Then TypeSafe's Decision model, at api.typesafe.ai, gets titles, facts with digits removed and excerpts up to your send level, and any question wording you propose, while it is tried and in every request once you approve it, under your key. Anything under a folder or tag on your Never send list stays out.
 - Projects: Push sends a reviewed commit to the folder's own Git remote when you select it. Checks and previews run the commands you type.
 - Links: Links and pull request pages you open go to your web browser.
-- Stored locally: VIKI Agent's own data and logs, and Claude Code's transcripts, stay on this computer; Claude Code's own settings decide how long it keeps them. Vaults stay in the folders you chose.
+- Stored locally: VIKI Agent stores its own data and logs on this computer. Claude Code and Codex each keep their own local chat history. Vaults stay in the folders you chose.
 
-Claude Code keeps each conversation's transcript under `~/.claude/projects/`.
+Claude Code keeps transcripts under `~/.claude/projects/`. Codex stores chats started in
+VIKI Agent under `codex/` in the app data folder.
 
 The app keeps its own data folder for each platform. Open **Data locations** in the App menu to see the exact paths on your computer.
 

@@ -40,7 +40,7 @@ test("KIND_LABELS covers exactly the five kinds, with the exact approved words",
   });
 });
 
-test("ACTION_LABELS covers exactly the twenty-one action types, matching the backend's own default wording", () => {
+test("ACTION_LABELS covers exactly the twenty-one action types, including the internal project opener", () => {
   expect(Object.keys(ACTION_LABELS).sort()).toEqual([...ACTION_TYPES].sort());
   expect(ACTION_LABELS).toEqual({
     open_chat: "Open chat",
@@ -52,7 +52,7 @@ test("ACTION_LABELS covers exactly the twenty-one action types, matching the bac
     open_context: "See why",
     open_vault: "Open vault",
     open_messaging: "Open Messaging",
-    open_code: "Open in Code",
+    open_code: "Open project",
     open_triage: "Triage inbox",
     start_prepare: "Prepare a plan",
     start_run: "Start a chat to do it",

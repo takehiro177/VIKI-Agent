@@ -150,7 +150,7 @@ test("a selection holding a cut prompt disables both exports and shows why", () 
       .disabled,
   ).toBe(true);
   screen.getByText(
-    "A selected turn's prompt is cut short in this window, so this selection cannot be exported. Unselect that turn, or open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app, Open conversation record for an earlier conversation.",
+    "A selected prompt is incomplete. Unselect that turn to export the rest. For messages sent from this app, choose Send history → Restore text. Earlier chats may be missing from Send history.",
   );
 });
 
@@ -166,7 +166,7 @@ test("with the record missing, the cut-selection line drops Open conversation re
     />,
   );
   screen.getByText(
-    "A selected turn's prompt is cut short in this window, so this selection cannot be exported. Unselect that turn, or open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app.",
+    "A selected prompt is incomplete. Unselect that turn to export the rest. For messages sent from this app, choose Send history → Restore text.",
   );
 });
 
@@ -182,7 +182,7 @@ test("a selection without a cut prompt shows no line and leaves the buttons enab
   ).toBe(false);
   expect(
     screen.queryByText(
-      "A selected turn's prompt is cut short in this window, so this selection cannot be exported. Unselect that turn, or open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app, Open conversation record for an earlier conversation.",
+      "A selected prompt is incomplete. Unselect that turn to export the rest. For messages sent from this app, choose Send history → Restore text. Earlier chats may be missing from Send history.",
     ),
   ).toBeNull();
 });

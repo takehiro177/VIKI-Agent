@@ -19,7 +19,7 @@ model connections.
 | Claude Code is installed, or moved, while VIKI Agent is open | VIKI Agent keeps using what it found at launch. Restart it to find the new installation. |
 | macOS and Linux: VIKI Agent is killed or crashes while Magpie is running | Magpie can keep running until VIKI Agent starts again, which stops it. If **Open Magpie** reports its ports in use before that, quit the `magpie` process that holds 3426 and 3431. |
 | Installing Claude Code plugins through **Open Capabilities** | This view lists observed plugins only. Magpie manages its own plugins in its dashboard. |
-| A brand-new chat is stopped before Claude Code records its first turn | A later send can report that the conversation record was not found. Start a new session and recover any unsent text from **Drafts and send history**. |
+| A brand-new chat is stopped before Claude Code records its first turn | A later send can report that the conversation record was not found. Start a new session and recover any unsent text from **Send history**. |
 | A background agent's **Stop** is pressed | An older Claude Code build may stop other runs in that chat as well. A still-open permission card can remain until answered or the process ends. |
 | A request mixes right-to-left letters, such as Arabic or Hebrew, with digits or punctuation | Permission cards show hidden characters as codes, but right-to-left letters still follow the usual display rules, so such a command can be drawn in a different order from the one it runs in. The zero-width joiners that Persian and Indic text use are also shown as codes. |
 | Two single clicks land on **Allow once** or **Deny** in the chat or **Approvals** as cards move up | The second click of a double-click is ignored, but two separate clicks each answer the card under the pointer. Read the card before the second click. |
@@ -33,6 +33,18 @@ model connections.
 | A custom model connection fails or is interrupted | The chat sends no more requests until you close and reopen it. Fix the connection, then close and reopen the chat to retry. |
 | A custom connection encounters a native tool-search result | Chat Completions and Responses connections cannot translate native tool-reference blocks. Start a chat with an Anthropic Messages connection for those results. |
 | Signing in through Magpie inside the desktop app | Some sign-in flows show a popup-blocked notice even after the sign-in page opens in your system browser. Continue in that browser and return to Magpie; it keeps checking for completion. |
+
+## Codex chats
+
+| Situation | What to expect |
+|---|---|
+| You have signed in to Codex in a terminal | The VIKI Agent profile signs in separately. Open **Settings › Providers › Codex** and select **Sign in with ChatGPT**. |
+| You want to review every Codex vault edit | Choose **Manual** in the chat header. **Accept edits** and **Auto** allow routine edits. **Plan** disables edits. |
+| You want Codex to run a command with your account's access | In an ordinary registered vault or trusted project, choose **Ask for host access** and review each command. Clear the option to return to your saved note mode. |
+| You share several projects with a vault chat | Both agents can continue with the same trusted folders. Reopen the chat after changing folder access. |
+| You want to send an image or steer a running reply | Use **Steer** or Enter to add text to the running Codex reply. Image attachments still require a Claude Code chat. |
+| You want to find a past Codex conversation | Open it from the sidebar. **Search sessions** searches Claude Code transcripts. |
+| A usage percentage is missing | Plans differ. VIKI shows the five-hour and weekly figures that the selected agent reports. A dash means the figure is unavailable or its window has reset. |
 
 ## Vault notes and app data
 
@@ -171,7 +183,7 @@ like this:
 | A team with thousands of Bot runs and chats VIKI started | A `todo` card older than the newest 5,000 of them counts as possibly a Bot's. A card a Bot wrote during its run counts the same way. |
 | A card whose `title:` text has a comma, colon or quote, or whose tags are listed on the lines below `tags:` | VIKI reads only simple front matter, so such a card can be left unread. VIKI does not count an unread card, and a routine set to **Only when a card is waiting** runs its time as usual. Put the title in the card's `# ` heading and keep `tags:` on one line, as `/kanban` and the card template do. |
 | Cards kept in a folder other than `kanban/` | They don't show or count until you move them into `kanban/`, or ask a chat in that vault to. |
-| **Core team** says "This vault has no Kanban skill" | A vault can lack `.claude/skills/kanban/`, or hold its card skill under another name. Copy `.claude/skills/kanban/` from a new Start with VIKI vault, as the Help topic's "Add Kanban to a vault you already have" describes, then choose **Refresh Bots**. |
+| **Core team** says "This vault has no Kanban skill" | A vault can lack `.claude/skills/kanban/`, or hold its card skill under another name. Copy `.claude/skills/kanban/` from a new Start with VIKI vault, as the Help topic's "Add Kanban to a vault you already have" describes, then reopen the Bots page. |
 | **Never send** folder rules and cards in `kanban/` | A folder rule covers a card only if it names `kanban/`. |
 | A bookmark to a card you moved | It shows as missing. |
 | A note moved or synced into a folder a routine waits on | A routine set to **Only when a note changed** goes by each note's file time. A move or a sync can keep that time older than the routine's last run, so the routine's next time can be skipped. Edit the note, or use **Run now**. |

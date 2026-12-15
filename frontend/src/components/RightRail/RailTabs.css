@@ -6,39 +6,28 @@
   border-bottom: 1px solid var(--hair);
 }
 
-.rail-tab {
+.rail-tabs .rail-tab.btn {
+  flex: 1 1 auto;
+  gap: 4px;
+  padding-inline: 4px;
   min-width: 0;
-  overflow-wrap: anywhere;
+  height: 36px;
+  border-radius: 4px 4px 0 0;
 }
-
-/* The tab button is a fixed-height inline-flex row: the mark stays beside the label and is capped to
-   one line so it can neither wrap under the label nor grow the tab. */
+.rail-tab > .ico {
+  order: -1;
+}
 .rail-tab-mark {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
   margin-left: 2px;
-  max-height: 1em;
   white-space: nowrap;
+  max-height: 1em;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
 }
-
-/* Row widths: 159.5px of labels at 13px IBM Plex Sans. Default tabs need 283.5px (28px padding each,
-   4px gaps); with 8px padding and 2px gaps 229.5px; with 4px padding 197.5px, which leaves 9.5px in
-   the 207px row of a 240px sidebar. A marked tab adds 7px (3px margin and the 4px Needs-you drawing
-   in NeedsMark.css), so the row still fits. wrap above stays the fallback at a large font scale. */
-@container (max-width: 292px) {
-  .rail-tabs {
-    gap: 2px;
-  }
-
-  .rail-tabs .rail-tab.btn {
-    padding: 0 8px;
-  }
-}
-
-@container (max-width: 238px) {
-  .rail-tabs .rail-tab.btn {
-    padding: 0 4px;
+@container (max-width: 345px) {
+  .rail-tab-label {
+    display: none;
   }
 }
 
@@ -46,6 +35,7 @@
    whatever the load order. */
 .rail-tab.btn[aria-selected="true"] {
   color: var(--or);
+  box-shadow: inset 0 -2px var(--or);
 }
 
 .rail-empty {

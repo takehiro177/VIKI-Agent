@@ -32,6 +32,8 @@ interface Subscription {
   requestId: string | null;
   existingOnly: boolean;
   expectedModel?: string | null;
+  expectedEffort?: string;
+  provider?: "codex";
 }
 
 const AUTH_REFUSED = 4401;
@@ -74,10 +76,18 @@ export class SocketClient {
   hasModelExpectation(sessionId: string): boolean {
     return this.tracked.get(sessionId)?.expectedModel !== undefined;
   }
+  hasProviderExpectation(sessionId: string): boolean {
+    return this.tracked.get(sessionId)?.provider === "codex";
+  }
   /** A confirmed barrier ends the first-open comparison; later reconnects use saved prefs. */
-  confirmSubscription(sessionId: string, requestId: string): void {
+  confirmSubscription(sessionId: string, requestId: string, existingOnly = false): void {
     const subscription = this.tracked.get(sessionId);
-    if (subscription?.requestId === requestId) delete subscription.expectedModel;
+    if (subscription?.requestId === requestId) {
+      if (existingOnly) subscription.existingOnly = true;
+      delete subscription.expectedModel;
+      delete subscription.expectedEffort;
+      delete subscription.provider;
+    }
   }
   connect(): void {
     if (this.closed || this.socket || this.timer !== null) return;
@@ -106,17 +116,25 @@ export class SocketClient {
     cursor: () => SessionCursor,
     existingOnly = false,
     expectedModel?: string | null,
+    provider?: "codex",
+    expectedEffort?: string,
   ): void {
     const previous = this.tracked.get(sessionId);
     if (previous) {
       const changedModel = expectedModel !== undefined && expectedModel !== previous.expectedModel;
+      const changedCodex =
+        provider === "codex" &&
+        (previous.provider !== provider || previous.expectedEffort !== expectedEffort);
+      const upgraded = existingOnly && !previous.existingOnly;
       if (changedModel) previous.expectedModel = expectedModel;
-      if (existingOnly && !previous.existingOnly) {
-        previous.existingOnly = true;
-        if (this.open) this.subscribe(sessionId, previous);
-      } else if (changedModel && this.open) {
-        this.subscribe(sessionId, previous);
+      if (changedCodex) {
+        previous.provider = provider;
+        if (expectedEffort !== undefined) previous.expectedEffort = expectedEffort;
+        else delete previous.expectedEffort;
       }
+      if (upgraded) previous.existingOnly = true;
+      if ((changedModel || changedCodex || upgraded) && this.open)
+        this.subscribe(sessionId, previous);
       return;
     }
     const subscription: Subscription = {
@@ -124,6 +142,8 @@ export class SocketClient {
       requestId: null,
       existingOnly,
       ...(expectedModel !== undefined ? { expectedModel } : {}),
+      ...(expectedEffort !== undefined ? { expectedEffort } : {}),
+      ...(provider ? { provider } : {}),
     };
     this.tracked.set(sessionId, subscription);
     if (this.open) this.subscribe(sessionId, subscription);
@@ -152,8 +172,12 @@ export class SocketClient {
       after_seq: cursor.seq,
       ...(cursor.generation ? { generation: cursor.generation } : {}),
       ...(subscription.existingOnly ? { existing_only: true } : {}),
+      ...(subscription.provider ? { provider: subscription.provider } : {}),
       ...(subscription.expectedModel !== undefined
         ? { expected_model: subscription.expectedModel }
+        : {}),
+      ...(subscription.expectedEffort !== undefined
+        ? { expected_effort: subscription.expectedEffort }
         : {}),
     });
   }

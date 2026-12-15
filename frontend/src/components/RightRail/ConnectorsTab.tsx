@@ -15,6 +15,7 @@ import {
   InventoryApiError,
   type McpServerRow,
   type McpServerStatus,
+  type SkillDetails,
 } from "../../clients/conversations/inventoryApi";
 import type { BotMcpOff } from "../Bots/botMcpOff";
 import { Loading } from "../Loading/Loading";
@@ -28,6 +29,7 @@ import {
 import "./ConnectorsTab.css";
 import { RailSection } from "./RailSection";
 import type { RailSubject } from "./railSubject";
+import { SkillsBrowser } from "./SkillsSummary";
 
 // Same words as the Composer's MCP dialog (src/components/Composer/McpServers.tsx).
 const NOT_RUNNING_TEXT =
@@ -46,6 +48,8 @@ const STATUS_STATE: Record<McpServerStatus, BotMcpRowState> = {
 interface ConnectorRow {
   name: string;
   state: BotMcpRowState;
+  tools?: readonly string[] | null;
+  omitted?: boolean;
 }
 
 /** The rows to draw, derived from the live servers on every render so a switch changed elsewhere
@@ -54,8 +58,16 @@ function connectorRows(
   servers: readonly McpServerRow[],
   bot: ConnectorsBot | undefined,
 ): ConnectorRow[] {
+  const capabilities = (server: McpServerRow) => ({
+    tools: server.tools,
+    omitted: server.tools_omitted,
+  });
   if (!bot)
-    return servers.map((server) => ({ name: server.name, state: STATUS_STATE[server.status] }));
+    return servers.map((server) => ({
+      name: server.name,
+      state: STATUS_STATE[server.status],
+      ...capabilities(server),
+    }));
   const own = liveOwnNames(servers);
   const mine = ownRows(servers, own);
   // The server's gate never refuses a Bot's own server (`mcp_gate_reason` in
@@ -64,7 +76,14 @@ function connectorRows(
   return [
     ...claudeCodeRows(servers, bot.off, own).filter((row) => !ownNames.has(row.name)),
     ...mine,
-  ].map((row) => ({ name: row.name, state: row.state }));
+  ].map((row) => {
+    const server = servers.find((value) => value.name === row.name);
+    return {
+      name: row.name,
+      state: row.state,
+      ...(server && row.state === "connected" ? capabilities(server) : {}),
+    };
+  });
 }
 
 type McpRead =
@@ -86,6 +105,8 @@ export interface ConnectorsTabProps {
   subject: RailSubject;
   inventoryApi?: InventoryApi | undefined;
   skills: ReactNode;
+  codex?: boolean;
+  manage?: ReactNode;
   /** Changes when the chat in front starts or finishes a turn; while the tab is selected it reads again. */
   refreshKey?: string;
   /** Set only when the chat in front is a Bot's. */
@@ -97,11 +118,35 @@ export interface ConnectorsTabProps {
 const THREAD_TEXT =
   "A shared thread has no connectors of its own: each Bot's turn runs in a chat of that Bot.";
 
+function ServerName({ row }: { row: ConnectorRow }) {
+  const label = <span className="rail-mcp-name">{row.name}</span>;
+  if (!row.tools?.length || row.omitted || row.state !== "connected") return label;
+  return (
+    <details className="rail-server-tools">
+      <summary>
+        {label}
+        <span className="rail-tool-count">
+          {row.tools.length} {row.tools.length === 1 ? "tool" : "tools"}
+        </span>
+      </summary>
+      <ul aria-label={`${row.name} tools`}>
+        {row.tools.map((name) => (
+          <li className="mono" key={name}>
+            {name}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function McpBody({
   read,
   rows,
+  codex,
   onRetry,
 }: {
+  codex: boolean;
   read: McpRead;
   rows: readonly ConnectorRow[] | null;
   onRetry: () => void;
@@ -112,7 +157,11 @@ function McpBody({
     case "loading":
       return <Loading announce={false}>Reading MCP servers…</Loading>;
     case "not-started":
-      return <p className="rail-empty">{NOT_RUNNING_TEXT}</p>;
+      return (
+        <p className="rail-empty">
+          {codex ? "Send a message to see this Codex chat’s servers." : NOT_RUNNING_TEXT}
+        </p>
+      );
     case "failed":
       return (
         <>
@@ -129,7 +178,7 @@ function McpBody({
         <ul className="rail-mcp-list">
           {rows.map((row) => (
             <li key={row.name} className="rail-mcp-row">
-              <span className="rail-mcp-name mono">{row.name}</span>
+              <ServerName row={row} />
               <span className="rail-mcp-status" data-status={row.state}>
                 {botMcpStateText(row.state)}
               </span>
@@ -140,16 +189,59 @@ function McpBody({
   }
 }
 
+function CodexSkills({ names, details }: { names: string[]; details?: SkillDetails | undefined }) {
+  const [query, setQuery] = useState("");
+  const metadata = new Map(details?.rows.map((item) => [item.name, item]));
+  const skills = names.map((name) => {
+    const detail = metadata.get(name);
+    return {
+      name,
+      description: detail?.description,
+      relative_id: name,
+      source_id: detail?.scope ? `Codex · ${detail.scope}` : "Codex",
+    };
+  });
+  return (
+    <>
+      <p className="skill-catalog-status">
+        <span>Skills returned: {names.length}</span> ·{" "}
+        <span>
+          Catalog coverage: {details ? (details.partial ? "partial" : "complete") : "unknown"}
+        </span>
+      </p>
+      <details>
+        <summary>Skills details</summary>
+        <p>Enabled skills reported by Codex for this chat’s folder.</p>
+        {names.length === 0 && (
+          <p>
+            {details?.partial === false
+              ? "No enabled skills in this folder."
+              : "No skills returned. Coverage is incomplete."}
+          </p>
+        )}
+      </details>
+      <SkillsBrowser skills={skills} query={query} setQuery={setQuery} openHere />
+    </>
+  );
+}
+
 export function ConnectorsTab({
   active,
   subject,
   inventoryApi,
   skills,
+  codex = false,
+  manage,
   refreshKey,
   bot,
   thread,
 }: ConnectorsTabProps) {
   const [read, setRead] = useState<McpRead>({ kind: "idle" });
+  const [native, setNative] = useState<{
+    id: string;
+    skills: string[] | null;
+    details?: SkillDetails | undefined;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const isThread = thread === true || subject.kind === "thread";
   const sessionId = subject.kind === "none" || subject.kind === "thread" ? null : subject.sessionId;
@@ -164,6 +256,7 @@ export function ConnectorsTab({
       return undefined;
     }
     const controller = new AbortController();
+    setNative((previous) => (previous?.id === sessionId ? previous : null));
     // Rows of this same chat stay on screen while the re-read is pending, so a refresh does not
     // flash the loading line; every other state shows it.
     setRead((prev) =>
@@ -172,6 +265,7 @@ export function ConnectorsTab({
     inventoryApi.get(sessionId, controller.signal).then(
       (inventory) => {
         if (controller.signal.aborted) return;
+        setNative({ id: sessionId, skills: inventory.skills, details: inventory.skill_details });
         if (inventory.mcp_servers) {
           setRead({ kind: "ready", rows: inventory.mcp_servers, sessionId });
         } else if (inventory.reasons.mcp_servers === "not_observed") {
@@ -182,6 +276,7 @@ export function ConnectorsTab({
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
+        setNative(null);
         if (error instanceof InventoryApiError) {
           if (error.code === "cancelled") return;
           if (error.code === "not_running" || error.code === "not_found") {
@@ -195,7 +290,11 @@ export function ConnectorsTab({
     return () => controller.abort();
   }, [active, sessionId, inventoryApi, attempt, refreshKey, isThread]);
 
-  const rows = read.kind === "ready" ? connectorRows(read.rows, bot) : null;
+  const rows =
+    inventoryApi && read.kind === "ready" && read.sessionId === sessionId
+      ? connectorRows(read.rows, bot)
+      : null;
+  const liveSkills = inventoryApi && native?.id === sessionId ? native.skills : null;
 
   if (isThread) {
     return (
@@ -212,26 +311,54 @@ export function ConnectorsTab({
 
   return (
     <>
-      {inventoryApi ? (
-        <RailSection
-          title="MCP servers"
-          className="rail-mcp"
-          count={rows ? rows.length : undefined}
-          dim
-        >
-          <McpBody read={read} rows={rows} onRetry={() => setAttempt((n) => n + 1)} />
-          {bot?.onOpenSettings && read.kind !== "idle" ? (
-            <button
-              type="button"
-              className="btn txt sm rail-mcp-settings"
-              onClick={bot.onOpenSettings}
-            >
-              Change in Bot settings
-            </button>
-          ) : null}
+      <RailSection
+        title="MCP servers"
+        className="rail-mcp"
+        count={rows ? rows.length : undefined}
+        dim
+      >
+        {inventoryApi ? (
+          <McpBody read={read} rows={rows} codex={codex} onRetry={() => setAttempt((n) => n + 1)} />
+        ) : (
+          <p className="rail-empty">Server information is unavailable in this window.</p>
+        )}
+        {manage}
+        {read.kind === "ready" && inventoryApi && (
+          <button
+            className="btn txt sm rail-connector-refresh"
+            type="button"
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            Refresh
+          </button>
+        )}
+        {bot?.onOpenSettings && read.kind !== "idle" ? (
+          <button
+            type="button"
+            className="btn txt sm rail-mcp-settings"
+            onClick={bot.onOpenSettings}
+          >
+            Change in Bot settings
+          </button>
+        ) : null}
+      </RailSection>
+      {codex ? (
+        <RailSection title="Skills" className="skills-summary">
+          {liveSkills ? (
+            <CodexSkills key={sessionId} names={liveSkills} details={native?.details} />
+          ) : (
+            <p className="rail-empty">
+              {read.kind === "not-started"
+                ? "Skills appear when Codex starts."
+                : read.kind === "loading"
+                  ? "Reading skills…"
+                  : "Skill information is unavailable."}
+            </p>
+          )}
         </RailSection>
-      ) : null}
-      {skills}
+      ) : (
+        skills
+      )}
     </>
   );
 }

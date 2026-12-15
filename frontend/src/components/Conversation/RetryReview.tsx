@@ -24,8 +24,8 @@ export interface RetryToolRow {
 }
 
 function toolFlag(tool: string): RetryToolRow["flag"] {
-  if (writeTools.has(tool)) return "write";
-  if (tool.startsWith("mcp__")) return "mcp";
+  if (tool === "Command" || writeTools.has(tool)) return "write";
+  if (tool === "MCP" || tool.startsWith("mcp__")) return "mcp";
   if (WEB_TOOLS.has(tool)) return "web";
   return null;
 }
@@ -55,27 +55,19 @@ const FLAG_LABEL: Record<NonNullable<RetryToolRow["flag"]>, string> = {
 
 /** The refusal shown when this window holds only a cut copy of a prompt (`promptCut`): App's
  * composer refusal for Edit in a new chat, and this component's own paragraph below Put the
- * prompt back in the message box. Built once so the two surfaces' copy never drifts apart, and to
- * match the archive export's own line naming both routes (`ConversationTools.tsx`). For a history
- * turn (`turn.history`) the pointer names both routes — Send history for a prompt this app sent
- * before a reload or restart, Open conversation record for any other earlier conversation — since
- * a history turn may or may not have a ledger row. Retry never opens on a history turn
- * (`Conversation.tsx`'s `canRetry`), so `forRetry` has no effect there: the history branch has no
- * Retry variant. When `user.at` is empty or unparsable, the sentence drops the "(sent …)" clause
- * instead of printing an invalid date. With `recordMissing` (the view's history read answered
- * `transcript_missing`) a history turn's pointer drops Open conversation record: the record it
- * opens is gone, so naming it would send the reader to a dead end. */
+ * prompt back in the message box. Send history only covers submissions from
+ * this application. Keep a missing timestamp out of the message. */
 export function cutPromptNotice(turn: Turn, forRetry: boolean, recordMissing = false): string {
   const ms = Date.parse(turn.user?.at ?? "");
   const sent = Number.isNaN(ms) ? "" : new Date(ms).toLocaleString("en-US");
   const cut = `Only this window's copy of this prompt was cut short${sent ? ` (sent ${sent})` : ""}.`;
   if (turn.history && recordMissing) {
-    return `${cut} Open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app.`;
+    return `${cut} For messages sent from this app, choose Send history → Restore text.`;
   }
   if (turn.history) {
-    return `${cut} Open its full text: Drafts and send history → Send history → Restore text for a prompt sent from this app, Open conversation record for an earlier conversation.`;
+    return `${cut} For messages sent from this app, choose Send history → Restore text. Earlier chats may be missing from Send history.`;
   }
-  return `${cut} Drafts and send history → Send history → Restore text opens the full text in a new conversation's message box${forRetry ? "; copy it from there into this one to retry here." : "."}`;
+  return `${cut} Send history → Restore text opens the full text in a new conversation's message box${forRetry ? "; copy it from there into this one to retry here." : "."}`;
 }
 
 export interface RetryReviewProps {
@@ -119,12 +111,7 @@ export function RetryReview({
       tabIndex={-1}
     >
       <div id="retry-review-title">Before you retry</div>
-      {incomplete ? (
-        <p>
-          This list may be incomplete: this window holds only part of the conversation. Open
-          conversation record for the full record.
-        </p>
-      ) : null}
+      {incomplete ? <p>This list only includes the part of the conversation loaded here.</p> : null}
       {agents.length > 0 ? (
         <>
           <p>

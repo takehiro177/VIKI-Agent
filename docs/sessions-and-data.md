@@ -1,8 +1,7 @@
 # Sessions and data
 
-VIKI Agent shows Claude Code conversations from the CLI's transcript files. The app keeps
-its own preferences and recovery records separately. Knowing which copy holds what matters
-before an export, reset or move.
+VIKI Agent shows conversations from Claude Code and Codex. Each agent stores its own history.
+VIKI Agent keeps chat preferences and recovery records separately.
 
 ## Conversations and local state
 
@@ -26,6 +25,11 @@ second transcript database.
 For Between chats, VIKI Agent also reads Claude Code's list of running sessions in
 `~/.claude/sessions` to name the chat a message came from. It reads only the `.json` files there.
 
+Codex stores its sign-in and chats under `codex/` in the app data folder. VIKI reads the history
+through the installed Codex CLI. Reopen a Codex chat from the sidebar to resume its thread.
+When you continue with a different agent, VIKI opens a new draft with recent messages for
+review. Each chat stays tied to the history of the agent that ran it.
+
 ### The app's own data folder
 
 The app's own data folder holds `app.sqlite3`, images used by drafts and submitted turns, logs,
@@ -33,7 +37,7 @@ a browser profile and `session-tmp/`, the private temp folders of running Claude
 
 The database holds vault and project registrations, settings, session labels and bookmarks, sealed drafts
 and submitted text, recorded card answers, queues, routines, task records, Bot usage counts and
-other app state. It is not a copy of the Claude Code conversations.
+other app state. Each agent stores its conversation transcript outside the database.
 
 Default app-data folders are:
 
@@ -128,7 +132,8 @@ delete it yourself while VIKI Agent is closed.
 
 ## Finding and exporting a conversation
 
-Use `Ctrl`+`K` (⌘+`K` on macOS) to search the listed transcripts.
+Browse the sidebar to open a Claude Code or Codex chat. Use `Ctrl`+`K` (⌘+`K` on macOS) to
+search Claude Code transcripts.
 
 - **Search covers:** session titles, your messages and finished replies.
 - **Search omits:** tool input, tool output and thinking. It also excludes the **Other** session
@@ -183,8 +188,8 @@ send history, approval records, chat-only scratch files and the browser profile.
   bookmarks, is outside these Reset categories. Use **Delete all decision history** or delete
   chosen rows under **Data** on the **Decision** page to clear Decision data.
 
-Reset does not erase Claude Code transcripts or registered vaults. Reset does not undo changes
-already made to files in a vault.
+Reset does not erase Claude Code transcripts or registered vaults. Codex keeps its native chat
+history as well. Reset does not undo changes already made to files in a vault.
 
 > [!CAUTION]
 > Reset is irreversible for the rows it removes. Export any conversation you need and make a cold

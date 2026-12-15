@@ -272,7 +272,7 @@ it("offers no Ask to set up memory… button", async () => {
   expect(screen.queryByRole("button", { name: /set up memory/i })).toBeNull();
 });
 
-it("gives the viewer its VS Code opener and its drafted-request editor when the owner provides them", async () => {
+it("offers a draft edit in the viewer without opening an external editor", async () => {
   const api = memoryApi();
   const ref = `bot-memory/${bot.bot_id}/MEMORY.md`;
   vi.mocked(api.note).mockResolvedValue({
@@ -288,20 +288,11 @@ it("gives the viewer its VS Code opener and its drafted-request editor when the 
     },
     resolved_links: [],
   } as never);
-  const onOpenInEditor = vi.fn();
-  render(
-    <BotMemoryCard
-      {...props}
-      api={api}
-      onOpenInEditor={onOpenInEditor}
-      onDraftReplacement={vi.fn(async () => true)}
-    />,
-  );
+  render(<BotMemoryCard {...props} api={api} onDraftReplacement={vi.fn(async () => true)} />);
   await act(async () => {});
   fireEvent.click(screen.getByRole("button", { name: "View memory" }));
   await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "Open in VS Code" }));
-  expect(onOpenInEditor).toHaveBeenCalledExactlyOnceWith(ref);
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
   expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
 });
 

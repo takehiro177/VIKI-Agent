@@ -203,15 +203,18 @@ and Decision-started runs.
 
 ## The launcher
 
-VIKI's launcher is the circle that floats over the window.
+VIKI's launcher is the circle that floats over the window. In a small window it sits in
+the top left of the header. Widen the window to return it to its floating position.
 
-- **Move it:** drag it anywhere, or move it with `Alt`+arrow keys. Reset it with `Home`.
-- **Open the panel:** select it, or press `Alt`+`V` from anywhere in the window while no other
-  dialog is open.
-- **Close the panel:** `Esc` closes it again and returns focus to the launcher. When `Alt`+`V`
-  opened it, focus returns to wherever you were.
-- **Resize the panel:** drag its outer edges. Double-click an edge, or press `Enter` on it, to
-  restore that side's default. The size is kept.
+- **Move the launcher** by dragging it or pressing `Alt`+arrow keys. A drag saves the position
+  when you release it. Press `Home` to reset it.
+- **Open the panel** by selecting the launcher or pressing `Alt`+`V` while no other dialog is open.
+- **Close the panel** with **Close Decision** in its top corner or with `Esc`. Focus returns to the
+  launcher, or to wherever you were if you opened it with `Alt`+`V`. When the panel floats, you
+  can also click a control outside it to close the panel and use that control in one click.
+- **Resize the panel** by dragging its outer edges. Double-click an edge or press `Enter` on
+  it to restore that side's default. The panel fills a small window and returns to its saved
+  size when there's room, including when you change the appearance scale.
 
 The launcher's ring shows what's going on without a sound:
 
@@ -222,13 +225,18 @@ The launcher's ring shows what's going on without a sound:
 
 The launcher still opens the panel, dimmed, whenever Decision is off or paused.
 
+While suggestions load or if the check fails, **Message VIKI** can still answer questions
+about your settings, such as “What do you watch?” Questions about current suggestions or
+your weekly check stay in the editor. If the check failed, select **Retry**, then send the
+question again. You can also open **Decision** from the panel's **More** menu.
+
 While plans that VIKI's chats prepared wait for your answer, the panel's top line says so, right
 after **Watching**. It reads "1 plan waits for you", or "2 plans wait for you" once more than one
 do.
 
 ## Items
 
-Open the panel to see what VIKI has noticed. Each item carries:
+The panel can show up to 50 open suggestions, including their chat drafts. Each item carries:
 
 - a kind chip: **For your information**, **Question**, **Suggestion**, **Ready for you** or
   **Report**;
@@ -504,7 +512,7 @@ check, and each project at most every half hour.
 - **When it shows:** a project whose uncommitted changes to tracked files have not changed for a day
   or more shows as a **Suggestion**. New files not yet added to Git and deleted files don't count.
 - **Order and limit:** most recently changed first, and at most three.
-- **Actions:** **Open in Code** and, while the grant is **Ask first**, **Take a look**.
+- **Actions:** **Open project** and, while the grant is **Ask first**, **Take a look**.
 - **When it closes:** once VIKI has started a chat for it, or once those changes are committed or
   change again.
 
@@ -581,7 +589,7 @@ each time it checks, and at each project at most every five minutes.
 
 - **When it shows:** a folder has stayed for ten minutes at a commit that a saved check you have run
   in that folder before has not run on. A **Suggestion** says so, for at most three folders.
-- **Actions:** **Open in Code** and, while the grant is **Ask first**, **Run checks**.
+- **Actions:** **Open project** and, while the grant is **Ask first**, **Run checks**.
 - **While the checks run:** the item is **For your information**, with **Stop**.
 - **After you stop them:** once you stop them, or press **Stop all** after VIKI began starting them,
   VIKI starts no further check on that commit by itself while VIKI Agent stays open.
@@ -623,12 +631,14 @@ A capture added, changed or filed makes a new state, and the item closes.
 
 ## VIKI's chat
 
-At the bottom of the panel is VIKI's own chat, a **Message VIKI** box kept separate from your
-regular chats. Send it a message to start a conversation.
+Use **Message VIKI** to ask about the current suggestions. Try “What's due?” for the
+reason, source and available next step, then “What else?” to review the next suggestion.
+Ask “What do you watch?” to see enabled topics. “Watch pull requests” or “Fewer nudges”
+shows a proposed change. Select **Apply change** to save it.
 
-- **New conversation:** clears it so your next message starts fresh.
-- **Open in main window:** continues that same chat there. VIKI's replies here have no
-  **Read aloud** button; use **Open in main window** to hear them.
+Decision answers these questions locally using the items in the panel and your settings.
+It does not open a provider chat or run commands. This window keeps your unsent question and
+the last 30 exchanges when you close the panel. Switching vaults or reloading the window clears them.
 
 With dictation available, the box also offers the microphone and the round **Hands-free** button
 (`Alt`+`T`), and your first words start the chat.
@@ -641,7 +651,7 @@ While talking to VIKI, the first `Esc` ends the conversation and keeps the panel
 
 ## What leaves this computer
 
-The **What leaves this computer** row controls what Decision may send.
+The **What leaves this computer** row shows a sample for each sharing level. Even **Titles only** can include paths and facts about a note.
 
 - **Send level:** picks how much: **Titles only**,
   **Titles and short excerpts (up to 200 characters)** (the default) or
@@ -819,7 +829,7 @@ Apart from the
 notice of a Bot whose delivery you turned on, it does not message other chats or people or send to
 your phone.
 
-Beside the chats Decision starts, VIKI's own chat can start **worker chats**, each in a worktree it
+Ordinary Claude Code chats can start **worker chats**, each in a worktree the chat
 made in the work home, while **Settings › Chat › Worker chats** is **Ask** or **Auto**; **Off**,
 the default, starts none. They are not Decision's starts: no grant or daily limit here applies to
 them, and they don't count toward the two chats above. At most 3 workers run at once in all, across
@@ -1190,8 +1200,9 @@ VIKI reads the vault's policy at each check, so a change applies from the next o
 
 ## Learning
 
-The **History and learning** group contains **Learning**. Its feedback guide explains **Useful**,
-**Not useful** and **Stop these**.
+Under **History and learning**, open **Learning** to review how your feedback affects
+reminders. **Prediction accuracy** compares the model’s answers with yours. Each type of
+work has its own section for results and paused suggestions.
 
 - **Learning details and statistics:** open it for the numeric breakdowns.
 - **Comparison:** the optional comparison with another model version sits under **Decision model**
@@ -1282,8 +1293,9 @@ the launcher panel. It names how many things VIKI held back and asks whether tha
 - **Check:** opens it inside **How VIKI is doing**.
 - **Skip this week:** dismisses the card until next week.
 
-There, **Weekly check** lists up to 10 of last week's held-back items, picked at random. When none
-were held back, it says there's nothing to check. Each item gets the same two choices:
+The **Weekly check** lists up to 10 of last week's held-back items. Each entry shows the
+time and any recorded context, such as an inbox count or the time a routine was due.
+Skip an item if you need more information. The two choices are
 
 - **Right to hold:** confirms VIKI was right to stay quiet.
 - **Should have told me:** marks it as a miss.
@@ -1291,7 +1303,8 @@ were held back, it says there's nothing to check. Each item gets the same two ch
 **How VIKI is doing** is mostly a record to read:
 
 - **Last 30 days:** counts what VIKI showed you and how you answered.
-- **See every decision in Data:** opens the full decision list.
+- **See every decision in Data** opens the full decision list. The suggestion list previews
+  reasons and source labels when available. **Details** shows the full recorded evidence.
 - **See how you answered, day by day:** opens the answer history.
 
 Only two parts need you:
@@ -1400,6 +1413,10 @@ the same days. **Topics** covers every stored decision.
 show 50 rows at a time with **Show 50 more**. Model calls appear all at once. Open **Details** on a
 row; model call details include its model version and answers. **Open in Context** shows what VIKI
 sent in each model call.
+
+Decision history and **Weekly check** show a suggestion's explanation only while it still belongs
+to that decision. If VIKI updates the same suggestion, the earlier decision keeps its own date
+and answer and leaves out the newer explanation and evidence.
 
 Select up to 50 rows with **Delete selected**, or delete every matching decision or suggestion.
 The count is fixed when **Data** loads. Rows still in use stay and explain why: a decision stays

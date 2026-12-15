@@ -1,23 +1,17 @@
-/**
- * The "Add folders" flow on the Workspaces settings page: the OS multi-select folder
- * picker by default, with "Type a path instead" as the typed fallback — the single-folder
- * code form (replay-on-retry and field-error mechanics), plus one result row of its own on
- * success. Every opened path becomes a
+/** The native picker registers each selected folder as a
  * code-kind registration through `ShellApi.openCodeFolder`; its `created` flag tells a fresh
  * registration (201) from one already on file (200) — the backend doubles as the contract
  * (`tests/workspace_code/test_workspace_api_code.py`'s `test_open_code_folder_returns_201_then_200`).
  */
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { OpenVaultResult, ShellApi } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { CommandState } from "../../commands";
 import { errorText, t, tf } from "../../i18n/t";
-import { EXAMPLE_PATH_KEY, platformKind } from "../../platform";
 import { Icon } from "../Icon/Icon";
 import { pickerReasonText, useFolderPicker } from "../Onboarding/FolderPicker";
-import { PathForm } from "../Onboarding/PathForm";
-import { ambiguousFailure, fieldMessage } from "../Onboarding/useVaultAction";
 import "./AddFolders.css";
+import { fieldMessage } from "../Onboarding/useVaultAction";
 import { describedBy, ReasonHint, reasonTitle } from "../Settings/ReasonHint";
 
 export interface AddFoldersProps {
@@ -118,14 +112,6 @@ function resultRow(
 
 export function AddFolders({ heading, api, state, onAdded, onTrust }: AddFoldersProps) {
   const picker = useFolderPicker();
-  const [typedOpen, setTypedOpen] = useState(false);
-  const [typedPath, setTypedPath] = useState("");
-  const [typedError, setTypedError] = useState<string | null>(null);
-  const [typedBusy, setTypedBusy] = useState(false);
-  const typedCommandIdRef = useRef(crypto.randomUUID());
-  // The path last submitted, so a same-path retry after an ambiguous failure replays its id —
-  // the exact mechanics the Workspaces page's old project form used.
-  const typedFailedPathRef = useRef<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState<ShellApiError | null>(null);
   const [results, setResults] = useState<ResultRow[] | null>(null);
@@ -140,7 +126,7 @@ export function AddFolders({ heading, api, state, onAdded, onTrust }: AddFolders
       try {
         rows.push(successRow(await api.openCodeFolder(crypto.randomUUID(), path)));
       } catch (caught) {
-        rows.push({ kind: "refused", path, reason: errorText(toShellError(caught)) });
+        rows.push({ kind: "refused", path, reason: fieldMessage(toShellError(caught)) });
       }
     }
     setResults(rows);
@@ -161,31 +147,10 @@ export function AddFolders({ heading, api, state, onAdded, onTrust }: AddFolders
     }
   }
 
-  async function submitTyped(): Promise<void> {
-    if (api === null || typedPath === "" || typedBusy) return;
-    if (typedFailedPathRef.current !== typedPath) typedCommandIdRef.current = crypto.randomUUID();
-    setTypedBusy(true);
-    setTypedError(null);
-    try {
-      const result = await api.openCodeFolder(typedCommandIdRef.current, typedPath);
-      typedFailedPathRef.current = null;
-      setResults([successRow(result)]);
-      setTypedOpen(false);
-      setTypedPath("");
-      await onAdded();
-    } catch (caught) {
-      const shellError = toShellError(caught);
-      typedFailedPathRef.current = ambiguousFailure(shellError) ? typedPath : null;
-      setTypedError(fieldMessage(shellError));
-    } finally {
-      setTypedBusy(false);
-    }
-  }
-
   return (
     <div className="ws-add">
       <h3 className="lbl">{heading}</h3>
-      {available ? (
+      {picker !== null ? (
         <div className="settings-actions">
           <button
             type="button"
@@ -199,54 +164,12 @@ export function AddFolders({ heading, api, state, onAdded, onTrust }: AddFolders
           >
             {t("workspaces.add.button")}
           </button>
-          <button
-            type="button"
-            className="btn txt sm"
-            aria-disabled={disabled}
-            aria-describedby={describedBy("ws-add-reason", state)}
-            title={reasonTitle(state)}
-            onClick={() => {
-              if (state.enabled) setTypedOpen((open) => !open);
-            }}
-          >
-            {t("workspaces.type_path")}
-          </button>
         </div>
-      ) : (
-        <p className="settings-note">{pickerReasonText(picker?.status.reason ?? null)}</p>
-      )}
-      <ReasonHint id="ws-add-reason" state={state} />
-      {typedOpen || !available ? (
-        <form
-          className="onboarding-form"
-          aria-label={t("workspaces.add.button")}
-          aria-busy={typedBusy}
-          onSubmit={(event) => event.preventDefault()}
-        >
-          <PathForm
-            id="open-code-path"
-            label={t("workspaces.open_code.path")}
-            value={typedPath}
-            onChange={setTypedPath}
-            onEnter={() => void submitTyped()}
-            error={typedError ?? undefined}
-            exampleText={t(EXAMPLE_PATH_KEY[platformKind()])}
-            disabled={typedBusy || disabled}
-          />
-          <button
-            type="button"
-            className="btn go sm"
-            aria-disabled={typedBusy || typedPath === "" || disabled}
-            aria-describedby={describedBy("ws-add-reason", state)}
-            title={reasonTitle(state)}
-            onClick={() => {
-              if (!typedBusy && typedPath !== "" && state.enabled) void submitTyped();
-            }}
-          >
-            {t("workspaces.add.submit")}
-          </button>
-        </form>
       ) : null}
+      {!available && picker?.status.reason ? (
+        <p className="settings-note">{pickerReasonText(picker.status.reason)}</p>
+      ) : null}
+      <ReasonHint id="ws-add-reason" state={state} />
       {pickError !== null ? (
         <p className="settings-error" role="alert">
           {errorText(pickError)}

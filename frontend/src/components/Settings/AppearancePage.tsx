@@ -28,7 +28,6 @@ import type { ShellStore } from "../../state/shell";
 import { useSnapshot } from "../../state/viki";
 import { Loading, Spinner } from "../Loading/Loading";
 import { type AppearanceValues, appearanceFromSettings } from "./appearance";
-import { pageDescription } from "./pages";
 
 export interface AppearancePageProps {
   store: ShellStore;
@@ -75,7 +74,7 @@ function valueLabel(documentKey: string, value: unknown): string {
  * element at all. */
 function rowMeta(source: string, applies: string): string {
   const parts: string[] = [];
-  if (source !== "default") parts.push(t(`common.source.${source}` as Key));
+  if (source !== "default" && source !== "setting") parts.push(t(`common.source.${source}` as Key));
   if (applies !== "now") parts.push(t(`common.applies.${applies}` as Key));
   return parts.join(" · ");
 }
@@ -106,7 +105,8 @@ function AppearanceRow({
   const documentKey = DOCUMENT_KEY[appKey];
   const controlId = `appearance-${appKey}`;
   const descId = `${controlId}-desc`;
-  const describedBy = [descId, readOnlyReasonId]
+  const showDescription = appKey === "reduce_motion" || appKey === "density";
+  const describedBy = [showDescription ? descId : null, readOnlyReasonId]
     .filter((id): id is string => id !== null)
     .join(" ");
   const meta = rowMeta(source, applies);
@@ -114,15 +114,17 @@ function AppearanceRow({
     <div className="settings-row" data-setting-key={documentKey}>
       <div className="settings-row-label">
         <label htmlFor={controlId}>{t(LABEL_KEY[appKey])}</label>
-        <p className="settings-row-desc" id={descId}>
-          {t(DESC_KEY[appKey])}
-        </p>
+        {showDescription && (
+          <p className="settings-row-desc" id={descId}>
+            {t(DESC_KEY[appKey])}
+          </p>
+        )}
       </div>
       <div className="settings-row-control">
         <select
           id={controlId}
           className="settings-select"
-          aria-describedby={describedBy}
+          aria-describedby={describedBy || undefined}
           aria-disabled={disabled || undefined}
           title={readOnlyReasonId !== null ? t("error.read_only") : undefined}
           value={String(value)}
@@ -295,7 +297,6 @@ export function AppearancePage({ store, onPreview }: AppearancePageProps): React
       <h2 className="settings-page-title" id={headingId}>
         {t("settings.tab.appearance")}
       </h2>
-      <p className="settings-page-intro">{pageDescription("appearance")}</p>
       {readOnly && (
         <span id={readOnlyReasonId} className="sr-only">
           {t("error.read_only")}

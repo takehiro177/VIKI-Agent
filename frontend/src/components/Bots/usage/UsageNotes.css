@@ -1,32 +1,106 @@
-/* UsageNotes: the "Measured facts" and "About these numbers" lists under the Bot usage
-   dashboard. Chrome stays on the monochrome --hair/--line/--t0/--t1/--t2 tokens, the same ones
-   UsageTables.css and UsageColumns.css use; no data colour of its own. */
-
-.bot-usage-notes {
+.bot-usage-notes,
+.bot-usage-shares {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
+  color: var(--t1);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
-.bot-usage-notes-section {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
+.bot-usage-notes p {
+  margin: 0;
 }
 
-.bot-usage-notes-section h2 {
+.bot-usage-notes h2 {
   margin: 0;
   color: var(--t0);
   font-size: 13px;
   font-weight: 500;
 }
 
-.bot-usage-notes-list {
+.bot-usage-average {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bot-usage-notes strong {
+  color: var(--t0);
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.bot-usage-average strong {
+  font-size: 20px;
+}
+
+.bot-usage-share {
   display: grid;
-  gap: 6px;
-  margin: 0;
+  grid-template-columns: 1fr auto 4.5ch;
+  align-items: baseline;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+
+.bot-usage-share strong {
+  justify-self: end;
+  white-space: nowrap;
+}
+
+.bot-usage-counts {
+  color: var(--t2);
+}
+
+.bot-usage-share meter {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 4px;
+  border: 0;
   padding: 0;
-  list-style: none;
-  color: var(--t1);
+  appearance: none;
+}
+
+.bot-usage-share meter::-webkit-meter-bar {
+  background: var(--line);
+  border: none;
+  border-radius: 4px;
+}
+
+.bot-usage-share meter::-webkit-meter-optimum-value {
+  background: var(--usage-series);
+  border-radius: 4px;
+}
+
+.bot-usage-coverage summary {
+  cursor: pointer;
+}
+
+.bot-usage-coverage h2 {
+  display: inline;
+  color: var(--t2);
   font-size: 12px;
+}
+
+.bot-usage-coverage summary:hover h2 {
+  color: var(--t0);
+}
+
+.bot-usage-coverage p {
+  margin-top: 8px;
+  line-height: 1.5;
+}
+
+.bot-usage-gap {
+  border-inline-start: 2px solid var(--t2);
+  padding-inline-start: 8px;
+}
+
+@media (forced-colors: active) {
+  .bot-usage-share meter {
+    appearance: auto;
+    height: 8px;
+  }
 }

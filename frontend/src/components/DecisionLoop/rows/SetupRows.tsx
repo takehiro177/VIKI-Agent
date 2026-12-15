@@ -443,9 +443,22 @@ function readSendLevel(values: Readonly<Record<string, unknown>>): SendLevel {
 }
 
 const SEND_LEVEL_OPTIONS: readonly ChoiceOption<SendLevel>[] = [
-  { value: "titles", label: "Titles only" },
-  { value: "excerpts", label: "Titles and short excerpts (up to 200 characters)" },
-  { value: "sections", label: "Titles and sections (up to 2,000 characters)" },
+  {
+    value: "titles",
+    label: "Titles only",
+    description: "Example · Garden plan · Projects/garden.md · due today",
+  },
+  {
+    value: "excerpts",
+    label: "Titles and short excerpts (up to 200 characters)",
+    description: "Adds a snippet like “Water the seedlings before noon.”",
+  },
+  {
+    value: "sections",
+    label: "Titles and sections (up to 2,000 characters)",
+    description:
+      "Adds a section like “Water the seedlings before noon. Keep basil in the shade. Move tomatoes outside after the last frost.”",
+  },
 ];
 
 const SEND_LEVEL_SHORT: Readonly<Record<SendLevel, string>> = {
@@ -477,7 +490,6 @@ function isValidNeverSendEntry(value: string): boolean {
 }
 
 function heldBackWords(n: number): string {
-  if (n <= 0) return "Nothing has been held back today.";
   if (n === 1) return "Your never-send list held something back from 1 request today.";
   return `Your never-send list held something back from ${n} requests today.`;
 }
@@ -558,7 +570,6 @@ export function PrivacyRow({
     <DecisionRow
       id="privacy"
       name="What leaves this computer"
-      description="Choose what the Decision model receives and exclude private folders or tags."
       status={SEND_LEVEL_SHORT[sendLevel]}
       open={open}
       onToggle={toggle}
@@ -651,7 +662,9 @@ export function PrivacyRow({
           ))}
         </ul>
       ) : null}
-      <p>{heldBackWords(page.privacy.held_back_today)}</p>
+      {page.privacy.held_back_today > 0 ? (
+        <p>{heldBackWords(page.privacy.held_back_today)}</p>
+      ) : null}
       <div className="dloop-button-row">
         <button type="button" className="btn txt" disabled={!writable} onClick={onOpenContext}>
           See the last state sent

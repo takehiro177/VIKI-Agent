@@ -84,6 +84,10 @@ export interface BotCardRun {
   auto?: true;
   /** Absent unless an auto run's check published its work itself; the server sends only `true`. */
   auto_published?: true;
+  /** This Bot's task runs of the card; absent at 0 and from an older server. */
+  starts?: number;
+  /** Absent unless the run ended after a turn its owner stopped; the server sends only `true`. */
+  stopped?: true;
 }
 export interface BotRow {
   bot_id: string;
@@ -500,10 +504,19 @@ function cardRunEntry(value: unknown): value is BotCardRun {
       ...(object(value) && "session_id" in value ? ["session_id"] : []),
       ...(object(value) && "auto" in value ? ["auto"] : []),
       ...(object(value) && "auto_published" in value ? ["auto_published"] : []),
+      ...(object(value) && "starts" in value ? ["starts"] : []),
+      ...(object(value) && "stopped" in value ? ["stopped"] : []),
     ]) ||
+    ("stopped" in value && (value.stopped !== true || value.state !== "ended")) ||
     ("session_id" in value && !uuid(value.session_id)) ||
     ("auto" in value && value.auto !== true) ||
     ("auto_published" in value && value.auto_published !== true) ||
+    ("starts" in value &&
+      !(
+        Number.isSafeInteger(value.starts) &&
+        (value.starts as number) >= 0 &&
+        (value.starts as number) <= 256
+      )) ||
     !kanbanRef(value.ref) ||
     !member(value.kind, CARD_RUN_KINDS) ||
     !reviewKey(value.review_key, value.kind) ||

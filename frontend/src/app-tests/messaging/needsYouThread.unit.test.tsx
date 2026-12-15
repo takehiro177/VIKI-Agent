@@ -298,9 +298,7 @@ test("a paused noResult thread's right-rail row opens its tab in the chat view, 
   // Open the thread from its row in the Bots section, then drive it to `noResult` from its own
   // tab: send once, complete it unrouted (starts the automatic repair), complete the repair
   // unrouted too (AC-4's second miss).
-  await act(async () =>
-    fireEvent.click(sidebar().getByRole("button", { name: /New thread · thread/ })),
-  );
+  await act(async () => fireEvent.click(sidebar().getByRole("button", { name: /# New thread/ })));
   await settled();
   const tab = () => globalThis.document.getElementById("session-tab-b1");
   expect(tab()).not.toBeNull();
@@ -328,7 +326,7 @@ test("a paused noResult thread's right-rail row opens its tab in the chat view, 
   ).toBe("needs");
   expect(
     sidebar()
-      .getByRole("button", { name: new RegExp(`${THREAD_TITLE} · thread`) })
+      .getByRole("button", { name: new RegExp(`# ${THREAD_TITLE}`) })
       .querySelector(".state-mark")
       ?.getAttribute("data-state"),
   ).toBe("needs");
@@ -339,13 +337,13 @@ test("a paused noResult thread's right-rail row opens its tab in the chat view, 
   );
   await settled();
   expect(tab()).toBeNull();
-  const row = screen.getByRole("button", { name: `Planner needs you in ${THREAD_TITLE}` });
+  const row = screen.getByRole("button", { name: `Planner needs you in # ${THREAD_TITLE}` });
 
   await act(async () => fireEvent.click(row));
   await settled();
   expect(tab()).not.toBeNull();
   expect(tab()?.getAttribute("aria-selected")).toBe("true");
-  expect(screen.getByRole("region", { name: THREAD_TITLE })).toBeTruthy();
+  expect(screen.getByRole("region", { name: `# ${THREAD_TITLE}` })).toBeTruthy();
   // Neither the tab id nor the thread's id was opened as a chat.
   const opened = app.socket.sent
     .filter((frame) => frame.type === "session.open")

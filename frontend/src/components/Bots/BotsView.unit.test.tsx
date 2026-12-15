@@ -222,6 +222,13 @@ function changedRoutines(): Omit<BotRoutinesProps, "bot"> {
   ] as never[];
   return props;
 }
+async function refocusBots() {
+  expect(screen.queryByRole("button", { name: "Refresh Bots" })).toBeNull();
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+}
+
 async function click(name: string) {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name }));
@@ -253,7 +260,7 @@ describe("BotsView", () => {
       const { api } = setup({ selectedId: "b1", routines });
       const verified = detail({ ...bot, state_revision: 2 });
       api.get.mockResolvedValue(verified);
-      await click("Refresh Bots");
+      await refocusBots();
       await click("New routine");
       const name = screen.getByLabelText("Name", { exact: true });
       fireEvent.change(name, { target: { value: "Unsaved routine draft" } });
@@ -264,7 +271,7 @@ describe("BotsView", () => {
         api.get.mockRejectedValueOnce(
           failure === "missing" ? new BotsApiError(404, "not_found") : new Error("offline"),
         );
-      await click("Refresh Bots");
+      await refocusBots();
       expect(screen.getByLabelText("Name", { exact: true })).toBe(name);
       expect(name).toHaveProperty("value", "Unsaved routine draft");
       expect(name.matches(":disabled")).toBe(false);
@@ -279,7 +286,7 @@ describe("BotsView", () => {
             resolve = ready;
           }),
       );
-      await click("Refresh Bots");
+      await refocusBots();
       fireEvent.change(name, { target: { value: "Copyable updated draft" } });
       expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
       await act(async () => fireEvent.submit(name.closest("form") as HTMLFormElement));
@@ -289,7 +296,7 @@ describe("BotsView", () => {
       await act(async () => fireEvent.submit(name.closest("form") as HTMLFormElement));
       expect(routines.api.create).not.toHaveBeenCalled();
 
-      await click("Refresh Bots");
+      await refocusBots();
       expect(screen.getByLabelText("Name", { exact: true })).toBe(name);
       expect(name).toHaveProperty("value", "Copyable updated draft");
       expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", false);
@@ -311,7 +318,7 @@ describe("BotsView", () => {
       const routines = routineProps();
       const { api } = setup({ selectedId: "b1", routines });
       api.get.mockResolvedValue({ bot, chat_status: { state, blockers: [state] } });
-      await click("Refresh Bots");
+      await refocusBots();
       await click("New routine");
       fireEvent.change(screen.getByLabelText("Name", { exact: true }), {
         target: { value: "Routine draft" },
@@ -406,7 +413,7 @@ describe("BotsView", () => {
       scheduler: { state: "running", attended: true, paused: false },
     });
     api.get.mockResolvedValue(detail(protectedBot));
-    await click("Refresh Bots");
+    await refocusBots();
     await act(async () => {});
     expect(screen.getByText(t("bots.memory.keptApp"))).toBeTruthy();
     expect(memoryApi.entries).toHaveBeenCalled();
@@ -434,12 +441,11 @@ describe("BotsView", () => {
     });
   }
 
-  it("passes Open in VS Code to the memory dialog on the Bot page", async () => {
+  it("keeps the memory dialog in VIKI on the Bot page", async () => {
     const workspaceId = "11111111-1111-4111-8111-111111111111";
     const botId = "22222222-2222-4222-8222-222222222222";
     const ref = `bot-memory/${botId}/MEMORY.md`;
     const uuidBot = { ...bot, bot_id: botId, workspace_id: workspaceId };
-    const onOpenInEditor = vi.fn();
     const memoryApi = {
       entries: vi.fn().mockResolvedValue({
         entries: [{ ref, title: "MEMORY.md", modified: 1 }],
@@ -463,18 +469,16 @@ describe("BotsView", () => {
         },
       ] as WorkspaceJson[],
       memoryApi: memoryApi as never,
-      onOpenInEditor,
     });
     api.list.mockResolvedValue({
       bots: [uuidBot],
       scheduler: { state: "running", attended: true, paused: false },
     });
     api.get.mockResolvedValue(detail(uuidBot));
-    await click("Refresh Bots");
+    await refocusBots();
     await act(async () => {});
     await click(t("bots.memory.view"));
-    await click("Open in VS Code");
-    expect(onOpenInEditor).toHaveBeenCalledExactlyOnceWith(ref);
+    expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
   });
 
   it("keeps a memory edit and reports no draft when the leave guard is declined, then places it on retry", async () => {
@@ -543,7 +547,7 @@ describe("BotsView", () => {
       scheduler: { state: "running", attended: true, paused: false },
     });
     api.get.mockResolvedValue(detail(uuidBot));
-    await click("Refresh Bots");
+    await refocusBots();
     await act(async () => {});
     await click("New routine");
     fireEvent.change(screen.getByLabelText("Name", { exact: true }), {
@@ -613,7 +617,7 @@ describe("BotsView", () => {
       bots: [bot, other],
       scheduler: { state: "running", attended: true, paused: false },
     });
-    await click("Refresh Bots");
+    await refocusBots();
     const ask = (botName: string) =>
       screen.getByRole("button", { name: `Ask ${botName} to change…` });
     await click("Ask Planner to change…");
@@ -782,7 +786,7 @@ describe("BotsView", () => {
       bot: { ...bot, chat: { ...bot.chat, archived: true } },
       chat_status: { state: "archived", blockers: [] },
     });
-    await click("Refresh Bots");
+    await refocusBots();
     expect(
       screen.getByText("The Bot chat is archived. Create a new chat to continue."),
     ).toBeTruthy();
@@ -924,7 +928,7 @@ describe("BotsView", () => {
       bots: [],
       scheduler: { state: "running", attended: true, paused: false },
     });
-    await click("Refresh Bots");
+    await refocusBots();
     await act(async () => {});
     await click("New Bot");
     await click("Create Bot");
@@ -944,7 +948,7 @@ describe("BotsView", () => {
       bots: [],
       scheduler: { state: "running", attended: true, paused: false },
     });
-    await click("Refresh Bots");
+    await refocusBots();
     await act(async () => {});
     let read!: (value: BotDetail) => void;
     api.get.mockImplementation(
@@ -974,7 +978,7 @@ describe("BotsView", () => {
       bots: [],
       scheduler: { state: "running", attended: true, paused: false },
     });
-    await click("Refresh Bots");
+    await refocusBots();
     await act(async () => {});
     const reset = () => screen.getByRole("button", { name: "Reset Bots in this vault" });
     expect(reset()).toHaveProperty("disabled", false);
@@ -1006,7 +1010,7 @@ describe("BotsView", () => {
       ],
       scheduler: { state: "running", attended: true, paused: false },
     });
-    await click("Refresh Bots");
+    await refocusBots();
     await act(async () => {});
     const reads: Array<(value: BotDetail) => void> = [];
     api.get.mockImplementation(
@@ -1232,7 +1236,7 @@ describe("BotsView", () => {
       const onBotsChanged = vi.fn();
       const { api } = await settled(onBotsChanged);
       freshReads(api);
-      await click("Refresh Bots");
+      await refocusBots();
       await act(async () => {});
       expect(api.list).toHaveBeenCalledTimes(2);
       expect(onBotsChanged).not.toHaveBeenCalled();
@@ -1242,7 +1246,7 @@ describe("BotsView", () => {
       const onBotsChanged = vi.fn();
       const { api } = await settled(onBotsChanged);
       freshReads(api, []);
-      await click("Refresh Bots");
+      await refocusBots();
       await act(async () => {});
       expect(onBotsChanged).toHaveBeenCalledTimes(1);
       expect(onBotsChanged).toHaveBeenCalledWith([]);
@@ -1265,7 +1269,7 @@ describe("BotsView", () => {
       const onBotsChanged = vi.fn();
       const { api } = await settled(onBotsChanged);
       freshReads(api, []);
-      await click("Refresh Bots");
+      await refocusBots();
       await act(async () => {});
       await click("New Bot");
       freshReads(api, [bot]);
@@ -1418,7 +1422,7 @@ describe("BotsView", () => {
       // The parent counts the first list too.
       expect(screen.getByTestId("count").textContent).toBe("1");
       freshReads(api, []);
-      await click("Refresh Bots");
+      await refocusBots();
       await act(async () => {});
       expect(screen.getByTestId("count").textContent).toBe("2");
       await act(async () => {});
@@ -1441,7 +1445,7 @@ describe("BotsView", () => {
     await act(async () => {});
     api.setDelivery.mockRejectedValue(new BotsApiError(409, "conflict"));
     await click("Enable Mattermost delivery for this launch");
-    expect(screen.getByRole("alert").textContent).toContain("Refresh Bots");
+    expect(screen.getByRole("alert").textContent).toContain("Try again.");
     expect(api.setDelivery).toHaveBeenCalledTimes(1);
   });
 
@@ -1550,17 +1554,15 @@ describe("BotsView", () => {
     }
   });
 
-  it("holds the page title, intro and actions in a page head", async () => {
+  it("holds the page title and actions in a page head", async () => {
     setup();
     await act(async () => {});
     const head = document.querySelector("header.page-head") as HTMLElement;
     expect(within(head).getByRole("heading", { name: "Bots" }).className).toBe("page-title");
-    expect(head.querySelector("p.page-intro")?.textContent).toBe(
-      "Manage your Bots, profiles, routines and delivery.",
-    );
+    expect(head.querySelector("p.page-intro")).toBeNull();
     const actions = head.querySelector("div.page-actions") as HTMLElement;
     expect(within(actions).getByRole("button", { name: "New Bot" }).className).toBe("btn go");
-    expect(within(actions).getByRole("button", { name: "Refresh Bots" }).className).toBe("btn alt");
+    expect(within(actions).queryByRole("button", { name: "Refresh Bots" })).toBeNull();
     expect(
       within(actions).getByRole("button", { name: "Reset Bots in this vault" }).className,
     ).toBe("btn txt");
@@ -1572,7 +1574,7 @@ describe("BotsView", () => {
       bot,
       chat_status: { state: "transcript_missing", blockers: ["transcript_missing"] },
     });
-    await click("Refresh Bots");
+    await refocusBots();
     expect(
       screen.getAllByText("The Bot chat transcript is missing. Start a new chat."),
     ).toHaveLength(2);
@@ -1607,7 +1609,7 @@ describe("BotsView", () => {
       scheduler: { state: "running", attended: true, paused: false },
     });
     await act(async () => {});
-    await click("Refresh Bots");
+    await refocusBots();
     api.chat.mockImplementation(
       () =>
         new Promise((ready) => {
@@ -1642,7 +1644,7 @@ describe("BotsView", () => {
     } as const;
     const { api, all } = setup({ selectedId: "b1" });
     api.get.mockResolvedValue(detail({ ...bot, latest_delivery: receipt }));
-    await click("Refresh Bots");
+    await refocusBots();
     expect(screen.getByText("Routine outcome: Succeeded")).toBeTruthy();
     expect(screen.getByText("Mattermost delivery: Held")).toBeTruthy();
     expect(screen.getByText("Held by Decision's rules.")).toBeTruthy();
@@ -1664,7 +1666,7 @@ describe("BotsView", () => {
           resolve = ready;
         }),
     );
-    await click("Refresh Bots");
+    await refocusBots();
     await confirmAfter("New conversation", "New conversation");
     await act(async () => resolve(detail()));
     await click("Open conversation");
@@ -1680,9 +1682,7 @@ describe("BotsView", () => {
     });
     await act(async () => {});
     await click("New Bot");
-    expect(
-      screen.getByText("Profiles could not be loaded. Refresh Bots to try again."),
-    ).toBeTruthy();
+    expect(screen.getByText("Profiles could not be loaded.")).toBeTruthy();
     expect(screen.queryByText("Create a profile in Agents, then return to Bots.")).toBeNull();
   });
 });
@@ -1715,7 +1715,7 @@ it("renders Bot chat status and blocker explanations in plain words", async () =
   const { api } = setup({ selectedId: "b1" });
   api.get.mockResolvedValue({ bot, chat_status: { state: "blocked", blockers } });
   await act(async () => {});
-  await click("Refresh Bots");
+  await refocusBots();
   const detail = screen.getByRole("region", { name: "Selected Bot" });
   const items = within(detail).getAllByRole("listitem");
   expect(items).toHaveLength(blockers.length);
@@ -1740,7 +1740,7 @@ it.each([
     chat_status: { state: "blocked", blockers: [code] },
   });
   await act(async () => {});
-  await click("Refresh Bots");
+  await refocusBots();
   const detail = screen.getByRole("region", { name: "Selected Bot" });
   expect(within(detail).getByText(sentence).tagName).toBe("LI");
   expect(detail.textContent).not.toContain(
@@ -1755,7 +1755,7 @@ it("keeps unavailable Bot status sentence while explaining its known blocker", a
     chat_status: { state: "unavailable", blockers: ["provider_unavailable"] },
   });
   await act(async () => {});
-  await click("Refresh Bots");
+  await refocusBots();
   const detail = screen.getByRole("region", { name: "Selected Bot" });
   expect(within(detail).getByText(t("profiles.chat.unavailable"))).toBeTruthy();
   expect(within(detail).getByText(t("profiles.chat.provider_unavailable"))).toBeTruthy();
@@ -1845,7 +1845,7 @@ describe("BotsView team", () => {
     for (const name of ["Chief", "Ops", "Research", "Writer", "Engineer", "Desk", "Checker"])
       expect(screen.getByRole("button", { name })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your Bots" })).toBeTruthy();
-    expect(screen.getByText("Manage your Bots, profiles, routines and delivery.")).toBeTruthy();
+    expect(screen.queryByText("Manage your Bots, profiles, routines and delivery.")).toBeNull();
     expect(screen.queryByText(/No Bots yet/)).toBeNull();
     expect(api.create).not.toHaveBeenCalled();
     expect(api.chat).not.toHaveBeenCalled();
@@ -1964,9 +1964,7 @@ describe("BotsView team", () => {
     await act(async () => {});
     const open = screen.getByRole("button", { name: "Open conversation" });
     expect(open).toHaveProperty("disabled", true);
-    expect(
-      screen.getByText("Profiles could not be loaded. Refresh Bots to try again."),
-    ).toBeTruthy();
+    expect(screen.getByText("Profiles could not be loaded.")).toBeTruthy();
   });
 
   it("keeps a seat disabled when profiles cannot be read", async () => {
@@ -1978,9 +1976,7 @@ describe("BotsView team", () => {
       "disabled",
       true,
     );
-    expect(
-      screen.getAllByText("Profiles could not be loaded. Refresh Bots to try again.").length,
-    ).toBeGreaterThan(0);
+    expect(screen.getAllByText("Profiles could not be loaded.").length).toBeGreaterThan(0);
     expect(api.create).not.toHaveBeenCalled();
   });
 
@@ -2078,7 +2074,7 @@ describe("BotsView team", () => {
       scheduler: { state: "running", attended: true, paused: false },
     });
     api.get.mockResolvedValue(detail(chiefBot));
-    await click("Refresh Bots");
+    await refocusBots();
     await click("Remove Bot");
     let dialog = screen.getByRole("alertdialog");
     expect(dialog.querySelector("p")?.textContent).toMatch(
@@ -2126,7 +2122,7 @@ describe("BotsView team", () => {
       scheduler: { state: "running", attended: true, paused: false },
     });
     api.get.mockResolvedValue(detail(unmanaged as BotRow));
-    await click("Refresh Bots");
+    await refocusBots();
     for (const opener of ["Remove Bot", "Reset Bots in this vault"]) {
       await click(opener);
       const dialog = screen.getByRole("alertdialog");
@@ -2143,7 +2139,7 @@ describe("BotsView team", () => {
       scheduler: { state: "running", attended: true, paused: false },
     });
     api.get.mockResolvedValue(detail(chiefBot));
-    await click("Refresh Bots");
+    await refocusBots();
     await click("Remove Bot");
     const body = screen.getByRole("alertdialog").querySelector("p")?.textContent ?? "";
     expect(body).toContain("stays in your team as Not started");
@@ -2162,7 +2158,7 @@ describe("BotsView team", () => {
     expect(document.querySelector(".bots-summary")?.textContent).toBe("1 needs you");
     const desk = screen.getByRole("region", { name: "Selected Bot" });
     expect(desk.textContent).toContain("Waiting for you in its conversation");
-    await click("Refresh Bots");
+    await refocusBots();
     expect(onRecheckTeam).toHaveBeenCalledTimes(1);
   });
 
@@ -2174,7 +2170,7 @@ describe("BotsView team", () => {
         workspace: { name: "Main vault", policy: "existing_readonly", active: true },
       }),
     );
-    await click("Refresh Bots");
+    await refocusBots();
     expect(
       screen.getByText(
         "Scheduled routines need a vault whose policy is Ordinary in Settings → Vault; this conversation still works here.",

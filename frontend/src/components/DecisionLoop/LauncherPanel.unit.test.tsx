@@ -3,6 +3,7 @@ import { type ReactElement, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { decisionLoopExamples } from "../../clients/decisionLoop/fake";
 import type { ItemView, LauncherView } from "../../clients/decisionLoop/types";
+import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { LauncherPanel, type LauncherPanelAnchor, type LauncherPanelProps } from "./LauncherPanel";
 
 // jsdom's own default (1024x768), pinned explicitly so the geometry tests below have a known,
@@ -30,6 +31,7 @@ function baseProps(overrides: Partial<LauncherPanelProps> = {}): LauncherPanelPr
   return {
     view: launcherWith(),
     checking: false,
+    onRetry: vi.fn(),
     anchor: DEFAULT_ANCHOR,
     returnFocus: () => null,
     onClose: vi.fn(),
@@ -51,9 +53,25 @@ function renderPanel(overrides: Partial<LauncherPanelProps> = {}) {
 
 // --- dialog shell ---
 
-test("is a dialog named VIKI", () => {
-  renderPanel();
-  expect(screen.getByRole("dialog", { name: "VIKI" }).getAttribute("aria-modal")).toBe("true");
+test("the floating dialog leaves the main window interactive, including Tab", () => {
+  const props = baseProps({ view: launcherWith({ items: [] }) });
+  const { container } = render(
+    <>
+      <input aria-label="Main" />
+      <LauncherPanel {...props} />
+    </>,
+  );
+  const main = screen.getByRole("textbox", { name: "Main" });
+  expect(screen.getByRole("dialog", { name: "VIKI" }).hasAttribute("aria-modal")).toBe(false);
+  expect(container.querySelector(".dloop-panel-backdrop")).toBeNull();
+  expect(main.closest("[inert]")).toBeNull();
+  expect(fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "Tab" })).toBe(
+    true,
+  );
+  main.focus();
+  expect(document.activeElement).toBe(main);
+  expect(fireEvent.keyDown(main, { key: "Escape" })).toBe(true);
+  expect(props.onClose).not.toHaveBeenCalled();
 });
 
 test("shows the status line from statusLine(view, nowMs)", () => {
@@ -69,7 +87,7 @@ test("shows the status line from statusLine(view, nowMs)", () => {
   expect(screen.getByText("Watching · 4 open")).toBeTruthy();
 });
 
-// --- Escape and the backdrop ---
+// --- Escape, focus and pointer dismissal ---
 
 test("Escape calls onClose and, once the caller unmounts the panel, returns focus to returnFocus's element", () => {
   function Harness(): ReactElement {
@@ -98,13 +116,114 @@ test("Escape calls onClose and, once the caller unmounts the panel, returns focu
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Launcher" }));
 });
 
-test("a mousedown on the backdrop closes the panel; a mousedown inside it does not", () => {
-  const { container, props } = renderPanel();
-  fireEvent.mouseDown(screen.getByRole("dialog"));
+test("the first outside press dismisses the panel and reaches the main control without refocusing the launcher", () => {
+  const clicked = vi.fn();
+  const launcherFocused = vi.fn();
+  function Harness(): ReactElement {
+    const [open, setOpen] = useState(true);
+    const launcher = useRef<HTMLButtonElement>(null);
+    return (
+      <>
+        <button type="button" onClick={clicked}>
+          Main
+        </button>
+        <button type="button" ref={launcher} onFocus={launcherFocused}>
+          Launcher
+        </button>
+        {open ? (
+          <LauncherPanel
+            {...baseProps({
+              returnFocus: () => launcher.current,
+              onClose: () => setOpen(false),
+            })}
+          />
+        ) : null}
+      </>
+    );
+  }
+  render(<Harness />);
+  const main = screen.getByRole("button", { name: "Main" });
+  expect(fireEvent.pointerDown(main)).toBe(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(launcherFocused).not.toHaveBeenCalled();
+  main.focus();
+  fireEvent.click(main);
+  expect(clicked).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(main);
+});
+
+test("the panel and the launcher's own toggle and drag are inside presses", () => {
+  const props = baseProps({
+    returnFocus: () => screen.queryByRole("button", { name: "Launcher" }),
+  });
+  render(
+    <>
+      <button type="button">
+        <span>Launcher</span>
+      </button>
+      <LauncherPanel {...props} />
+    </>,
+  );
+  fireEvent.pointerDown(screen.getByRole("dialog"));
+  fireEvent.pointerDown(screen.getByText("Launcher"));
   expect(props.onClose).not.toHaveBeenCalled();
-  const backdrop = container.querySelector(".dloop-panel-backdrop") as Element;
-  fireEvent.mouseDown(backdrop);
+});
+
+test("another modal keeps its own Escape and pointer events", () => {
+  const props = baseProps();
+  render(
+    <>
+      <LauncherPanel {...props} />
+      <div role="dialog" aria-modal="true" aria-label="Other">
+        <button type="button">Cancel</button>
+      </div>
+    </>,
+  );
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(fireEvent.keyDown(cancel, { key: "Escape" })).toBe(true);
+  fireEvent.pointerDown(cancel);
+  expect(props.onClose).not.toHaveBeenCalled();
+});
+
+test("a modal that takes focus dismisses floating Decision before a compact resize", () => {
+  const cancel = vi.fn();
+  function Harness({ confirm }: { confirm: boolean }): ReactElement {
+    const [open, setOpen] = useState(true);
+    return (
+      <>
+        {open ? <LauncherPanel {...baseProps({ onClose: () => setOpen(false) })} /> : null}
+        {confirm ? (
+          <ConfirmDialog
+            label="Confirm"
+            body="Continue?"
+            confirmLabel="Continue"
+            onConfirm={vi.fn()}
+            onCancel={cancel}
+          />
+        ) : null}
+      </>
+    );
+  }
+  const { rerender } = render(<Harness confirm={false} />);
+  const panel = screen.getByRole("dialog", { name: "VIKI" });
+  rerender(<Harness confirm />);
+  const modal = screen.getByRole("alertdialog");
+  expect(panel.isConnected).toBe(false);
+  expect(modal.contains(document.activeElement)).toBe(true);
+
+  vi.stubGlobal("innerWidth", 450);
+  fireEvent(window, new Event("resize"));
+  expect(modal.closest("[inert]")).toBeNull();
+  expect(modal.contains(document.activeElement)).toBe(true);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+test("the floating panel has its own close button", () => {
+  const { props } = renderPanel();
+  fireEvent.click(screen.getByRole("button", { name: "Close Decision" }));
   expect(props.onClose).toHaveBeenCalledTimes(1);
+  expect(props.onMenu).not.toHaveBeenCalled();
 });
 
 // --- checking / items / empty ---
@@ -113,6 +232,27 @@ test("shows the loading kit while checking, not the items or the empty text", ()
   renderPanel({ checking: true });
   expect(screen.getByRole("status").textContent).toContain("Checking…");
   expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+});
+
+test("a failed snapshot offers Retry without reporting an empty inbox", () => {
+  const { props } = renderPanel({ view: null });
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't load suggestions.");
+  expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(props.onRetry).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ["busy", "Decision is busy"],
+  ["timeout", "took too long"],
+  ["invalid_response", "couldn't read the suggestions"],
+  ["unauthorized", "Reopen the window"],
+  ["forbidden_origin", "Reopen the window"],
+  ["unexpected", "Couldn't load suggestions."],
+])("a %s failure uses a fixed message and offers Retry", (loadError, text) => {
+  renderPanel({ view: null, loadError });
+  expect(screen.getByRole("alert").textContent).toContain(text);
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
 
 test("renders every item, in view order, when not checking", () => {
@@ -271,6 +411,33 @@ test("off: Turn on in Decision appears under the status line and calls onMenu wi
 
 // --- full-window sheet below 560x480, recomputed on resize ---
 
+test("only the full-window sheet traps focus and makes the rest of the window inert", () => {
+  const props = baseProps();
+  render(
+    <>
+      <input aria-label="Main" />
+      <LauncherPanel {...props} />
+    </>,
+  );
+  const main = screen.getByRole("textbox", { name: "Main" });
+  const panel = screen.getByRole("dialog");
+  vi.stubGlobal("innerWidth", 480);
+  fireEvent(window, new Event("resize"));
+  expect(panel.getAttribute("aria-modal")).toBe("true");
+  expect(main.hasAttribute("inert")).toBe(true);
+  fireEvent.pointerDown(main);
+  expect(props.onClose).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(window, { key: "Tab" })).toBe(false);
+  expect(panel.contains(document.activeElement)).toBe(true);
+
+  vi.stubGlobal("innerWidth", 1024);
+  fireEvent(window, new Event("resize"));
+  expect(panel.hasAttribute("aria-modal")).toBe(false);
+  expect(main.hasAttribute("inert")).toBe(false);
+  fireEvent.pointerDown(main);
+  expect(props.onClose).toHaveBeenCalledOnce();
+});
+
 test("fills the window below 560 width or 480 height, but not at the threshold itself, and reacts to resize", () => {
   renderPanel();
   const dialog = () => screen.getByRole("dialog");
@@ -338,6 +505,24 @@ test("judges the full-window threshold in scaled pixels", () => {
   expect(screen.getByRole("dialog").className).toContain("dloop-panel--full");
 });
 
+test("changing the appearance scale while the panel is open repositions it without saving", async () => {
+  vi.stubGlobal("innerWidth", 800);
+  const onSaveSize = vi.fn();
+  renderPanel({ onSaveSize });
+  const dialog = screen.getByRole("dialog");
+  const left = dialog.style.left;
+  await act(async () => {
+    document.documentElement.style.setProperty("--font-scale", "1.5");
+  });
+  expect(dialog.className).toContain("dloop-panel--full");
+  expect(dialog.style.left).toBe("");
+  await act(async () => {
+    document.documentElement.style.removeProperty("--font-scale");
+  });
+  expect(dialog.style.left).toBe(left);
+  expect(onSaveSize).not.toHaveBeenCalled();
+});
+
 // --- placement: the side with more room, flipping near an edge ---
 
 test("opens above and to the left when that side has more room (1024x768, the default anchor)", () => {
@@ -349,15 +534,50 @@ test("opens above and to the left when that side has more room (1024x768, the de
   expect(dialog.style.height).toBe("480px");
 });
 
-test("keeps MIN_PANEL_HEIGHT when neither side of the launcher has that much room, covering part of the launcher", () => {
-  // A 700px window and the launcher's own default spot (right 20, bottom 176, the 100px circle)
-  // leave 416px above it; the panel holds 440 from the top inset instead of clipping its Composer.
+test("a short window leaves the launcher visible beside the minimum-height panel", () => {
   vi.stubGlobal("innerHeight", 700);
   renderPanel({ anchor: { right: 20, bottom: 176, size: 100 } });
   const dialog = screen.getByRole("dialog");
   expect(dialog.style.top).toBe("8px");
   expect(dialog.style.height).toBe("440px");
   expect(dialog.style.width).toBe("380px");
+  expect(dialog.style.left).toBe("516px");
+});
+
+test.each([20, 840])(
+  "the 100px launcher remains reachable after scaling and resizing at right %i",
+  (right) => {
+    vi.stubGlobal("innerWidth", 1440);
+    vi.stubGlobal("innerHeight", 900);
+    document.documentElement.style.setProperty("--font-scale", "1.5");
+    const onSaveSize = vi.fn();
+    renderPanel({ anchor: { right, bottom: 176, size: 100 }, savedSize: "9999,9999", onSaveSize });
+    const dialog = screen.getByRole("dialog");
+    const left = Number.parseFloat(dialog.style.left);
+    const width = Number.parseFloat(dialog.style.width);
+    if (right === 20) expect(left + width).toBe(960 - right - 100 - 8);
+    else expect(left).toBe(960 - right + 8);
+    expect(left).toBeGreaterThanOrEqual(8);
+    expect(left + width).toBeLessThanOrEqual(960 - 8);
+
+    vi.stubGlobal("innerHeight", 1350);
+    fireEvent(window, new Event("resize"));
+    expect(Number.parseFloat(dialog.style.top) + Number.parseFloat(dialog.style.height)).toBe(
+      900 - 176 - 100 - 8,
+    );
+    expect(onSaveSize).not.toHaveBeenCalled();
+  },
+);
+
+test("a centered launcher keeps a usable panel width in the smallest floating layout", () => {
+  vi.stubGlobal("innerWidth", 560);
+  vi.stubGlobal("innerHeight", 480);
+  renderPanel({ anchor: { right: 230, bottom: 190, size: 100 }, onSaveSize: vi.fn() });
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.style.width).toBe("320px");
+  const handle = screen.getByRole("separator", { name: "Resize panel width" });
+  expect(handle.getAttribute("aria-valuemin")).toBe("320");
+  expect(handle.getAttribute("aria-valuenow")).toBe("320");
 });
 
 test("flips to open below and to the right when the launcher sits near the top-left corner", () => {
@@ -487,10 +707,46 @@ test("a pointer drag previews the live size and saves once, on release", () => {
   expect(onSaveSize).toHaveBeenCalledWith("400,480");
 });
 
-// Escape mid-drag must not reach useModalFocus's onDismiss first (dismissing the panel, or just
-// ending voice once onEscape intercepts), which would leave the drag's pointer capture and
-// preview live. ResizeHandle's own data-dragging makes useModalFocus step aside, the same as an
-// open menu, so this Escape only cancels the drag; the next one reaches the dialog.
+test.each(["Escape", "resize"])(
+  "%s cancelling a drag while the panel is clamped keeps its preferred width for a larger window",
+  (cancel) => {
+    vi.stubGlobal("innerWidth", 600);
+    const onSaveSize = vi.fn();
+    renderPanel({ savedSize: "700,480", onSaveSize });
+    const handle = screen.getByRole("separator", { name: "Resize panel width" });
+    capturePointer(handle);
+    pointer(handle, "pointerdown", { clientX: 100 });
+    pointer(handle, "pointermove", { clientX: 180 });
+    expect(screen.getByRole("dialog").style.width).toBe("440px");
+    if (cancel === "Escape") {
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.getByRole("dialog").style.width).toBe("520px");
+    }
+    vi.stubGlobal("innerWidth", 1024);
+    fireEvent(window, new Event("resize"));
+    expect(screen.getByRole("dialog").style.width).toBe("700px");
+    expect(onSaveSize).not.toHaveBeenCalled();
+  },
+);
+
+test("reset restores defaults even when the window currently clamps both axes to the minimum", () => {
+  vi.stubGlobal("innerWidth", 560);
+  vi.stubGlobal("innerHeight", 480);
+  const onSaveSize = vi.fn();
+  renderPanel({ anchor: { right: 230, bottom: 190, size: 100 }, savedSize: "700,600", onSaveSize });
+  fireEvent.keyDown(screen.getByRole("separator", { name: "Resize panel width" }), {
+    key: "Enter",
+  });
+  fireEvent.doubleClick(screen.getByRole("separator", { name: "Resize panel height" }));
+  expect(onSaveSize).toHaveBeenLastCalledWith("380,480");
+  vi.stubGlobal("innerWidth", 1024);
+  vi.stubGlobal("innerHeight", 900);
+  fireEvent(window, new Event("resize"));
+  expect(screen.getByRole("dialog").style.width).toBe("380px");
+  expect(screen.getByRole("dialog").style.height).toBe("480px");
+});
+
+// ResizeHandle owns Escape during its drag. The next Escape reaches the dialog.
 test("Escape mid-drag cancels the drag, not the panel: width reverts, no onEscape/onClose/onSaveSize; the next Escape closes", () => {
   const onClose = vi.fn();
   const onEscape = vi.fn(() => false);
@@ -568,4 +824,12 @@ test("a window resize that leaves less room than the saved size clamps the rende
   // (and so the next open's savedSize) never hears about it.
   expect(screen.getByRole("dialog").style.width).toBe("520px");
   expect(onSaveSize).not.toHaveBeenCalled();
+});
+
+test("a full-window sheet can be closed without a keyboard or a backdrop", () => {
+  vi.stubGlobal("innerWidth", 420);
+  const onClose = vi.fn();
+  renderPanel({ onClose });
+  fireEvent.click(screen.getByRole("button", { name: "Close Decision" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

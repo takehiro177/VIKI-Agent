@@ -15,37 +15,6 @@
   padding-inline-start: 0;
 }
 
-.skills-preview {
-  list-style: none;
-  margin: 6px 0;
-  padding: 0;
-}
-
-.skills-preview-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 2px 0;
-  color: var(--t1);
-  font-size: 12px;
-}
-
-.skills-preview-dot {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--t3);
-}
-
-.skills-preview-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .skills-browser {
   margin-top: 4px;
 }

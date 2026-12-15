@@ -612,7 +612,7 @@ export function SessionTabs({
                     ? "session-tab-label conversation-title"
                     : "session-tab-label"
                 }
-                title={file?.ref}
+                title={file?.ref ?? (session.hint ? `${title} · ${session.hint}` : title)}
               >
                 {file && fileName ? (
                   <>

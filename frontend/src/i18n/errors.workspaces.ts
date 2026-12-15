@@ -65,8 +65,13 @@ export const catalog = defineCatalog({
 
     "error.not_removable": "Only projects can be removed from this list.",
     "error.worktrees_present": "This project still has worktrees. Remove them in Projects first.",
-    "error.picker_unavailable": "This computer can't show a folder picker. Type the path instead.",
+    "error.picker_unavailable": "This computer can't show a folder picker. Try again.",
+    "error.vault_busy":
+      "Finish active work and close other windows, terminals and previews, then try again.",
+    "error.vault_unsaved": "Save your changes before switching vaults.",
+    "error.vault_override":
+      "VIKI_VAULT fixes the vault for this session. Remove that setting to switch vaults.",
     "error.picker_busy": "A folder picker is already open.",
-    "error.picker_failed": "The folder picker couldn't open. Type the path instead.",
+    "error.picker_failed": "The folder picker couldn't open. Try again.",
   },
 });

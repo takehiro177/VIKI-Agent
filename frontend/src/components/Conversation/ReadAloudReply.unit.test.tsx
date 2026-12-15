@@ -39,42 +39,38 @@ function provider(over: Partial<ReadAloudSettings> = {}): ReadAloudSettings {
 const readName = () => t("readaloud.read.label" as never);
 
 describe("Reply read aloud", () => {
-  it("puts Read after the copy control in the name row", () => {
+  it.each([true, false])(
+    "keeps reply actions out of the name row with speech enabled (notice seen %s)",
+    (noticeSeen) => {
+      render(
+        <ReadAloudContext.Provider value={provider({ noticeSeen })}>
+          <Reply turn={turn} onOpenUrl={() => {}} />
+        </ReadAloudContext.Provider>,
+      );
+      expect(document.querySelector(".reply-name-row")).toBeTruthy();
+      expect(document.querySelector(".reply-name-row .copy-btn")).toBeNull();
+      expect(screen.queryByRole("button", { name: readName() })).toBeNull();
+      expect(document.querySelector(".read-aloud-note")).toBeNull();
+    },
+  );
+
+  it("offers copy on fenced code while keeping the full reply free of copy and speech actions", () => {
+    const withCode: Turn = {
+      ...turn,
+      blocks: [{ kind: "text", id: "b1", text: "Example:\n\n```js\nlet n = 1;\n```", done: true }],
+    };
     render(
       <ReadAloudContext.Provider value={provider()}>
-        <Reply turn={turn} onOpenUrl={() => {}} />
+        <Conversation
+          view={{ ...emptyView("s1"), turns: [withCode] }}
+          nowMs={0}
+          onOpenUrl={() => {}}
+        />
       </ReadAloudContext.Provider>,
     );
-    const row = document.querySelector(".reply-name-row") as HTMLElement;
-    const copy = row.querySelector(".copy-btn") as HTMLElement;
-    const read = screen.getByRole("button", { name: readName() });
-    expect(row.contains(read)).toBe(true);
-    expect(copy.compareDocumentPosition(read) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("puts the notice right after the row", () => {
-    render(
-      <ReadAloudContext.Provider value={provider({ noticeSeen: false })}>
-        <Reply turn={turn} onOpenUrl={() => {}} />
-      </ReadAloudContext.Provider>,
-    );
-    screen.getByRole("button", { name: readName() }).click();
-    const row = document.querySelector(".reply-name-row") as HTMLElement;
-    return screen.findByRole("group").then((note) => {
-      expect(row.nextElementSibling).toBe(note.closest(".read-aloud-note"));
-    });
-  });
-
-  it("hands a readAloud prop on Conversation to the reply's controls", () => {
-    render(
-      <Conversation
-        view={{ ...emptyView("s1"), turns: [turn] }}
-        nowMs={0}
-        onOpenUrl={() => {}}
-        readAloud={provider()}
-      />,
-    );
-    expect(screen.getByRole("button", { name: readName() })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy reply" })).toBeNull();
+    expect(screen.queryByRole("button", { name: readName() })).toBeNull();
   });
 
   it("shows no read-aloud control without a provider (no speech synthesis here)", () => {

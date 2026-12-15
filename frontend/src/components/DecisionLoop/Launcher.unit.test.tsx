@@ -37,6 +37,7 @@ function fakePosition(
   return {
     right: 20,
     bottom: 72,
+    compact: false,
     dragging: false,
     bind: {
       onPointerDown: vi.fn(),
@@ -241,6 +242,12 @@ test("a click right after a drag does not toggle: endedDrag() is consulted and c
   expect(props.onToggle).not.toHaveBeenCalled();
 });
 
+test("a drag in a larger window cannot swallow activation in the header", () => {
+  const { props } = mount({ position: fakePosition({ compact: true, endedDrag: () => true }) });
+  fireEvent.click(screen.getByRole("button"));
+  expect(props.onToggle).toHaveBeenCalledTimes(1);
+});
+
 test("is positioned fixed at the hook's right/bottom", () => {
   mount({ position: fakePosition({ right: 37, bottom: 91 }) });
   const button = screen.getByRole("button");
@@ -260,6 +267,8 @@ test("every position.bind handler is wired straight onto the button", () => {
   expect(position.bind.onPointerUp).toHaveBeenCalledTimes(1);
   fireEvent.pointerCancel(button);
   expect(position.bind.onPointerCancel).toHaveBeenCalledTimes(1);
+  fireEvent.lostPointerCapture(button);
+  expect(position.bind.onPointerCancel).toHaveBeenCalledTimes(2);
   fireEvent.keyDown(button, { key: "ArrowLeft", altKey: true });
   expect(position.bind.onKeyDown).toHaveBeenCalledTimes(1);
 });

@@ -220,7 +220,8 @@ def _clip_utf8(text: str, limit: int) -> tuple[str, bool]:
     return encoded[:limit].decode("utf-8", errors="ignore"), True
 
 
-def _preview(payload: bytes) -> tuple[str, bool]:
+def result_preview(payload: bytes) -> tuple[str, bool]:
+    """Render bounded tool output as text and report whether it was cut."""
     byte_cut = len(payload) > MAX_ARTIFACT_PREVIEW_BYTES
     prefix = payload[:MAX_ARTIFACT_PREVIEW_BYTES]
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -243,7 +244,7 @@ def observe_result(
     """Describe bounded native result bytes without claiming target-file or test state."""
     if len(payload) > MAX_ARTIFACT_RESULT_BYTES:
         raise ArtifactError("result_too_large")
-    preview, truncated = _preview(payload)
+    preview, truncated = result_preview(payload)
     observation: ArtifactObservation = (
         "unknown" if is_error is None else "error" if is_error else "result"
     )

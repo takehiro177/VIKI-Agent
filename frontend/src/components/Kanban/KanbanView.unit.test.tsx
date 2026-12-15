@@ -670,7 +670,7 @@ describe("KanbanView", () => {
     const { container } = setup({ entries: async () => listingOf([]) });
     const head = container.querySelector("header.page-head");
     expect(head?.querySelector("h1.page-title")?.textContent).toBe("Kanban");
-    expect(head?.querySelector("p.page-intro")?.textContent).toContain("kanban/ folder");
+    expect(head?.querySelector("p.page-intro")).toBeNull();
     expect(head?.querySelector("div.page-actions")).toBeNull();
     expect(screen.queryByRole("button", { name: /refresh/i })).toBeNull();
     expect(container.querySelector("p.bots-note")).toBeNull();

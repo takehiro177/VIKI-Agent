@@ -2,8 +2,7 @@
  * `useRailBots`: the left rail's Bots list. `GET /api/v2/bots` covers every vault and the caller
  * filters by the active one, so a refresh (focus, vault change, new refresh key, retry) keeps the
  * list on screen until its own answer arrives, and a failed refresh keeps the last good list. Only
- * a new client object drops the list, because it belongs to the old client. No timer: the reads
- * are the triggers and nothing else.
+ * a new client object drops the list, because it belongs to the old client. A visible rail polls while the Bots page is not already doing the same.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
@@ -20,9 +19,12 @@ export function useRailBots(
   api: BotsApi | null | undefined,
   vaultId: string | null | undefined,
   refreshKey: string,
+  auto = true,
 ): { bots: BotRow[] | null; read: RailBotsRead; retry(): void } {
   // Tagged with its client, so a new client reads as empty in the very render that receives it.
   const [held, setHeld] = useState<Held | null>(null);
+  const automatic = useRef(auto);
+  automatic.current = auto;
   const refreshRef = useRef<(() => void) | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new vault or refresh key re-reads the list
@@ -50,10 +52,15 @@ export function useRailBots(
     }
     refreshRef.current = refresh;
     refresh();
-    window.addEventListener("focus", refresh);
+    const visible = () => {
+      if (automatic.current && !document.hidden) refresh();
+    };
+    window.addEventListener("focus", visible);
+    const timer = window.setInterval(visible, 30_000);
     return () => {
       pending?.abort();
-      window.removeEventListener("focus", refresh);
+      window.clearInterval(timer);
+      window.removeEventListener("focus", visible);
       if (refreshRef.current === refresh) refreshRef.current = null;
     };
   }, [api, vaultId, refreshKey]);

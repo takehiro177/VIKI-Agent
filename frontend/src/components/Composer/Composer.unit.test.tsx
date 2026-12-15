@@ -18,6 +18,25 @@ import { withExcerpt } from "./ExcerptChips";
 
 afterEach(cleanup);
 
+test("holding Enter after a slash choice cannot send it", () => {
+  const send = vi.fn();
+  render(
+    <Composer
+      value="/retro "
+      onEdit={vi.fn()}
+      commands={[]}
+      running={false}
+      onSend={send}
+      onStop={vi.fn()}
+    />,
+  );
+  const box = screen.getByRole("textbox");
+  fireEvent.keyDown(box, { key: "Enter", repeat: true });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 test("only the focused pane's slash menu reads the composer's keyboard", () => {
   const alphaEdit = vi.fn();
   const betaEdit = vi.fn();
@@ -658,6 +677,28 @@ async function mountChips(api: ExcerptApi, onSend = vi.fn(async (_text: string) 
 test("without the excerpt props the composer shows no chips and Send works as before", () => {
   const { container } = mount();
   expect(container.querySelector(".excerpt-chips")).toBeNull();
+});
+
+test("a Codex excerpt stays removable without a destination while switching agents", async () => {
+  const props = {
+    running: false,
+    onSend: vi.fn(),
+    onStop: vi.fn(),
+    excerpts: [chipPart],
+    onExcerptsChange: vi.fn(),
+    excerptApi: digestApi(SHA),
+    excerptWorkspaceId: WORKSPACE,
+  };
+  const { rerender } = render(<Composer {...props} excerptAgent="codex" />);
+  await screen.findByText("5 characters · To be sent to Codex");
+  expect(screen.queryByText(/Claude/)).toBeNull();
+  rerender(<Composer {...props} excerptAgent={null} />);
+  expect(screen.getByLabelText("Excerpts in this draft")).toBeTruthy();
+  expect(screen.queryByText(/To be sent to|instruction to send an excerpt/)).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(props.onExcerptsChange).toHaveBeenCalledWith([]);
+  expect(props.onSend).not.toHaveBeenCalled();
 });
 
 test("fresh chips let a message go, and onSend still receives the one plain string", async () => {
@@ -1568,6 +1609,29 @@ test("the first bound update reveals an overflowing composer input without takin
   fireEvent(window, new Event("resize"));
   expect(slot.scrollTop).toBe(400);
   expect(document.activeElement).toBe(send);
+});
+
+test("late growth below the focused message keeps the field in view at 150% scale", () => {
+  const { slot } = composerHost(1.5);
+  const metrics = scriptSlotScroll(slot);
+  const box = screen.getByRole("textbox", { name: "Message" });
+  const reveal = vi.fn();
+  box.scrollIntoView = reveal;
+  box.getBoundingClientRect = () => new DOMRect(0, 615 - (metrics.top - 400) * 1.5, 300, 81);
+  box.focus();
+  reveal.mockClear();
+  fireEvent(window, new Event("resize"));
+  expect(reveal).not.toHaveBeenCalled();
+  metrics.content += 62;
+  fireEvent(window, new Event("resize"));
+  expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  expect(document.activeElement).toBe(box);
+  slot.scrollTop = 80;
+  fireEvent.scroll(slot);
+  metrics.content += 62;
+  fireEvent(window, new Event("resize"));
+  expect(slot.scrollTop).toBe(80);
+  expect(reveal).toHaveBeenCalledTimes(1);
 });
 
 test("a composer slot at the bottom follows later chrome growth", () => {

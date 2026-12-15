@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import type { DisplayMetadata } from "../../state/noteMetadata";
 import type { VaultMetadataBatch, VaultMetadataItem } from "../../state/vaultApi";
+import { HANG_GUARD_MS } from "../../testing/hangGuard";
+import type { HealView } from "./cardHeals";
 import { KanbanNeedsCount } from "./KanbanNeedsCount";
 import { KanbanView } from "./KanbanView";
 
@@ -255,6 +257,22 @@ describe("KanbanNeedsCount", () => {
     view.rerender(make());
     await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3));
     expect(api.entries).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a card in the heal view's away out and counts it again once it leaves away", async () => {
+    const api = fixtureApi();
+    const onCount = vi.fn();
+    const healOf = (away: string[]): HealView => ({
+      workspaceId: WS,
+      stopped: new Set(["kanban/stopped.md"]),
+      away: new Set(away),
+      chips: new Map(),
+    });
+    const props = { api, workspaceId: WS, bots, changes: 0, online: true, onCount };
+    const view = render(<KanbanNeedsCount {...props} heal={healOf(["kanban/stopped.md"])} />);
+    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(2), { timeout: HANG_GUARD_MS });
+    view.rerender(<KanbanNeedsCount {...props} heal={healOf([])} />);
+    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3), { timeout: HANG_GUARD_MS });
   });
 
   it("reads again for a changed frame", async () => {

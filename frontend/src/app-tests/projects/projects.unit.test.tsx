@@ -813,9 +813,8 @@ test("AC-1, AC-7: the App menu's Switch vault opens Settings › Vault, with no 
   expect(screen.queryByRole("checkbox")).toBeNull();
 });
 
-test("AC-2: the project page's Settings tab holds Trust, Share, Remove and Open in VS Code", async () => {
-  const { viki, shell } = mount();
-  const openCode = vi.spyOn(viki.actions, "openCode").mockImplementation(() => {});
+test("AC-2: the project page's Settings tab holds Trust, Share and Remove without an editor handoff", async () => {
+  const { socket, shell } = mount();
   await settled();
   const page = await openProjectPage();
   expect(within(page).queryByText("Shared with vault chats")).toBeNull();
@@ -832,12 +831,88 @@ test("AC-2: the project page's Settings tab holds Trust, Share, Remove and Open 
     within(screen.getByRole("region", { name: "app" })).getByText("Shared with vault chats"),
   ).toBeTruthy();
 
-  await click(
-    within(screen.getByRole("region", { name: "app" })).getByRole("button", {
-      name: "Open in VS Code",
-    }),
+  expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
+  expect(socket.sent.some((message) => message.type === "open.code")).toBe(false);
+});
+
+test("a pending vault agent switch survives sharing and unsharing projects", async () => {
+  const shell = shellApi({
+    extra: [workspaceFixture({ workspace_id: OTHER_ID, kind: "code", root_available: false })],
+    effective: { "chat.workspace_ids": JSON.stringify([OTHER_ID]) },
+  });
+  shell.data.capabilities.features = { codex: true };
+  const durable = fakeDurable();
+  const { socket, viki } = mount({
+    shell,
+    durable,
+    codexProviderApi: {
+      status: async () => ({ state: "ready", models: [], login_pending: false }),
+      limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+      startLogin: vi.fn(),
+      cancelLogin: vi.fn(),
+    },
+  });
+  await settled();
+  await click(screen.getByText("Vault chat", { selector: "span" }));
+  runLive(socket, VAULT_SESSION);
+  act(() =>
+    socket.receive(
+      frame(VAULT_SESSION, 4, "turn.done", {
+        status: "success",
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+        context_percent: null,
+        duration_ms: 10,
+      }),
+    ),
   );
-  expect(openCode).toHaveBeenCalledWith(CODE_ID, "", null);
+  await settled();
+  await click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  await click(screen.getByRole("menuitem", { name: /Continue with Codex/ }));
+  const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
+  const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  const opens = () =>
+    socket.sent.filter((row) => row.type === "session.open" && row.provider === "codex");
+  const toggleShare = async () => {
+    const page = await openProjectPage();
+    await click(within(page).getByRole("tab", { name: "Settings" }));
+    await click(within(page).getByRole("switch", { name: "Share with vault chats" }));
+    await click(icons().getByRole("button", { name: "Chat" }));
+  };
+  fireEvent.change(box(), { target: { value: "Keep going" } });
+  expect(send().disabled).toBe(false);
+  await toggleShare();
+  expect(screen.queryByText(/Codex uses one project folder/)).toBeNull();
+  expect(send().disabled).toBe(false);
+  expect(box().value).toBe("Keep going");
+  expect(opens()).toHaveLength(0);
+  expect(durable.submissions).toHaveLength(0);
+  await toggleShare();
+  expect(box().value).toBe("Keep going");
+  expect(send().disabled).toBe(false);
+  const synchronize = socket.synchronize.bind(socket);
+  vi.spyOn(socket, "synchronize").mockImplementation((id) => {
+    synchronize(id);
+    socket.receive({
+      v: 2,
+      type: "session.synced",
+      session_id: id,
+      generation: GENERATION,
+      request_id: "",
+      seq: 0,
+      data: { mode: "auto", provider: "codex", model: null },
+    });
+  });
+  await click(send());
+  expect(opens()).toHaveLength(1);
+  expect(durable.submissions).toEqual([
+    expect.objectContaining({ session_id: opens()[0]?.session_id, continued: true }),
+  ]);
+  viki.client.close();
 });
 
 test("AC-2: Trust this project lands on the project's Settings tab with its trust button focused", async () => {
@@ -1055,9 +1130,7 @@ test.each([
     const work = await railTab("Work");
     expect(within(work).queryByRole("region", { name: "fix-login" })).toBeNull();
     const files = await railTab("Files");
-    const project = within(files).getByRole("button", { name: "Project" });
-    expect(project.getAttribute("aria-disabled")).toBe("true");
-    expect(project.getAttribute("title")).toBe("This chat has no project.");
+    expect(within(files).queryByRole("button", { name: "Project" })).toBeNull();
   },
   30_000,
 );
@@ -1111,15 +1184,14 @@ test("AC-10: a main-checkout chat's row offers New chat in main checkout; a vaul
   expect(screen.queryByRole("menuitem", { name: /^New chat in/ })).toBeNull();
 });
 
-test("AC-12: a ready worktree's page opens it in VS Code by its id", async () => {
-  const { viki } = mount();
-  const openCode = vi.spyOn(viki.actions, "openCode").mockImplementation(() => {});
+test("AC-12: a ready worktree stays in the window", async () => {
+  const { socket } = mount();
   await settled();
   await openWorktreePage();
   focusSkipsInert();
   await click(screen.getByRole("button", { name: "More" }));
-  await click(screen.getByRole("menuitem", { name: "Open in VS Code" }));
-  expect(openCode).toHaveBeenCalledWith(CODE_ID, "", null, WORKTREE_ID);
+  expect(screen.queryByRole("menuitem", { name: "Open in VS Code" })).toBeNull();
+  expect(socket.sent.some((message) => message.type === "open.code")).toBe(false);
 });
 
 test("AC-12: a Bot copy worktree's page offers no Open in VS Code", async () => {
@@ -1285,10 +1357,10 @@ test("AC-12: a Bot-made worktree page offers no Open in VS Code, even without a 
   expect(await moreItems()).not.toContain("Open in VS Code");
 });
 
-test("AC-12: a trusted project's ready worktree page still offers Open in VS Code", async () => {
+test("AC-12: a trusted project's ready worktree page omits external editors", async () => {
   mount();
   await settled();
-  expect(await moreItems()).toContain("Open in VS Code");
+  expect(await moreItems()).not.toContain("Open in VS Code");
 });
 
 test("AC-10: a removed worktree's chat row offers no New chat in this worktree", async () => {

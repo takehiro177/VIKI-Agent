@@ -20,6 +20,7 @@ import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
+import { chooseFolder } from "../../folderPicker";
 import { appUrl, launchEdge, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
 
@@ -50,8 +51,22 @@ async function openApp(): Promise<Page> {
 
 /** Ctrl+, is the shortcut the app menu's own row documents; using it exercises both. */
 async function openSettings(page: Page): Promise<void> {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
+}
+
+async function saveName(page: Page, value: string): Promise<void> {
+  const row = page.locator('[data-setting-key="identity.display_name"]');
+  const input = row.locator("input");
+  await input.fill(value);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/v2/settings") && response.request().method() === "PATCH",
+  );
+  await input.blur();
+  expect((await saved).status()).toBe(200);
+  await row.getByRole("status").filter({ hasText: "Saved" }).waitFor();
+  expect(await row.getByRole("button", { name: "Reset" }).isEnabled()).toBe(true);
 }
 
 test("settings survive a reload and a stale window is told, not overwritten", async () => {
@@ -59,10 +74,7 @@ test("settings survive a reload and a stale window is told, not overwritten", as
   const first = await openApp();
   await openSettings(first);
 
-  const name = first.locator('[data-setting-key="identity.display_name"] input');
-  await name.fill("Synth User");
-  await name.blur();
-  await waitForText(first, '[data-setting-key="identity.display_name"]', "Set here");
+  await saveName(first, "Synth User");
 
   await first.reload();
   await first.waitForSelector('[data-region="shell"]');
@@ -71,8 +83,7 @@ test("settings survive a reload and a stale window is told, not overwritten", as
     "Synth User",
   );
 
-  // A second window that read the document BEFORE the save above still holds revision N. It
-  // must be told, and must not quietly win.
+  // Both windows read the same revision before the first saves another change.
   const second = await openApp();
   await openSettings(second);
   await second.waitForFunction(
@@ -80,16 +91,7 @@ test("settings survive a reload and a stale window is told, not overwritten", as
       document.querySelector<HTMLInputElement>('[data-setting-key="identity.display_name"] input')
         ?.value === "Synth User",
   );
-  await first.locator('[data-setting-key="identity.display_name"] input').fill("First wins");
-  // Wait for the FIRST window's own PATCH to land before the second window edits, so its
-  // revision bump has already happened and the second window's PATCH is the one that loses.
-  const saved = first.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/v2/settings") && response.request().method() === "PATCH",
-  );
-  await first.locator('[data-setting-key="identity.display_name"] input').blur();
-  expect((await saved).status()).toBe(200);
-  await waitForText(first, '[data-setting-key="identity.display_name"]', "Set here");
+  await saveName(first, "First wins");
 
   await second.locator('[data-setting-key="identity.display_name"] input').fill("Second");
   await second.locator('[data-setting-key="identity.display_name"] input').blur();
@@ -153,10 +155,10 @@ test("locations render and an export lands where it was asked to", async () => {
   mkdirSync(EXPORTS, { recursive: true });
   const page = await openApp();
 
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await page.waitForSelector('[data-region="settings"]');
   await page.keyboard.press("Escape");
-  await page.locator('[data-region="app-menu"]').click();
+  await page.locator(".rail-footer").getByRole("button", { name: "App menu" }).click();
   await page.getByRole("menuitem", { name: /Data locations/ }).click();
   await page.waitForSelector(".data-view");
   await waitForText(page, ".data-view", "Locations");
@@ -170,22 +172,27 @@ test("locations render and an export lands where it was asked to", async () => {
 
   // The destination is a FOLDER (src/viki_agent/app/exports.py names the file itself), and it must be outside
   // every root the app owns or has registered — `EXPORTS` is a sibling of the scratch vault.
-  await page.locator("#export-destination").fill(EXPORTS);
-  await exportPanel.getByRole("button", { name: "Export", exact: true }).click();
-  await page.waitForFunction(
-    (path: string) => document.body.textContent?.includes(path) === true,
+  const destination = exportPanel.locator("#export-destination");
+  expect(await destination.isEditable()).toBe(false);
+  const picked = await chooseFolder(
+    page,
+    exportPanel.getByRole("button", { name: /Browse/ }),
+    server.origin,
     EXPORTS,
   );
+  expect(picked).toMatchObject({ multiple: false, title: "Path" });
+  await expect.poll(() => destination.inputValue()).toBe(EXPORTS);
+  await exportPanel.getByRole("button", { name: "Export", exact: true }).click();
+  await exportPanel.getByText("Export written.", { exact: true }).waitFor();
 
   const written = readdirSync(EXPORTS);
-  expect(written.length).toBeGreaterThan(0);
-  const body = readFileSync(join(EXPORTS, written[0] ?? ""), "utf-8");
-  // The preview is not a promise about a different document: what was shown is what was written.
-  // Asserted unconditionally — a null or empty preview is itself the failure, not a reason to
-  // skip the comparison.
+  expect(written).toHaveLength(1);
+  const file = join(EXPORTS, written[0] ?? "");
+  expect(await exportPanel.locator(".data-export-result dd").first().textContent()).toBe(file);
+  const body = readFileSync(file, "utf-8");
   expect(body).toContain('"generated_at"');
   expect((preview ?? "").trim().length).toBeGreaterThan(40);
-  expect(body).toContain((preview ?? "").trim().slice(0, 40));
+  expect(body).toBe(preview);
 
   await page.close();
 });

@@ -72,6 +72,7 @@ class _Service:
         content: bytes,
         *,
         expected_sha256: str | None,
+        create_folders: bool = False,
         wait_s: float | None = None,
     ) -> PublicationOutcome:
         self.calls.append(

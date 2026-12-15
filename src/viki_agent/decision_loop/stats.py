@@ -4,7 +4,7 @@ calibration read (`learning_rows`), the shadow comparison reads (`shadow_rows`) 
 comparison reads (`trial_rows`); the rows `decision_loop.owner.fill` turns into the Decision
 model's user part (`owner_rows`); and the weekly held-back audit and its launcher nudge
 (`audit`, `review`); the Data page's scoped inventory (`data_summary`) and one stored decision
-with its current item text (`decision_record`).
+with its matching suggestion text (`decision_record`).
 
 A port of the earlier engine's statistics onto `decision_episodes` and `decision_preferences`,
 dropping the `study` and `by_mode` breakdowns the earlier engine kept; `page_parts` fills the
@@ -44,6 +44,7 @@ from viki_agent.decision_loop.contracts import (
     MESSAGE_DRAFTS,
     RETENTION_DAYS,
     DecisionLoopError,
+    ItemBody,
     ItemRecord,
     LookRow,
     sha256_hex,
@@ -76,13 +77,27 @@ class ItemLookup(Protocol):
     def item(self, scope: str, item_key: str) -> ItemRecord | None: ...
 
 
-def _why(agenda: ItemLookup | None, scope: str, item_key: str | None) -> str:
-    """The row's current "why now" text, from its item's sealed body, or "" once it has none:
-    no *agenda* was given, the episode stored no `item_key`, or the item is gone."""
-    if agenda is None or item_key is None:
-        return ""
-    found = agenda.item(scope, item_key)
-    return "" if found is None else found.body.why
+def _episode_body(agenda: ItemLookup | None, scope: str, row: sqlite3.Row) -> ItemBody | None:
+    """Never explain an older decision with newer text from a reused item key."""
+    if agenda is None or not row["item_key"]:
+        return None
+    item = agenda.item(scope, row["item_key"])
+    return item.body if item and item.episode_id == row["episode_id"] else None
+
+
+def _audit_sample(connection: sqlite3.Connection, scope: str, now: datetime) -> list[sqlite3.Row]:
+    """The launcher needs only this sample's feedback, so leave the evidence in the store."""
+    start = week_start(now)
+    lower = _week_midnight(start.date() - timedelta(days=7), now.tzinfo)
+    rows = connection.execute(
+        f"SELECT {','.join(_HELD_BACK_FIELDS)},item_key FROM decision_episodes "
+        "WHERE scope=? AND level='silent' AND timing='now' AND reason NOT IN (?,?,?) "
+        "AND created_at>=? AND created_at<?",
+        (scope, _MUTED_REASON, *_SAVED_REASONS, stamp(lower), stamp(start)),
+    ).fetchall()
+    return sorted(rows, key=lambda row: sha256_hex(f"{scope}|{start.date()}|{row['episode_id']}"))[
+        :AUDIT_SIZE
+    ]
 
 
 def _counts(rows: Sequence[sqlite3.Row]) -> dict[str, int]:
@@ -380,7 +395,7 @@ class DecisionLoopStats:
     def decision_record(
         self, scope: str, episode_id: str, *, agenda: ItemLookup | None = None
     ) -> dict[str, Any] | None:
-        """The scope's stored episode and the current body of its linked item, if present."""
+        """The scope's stored episode and its own suggestion body, if still present."""
         with self._transaction() as connection:
             connection.execute("BEGIN")
             connection.row_factory = sqlite3.Row
@@ -397,7 +412,7 @@ class DecisionLoopStats:
                 "LIMIT 1",
                 (scope, episode_id),
             ).fetchone()
-        item = agenda.item(scope, row["item_key"]) if agenda and row["item_key"] else None
+        body = _episode_body(agenda, scope, row)
         return {
             "id": row["episode_id"],
             "at": row["created_at"],
@@ -405,8 +420,8 @@ class DecisionLoopStats:
             "topic": row["candidate"],
             "level": row["level"],
             "policy": row["policy"],
-            "why": "" if item is None else item.body.why,
-            "evidence": () if item is None else item.body.evidence[:20],
+            "why": "" if body is None else body.why,
+            "evidence": () if body is None else body.evidence[:20],
             "answer": row["feedback"],
             "answer_reason": row["feedback_reason"],
             "answered_at": row["feedback_at"],
@@ -427,7 +442,7 @@ class DecisionLoopStats:
         decision count.
 
         `agenda`, when given, fills each recent or held-back row's `why` from the matching
-        item's current body (see `_why`).
+        episode's body (see `_episode_body`).
         """
         with self._transaction() as connection:
             connection.row_factory = sqlite3.Row
@@ -452,7 +467,7 @@ class DecisionLoopStats:
                     "level": row["level"],
                     "policy": row["policy"],
                     "reason": row["reason"],
-                    "why": _why(agenda, scope, row["item_key"]),
+                    "why": body.why if (body := _episode_body(agenda, scope, row)) else "",
                     "feedback": row["feedback"],
                 }
                 for row in decisions[:MAX_RECENT]
@@ -717,33 +732,44 @@ class DecisionLoopStats:
 
         `agenda`, when given, fills each row's `why` as `page_parts` does.
         """
-        start = week_start(now)
-        lower = _week_midnight(start.date() - timedelta(days=7), now.tzinfo)
         with self._transaction() as connection:
             connection.row_factory = sqlite3.Row
-            rows = connection.execute(
-                f"SELECT {','.join(_HELD_BACK_FIELDS)},item_key FROM decision_episodes "
-                "WHERE scope=? AND level='silent' AND timing='now' AND reason NOT IN (?,?,?) "
-                "AND created_at>=? AND created_at<?",
-                (scope, _MUTED_REASON, *_SAVED_REASONS, stamp(lower), stamp(start)),
-            ).fetchall()
-        ordered = sorted(
-            rows, key=lambda row: sha256_hex(f"{scope}|{start.date()}|{row['episode_id']}")
-        )
-        return [
-            {
-                **{name: row[name] for name in _HELD_BACK_FIELDS},
-                "why": _why(agenda, scope, row["item_key"]),
-            }
-            for row in ordered[:AUDIT_SIZE]
-        ]
+            connection.execute("BEGIN")
+            sample = _audit_sample(connection, scope, now)
+            if not sample:
+                return []
+            ids = [row["episode_id"] for row in sample]
+            places = ",".join("?" for _ in ids)
+            evidence = dict(
+                connection.execute(
+                    "SELECT episode_id,evidence FROM decision_episodes "
+                    f"WHERE scope=? AND episode_id IN ({places})",
+                    (scope, *ids),
+                )
+            )
+        result = []
+        for row in sample:
+            body = _episode_body(agenda, scope, row)
+            context = rules.recorded_context(row["candidate"], evidence[row["episode_id"]])
+            if body:
+                context = " · ".join(filter(None, (body.what, context)))
+            result.append(
+                {
+                    **{name: row[name] for name in _HELD_BACK_FIELDS},
+                    "why": body.why if body else "",
+                    "context": context,
+                }
+            )
+        return result
 
     def review(self, scope: str, now: datetime) -> tuple[bool, int]:
         """Whether this week's audit is due for a look, and how many of its rows still carry no
         feedback: due once that count is positive and `review_seen` was never set or falls
         before this week's start."""
-        count = sum(1 for row in self.audit(scope, now) if row["feedback"] is None)
         with self._transaction() as connection:
+            connection.row_factory = sqlite3.Row
+            sample = _audit_sample(connection, scope, now)
+            count = sum(1 for row in sample if row["feedback"] is None)
             found = connection.execute(
                 "SELECT value FROM decision_preferences WHERE scope=? AND name='review_seen'",
                 (scope,),

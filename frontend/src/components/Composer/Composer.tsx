@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import type { Command, ModelOption } from "../../protocol";
+import type { ChatAgent } from "../../state/chatAgents";
 import { trimTrailingNewlines } from "../../state/editors";
 import type { ExcerptApi, VaultExcerptPart } from "../../state/excerptApi";
 import { DictationStrip, MicButton } from "../../voice/DictationControls";
@@ -60,6 +61,7 @@ interface HandsFreeFinal {
 
 export interface ComposerProps {
   activity?: ComposerActivity;
+  quietWhenIdle?: boolean;
   /** Rendered in `.composer-activity`, in place of the `ActivityOrb`. Omitted, the orb renders
    * as it always has. */
   activityLead?: ReactNode;
@@ -73,6 +75,8 @@ export interface ComposerProps {
   /** The caller admits capture for this editor, independently of its first focus gesture. */
   dictationAllowed?: boolean;
   value?: string;
+  /** Starting text of an uncontrolled editor, available on its very first paint. */
+  defaultValue?: string;
   onEdit?: (text: string, start: number, end: number) => void;
   selection?: { start: number; end: number };
   onSelection?: (start: number, end: number) => void;
@@ -107,6 +111,16 @@ export interface ComposerProps {
   /** Rendered first inside `.composer-actions`, ahead of `mcpControl`. Omitted, nothing renders
    * here. */
   recipient?: ReactNode;
+  suggestions?:
+    | {
+        id: string;
+        activeId: string;
+        menu: ReactNode;
+        onKey(key: string): boolean;
+      }
+    | undefined;
+  /** The ordinary chat's agent chooser, ahead of provider-specific controls. */
+  agentControl?: ReactNode;
   /** Rendered inside `.composer-actions`, ahead of the model chip and after `recipient` (if
    * given) — the MCP servers trigger (McpServersButton) is App's only current use. Omitted, it
    * renders nothing. */
@@ -129,6 +143,9 @@ export interface ComposerProps {
   effort?: string;
   onModel?: (value: string) => void;
   onEffort?: (value: string) => void;
+  /** The selected Codex model's advertised options and default. */
+  modelEfforts?: readonly string[];
+  modelDefaultEffort?: string | null;
   /** The last model/effort pick's own pending/applied/failed state (useModelChoice,
    * modelChoice.ts), passed straight through to the chip's note slot. */
   modelNote?: ChipNote | null;
@@ -140,6 +157,8 @@ export interface ComposerProps {
    * four excerpt props and at least one part. `onSend` still carries the text alone: the parts
    * travel on this prop, and the caller reads them from its own state when it builds the turn. */
   excerpts?: readonly VaultExcerptPart[];
+  /** A pending agent switch keeps the chips removable but has no excerpt recipient. */
+  excerptAgent?: ChatAgent | null;
   onExcerptsChange?: (
     parts: VaultExcerptPart[] | ((current: readonly VaultExcerptPart[]) => VaultExcerptPart[]),
   ) => void;
@@ -208,6 +227,7 @@ function Elapsed({ since }: { since: number }): ReactElement | null {
 
 export function Composer({
   activity,
+  quietWhenIdle,
   activityLead,
   attachmentControl,
   attachmentStrip,
@@ -217,6 +237,7 @@ export function Composer({
   focused = true,
   dictationAllowed = true,
   value,
+  defaultValue = "",
   onEdit,
   selection,
   onSelection,
@@ -234,6 +255,8 @@ export function Composer({
   lastPrompt,
   commands,
   recipient,
+  suggestions,
+  agentControl,
   mcpControl,
   mcpStart,
   accountControl,
@@ -244,9 +267,12 @@ export function Composer({
   effort,
   onModel,
   onEffort,
+  modelEfforts,
+  modelDefaultEffort,
   modelNote,
   blockedReason,
   excerpts,
+  excerptAgent = "claude",
   onExcerptsChange,
   excerptApi,
   excerptWorkspaceId,
@@ -260,7 +286,7 @@ export function Composer({
   };
   const beamRef = useRef<HTMLDivElement>(null);
   const presentation = useActivityPresentation(beamRef);
-  const [localText, setLocalText] = useState("");
+  const [localText, setLocalText] = useState(defaultValue);
   const text = value ?? localText;
   const onEditRef = useRef(onEdit);
   onEditRef.current = onEdit;
@@ -350,9 +376,8 @@ export function Composer({
     if (!handsFreeActiveRef.current) return;
     const heard = trimTrailingNewlines(text);
     const message = bridge.message?.(heard) ?? heard;
-    // The box holds exactly what is sent, as Wrap up's convention does: the draft saved with the
-    // turn is then the box's own text, which clears once the send is accepted. A refusal puts the
-    // words heard back, unless the box was edited meanwhile.
+    // Match the saved draft to the outgoing message so an accepted send clears the box.
+    // On refusal restore the words heard unless the user has edited the box.
     if (message !== heard) {
       editSerial.current += 1;
       setText(message);
@@ -663,7 +688,17 @@ export function Composer({
         focus instanceof Element &&
         slot?.contains(focus) &&
         focus.closest(".draft-recovery, .local-drafts, .draft-conflict");
-      if (followBottom && slot && !panelFocused) slot.scrollTop = slot.scrollHeight;
+      if (followBottom && slot && !panelFocused) {
+        slot.scrollTop = slot.scrollHeight;
+        // A late status row can grow below the focused field after the browser exposed it.
+        // Following the bottom can then scroll the field out of a short pane.
+        if (focus instanceof HTMLElement && slot.contains(focus) && focus.closest(".composer")) {
+          const control = focus.getBoundingClientRect();
+          const clip = slot.getBoundingClientRect();
+          if (control.top < clip.top || control.bottom > clip.bottom)
+            focus.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+        }
+      }
     };
     let width = el.clientWidth;
     let targets = new Set<Element>();
@@ -845,13 +880,26 @@ export function Composer({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    if (
+      suggestions &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !isComposingEvent(event) &&
+      suggestions.onKey(event.key)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     // No `slashMenuOpen` guard here: when the menu is open and wants this key, SlashMenu's own
     // capture-phase listener already stopped it from reaching this handler at all (see the
     // docstring above) — so whatever arrives here is this box's to read, menu or no menu.
     if (event.key === "Enter" && !event.shiftKey) {
       if (isComposingEvent(event)) return; // the IME's own Enter closes its candidate window
       event.preventDefault();
-      void attemptSend();
+      if (!event.repeat) void attemptSend();
       return;
     }
     if (event.key === "Escape") {
@@ -898,6 +946,7 @@ export function Composer({
       {showChips && excerpts && onExcerptsChange && excerptApi && excerptWorkspaceId ? (
         <ExcerptChips
           parts={excerpts}
+          agent={excerptAgent}
           api={excerptApi}
           workspaceId={excerptWorkspaceId}
           onFreshChange={setChipsFresh}
@@ -909,7 +958,7 @@ export function Composer({
           }
         />
       ) : null}
-      {showChips && text.trim() === "" && !hasAttachments ? (
+      {showChips && excerptAgent && text.trim() === "" && !hasAttachments ? (
         <div className="composer-blocked jp" role="status">
           Enter a question or instruction to send an excerpt.
         </div>
@@ -924,6 +973,7 @@ export function Composer({
           Waiting for the send response…
         </div>
       ) : null}
+      {suggestions?.menu}
       {slashMenuOpen && commands && (
         <SlashMenu
           commands={commands}
@@ -939,7 +989,11 @@ export function Composer({
       ) : null}
       {dictationApi ? <DictationStrip view={dictation} controls={dictationControls} /> : null}
       <div
-        className="composer-activity"
+        className={
+          quietWhenIdle && presence.state === "idle"
+            ? "composer-activity sr-only"
+            : "composer-activity"
+        }
         role="status"
         aria-label="Chat activity"
         aria-atomic="true"
@@ -1001,6 +1055,9 @@ export function Composer({
           )}
           <textarea
             ref={textareaRef}
+            aria-autocomplete={suggestions ? "list" : undefined}
+            aria-controls={suggestions?.id}
+            aria-activedescendant={suggestions?.activeId}
             className="composer-box jp"
             rows={1}
             maxLength={maxLength}
@@ -1039,6 +1096,7 @@ export function Composer({
           />
           <div className="composer-actions">
             {recipient}
+            {agentControl}
             {mcpStart && isValidElement<{ start?: McpStart }>(mcpControl)
               ? cloneElement(mcpControl, { start: mcpStart })
               : mcpControl}
@@ -1051,6 +1109,8 @@ export function Composer({
                 running={running}
                 onModel={onModel ?? (() => {})}
                 onEffort={onEffort ?? (() => {})}
+                {...(modelEfforts ? { efforts: modelEfforts } : {})}
+                {...(modelDefaultEffort ? { defaultEffort: modelDefaultEffort } : {})}
                 note={modelNote ?? null}
                 disabledReason={modelDisabledReason}
               />
@@ -1078,7 +1138,7 @@ export function Composer({
                     type="button"
                     className="composer-steer"
                     aria-label="Steer"
-                    title="Sends this now. Claude reads it after its current step."
+                    title="Send this message to the agent working on the current reply."
                     disabled={steerDisabled}
                     onClick={() => void attemptSend()}
                   >

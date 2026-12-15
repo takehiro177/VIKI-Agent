@@ -1,5 +1,6 @@
 """`server.create_app`'s Kanban code-card wiring (AC-9): Start, Publish, Release, the dry run
-(check) and the give-back (unclaim) answer only the window's own token from a listed Origin, take
+(check), the give-back (unclaim) and the delivery to Ops (ops) answer only the window's own token
+from a listed Origin, take
 exactly their bodies and no query, map the services' refusals, run in the worker set shutdown waits
 for, and the card-run watch closes a card session's process (`manager.close`) before its run's end
 is written."""
@@ -71,6 +72,12 @@ def _bodies() -> dict[str, dict[str, Any]]:
         "release": {"ref": REF},
         "check": {"cards": [{"ref": REF, "bot_id": str(uuid.uuid4()), "auto": False}]},
         "unclaim": {"ref": REF, "session_id": str(uuid.uuid4())},
+        "ops": {
+            "ref": REF,
+            "bot_id": str(uuid.uuid4()),
+            "session_id": str(uuid.uuid4()),
+            "ops_key": "d" * 64,
+        },
     }
 
 
@@ -149,6 +156,12 @@ def test_a_missing_key_a_bad_card_or_a_card_count_out_of_bounds_is_invalid_body(
             {"cards": [[REF, card["bot_id"], False]]},
         ],
         "unclaim": [{"ref": REF}, {"session_id": str(uuid.uuid4())}, {"ref": REF, "session_id": 1}],
+        "ops": [
+            {key: value for key, value in _bodies()["ops"].items() if key != missing}
+            for missing in ("ref", "bot_id", "session_id", "ops_key")
+        ]
+        + [{**_bodies()["ops"], "ops_key": value} for value in (7, None, ["a"])]
+        + [{**_bodies()["ops"], "retry": True}],
     }
     built = _build(_folders(tmp_path))
     with running(built) as client:
@@ -325,6 +338,89 @@ def test_unclaim_has_a_limiter_of_its_own_with_the_shared_one_full(
     assert (unclaimed.status_code, unclaimed.json()) == (200, {"unclaimed": True})
 
 
+def test_the_ops_route_claims_with_201_and_refuses_with_fixed_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delivery to Ops answers 201 with the service's `{run_id}`, the body's five values in the
+    service's order; the service's refusals answer 409 with their fixed words; the route is an
+    owner gate."""
+    calls: list[tuple[str, ...]] = []
+    refusals = {"a": "ops_busy", "b": "ops_capped", "c": "ops_given", "e": "owner_stopped"}
+
+    class Recorded(CardLine):
+        async def hand_to_ops(
+            self, vault_id: str, ref: str, bot_id: str, session_id: str, ops_key: str
+        ) -> dict[str, str]:
+            calls.append((vault_id, ref, bot_id, session_id, ops_key))
+            if (code := refusals.get(ops_key[0])) is not None:
+                raise CodeError(code)
+            return {"run_id": "r"}
+
+    monkeypatch.setattr(server, "CardLine", Recorded)
+    built = _build(_folders(tmp_path))
+    body = _bodies()["ops"]
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        url = _url(vault_id, "ops")
+        done = client.post(url, headers=WINDOW, json=body)
+        refused = [
+            client.post(url, headers=WINDOW, json={**body, "ops_key": letter * 64})
+            for letter in refusals
+        ]
+    assert (done.status_code, done.json()) == (201, {"run_id": "r"})
+    assert done.headers["cache-control"] == "no-store"
+    assert calls[0] == (vault_id, *body.values())
+    for reply, (code, message) in zip(
+        refused,
+        [
+            ("ops_busy", "Ops is already working on a card."),
+            ("ops_capped", "Ops has had 6 cards in the last day."),
+            ("ops_given", "Ops already had this card in this state."),
+            ("owner_stopped", "You stopped this card's run, so it waits for you."),
+        ],
+        strict=True,
+    ):
+        _refused(reply, 409, code)
+        assert reply.json()["error"]["message"] == message
+    assert ("POST", "/api/v2/kanban/{vault_id}/ops") in card_line_api.OWNER_GATES
+
+
+def test_ops_shares_the_limiter_of_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While two Starts fill the shared limiter, a delivery to Ops is `overloaded`."""
+    entered = threading.Semaphore(0)
+    release = threading.Event()
+
+    class Blocking(CardLine):
+        async def start(self, *args: Any, **kwargs: Any) -> Any:
+            entered.release()
+            await asyncio.to_thread(release.wait, HANG_GUARD_S)
+
+    monkeypatch.setattr(server, "CardLine", Blocking)
+    built = _build(_folders(tmp_path))
+    bodies = _bodies()
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        starts = [
+            threading.Thread(
+                target=lambda: client.post(
+                    _url(vault_id, "start"), headers=WINDOW, json=bodies["start"]
+                )
+            )
+            for _ in range(card_line_api.MAX_CARD_LINE_REQUESTS)
+        ]
+        for thread in starts:
+            thread.start()
+        try:
+            for _ in starts:
+                assert entered.acquire(timeout=HANG_GUARD_S), "a start never began"
+            delivered = client.post(_url(vault_id, "ops"), headers=WINDOW, json=bodies["ops"])
+        finally:
+            release.set()
+            for thread in starts:
+                thread.join(HANG_GUARD_S)
+    _refused(delivered, card_line_api.STATUS["overloaded"], "overloaded")
+
+
 @pytest.mark.parametrize(
     ("code", "status", "message"),
     [
@@ -377,6 +473,7 @@ def test_start_takes_auto_only_as_exactly_true(
             *,
             auto: bool = False,
             start_key: str | None = None,
+            retry: bool = False,
         ) -> dict[str, Any]:
             calls.append((vault_id, ref, bot_id, session_id, auto))
             return {"run_id": "r", "worktree_id": "w", "branch": BRANCH, "made": True}
@@ -456,6 +553,47 @@ def test_start_and_check_take_an_optional_start_key(
         _refused(reply, 400, "invalid_body")
 
 
+def test_start_takes_an_optional_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`retry: true` reaches the service as `retry=True`, beside `auto` and `start_key` as sent (the
+    service refuses a retry without both); a body without one reaches it with no `retry` at all;
+    any other value is `invalid_body`."""
+    calls: list[dict[str, Any]] = []
+
+    class Recorded(CardLine):
+        async def start(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            calls.append(kwargs)
+            return {"run_id": "r", "worktree_id": "w", "branch": BRANCH, "made": True}
+
+    monkeypatch.setattr(server, "CardLine", Recorded)
+    built = _build(_folders(tmp_path))
+    body = _bodies()["start"]
+    key = "a" * 64
+    with running(built) as client:
+        vault_id = _vault_id(built)
+        url = _url(vault_id, "start")
+        retried = client.post(
+            url, headers=WINDOW, json={**body, "auto": True, "start_key": key, "retry": True}
+        )
+        bare = client.post(url, headers=WINDOW, json={**body, "retry": True})
+        keyed = client.post(url, headers=WINDOW, json={**body, "auto": True, "start_key": key})
+        owner = client.post(url, headers=WINDOW, json=body)
+        bad = [
+            client.post(
+                url, headers=WINDOW, json={**body, "auto": True, "start_key": key, "retry": value}
+            )
+            for value in (False, 1, "true", None, [True])
+        ]
+    assert [reply.status_code for reply in (retried, bare, keyed, owner)] == [201] * 4
+    assert calls == [
+        {"auto": True, "start_key": key, "retry": True},
+        {"retry": True},
+        {"auto": True, "start_key": key},
+        {},
+    ]
+    for reply in bad:
+        _refused(reply, 400, "invalid_body")
+
+
 @pytest.mark.parametrize(
     ("code", "message"),
     [
@@ -470,6 +608,12 @@ def test_start_and_check_take_an_optional_start_key(
             "Start.",
         ),
         ("auto_budget", "This card has started 8 times, so it waits for your Start."),
+        ("retry_early", "This card's run ended less than a minute ago."),
+        ("retry_used", "This card was already tried again once."),
+        ("ops_busy", "Ops is already working on a card."),
+        ("ops_capped", "Ops has had 6 cards in the last day."),
+        ("ops_given", "Ops already had this card in this state."),
+        ("owner_stopped", "You stopped this card's run, so it waits for you."),
     ],
 )
 def test_an_automatic_starts_refusals_answer_409_with_fixed_words(code: str, message: str) -> None:

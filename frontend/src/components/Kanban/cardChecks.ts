@@ -12,7 +12,7 @@
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import { teamRoster } from "../Bots/team";
 import { type CardBody, type CardRead, newestHandoff } from "./kanbanBody";
-import { type KanbanCard, wakeTarget } from "./kanbanCards";
+import { type CardRunView, type KanbanCard, wakeTarget } from "./kanbanCards";
 
 /**
  * SHA-256 hex of `text`'s UTF-8 bytes: the review key, hashed from the
@@ -45,14 +45,14 @@ export interface CardCheckEntry {
 
 type CheckNote = "capped" | "missing" | "no_worker" | null;
 
-interface RunEntry {
+export interface RunEntry {
   bot: BotRow;
   run: BotCardRun;
 }
 
 /** Every Bot's own run for `ref`, this workspace only (a Bot carries at most one per card, so
  * this is at most one entry per Bot). */
-function runsForRef(bots: readonly BotRow[], workspaceId: string, ref: string): RunEntry[] {
+export function runsForRef(bots: readonly BotRow[], workspaceId: string, ref: string): RunEntry[] {
   const out: RunEntry[] = [];
   for (const bot of bots) {
     if (bot.workspace_id !== workspaceId) continue;
@@ -61,6 +61,20 @@ function runsForRef(bots: readonly BotRow[], workspaceId: string, ref: string): 
     }
   }
   return out;
+}
+
+/** W, the card's worker run: the newest entry by `started_at` that is not a thread run, leaving
+ * out the Ops Bot's runs unless the card is owned by `ops` (card protocol "Stopped"). It lives here
+ * because `kanbanCards.ts` importing this file would close a cycle through `wakeTarget`. */
+export function workerRun(
+  card: KanbanCard,
+  entries: readonly RunEntry[],
+  opsBotId: string | null,
+): CardRunView | null {
+  const ownsOps = card.owners.includes("ops");
+  return newestOf(
+    entries.filter(({ bot, run }) => run.kind !== "thread" && (ownsOps || bot.bot_id !== opsBotId)),
+  );
 }
 
 /** The single newest entry by `started_at`, across every kind and Bot, or null when none. */
@@ -142,9 +156,11 @@ function decide(entry: CardCheckEntry, bots: readonly BotRow[], workspaceId: str
   if (fixEntry) return NOTHING;
   if (checkEntry.run.fixes >= 2) return { action: null, note: "capped" };
 
-  const seatBot = teamRoster(bots, workspaceId).seats.find(
-    (s) => s.seat.seat === handoff.seat,
-  )?.bot;
+  // An Ops hand-off is a repair, not the worker's: the fix goes to the card's owner Bot.
+  const seatBot =
+    handoff.seat === "ops"
+      ? undefined
+      : teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === handoff.seat)?.bot;
   const bot = seatBot ?? botOf(wakeTarget(card.owners, bots, workspaceId));
   if (!bot) return { action: null, note: "no_worker" };
   return { action: { kind: "fix", ref: card.ref, reviewKey: key, bot }, note: null };
@@ -168,19 +184,26 @@ export function checkActions({
   return actions;
 }
 
-/** True when the review card's Checker run on its current review key has ended with a counted
- * PASS and no run on the card is live: the window's condition for showing Publish. */
+/** A card's own Check text alone cannot identify a Checker run for this handoff. */
+function currentVerdict(
+  entry: CardCheckEntry,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): CardBody["verdict"] {
+  const { card, read, modifiedS, key } = entry;
+  if (card.status !== "review" || read === null || key === null) return null;
+  const runs = runsForRef(bots, workspaceId, card.ref);
+  if (runs.some((r) => r.run.state === "live")) return null;
+  const check = runs.find((r) => r.run.kind === "check" && r.run.review_key === key);
+  return check ? countedVerdict(check, read, modifiedS) : null;
+}
+
 export function checkPassed(
   entry: CardCheckEntry,
   bots: readonly BotRow[],
   workspaceId: string,
 ): boolean {
-  const { card, read, modifiedS, key } = entry;
-  if (card.status !== "review" || read === null || key === null) return false;
-  const runs = runsForRef(bots, workspaceId, card.ref);
-  if (runs.some((r) => r.run.state === "live")) return false;
-  const check = runs.find((r) => r.run.kind === "check" && r.run.review_key === key);
-  return check !== undefined && countedVerdict(check, read, modifiedS) === "PASS";
+  return currentVerdict(entry, bots, workspaceId) === "PASS";
 }
 
 /** Why a review card with no live or pending action is still waiting, for Kanban's Needs you. */
@@ -190,4 +213,21 @@ export function checkNote(
   workspaceId: string,
 ): CheckNote {
   return decide(entry, bots, workspaceId).note;
+}
+
+/** A potential automatic action is only eligibility. A live run in needsYouSet is the evidence
+ * that a Bot took it, so an eligible but unclaimed card keeps all its owner controls. */
+export function reviewAssessment(
+  entry: CardCheckEntry,
+  bots: readonly BotRow[],
+  workspaceId: string,
+  stale = false,
+) {
+  if (stale || entry.card.status !== "review" || entry.read === null) return null;
+  const { action, note } = decide(entry, bots, workspaceId);
+  return {
+    verdict: currentVerdict(entry, bots, workspaceId),
+    eligible: action?.kind ?? null,
+    note,
+  };
 }

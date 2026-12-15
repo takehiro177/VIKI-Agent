@@ -7,11 +7,10 @@
 
 /** Settings > Diagnostics > About, first line: what the product is. */
 export const PRODUCT_LINE =
-  "VIKI Agent is a productivity app: an AI assistant for your notes, code and tasks. Its replies come from the model you select, through your own Claude Code, and can be wrong.";
+  "VIKI Agent runs Claude Code or Codex in a local window for your notes and code. Replies come from the model you select and can be wrong.";
 
 /** Settings > Diagnostics > About, second line: who makes it. */
-export const NOT_AFFILIATED =
-  "VIKI Agent is independent and is not affiliated with or endorsed by Anthropic.";
+export const NOT_AFFILIATED = "VIKI Agent is independent of Anthropic and OpenAI.";
 
 /** One row of the "Where your data goes" card: a named flow and the fact that describes it. */
 export interface DataFlow {
@@ -23,7 +22,7 @@ export interface DataFlow {
 export const DATA_FLOWS: readonly DataFlow[] = [
   {
     label: "Chats, routines and Bots",
-    fact: "What you send, attach or let a tool read goes to your own Claude Code, which sends it to the selected model provider under your account. Its tools, such as web fetch and MCP servers, can reach other sites under your permission rules.",
+    fact: "The agent you choose sends chat prompts, attachments and tool results to its model provider under your account. Routines and Bots use Claude Code. Claude Code tools such as web fetch and MCP servers can reach other sites under your permission rules.",
   },
   {
     label: "Model connections",
@@ -63,6 +62,6 @@ export const DATA_FLOWS: readonly DataFlow[] = [
   },
   {
     label: "Stored locally",
-    fact: "VIKI Agent's own data and logs, and Claude Code's transcripts, stay on this computer; Claude Code's own settings decide how long it keeps them. Vaults stay in the folders you chose.",
+    fact: "VIKI Agent stores its own data and logs on this computer. Claude Code and Codex each keep their own local chat history. Vaults stay in the folders you chose.",
   },
 ];

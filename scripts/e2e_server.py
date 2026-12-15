@@ -28,6 +28,9 @@ reviewed fixture version; default harness runs retain their read-only existing v
 `--model-connections` also requires scratch mode and a repository fixture. It uses the fixture
 version for ordinary model-connection replays, without the Bot vault bootstrap.
 
+`--codex` adds a scripted stdio app-server to the ordinary scratch vault created by `--bots`.
+Its only HTTP requests are to this server's vault MCP route.
+
 Binds its port itself, as the launcher does, at the top of `main` once the token and flags are
 checked: before the scratch folder is cleared, the config loaded, the store opened or anything
 registered, so an already-taken port refuses with nothing touched instead of starting a lifespan
@@ -120,6 +123,7 @@ from viki_agent.__main__ import (  # noqa: E402
     cli_version,
     vault_skills,
 )
+from viki_agent.app.codex_login import CodexLogin  # noqa: E402
 from viki_agent.app.diagnostics import ProviderChecks, Readiness  # noqa: E402
 from viki_agent.catalog import Catalog  # noqa: E402
 from viki_agent.drivers.claude.driver import DriverConfig  # noqa: E402
@@ -152,6 +156,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.bots_team and not args.bots:
         print("--bots-team needs --bots.", file=sys.stderr)
+        return 2
+    if args.codex and (not args.bots or args.port == config.PORT):
+        print("--codex needs --bots and a scratch port.", file=sys.stderr)
         return 2
     if args.bots and (refusal := _bot_mode_error(args, winproc.scrub_env(os.environ))):
         print(refusal, file=sys.stderr)
@@ -342,6 +349,12 @@ def main(argv: list[str] | None = None) -> int:
         # build_services probes the executable alone, not the harness's fake-script argv.
         # Both consumers need the same reviewed test label; native init fixtures stay untouched.
         readiness.observe_version(FIXTURE_VERSION)
+    if args.codex:
+        # CodexRPC runs "<executable> app-server" from the private data folder, including
+        # account and history probes. Pin the interpreter even if a real CLI is on PATH.
+        os.environ["VIKI_CODEX_CLI"] = sys.executable
+        shutil.copyfile(REPO / "tests" / "fake_codex.py", cfg.data_dir / "app-server")
+        server.PORT = port  # The URL that VaultEditTools gives the scripted client.
     app = server.create_app(
         config=cfg,
         token=token,
@@ -369,6 +382,7 @@ def main(argv: list[str] | None = None) -> int:
         denied_roots=services.denied_roots,
         app_version=_app_version(),
         voice_worker=voice_worker,
+        codex_login=CodexLogin(cfg.data_dir) if args.codex else None,
     )
     # Before the static Mount at "/", which matches everything and would answer these first.
     app.router.routes[:0] = _test_routes(token, opened, written, previews)
@@ -467,6 +481,9 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="with --bots: bootstrap the Start with VIKI template, so the vault holds the team"
         " Kanban pack",
+    )
+    parser.add_argument(
+        "--codex", action="store_true", help="with --bots: use the scripted Codex app-server"
     )
     parser.add_argument(
         "--model-connections",
@@ -844,6 +861,8 @@ def _scratch(
         if resolved != parent.absolute() or not resolved.is_relative_to(root.resolve()):
             raise ValueError("unsafe Bot workspace parent")
     vault, home, data = parent / "vault", root / "home", root / "data"
+    # An inherited provider override takes precedence over HOME during config.load.
+    os.environ.pop("CLAUDE_CONFIG_DIR", None)
     common_env = {
         "VIKI_DATA_DIR": str(data),
         "VIKI_CLAUDE_CLI": sys.executable,

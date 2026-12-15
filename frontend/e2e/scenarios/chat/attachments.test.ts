@@ -5,7 +5,7 @@
  */
 import type { Browser, JSHandle, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { appUrl, launchEdge, waitForText } from "../../harness";
+import { appUrl, launchEdge, TEST_TOKEN, waitForText } from "../../harness";
 import { type Server, startServer } from "../../server";
 
 /**
@@ -191,7 +191,7 @@ test("a .md via the picker offers Insert into message, which inserts its text", 
   await page.close();
 });
 
-test("a Ready chip survives a reload", async () => {
+test("a Ready image survives reload in storage without populating or sending a new chat", async () => {
   const page = await openComposer();
   const saved = page.waitForResponse(
     (response) =>
@@ -204,8 +204,11 @@ test("a Ready chip survives a reload", async () => {
   });
   await waitForText(page, ".attachment-item-status", READY);
   const response = await saved;
-  const draft = (await response.json()) as { key: string; attachments?: readonly unknown[] };
-  expect(draft.attachments).toHaveLength(1);
+  expect(response.status()).toBe(200);
+  const draft = await response.json();
+  expect(draft.attachments).toMatchObject([
+    { name: "kept.png", media_type: "image/png", width: 1, height: 1, source: "picker" },
+  ]);
 
   const reloaded = page.waitForResponse(
     (response) =>
@@ -214,8 +217,22 @@ test("a Ready chip survives a reload", async () => {
   );
   await page.reload();
   await reloaded; // the settings document
-  await page.getByText("Drafts and send history", { exact: true }).click();
-  await page.getByLabel(`Restore text from draft ${draft.key}`, { exact: true }).click();
-  await waitForText(page, ".attachment-item-status", READY);
+  expect(await page.getByLabel("Message", { exact: true }).inputValue()).toBe("");
+  expect(await page.locator(".attachment-item").count()).toBe(0);
+  expect(await page.getByLabel(`Restore text from draft ${draft.key}`).count()).toBe(0);
+  const headers = { authorization: `Bearer ${TEST_TOKEN}` };
+  const stored = await page.request.get(`${server.origin}/api/v2/drafts/${draft.key}`, { headers });
+  expect(stored.status()).toBe(200);
+  const savedDraft = await stored.json();
+  expect(savedDraft).toMatchObject({ text: "", revision: draft.revision });
+  expect(savedDraft.attachments).toEqual(draft.attachments);
+  const image = await page.request.get(
+    `${server.origin}/api/v2/assets/${savedDraft.attachments[0].asset_id}`,
+    { headers },
+  );
+  expect(image.status()).toBe(200);
+  expect(await image.body()).toEqual(fileBuffer(PNG_BASE64));
+  const commands = await page.request.get(`${server.origin}/api/v2/commands`, { headers });
+  expect((await commands.json()).commands).toHaveLength(0);
   await page.close();
 });

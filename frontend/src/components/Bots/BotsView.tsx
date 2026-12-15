@@ -70,8 +70,6 @@ export interface BotsViewProps {
   memoryApi?: Pick<VaultApi, "entries" | "note" | "metadata">;
   onOpenUrl?(url: string): void;
   onAskInMainChat?(bot: BotRow): Promise<void>;
-  /** Hands one memory file to VS Code; the memory viewer offers it only when given. */
-  onOpenInEditor?(ref: string): void;
   /** Reflect and dream runs, their proposals and the auto-learning settings. */
   learningApi?: BotLearningApi;
   learningAuto?: LearningAuto;
@@ -114,7 +112,7 @@ const CHAT_STATUS = {
   transcript_missing:
     "The saved conversation source is unavailable. Start a new conversation to continue.",
   blocked: "The conversation is blocked by its current launch requirements.",
-  unavailable: "Conversation status is unavailable. Refresh Bots to try again.",
+  unavailable: "Conversation status is unavailable.",
 };
 function focus(element: HTMLHeadingElement | null) {
   element?.focus();
@@ -152,7 +150,6 @@ export function BotsView({
   memoryApi,
   onOpenUrl,
   onAskInMainChat,
-  onOpenInEditor,
   learningApi,
   learningAuto,
   routines,
@@ -292,7 +289,7 @@ export function BotsView({
             invalidateAdmission();
             setDetailError({
               scope,
-              text: "Bot details are unavailable. Refresh Bots to try again.",
+              text: "Bot details are unavailable.",
             });
             return;
           }
@@ -433,6 +430,21 @@ export function BotsView({
     onRecheckTeam?.();
     setRefresh((n) => n + 1);
   }
+  // Refresh the list, selected Bot, and Kanban readiness together. A pending confirmation
+  // keeps the revision that its owner saw. Recheck on focus after changes in another window.
+  const refreshVisible = useRef<() => void>(() => {});
+  refreshVisible.current = () => {
+    if (!document.hidden && !pending && !busy && !adding && !memoryPending) reload();
+  };
+  useEffect(() => {
+    const refresh = () => refreshVisible.current();
+    const timer = window.setInterval(refresh, 30_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
   function deskHeading(element: HTMLHeadingElement | null) {
     if (!element || !deskFocus.current) return;
     deskFocus.current = false;
@@ -499,7 +511,7 @@ export function BotsView({
         !BLOCKED_CHAT_STATES.has(currentBot.current?.chatStatus.state ?? "unavailable"))
     )
       return true;
-    setActionError("This Bot changed. Refresh Bots before trying again.");
+    setActionError("This Bot changed. Try again.");
     return false;
   }
   async function create() {
@@ -725,7 +737,7 @@ export function BotsView({
         canOpen={Boolean(client) && !profileError && listing !== null && hasVault}
         blockedReason={
           !client || profileError
-            ? "Profiles could not be loaded. Refresh Bots to try again."
+            ? "Profiles could not be loaded."
             : !listing
               ? (readError ?? "Bots are still loading.")
               : !hasVault
@@ -781,15 +793,16 @@ export function BotsView({
         <h1 className="page-title" id={`${id}-title`} ref={focus} tabIndex={-1}>
           Bots
         </h1>
-        <p className="page-intro">Manage your Bots, profiles, routines and delivery.</p>
         {summary ? <p className="bots-summary">{summary}</p> : null}
         <div className="page-actions">
           <button type="button" className="btn go" onClick={() => leave(() => setCreating(true))}>
             New Bot
           </button>
-          <button type="button" className="btn alt" disabled={busy} onClick={reload}>
-            Refresh Bots
-          </button>
+          {readError || detailError?.scope === scope || profileError ? (
+            <button type="button" className="btn alt" disabled={busy} onClick={reload}>
+              Retry
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn txt"
@@ -846,7 +859,7 @@ export function BotsView({
                 {t("bots.profile.new")}
               </button>
               {profileError ? (
-                <p role="alert">Profiles could not be loaded. Refresh Bots to try again.</p>
+                <p role="alert">Profiles could not be loaded.</p>
               ) : profileRows === null ? (
                 <Loading>Loading profiles…</Loading>
               ) : profileRows.length === 0 ? (
@@ -991,7 +1004,6 @@ export function BotsView({
                   {...(openNote ? { onOpenNote: openNote } : {})}
                   {...(selectedMemoryApi ? { memoryApi: selectedMemoryApi } : {})}
                   {...(selectedMemoryApi ? { runMemoryAction, memoryPending } : {})}
-                  {...(selectedMemoryApi && onOpenInEditor ? { onOpenInEditor } : {})}
                   {...(onOpenUrl ? { onOpenUrl } : {})}
                   {...(learningApi ? { learningApi } : {})}
                   {...(learningAuto ? { learningAuto } : {})}
@@ -1021,7 +1033,7 @@ export function BotsView({
                     bot={selected.bot}
                     onRefresh={reload}
                     {...(verifiedScope !== scope
-                      ? { blocked: "Bot details are unavailable. Refresh Bots to try again." }
+                      ? { blocked: "Bot details are unavailable." }
                       : {})}
                   />
                 </fieldset>

@@ -445,7 +445,7 @@ test.each(["api", "context"] as const)(
   },
 );
 
-test("compact footer previews three Skills and browses all returned exact refs without another read", async () => {
+test("compact footer prioritizes observed activity and browses all returned exact refs without another read", async () => {
   const items = [
     { name: "Same", relative_id: "skills/one/SKILL.md", description: "First" },
     { name: "Same", relative_id: "skills/two/SKILL.md", description: "Second" },
@@ -469,8 +469,7 @@ test("compact footer previews three Skills and browses all returned exact refs w
     <SkillsSummary api={client} contextKey="workspace:1" compact activity={activity} />,
   );
   await act(async () => {});
-  expect(view.container.querySelectorAll(".skills-preview-row")).toHaveLength(3);
-  expect(view.container.querySelector(".skills-preview-row")?.getAttribute("title")).toBe("Same");
+  expect(view.container.querySelector(".skills-preview-row")).toBeNull();
   expect(screen.getByText("Current skill activity")).toBeTruthy();
   expect(view.container.querySelector(".rail-section-body > details > summary")?.textContent).toBe(
     "Skills details",
@@ -506,10 +505,7 @@ test.each([false, true])(
     render(<SkillsSummary api={client} contextKey="workspace:1" compact={compact} />);
     await act(async () => {});
     expect(screen.getByText("Skills returned: 1")).toBeTruthy();
-    expect(
-      (screen.getByRole("button", { name: "Open Skills" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
-    expect(screen.getByText("Skills browser unavailable.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open Skills" })).toBeNull();
     expect(client.sources).toHaveBeenCalledTimes(1);
     expect(client.catalog).toHaveBeenCalledTimes(1);
   },
@@ -675,9 +671,7 @@ test.each(["sources", "catalog", "empty", "pending"] as const)(
     expect(view.container.textContent).not.toContain("Catalog coverage:");
     expect(within(target).queryByRole("list")).toBeNull();
     expect(target.textContent).not.toContain("No skills were returned");
-    expect(
-      (screen.getByRole("button", { name: "Open Skills" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect(screen.queryByRole("button", { name: "Open Skills" })).toBeNull();
     if (stage === "sources" || stage === "catalog")
       expect(within(target).getByRole("alert")).toBeTruthy();
     if (stage !== "catalog") expect(client.catalog).not.toHaveBeenCalled();

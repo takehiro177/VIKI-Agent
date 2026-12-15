@@ -132,6 +132,10 @@
   line-height: 1.5;
 }
 
+.profile-overview :is(h2, p, dt, dd, button) {
+  scroll-margin-block: 4px;
+}
+
 .profile-overview-identity {
   display: flex;
   align-items: flex-start;
@@ -176,6 +180,9 @@
 }
 
 .profile-overview-configuration dd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin: 0;
   color: var(--t0);
   font-size: 13px;
@@ -416,6 +423,8 @@
 
   .profiles-view.bot-settings .profile-overview h2 {
     margin: 0 0 1px;
+    line-height: 1.25;
+    scroll-margin-block: 4px;
   }
 
   .profiles-view.bot-settings .profile-overview p {
@@ -473,4 +482,22 @@
   .profile-summary[aria-current="true"] {
     border-color: Highlight;
   }
+}
+
+.profile-runtime-line,
+.profile-editor .profile-codex-role summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.profile-editor .profile-codex-role summary {
+  cursor: pointer;
+  color: var(--t1);
+}
+.profile-codex-role p {
+  color: var(--t2);
+  margin-block: 8px;
+}
+.profile-overview dd .agent-icon {
+  vertical-align: text-bottom;
 }

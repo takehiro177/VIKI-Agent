@@ -287,15 +287,15 @@ describe("closedResult", () => {
   });
 
   test("verdict words when nothing was sent back", () => {
-    expect(closedResult({ read: read("PASS"), fixes: 0 })).toBe("Checker passed");
-    expect(closedResult({ read: read("FAIL"), fixes: null })).toBe("Checker failed");
+    expect(closedResult({ read: read("PASS"), fixes: 0 })).toBe("Card reports PASS");
+    expect(closedResult({ read: read("FAIL"), fixes: null })).toBe("Card reports FAIL");
     expect(closedResult({ read: read(null), fixes: null })).toBe("");
   });
 
   test("PR words join with a dot, without arrows", () => {
     const merged = wt(withPull("w1", { state: "MERGED", number: 38 }));
     expect(closedResult({ read: read("PASS"), fixes: null, worktree: merged })).toBe(
-      "Checker passed · #38 merged",
+      "Card reports PASS · #38 merged",
     );
     expect(closedResult({ read: null, fixes: 2, worktree: merged })).toBe(
       "Sent back twice · #38 merged",
@@ -306,7 +306,7 @@ describe("closedResult", () => {
   test("no PR words for none, unknown or a missing worktree", () => {
     const none = wt({ worktree_id: "w1", pull: null, others: [], head_matches: true });
     expect(closedResult({ read: read("PASS"), fixes: null, worktree: none })).toBe(
-      "Checker passed",
+      "Card reports PASS",
     );
     expect(closedResult({ read: null, fixes: null, worktree: none })).toBe("");
     expect(closedResult({ read: null, fixes: null, worktree: wt() })).toBe("");

@@ -382,9 +382,10 @@ describe("ConnectorsTab reading", () => {
     expect(screen.getByText("This chat uses no MCP servers.")).toBeTruthy();
   });
 
-  test("without an inventory api there is no MCP section, but the skills slot renders", () => {
+  test("an unavailable inventory is distinct from no MCP servers and does not hide skills", () => {
     render(tab({}));
-    expect(screen.queryByText("MCP servers")).toBeNull();
+    expect(screen.getByText("MCP servers")).toBeTruthy();
+    expect(screen.getByText(/Server information is unavailable/)).toBeTruthy();
     expect(screen.getByText("skills-slot")).toBeTruthy();
   });
 
@@ -597,4 +598,46 @@ describe("ConnectorsTab for a Bot's chat", () => {
     expect(statusOf("alpha").textContent).toBe("Off");
     expect(get).toHaveBeenCalledTimes(1);
   });
+});
+
+test("Codex shows this thread's enabled skills and expandable MCP tools independently", async () => {
+  const get = vi.fn(async () => ({
+    ...inventory([{ ...server("Notes"), tools: ["edit_note"] }]),
+    skills: ["daily", "inbox"],
+    skill_details: {
+      partial: false,
+      rows: [{ name: "inbox", scope: "repo", description: "Sort captures" }],
+    },
+  }));
+  render(
+    <ConnectorsTab
+      active
+      codex
+      inventoryApi={{ get }}
+      subject={CHAT}
+      skills={<span>Claude catalog</span>}
+    />,
+  );
+  expect(await screen.findByText("daily")).toBeTruthy();
+  expect(screen.queryByText("Claude catalog")).toBeNull();
+  expect(screen.queryByText("$")).toBeNull();
+  expect(screen.getByText("Skills returned: 2")).toBeTruthy();
+  fireEvent.click(screen.getByText("Browse Skills (2)"));
+  const search = screen.getByRole("searchbox", { name: "Search Skills" });
+  fireEvent.change(search, { target: { value: "CAPTURES" } });
+  expect(screen.queryByText("daily")).toBeNull();
+  expect(screen.getByText("Sort captures")).toBeTruthy();
+  expect(screen.getByText("Source: Codex · repo")).toBeTruthy();
+  expect(get).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText("Notes"));
+  expect(screen.getByText("edit_note").closest("details")?.open).toBe(true);
+});
+test("a failed MCP read does not hide a reported skill list", async () => {
+  const get = vi.fn(async () => ({
+    ...inventory(null, { mcp_servers: "timeout" }),
+    skills: ["daily"],
+  }));
+  render(<ConnectorsTab active codex inventoryApi={{ get }} subject={CHAT} skills={null} />);
+  expect(await screen.findByText("daily")).toBeTruthy();
+  expect(screen.getByText(/Could not read/)).toBeTruthy();
 });

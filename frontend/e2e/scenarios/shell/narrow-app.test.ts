@@ -19,7 +19,7 @@
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { SettingsView } from "../../../src/clients/app/shellApi";
-import { appUrl, launchEdge, send, waitForCount } from "../../harness";
+import { appUrl, launchEdge, send, stableLayout, waitForCount } from "../../harness";
 import { type Server, startServer } from "../../server";
 import { newSidebarSession } from "../../sidebar-navigation";
 
@@ -41,6 +41,7 @@ interface Size {
   height: number;
   deviceScaleFactor?: number;
   fontScale?: number;
+  agentMenu?: boolean;
 }
 
 async function open(size: Size): Promise<Page> {
@@ -51,6 +52,18 @@ async function open(size: Size): Promise<Page> {
     viewport: { width, height },
     ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
   });
+  if (size.agentMenu) {
+    // The scratch server omits Codex. Show the ordinary agent menu and keep the scripted
+    // Claude as the chosen agent, so the controls match the desktop window.
+    await page.route(`${server.origin}/api/v2/capabilities`, async (route) => {
+      const response = await route.fetch();
+      const caps = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...caps, features: { ...caps.features, codex: true } },
+      });
+    });
+  }
   // The App applies `accessibility.font_scale` from its own settings read, a frame or more after
   // the response, so a scale written onto the root by hand gets written back. The
   // read answers with the wanted scale instead, and the wait below holds only once it is applied.
@@ -92,12 +105,39 @@ async function open(size: Size): Promise<Page> {
   });
   // These are first-turn cases; a previous viewport may have saved a chat in layout.panes.
   // The explicit action owns the selection and prevents a late settings adoption retargeting it.
-  await newSidebarSession(page);
-  await page.waitForFunction(
-    () => document.querySelector(".draft-status")?.textContent === "Draft saved",
+  const ready = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" && response.url().includes("/api/v2/drafts/"),
   );
+  await newSidebarSession(page);
+  expect((await ready).status()).toBe(200);
+  await page.getByLabel("Message", { exact: true }).waitFor();
+  expect(await page.locator(".draft-status").count()).toBe(0);
   return page;
 }
+
+test("the agent selector leaves room to write at desktop widths", async () => {
+  const page = await open({ width: 800, height: 900, agentMenu: true });
+  try {
+    await page.locator(".agent-chip").waitFor();
+    const checkField = async (width: number) => {
+      await page.setViewportSize({ width, height: 900 });
+      await stableLayout(page, [".composer", ".composer-box", ".composer-actions"]);
+      await expectInsideComposer(page, ".composer-box");
+      await expectInsideComposer(page, ".agent-chip");
+      expect((await box(page, ".composer-box")).width).toBeGreaterThanOrEqual(120);
+    };
+    await checkField(800);
+    await send(page, "hello");
+    await page.locator(".composer-stop").waitFor();
+    await checkField(1000);
+    await page.getByLabel("Stop").click();
+    await waitForCount(page, ".composer-stop", 0);
+    await checkField(900);
+  } finally {
+    await page.close();
+  }
+});
 
 async function box(page: Page, selector: string) {
   const found = await page.locator(selector).first().boundingBox();

@@ -14,6 +14,7 @@ import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
 import type { LiveNowState } from "../../state/liveNow";
 import type { SessionGroup } from "../../state/rows";
 import { rowTitle, timeLabel } from "../../state/rows";
+import { AgentIcon } from "../AgentMark/AgentMark";
 import { CHAT_DRAG_TYPE } from "../Panes/paneDrop";
 import { RootLabel } from "../RootLabel/RootLabel";
 import { OrganizedSessionMenu } from "./OrganizedSessionMenu";
@@ -24,7 +25,6 @@ import { StateMark } from "./StateMark";
 
 export interface SessionRowMenu {
   onFork: (sessionId: string) => void;
-  onOpenTranscript: (sessionId: string) => void;
   onCloseSession: (sessionId: string) => void;
 }
 
@@ -258,6 +258,8 @@ export function SessionList({
         role="button"
         tabIndex={0}
         data-session-id={id}
+        title={rowTitle(session)}
+        aria-description={session.provider === "codex" ? "Codex" : "Claude Code"}
         data-unread={unread || undefined}
         draggable={dragRows || undefined}
         onDragStart={
@@ -283,6 +285,13 @@ export function SessionList({
             aria-label={`${SESSION_COLOR_LABELS[color]} color label`}
           />
         ) : null}
+        <span
+          className="session-provider"
+          aria-hidden="true"
+          title={session.provider === "codex" ? "Codex" : "Claude Code"}
+        >
+          <AgentIcon agent={session.provider === "codex" ? "codex" : "claude"} size={14} />
+        </span>
         {started ? (
           <span className="t jp sess-title-chip">
             <span className="t-label">{rowTitle(session)}</span>
@@ -326,8 +335,11 @@ export function SessionList({
                 {...(newChatHere ? { newChatHere } : {})}
                 {...(live && menu
                   ? {
-                      onFork: () => menu.onFork(id),
-                      onOpenTranscript: () => menu.onOpenTranscript(id),
+                      ...(session.provider === "codex"
+                        ? {}
+                        : {
+                            onFork: () => menu.onFork(id),
+                          }),
                       onClose: () => menu.onCloseSession(id),
                     }
                   : {})}
@@ -375,8 +387,11 @@ export function SessionList({
           // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard reaches the items themselves
           <div onClick={(event) => event.stopPropagation()}>
             <RowMenu
-              onFork={() => act(id, menu.onFork)}
-              onOpenTranscript={() => act(id, menu.onOpenTranscript)}
+              {...(session.provider === "codex"
+                ? {}
+                : {
+                    onFork: () => act(id, menu.onFork),
+                  })}
               onClose={() => act(id, menu.onCloseSession)}
               archived={archived}
               // exactOptionalPropertyTypes: omit the key entirely rather than pass `undefined`.

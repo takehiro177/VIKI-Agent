@@ -11,8 +11,7 @@ from tests.persistence.test_storage import (
     _after_step_46,
     _after_step_48,
     _after_step_49,
-    _after_step_50,
-    _after_step_52,
+    _after_steps_50_to_54,
     _downgrade_bot_code,
 )
 from tests.persistence.test_storage_bot_memory import version_36
@@ -51,11 +50,11 @@ def test_upgrade_from_36_keeps_all_rows_and_a_verified_backup(tmp_path: Path) ->
     with contextlib.closing(sqlite3.connect(path)) as sql:
         before = _every_row(sql)
     migrated = AppState(tmp_path / "state.json", Prefs())
-    assert storage.SCHEMA_VERSION == 52
+    assert storage.SCHEMA_VERSION == 54
     with migrated.store._connection() as sql:
-        assert sql.execute("PRAGMA user_version").fetchone() == (52,)
-        assert _every_row(sql) == _after_step_52(
-            _after_step_50(_after_step_49(_after_step_48(_after_step_46(before))))
+        assert sql.execute("PRAGMA user_version").fetchone() == (54,)
+        assert _every_row(sql) == _after_steps_50_to_54(
+            _after_step_49(_after_step_48(_after_step_46(before)))
         )
     (memory_backup,) = tmp_path.glob("app.sqlite3.v37-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(memory_backup)) as sql:
@@ -89,9 +88,9 @@ def test_upgrade_from_37_keeps_bot_memory_binding_and_verified_backup(rig) -> No
         sql.commit()
     migrated = AppState(state.database_path.parent / "state.json", Prefs())
     with migrated.store._connection() as sql:
-        assert sql.execute("PRAGMA user_version").fetchone() == (52,)
-        assert _every_row(sql) == _after_step_52(
-            _after_step_50(_after_step_49(_after_step_48(_after_step_46(before))))
+        assert sql.execute("PRAGMA user_version").fetchone() == (54,)
+        assert _every_row(sql) == _after_steps_50_to_54(
+            _after_step_49(_after_step_48(_after_step_46(before)))
         )
         assert sql.execute("SELECT * FROM session_bot_memory").fetchall() == [(session_id, owner)]
     (backup,) = state.database_path.parent.glob("app.sqlite3.v37-backup-*.sqlite3")

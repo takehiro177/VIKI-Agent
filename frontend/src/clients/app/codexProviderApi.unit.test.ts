@@ -1,0 +1,78 @@
+import { expect, test, vi } from "vitest";
+import { createCodexProviderApi } from "./codexProviderApi";
+
+test("Codex status and native sign-in use separate authenticated calls", async () => {
+  const status = {
+    state: "ready",
+    version: "0.166.0",
+    models: [
+      {
+        value: "gpt-a",
+        label: "GPT A",
+        description: "",
+        reasoning_efforts: ["low", "medium"],
+        default_reasoning_effort: "medium",
+        is_default: true,
+      },
+    ],
+    login_pending: false,
+    login_failed: true,
+  };
+  const fetchImpl = vi.fn<typeof fetch>();
+  fetchImpl.mockResolvedValueOnce(Response.json(status));
+  fetchImpl.mockResolvedValueOnce(Response.json({ opened: true }));
+  fetchImpl.mockResolvedValueOnce(Response.json({ cancelled: true }));
+  const api = createCodexProviderApi("launch-token", fetchImpl);
+  expect(await api.status()).toEqual(status);
+  await api.startLogin();
+  await api.cancelLogin();
+  expect(
+    fetchImpl.mock.calls.map(([path, options]) => [path, options?.method, options?.headers]),
+  ).toEqual([
+    ["/api/v2/provider/codex", "GET", { authorization: "Bearer launch-token" }],
+    ["/api/v2/provider/codex/login", "POST", { authorization: "Bearer launch-token" }],
+    ["/api/v2/provider/codex/login", "DELETE", { authorization: "Bearer launch-token" }],
+  ]);
+});
+
+test("Codex status refuses malformed catalogs and exposes no server error details", async () => {
+  const fetchImpl = vi.fn<typeof fetch>();
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({ state: "ready", models: [], login_pending: false, login_failed: "detail" }),
+  );
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({ state: "ready", models: [{}], login_pending: false }),
+  );
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({ error: { message: "native detail" } }, { status: 409 }),
+  );
+  const api = createCodexProviderApi("launch-token", fetchImpl);
+  await expect(api.status()).rejects.toThrow("codex_invalid_response");
+  await expect(api.status()).rejects.toThrow("codex_invalid_response");
+  await expect(api.startLogin()).rejects.toThrow("codex_unavailable");
+});
+
+test("Codex window readings preserve zero and represent unavailable data explicitly", async () => {
+  const fetchImpl = vi.fn<typeof fetch>();
+  const api = createCodexProviderApi("launch-token", fetchImpl);
+  const five_hour_limit = { used_percent: 28, resets_at: 1797752400 };
+  const weekly_limit = { used_percent: 0, resets_at: null };
+  fetchImpl.mockResolvedValueOnce(Response.json({ five_hour_limit, weekly_limit }));
+  fetchImpl.mockResolvedValueOnce(Response.json({ five_hour_limit: null, weekly_limit }));
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({
+      five_hour_limit,
+      weekly_limit: { used_percent: false, resets_at: 1797752400 },
+    }),
+  );
+  expect(await api.limits()).toEqual({ five_hour_limit, weekly_limit });
+  expect(await api.limits()).toEqual({ five_hour_limit: null, weekly_limit });
+  await expect(api.limits()).rejects.toThrow("codex_invalid_response");
+  expect(fetchImpl.mock.calls[0]).toEqual([
+    "/api/v2/provider/codex/limits",
+    expect.objectContaining({
+      method: "GET",
+      headers: { authorization: "Bearer launch-token" },
+    }),
+  ]);
+});

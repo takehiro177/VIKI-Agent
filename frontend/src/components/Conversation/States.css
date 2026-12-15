@@ -42,22 +42,6 @@
   container-type: normal;
 }
 
-/* Only the app wordmark uses the surrounding conversation's width. */
-.empty-interactive > .empty-brand {
-  width: max(100%, calc(100cqi - 80px));
-  max-width: none;
-}
-
-.empty-interactive > .empty-brand > .empty-wordmark {
-  font-size: clamp(20px, calc(12.5cqi - 12px), 168px);
-}
-
-.empty-title {
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--t0);
-}
-
 .empty-sub {
   font-size: 14px;
   color: var(--t3);
@@ -70,8 +54,15 @@
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  margin-top: 8px;
+  margin-bottom: 8px;
+  order: -1;
   text-align: center;
+}
+
+/* Let the wordmark use the surrounding conversation's width. */
+.empty-interactive > .empty-brand {
+  width: max(100%, calc(100cqi - 80px));
+  max-width: none;
 }
 
 .empty:has(> .empty-brand > .empty-brand-face) > .empty-brand {
@@ -100,12 +91,8 @@
   line-height: 1;
 }
 
-.empty-acronym {
-  max-width: 100%;
-  font-size: clamp(12px, 2cqi, 18px);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  color: var(--t3);
+.empty-interactive > .empty-brand > .empty-wordmark {
+  font-size: clamp(20px, calc(12.5cqi - 12px), 168px);
 }
 
 .empty-brand-face {

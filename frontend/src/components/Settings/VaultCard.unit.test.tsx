@@ -166,7 +166,7 @@ test("Change vault… opens then selects", async () => {
     </FolderPickerProvider>,
   );
   // Wait for the picker status read to settle so Change vault… takes the picker branch.
-  await screen.findByRole("button", { name: "Type a path instead" });
+  await screen.findByRole("button", { name: "Change vault…" });
   fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
   await waitFor(() => expect(api.calls.some((c) => c.method === "selectWorkspace")).toBe(true));
   expect(api.calls.find((c) => c.method === "pickFolders")?.args).toEqual([
@@ -177,7 +177,7 @@ test("Change vault… opens then selects", async () => {
   expect(api.calls.find((c) => c.method === "selectWorkspace")?.args[1]).toBe(FAKE_WORKSPACE_ID);
 });
 
-test('Change vault… falls back to onCommand("workspace.open") when no picker is available', () => {
+test("Change vault… never falls back to typed input", () => {
   const api = fakeShellApi();
   const command = vi.fn();
   render(
@@ -192,33 +192,11 @@ test('Change vault… falls back to onCommand("workspace.open") when no picker i
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
-  expect(command).toHaveBeenCalledWith("workspace.open");
+  expect(command).not.toHaveBeenCalled();
   expect(api.calls.some((c) => c.method === "openVault")).toBe(false);
 });
 
-test('Type a path instead only appears with a picker, and calls onCommand("workspace.open")', async () => {
-  const api = fakeShellApi({ picker: { available: true, multiple: false, reason: null } });
-  const command = vi.fn();
-  render(
-    <FolderPickerProvider api={api}>
-      <VaultCard
-        api={api}
-        store={fakeStore()}
-        snapshot={snapshotFixture(
-          capabilitiesFixture({ workspace: { chat_only: true } }),
-          listingFixture([]),
-        )}
-        onCommand={command}
-      />
-    </FolderPickerProvider>,
-  );
-  expect(screen.queryByRole("button", { name: "Type a path instead" })).toBeNull();
-  const button = await screen.findByRole("button", { name: "Type a path instead" });
-  fireEvent.click(button);
-  expect(command).toHaveBeenCalledWith("workspace.open");
-});
-
-test("Change vault…, New vault… and Details render before Type a path instead (primary actions first)", async () => {
+test("the native dialog is the only folder selection action", async () => {
   const api = fakeShellApi({ picker: { available: true, multiple: false, reason: null } });
   render(
     <FolderPickerProvider api={api}>
@@ -233,9 +211,9 @@ test("Change vault…, New vault… and Details render before Type a path instea
       />
     </FolderPickerProvider>,
   );
-  await screen.findByRole("button", { name: "Type a path instead" });
+  await screen.findByRole("button", { name: "Change vault…" });
   const order = screen.getAllByRole("button").map((button) => button.textContent);
-  expect(order).toEqual(["Change vault…", "New vault…", "Details", "Type a path instead"]);
+  expect(order).toEqual(["Change vault…", "New vault…", "Details"]);
 });
 
 test("New vault… calls onCommand", () => {
@@ -356,7 +334,7 @@ test("applying a policy change from Details calls onChanged, which refreshes wor
   await waitFor(() => expect(store.refreshWorkspaces).toHaveBeenCalled());
 });
 
-test("shows vault.next_launch with the selected row's name when a restart is pending", () => {
+test("does not tell the owner to restart manually", () => {
   const selected = workspaceFixture({ workspace_id: FAKE_WORKSPACE_ID, name: "Next vault" });
   const listing = { ...listingFixture([selected]), selected_id: FAKE_WORKSPACE_ID };
   const capabilities = capabilitiesFixture({
@@ -370,9 +348,7 @@ test("shows vault.next_launch with the selected row's name when a restart is pen
       onCommand={onCommand}
     />,
   );
-  expect(
-    screen.getByText("Selected for next launch: Next vault. Restart VIKI Agent to switch."),
-  ).toBeTruthy();
+  expect(screen.queryByText(/Restart VIKI Agent/)).toBeNull();
 });
 
 test("shows the already-active message when Change vault… re-selects the active vault", async () => {
@@ -411,7 +387,7 @@ test("shows the already-active message when Change vault… re-selects the activ
       />
     </FolderPickerProvider>,
   );
-  await screen.findByRole("button", { name: "Type a path instead" });
+  await screen.findByRole("button", { name: "Change vault…" });
   fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
   await waitFor(() => expect(screen.getByText("This vault is already in use.")).toBeTruthy());
 });
@@ -467,7 +443,7 @@ test("Change vault…'s select 409 shows the checklist, gates Use this folder, a
       />
     </FolderPickerProvider>,
   );
-  await screen.findByRole("button", { name: "Type a path instead" });
+  await screen.findByRole("button", { name: "Change vault…" });
   fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
 
   const use = await screen.findByRole("button", { name: "Use this folder" });
@@ -537,7 +513,7 @@ test("Change vault…'s select 409 carries the union across two rounds, so a new
       />
     </FolderPickerProvider>,
   );
-  await screen.findByRole("button", { name: "Type a path instead" });
+  await screen.findByRole("button", { name: "Change vault…" });
   fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
 
   const firstUse = await screen.findByRole("button", { name: "Use this folder" });
@@ -580,7 +556,7 @@ test("a failed openVault during Change vault… shows the refusal via errorText"
       />
     </FolderPickerProvider>,
   );
-  await screen.findByRole("button", { name: "Type a path instead" });
+  await screen.findByRole("button", { name: "Change vault…" });
   fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
   await waitFor(() =>
     expect(screen.getByRole("alert").textContent).toBe("The operation could not be completed."),

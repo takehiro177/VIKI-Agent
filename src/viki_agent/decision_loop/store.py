@@ -54,7 +54,7 @@ from viki_agent.decision_loop.contracts import (
     canonical_json,
     sha256_hex,
 )
-from viki_agent.decision_loop.rules import POLICY_VERSION, Prefs, evidence_key
+from viki_agent.decision_loop.rules import POLICY_VERSION, Prefs, evidence_key, recorded_context
 from viki_agent.protection import ProtectionError
 from viki_agent.storage import SessionStore, StateError
 
@@ -1072,7 +1072,7 @@ class DecisionLoopStore:
                 page_where += " AND (created_at,episode_id)<(?,?)"
                 page_values.extend(cursor)
             rows = connection.execute(
-                "SELECT episode_id,created_at,entry,candidate,level,policy,feedback,"
+                "SELECT episode_id,created_at,entry,candidate,level,policy,feedback,evidence,"
                 f"{_OPEN_SUGGESTION} FROM decision_episodes WHERE {page_where} "
                 "ORDER BY created_at DESC,episode_id DESC LIMIT ?",
                 (scope, *page_values, limit + 1),
@@ -1091,9 +1091,10 @@ class DecisionLoopStore:
                     "level": level,
                     "policy": policy,
                     "answer": feedback,
+                    "context": recorded_context(candidate, raw),
                     "kept": "open_suggestion" if kept else None,
                 }
-                for episode_id, at, entry, candidate, level, policy, feedback, kept in rows
+                for episode_id, at, entry, candidate, level, policy, feedback, raw, kept in rows
             ],
             "next": {"at": rows[-1][1], "id": rows[-1][0]} if more else None,
         }

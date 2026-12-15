@@ -35,6 +35,47 @@ from viki_agent.session import now_iso
 _EXTRAS = [str(uuid.UUID(int=index)) for index in range(10, 17)]
 
 
+def test_continuation_copies_unchanged_pins_but_never_accepts_paths(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    extra = trusted(rig.workspaces, folder)
+    project = rig.workspaces.get(extra, kind="code")
+    row = {
+        "session_id": SESSION,
+        "workspace_id": rig.workspace_id,
+        "worktree_id": None,
+        "display_root": rig.workspace().root.display,
+        "created_at": now_iso(),
+        "additional_roots": [
+            {
+                "workspace_id": extra,
+                "display_root": project.root.display,
+                "physical_id": project.root.physical_id,
+            }
+        ],
+    }
+    rig.store.put_session_root(row)
+    target = str(uuid.uuid4())
+    with TestClient(rig.app()) as client:
+        request = {"session_id": target, "copy_from": SESSION}
+        _refused(post(client, ROOTS, {**request, "path": str(folder)}), 400, "invalid_body")
+        copied = _no_store(post(client, ROOTS, request), 201)["root"]
+        assert copied["additional_workspace_ids"] == [extra]
+        assert copied["session_id"] == target
+        saved = rig.store.get_session_root(target)
+        assert saved is not None and saved["additional_roots"] == row["additional_roots"]
+        folder.rename(tmp_path / "old-shared")
+        folder.mkdir()
+        changed = str(uuid.uuid4())
+        _refused(
+            post(client, ROOTS, {"session_id": changed, "copy_from": SESSION}),
+            409,
+            "root_unavailable",
+        )
+        assert rig.store.get_session_root(changed) is None
+
+
 def test_a_stored_multi_root_resumes_and_keeps_the_final_wire_budget(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     extras = []

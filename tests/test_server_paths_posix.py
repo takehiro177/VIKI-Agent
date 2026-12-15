@@ -1,4 +1,4 @@
-"""Server, export, artifact and redaction paths: POSIX spellings, and the home-path redaction
+"""Export, artifact and redaction paths: POSIX spellings, and the home-path redaction
 that applies on every OS."""
 
 from __future__ import annotations
@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from viki_agent import server
 from viki_agent.app.diagnostics import redact
 from viki_agent.app.exports import denied_destination
 from viki_agent.conversations.artifacts import _workspace_path
@@ -31,16 +30,6 @@ def test_redact_generalizes_a_posix_home_on_every_os(text: str, expected: str) -
     redacted, count = redact(text, roots=())
     assert redacted == expected
     assert count == (text != expected)
-
-
-@posix_only
-def test_vault_target_reads_a_backslash_as_a_separator(tmp_path: Path) -> None:
-    assert sys.platform != "win32"
-    note = tmp_path / "30-knowledge" / "x.md"
-    note.parent.mkdir()
-    note.write_text("x", encoding="utf-8")
-    assert server._vault_target(tmp_path, "30-knowledge\\x.md") == note.resolve()
-    assert server._vault_target(tmp_path, "30-knowledge\\..\\..\\x.md") is None
 
 
 @posix_only

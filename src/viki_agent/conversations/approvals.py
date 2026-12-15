@@ -305,6 +305,13 @@ def _document(choice: Choice, request: dict[str, Any]) -> bytes:
     """
     if not isinstance(request, dict):
         raise ApprovalError("invalid_input")
+    # Keep the choice and target. Note text, commands and diffs are only for live review.
+    live_only = {"vault_edit", "host_command", "file_change"}
+    if isinstance(data := request.get("data"), dict) and data.keys() & live_only:
+        request = {
+            **request,
+            "data": {k: v for k, v in data.items() if k not in live_only},
+        }
     try:
         chosen = _blocks(_canonical(choice_to_json(choice)))
         document = _blocks(b'{"choice":' + chosen + b',"request":' + _canonical(request) + b"}")

@@ -6,6 +6,7 @@ import "./styles/base.css";
 import { App } from "./App";
 import { createRest } from "./api";
 import { createAgentChangesApi } from "./clients/app/agentChangesApi";
+import { createCodexProviderApi } from "./clients/app/codexProviderApi";
 import {
   createModelConnectionsApi,
   ModelConnectionsContext,
@@ -129,6 +130,7 @@ const pullsApi = createPullsApi(token);
 const previewsApi = createPreviewsApi(token);
 const storageApi = createStorageApi(token);
 const providerLoginApi = createProviderLoginApi(token);
+const codexProviderApi = createCodexProviderApi(token);
 const agentChangesApi = createAgentChangesApi(token);
 const modelConnectionsApi = createModelConnectionsApi(token);
 const decisionApi = createDecisionLoopApi(token);
@@ -212,6 +214,7 @@ createRoot(root).render(
                   previewsApi={previewsApi}
                   storageApi={storageApi}
                   providerLoginApi={providerLoginApi}
+                  codexProviderApi={codexProviderApi}
                   agentChangesApi={agentChangesApi}
                   decisionApi={decisionApi}
                   messagingApi={messagingApi}

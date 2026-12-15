@@ -146,11 +146,28 @@ export function validateAttachmentFiles(
   return null;
 }
 
-/** A `.txt`, `.md` or `.markdown` file at most this large can be offered as a text insert
- * instead of an attachment. */
+/** Upper limit for plain text read directly in the message editor. */
 export const MAX_TEXT_INSERT_BYTES = 100 * 1024;
 
-const TEXT_INSERT_EXTENSIONS = [".txt", ".md", ".markdown"];
+export const TEXT_INSERT_EXTENSIONS = [
+  ".txt",
+  ".md",
+  ".markdown",
+  ".csv",
+  ".tsv",
+  ".json",
+  ".yaml",
+  ".yml",
+  ".log",
+  ".xml",
+  ".html",
+  ".rst",
+];
+export const DOCUMENT_EXTENSIONS = [".pdf", ".docx", ".pptx"];
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+export function isDocument(name: string): boolean {
+  return DOCUMENT_EXTENSIONS.some((extension) => name.toLowerCase().endsWith(extension));
+}
 
 function isTextInsertName(name: string): boolean {
   const lower = name.toLowerCase();
@@ -172,6 +189,7 @@ export function sortFiles(
   existingBytes = 0,
   existingCount = 0,
   limits: AttachmentLimits = {},
+  extractDocuments = false,
 ): { images: File[]; documents: File[]; refused: { name: string; reason: FileRefusal }[] } {
   const cap = effectiveLimits(limits);
   const images: File[] = [];
@@ -192,6 +210,13 @@ export function sortFiles(
         count += 1;
         bytes += file.size;
       }
+    } else if (
+      extractDocuments &&
+      isDocument(file.name) &&
+      file.size > 0 &&
+      file.size <= MAX_DOCUMENT_BYTES
+    ) {
+      documents.push(file);
     } else if (isTextInsertName(file.name) && file.size <= MAX_TEXT_INSERT_BYTES) {
       documents.push(file);
     } else {

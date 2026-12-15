@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import type { InventoryApi } from "../../clients/conversations/inventoryApi";
 import type { NativeAssetsApi } from "../../clients/profiles/nativeAssetsApi";
 import type { ToolsInventoryChat } from "../Profiles/ToolsInventory";
@@ -10,6 +10,7 @@ const TABS = ["Skills", "Subagents", "Tools", "Plugins"] as const;
 type Tab = (typeof TABS)[number];
 
 export interface CapabilitiesViewProps {
+  headingRef?: Ref<HTMLHeadingElement>;
   nativeApi?: NativeAssetsApi;
   inventoryApi?: InventoryApi;
   chats: readonly ToolsInventoryChat[];
@@ -28,11 +29,9 @@ export function CapabilitiesView(props: CapabilitiesViewProps) {
 
   return (
     <section className="capabilities-view" aria-label="Capabilities">
-      <span className="capabilities-eyebrow">VIKI AGENT · CAPABILITIES</span>
-      <header className="page-head">
-        <h1 className="page-title">Shape what comes next.</h1>
-        <p className="page-intro">Explore your tools for your next session.</p>
-      </header>
+      <h1 className="page-title" ref={props.headingRef} tabIndex={-1}>
+        Capabilities
+      </h1>
       <div className="capabilities-tabs" role="tablist" aria-label="Capability categories">
         {TABS.map((name, index) => (
           <button

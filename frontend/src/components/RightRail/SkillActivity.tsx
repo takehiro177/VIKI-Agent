@@ -11,9 +11,9 @@ export interface SkillCall {
 export function observedSkillCalls(view: SessionView | null | undefined): SkillCall[] {
   if (!view) return [];
 
-  const recent: { call: SkillCall; order: number; position: number }[] = [];
-  const newestFirst = (a: (typeof recent)[number], b: (typeof recent)[number]) =>
-    b.order - a.order || a.position - b.position;
+  type Ranked = { call: SkillCall; order: number; position: number };
+  const latest = new Map<string, Ranked>();
+  const newestFirst = (a: Ranked, b: Ranked) => b.order - a.order || a.position - b.position;
   let position = 0;
   const live = view.synced && !view.closed && !view.blocked && !view.truncated && !view.error;
   for (let t = view.turns.length - 1; t >= 0; t--) {
@@ -39,29 +39,14 @@ export function observedSkillCalls(view: SessionView | null | undefined): SkillC
             ? "calling"
             : "unknown";
         const candidate = { call: { id: row.id, label, status }, order, position: position++ };
-        const duplicate = recent.findIndex((item) => item.call.label === label);
-        if (duplicate >= 0) {
-          const prior = recent[duplicate];
-          if (prior && order > prior.order) {
-            recent[duplicate] = candidate;
-            recent.sort(newestFirst);
-          }
-          continue;
-        }
-        if (recent.length < 3) {
-          recent.push(candidate);
-          recent.sort(newestFirst);
-          continue;
-        }
-        const oldest = recent[2];
-        if (oldest && order > oldest.order) {
-          recent[2] = candidate;
-          recent.sort(newestFirst);
-        }
+        const prior = latest.get(label);
+        if (!prior || order > prior.order) latest.set(label, candidate);
       }
     }
   }
-  return recent.map((item) => item.call);
+  return Array.from(latest.values())
+    .sort(newestFirst)
+    .map((item) => item.call);
 }
 
 const statusText: Record<SkillCall["status"], string> = {
@@ -78,11 +63,10 @@ export function SkillActivity({
 }): ReactElement | null {
   const calls = useMemo(() => observedSkillCalls(view), [view]);
   if (calls.length === 0) return null;
-  return (
-    <div className="skill-activity">
-      <p className="skill-activity-title">Recent Skill calls · loaded chat</p>
+  function list(rows: SkillCall[]) {
+    return (
       <ul className="skill-activity-list">
-        {calls.map((call) => (
+        {rows.map((call) => (
           <li
             className={`skill-activity-call${call.status === "calling" ? " skill-activity-call--calling" : ""}`}
             key={call.id}
@@ -94,6 +78,18 @@ export function SkillActivity({
           </li>
         ))}
       </ul>
+    );
+  }
+  return (
+    <div className="skill-activity">
+      <p className="skill-activity-title">In this chat · {calls.length}</p>
+      {list(calls.slice(0, 3))}
+      {calls.length > 3 && (
+        <details>
+          <summary>Show {calls.length - 3} more</summary>
+          {list(calls.slice(3))}
+        </details>
+      )}
     </div>
   );
 }

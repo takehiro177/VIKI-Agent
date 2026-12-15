@@ -160,12 +160,17 @@ it("holds the run buttons while a run is going and looks again until it ends", a
     const reflect = screen.getByRole("button", { name: t("bots.learning.reflect") });
     expect((reflect as HTMLButtonElement).disabled).toBe(true);
 
+    api.overview.mockResolvedValue(overview({ running: "66666666-6666-4666-8666-666666666666" }));
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(api.overview).toHaveBeenCalledTimes(2);
     api.overview.mockResolvedValue(overview());
     await act(async () => {
       vi.advanceTimersByTime(60);
     });
     await act(async () => {});
-    expect(api.overview).toHaveBeenCalledTimes(2);
+    expect(api.overview).toHaveBeenCalledTimes(3);
     expect(screen.queryByRole("status")).toBeNull();
     expect(
       (screen.getByRole("button", { name: t("bots.learning.reflect") }) as HTMLButtonElement)
@@ -272,4 +277,28 @@ it("shows that the approved records could not be read, instead of the empty-reco
     screen.getByText(tf("bots.learning.recordsUnreadable", { name: "Research Bot" })),
   ).toBeTruthy();
   expect(screen.queryByText(tf("bots.learning.noRecords", { name: "Research Bot" }))).toBeNull();
+});
+
+it("offers Retry when refreshing an active run fails", async () => {
+  vi.useFakeTimers();
+  try {
+    const api = learningApi(overview({ running: "66666666-6666-4666-8666-666666666666" }));
+    render(<BotLearningCard api={api} bot={bot} disabled={false} pollMs={50} />);
+    await act(async () => {});
+    api.overview.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    api.overview.mockResolvedValue(overview());
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: t("bots.learning.retry") }));
+    });
+    expect(api.overview).toHaveBeenCalledTimes(3);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: t("bots.learning.reflect") }).disabled,
+    ).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

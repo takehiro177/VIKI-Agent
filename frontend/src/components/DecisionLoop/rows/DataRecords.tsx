@@ -369,7 +369,7 @@ export function DataRecords({
 
   function toggleDetail(id: string) {
     detailController.current?.abort();
-    if (openId === id) {
+    if (openId === id && !detailError) {
       setOpenId(null);
       setDetail(null);
       return;
@@ -654,6 +654,9 @@ export function DataRecords({
                   ) : null}
                   <div>
                     <strong>{name}</strong>
+                    {"context" in row && row.context ? (
+                      <p className="dloop-data-context-line">{row.context}</p>
+                    ) : null}
                     {rowKind === "decisions" ? (
                       <span className="dloop-data-chip">
                         {(row as Extract<Row, { entry: string }>).answer === null
@@ -694,9 +697,16 @@ export function DataRecords({
                     ) : null}
                     {kept ? <p>{t(`decision_page.data.kept.${kept}`)}</p> : null}
                   </div>
-                  <button type="button" className="btn txt sm" onClick={() => toggleDetail(row.id)}>
+                  <button
+                    type="button"
+                    className="btn txt sm"
+                    aria-expanded={openId === row.id}
+                    onClick={() => toggleDetail(row.id)}
+                  >
                     {openId === row.id
-                      ? t("decision_page.data.details.hide")
+                      ? detailError
+                        ? "Retry"
+                        : t("decision_page.data.details.hide")
                       : t("decision_page.data.details")}
                   </button>
                 </div>

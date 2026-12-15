@@ -729,9 +729,7 @@ test("next launch names selected vault while reading running vault", async () =>
     <PersonaPage api={api} vault={vault} nextLaunch="Next" onDraft={vi.fn()} onBack={vi.fn()} />,
   );
   await fullText("AGENTS.md");
-  expect(
-    screen.getByText("Selected for next launch: Next. Restart VIKI Agent to switch."),
-  ).toBeTruthy();
+  expect(screen.getByText("Selected vault: Next.")).toBeTruthy();
   expect(
     screen.getByText("These are the instruction files in the running vault, Running."),
   ).toBeTruthy();

@@ -301,10 +301,3 @@ class CodeFiles:
         """A text preview: over `MAX_PREVIEW_BYTES` is `too_large` without reading the file."""
         _checked(ref)
         return read_at(self.root(workspace_id), ref)
-
-    def open_target(self, workspace_id: str, ref: str) -> Path | None:
-        """The resolved file `ref` names, or the root when `ref` is empty; None on any refusal."""
-        try:
-            return self.resolve(workspace_id, ref, want="dir" if ref == "" else "file")[1]
-        except CodeError:
-            return None

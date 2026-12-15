@@ -14,7 +14,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 // @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser } from "playwright-core";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { HANG_GUARD_MS } from "../../../src/testing/hangGuard";
 import { appUrl, launchEdge } from "../../harness";
 import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
@@ -45,13 +46,24 @@ afterAll(async () => {
 
 /** Writes (or rewrites) the one card this scenario watches, direct fs the way `kanban.shots.ts`'s
  * own `writeCard` does, so the live watch sees it exactly as a human editing the note would. */
-function writeCard(status: string): void {
-  mkdirSync(join(VAULT(), "kanban"), { recursive: true });
-  writeFileSync(
-    join(VAULT(), "kanban", "live-card.md"),
-    `---\ntype: card\nstatus: ${status}\ntags: [owner/research]\n---\n\n# Live card\n`,
-    "utf-8",
-  );
+async function writeCard(status: string): Promise<void> {
+  const folder = join(VAULT(), "kanban");
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, "live-card.md");
+  // The watcher can still hold the previous revision open on Windows.
+  await vi.waitUntil(() => {
+    try {
+      writeFileSync(
+        file,
+        `---\ntype: card\nstatus: ${status}\ntags: [owner/research]\n---\n\n# Live card\n`,
+        "utf-8",
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "EBUSY") return false;
+      throw error;
+    }
+  }, HANG_GUARD_MS);
 }
 
 test(
@@ -66,12 +78,12 @@ test(
       const kanban = page.locator(".kanban-page");
       expect(await kanban.getByRole("button", { name: /refresh/i }).count()).toBe(0);
 
-      writeCard("todo");
+      await writeCard("todo");
       await page.getByRole("heading", { name: "To do (1)" }).waitFor();
       const liveCard = page.getByRole("button", { name: "Live card", exact: true });
       await liveCard.waitFor();
 
-      writeCard("review");
+      await writeCard("review");
       const reviewHeading = page.getByRole("heading", { name: "Ready for review (1)" });
       await reviewHeading.waitFor();
       await page.getByRole("region", { name: /^Needs you/ }).waitFor();

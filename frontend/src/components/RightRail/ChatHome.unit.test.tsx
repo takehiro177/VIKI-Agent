@@ -110,6 +110,12 @@ test("a finished live turn says how long ago it ended", () => {
   expect(screen.getAllByText("Done")).toHaveLength(1);
 });
 
+test.each([false, true])("Home shows the reported Codex turn duration (history %s)", (history) => {
+  mount(view([turn("a", { durationMs: 40_000, history })], { provider: "codex" }));
+  const card = screen.getByRole("region", { name: "Chat status" });
+  expect(within(card).getByText(/40s elapsed/)).toBeTruthy();
+});
+
 test("a failed chat and a chat that needs you read their words", () => {
   mount(view([turn("a", { status: "error" })]));
   expect(screen.getAllByText("Failed")).toHaveLength(1);

@@ -321,17 +321,12 @@ describe("read-only document (every control is aria-disabled with the notice as 
   });
 });
 
-test("the theme select's aria-describedby names only its own description", async () => {
+test("the theme and size controls omit self-evident descriptions", async () => {
   const { store } = await readyStore();
   const { onPreview } = trackedPreview(appearanceFromSettings(store.getSnapshot().settings));
   render(<AppearancePage store={store} onPreview={onPreview} />);
-
-  const describedBy = themeSelect().getAttribute("aria-describedby") ?? "";
-  const ids = describedBy.split(" ");
-  expect(ids).toHaveLength(1);
-  expect(document.getElementById(ids[0] ?? "")?.textContent).toBe(
-    "The colour scheme this app's own screens use.",
-  );
+  expect(themeSelect().hasAttribute("aria-describedby")).toBe(false);
+  expect(document.getElementById("appearance-font_scale-desc")).toBeNull();
 });
 
 test("the theme select offers all three themes enabled, and no element carries the old theme_later note", async () => {
@@ -419,7 +414,7 @@ describe("one card, a .settings-actions bar, and row meta", () => {
     expect(card?.contains(fontScaleSelect())).toBe(true);
   });
 
-  test("a key set here shows its source in the row meta", async () => {
+  test("a local value needs no source caption", async () => {
     const { store } = await readyStore({
       settings: settingsFixture({ "appearance.theme": "dark" }),
     });
@@ -427,7 +422,7 @@ describe("one card, a .settings-actions bar, and row meta", () => {
     render(<AppearancePage store={store} onPreview={onPreview} />);
 
     const row = themeSelect().closest(".settings-row");
-    expect(row?.querySelector(".settings-row-meta")?.textContent).toBe("Set here");
+    expect(row?.querySelector(".settings-row-meta")).toBeNull();
   });
 
   test("a default-sourced, now-applied key (density, untouched) renders no row meta at all", async () => {

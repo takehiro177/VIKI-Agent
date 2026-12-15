@@ -159,15 +159,15 @@ test("a draft save refused as attachment_unavailable shows removal/replacement c
     await vi.advanceTimersByTimeAsync(401);
   });
   expect(document.querySelector(".draft-status")?.textContent).toContain(
-    "The attached image is no longer on this PC",
+    "Attachment unavailable. Remove or replace it.",
   );
   expect(document.querySelector(".draft-status")?.textContent).not.toContain(
-    "Can't save the draft. The text stays in this window.",
+    "Could not save this message. Your text is still here.",
   );
   viki.client.close();
 });
 
-test("wrap-up preserves an existing editor instead of overwriting it", async () => {
+test("the header never offers a command that replaces an unsent message", async () => {
   const api = fakeDurable();
   const { viki, socket } = fakeViki();
   render(<App viki={viki} rest={fakeRest()} durable={api} />);
@@ -177,10 +177,7 @@ test("wrap-up preserves an existing editor instead of overwriting it", async () 
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: "my unsent work" },
   });
-  fireEvent.click(screen.getByLabelText("Session actions"));
-  await act(async () => {
-    fireEvent.click(screen.getByRole("menuitem"));
-  });
+  expect(screen.queryByLabelText("Session actions")).toBeNull();
   expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
     "my unsent work",
   );

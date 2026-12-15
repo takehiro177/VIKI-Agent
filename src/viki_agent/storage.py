@@ -92,6 +92,9 @@ BUSY_TIMEOUT_S = 0.025 if sys.platform == "win32" else 0.075
 # is already longer than this budget.
 BUSY_WAIT_S = 1.0
 MAX_SESSION_METADATA = 4096  # Labels per scope: the insert cap and the listing bound.
+# Format 52 populated every Codex row with the Claude placeholder "high". Only a tagged effort
+# is a Codex choice. Older binaries keep using Codex's default when they read the same row.
+_CODEX_EFFORT_PREFIX = "codex:"
 _SESSION_SCHEMA_V6 = """CREATE TABLE sessions (
     session_id TEXT PRIMARY KEY NOT NULL,
     mode TEXT NOT NULL,
@@ -680,8 +683,23 @@ WORKER_INDEXES = {
 # Step 51: a fence only, no table change. A store at 51 may hold Decision items named for an
 # action (`act_...`), which a build through 50 reads as corrupt and so refuses the whole launcher.
 DECISION_ACTIONS_SCHEMA_STEP = 51
-# Qualified model refs must be fenced from subscription-only readers through version 37.
+CODEX_SESSIONS_SCHEMA_STEP = 52
+CODEX_VAULT_ACCESS_SCHEMA_STEP = 53
 SCHEMA_VERSION = DECISION_SAVED_SCHEMA_STEP
+_CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
+    scope TEXT NOT NULL,
+    rooted INTEGER NOT NULL CHECK(rooted IN (0,1)),
+    created_at TEXT NOT NULL,
+    thread_id TEXT UNIQUE
+) STRICT"""
+_CODEX_VAULT_IDENTITY_COLUMN = (
+    "vault_write_identity TEXT CHECK(vault_write_identity IS NULL "
+    "OR (rooted=0 AND length(vault_write_identity)=64))"
+)
+_CODEX_SESSION_SCHEMA_V53 = _CODEX_SESSION_SCHEMA.replace(
+    "\n) STRICT", f"\n, {_CODEX_VAULT_IDENTITY_COLUMN}) STRICT"
+)
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
 _SETTING_COMMAND_FIELDS = ("command_id", "revision", "patch_hash", "applied_at")
@@ -758,6 +776,8 @@ _RECOGNISED_VERSIONS = (
     WORKER_SCHEMA_STEP,
     BOT_LESSON_SCORE_SCHEMA_STEP,
     DECISION_ACTIONS_SCHEMA_STEP,
+    CODEX_SESSIONS_SCHEMA_STEP,
+    CODEX_VAULT_ACCESS_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -901,6 +921,17 @@ class StateError(RuntimeError):
 
 
 SessionRecord = dict[str, Any]
+
+
+class CodexSessionRow(TypedDict):
+    session_id: str
+    scope: str
+    rooted: bool
+    created_at: str
+    thread_id: str | None
+    vault_write_identity: str | None
+
+
 DraftRecord = dict[str, Any]
 CommandRow = dict[str, Any]
 AssetRow = dict[str, Any]
@@ -1432,6 +1463,14 @@ class SessionStore:
                 ("table", name, name, sql) for name, sql in DECISION_PROPOSAL_SCHEMAS.items()
             )
             expected.sort(key=lambda value: value[1])
+        if version >= CODEX_SESSIONS_SCHEMA_STEP:
+            sql = (
+                _CODEX_SESSION_SCHEMA_V53
+                if version >= CODEX_VAULT_ACCESS_SCHEMA_STEP
+                else _CODEX_SESSION_SCHEMA
+            )
+            expected.append(("table", "codex_sessions", "codex_sessions", sql))
+            expected.sort(key=lambda value: value[1])
         if version >= DECISION_SAVED_SCHEMA_STEP:
             expected.extend(
                 ("table", name, name, sql) for name, sql in DECISION_SAVED_SCHEMAS.items()
@@ -1619,6 +1658,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in DECISION_PROPOSAL_SCHEMAS.values():
                 connection.execute(sql)
+            connection.execute(_CODEX_SESSION_SCHEMA_V53)
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
             connection.executemany(
@@ -1684,6 +1724,7 @@ class SessionStore:
                 ("session_roots", 15, None),
                 ("session_profile_bindings", 7, None),
                 ("session_bot_memory", 37, None),
+                ("codex_sessions", CODEX_SESSIONS_SCHEMA_STEP, None),
             )
             if since <= version and (until is None or version + 1 < until)
         }
@@ -2140,9 +2181,18 @@ class SessionStore:
             # upgrade.
             target, added = DECISION_ACTIONS_SCHEMA_STEP, ()
         elif version == DECISION_ACTIONS_SCHEMA_STEP:
-            # Step 52 adds decision_saved_actions, empty; no row moves. A build through 51 refuses
+            # Fence older readers from interpreting Codex sessions as Claude sessions.
+            connection.execute(_CODEX_SESSION_SCHEMA)
+            target, added = CODEX_SESSIONS_SCHEMA_STEP, ("codex_sessions",)
+        elif version == CODEX_SESSIONS_SCHEMA_STEP:
+            connection.execute(
+                "ALTER TABLE codex_sessions ADD COLUMN " + _CODEX_VAULT_IDENTITY_COLUMN
+            )
+            target, added = CODEX_VAULT_ACCESS_SCHEMA_STEP, ()
+        elif version == CODEX_VAULT_ACCESS_SCHEMA_STEP:
+            # Step 54 adds decision_saved_actions, empty; no row moves. A build through 53 refuses
             # the store by its header: rollback means reverting to that build and restoring this
-            # step's verified backup (app.sqlite3.v51-backup-<id>.sqlite3), which loses every
+            # step's verified backup (app.sqlite3.v53-backup-<id>.sqlite3), which loses every
             # change made since the upgrade.
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
@@ -2221,6 +2271,136 @@ class SessionStore:
     def get(self, session_id: str) -> SessionRecord | None:
         with self._connection() as connection:
             return self._get(connection, session_id)
+
+    def create_codex_session(
+        self,
+        session_id: str,
+        scope: str,
+        model: str | None,
+        created_at: str,
+        *,
+        effort: str | None = None,
+        mode: str = "default",
+    ) -> CodexSessionRow:
+        """Bind the VIKI session before a process can create its native thread."""
+        with self._connection(write=True) as connection:
+            if self._get(connection, session_id) is not None:
+                raise StateError("conflict")
+            root = connection.execute(
+                "SELECT 1 FROM session_roots WHERE session_id=?", (session_id,)
+            ).fetchone()
+            row = CodexSessionRow(
+                session_id=session_id,
+                scope=scope,
+                rooted=root is not None,
+                created_at=created_at,
+                thread_id=None,
+                vault_write_identity=None,
+            )
+            connection.execute(
+                "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
+                (
+                    session_id,
+                    mode,
+                    _CODEX_EFFORT_PREFIX + effort if effort else "",
+                    model,
+                ),
+            )
+            connection.execute(
+                "INSERT INTO codex_sessions (session_id,scope,rooted,created_at) VALUES (?,?,?,?)",
+                (session_id, scope, int(row["rooted"]), created_at),
+            )
+        return row
+
+    def codex_preferences(self, session_id: str) -> tuple[str | None, str | None]:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT model, effort FROM sessions JOIN codex_sessions USING (session_id) "
+                "WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            raise StateError("conflict")
+        model, raw_effort = row
+        effort = raw_effort.removeprefix(_CODEX_EFFORT_PREFIX)
+        return model, (effort or None) if effort != raw_effort else None
+
+    def save_codex_preferences(
+        self, session_id: str, model: str | None, effort: str | None
+    ) -> None:
+        with self._connection(write=True) as connection:
+            written = connection.execute(
+                "UPDATE sessions SET model=?, effort=? WHERE session_id=? "
+                "AND EXISTS (SELECT 1 FROM codex_sessions WHERE session_id=?)",
+                (model, _CODEX_EFFORT_PREFIX + effort if effort else "", session_id, session_id),
+            )
+            if written.rowcount != 1:
+                raise StateError("conflict")
+
+    def save_codex_vault_mode(self, session_id: str, mode: str) -> None:
+        # Codex's prefixed effort must survive a mode change without Claude validation.
+        with self._connection(write=True) as connection:
+            updated = connection.execute(
+                "UPDATE sessions SET mode=? WHERE session_id=? AND EXISTS "
+                "(SELECT 1 FROM codex_sessions WHERE session_id=?)",
+                (mode, session_id, session_id),
+            )
+            if updated.rowcount != 1:
+                raise StateError("conflict")
+
+    def save_codex_vault_access(self, session_id: str, identity: str | None) -> None:
+        with self._connection(write=True) as connection:
+            updated = connection.execute(
+                "UPDATE codex_sessions SET vault_write_identity=? WHERE session_id=? AND rooted=0",
+                (identity, session_id),
+            )
+            if updated.rowcount != 1:
+                raise StateError("conflict")
+
+    @staticmethod
+    def _codex_row(values: tuple[str, str, int, str, str | None, str | None]) -> CodexSessionRow:
+        session_id, scope, rooted, created_at, thread_id, vault_write_identity = values
+        return CodexSessionRow(
+            session_id=session_id,
+            scope=scope,
+            rooted=bool(rooted),
+            created_at=created_at,
+            thread_id=thread_id,
+            vault_write_identity=vault_write_identity,
+        )
+
+    def codex_session(self, session_id: str) -> CodexSessionRow | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT session_id,scope,rooted,created_at,thread_id,vault_write_identity "
+                "FROM codex_sessions "
+                "WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+            return self._codex_row(row) if row else None
+
+    def codex_sessions(self, scope: str, limit: int) -> list[CodexSessionRow]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT session_id,scope,rooted,created_at,thread_id,vault_write_identity "
+                "FROM codex_sessions "
+                "WHERE scope=? AND thread_id IS NOT NULL ORDER BY created_at DESC LIMIT ?",
+                (scope, limit),
+            ).fetchall()
+            return [self._codex_row(row) for row in rows]
+
+    def bind_codex_thread(self, session_id: str, thread_id: str) -> None:
+        """A native thread id is immutable once a send could have reached it."""
+        with self._connection(write=True) as connection:
+            if (
+                connection.execute(
+                    "UPDATE codex_sessions SET thread_id=? WHERE session_id=? "
+                    "AND (thread_id IS NULL OR thread_id=?)",
+                    (thread_id, session_id, thread_id),
+                ).rowcount
+                != 1
+            ):
+                raise StateError("conflict")
 
     def session_origin(self, session_id: str) -> Literal["app", "profile"] | None:
         """Return the durable session kind, refusing a missing or stray profile binding."""

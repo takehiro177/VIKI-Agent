@@ -186,11 +186,7 @@ test("shows the title and the empty line with no sources", () => {
   publishSourcesEnv(fakeEnv());
   render(<ChatSources view={view([])} />);
   expect(screen.getByText("Files in this chat", { selector: ".lbl" })).toBeTruthy();
-  expect(
-    screen.getByText(
-      "No files yet. Files VIKI changes or reads, pages it fetches and searches it runs in this chat show up here.",
-    ),
-  ).toBeTruthy();
+  expect(screen.getByText("No files yet.")).toBeTruthy();
 });
 
 test("orders groups Changed, Read, Web, Searches with each group's entry count", () => {
