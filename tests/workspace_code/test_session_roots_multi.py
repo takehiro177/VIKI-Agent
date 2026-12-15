@@ -71,6 +71,7 @@ async def test_live_context_refuses_revoked_or_replaced_extra(env: Env, change: 
     seed(env, primary, (extra,))
     env.actors[SESSION] = FakeActor(live=True)
     assert await roots.context(SESSION) is not None
+    assert await roots.codex_folders(SESSION) == (Path(env.display(extra)),)
     if change == "revoked":
         env.service.set_policy(REVOKE, extra, 2, "existing_readonly", [])
         message = MSG_ROOT_UNTRUSTED
@@ -79,7 +80,7 @@ async def test_live_context_refuses_revoked_or_replaced_extra(env: Env, change: 
         path.rename(env.tmp_path / "old-extra")
         path.mkdir()
         message = MSG_ROOT_MISSING
-    for method in (roots.context, roots.resolve):
+    for method in (roots.context, roots.resolve, roots.codex_folders):
         with pytest.raises(StartError) as refusal:
             await method(SESSION)
         assert refusal.value.code == "bad_request" and refusal.value.message == message

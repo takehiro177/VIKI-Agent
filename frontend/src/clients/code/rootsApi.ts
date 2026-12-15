@@ -129,6 +129,7 @@ export class RootsApiError extends Error {
 export interface RootsApi {
   roots(signal?: AbortSignal): Promise<{ roots: SessionRootJson[]; truncated: boolean }>;
   record(root: SessionRootJson, signal?: AbortSignal): Promise<SessionRootJson>;
+  copyForContinuation?(sessionId: string, sourceId: string): Promise<SessionRootJson>;
   /** Also in: a worktree named `name` on `viki/<name>` in each of 2 to 8 projects, all or none,
    * recorded as one session's root. The worktrees come back in folder order. Optional so older
    * fakes stay valid: without it New worktree offers no Also in. */
@@ -422,6 +423,17 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
         parseRoot,
       );
       return { roots: items, truncated };
+    },
+    async copyForContinuation(sessionId, sourceId) {
+      if (!UUID.test(sessionId) || !UUID.test(sourceId) || sessionId === sourceId)
+        throw new RootsApiError("invalid_workspace");
+      const result = await call(
+        "POST",
+        "/api/v2/session-roots",
+        { session_id: sessionId, copy_from: sourceId },
+        TIMEOUT,
+      );
+      return parseRoot(result.root);
     },
     async record(root, signal) {
       let body: SessionRootJson;

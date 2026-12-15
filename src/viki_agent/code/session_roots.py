@@ -25,7 +25,7 @@ from viki_agent.domain import Workspace
 from viki_agent.drivers.base import StartError
 from viki_agent.session import now_iso
 from viki_agent.storage import SessionRootRow, SessionStore, StateError, WorktreeRow
-from viki_agent.workspaces import WorkspaceError, WorkspaceService
+from viki_agent.workspaces import WorkspaceError, WorkspaceService, chain_has_reparse
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,18 @@ def _root(row: SessionRootRow) -> SessionRoot:
         tuple(root["workspace_id"] for root in additional),
         tuple(root["worktree_id"] for root in additional if "worktree_id" in root),
     )
+
+
+def _ready_path(worktree: WorktreeRow) -> bool:
+    path = Path(worktree["path"])
+    try:
+        return (
+            worktree["state"] == "ready"
+            and path.is_dir()
+            and not chain_has_reparse(path, strict=True)
+        )
+    except OSError:
+        return False
 
 
 def _trusted(workspace: Workspace) -> bool:
@@ -226,7 +238,7 @@ class SessionRoots:
         copy = self._store.copy_states((worktree_id,)).get(worktree_id)
         if copy is not None and copy["state"] != "former":  # a former copy is no Bot's
             raise RootError("bot_copy_root")
-        if worktree["state"] != "ready" or not Path(worktree["path"]).is_dir():
+        if not _ready_path(worktree):
             raise RootError("worktree_not_ready")
         return worktree
 
@@ -245,6 +257,36 @@ class SessionRoots:
                 self._admitted(workspace_id)
             except RootError as exc:
                 raise FolderError(exc.code, workspace_id) from None
+
+    async def continue_in(self, source_id: str, target_id: str) -> tuple[SessionRoot, bool]:
+        """Reuse the pinned folders, including worktrees, without accepting paths from a client."""
+        if source_id == target_id or self._actor(target_id) is not None:
+            raise RootError("session_exists")
+        try:
+            if await self.resolve(source_id) is None:
+                raise RootError("root_unavailable")
+            return await asyncio.to_thread(self._continue_in, source_id, target_id)
+        except StartError:
+            raise RootError("root_unavailable") from None
+
+    def _continue_in(self, source_id: str, target_id: str) -> tuple[SessionRoot, bool]:
+        if self._exists(target_id):
+            raise RootError("session_exists")
+        source = self._check(source_id)
+        if source is None:
+            raise RootError("root_unavailable")
+        for pinned in (source, *source.get("additional_roots", [])):
+            self._admitted(pinned["workspace_id"])
+            if (tree := pinned.get("worktree_id")) is not None:
+                self._root_worktree(tree, pinned["workspace_id"])
+        row: SessionRootRow = {**source, "session_id": target_id, "created_at": now_iso()}
+        try:
+            created = self._store.put_session_root(row)
+        except StateError as exc:
+            if exc.code == "conflict":
+                raise RootError("session_exists") from None
+            raise
+        return _root(row), created
 
     def copy_for_fork(self, source_id: str, fork_id: str) -> None:
         """Give a fork its source's root before its first spawn; a source without one has none."""
@@ -345,6 +387,15 @@ class SessionRoots:
         is skipped, with its work-home folder."""
         return await asyncio.to_thread(self._folders, session_id)
 
+    async def codex_folders(self, session_id: str) -> tuple[Path, ...]:
+        """Only the additional roots validated for this chat or the launch's shared folders."""
+        row = await asyncio.to_thread(self._store.get_session_root, session_id)
+        if row is None:
+            return await self.folders(session_id)
+        paths = await asyncio.to_thread(self._check_row, row)
+        await self.resolve(session_id)
+        return tuple(Path(p) for p in paths)
+
     def _folders(self, session_id: str) -> tuple[Path, ...]:
         if self._store.get_session_root(session_id) is not None:
             return ()
@@ -393,11 +444,20 @@ class SessionRoots:
                 raise StartError("bad_request", MSG_ROOT_MISSING)
         if row["worktree_id"] is None:
             return [root["display_root"] for root in additional]
-        self._ready_worktree(row["worktree_id"])
-        return [self._ready_worktree(root["worktree_id"])["path"] for root in additional]
+        primary = self._ready_worktree(row["worktree_id"], row["workspace_id"])
+        if primary["path"] != row["display_root"]:
+            raise StartError("bad_request", MSG_WORKTREE_UNAVAILABLE)
+        return [
+            self._ready_worktree(root["worktree_id"], root["workspace_id"])["path"]
+            for root in additional
+        ]
 
-    def _ready_worktree(self, worktree_id: str) -> WorktreeRow:
+    def _ready_worktree(self, worktree_id: str, workspace_id: str) -> WorktreeRow:
         worktree = self._store.get_worktree(worktree_id)
-        if worktree is None or worktree["state"] != "ready" or not Path(worktree["path"]).is_dir():
+        if (
+            worktree is None
+            or worktree["workspace_id"] != workspace_id
+            or not _ready_path(worktree)
+        ):
             raise StartError("bad_request", MSG_WORKTREE_UNAVAILABLE)
         return worktree

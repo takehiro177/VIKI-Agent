@@ -41,10 +41,15 @@ export function useRoots(): RootsSnapshot {
   return useSyncExternalStore(subscribe, () => snapshot);
 }
 
-/** Only the latest non-aborted read publishes; a failure keeps the old snapshot and rethrows. */
+/** Only a current read can vouch for missing roots. Keep known identities across failures. */
 export async function refreshRoots(api: RootsApi, signal?: AbortSignal): Promise<void> {
   const generation = ++refreshGeneration;
-  const [roots, worktrees] = await Promise.all([api.roots(signal), api.worktrees(signal)]);
+  const read = async () => Promise.all([api.roots(signal), api.worktrees(signal)]);
+  const [roots, worktrees] = await read().catch((error) => {
+    if (generation === refreshGeneration && !signal?.aborted && snapshot.rootsComplete)
+      set({ ...snapshot, rootsComplete: false });
+    throw error;
+  });
   if (generation !== refreshGeneration || signal?.aborted) return;
   const known = new Map(snapshot.roots);
   for (const root of roots.roots) {
