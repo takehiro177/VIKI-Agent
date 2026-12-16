@@ -6,8 +6,8 @@ selected agent's tools and permissions. See [Security](security.md) before trust
 
 ## Using your own model
 
-For Claude Code chats, open **Settings › Providers › Chat models** to choose your Claude Code
-sign-in or add a model or routing group from Magpie. Magpie manages provider API keys and
+Open **Settings › Providers › Chat models for Claude Code** to use your Claude Code sign-in
+or add a model or routing group from Magpie. Magpie manages provider API keys and
 routing. VIKI chooses which model or group a chat uses. Claude Code handles its tools and
 permissions. Codex chats choose from the models Codex reports for its own sign-in.
 
@@ -17,8 +17,9 @@ model server, set it up in Magpie as described below. You can save up to eight m
 connections in VIKI.
 Choose a model with tool-calling support. Image input and reasoning controls depend on the model.
 
-Adding a model does not change your default. Select **Use for new chats** beside a saved model,
-or select it from a new chat's model menu. Start a new chat to change providers.
+Adding a model leaves your default unchanged. Select **Use for new chats** beside a saved
+model to make it the default and switch new chats to Claude Code. To use it for just one
+chat, choose it from that chat's model menu before sending.
 
 ### Use Qwen or another model in a chat
 
@@ -37,11 +38,11 @@ Use the model ID and API format exposed by your serving endpoint.
 Select **Open Magpie** in **Settings › Providers** to manage providers, routing
 groups and usage. In VIKI Agent's own window, the dashboard opens in VIKI's main content area and
 follows VIKI's colors, typography and font size. VIKI's navigation stays available; select
-**Back to chat models** to return to **Chat models**. In a browser window, Magpie opens
+**Back to chat models** to return to **Chat models for Claude Code**. In a browser window, Magpie opens
 in your system browser.
 
 1. Add providers and, optionally, a routing group in Magpie. Enter provider API keys there.
-2. Return to **Chat models** and select **Choose a model or group**.
+2. Return to **Chat models for Claude Code** and select **Choose a model or group**.
 3. Select **List models**, choose a **Magpie model or routing group**, and **Add model to VIKI**.
 4. Select **Use for new chats**, or choose that saved model for an individual new chat.
 
@@ -77,7 +78,7 @@ For a local model, start your server and select **Connect a local model** in **S
 Claude Code 2.1.281 or later handles the chat tools and permissions. The selected endpoint
 runs inference. Changing the URL clears the unsaved key and model.
 
-Open **Advanced — Direct connections** in **Chat models** and fill in the **Add connection**
+Open **Advanced — Direct connections** in **Chat models for Claude Code** and fill in the **Add connection**
 form. Enter a name, API base URL, model ID and API key if the server requires one. Choose the
 server's API format: Chat Completions, Responses API or Anthropic Messages. Start your local
 model server before connecting it. Direct connection keys are encrypted on this computer.
@@ -115,9 +116,17 @@ The Codex menu shows the reasoning levels and default for the selected model. Yo
 applies to the next turn and follows the chat when you reopen it. If you switch to a model
 that lacks the saved reasoning level, Codex uses that model's default.
 
-Open an existing chat from the sidebar to resume its history on the same agent. To change
-agents, open the agent menu and choose **Continue with Codex** or **Continue with Claude
-Code**. Your draft stays as you typed it. You can choose the new agent's model and
+When you have a trusted project, **Work in** lets you choose where to start. Choose a
+project to create a [new worktree](#new-worktree) on your first **Send**. From a chat in
+a single project, **New session** selects that project by default. Choose your vault to start
+there without creating a worktree.
+
+Open an existing chat from the sidebar to resume it. For a Codex chat, the sidebar uses the
+thread name or preview from Codex. If neither is available, VIKI can show the last title it
+received or the start of your first message. You can still open a chat listed as **Codex chat**.
+
+To change agents, open the agent menu and choose **Continue with Codex** or **Continue with
+Claude Code**. Your draft stays as you typed it. You can choose the new agent's model and
 effort before you send. These choices leave the original chat's settings intact.
 On the next **Send**, VIKI passes up to six recent completed exchanges as background
 to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
@@ -143,9 +152,10 @@ commands have a truncation marker. The result appears after completion. For all 
 ### Permission mode and running agents
 
 Choose **Default chat agent** in **Settings** › **Chat** or **Providers**. The choice applies
-to new vault and project chats. Existing chats keep their agent. In **Chat**, set **Codex model**
-and **Codex effort** separately from the Claude Code model, connection and effort. The
-composer lets you override these choices before sending.
+to new vault and project chats. Existing chats keep their agent. On both pages, look for
+each agent's logo on its card. Use **Providers** to check installation and sign-in status.
+In **Chat**, set each agent's permissions, model and effort separately. You can override the
+defaults in a chat before sending.
 
 Use the header to choose permissions before your first message or between turns. If you
 switch agents while drafting, each keeps its own choice. VIKI remembers the permission
@@ -840,7 +850,7 @@ together **Featured**, **Latest**, **Topics**, **This week**, **Rediscover** and
 modification time is at least 30 days old. A newer note in another folder does not appear in **Latest**.
 
 **Featured**, **Latest**, **Topics** and **This week** cover notes read from Knowledge, Sources and
-Maps; when that read is partial, their counts are lower bounds. The **Work** tab's Knowledge, Sources and
+Maps; when that read is partial, their counts are lower bounds. The **Overview** tab's Knowledge, Sources and
 Inbox tiles count listed files, so their counts can differ from front-page note counts. **Topics**
 lists maps and their linked-note counts, plus tags found in the covered notes; tag counts do not
 cover the whole vault. **Rediscover** uses Knowledge file modification times. **Bookmarks** use
@@ -949,8 +959,8 @@ Claude Code reads the instruction files of the folder a chat starts in: its `CLA
 
 - **A chat in a project's folder or worktree**, and a **Look on my behalf** chat, starts in that
   folder or worktree. It reads that folder's instructions, not your vault's.
-- **A chat from New session**, or from the **Message VIKI** box in VIKI's launcher, starts in
-  your vault and reads the vault's instructions. The projects shared with vault chats join it, but Claude Code
+- **A vault chat** started by choosing your vault under **Work in** or using **Message VIKI**
+  in VIKI's launcher reads the vault's instructions. Shared projects join it, but Claude Code
   loads no `AGENTS.md` from an added folder, and its `CLAUDE.md` only when your own Claude Code
   setting turns that on. With no vault set, chats start in VIKI Agent's own folder instead.
 - **A Bot**, in its chats, task threads, Bot-thread turns and routine runs, starts in your vault
@@ -1112,6 +1122,16 @@ The app does not require checks to pass before integration or push.
 
 #### New worktree
 
+For a separate worktree in one project, choose the trusted project under **Work in** in a
+new Claude Code or Codex draft. You can change your mind while drafting. The first **Send**
+creates a worktree named `chat-…` on a new `viki/chat-…` branch from the last commit in the
+project's local checkout. VIKI generates the name without using your message. If VIKI
+cannot confirm the worktree, **Send** again to check for it or start a new session.
+
+To use an existing checkout, open the chat's menu and choose **New chat in this worktree**
+or **New chat in main checkout**. To choose a name, starting point or additional projects,
+use **Projects**.
+
 **New worktree**, on **Projects** or on a project's page, asks for the **Project**, a **Name**
 (lowercase letters, digits, `.`, `_` and `-`, up to 64), **Start from** (**Current checkout** or a
 **Branch**), **Also in** (below), a **Purpose** and a **First message (not sent)**. **Create worktree** closes the
@@ -1150,16 +1170,18 @@ program has the folder open.
 
 #### In a chat and on Kanban
 
-In a Claude Code or Codex chat, open **Work** in the right panel. A project draft shows
-its checkout before the first message. In the main checkout, **Branch** names the checked-out
-branch, **Changes** lists local changes, and **Pull request** shows the result for that branch.
-Select a changed file to see its diff. A worktree also shows its stage, base and main action.
-Select its name to open its project page.
+In a Claude Code or Codex chat, **Work** shows only the ready worktree linked to the chat
+or the main checkout you started it in. A draft opened in an existing checkout shows it
+before the first message. If the chat has no linked checkout or VIKI cannot confirm it,
+**Work** says so. In the main checkout, **Branch** names the checked-out branch, **Changes**
+lists local changes, and **Pull request** shows the result for that branch. Select a changed
+file to see its diff. A worktree also shows its stage, base and main action. Select its name
+to open its project page.
 
-In a vault chat, **Work** can show a trusted project shared with vault chats. With more than
-one choice, use **Project and checkout** to inspect a different shared project or worktree.
-This selection only changes the Git details in **Work**. Your chat, permissions, files and
-terminal keep their original folders.
+Open **Overview** between **Work** and **Connectors** to browse project branches. In a vault
+chat, you can inspect shared projects and worktrees here. When several are available,
+use **Project and checkout** to switch between them. This changes only the details in
+**Overview**. Your chat, permissions, files and terminal keep their original folders.
 
 **Branches · {project}** shows the base branch and the main checkout's state, then one row per worktree
 with its stage, commits ahead and behind, pull request number and checks, and who works there (a
@@ -1170,17 +1192,18 @@ with the ones stacked on it; the rest wait behind **Show N more**, and a worktre
 stays in view. Each row takes one line on a sidebar 300 px or wider and two below; selecting it
 opens the chat working there, or the worktree's page when none is.
 
-For a chat in a worktree, the **Work** tab then shows the pull request (number, title, state,
+For a chat in a worktree, **Work** shows the pull request (number, title, state,
 review decision, checks passed, failed and running with up to five failed checks named, and how long
 ago it was read), **Open on GitHub**, the **Changes** against the base (a letter per file, line
 counts, five rows then **Show all**) and the **Commits** ahead of the base. The worktree's card also
 shows how far it is ahead of and behind the base and why its stage is what it is. An open pull
-request is read again about every 60 seconds and after each reply, only while the **Work** tab is
-on screen and the window is visible; after a failed read the app waits longer, and **Retry** reads
-at once. Reads use your own `gh`, and the card says so when `gh` is missing or signed out. Nothing
-is written to GitHub from here. The tab's name carries a mark while the stage is **Needs you**. The app reads the project's Git status when the tab opens and after a reply. It also reads the current branch's pull request and any worktree pull requests.
+request refreshes about every 60 seconds and after each reply while the worktree is visible
+in **Work** or **Overview**. After a failed read the app waits longer. **Retry** reads at once.
+Reads use your own `gh`, and the card says so when `gh` is missing or signed out. Nothing
+is written to GitHub from here. **Work** carries a mark while the stage is **Needs you**.
+VIKI reads the project's Git status when you open the tab and after a reply.
 
-In a vault chat, **Work** opens the active vault or its inbox and shows three folder counts.
+In a vault chat, **Overview** opens the active vault or its inbox and shows three folder counts.
 A dash means the count is unavailable. **Notes in this chat** links to up to three notes,
 starting with recent edits and then recent reads. The **Files** tab has the full list.
 
@@ -1210,11 +1233,11 @@ dimmed), **Find a file** and **Changed only**. With Projects on, a project's fol
 in Projects**. For a chat in a worktree, **This chat** shows the project's main checkout, and a
 worktree row opens the worktree's page, where its own changes are. A vault chat that made a
 worktree with `viki-agent worktree new` counts as working in the newest one that is not removed or
-being removed:
-its **Work** tab shows that worktree after the vault's own sections, **This chat** shows its
-project and names the worktree, and **Project** marks the worktree **here**. In Projects and in
-**Work**, the worktree counts that chat as its own: its stage follows the chat, and **Open chat**
-opens it. The chat itself still runs in the vault. A Kanban card shows a chip "name · stage"
+being removed. **Work** shows it when it is ready. If you switch agents, **Work** can still
+show a ready worktree from the earlier conversation when its project remains shared with
+this chat. **This chat** shows its project and names the worktree, and **Project** marks
+the worktree **here**. In Projects and in **Work**, the worktree's stage follows the chat,
+and **Open chat** opens it. The chat itself still runs in the vault. A Kanban card shows a chip "name · stage"
 for each worktree made for it; the chip opens the worktree's page. In **Live now**, a chat that
 works in a worktree reads "name · stage" under its title.
 
@@ -1397,10 +1420,10 @@ project list` shows them.
   letters, digits, `.`, `_` or `-` and unique within the project, even after the worktree is
   removed. A purpose is a line of text up to 200 characters.
 - **Where the window shows it:** a vault chat counts as working in the newest worktree it made
-  that is not removed or being removed. Its **Work** tab shows that worktree after the vault's own sections, its
-  **Files** tab's **This chat** and **Project** views show the worktree's project, and its header
-  shows the worktree's chip. The worktree counts the chat as its own in Projects and in **Work**.
-  The chat keeps running in its own folder.
+  that is not removed or being removed. **Work** shows it when ready. **Overview** keeps the
+  vault counts and changes. The **Files** tab's **This chat** and **Project** views show the
+  worktree's project, and the chat's header shows the worktree's chip. The worktree counts
+  the chat as its own in Projects and in **Work**. The chat keeps running in its own folder.
 - **Hooks are off:** a worktree a chat makes is added with the repository's hooks switched off,
   as for a Bot's copy.
 - **Local files:** a `.worktreeinclude` file at the main checkout's root, in gitignore syntax,
@@ -2048,7 +2071,7 @@ The status bar starts with the Git chip, which shows your vault's branch and sta
   local time. A dash means the percentage is unavailable. The bar also shows notices such as
   missing Git.
 
-Open **Work** in the right panel for note counts.
+Open **Overview** in the right panel for note counts.
 
 App readiness and the Claude Code version are in **Settings › Diagnostics**.
 

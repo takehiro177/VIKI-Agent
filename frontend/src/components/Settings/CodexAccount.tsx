@@ -30,7 +30,8 @@ export function CodexAccountCard({
     <section className="settings-card" aria-labelledby={titleId}>
       <div className="settings-card-head">
         <h3 id={titleId} className="settings-card-title">
-          <AgentIcon agent="codex" /> {t("chat.agent.codex")}
+          <AgentIcon agent="codex" size={20} />
+          {t("chat.agent.codex")}
         </h3>
         <span
           className="settings-pill"

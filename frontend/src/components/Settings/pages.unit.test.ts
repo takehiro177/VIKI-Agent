@@ -6,8 +6,8 @@ import {
   keyDesc,
   keyLabel,
   keysOnPage,
-  SECTION_STARTS,
   SETTINGS_PAGES,
+  sectionsOf,
   valueLabel,
 } from "./pages";
 import { searchSettings } from "./SettingsSearch";
@@ -205,12 +205,11 @@ describe("keysOnPage", () => {
     const keys: Record<string, KeySpec> = {};
     for (const key of ["chat.other_sign_in", "chat.worker_mode", "chat.max_live_sessions"])
       keys[key] = {} as KeySpec;
-    expect(keysOnPage("chat", keys).known).toEqual([
-      "chat.other_sign_in",
-      "chat.worker_mode",
-      "chat.max_live_sessions",
+    const { known } = keysOnPage("chat", keys);
+    expect(known).toEqual(["chat.other_sign_in", "chat.worker_mode", "chat.max_live_sessions"]);
+    expect(sectionsOf(known)).toEqual([
+      { title: "Running sessions", keys: ["chat.max_live_sessions"] },
     ]);
-    expect(SECTION_STARTS["chat.worker_mode"]).toBe("Worker chats");
     expect(keyLabel("chat.worker_mode")).toBe("Worker chats");
     expect(keyDesc("chat.worker_mode")).toContain("up to 3 at once");
     expect(valueLabel("chat.worker_mode", "off")).toBe("Off");

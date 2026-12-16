@@ -3,7 +3,7 @@
 The POST that records a session's root only records: the spawn check decides. The Git-settings
 GET answers only the stored baseline's fingerprint; its POST replaces exactly the baseline the
 user reviewed with the current settings' fingerprint, and never creates one. A root POST that
-names `folders` instead is a task across folders (New worktree › Also in): it makes a named tree
+names `folders` instead starts a task in one or more projects. It makes a named tree
 in each project's work-home folder and records them as one session's root
 (`task_roots.start_task`). Every answer carries `Cache-Control:
 no-store`, and a refusal holds a fixed message, never a path, a branch name or an exception's
@@ -231,7 +231,7 @@ _FOLDER_BODY = {
 
 
 def _task_folders(value: object) -> bool:
-    """2 to 8 distinct folders, each with exactly the admission a worktree create pins."""
+    """1 to 8 distinct folders, each with exactly the admission a worktree create pins."""
     return (
         isinstance(value, list)
         and MIN_TASK_FOLDERS <= len(value) <= MAX_TASK_FOLDERS
@@ -452,7 +452,7 @@ def root_routes(
         return json_response({"root": _projected(root)}, 201 if created else 200)
 
     async def start_task_root(body: dict[str, Any]) -> Response:
-        """New worktree › Also in: the named trees in the work home, all or none."""
+        """Create the named trees in the work home and register their session root."""
         if place is None:
             raise WorktreeError("work_home_unusable")
         folders = [TaskFolder(**folder) for folder in body["folders"]]

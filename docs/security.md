@@ -69,7 +69,7 @@ exchanges.
 
 ## Custom model connections
 
-Under **Settings › Providers › Chat models**, add a Magpie model or routing group, or configure
+Under **Settings › Providers › Chat models for Claude Code**, add a Magpie model or routing group, or configure
 an endpoint under **Advanced — Direct connections**. Magpie holds its providers' API keys.
 For a Magpie model, VIKI saves the model choice and any **Gateway access key** you enter;
 for a direct connection, VIKI saves the endpoint and its API key.
@@ -124,7 +124,7 @@ Listing connections and saving one make no inference request.
   notice asks you to review the model. Your draft stays unsent until you select **Reopen chat**,
   review the model and select **Send** again.
 
-Set up models and connections in **Settings › Providers › Chat models**.
+Set up models and connections in **Settings › Providers › Chat models for Claude Code**.
 
 ## The viki-agent command in chats
 

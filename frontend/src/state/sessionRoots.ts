@@ -45,6 +45,7 @@ export function useRoots(): RootsSnapshot {
 /** Only a current read can vouch for missing roots. Keep known identities across failures. */
 export async function refreshRoots(api: RootsApi, signal?: AbortSignal): Promise<void> {
   const generation = ++refreshGeneration;
+  const before = snapshot.worktrees;
   const read = async () => Promise.all([api.roots(signal), api.worktrees(signal)]);
   const [roots, worktrees] = await read().catch((error) => {
     if (generation === refreshGeneration && !signal?.aborted && snapshot.rootsComplete)
@@ -58,9 +59,18 @@ export async function refreshRoots(api: RootsApi, signal?: AbortSignal): Promise
     if (known.size >= MAX_ROOT_ROWS) rootsOverflowed = true;
     else known.set(root.session_id, root);
   }
+  // A create or removal acknowledged during this read is newer than its snapshot.
+  // noteWorktree replaces only the changed row, preserving all other references.
+  let listed = worktrees.worktrees;
+  if (before !== snapshot.worktrees) {
+    const prior = new Set(before);
+    const changes = snapshot.worktrees.filter((tree) => !prior.has(tree));
+    const ids = new Set(changes.map((tree) => tree.worktree_id));
+    listed = [...changes, ...listed.filter((tree) => !ids.has(tree.worktree_id))];
+  }
   set({
     roots: known,
-    worktrees: worktrees.worktrees,
+    worktrees: listed,
     loaded: true,
     rootsComplete: !roots.truncated && !rootsOverflowed,
   });

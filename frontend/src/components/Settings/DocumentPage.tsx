@@ -35,6 +35,7 @@ import {
 import type { SettingsPage } from "../../commands";
 import { en, type Key } from "../../i18n/index";
 import { errorText, t, tf } from "../../i18n/t";
+import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import {
   DictationSettingsPanel,
   useDictationStatus,
@@ -42,13 +43,23 @@ import {
 } from "../../voice/DictationSettingsPanel";
 import { DictationContext } from "../../voice/dictationContext";
 import { speechEngine } from "../../voice/voicePackApi";
+import { AgentIcon } from "../AgentMark/AgentMark";
 import { AvatarField } from "../Avatar/AvatarField";
 import { Check, Spinner } from "../Loading/Loading";
 import { ClaudeAccountsField } from "./ClaudeAccountsField";
 import { ACCOUNTS_KEY } from "./claudeAccounts";
 import { ModelDefaultField } from "./ModelDefaultField";
 import { PackVoicesField } from "./PackVoicesField";
-import { keyDesc, keyLabel, keysOnPage, sectionsOf, tabLabel } from "./pages";
+import {
+  CHAT_DEFAULTS,
+  CLAUDE_SIGN_IN,
+  CLAUDE_WORKERS,
+  keyDesc,
+  keyLabel,
+  keysOnPage,
+  sectionsOf,
+  tabLabel,
+} from "./pages";
 import { ReadAloudVoicesField } from "./ReadAloudVoicesField";
 import { type RowStatus, SettingRow } from "./SettingRow";
 import { VoiceboxField } from "./VoiceboxField";
@@ -357,7 +368,9 @@ export function DocumentPage({
     return (
       <div className="settings-row" data-setting-key={key} key={key}>
         <div className="settings-row-label">
-          <span id={labelId}>{label}</span>
+          <span id={labelId} className={key === ACCOUNTS_KEY ? "sr-only" : undefined}>
+            {label}
+          </span>
           {desc !== "" && <p className="settings-row-desc">{desc}</p>}
           {!key.startsWith("identity.") && settings.keys[key]?.personal === true && (
             <p className="settings-row-desc">{t("settings.row.personal_excluded")}</p>
@@ -380,6 +393,23 @@ export function DocumentPage({
           )}
         </div>
       </div>
+    );
+  }
+
+  function agentCard(agent: ChatAgent, keys: readonly string[], title = agentLabel(agent)) {
+    const visible = keys.filter((key) => known.includes(key));
+    if (!visible.length) return null;
+    const id = `${headingId}-${visible[0]}`;
+    return (
+      <section className="settings-card" key={title} aria-labelledby={id}>
+        <div className="settings-card-head">
+          <h3 className="settings-card-title" id={id}>
+            <AgentIcon agent={agent} size={20} />
+            {title}
+          </h3>
+        </div>
+        {visible.map(row)}
+      </section>
     );
   }
 
@@ -412,6 +442,16 @@ export function DocumentPage({
         <p className="settings-error" role="alert">
           {pageError}
         </p>
+      )}
+      {page === "chat" && (
+        <>
+          {known.includes("chat.default_agent") && row("chat.default_agent")}
+          <div className="provider-pair chat-defaults">
+            {CHAT_DEFAULTS.map(({ agent, keys }) => agentCard(agent, keys))}
+          </div>
+          {agentCard("claude", CLAUDE_SIGN_IN, keyLabel(ACCOUNTS_KEY))}
+          {agentCard("claude", CLAUDE_WORKERS, "Claude Code worker chats")}
+        </>
       )}
       {sections.map((section, index) => (
         <div className="settings-card" key={section.title ?? "untitled"}>

@@ -10,6 +10,8 @@ Before sending your first message, choose **Claude Code** or **Codex** beside th
 
 Use either agent in a vault, a trusted project or worktree, or without a folder. Both agents can use the folders you shared with the chat. Bots and routines use Claude Code.
 
+If you have a trusted project, **Work in** lets you choose where the chat starts. Pick a project to create a new worktree on your first **Send**. From a chat in a single project, **New session** selects that project by default. Choose your vault instead to stay in the vault without creating a worktree.
+
 The controls move below the message box when space is tight. After closing the last tab, send a message to start a separate chat or reopen the original from the sidebar.
 
 VIKI Agent runs up to 30 sessions at once by default, including chats from either agent, routines, and Bots. Change **Sessions running at once** in Settings › Chat to any whole number from 1 to 999. At the limit, close a running chat or select **Change limit**.
@@ -20,11 +22,11 @@ Select a conversation in the sidebar to resume it with its agent and history. To
 
 Choose the new agent's model and effort before sending the follow-up. A continuation keeps the same trusted folders and permission mode. If a folder has changed, VIKI checks the new selection before sending.
 
-If Codex takes more than five seconds to return chat titles, the sidebar lists those conversations as **Codex chat**. You can still select one to open it.
+The sidebar uses the thread name or preview from Codex. If neither is available, VIKI can show the last title it received or the start of your first message. You can still open a conversation listed as **Codex chat**.
 
 Select **MCP** on the chat bar or **MCP settings** in **Connectors** to open **MCP servers**. You can check setup before sending a message. After the agent starts, search by server or tool name and expand a connected server to inspect its tools. Claude Code offers switches for the current folder. Codex reads the active thread and uses VIKI Agent's separate Codex profile for setup.
 
-In **Work**, check **Branch**, **Changes** and **Pull request** for the current project. In a vault chat, **Project and checkout** lets you inspect available shared projects and worktrees when you have more than one choice. Selecting a checkout here leaves the chat's folder and permissions unchanged.
+Open **Work** to check the branch, changes and pull request for this chat's ready worktree or main checkout. If the chat has no linked checkout, **Work** says so. Open **Overview** to browse branches or vault changes. In a vault chat with several choices, use **Project and checkout** there to inspect a shared checkout without changing the chat's folder or permissions.
 
 ## Send, steer and stop
 

@@ -1,5 +1,5 @@
 /**
- * RailTabs: the right sidebar's WAI-ARIA tablist and its four always-mounted panels, plus the
+ * RailTabs: the right sidebar's WAI-ARIA tablist and its five always-mounted panels, plus the
  * Home, Work and Files slot layouts that fill them.
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -22,6 +22,7 @@ function Stateful({ start = "home" }: { start?: RailTabId }): ReactElement {
       onSelect={setSelected}
       home={<div data-testid="home-child" />}
       work={<div data-testid="work-child" />}
+      overview={null}
       connectors={<div data-testid="connectors-child" />}
       files={<div data-testid="files-child" />}
     />
@@ -33,12 +34,13 @@ const tabEls = (container: HTMLElement): HTMLElement[] => [
 ];
 
 describe("RailTabs", () => {
-  test("tabs are Home, Work, Connectors, Files in order", () => {
-    expect(RAIL_TABS.map((t) => t.id)).toEqual(["home", "work", "connectors", "files"]);
+  test("tabs are Home, Work, Overview, Connectors, Files in order", () => {
+    expect(RAIL_TABS.map((t) => t.id)).toEqual(["home", "work", "overview", "connectors", "files"]);
     const { container } = render(<Stateful />);
     expect(tabEls(container).map((el) => el.textContent)).toEqual([
       "Home",
       "Work",
+      "Overview",
       "Connectors",
       "Files",
     ]);
@@ -53,8 +55,9 @@ describe("RailTabs", () => {
       "true",
       "false",
       "false",
+      "false",
     ]);
-    expect(tabs.map((t) => t.tabIndex)).toEqual([-1, 0, -1, -1]);
+    expect(tabs.map((t) => t.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
   });
 
   test("each tab controls a panel that is labelled by it", () => {
@@ -75,7 +78,7 @@ describe("RailTabs", () => {
         .filter((p) => !p.hidden)
         .map((p) => p.getAttribute("data-tab"));
     expect(hiddenTabs()).toEqual(["home"]);
-    fireEvent.click(tabEls(container)[3] as HTMLElement);
+    fireEvent.click(tabEls(container)[4] as HTMLElement);
     expect(hiddenTabs()).toEqual(["files"]);
   });
 
@@ -88,11 +91,11 @@ describe("RailTabs", () => {
 
   test.each([
     ["ArrowRight", 0, 1],
-    ["ArrowRight", 3, 0],
+    ["ArrowRight", 4, 0],
     ["ArrowLeft", 1, 0],
-    ["ArrowLeft", 0, 3],
+    ["ArrowLeft", 0, 4],
     ["Home", 2, 0],
-    ["End", 1, 3],
+    ["End", 1, 4],
   ])("%s on tab %i moves selection and focus to tab %i", (key, from, to) => {
     const { container } = render(<Stateful start={(RAIL_TABS[from] as { id: RailTabId }).id} />);
     const tabs = tabEls(container);
@@ -133,6 +136,7 @@ describe("RailTabs", () => {
         onSelect={() => {}}
         home={null}
         work={null}
+        overview={null}
         connectors={null}
         files={null}
         marks={{ work: <i data-testid="mark" /> }}
@@ -149,6 +153,7 @@ describe("RailTabs", () => {
       true,
       false,
       false,
+      false,
     ]);
   });
 
@@ -160,6 +165,7 @@ describe("RailTabs", () => {
         onSelect={() => {}}
         home={null}
         work={null}
+        overview={null}
         connectors={null}
         files={null}
         marks={{ work: null, files: false }}

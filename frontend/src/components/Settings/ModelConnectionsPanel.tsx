@@ -11,6 +11,7 @@ import {
 import { t } from "../../i18n/t";
 import { agentLabel, CHAT_CAPABILITIES, defaultChatAgent } from "../../state/chatAgents";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
+import { AgentIcon } from "../AgentMark/AgentMark";
 import { MagpiePanel } from "./MagpiePanel";
 import "./ModelConnections.css";
 
@@ -328,6 +329,7 @@ export function ModelConnectionsPanel({
     <section className="settings-card" aria-labelledby={`${id}-title`} aria-busy={busy !== null}>
       <div className="settings-card-head">
         <h3 className="settings-card-title" id={`${id}-title`}>
+          <AgentIcon agent="claude" size={20} />
           {t("llm.title")}
         </h3>
       </div>
@@ -357,6 +359,7 @@ export function ModelConnectionsPanel({
         ) : (
           typeof defaultModel === "string" && <span className="mono">{defaultModel}</span>
         )}
+        {active !== "claude" && <span>{t("llm.switch_agent")}</span>}
       </div>
       <div className="settings-actions">
         <button

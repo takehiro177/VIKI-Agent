@@ -449,6 +449,10 @@ test("both agents share the same facts and their own checks above the Git card",
     />,
   );
   const cards = container.querySelectorAll(".provider-pair .settings-card");
+  expect(screen.getByRole("region", { name: "Claude Code" })).toBe(cards[0]);
+  expect(screen.getByRole("region", { name: "Codex" })).toBe(cards[1]);
+  expect(cards[0]?.querySelector('h3 img[src$="/claude.svg"]')).toBeTruthy();
+  expect(cards[1]?.querySelector('h3 img[src$="/codex.svg"]')).toBeTruthy();
   expect(Array.from(cards, (card) => card.querySelector("h3")?.textContent?.trim())).toEqual([
     "Claude Code",
     "Codex",

@@ -126,6 +126,37 @@ test("startTask posts exactly the session, name and folders, with no branch, and
   });
 });
 
+test("startTask accepts one project and returns its registered worktree", async () => {
+  const root = { session_id: S, workspace_id: W, worktree_id: T };
+  const worktrees = [tree(T, W)];
+  const fetchImpl = reply({ root, worktrees }, 201);
+  const single = folders.slice(0, 1);
+  expect(await start(fetchImpl, single)).toEqual({ root, worktrees });
+  expect(JSON.parse(call(fetchImpl)[1].body as string)).toEqual({
+    session_id: S,
+    name: "task",
+    folders: single,
+  });
+});
+
+test("startTask refuses incomplete or mismatched single-project answers", async () => {
+  const root = { session_id: S, workspace_id: W, worktree_id: T };
+  for (const answer of [
+    { root: null, worktrees: [tree(T, W)] },
+    { root: { ...root, worktree_id: null }, worktrees: [] },
+    { root, worktrees: [] },
+    { root, worktrees: [tree(T, W), tree(TX, X)] },
+    { root, worktrees: [tree(TX, W)] },
+    { root, worktrees: [tree(T, X)] },
+    { root, worktrees: [{ ...tree(T, W), state: "creating" }] },
+  ]) {
+    expect(await refusal(start(reply(answer, 201), folders.slice(0, 1)))).toEqual({
+      code: "unavailable",
+      workspaceId: null,
+    });
+  }
+});
+
 test("startTask sends a purpose when there is one, and an empty one is left out", async () => {
   const worktrees = [tree(T, W), tree(TX, X), tree(TY, Y)];
   const withPurpose = reply({ root: task, worktrees }, 201);
@@ -171,8 +202,14 @@ test("startTask refuses a worktree row whose name, purpose or pinned has the wro
 });
 
 test.each([
-  ["one folder", folders.slice(0, 1)],
-  ["nine folders", Array.from({ length: 9 }, () => folders[0])],
+  ["zero folders", []],
+  [
+    "nine folders",
+    Array.from({ length: 9 }, (_, i) => ({
+      ...folders[0],
+      workspace_id: `${i}${W.slice(1)}`,
+    })),
+  ],
   ["a repeated folder", [folders[0], folders[0]]],
   ["a non-UUID folder", [folders[0], { ...folders[1], workspace_id: "bad" }]],
 ])("startTask refuses %s before any request", async (_, list) => {
@@ -190,6 +227,7 @@ test("startTask refuses an answer that is not the task it asked for", async () =
     { root: { ...task, session_id: "99999999-9999-4999-8999-999999999999" }, worktrees },
     { root: { ...task, additional_workspace_ids: [Y, X] }, worktrees },
     { root: task, worktrees: worktrees.slice(0, 2) },
+    { root: task, worktrees: [worktrees[0], worktrees[1], { ...worktrees[2], state: "kept" }] },
     { root: task, worktrees: [worktrees[0], worktrees[2], worktrees[1]] },
     { root: task },
   ]) {

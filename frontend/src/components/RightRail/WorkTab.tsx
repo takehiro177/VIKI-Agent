@@ -1,6 +1,6 @@
 /**
- * Work tab layout: vault tiles, notes, shared projects, the code folder, then the pull request and
- * branch sections. Each slot is a node the caller builds; a falsy slot draws nothing.
+ * Work shows the linked checkout. Overview also has vault tiles, notes, shared projects and
+ * the project branch tree. Each slot is a node the caller builds; a falsy slot draws nothing.
  */
 import type { ReactElement, ReactNode } from "react";
 import "./RailSections.css";

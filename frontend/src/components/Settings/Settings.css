@@ -260,6 +260,19 @@
   border-top: 1px solid var(--hair);
 }
 
+.provider-pair .settings-row {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  padding-block: 8px;
+}
+
+/* Keep sign-in and billing guidance beside the switch out of the narrow label column. */
+@container (width >= 656px) {
+  [data-setting-key="chat.other_sign_in"] {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
 /* The card's own border already separates it from whatever is above, so its first row repeats no
    hairline — whether that row is the card's first child or follows a .settings-card-head. */
 .settings-card > .settings-row:first-child,
@@ -479,10 +492,15 @@ button.settings-pill {
   border-radius: 0;
 }
 
-/* Compare the two agents at the same width. Git remains a separate full-width check. */
+/* Chat and Providers share one agent choice above the two agent cards. */
+.settings-page > [data-setting-key="chat.default_agent"] {
+  border-top: 0;
+  padding-block: 4px;
+}
+
 .provider-pair {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 356px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   column-gap: 16px;
 }
 
@@ -490,8 +508,29 @@ button.settings-pill {
   min-width: 0;
 }
 
+/* Align permissions, model and effort across both agents when the cards sit side by side. */
+.chat-defaults .settings-card {
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.chat-defaults .settings-row-status:empty {
+  display: none;
+}
+
+.chat-defaults .settings-row:last-child {
+  padding-bottom: 0;
+}
+
+.provider-pair .settings-pill {
+  height: auto;
+  min-height: 20px;
+}
+
 .provider-pair .settings-facts {
-  grid-template-columns: 96px minmax(0, 1fr);
+  grid-template-columns: min(40%, 96px) minmax(0, 1fr);
 }
 
 .provider-pair .settings-card > :last-child {

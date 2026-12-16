@@ -545,6 +545,12 @@ test("Work refreshes worktree and PR data while leaving lessons on Home", async 
   expect(screen.getByRole("region", { name: "Bot work" })).toBeTruthy();
   expect(homeReads(app)).toEqual({ ...first, roots: first.roots + 1, pulls: first.pulls + 1 });
 
+  // Overview must not keep polling the hidden Bot work tab.
+  const afterWork = homeReads(app);
+  await click(screen.getByRole("tab", { name: "Overview" }));
+  expect(document.querySelector('[aria-label="Bot work"]')).toBeNull();
+  expect(homeReads(app)).toEqual(afterWork);
+
   // Back on Home it reads the lessons and the projects again.
   await click(screen.getByRole("tab", { name: "Home" }));
   const back = homeReads(app);

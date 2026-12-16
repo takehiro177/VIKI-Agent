@@ -1,6 +1,7 @@
 import type { SessionColor, SessionMetadata } from "../clients/conversations/sessionMetadataApi";
 import type { SessionRow } from "../protocol";
 import { groupSessions, rowTitle } from "./rows";
+import { rejoinPrompt, type SessionView } from "./view";
 
 /** Pinned tabs first, then the rest; each group keeps its order in `ids`. */
 export function orderTabs(ids: readonly string[], pinned: Iterable<string>): string[] {
@@ -51,14 +52,46 @@ export function moveTabTo(
   return rest;
 }
 
+/** A temporary display label while the native title is unavailable. Only read messages
+ * the window already holds. Leave the catalog and presence report untouched. */
+export function codexTaskTitle(row: SessionRow | undefined, view: SessionView | undefined): string {
+  if ((view?.provider ?? view?.info?.provider ?? row?.provider) !== "codex") return "";
+  if (row?.title && row.title !== "Codex chat" && row.title !== "Untitled session") return "";
+  // The first message of a tail page can be a follow-up. Wait for the actual start.
+  if (
+    !row?.first_prompt &&
+    (view?.historyCursor ||
+      view?.historyError ||
+      (view?.historyCursor !== null && (view?.truncated || view?.info?.resumed)))
+  )
+    return "";
+  const first = view?.turns.find((turn) => turn.user?.text.trim() || turn.user?.command);
+  // History only covers turns before this actor. Its empty final page cannot
+  // recover earlier live turns already discarded from a truncated snapshot.
+  if (!row?.first_prompt && view?.truncated && !first?.history) return "";
+  const user = first?.user;
+  const text = row?.first_prompt || (user ? rejoinPrompt(user) : "");
+  // Mirror the catalog's one-line, 80-code-point prompt titles. Omit quoted context.
+  const prompt =
+    text
+      .slice(0, 512)
+      .split(
+        /\[VIKI conversation context v1\]|Selected projects for this conversation:|\[vault excerpt\]|\[voice\] Start your final reply/u,
+        1,
+      )[0] ?? "";
+  const points = Array.from(prompt.trim().replace(/\s+/gu, " "));
+  return points.length > 80 ? `${points.slice(0, 79).join("")}…` : points.join("");
+}
+
 export function sessionLabel(
   id: string,
   rows: readonly SessionRow[],
   metadata: readonly SessionMetadata[],
+  view?: SessionView,
 ): string {
   const title = metadata.find((item) => item.session_id === id)?.title;
   const row = rows.find((item) => item.session_id === id);
-  return title || (row ? rowTitle(row) : "Untitled session");
+  return title || codexTaskTitle(row, view) || (row ? rowTitle(row) : "Untitled session");
 }
 
 /** A label this app still holds for a session the current listing no longer has. */

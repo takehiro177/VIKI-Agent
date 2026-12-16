@@ -218,8 +218,9 @@ async function reopenMeetingChat(
   sessionId: string,
   command = "",
   mode = "default",
+  title = "Meeting chat",
 ) {
-  fireEvent.click(await screen.findByText("Meeting chat", {}, WAIT));
+  fireEvent.click(await screen.findByText(title, {}, WAIT));
   const request = await waitFor(() => {
     const history = socket.sent.find(
       (item) => item.type === "history.more" && item.session_id === sessionId,
@@ -753,6 +754,36 @@ test.each(ENGINES)(
     expect(handoffOpen?.provider ?? "claude").toBe(codex ? "claude" : "codex");
     if (!codex)
       expect(handoffOpen).toMatchObject({ expected_model: "gpt-b", expected_effort: "high" });
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "a continuation carrying a placeholder title keeps the inherited name in the sidebar",
+  async () => {
+    const durable = fakeDurable();
+    const title = "Codex chat";
+    const sessions = [sessionRow({ session_id: EDIT_TURN, title })];
+    const { socket } = mount(durable, sessions);
+    await reopenMeetingChat(socket, EDIT_TURN, "", "default", title);
+    nextChatMode(socket, "full_access");
+    await chooseCodex();
+    const sent = await send(durable, "A question in the second chat", 1);
+    const id = sent.session_id;
+    sessions.push(sessionRow({ session_id: id, provider: "codex", title: "Native destination" }));
+    await act(async () => {
+      socket.receive(
+        frame(id, 1, "user.message", {
+          text: "A question in the second chat",
+          command: "",
+          at: "",
+        }),
+      );
+      socket.receive(frame(id, 2, "turn.done", COMPLETED));
+    });
+    expect(document.querySelector(`.sess[data-session-id="${id}"]`)?.getAttribute("title")).toBe(
+      title,
+    );
   },
   TEST_HANG_GUARD_MS,
 );

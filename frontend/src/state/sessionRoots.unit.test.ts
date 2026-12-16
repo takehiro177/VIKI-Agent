@@ -87,6 +87,27 @@ test("a refresh started before noteRoot retains the acknowledged identity", asyn
   expect(result.current.rootsComplete).toBe(true);
 });
 
+test("an older refresh cannot erase a newly bound worktree or resurrect a removal", async () => {
+  const { result } = renderHook(() => useRoots());
+  await act(() => refreshRoots(api([], [tree()])));
+  const pending = deferredRoots();
+  const refreshing = refreshRoots({ ...pending.api, worktrees: api([], [tree()]).worktrees });
+  const removed = tree({ state: "removed" });
+  const made = tree({ worktree_id: U });
+  await act(async () => {
+    noteWorktree(removed);
+    noteWorktree(made);
+    noteRoot(root({ worktree_id: U }));
+    pending.resolve([]);
+    await refreshing;
+  });
+  expect(result.current.worktrees).toEqual([made, removed]);
+  expect(result.current.roots.get(S)?.worktree_id).toBe(U);
+  expect(result.current.rootsComplete).toBe(true);
+  await act(() => refreshRoots(api([], [])));
+  expect(result.current.worktrees).toEqual([]);
+});
+
 test("only the latest refresh owns lists and coverage", async () => {
   const { result } = renderHook(() => useRoots());
   const pending = deferredRoots();

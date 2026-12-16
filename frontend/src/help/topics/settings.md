@@ -40,13 +40,13 @@ is in **Routines**, and chat bridges are in **Messaging**.
 
 ## Defaults for new sessions
 
-Choose **Default chat agent** on **Chat** or **Providers** to start new vault and project chats with Claude Code or Codex. Existing chats keep their agent. Set **Claude Code permissions** and **Codex permissions** separately. Codex starts with **Full access** unless you choose **Ask for approval** or **Approve for me**. **Codex model** and **Codex effort** apply to Codex. **Default model** and **Default effort** apply to Claude Code, including saved model connections.
+Choose **Default chat agent** on **Chat** or **Providers** to start new vault and project chats with Claude Code or Codex. Existing chats keep their agent. In **Chat**, look for each agent's logo on its card. Set **Claude Code permissions** and **Codex permissions** separately. Codex starts with **Full access** unless you choose **Ask for approval** or **Approve for me**. **Codex model** and **Codex effort** apply to Codex. **Default model** and **Default effort** apply to Claude Code, including saved model connections.
 
 **Sessions running at once** sets how many sessions can run at the same time. The default is 30, and you can choose any whole number from 1 to 999. Claude Code and Codex chats, routines and Bots all count. The setting applies to the next session you start. If you lower it, running sessions continue, and new sessions can start once enough have closed. Each running session uses memory for its own agent process.
 
 **Tasks at once per Bot**: how many tasks one Bot works on at the same time, 5 by default, from 1 to 10: runs of a routine set to **Only when a card is waiting**, one per card, and task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy.
 
-**Worker chats**: chats VIKI starts in worktrees it made, up to 3 at once. **Off** (the default): VIKI can't start them. **Ask**: they ask before edits and commands, like Manual. **Auto**: they act on what VIKI sends them without asking. They run without MCP servers and their file edits stay inside their worktree, and VIKI Agent refuses their pushes and GitHub changes in the spellings it recognises; VIKI pushes and opens pull requests. It applies at once.
+The **Worker chats** setting under **Claude Code worker chats** lets ordinary Claude Code chats start up to 3 workers at once in worktrees they created. **Off** (the default) prevents new workers. With **Ask**, workers ask before edits and commands, like Manual. With **Auto**, workers act on what VIKI sends them without asking. Workers run without MCP servers and can edit files only inside their worktree. VIKI Agent blocks push and GitHub write commands it recognises. VIKI handles pushes and pull requests. The setting takes effect immediately.
 
 **Claude accounts** lists the Claude subscriptions VIKI Agent can run on (up to 8). Select **Add account**, restart VIKI Agent, then sign in. Pick one per vault in **Vault**, per project in **Projects**, per Bot in **Bot settings**, or per new chat.
 
@@ -54,14 +54,15 @@ Choose **Default chat agent** on **Chat** or **Providers** to start new vault an
 
 In **Providers**, find the **Codex** card and select **Sign in with ChatGPT**. Finish sign-in in your browser. When the card says **Ready**, choose **Codex** in a new chat to see the models reported by the CLI. **Check Codex** refreshes the account status. VIKI Agent uses its own Codex profile for sign-in and conversation history. If VIKI Agent can't find Codex, use **Codex CLI setup** to install it and check again.
 
-In **Providers**, compare Claude Code and Codex versions, installations and login status side by side. Git has its own check below them. In chat, the status bar shows the active agent's five-hour and weekly usage and local reset times when available. A dash means the agent has no current figure for that window.
+In **Providers**, the Claude Code and Codex cards show each agent's logo, version, installation and sign-in status. Git has its own check below the model connections. In chat, the status bar shows the active agent's five-hour and weekly usage and local reset times when available. A dash means the agent has no current figure for that window.
 
 ## Connecting your own model
 
-On **Providers**, **Chat models** offers your **Claude Code sign-in** and models or routing
+On **Providers**, **Chat models for Claude Code** offers your **Claude Code sign-in** and models or routing
 groups from Magpie. Magpie manages provider API keys and routing; VIKI chooses the
 model or group for each Claude Code chat. Claude Code handles the chat's tools and permissions for either
-route. You can save up to eight models or direct connections in VIKI.
+route. You can save up to eight models or direct connections in VIKI. Choosing a default here
+sets Claude Code as the agent for new chats.
 
 ## MCP servers
 
@@ -138,13 +139,13 @@ model connections, their keys and a default model set to one of those connection
 
 ## Magpie routing and providers
 
-In **Chat models**, select **Open Magpie** to manage providers, routing groups and
+In **Chat models for Claude Code**, select **Open Magpie** to manage providers, routing groups and
 usage. In VIKI Agent's own window, Magpie opens in the main content area with VIKI's colors,
 typography and font size. VIKI's navigation stays available; select Back to chat models
-to return to **Chat models**. In a browser window, Magpie opens in your system browser.
+to return to **Chat models for Claude Code**. In a browser window, Magpie opens in your system browser.
 
 1. Add providers and, optionally, a routing group in Magpie. Enter provider API keys there.
-2. Return to **Chat models** and select **Choose a model or group**.
+2. Return to **Chat models for Claude Code** and select **Choose a model or group**.
 3. Select **List models**, choose a **Magpie model or routing group**, and **Add model to VIKI**.
 4. Select **Use for new chats** to make it the default, or choose it in a new chat's model menu.
 
@@ -182,7 +183,7 @@ Claude Code configuration in Magpie and run **Check Claude Code** again if this 
 
 Choose **Connect a local model** in **Providers** for Ollama or LM Studio. Local chat requires Claude Code 2.1.281 or later for tool and permission handling. **Test connection** verifies text. **Test tool calling** uses up to two synthetic requests and a simulated result, without executing tools. The endpoint may charge for testing. Changing the URL clears the draft key and model.
 
-In **Chat models**, open **Advanced — Direct connections** and fill in the **Add connection**
+In **Chat models for Claude Code**, open **Advanced — Direct connections** and fill in the **Add connection**
 form. Enter a name, API base URL, API format, model ID and an API key if the server requires one.
 Choose Chat Completions, Responses API or Anthropic Messages to match the server. Local
 servers can use HTTP on this computer; remote servers require HTTPS. Include the server's
