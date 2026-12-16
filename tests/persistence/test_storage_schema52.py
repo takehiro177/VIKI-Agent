@@ -9,7 +9,14 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _SCOPE, _STAMP, OTHER, SID, _downgrade_codex_sessions
+from tests.persistence.test_storage import (
+    _SCOPE,
+    _STAMP,
+    OTHER,
+    SID,
+    _downgrade_codex_sessions,
+    _downgrade_taint_origin,
+)
 from tests.persistence.test_storage_schema50 import _every_row, _read
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
@@ -32,7 +39,7 @@ def test_step_52_preserves_claude_sessions_and_fences_v51_readers(
     store = migrated.store
     assert storage.CODEX_SESSIONS_SCHEMA_STEP == 52
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (53,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (54,)
         assert _every_row(connection) == {**before, "codex_sessions": []}
     assert migrated.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-claude-model")
     assert store.codex_session(SID) is None
@@ -62,6 +69,7 @@ def test_step_53_preserves_existing_codex_threads_with_edits_off(tmp_path: Path)
     store.create_codex_session(SID, _SCOPE, "gpt-example", _STAMP, effort="high")
     store.bind_codex_thread(SID, OTHER)
     with contextlib.closing(sqlite3.connect(state.database_path)) as old:
+        _downgrade_taint_origin(old)
         old.execute("ALTER TABLE codex_sessions DROP COLUMN vault_write_identity")
         old.execute("PRAGMA user_version=52")
         old.commit()

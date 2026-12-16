@@ -30,6 +30,8 @@ export function BotThreads({
   memoryPending = false,
   learningApi,
   learningAuto,
+  learningRefresh,
+  onLearningDecided,
 }: {
   api: BotsApi;
   launch: ProfileLaunchApi;
@@ -55,9 +57,11 @@ export function BotThreads({
   runMemoryAction?(action: () => Promise<void>): Promise<void>;
   /** A memory request of this page is still running, possibly from a card since unmounted. */
   memoryPending?: boolean;
-  /** Reflect and dream runs and the proposals they leave; only an ordinary vault learns. */
+  /** Reflect and dream runs and the proposals they leave. */
   learningApi?: BotLearningApi;
   learningAuto?: LearningAuto;
+  learningRefresh?: number;
+  onLearningDecided?(): void;
 }) {
   const [listing, setListing] = useState<Threads | null>(null);
   const [readError, setReadError] = useState(false);
@@ -321,11 +325,13 @@ export function BotThreads({
             }
           : {})}
       />
-      {learningApi && bot.workspace?.policy === "ordinary" ? (
+      {learningApi && bot.workspace ? (
         <BotLearningCard
           api={learningApi}
           bot={bot}
-          disabled={disabled || !bot.profile || bot.profile.archived}
+          disabled={disabled || !bot.workspace.active || !bot.profile || bot.profile.archived}
+          {...(learningRefresh !== undefined ? { refresh: learningRefresh } : {})}
+          {...(onLearningDecided ? { onDecided: onLearningDecided } : {})}
           {...(learningAuto ? { auto: learningAuto } : {})}
         />
       ) : null}

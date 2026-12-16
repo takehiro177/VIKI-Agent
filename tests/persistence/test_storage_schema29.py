@@ -120,7 +120,7 @@ def test_upgrade_from_28_rebuilds_routine_occurrences_behind_one_backup(tmp_path
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v28-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (53,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (54,)
         assert _occurrence_ddl(connection) == storage.ROUTINE_SCHEMAS["routine_occurrences"]
         assert _every_row(connection) == _after_steps_50_to_52(
             _after_step_49(_after_step_48(_after_step_46(before)))

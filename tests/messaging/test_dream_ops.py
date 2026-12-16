@@ -389,3 +389,39 @@ def test_excerpt_owner_lines_are_only_what_the_owner_typed(text: object, extra: 
         datetime(2026, 11, 22, 10, 0, tzinfo=UTC),
     )
     assert lines == ["Owner: Tidy the notes folder"]
+
+
+@pytest.mark.parametrize("ending", ["", "\nThread result: done."])
+def test_a_long_reply_keeps_its_lesson_before_the_thread_result(ending: str) -> None:
+    now = datetime(2026, 11, 22, tzinfo=UTC)
+    lesson = "Lesson: Check dates when citing a result because versions change."
+    content = "x" * 4000 + "\n" + lesson + ending
+    entries = [{"type": "assistant", "timestamp": now.isoformat(), "message": {"content": content}}]
+    reply, kept = lines_for(entries, now, now)
+    assert len(reply) <= 1505 and kept == "Bot: " + lesson
+
+
+def test_only_three_bot_lessons_are_kept() -> None:
+    now = datetime(2026, 11, 22, tzinfo=UTC)
+    content = "\n".join(f"**Lesson:** Result {i}" for i in range(4))
+    entries = [{"type": "assistant", "timestamp": now.isoformat(), "message": {"content": content}}]
+    assert lines_for(entries, now, now) == [f"Bot: **Lesson:** Result {i}" for i in range(3)]
+
+
+def test_a_quoted_lesson_line_is_evidence_for_a_lesson_add() -> None:
+    line = "Lesson: Check dates before citing figures."
+    excerpt = Excerpt("E1", _episode(1), "Bot: Check passed.\nBot: " + line, "")
+    op = dict(
+        op="lesson_add",
+        trigger="Citing figures",
+        action="Check dates",
+        why="Check passed",
+        evidence=[dict(episode="E1", quote=line)],
+    )
+    checked = check([op], mode="reflect", excerpts=[excerpt], records=[])
+    assert [p.op for p in checked.proposals] == ["lesson_add"]
+    for mode in ("reflect", "dream"):
+        prompt = build_prompt(
+            mode=mode, bot_name="Desk", purpose="", records=[], excerpts=[excerpt], max_proposals=1
+        )
+        assert "the same episode shows the outcome" in prompt

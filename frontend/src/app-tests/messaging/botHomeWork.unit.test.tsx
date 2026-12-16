@@ -302,6 +302,7 @@ function learningApi() {
     bot_id: BOT,
     running: null,
     records_readable: true,
+    records_kept: "vault",
     runs: [],
     proposals: [proposal],
     records: [],
@@ -310,15 +311,16 @@ function learningApi() {
     legacy_files: 0,
   } satisfies LearningOverview;
   return {
+    openAll: vi.fn(async () => ({
+      workspace_id: FAKE_WORKSPACE_ID,
+      proposals: [{ ...proposal, bot_id: BOT }],
+    })),
     overview: vi.fn(async () => overview),
-    start: vi.fn(),
-    importLegacy: vi.fn(),
+    start: vi.fn<BotLearningApi["start"]>(),
+    importLegacy: vi.fn<BotLearningApi["importLegacy"]>(),
     decide: vi.fn(async () => "applied" as const),
-    untaint: vi.fn(),
-  } as unknown as BotLearningApi & {
-    overview: ReturnType<typeof vi.fn>;
-    decide: ReturnType<typeof vi.fn>;
-  };
+    untaint: vi.fn<BotLearningApi["untaint"]>(),
+  } satisfies BotLearningApi;
 }
 
 function shellApi() {

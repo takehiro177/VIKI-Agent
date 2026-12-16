@@ -66,7 +66,7 @@ def _taint(
     foreign key (`bot_taint`'s module docstring), so no Bot or session is needed to seed one."""
     session_id = _id()
     connection.execute(
-        "INSERT INTO bot_session_taint VALUES (?,?,?,?,?)",
+        "INSERT INTO bot_session_taint VALUES (?,?,?,?,?,0)",
         (session_id, workspace_id, _id(), sources, now),
     )
     return session_id

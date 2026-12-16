@@ -91,6 +91,7 @@ function overview(over: Partial<LearningOverview> = {}): LearningOverview {
 function learningApi(value: LearningOverview = overview()) {
   const run = value.runs[0] as LearningRun;
   return {
+    openAll: vi.fn<BotLearningApi["openAll"]>(),
     overview: vi.fn(async () => value),
     start: vi.fn(async () => run),
     importLegacy: vi.fn(async () => run),
@@ -98,6 +99,24 @@ function learningApi(value: LearningOverview = overview()) {
     untaint: vi.fn(async () => true),
   } satisfies BotLearningApi;
 }
+
+it("explains local storage and permits a lesson but no fact about the owner in app data", async () => {
+  const [item] = overview().proposals;
+  if (!item) throw new Error("Missing lesson fixture");
+  const api = learningApi(
+    overview({
+      records_kept: "app",
+      proposals: [item, { ...item, proposal_id: APPLIED, op: "profile_add" }],
+    }),
+  );
+  render(<BotLearningCard api={api} bot={bot} disabled={false} />);
+  await act(async () => {});
+  expect(screen.getByText(t("bots.memory.keptApp"))).toBeTruthy();
+  const apply = screen.getAllByRole<HTMLButtonElement>("button", {
+    name: t("bots.learning.apply"),
+  });
+  expect(apply.map((button) => button.disabled)).toEqual([false, true]);
+});
 
 it("lists proposals, records, runs and tainted sessions and sends each decision", async () => {
   const api = learningApi();

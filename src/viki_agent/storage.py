@@ -35,12 +35,14 @@ from viki_agent.persistence.bot_schemas import (
     BOT_LEARNING_INDEXES,
     BOT_LEARNING_SCHEMA_STEP,
     BOT_LEARNING_SCHEMAS,
+    BOT_LEARNING_SCHEMAS_V54,
     BOT_LESSON_SCORE_SCHEMA_STEP,
     BOT_LESSON_SCORE_SCHEMAS,
     BOT_MEMORY_SCHEMA_STEP,
     BOT_MEMORY_SCHEMAS,
     BOT_SCHEMA_STEP,
     BOT_SCHEMAS,
+    BOT_TAINT_ORIGIN_SCHEMA_STEP,
     BOT_THREAD_SCHEMA_STEP,
     BOT_THREAD_SCHEMAS,
     BOT_USAGE_INDEXES,
@@ -48,6 +50,7 @@ from viki_agent.persistence.bot_schemas import (
     BOT_USAGE_SCHEMAS,
     CARD_RUN_INDEXES,
     CARD_RUN_SCHEMAS,
+    INHERITED_ONLY_COLUMN,
     LEARNING_TABLES,
 )
 from viki_agent.persistence.decision_loop_schemas import (
@@ -683,7 +686,7 @@ WORKER_INDEXES = {
 DECISION_ACTIONS_SCHEMA_STEP = 51
 CODEX_SESSIONS_SCHEMA_STEP = 52
 CODEX_VAULT_ACCESS_SCHEMA_STEP = 53
-SCHEMA_VERSION = CODEX_VAULT_ACCESS_SCHEMA_STEP
+SCHEMA_VERSION = BOT_TAINT_ORIGIN_SCHEMA_STEP
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
     scope TEXT NOT NULL,
@@ -775,6 +778,7 @@ _RECOGNISED_VERSIONS = (
     BOT_LESSON_SCORE_SCHEMA_STEP,
     DECISION_ACTIONS_SCHEMA_STEP,
     CODEX_SESSIONS_SCHEMA_STEP,
+    CODEX_VAULT_ACCESS_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1195,7 +1199,7 @@ def keep_peer_marks(connection: sqlite3.Connection, marks: PeerMarks) -> None:
         if own is not None:
             bot_id, workspace_id = own[0], own[1]
         connection.execute(
-            "INSERT INTO bot_session_taint VALUES (?,?,?,?,?)",
+            "INSERT INTO bot_session_taint VALUES (?,?,?,?,?,0)",
             (session_id, workspace_id, bot_id, join_sources(sources), now),
         )
 
@@ -1434,9 +1438,12 @@ class SessionStore:
             )
             expected.sort(key=lambda value: value[1])
         if version >= BOT_LEARNING_SCHEMA_STEP:
-            expected.extend(
-                ("table", name, name, sql) for name, sql in BOT_LEARNING_SCHEMAS.items()
+            learning = (
+                BOT_LEARNING_SCHEMAS_V54
+                if version >= BOT_TAINT_ORIGIN_SCHEMA_STEP
+                else BOT_LEARNING_SCHEMAS
             )
+            expected.extend(("table", name, name, sql) for name, sql in learning.items())
             expected.extend(
                 ("index", name, "bot_episodes", sql) for name, sql in BOT_LEARNING_INDEXES.items()
             )
@@ -1638,7 +1645,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in INBOX_SUGGESTION_SCHEMAS.values():
                 connection.execute(sql)
-            for sql in (*BOT_LEARNING_SCHEMAS.values(), *BOT_LEARNING_INDEXES.values()):
+            for sql in (*BOT_LEARNING_SCHEMAS_V54.values(), *BOT_LEARNING_INDEXES.values()):
                 connection.execute(sql)
             for sql in BOT_LESSON_SCORE_SCHEMAS.values():
                 connection.execute(sql)
@@ -1714,6 +1721,7 @@ class SessionStore:
                 ("session_roots", 15, None),
                 ("session_profile_bindings", 7, None),
                 ("session_bot_memory", 37, None),
+                ("bot_session_taint", BOT_LEARNING_SCHEMA_STEP, None),
                 ("codex_sessions", CODEX_SESSIONS_SCHEMA_STEP, None),
             )
             if since <= version and (until is None or version + 1 < until)
@@ -2179,6 +2187,9 @@ class SessionStore:
                 "ALTER TABLE codex_sessions ADD COLUMN " + _CODEX_VAULT_IDENTITY_COLUMN
             )
             target, added = CODEX_VAULT_ACCESS_SCHEMA_STEP, ()
+        elif version == CODEX_VAULT_ACCESS_SCHEMA_STEP:
+            connection.execute("ALTER TABLE bot_session_taint ADD COLUMN " + INHERITED_ONLY_COLUMN)
+            target, added = BOT_TAINT_ORIGIN_SCHEMA_STEP, ()
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN

@@ -13,7 +13,7 @@ from typing import Any, cast
 
 import pytest
 
-from tests.messaging.test_bot_learning import BOT, _learning
+from tests.messaging.test_bot_learning import BOT, _learning, _with_app_records
 from tests.vaults.test_memory import CREATED, NOON, Harness, _harness
 from viki_agent.automation.routines import stamp
 from viki_agent.messaging.bot_episodes import Episode
@@ -202,6 +202,36 @@ async def test_a_reflect_run_sends_one_read_only_turn_and_seals_what_passes(
         await runner.start(BOT, "reflect")
 
 
+async def test_a_protected_vault_run_starts_and_drops_owner_facts(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "protected")
+    learning = _with_app_records(harness, tmp_path)
+    _episodes(learning, harness, tmp_path, 1)
+    ops = [
+        {
+            "op": "profile_add",
+            "claim": "The owner asks for citations",
+            "why": "The owner asked directly",
+            "evidence": [{"episode": "E1", "quote": "Cite the paper's number"}],
+        },
+        {
+            "op": "fact_add",
+            "claim": "The abstract gives version three",
+            "why": "Found on the page",
+            "evidence": [{"episode": "E1", "quote": QUOTE}],
+        },
+    ]
+    tasks: set[asyncio.Task[Any]] = set()
+    runner = LearningRunner(
+        cast(Any, _Host(_Session(_reply(ops)))), learning, _paths(tmp_path), tasks=tasks
+    )
+    await runner.start(BOT, "dream")
+    await _finish(runner, tasks)
+    (run,) = learning.proposals.runs(BOT)
+    assert (run.state, run.proposed, run.rejected) == ("done", 1, 1)
+    (stored,) = learning.proposals.listing(BOT)
+    assert stored.op == "fact_add"
+
+
 async def test_a_run_without_a_block_or_past_its_deadline_proposes_nothing(
     tmp_path: Path, rig: tuple[Harness, BotLearning]
 ) -> None:
@@ -255,7 +285,7 @@ async def test_a_reflect_then_a_dream_scoring_one_turn_count_it_once(
     assert learning.proposals.helpful_sessions(harness.wid, BOT) == {memory_id: 1}
 
 
-async def test_a_run_needs_the_active_ordinary_vault(
+async def test_a_run_needs_the_active_vault(
     tmp_path: Path, rig: tuple[Harness, BotLearning]
 ) -> None:
     harness, learning = rig

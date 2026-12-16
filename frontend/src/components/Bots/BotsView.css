@@ -1,3 +1,6 @@
+.page-back:has(~ .bots-view) {
+  padding-inline: clamp(16px, 3vw, 36px);
+}
 .bots-view {
   max-width: 1200px;
   padding: clamp(16px, 3vw, 36px);

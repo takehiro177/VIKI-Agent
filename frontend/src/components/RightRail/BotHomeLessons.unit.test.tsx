@@ -52,6 +52,7 @@ function overview(proposals: LearningProposal[]): LearningOverview {
 
 function fakeApi(proposals: LearningProposal[]) {
   return {
+    openAll: vi.fn<BotLearningApi["openAll"]>(),
     overview: vi.fn(async (_botId: string, _signal?: AbortSignal) => overview(proposals)),
     decide: vi.fn(async (): Promise<ProposalState> => "applied"),
     start: vi.fn(),
@@ -71,6 +72,7 @@ function props(api: BotLearningApi, over: Partial<BotHomeLessonsProps> = {}): Bo
     botId: "bot-1",
     api,
     canAnswer: true,
+    allowProfile: true,
     shown: true,
     cue: "c1",
     nowMs: NOW,

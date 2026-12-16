@@ -980,9 +980,14 @@ vault's instructions.
 Bots don't keep Claude Code's auto memory. Every Bot chat, task thread, Bot-thread turn and
 routine run starts with Claude Code's `autoMemoryEnabled` setting off, so the Bot neither reads
 nor writes memory files. What a Bot knows from earlier work comes from **memory records** you
-approved on this computer: short facts and lessons, kept as notes in the vault's `memory/`
-folder. Each time a Bot chat starts, resume included, VIKI Agent adds them to its system prompt
-after the memory rule, Bot rules and team block, in three blocks:
+approved on this computer. In an ordinary vault, VIKI Agent saves new facts and lessons in the
+vault's `memory/` folder. For a protected or read-only vault, it keeps new Bot records on this
+computer in `<data>/bot-records/<workspace id>/memory/`. Vault backups omit those files. If the
+vault policy changes, approved records stay where you saved them. Only the vault can supply
+facts about you.
+
+Each time a Bot chat starts or resumes, VIKI Agent adds records to its system prompt after the
+memory rule, Bot rules and team block in three blocks:
 
 - `<profile>`: facts about you, up to 40: your own records, shared by every Bot in the vault;
 - `<facts>`: facts about the work, up to 40, marked as that Bot's own;
@@ -990,11 +995,11 @@ after the memory rule, Bot rules and team block, in three blocks:
   examples, chosen by how often they helped.
 
 Each block is capped at 6,000 characters. A lesson that has at least five helpful or
-harmful scores with more harmful than helpful, or that has gone unused for 60 days, rests: it stays
-in the vault but is not recalled, and a dream run may propose retiring it. A Bot's own records
-come only from its Learning card (see [Learning](#learning)). A record is recalled only while its
-exact content is the one you approved on this computer: a note that says `status: approved` is
-not enough, and an edited record waits for your review again.
+harmful scores with more harmful than helpful, or that has gone unused for 60 days, rests.
+The record stays on disk and the Bot stops recalling it. A dream run may propose retiring it.
+Review each Bot's records in [Learning](#learning). A Bot recalls only the exact content you
+approved on this computer. An edited record waits for another review even when the note says
+`status: approved`.
 
 The settings file names a folder of the Bot's own in `autoMemoryDirectory`: in an ordinary
 vault `bot-memory/<bot UUID>/` in the vault, and in a read-only or protected vault
@@ -1006,8 +1011,9 @@ Learning card can import them.
 - **Conversations from earlier versions:** a Bot chat started in an earlier version of VIKI Agent
   keeps the memory settings it started with, which may have auto memory on; start a new
   conversation to use records.
-- **Backups and exports:** memory records are vault notes and go with vault backups; auto memory
-  notes in the data folder do not. Diagnostics and settings exports carry no memory text.
+- **Backups and exports.** Vault backups include records saved in the vault. Back up the
+  [app data folder](sessions-and-data.md#the-apps-own-data-folder) separately for records and
+  earlier memory notes saved there. Diagnostics and settings exports omit memory text.
 - **Managed settings:** Claude Code's
   [managed settings](https://code.claude.com/docs/en/settings#settings-precedence) can turn auto
   memory back on or choose another folder. VIKI Agent shows the requested folder; Claude Code
@@ -1112,9 +1118,9 @@ Claude Code's file-writing tools there, so a change or edit request can't rewrit
 change one, edit it yourself or import it on the Learning card and apply or reject
 the proposal.
 
-Removing a Bot keeps its saved history and memory files, and the confirmation for **Remove Bot**
-and **Reset Bots in this vault** says where they stay: in the vault, or in VIKI Agent's data
-folder. A removed Bot cannot be relaunched; a replacement Bot starts with a new memory directory.
+**Remove Bot** and **Reset Bots in this vault** leave saved history, memory files and approved
+records in place. Files saved in the app's data folder stay on this computer. A replacement Bot
+starts with its own empty memory folder and does not recall the removed Bot's records.
 
 > [!IMPORTANT]
 > Records separate what each Bot recalls, but Bots can read other vault files that their
@@ -1124,21 +1130,28 @@ folder. A removed Bot cannot be relaunched; a replacement Bot starts with a new 
 
 ### Learning
 
-A Bot learns only what you approve. The **Learning** card on the Bot page, shown for a Bot in an
-ordinary vault, runs two kinds of review and lists what they propose:
+A Bot learns only what you approve. Open a saved vault and go to **Bots**. **Lessons waiting
+for you** groups open proposals by Bot. Read the quoted evidence and the source card when one
+is available. **Apply** or **Reject** an addition, or choose **Apply all** to approve each
+displayed addition with an **Apply** button, one at a time. The result counts applied,
+out-of-date and failed decisions. **Open Learning** lets you review other changes individually.
+The list disappears when you finish reviewing the proposals.
+
+Each Bot's **Learning** card offers two kinds of review:
 
 - **Reflect now** reviews the Bot's finished work that no reflect run has seen yet, and proposes
   at most three changes: a new lesson, a new fact, or a score that says whether a recalled lesson
   helped.
 - **Dream now** reviews all of the Bot's records against its recent work, and can also propose a
-  fact about you, a correction that replaces an older record, and retiring a record. A dream run
+  correction or retirement. Only an ordinary vault allows new facts about you. A dream run
   proposes retiring at most a tenth of the Bot's records, or one when it has fewer than ten, and
   also proposes retiring lessons that rest.
 
 VIKI Agent records each finished turn of a Bot chat, task thread, Bot-thread turn or routine run
 as an episode: when it ran, how it ended and which tools it used, never its text. A run reads the
 matching parts of the saved conversations only to build its own prompt. The Bot's vault must be
-the active vault.
+the active vault. A Bot can end its reply with a `Lesson:` line. The review looks for the
+outcome in that same episode before proposing the lesson, even in a long reply.
 
 A run is a separate Claude Code session with only Read, Glob and Grep, no MCP servers and Claude
 Code's default model, at low effort for reflect and medium for dream. It asks no permission cards
@@ -1149,10 +1162,10 @@ needs newer evidence than the record it replaces, a proposal close to an existin
 dropped, and a change can target only that Bot's own records. The card counts what was refused.
 
 Each proposal shows what it would keep, why, the quoted evidence and, for a correction, the
-record it replaces. **Apply** writes it as a memory record in `memory/` through VIKI Agent's
-usual note saving, which stops if the record changed meanwhile, marked as that Bot's own and
-already reviewed; **Reject** drops it. If the
-record a proposal targets changed meanwhile, the proposal becomes **Out of date**. Under
+record it replaces. **Apply** saves the reviewed record in the location shown on the card.
+**Reject** drops the proposal. A correction, retirement or undo uses the original record's
+location. You can change a vault record only while the vault is ordinary. If the record has
+changed since the review, the proposal becomes **Out of date**. Under
 **Recently decided**, **Undo** retires a record that an applied addition wrote. **What [Bot name]
 knows** lists the Bot's records with how often each was used and judged helpful or harmful.
 
@@ -1178,10 +1191,12 @@ conversations first.
 A chat that ran `WebFetch`, `WebSearch`, an MCP tool, or Claude Code's built-in
 `ListMcpResourcesTool` or `ReadMcpResourceTool` (which also read MCP server text, without the
 `mcp__` prefix) has read content from outside your computer. VIKI Agent marks such a chat, and
-the other chats of a Bot thread it takes part in, and keeps the mark after the turn ends. A
-marked chat's turns are never evidence for a proposal, and its write fence refuses more (see
-below). The Learning card lists marked chats under **Sessions that read web or MCP content**;
-**Clear** removes the mark from one you have checked.
+the other chats of a Bot thread it takes part in, and keeps the mark after the turn ends.
+Marked chats stay out of learning. A card run can inherit a mark from another chat in the vault.
+If that is its only mark, its local work can still supply evidence. Its own web or MCP use
+excludes it, even after a restart. In both cases the write restrictions still apply.
+The Learning card lists marked chats under **Sessions that read web or MCP content**.
+Use **Clear** only after checking the chat.
 
 ### The write fence
 

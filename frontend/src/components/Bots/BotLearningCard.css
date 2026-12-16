@@ -7,6 +7,16 @@
   background: var(--g1);
 }
 
+.team-lessons {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+
+.team-lessons h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
 .bot-learning-card h3,
 .bot-learning-card h4,
 .bot-learning-card p {
@@ -24,6 +34,16 @@
 .bot-learning-list > li {
   display: grid;
   gap: 4px;
+}
+
+.team-lessons .bot-learning-list {
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.team-lessons .bot-learning-list > li {
+  border-top: 1px solid var(--line);
+  padding-block: 8px;
 }
 
 .bot-learning-list small,

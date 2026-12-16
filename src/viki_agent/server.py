@@ -208,6 +208,7 @@ from viki_agent.messaging.bot_files import BotFiles
 from viki_agent.messaging.bot_learning import BotLearning, LearningError
 from viki_agent.messaging.bot_learning_api import bot_learning_routes
 from viki_agent.messaging.bot_memory_api import BotMemoryArea, bot_memory_routes
+from viki_agent.messaging.bot_records import app_records
 from viki_agent.messaging.bot_reflect import AutoLearning, LearningRunner
 from viki_agent.messaging.bot_runtime import BotRuntime
 from viki_agent.messaging.bot_threads import BotThreadService
@@ -4223,6 +4224,9 @@ def create_app(
                     reader,
                     config.data_dir,
                     tasks=learning_tasks,
+                    app_records=app_records(
+                        workspaces, manager.app_state.store, config.data_dir, proposals
+                    ),
                     now=clock.wall,
                     claude_homes=claude_homes,
                 )

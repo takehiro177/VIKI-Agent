@@ -1243,6 +1243,8 @@ resent turn. Like Start, both take the window token only, and the server decides
   (60 seconds) before now is `retry_early`. A retry key whose session a `card_runs` row or a
   prepared session already holds is `retry_used`, unless it replays its own live, never-prepared
   claim. Then the keyed Start's `auto_budget` applies. The dry run takes no `retry`.
+  If **Stop all** or a plan pause blocks a fresh retry before its chat opens, `unclaim` frees
+  the unused retry and keeps any worktree. The window can retry once the hold clears.
 - **The Ops route:** `POST /api/v2/kanban/{vault_id}/ops` takes the window token only and the body
   `{ref, bot_id, session_id, ops_key}`. It claims a task run for the Ops Bot under
   `keyed_session(vault id, ref, ops key)` (any other session id is `invalid_body`), on a card in
@@ -1624,9 +1626,14 @@ holds only notes saved with auto memory, as Bots did in earlier versions of VIKI
 turn auto memory back on; the Bot memory view shows the requested folder and does not check
 Claude Code's effective settings.
 
-- **What a Bot recalls:** only memory records in the vault's `memory/` folder whose exact
-  content you approved on this computer: your own records, shared by every Bot in the vault, and
-  the records you applied from that Bot's Learning card, marked as its own. VIKI Agent adds them
+- **Where records live.** An ordinary vault keeps new records in `memory/`. For a protected or
+  read-only vault, VIKI Agent saves new Bot records as Markdown files under
+  `<data>/bot-records/<workspace id>/memory/`. Your account can read these files. Vault backups
+  omit them. A change of vault policy, removing a Bot or resetting Bots leaves them in place.
+  A correction or undo uses the original location and checks the record for changes.
+- **What a Bot recalls.** VIKI Agent uses only records whose exact content you approved on this
+  computer. Facts about you come only from the vault and are shared by its Bots. Each Bot can
+  recall its own facts and lessons from both locations. VIKI Agent adds them
   after the memory rule, Bot rules and team block in the system prompt it sends in the `initialize` request
   at each start, as `<profile>`, `<facts>` and `<lessons>` blocks headed as data, not
   instructions, each capped at 6,000 characters. A note that says `status: approved` is not
@@ -1634,13 +1641,15 @@ Claude Code's effective settings.
 - **Learning runs:** a reflect or dream run is a separate Claude Code session with only Read, Glob
   and Grep and no MCP servers. Its permission requests are denied, it writes nothing, and it is
   stopped after ten minutes. Its prompt carries excerpts of the Bot's earlier conversations,
-  marked as data, and the Bot's records; it never includes a conversation that read web or MCP
-  content. Each proposal must quote that text exactly and can change only that Bot's own records.
+  marked as data, and the Bot's records. A chat's own web or MCP use excludes it from learning.
+  A card run that only inherited the vault's mark can contribute evidence. Its write restrictions
+  and its entry in the marked sessions list remain. Schema step 54 records this distinction.
+  Older marks have no known origin, so they continue to exclude turns. Each proposal must quote
+  its evidence exactly. New facts about you require an ordinary vault.
   Automatic runs are off unless you turn them on.
 - **Approval:** a proposal's text is sealed in VIKI Agent's store like other private records.
-  **Apply** saves it as a note the way other note saves work, and stops if the record changed
-  meanwhile; nothing is written until you apply it, and **Undo** retires what
-  an applied addition wrote. Episodes record when a turn ran, how it ended and which tools it
+  **Apply** saves a reviewed record. **Apply all** approves the listed eligible additions
+  one at a time in the active vault. **Undo** retires a record created by an addition. Episodes record when a turn ran, how it ended and which tools it
   used, never its text.
 - **Write fence:** each Bot session's Claude Code asks VIKI Agent through a `PreToolUse` hook
   before its `Write`, `Edit`, `MultiEdit` and `NotebookEdit` tools run. VIKI Agent refuses a write
@@ -1660,7 +1669,7 @@ Claude Code's effective settings.
 - **Card-run fence:** a session with a card run that VIKI Agent started (a task, check, fix or
   routine row of `card_runs`, live or ended, bound at any time: `card_runs.app_card_run`) is
   refused the places a marked session is refused, `system/memory/`, any `.claude` folder and an
-  instruction file, with its own message (`MSG_CARD_RUN`), and is not marked. Taint's message wins
+  instruction file, with its own message (`MSG_CARD_RUN`). Binding alone adds no mark. Taint's message wins
   when both hold, and a Bot's own plan file stays open unless the session is tainted. The write
   fence reads the rows at each write and keeps the answer once it is true, so a run tied to its
   card after its first turn is fenced from its next write; a read that fails refuses the write.
@@ -1692,8 +1701,9 @@ Claude Code's effective settings.
 - **Editing** uses the in-app editor. When you select **Save**, it prepares an unsent request, appended to the chat's
   unsent draft or as a new task thread's draft. It is never sent for you, and the write fence
   refuses the Bot's own file-writing tools in that folder.
-- **Location and exports:** memory records are vault notes and go with vault backups; earlier
-  notes kept in the data folder do not. Diagnostics and settings exports carry no memory text.
+- **Location and exports.** Vault backups include records saved in the vault. Records and
+  earlier notes saved in the data folder require a separate backup of that folder. Diagnostics
+  and settings exports omit memory text.
 - **Memory rule:** every Bot chat, task thread and Bot-thread turn gets VIKI Agent's fixed memory
   rule right after the profile's instructions, as an addition to Claude Code's system prompt that
   VIKI Agent sends in the `initialize` request at each start, not in argv or a file; a
@@ -1842,8 +1852,8 @@ fixed attention or delivery states.
 Bot's card-run records, and pause the Bot's enabled routines. Unregistering the vault removes its
 card-run records the same way.
 
-- **Kept locally:** profiles, conversations, routine history, and running attempts stay available
-  locally.
+- **Kept locally.** Profiles, conversations, routine history and running attempts stay available.
+  Approved memory records stay in their original vault or app data folder.
 - **Not removed:** backups you have already made and copies in Mattermost.
 
 ## Vault and app storage

@@ -268,9 +268,12 @@ route or control only once it is implemented and tested. The read and wire contr
    prompt or hook. A new save or operation step never targets a ref whose first segment is
    `bot-memory`, in any letter case: Claude Code alone writes Bot memory (hard rule 4's fifth
    exception), and recovery still completes or rolls back a step already journalled there. What a
-   Bot learns reaches the vault only as a memory record under `memory/`, written by
-   `MemoryService`'s journalled save when the owner applies a sealed learning proposal (ADR-088);
-   no Bot, run or hook writes one (the write fence and the push guard of hard rule 5 refuse a Bot's
+   Bot learns reaches an ordinary vault only as a memory record under `memory/`, written by
+   `MemoryService`'s journalled save when the owner applies a sealed learning proposal (ADR-088).
+   For a protected or read-only saved vault, the owner's approval writes new Bot records under
+   `<data>/bot-records/<workspace id>/memory/` with separate app reviews. Facts about the owner
+   require an ordinary vault. Existing records stay in their original store. No Bot, run or hook
+   writes one (the write fence and the push guard of hard rule 5 refuse a Bot's
    file-tool write and shell command naming those places, a guard rail a script can get around).
    Other vault changes through a VIKI chat happen inside the native agent. Claude Code uses the
    user's hooks and log. Codex uses its native sandbox under the protected-vault opt-in or the
@@ -514,7 +517,10 @@ route or control only once it is implemented and tested. The read and wire contr
   file, and neither are the Bot memory files Claude Code writes under `<data>/bot-memory/`
   (hard rule 4's fifth exception): VIKI Agent creates and writes none of them and reads them only
   through the Bot memory view's bounded, read-only route and the Learning card's import, which
-  turns each into a proposal (ADR-088). The Bot learning tables hold no prompt or reply text:
+  turns each into a proposal (ADR-088). App-side Bot records under `<data>/bot-records/` are
+  owner-approved Markdown in the vault record grammar. Only the app publishes them, with a
+  private file, exclusive creation and hash-checked replacement. The Bot learning tables hold
+  no prompt or reply text:
   an episode indexes a finished turn, and a reflect or dream run reads its excerpts from the
   transcript only to build that run's prompt; a proposal's body is sealed like other private
   rows.

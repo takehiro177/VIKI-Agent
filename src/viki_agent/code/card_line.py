@@ -115,8 +115,8 @@ one that ended after a turn its owner stopped (its session's newest `bot_episode
 `cancelled`, `bot_episodes.owner_stopped`) is `owner_stopped`, final, also after a restart; one that
 ended less than `RETRY_WAIT_S` before now is `retry_early`. Then a `card_runs` row or a
 `session_profile_bindings` row that holds the key's session is `retry_used`, again except a replay;
-then the keyed start's `auto_budget`. The memory, the cap, the hold recheck, the give-back and the
-tracking are an automatic Start's; the dry run (`check`) takes no `retry`.
+then the keyed start's `auto_budget`. If a hold lands after a fresh retry claim, `unclaim` frees
+its unused key even when the card has a copy. The dry run (`check`) takes no `retry`.
 
 A delivery to Ops (`hand_to_ops`: the window's automatic hand-off of a troubled card to the Ops
 Bot) claims a task run for the session `keyed_session(vault id, ref, ops key)` (any other session
@@ -376,14 +376,16 @@ class CardLine:
             # A Stop all or the plan pause that landed since the admission holds it still.
             if auto and not await asyncio.to_thread(self._still_admitted, admitted):
                 raise CodeError("auto_held")
-        except Exception:
+        except Exception as exc:
             if auto and (held[0][1] if held else replaying):
                 # The Start it replays owns the claim, its run and the memory: none goes back.
                 await self._busy_while_live(vault_id, key, session_id)
                 raise
             if auto:
                 self._forget((vault_id, key), session_id)
-            if held and not (auto and await self._drop(held[0][0], session_id, vault_id, key)):
+            if held and retry and isinstance(exc, CodeError) and exc.code == "auto_held":
+                await self._give_back(vault_id, ref, session_id, held[0][0])
+            elif held and not (auto and await self._drop(held[0][0], session_id, vault_id, key)):
                 await self._end(held[0][0])
             raise
         except BaseException:
@@ -1283,14 +1285,14 @@ class CardLine:
             _LOGGER.warning("card start claim not ended: %s", type(exc).__name__)
 
     async def _give_back(self, vault_id: str, ref: str, session_id: str, run_id: str) -> None:
-        """Take back a failed delivery to Ops's claim: `unclaim` deletes the live run while it was
+        """Give back a held retry or Ops claim: `unclaim` deletes the live run while it was
         never prepared, whether or not the card has a link (`_drop` keeps a code card's run), else
         the claim ends. Logs instead of raising, so the failure stands."""
         try:
             if await self.unclaim(vault_id, ref, session_id):
                 return
         except CodeError as exc:
-            _LOGGER.warning("card delivery claim not taken back: %s", exc.code)
+            _LOGGER.warning("card claim not taken back: %s", exc.code)
         await self._end(run_id)
 
     async def _drop(self, run_id: str, session_id: str, vault_id: str, key: str) -> bool:

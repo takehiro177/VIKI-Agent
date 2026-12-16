@@ -26,6 +26,9 @@ export interface BotLearningCardProps {
   bot: BotRow;
   disabled: boolean;
   auto?: LearningAuto;
+  /** Keep the Bot and team proposal lists in sync after owner decisions. */
+  refresh?: number;
+  onDecided?(): void;
   /** How often to look again while a run is going, in milliseconds. */
   pollMs?: number;
 }
@@ -56,7 +59,15 @@ function message(error: unknown): string {
   return "unavailable";
 }
 
-export function BotLearningCard({ api, bot, disabled, auto, pollMs = 3000 }: BotLearningCardProps) {
+export function BotLearningCard({
+  api,
+  bot,
+  disabled,
+  auto,
+  refresh,
+  onDecided,
+  pollMs = 3000,
+}: BotLearningCardProps) {
   const [overview, setOverview] = useState<LearningOverview | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -67,7 +78,7 @@ export function BotLearningCard({ api, bot, disabled, auto, pollMs = 3000 }: Bot
   current.current = botId;
   const name = bot.profile?.identity?.name ?? "Bot";
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is an explicit reload request
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt and refresh are explicit reload requests
   useEffect(() => {
     const controller = new AbortController();
     setFailed(false);
@@ -80,7 +91,7 @@ export function BotLearningCard({ api, bot, disabled, auto, pollMs = 3000 }: Bot
       },
     );
     return () => controller.abort();
-  }, [api, botId, attempt]);
+  }, [api, botId, attempt, refresh]);
 
   const running = overview?.bot_id === botId ? overview.running : null;
   useEffect(() => {
@@ -105,7 +116,12 @@ export function BotLearningCard({ api, bot, disabled, auto, pollMs = 3000 }: Bot
   const ready = overview?.bot_id === botId ? overview : null;
   if (!ready || failed) {
     return (
-      <section className="bot-learning-card" aria-label={t("bots.learning")}>
+      <section
+        id={`bot-learning-${botId}`}
+        tabIndex={-1}
+        className="bot-learning-card"
+        aria-label={t("bots.learning")}
+      >
         <h3>{t("bots.learning")}</h3>
         {failed ? (
           <>
@@ -124,15 +140,22 @@ export function BotLearningCard({ api, bot, disabled, auto, pollMs = 3000 }: Bot
   const open = ready.proposals.filter((item) => item.state === "open");
   const decided = ready.proposals.filter((item) => item.state !== "open");
   const off = disabled || busy;
+  const appKept = ready.records_kept === "app";
   const decide = (item: LearningProposal, action: ProposalAction) =>
-    void act(() => api.decide(item.proposal_id, action));
+    void act(() => api.decide(item.proposal_id, action).finally(onDecided));
 
   return (
-    <section className="bot-learning-card" aria-label={t("bots.learning")}>
+    <section
+      id={`bot-learning-${botId}`}
+      tabIndex={-1}
+      className="bot-learning-card"
+      aria-label={t("bots.learning")}
+    >
       <header>
         <h3>{t("bots.learning")}</h3>
       </header>
       <p>{tf("bots.learning.intro", { name })}</p>
+      {appKept ? <p className="bots-note">{t("bots.memory.keptApp")}</p> : null}
       <div className="bots-actions">
         <button
           type="button"
@@ -224,7 +247,10 @@ export function BotLearningCard({ api, bot, disabled, auto, pollMs = 3000 }: Bot
               <button
                 type="button"
                 className="btn go sm"
-                disabled={off}
+                disabled={
+                  off ||
+                  (item.op === "profile_add" && (appKept || bot.workspace?.policy !== "ordinary"))
+                }
                 onClick={() => decide(item, "apply")}
               >
                 {t("bots.learning.apply")}
