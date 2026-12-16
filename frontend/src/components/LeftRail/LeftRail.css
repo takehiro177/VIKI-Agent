@@ -197,8 +197,11 @@ button.rail-workspace {
 @supports (bottom: anchor(top)) {
   .rail-footer .app-menu-panel,
   .rail-footer .help-menu-panel {
+    left: max(12px, calc(anchor(right) - 270px));
+    top: 12px;
     bottom: calc(anchor(top) + 6px);
-    max-height: calc(anchor(top) - 18px);
+    max-height: max-content;
+    margin-top: auto;
   }
 }
 .rail-save-notice {

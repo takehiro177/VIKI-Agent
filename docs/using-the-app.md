@@ -6,15 +6,14 @@ selected agent's tools and permissions. See [Security](security.md) before trust
 
 ## Using your own model
 
-Open **Settings › Providers › Chat models for Claude Code** to use your Claude Code sign-in
-or add a model or routing group from Magpie. Magpie manages provider API keys and
-routing. VIKI chooses which model or group a chat uses. Claude Code handles its tools and
-permissions. Codex chats choose from the models Codex reports for its own sign-in.
+In **Settings › Providers**, check **Current default** and choose how Claude Code gets its model.
 
-**Claude Code sign-in** uses the sign-in your Claude Code is set up with: your Claude plan, an
-API key or a cloud provider. To use a cloud API or local
-model server, set it up in Magpie as described below. You can save up to eight models or direct
-connections in VIKI.
+- **Claude Code sign-in** uses the Claude plan, API key or cloud provider configured in Claude Code.
+- **Magpie routing and providers** lets you choose a model or routing group. Magpie manages provider keys and routing rules.
+- **Direct connections** connects to a local model server or cloud API without Magpie.
+
+Claude Code handles tools and permissions for all three options. Codex uses its own sign-in
+and model list. You can save up to eight Magpie models and direct connections in total.
 Choose a model with tool-calling support. Image input and reasoning controls depend on the model.
 
 Adding a model leaves your default unchanged. Select **Use for new chats** beside a saved
@@ -29,7 +28,7 @@ must support streaming replies and tool calling.
 
 For example, add a Qwen endpoint in Magpie, add its model to VIKI and select it for a new chat.
 Requests travel from Claude Code through VIKI's local gateway, then Magpie, to Qwen.
-You can also add the Qwen endpoint under **Advanced — Direct connections**. That route uses
+You can also add the Qwen endpoint under **Direct connections**. That route uses
 Claude Code and VIKI's gateway and skips Magpie; Magpie's routing groups and failover do not apply.
 Use the model ID and API format exposed by your serving endpoint.
 
@@ -38,11 +37,11 @@ Use the model ID and API format exposed by your serving endpoint.
 Select **Open Magpie** in **Settings › Providers** to manage providers, routing
 groups and usage. In VIKI Agent's own window, the dashboard opens in VIKI's main content area and
 follows VIKI's colors, typography and font size. VIKI's navigation stays available; select
-**Back to chat models** to return to **Chat models for Claude Code**. In a browser window, Magpie opens
+**Back to chat models** to return to **Magpie routing and providers**. In a browser window, Magpie opens
 in your system browser.
 
 1. Add providers and, optionally, a routing group in Magpie. Enter provider API keys there.
-2. Return to **Chat models for Claude Code** and select **Choose a model or group**.
+2. Return to **Magpie routing and providers** and select **Choose a model or group**.
 3. Select **List models**, choose a **Magpie model or routing group**, and **Add model to VIKI**.
 4. Select **Use for new chats**, or choose that saved model for an individual new chat.
 
@@ -78,8 +77,7 @@ For a local model, start your server and select **Connect a local model** in **S
 Claude Code 2.1.281 or later handles the chat tools and permissions. The selected endpoint
 runs inference. Changing the URL clears the unsaved key and model.
 
-Open **Advanced — Direct connections** in **Chat models for Claude Code** and fill in the **Add connection**
-form. Enter a name, API base URL, model ID and API key if the server requires one. Choose the
+Under **Direct connections**, open **Add connection**. Enter a name, API base URL, model ID and API key if the server requires one. Choose the
 server's API format: Chat Completions, Responses API or Anthropic Messages. Start your local
 model server before connecting it. Direct connection keys are encrypted on this computer.
 
@@ -1036,7 +1034,7 @@ A chat can read every worktree's pull request in one project with `viki-agent pr
 <project-id>`.
 
 A project's page has the tabs **Worktrees** (a table with stage, worktree, branch and base, Git state,
-pull request, size and the main button, plus archived changes with **Restore**, and
+pull request, size and the main button, plus **Archived worktrees** with **Restore**, and
 [worktrees made outside VIKI Agent](#worktrees-made-outside-viki-agent)), **Files** (the folder's
 tree and quick open; a file opens read-only), **Issues** and **Settings** (see
 [A project's Settings tab](#a-projects-settings-tab)).
@@ -1379,7 +1377,9 @@ Without `gh` (not installed, signed out, busy or too slow), the pull request che
 and cannot see an open pull request. A worktree only that check could prove is then archived,
 never removed. The two Git checks still work.
 
-**Restore** an archived worktree from its project's **Worktrees** tab for 30 days.
+In **Projects › Worktrees › Archived worktrees**, find the branch and archive date and select
+**Restore** within 30 days. VIKI recreates the worktree on its original branch with saved
+uncommitted changes and untracked files. Git-ignored files are excluded.
 
 A chat whose worktree was archived says so when you send to it, and points to the **Worktrees**
 tab. **Settings › General › Clean up idle worktrees** turns this off, and the Storage panel has
@@ -1514,8 +1514,8 @@ project list` shows them.
   upgraded database; going back means restoring the backup, which loses what changed since.
 ### Bot worktrees in the Worktrees tab
 
-Archived changes of a Bot worktree list under **Archived changes** with **Restore**, and a restored
-copy is no longer labeled as a Bot's.
+When VIKI archives a Bot worktree, it appears under **Archived worktrees**. After you select **Restore**, the restored
+copy loses its Bot label.
 
 Cleanup leaves such a released copy in place, marked **Released**, when it cannot handle it safely:
 the repository has a submodule, the copy's branch was switched or its HEAD detached, a merge,
@@ -2066,9 +2066,8 @@ The status bar starts with the Git chip, which shows your vault's branch and sta
 
 - **Clicking the chip:** shows the repository, branch, HEAD and last commit. A project's changes
   are on the chat's **Work** tab and on its worktree page in **Projects**.
-- Claude Code and Codex can each report the percentage used in a five-hour window and a weekly
-  window. The status bar shows the selected agent's readings and each available reset time in
-  local time. A dash means the percentage is unavailable. The bar also shows notices such as
+- Codex shows weekly usage. Claude Code shows five-hour and weekly usage.
+  The status bar shows available reset times in local time. A dash means the percentage is unavailable. The bar also shows notices such as
   missing Git.
 
 Open **Overview** in the right panel for note counts.

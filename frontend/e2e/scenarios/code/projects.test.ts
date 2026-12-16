@@ -645,12 +645,22 @@ test("Codex starts a named task in a private worktree and Work follows the new c
   pathsOf(server.scratch);
   makeSharedRepository();
   if (!browser) throw new Error("Browser unavailable");
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1920, height: 900 } });
   try {
     await page.goto(appUrl(server.port));
     await addProject(page, server.origin, CODE);
     await navigateSidebar(page, "Chat");
     const picker = page.getByRole("combobox", { name: "Work in" });
+    async function expectPickerAligned() {
+      await picker.waitFor();
+      const row = await page.locator(".draft-project").boundingBox();
+      const composer = await page.locator(".composer-wrap").boundingBox();
+      if (!row || !composer) throw new Error("Missing draft controls");
+      expect(row.x).toBeCloseTo(composer.x, 0);
+      expect(row.width).toBeCloseTo(composer.width, 0);
+      expect(row.y + row.height).toBeLessThanOrEqual(composer.y);
+    }
+    await expectPickerAligned();
     await picker.selectOption({ label: "code · New worktree" });
     await page.getByRole("button", { name: "Agent: Claude Code" }).click();
     await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
@@ -674,6 +684,8 @@ test("Codex starts a named task in a private worktree and Work follows the new c
     expect(await picker.locator("option:checked").textContent()).toContain("code · New worktree");
     expect(await panel.textContent()).not.toContain(name);
     expect(folders()).toEqual([name]);
+    await page.setViewportSize({ width: 480, height: 800 });
+    await expectPickerAligned();
   } finally {
     await page.close();
   }

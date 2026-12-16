@@ -54,32 +54,16 @@ The **Worker chats** setting under **Claude Code worker chats** lets ordinary Cl
 
 In **Providers**, find the **Codex** card and select **Sign in with ChatGPT**. Finish sign-in in your browser. When the card says **Ready**, choose **Codex** in a new chat to see the models reported by the CLI. **Check Codex** refreshes the account status. VIKI Agent uses its own Codex profile for sign-in and conversation history. If VIKI Agent can't find Codex, use **Codex CLI setup** to install it and check again.
 
-In **Providers**, the Claude Code and Codex cards show each agent's logo, version, installation and sign-in status. Git has its own check below the model connections. In chat, the status bar shows the active agent's five-hour and weekly usage and local reset times when available. A dash means the agent has no current figure for that window.
+In **Providers**, the Claude Code and Codex cards show each agent's logo, version, installation and sign-in status. Git has its own check below the model connections. The status bar shows weekly usage for Codex and five-hour and weekly usage for Claude Code, with local reset times when available. A dash means the agent has no current figure for that window.
 
 ## Connecting your own model
 
-On **Providers**, **Chat models for Claude Code** offers your **Claude Code sign-in** and models or routing
-groups from Magpie. Magpie manages provider API keys and routing; VIKI chooses the
-model or group for each Claude Code chat. Claude Code handles the chat's tools and permissions for either
-route. You can save up to eight models or direct connections in VIKI. Choosing a default here
-sets Claude Code as the agent for new chats.
-
-## MCP servers
-
-Open **MCP servers** from the chat bar or **MCP settings** in **Connectors**. In Codex, choose **Add an MCP server** for a configuration example. Edit `codex/config.toml` in VIKI Agent's app data folder and start a new chat. These settings affect the whole Codex profile. **Refresh** reads the running chat's list.
-
-In Claude Code, **Where to put .mcp.json** names the folder where new chats start, with
-**Copy folder path**. Claude Code reads the `.mcp.json` at that folder's top level. A chat in a project
-starts there, or in its worktree, and reads the `.mcp.json` there. Projects shared with vault chats
-and a Bot's worktree add their files, skills, commands, agents and plugin choices, but
-Claude Code does not read their `.mcp.json`. In chat-only mode, chats start in VIKI Agent's own
-folder: choose **All my folders** in the setup commands, or set a vault in
-**Vault**. A running chat keeps the servers it started with, so start a new chat after you change
-`.mcp.json`. The switches in a chat's **MCP servers** dialog are saved by Claude Code in its own
-`~/.claude.json`; VIKI Agent writes nothing there. A Bot's own servers, named `viki_…`, are added in **Bot settings** on the Bots page, then **MCP servers**, where you can also switch off servers from your Claude Code for that Bot. They run for that Bot's chats in any vault.
-
-Use Magpie for cloud APIs and local model servers. To connect to an endpoint without Magpie,
-open **Advanced — Direct connections**. The setup steps for both are below.
+In **Providers**, check **Current default**. Choose **Claude Code sign-in** to use your existing
+setup, **Magpie routing and providers** to manage providers and routing groups, or
+**Direct connections** for a local model server or cloud API without Magpie.
+Claude Code runs tools and handles permissions for all three options. Codex has its own model list.
+VIKI can save up to eight Magpie models and direct connections in total.
+Selecting **Use for new chats** also sets Claude Code as the default agent.
 
 With a custom model such as Qwen, that model supplies the replies and tool requests.
 Claude Code remains installed and manages the conversation, tool execution and permission
@@ -139,13 +123,13 @@ model connections, their keys and a default model set to one of those connection
 
 ## Magpie routing and providers
 
-In **Chat models for Claude Code**, select **Open Magpie** to manage providers, routing groups and
+In **Magpie routing and providers**, select **Open Magpie** to manage providers, routing groups and
 usage. In VIKI Agent's own window, Magpie opens in the main content area with VIKI's colors,
 typography and font size. VIKI's navigation stays available; select Back to chat models
-to return to **Chat models for Claude Code**. In a browser window, Magpie opens in your system browser.
+to return to **Magpie routing and providers**. In a browser window, Magpie opens in your system browser.
 
 1. Add providers and, optionally, a routing group in Magpie. Enter provider API keys there.
-2. Return to **Chat models for Claude Code** and select **Choose a model or group**.
+2. Return to **Magpie routing and providers** and select **Choose a model or group**.
 3. Select **List models**, choose a **Magpie model or routing group**, and **Add model to VIKI**.
 4. Select **Use for new chats** to make it the default, or choose it in a new chat's model menu.
 
@@ -183,8 +167,7 @@ Claude Code configuration in Magpie and run **Check Claude Code** again if this 
 
 Choose **Connect a local model** in **Providers** for Ollama or LM Studio. Local chat requires Claude Code 2.1.281 or later for tool and permission handling. **Test connection** verifies text. **Test tool calling** uses up to two synthetic requests and a simulated result, without executing tools. The endpoint may charge for testing. Changing the URL clears the draft key and model.
 
-In **Chat models for Claude Code**, open **Advanced — Direct connections** and fill in the **Add connection**
-form. Enter a name, API base URL, API format, model ID and an API key if the server requires one.
+Under **Direct connections**, open **Add connection**. Enter a name, API base URL, API format, model ID and an API key if the server requires one.
 Choose Chat Completions, Responses API or Anthropic Messages to match the server. Local
 servers can use HTTP on this computer; remote servers require HTTPS. Include the server's
 API prefix, such as `/v1`, in the base URL. Start and configure your local model server
@@ -242,3 +225,17 @@ This page shows the app's version and where your data goes. Open **View report d
 the diagnostics report to inspect its individual fields.
 
 The installed app keeps `THIRD-PARTY-NOTICES.txt` in its resources folder (`Contents/Resources` on macOS).
+
+## MCP servers
+
+Open **MCP servers** from the chat bar or **MCP settings** in **Connectors**. In Codex, choose **Add an MCP server** for a configuration example. Edit `codex/config.toml` in VIKI Agent's app data folder and start a new chat. These settings affect the whole Codex profile. **Refresh** reads the running chat's list.
+
+In Claude Code, **Where to put .mcp.json** names the folder where new chats start, with
+**Copy folder path**. Claude Code reads the `.mcp.json` at that folder's top level. A chat in a project
+starts there, or in its worktree, and reads the `.mcp.json` there. Projects shared with vault chats
+and a Bot's worktree add their files, skills, commands, agents and plugin choices, but
+Claude Code does not read their `.mcp.json`. In chat-only mode, chats start in VIKI Agent's own
+folder: choose **All my folders** in the setup commands, or set a vault in
+**Vault**. A running chat keeps the servers it started with, so start a new chat after you change
+`.mcp.json`. The switches in a chat's **MCP servers** dialog are saved by Claude Code in its own
+`~/.claude.json`; VIKI Agent writes nothing there. A Bot's own servers, named `viki_…`, are added in **Bot settings** on the Bots page, then **MCP servers**, where you can also switch off servers from your Claude Code for that Bot. They run for that Bot's chats in any vault.

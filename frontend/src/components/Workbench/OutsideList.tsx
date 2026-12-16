@@ -175,7 +175,15 @@ type Tally = {
   kept: number;
 };
 
-export function OutsideList({ api, folder }: { api: OutsideApi; folder: WorkspaceJson }) {
+export function OutsideList({
+  api,
+  folder,
+  onArchived,
+}: {
+  api: OutsideApi;
+  folder: WorkspaceJson;
+  onArchived?: () => void;
+}) {
   const headingId = useId();
   const alive = useRef<AbortController | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
@@ -286,6 +294,7 @@ export function OutsideList({ api, folder }: { api: OutsideApi; folder: Workspac
           })
         : tf("worktrees.outside.adopt_done", { adopted: tally.adopted, kept: tally.kept }),
     );
+    if (tally.archived > 0) onArchived?.();
     await load(signal, true);
   }
 

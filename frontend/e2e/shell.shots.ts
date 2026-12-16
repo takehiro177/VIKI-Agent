@@ -369,7 +369,11 @@ async function captureMatrixDetail(
   if (launcherSpots.length > 0)
     await keepLauncherClear(page, [...targets, ...launcherTargets], launcherSpots);
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
-  await page.screenshot({ path: `${MATRIX_DETAILS_OUT}/settings-${name}-400x700-${theme}.png` });
+  const size = page.viewportSize();
+  if (!size) throw new Error("Missing matrix viewport");
+  await page.screenshot({
+    path: `${MATRIX_DETAILS_OUT}/settings-${name}-${size.width}x${size.height}-${theme}.png`,
+  });
 }
 
 async function prepareMatrixCodeFolder(page: Page): Promise<void> {
@@ -489,23 +493,20 @@ test("required settings matrix", async () => {
             await page.getByRole("heading", { name: "Claude Code", exact: true }).waitFor();
             await page.getByRole("heading", { name: "Git" }).waitFor();
             await page.locator(".settings-facts").nth(1).waitFor();
-            const modelsHeading = page.getByRole("heading", { name: "Chat models" });
-            await modelsHeading.waitFor();
+            const summary = page.locator(".llm-summary");
+            await summary.waitFor();
             await page.getByText("Loading model connections…").waitFor({ state: "detached" });
-            const modelsCard = page.locator(".settings-page > .settings-card").filter({
-              has: modelsHeading,
-            });
-            const modelHelp = modelsCard.locator(".settings-row-desc").first();
-            const currentDefault = modelsCard.locator(".llm-current");
-            const nativeChoice = modelsCard.locator(".llm-choice").first();
+            const modelHelp = summary.locator(".settings-row-desc").first();
+            const currentDefault = summary.locator(".llm-current");
+            const nativeChoice = page.getByRole("region", { name: "Claude Code sign-in" });
             const nativeHeading = nativeChoice.getByRole("heading", {
               name: "Claude Code sign-in",
             });
             const defaultLabel = nativeChoice.getByText("Default for new chats", { exact: true });
-            captureAnchor = modelsHeading;
-            captureTargets = [modelsHeading, modelHelp, currentDefault];
-            launcherTargets = [...captureTargets, nativeHeading, defaultLabel];
-            if (size.width === 400) captureTargets.push(nativeHeading, defaultLabel);
+            captureAnchor = currentDefault;
+            captureTargets = [currentDefault, modelHelp, nativeHeading];
+            launcherTargets = [...captureTargets, defaultLabel];
+            if (size.width === 400) captureTargets.push(defaultLabel);
             if (size.width === 1440) {
               const providerCards = page.locator(".settings-page .settings-card");
               captureTargets.push(
@@ -515,12 +516,6 @@ test("required settings matrix", async () => {
                 providerCards
                   .filter({ has: page.getByRole("heading", { name: "Claude Code", exact: true }) })
                   .getByText("Ready", { exact: true }),
-                providerCards
-                  .filter({ has: page.getByRole("heading", { name: "Git", exact: true }) })
-                  .getByRole("heading", { name: "Git" }),
-                providerCards
-                  .filter({ has: page.getByRole("heading", { name: "Git", exact: true }) })
-                  .getByText("Not found", { exact: true }),
               );
               launcherTargets.push(...captureTargets.slice(3));
             }
@@ -577,7 +572,7 @@ test("required settings matrix", async () => {
               claudeName,
               claudeState,
             ]);
-          } else if (size.width === 400 && view === "providers") {
+          } else if (view === "providers") {
             const providerCards = page.locator(".settings-page .settings-card");
             const claudeCard = providerCards.filter({
               has: page.getByRole("heading", { name: "Claude Code", exact: true }),
@@ -592,15 +587,17 @@ test("required settings matrix", async () => {
             const claudeReady = claudeCard.getByText("Ready", { exact: true });
             const gitHeading = gitCard.getByRole("heading", { name: "Git" });
             const gitMissing = gitCard.getByText("Not found", { exact: true });
-            await captureMatrixDetail(
-              page,
-              theme,
-              "providers-claude",
-              claudeHeading,
-              [claudeHeading, claudeReady],
-              launcherTargets,
-              matrixLauncherSpots(size, "providers", "claude"),
-            );
+            if (size.width === 400) {
+              await captureMatrixDetail(
+                page,
+                theme,
+                "providers-claude",
+                claudeHeading,
+                [claudeHeading, claudeReady],
+                launcherTargets,
+                matrixLauncherSpots(size, "providers", "claude"),
+              );
+            }
             await captureMatrixDetail(
               page,
               theme,

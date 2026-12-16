@@ -176,7 +176,7 @@ test("a saved connection survives reload, clears keys and keeps a chat's saved p
     // Read from the server, as above: the browser need not keep this response's body.
     expect(await (await api("GET", "llm/connections")).text()).not.toContain("synthetic-only-key");
     const directRow = page
-      .locator(".llm-advanced .llm-connection")
+      .locator(".llm-direct .llm-connection")
       .filter({ hasText: "My test connection" });
     await directRow.getByText("My test connection", { exact: true }).waitFor();
     expect(await page.getByLabel("API key (optional for local servers)").inputValue()).toBe("");

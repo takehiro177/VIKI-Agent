@@ -321,7 +321,7 @@ test("late host-close events cannot close a newly opened dashboard", async () =>
   if (!first) throw new Error("missing first view");
   expect(document.querySelector(".magpie-stage")).not.toBeNull();
   expect([main.scrollTop, main.scrollLeft]).toEqual([0, 0]);
-  const form = result.container.querySelector<HTMLElement>(".settings-details");
+  const form = result.container.querySelector<HTMLElement>(".magpie-controls");
   if (!form) throw new Error("missing connection form");
   expect(form.hasAttribute("inert")).toBe(false);
   expect(getComputedStyle(form).visibility).toBe("hidden");
@@ -337,7 +337,7 @@ test("late host-close events cannot close a newly opened dashboard", async () =>
   expect(document.querySelector(".magpie-stage")).toBeNull();
   expect([main.scrollTop, main.scrollLeft]).toEqual([350, 12]);
   expect(getComputedStyle(form).visibility).toBe("visible");
-  expect(result.container.querySelector(".settings-details")?.hasAttribute("inert")).toBe(false);
+  expect(result.container.querySelector(".magpie-controls")?.hasAttribute("inert")).toBe(false);
   fireEvent.click(result.open);
   await waitFor(() => expect(api.open).toHaveBeenCalledTimes(2));
   const second = api.open.mock.calls[1]?.[2];

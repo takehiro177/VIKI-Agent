@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Choose a chat model.** Settings › Providers separates Claude Code sign-in, Magpie routing and direct connections to local servers or cloud APIs.
+- **Chat and settings.** Work in lines up with the message box. The app menu follows the sidebar, and changing settings pages brings the new page into view.
+- **Usage.** Codex shows weekly usage. Claude Code shows five-hour and weekly usage.
+- **Navigation.** New icons distinguish the right sidebar tabs. The card guide is available in Help and has been removed from Bots settings.
+- **Archived worktrees.** Check the branch and date in Projects before restoring a worktree and its saved changes.
+
 - **Review Bot lessons together.** See proposed lessons and facts with their evidence on the Bots page. Apply one or use **Apply all** for the listed additions. Protected and read-only vaults keep new Bot records on this computer, outside the vault.
 
 - **Codex permissions.** New chats start with Full access, even in protected and read-only vaults. Choose Ask for approval or Approve for me to use a sandbox. Set each agent’s default separately in Settings › Chat.

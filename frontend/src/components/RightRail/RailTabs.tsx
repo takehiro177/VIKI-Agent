@@ -8,10 +8,10 @@ import "./RailTabs.css";
 
 const tabIcons = {
   home: "home",
-  work: "work",
-  overview: "capabilities",
+  work: "gitBranch",
+  overview: "dashboard",
   connectors: "plug",
-  files: "folder",
+  files: "document",
 } as const;
 
 export type RailTabId = "home" | "work" | "overview" | "connectors" | "files";

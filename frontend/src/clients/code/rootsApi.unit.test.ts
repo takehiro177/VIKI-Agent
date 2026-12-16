@@ -374,10 +374,13 @@ test("remove parses the outcome", async () => {
 });
 
 test("archives sends a Bearer GET and parses enabled plus rows", async () => {
-  const fetchImpl = reply({ enabled: true, archives: [archive()] });
+  const fetchImpl = reply({
+    enabled: true,
+    archives: [archive({ branch: "viki/fix" }), archive()],
+  });
   expect(await createRootsApi("tok", fetchImpl).archives(W)).toEqual({
     enabled: true,
-    archives: [archive()],
+    archives: [archive({ branch: "viki/fix" }), archive()],
   });
   const [url, init] = call(fetchImpl);
   expect(url).toBe(`/api/v2/code/${W}/worktree-archives`);
@@ -395,6 +398,7 @@ test("archives rejects a non-boolean enabled, a non-array list and a bad row", a
     { enabled: true, archives: "x" },
     { enabled: true, archives: [archive({ oid: "z" })] },
     { enabled: true, archives: [archive({ archived_at: 1 })] },
+    { enabled: true, archives: [archive({ branch: 1 })] },
     { enabled: true, archives: [archive({ worktree_id: "nope" })] },
   ])
     expect(await code(createRootsApi("t", reply(body)).archives(W))).toBe("unavailable");

@@ -31,7 +31,7 @@ export const catalog = defineCatalog({
     "settings.page.chat.desc":
       "Set defaults for new chats and choose how you speak to VIKI and hear replies.",
     "settings.page.providers.desc":
-      "Set up Claude Code or Codex for chats, or connect a local or hosted model for Claude Code.",
+      "Set up Claude Code or Codex. Use Magpie or direct connections for local and hosted models in Claude Code.",
     "settings.page.workspaces.desc":
       "Your vault holds your notes and is where chats start. Switch to another vault here.",
     "settings.page.bots.desc": "Team instructions, assigned projects and Bots that need attention.",
@@ -55,7 +55,6 @@ export const catalog = defineCatalog({
     "settings.bots.unavailable": "Bots aren't available in this window.",
     "settings.bots.read_failed": "The Bots couldn't be read. Open this page again to try again.",
     "settings.bots.loading": "Reading this vault's Bots…",
-    "settings.bots.guide": "How cards start by themselves",
     "settings.bots.stuck_title": "Bots that can't start a chat",
     "settings.bots.stuck.provider_unavailable":
       "Claude Code isn't ready to start chats. Check it in Settings › Providers.",

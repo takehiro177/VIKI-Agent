@@ -6,7 +6,6 @@ import type { ProfileApi } from "../../clients/profiles/profileApi";
 import { t, tf } from "../../i18n/t";
 import { botName } from "../Bots/team";
 import { useBotRows } from "../Bots/useBotRows";
-import { openHelp, useHelpAvailable } from "../Help/helpStore";
 import { Loading } from "../Loading/Loading";
 import { problemText } from "../Profiles/profileCopy";
 import "./Settings.css";
@@ -38,7 +37,6 @@ export function BotsPage({
   onOpenVault,
   onOpenProfile,
 }: BotsPageProps) {
-  const helpAvailable = useHelpAvailable();
   const rows = useBotRows(vaultId === null ? null : botsApi);
   const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
   const [switched, setSwitched] = useState<ReadonlySet<string>>(new Set());
@@ -227,16 +225,6 @@ export function BotsPage({
         {t("settings.tab.bots")}
       </h2>
       {body()}
-      {helpAvailable ? (
-        <button
-          type="button"
-          className="btn txt sm"
-          style={{ marginInlineStart: -14 }}
-          onClick={() => openHelp({ kind: "topic", id: "agents" })}
-        >
-          {t("settings.bots.guide")}
-        </button>
-      ) : null}
     </section>
   );
 }

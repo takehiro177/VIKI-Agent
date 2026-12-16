@@ -37,9 +37,12 @@ export const ICONS = {
   decision: "M8 2a4 4 0 0 1 2.5 7.1V11h-5V9.1A4 4 0 0 1 8 2 M6 13h4 M7 15h2",
   folder: "M2 3h5l2 2h5v9H2z",
   plus: "M8 2v12 M2 8h12",
-  plug: "M5 2v3m6-3v3M3 5h10v2a5 5 0 0 1-10 0ZM8 12v2",
-  work: "M2 5h12v8H2z M6 5V3h4v2 M2 8h12 M7 8v1h2V8",
-  home: "M2.5 7.5 8 3l5.5 4.5 M4 6.5V13h8V6.5 M6.5 13V9.5h3V13",
+  home: "M1.5 7.5 8 2l6.5 5.5 M3 6.5V14h3.5V9.5h3V14H13V6.5",
+  gitBranch:
+    "M4 1.5v9 M4 10.5a2 2 0 1 0 0 4 2 2 0 1 0 0-4 M12 1.5a2 2 0 1 0 0 4 2 2 0 1 0 0-4 M12 5.5c0 4-8 1-8 5",
+  dashboard: "M2 2h12v12H2z M2 6h12 M7 6v8",
+  plug: "M5.5 1.5V5 M10.5 1.5V5 M2.5 5h11 M4 5v3a4 4 0 0 0 8 0V5 M8 12v2.5",
+  document: "M3 1.5h6l4 4v9H3z M9 1.5v4h4 M6 8.5h4 M6 11.5h3",
   // Points right; a list turns it 90 degrees when it opens.
   chevron: "M6 3.5 10.5 8 6 12.5",
   search: "M11.5 7a4.5 4.5 0 1 1-9 0a4.5 4.5 0 1 1 9 0 M10.5 10.5 14 14",

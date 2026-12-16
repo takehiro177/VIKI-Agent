@@ -84,7 +84,7 @@ The first launch opens the setup guide on **Welcome to VIKI**. Choose **Claude C
 
 - For **Claude Code**, select **Sign in** for your Claude plan if prompted. The app also uses
   an API key or cloud provider you configured in Claude Code. To use a model you connected
-  through VIKI, open **Chat models for Claude Code** and select **Use for new chats** on that connection. See
+  through VIKI, open **Magpie routing and providers** or **Direct connections** and select **Use for new chats** on that connection. See
   [Using your own model](using-the-app.md#using-your-own-model).
 - For **Codex**, follow **Install Codex CLI** and **Sign in to Codex**. Select **Sign in with
   ChatGPT** and finish in your browser. Select **Check Codex** to refresh the status. The

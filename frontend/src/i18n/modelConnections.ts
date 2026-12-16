@@ -3,11 +3,12 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "magpie.title": "Magpie routing and providers",
-    "magpie.help": "Manage providers, routing groups and usage in the Magpie dashboard.",
+    "magpie.help":
+      "Use Magpie to route Claude Code requests to a provider or group. Manage providers, routing rules and usage in its dashboard.",
     "magpie.authority":
-      "VIKI starts Magpie with its subscription accounts turned off, so Magpie doesn't read the sign-ins of Claude Code, Codex or other agents, or use subscription plans. It can change agent settings and run plugins you install. Its routing groups can retry requests or switch upstream models. Claude Code handles tools and permissions for VIKI chats.",
+      "VIKI starts Magpie with subscription accounts turned off. Magpie doesn't read agent sign-ins. It can change agent settings, run installed plugins, retry requests or switch models. Claude Code runs chat tools and handles permissions.",
     "magpie.storage":
-      "Provider keys entered in Magpie are saved in Magpie's own files, separate from VIKI's encrypted connection settings.",
+      "Magpie stores provider keys in its own files. VIKI encrypts the optional gateway key separately on this computer.",
     "magpie.version": "Magpie {version}",
     "magpie.desktop": "Dashboard follows VIKI's theme and navigation",
     "magpie.browser": "Dashboard opens in your browser",
@@ -34,17 +35,16 @@ export const catalog = defineCatalog({
       "A copy run from source prepares it once with this command, run in the repository folder. Then open this page again.",
     "magpie.failed":
       "Couldn't open Magpie. Check that its local ports are free, then try Open Magpie again.",
-    "llm.title": "Chat models for Claude Code",
     "llm.switch_agent": "Choosing a default here switches new chats to Claude Code.",
     "llm.current_default": "Current default",
     "llm.missing_default": "Unavailable saved connection",
     "llm.native_title": "Claude Code sign-in",
     "llm.native_help":
-      "Use the sign-in your Claude Code is set up with: your Claude plan, an API key or a cloud provider. Settings › Chat can limit chats to your Claude subscription. Claude Code handles VIKI chat tools and permissions.",
-    "llm.advanced": "Advanced — Direct connections",
+      "Use the Claude plan, API key or cloud provider set up in Claude Code. You can limit chats to your Claude subscription in Settings › Chat.",
+    "llm.direct_title": "Direct connections",
     "llm.direct_label": "Direct connection",
     "llm.direct_help":
-      "Connect VIKI directly to an API endpoint or local model server. Manage these connections and keys here.",
+      "Connect directly to a local server or a cloud API. The model generates replies and can ask to use tools. Claude Code runs tools and handles permissions.",
     "llm.capacity":
       "VIKI can save up to 8 Magpie models and direct connections in total. Remove one before adding another.",
     "llm.model_review_required":
@@ -52,7 +52,7 @@ export const catalog = defineCatalog({
     "llm.reopen": "Reopen chat",
     "llm.setup": "Choose a model provider",
     "llm.help":
-      "To use a local server, Magpie or a direct API for chat, install Claude Code 2.1.281 or later. Claude Code runs the tools and handles permissions. Your selected server supplies the model.",
+      "“Use for new chats” selects Claude Code and the chosen model. To chat through Magpie or a direct connection, use Claude Code 2.1.281 or later. Codex uses its own sign-in and models.",
     "llm.add": "Add connection",
     "llm.name": "Connection name",
     "llm.url": "API base URL",
@@ -103,12 +103,13 @@ export const catalog = defineCatalog({
     "llm.remove": "Remove connection",
     "llm.subscription": "Use Claude Code sign-in for new chats",
     "llm.scope":
-      "Use for new chats selects Claude Code and the chosen model. A running chat keeps its connection. Removing a connection preserves the history but prevents the chat from resuming. Profiles, routines and inbox suggestions use native Claude Code models. Bots can use a connection pinned in Bot settings.",
+      "Running chats keep their connection. Removing it keeps the history but prevents those chats from resuming. Profile chats, routines and inbox suggestions use native Claude Code models. Bots can use a connection pinned in Bot settings.",
     "llm.keys_help":
-      "Keys saved in this connection form are encrypted on this computer and are not included in settings exports.",
+      "VIKI encrypts direct API keys on this computer and leaves them out of settings exports.",
     "llm.failed": "Couldn't complete this request. Check the connection and try again.",
     "llm.stale": "Settings changed in another window. Reload the connections before saving again.",
     "llm.reload": "Reload connections",
+    "llm.settings_unavailable": "Settings unavailable",
     "llm.loading": "Loading model connections…",
     "llm.current_connection": "Saved connection",
     "llm.native": "Claude Code model",

@@ -91,8 +91,8 @@ function stub(rows: OutsideRowJson[], over: Partial<OutsideApi> = {}, claudeCoun
 
 const settle = () => act(async () => {});
 
-async function setup(api: OutsideApi, open = true) {
-  render(<OutsideList api={api} folder={folder()} />);
+async function setup(api: OutsideApi, open = true, onArchived = vi.fn()) {
+  render(<OutsideList api={api} folder={folder()} onArchived={onArchived} />);
   await settle();
   if (open) {
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
@@ -366,7 +366,8 @@ test("confirming Remove runs the rows one at a time, shows progress and reloads 
   const second = defer<OutsideRemovalJson>();
   const remove = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
   const api = stub([a, b], { remove });
-  await setup(api);
+  const onArchived = vi.fn();
+  await setup(api, true, onArchived);
   await click("Select all proven merged or gone");
   await click("Remove 2");
   await click("Remove");
@@ -390,6 +391,7 @@ test("confirming Remove runs the rows one at a time, shows progress and reloads 
   expect(api.list).toHaveBeenCalledTimes(1);
   await act(async () => second.resolve({ outcome: "archived", reason: null, ignoredCount: 0 }));
   expect(screen.getByText("Removed 1, archived 1, forgot 0, kept 0.")).toBeTruthy();
+  expect(onArchived).toHaveBeenCalledTimes(1);
   expect(api.list).toHaveBeenCalledTimes(2);
   expect(screen.queryByText(/Removing \d of/)).toBeNull();
 });
