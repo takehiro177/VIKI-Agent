@@ -635,7 +635,51 @@ test("Codex reviews each Git push from a shared project in a protected vault", a
   }
 });
 
-test("Work follows the shared checkout from a Claude draft through a Codex handoff", async () => {
+test("Codex starts a named task in a private worktree and Work follows the new chat", async () => {
+  server = await startServer({
+    git: true,
+    bots: true,
+    codex: true,
+    fixture: "tests/fixtures/claude/text-two-turns.jsonl",
+  });
+  pathsOf(server.scratch);
+  makeSharedRepository();
+  if (!browser) throw new Error("Browser unavailable");
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(appUrl(server.port));
+    await addProject(page, server.origin, CODE);
+    await navigateSidebar(page, "Chat");
+    const picker = page.getByRole("combobox", { name: "Work in" });
+    await picker.selectOption({ label: "code · New worktree" });
+    await page.getByRole("button", { name: "Agent: Claude Code" }).click();
+    await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
+    expect(folders()).toEqual([]);
+    const task = "Review sign-in changes";
+    await send(page, task);
+    await page.locator(".reply .md").filter({ hasText: "Codex used full_access." }).waitFor();
+    await page.locator(".session-tab-select").filter({ hasText: task }).waitFor();
+    await page.locator(".sess").filter({ hasText: task }).waitFor();
+    const [name] = folders();
+    expect(name).toMatch(/^chat-[a-f0-9]+$/);
+    if (!name) throw new Error("Expected a project worktree");
+    expect(gitIn(join(WORK, name), "branch", "--show-current").trim()).toBe(`viki/${name}`);
+    expect(git("branch", "--show-current").trim()).toBe("main");
+    await page.getByRole("tab", { name: "Work", exact: true }).click();
+    const panel = page.locator('.right-rail-panel[data-tab="work"]');
+    await panel.getByRole("region", { name }).waitFor();
+    expect(await panel.textContent()).not.toMatch(/Branches ·|Shared projects/);
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await picker.waitFor();
+    expect(await picker.locator("option:checked").textContent()).toContain("code · New worktree");
+    expect(await panel.textContent()).not.toContain(name);
+    expect(folders()).toEqual([name]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("Overview follows the shared checkout from a Claude draft through a Codex handoff", async () => {
   server = await startServer({
     git: true,
     bots: true,
@@ -686,7 +730,11 @@ test("Work follows the shared checkout from a Claude draft through a Codex hando
     });
     await navigateSidebar(page, "Chat");
     await page.getByRole("tab", { name: "Work" }).click();
-    const work = page.locator('.right-rail-panel[data-tab="work"]');
+    const sessionWork = page.locator('.right-rail-panel[data-tab="work"]');
+    expect(await sessionWork.textContent()).not.toContain("Review scratch branch");
+    expect(await sessionWork.getByTitle("Open file and diff").count()).toBe(0);
+    await page.getByRole("tab", { name: "Overview" }).click();
+    const work = page.locator('.right-rail-panel[data-tab="overview"]');
     async function checkWork() {
       await work
         .getByText(/Branch .*review-feature/)
@@ -721,7 +769,7 @@ test("Work follows the shared checkout from a Claude draft through a Codex hando
     await share.click();
     await project.getByRole("switch", { name: "Share with vault chats", checked: false }).waitFor();
     await navigateSidebar(page, "Chat");
-    await page.getByRole("tab", { name: "Work" }).click();
+    await page.getByRole("tab", { name: "Overview" }).click();
     await work.waitFor();
     expect(await work.textContent()).not.toContain("Review scratch branch");
     expect(await work.getByTitle("Open file and diff").count()).toBe(0);

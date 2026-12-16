@@ -1,0 +1,20 @@
+.draft-project {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--t2);
+}
+
+.draft-project select {
+  max-width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--t1);
+  background: var(--g2);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  font: inherit;
+}

@@ -486,7 +486,7 @@ test("required settings matrix", async () => {
               );
             }
           } else {
-            await page.getByRole("heading", { name: "Claude Code" }).waitFor();
+            await page.getByRole("heading", { name: "Claude Code", exact: true }).waitFor();
             await page.getByRole("heading", { name: "Git" }).waitFor();
             await page.locator(".settings-facts").nth(1).waitFor();
             const modelsHeading = page.getByRole("heading", { name: "Chat models" });
@@ -507,12 +507,20 @@ test("required settings matrix", async () => {
             launcherTargets = [...captureTargets, nativeHeading, defaultLabel];
             if (size.width === 400) captureTargets.push(nativeHeading, defaultLabel);
             if (size.width === 1440) {
-              const providerCards = page.locator(".settings-page > .settings-card");
+              const providerCards = page.locator(".settings-page .settings-card");
               captureTargets.push(
-                providerCards.nth(0).getByRole("heading", { name: "Claude Code" }),
-                providerCards.nth(0).getByText("Ready", { exact: true }),
-                providerCards.nth(1).getByRole("heading", { name: "Git" }),
-                providerCards.nth(1).getByText("Not found", { exact: true }),
+                providerCards
+                  .filter({ has: page.getByRole("heading", { name: "Claude Code", exact: true }) })
+                  .getByRole("heading", { name: "Claude Code", exact: true }),
+                providerCards
+                  .filter({ has: page.getByRole("heading", { name: "Claude Code", exact: true }) })
+                  .getByText("Ready", { exact: true }),
+                providerCards
+                  .filter({ has: page.getByRole("heading", { name: "Git", exact: true }) })
+                  .getByRole("heading", { name: "Git" }),
+                providerCards
+                  .filter({ has: page.getByRole("heading", { name: "Git", exact: true }) })
+                  .getByText("Not found", { exact: true }),
               );
               launcherTargets.push(...captureTargets.slice(3));
             }
@@ -570,10 +578,17 @@ test("required settings matrix", async () => {
               claudeState,
             ]);
           } else if (size.width === 400 && view === "providers") {
-            const providerCards = page.locator(".settings-page > .settings-card");
-            const claudeCard = providerCards.nth(0);
-            const gitCard = providerCards.nth(1);
-            const claudeHeading = claudeCard.getByRole("heading", { name: "Claude Code" });
+            const providerCards = page.locator(".settings-page .settings-card");
+            const claudeCard = providerCards.filter({
+              has: page.getByRole("heading", { name: "Claude Code", exact: true }),
+            });
+            const gitCard = providerCards.filter({
+              has: page.getByRole("heading", { name: "Git", exact: true }),
+            });
+            const claudeHeading = claudeCard.getByRole("heading", {
+              name: "Claude Code",
+              exact: true,
+            });
             const claudeReady = claudeCard.getByText("Ready", { exact: true });
             const gitHeading = gitCard.getByRole("heading", { name: "Git" });
             const gitMissing = gitCard.getByText("Not found", { exact: true });

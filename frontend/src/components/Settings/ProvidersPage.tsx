@@ -212,10 +212,10 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
     const providerCase = isProvider && provider !== null ? cliSetupCase(provider) : null;
 
     return (
-      <div key={check} className="settings-card">
+      <section key={check} className="settings-card" aria-labelledby={`check-title-${check}`}>
         <div className="settings-card-head">
-          <h3 className="settings-card-title">
-            {isProvider ? <AgentIcon agent="claude" /> : <GitMark />}
+          <h3 className="settings-card-title" id={`check-title-${check}`}>
+            {isProvider ? <AgentIcon agent="claude" size={20} /> : <GitMark />}
             {isProvider ? t("workspaces.provider.cli") : "Git"}
           </h3>
           {isProvider && provider !== null ? (
@@ -357,7 +357,7 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
             <p>{t("workspaces.setup.terminal_note")}</p>
           </section>
         ) : null}
-      </div>
+      </section>
     );
   }
 
@@ -398,8 +398,8 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
         {checkCard("provider_cli")}
         {codexAccount && <CodexAccountCard account={codexAccount} onOpenUrl={onOpenUrl} />}
       </div>
-      {checkCard("git")}
       <ModelConnectionsPanel store={store} snapshot={snapshot} />
+      {checkCard("git")}
     </section>
   );
 }

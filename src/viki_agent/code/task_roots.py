@@ -1,6 +1,5 @@
-"""A task across folders (New worktree › Also in): a named tree `<folder>/<name>` on
-`viki/<name>` in the work home of each of 2 to 8 trusted projects, the window's own (`ui`, no
-owner), recorded as one session's root.
+"""A task creates a named tree `<folder>/<name>` on `viki/<name>` in each selected project's
+work home. The window owns the trees (`ui`, no owner) and registers them as one session's root.
 
 Nothing spans repositories, so the trees are made one at a time, in the order given, each through
 `WorktreeService.create_named` under its own folder's lease. Every refusal that can be checked
@@ -24,7 +23,7 @@ from viki_agent.code.projects import ProjectError
 from viki_agent.code.session_roots import FolderError, RootError, SessionRoot, SessionRoots
 from viki_agent.code.worktrees import Worktree, WorktreeError, WorktreeService, named_branch
 
-MIN_TASK_FOLDERS = 2
+MIN_TASK_FOLDERS = 1
 MAX_TASK_FOLDERS = 8  # the primary and the 7 additional folders a session root holds
 
 _LOGGER = logging.getLogger(__name__)

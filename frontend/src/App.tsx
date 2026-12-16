@@ -257,6 +257,7 @@ import { ProfilesView } from "./components/Profiles/ProfilesView";
 import { type RunningRow, RunningWork } from "./components/Profiles/RunningWork";
 import { ToolsInventory } from "./components/Profiles/ToolsInventory";
 import { AddProjectDialog } from "./components/Projects/AddProjectDialog";
+import { DraftProject, useDraftProjects } from "./components/Projects/DraftProject";
 import { ProjectPage } from "./components/Projects/ProjectPage";
 import { ProjectSettings } from "./components/Projects/ProjectSettings";
 import {
@@ -297,6 +298,7 @@ import { useRunStops } from "./components/RightRail/RunStop";
 import { railSubject } from "./components/RightRail/railSubject";
 import { useRunRequests } from "./components/RightRail/runRequests";
 import {
+  chatCheckouts,
   SHARED_FOLD,
   SharedProjects,
   sharedCheckouts,
@@ -516,6 +518,7 @@ import type { PrimaryAction } from "./state/primaryAction";
 import {
   actionLabel,
   type ChatActivity,
+  chatProjectRow,
   createProjectsStore,
   keptReasonText,
   type ProjectRow,
@@ -542,6 +545,7 @@ import {
 import { groupRuns, runElapsed, runKey } from "./state/runGroups";
 import { useCardArrivals, useRunNotifications } from "./state/runNotifications";
 import {
+  codexTaskTitle,
   isArchiveOnly,
   missingRecords,
   sessionLabel as nativeSessionLabel,
@@ -2434,9 +2438,9 @@ export function App({
       const title = continuations.get(id)?.title;
       return title && !labels.some((item) => item.session_id === id && item.title)
         ? title
-        : nativeSessionLabel(id, rows, labels);
+        : nativeSessionLabel(id, rows, labels, appSnapshot.sessions[id]);
     },
-    [continuations],
+    [continuations, appSnapshot.sessions],
   );
   const rails = restSnapshot.rails;
 
@@ -2582,6 +2586,7 @@ export function App({
   const scrollBySession = useRef(new Map<string, SavedScroll>());
   const [newEditorId, setNewEditorId] = useState<string>(() => crypto.randomUUID());
   const defaultAgent = defaultChatAgent(shellSnapshot.settings?.effective["chat.default_agent"]);
+  const draftProjects = useDraftProjects();
   const agentDrafts = useAgentDrafts(defaultAgent, shellSnapshot.settings?.effective);
   // New-chat keys this window minted and has not yet started: seeded with that initial id,
   // joined by each key restoreText mints, and left by handleSend's new-chat branch once it hands
@@ -3203,7 +3208,7 @@ export function App({
     rememberSelection(sessionId);
     updatePanes((layout) => {
       // The landing editor has no tab. Keep it on the strip when leaving a draft,
-      // including one with only an agent, account, mode or model selected.
+      // including one with only a project, agent, account, mode or model selected.
       const editor = editors.getSnapshot().editors[newEditorId];
       const keepLanding =
         selectedIdState === null &&
@@ -3212,6 +3217,7 @@ export function App({
         mintedRef.current.has(newEditorId) &&
         (editor?.text ||
           editor?.attachments.length ||
+          draftProjects.choices.has(newEditorId) ||
           picks.has(newEditorId) ||
           agentDrafts.choices.has(newEditorId) ||
           agentDrafts.codex.has(newEditorId) ||
@@ -3815,7 +3821,34 @@ export function App({
     for (const member of thread.members) if (member.sessionId) botChatIds.add(member.sessionId);
     for (const message of thread.messages) if (message.sessionId) botChatIds.add(message.sessionId);
   }
-  const sidebarSessions = restSnapshot.sessions.filter((row) => !botChatIds.has(row.session_id));
+  const unlisted = new Set(heldIds);
+  const sidebarSessions = restSnapshot.sessions
+    .filter((row) => !botChatIds.has(row.session_id))
+    .map((row) => {
+      unlisted.delete(row.session_id);
+      // A continuation keeps its source title, even if it looks like a placeholder.
+      if (continuations.has(row.session_id)) return row;
+      const title = codexTaskTitle(row, appSnapshot.sessions[row.session_id]);
+      return title ? { ...row, title } : row;
+    });
+  // A sent Codex chat can precede its first catalog row. Keep this display-only row
+  // out of the native listing used for restore, presence and transcript operations.
+  for (const id of unlisted) {
+    const held = appSnapshot.sessions[id];
+    if (!held || held.closed || botChatIds.has(id)) continue;
+    const title = codexTaskTitle(undefined, held);
+    if (!title) continue;
+    sidebarSessions.push({
+      session_id: id,
+      provider: "codex",
+      title: continuations.get(id)?.title || title,
+      first_prompt: title,
+      modified: firstUserAt(held),
+      entrypoint: "viki-agent",
+      cli_version: held.info?.cli_version ?? "",
+      other: false,
+    });
+  }
   // True while the last settled listing read was `ready` (a `loading` commit never writes this
   // ref): every later read — the poll, a turn's end, a vault.sessions frame — flips
   // sessionsStatus to `loading` first, so without this the section and the line below it would
@@ -3985,7 +4018,9 @@ export function App({
   // they still show sessionLabel's effective title either way.
   const presenceChatTitle =
     sessionMetadata?.title ||
-    (selectedRow && !titleIsPrompt(selectedRow) ? selectedRow.title : null);
+    (selectedRow && !continuations.has(selectedRow.session_id) && !titleIsPrompt(selectedRow)
+      ? selectedRow.title
+      : null);
   const renameSession = renameSessionId
     ? (metadata.sessions.find((row) => row.session_id === renameSessionId) ?? {
         session_id: renameSessionId,
@@ -5958,7 +5993,18 @@ export function App({
     // Whatever refused earlier no longer holds — a stale toast has nothing left to say.
     setToastOpen(false);
     if (codexWorkspaceReady || defaultAgent !== "claude") {
-      restoreText("");
+      // New session starts an independent task. The session menu can still reuse a checkout.
+      const source = view === "chat" && railChatId && rootsApi?.startTask ? chatRoot : null;
+      const project =
+        source && !source.additional_workspace_ids?.length
+          ? codeFolders.find(
+              (folder) =>
+                folder.workspace_id === source.workspace_id &&
+                shareable(folder) &&
+                folder.root_physical_id,
+            )
+          : undefined;
+      restoreText("", [], defaultAgent, project);
       return;
     }
     const id = crypto.randomUUID();
@@ -6408,7 +6454,7 @@ export function App({
   // worktree's own folder). A chat in a worktree is one in its root's, or one a vault chat made.
   const chatRoot = view === "chat" && railChatId ? roots.roots.get(railChatId) : undefined;
   // The worktree the selected chat works in (`workTreeOf`): its root's, or for a vault chat the
-  // newest live one it made itself. `chatTreeMade` marks the second: that chat keeps its vault slots.
+  // newest live one it made itself.
   const workAncestors = railChatId && railChatId === chatOnScreen ? inheritedWork : undefined;
   const chatTree =
     view === "chat" && railChatId
@@ -6421,7 +6467,6 @@ export function App({
           workAncestors,
         )
       : null;
-  const chatTreeMade = chatTree !== null && !chatRoot?.worktree_id;
   const chatFilesFolder =
     chatCodeFolder ??
     (codeApi && !recovery && chatTree
@@ -7300,12 +7345,14 @@ export function App({
     text: string,
     attachments: readonly Attachment[] = [],
     agent: ChatAgent = defaultAgent,
+    project?: WorkspaceJson,
   ): boolean {
     const key = crypto.randomUUID();
     // Clears any earlier refusal (a cut prompt this action itself may have just named) before
     // allowEditor sets its own, so a stale refusal never stays up above the prompt it restores.
     setRefusalNote(null);
     if (!allowEditor(key)) return false;
+    if (project) draftProjects.choose(key, project);
     showAgentDraft(key, text, attachments, agent);
     return true;
   }
@@ -7699,6 +7746,36 @@ export function App({
           if (liveIds.size >= maxLiveSessions) {
             setToastOpen(true);
             return false;
+          }
+          // Recording Claude preferences can reserve this session for Claude.
+          // Leave the draft free to change agents if creating the worktree fails.
+          if (draftProjects.choices.has(key)) {
+            const picksAtSend = picks.get(key);
+            const selection = selectionGeneration.current;
+            const origin = currentNavigation.current;
+            try {
+              await draftProjects.prepare(key, rootsApi, codeFolders);
+            } catch (error) {
+              setSendRefusal(
+                error instanceof RootsApiError
+                  ? refusalText(error.code)
+                  : "Couldn’t confirm the worktree. Send again to check it, or start a new session.",
+              );
+              return false;
+            }
+            if (
+              !sessionStart.current.mounted ||
+              activeWorkspaceGeneration.current !== activeWorkspaceEpoch ||
+              currentNavigation.current !== origin ||
+              selectionGeneration.current !== selection ||
+              !composerTargetMatches(key, id)
+            )
+              return false;
+            // Claude's held account, model and effort remain editable while Git runs.
+            if (!codex && picks.get(key) !== picksAtSend) {
+              setSendRefusal("Claude Code settings changed. Check your choices and send again.");
+              return false;
+            }
           }
           // A pick held for this new chat is written before its first session.open, so that
           // start runs it. Nothing held, nothing awaited: the open goes out at once.
@@ -10683,12 +10760,19 @@ export function App({
 
   const rightPanelShown = view === "chat" && (layout.rightDocked || drawer === "right");
 
-  // Work can inspect a shared checkout without changing the chat's root, its permissions,
-  // Files, or where its terminal starts. A recorded project root always takes precedence.
-  const chatWorkRow = projectRowOf(chatTree?.worktreeId ?? null);
-  const vaultSlots = chatWorkRow === null || chatTreeMade;
+  // Work follows the focused conversation. Only Overview may inspect other checkouts.
+  const overview = rightRailPanel === "overview";
+  const linked = chatCheckouts(
+    chatRoot || roots.rootsComplete ? chatTree : null,
+    chatRoot,
+    codeFolders,
+    roots.worktrees,
+  );
+  const projectWorkRow = projectRowOf(linked[0]?.worktreeId ?? null);
+  const vaultSlots = !chatRoot?.worktree_id;
   const vaultWork = vaultSlots && !chatCodeFolder && vaultSurfaces(shellSnapshot);
-  const workChoices =
+  const inspectShared =
+    overview &&
     vaultWork &&
     projectsOn &&
     !recovery &&
@@ -10701,11 +10785,14 @@ export function App({
     activeVault?.kind === "vault" &&
     activeVault.workspace_id === activeWorkspaceId &&
     activeVault.root_available &&
-    !shellSnapshot.workspaces?.chat_only
+    !shellSnapshot.workspaces?.chat_only;
+  const workChoices = !overview
+    ? linked
+    : inspectShared
       ? sharedCheckouts(sharedWorkspaceIds, codeFolders, roots.worktrees, chatTree)
       : [];
   const [workSelection, setWorkSelection] = useState<{ scope: string; key: string } | null>(null);
-  const workScope = JSON.stringify([activeWorkspaceId, railChatId, chatTree?.worktreeId]);
+  const workScope = JSON.stringify([overview, activeWorkspaceId, railChatId, chatTree?.worktreeId]);
   const selectedCheckout =
     workSelection?.scope === workScope
       ? workChoices.find((item) => item.key === workSelection.key)
@@ -10714,7 +10801,14 @@ export function App({
     selectedCheckout ??
     workChoices.find((item) => item.worktreeId === chatTree?.worktreeId) ??
     workChoices[0];
-  const workRow = checkout ? projectRowOf(checkout.worktreeId) : vaultWork ? null : chatWorkRow;
+  const focusedRow = overview ? projectWorkRow : projectRowOf(checkout?.worktreeId ?? null);
+  const chatWorkRow =
+    focusedRow && railChatId ? chatProjectRow(focusedRow, railChatId, chatActivity) : null;
+  const workRow = overview
+    ? checkout
+      ? projectRowOf(checkout.worktreeId)
+      : projectWorkRow
+    : chatWorkRow;
   const workMain = checkout && checkout.worktreeId === null ? checkout.folder : chatCodeFolder;
   const treeProjectId = workRow?.workspaceId ?? workMain?.workspace_id ?? null;
   const treeGroup =
@@ -10726,13 +10820,13 @@ export function App({
     workFolder && shareable(workFolder) && treeGroup?.trusted && !treeGroup.gone,
   );
 
-  // The Work tab reads GitHub and git only while someone can see it: tab selected, sidebar on
+  // Work and Overview read GitHub and git only while visible: tab selected, sidebar on
   // screen, window visible. `cue` is App's reply cue, so a landed reply (and a chat switch) reads.
   const docVisible = useDocumentVisible();
   // A docked sidebar collapsed from its separator is off screen too: Shell reports it.
   const [rightRailCollapsed, setRightRailCollapsed] = useState(false);
   const workShown =
-    rightRailPanel === "work" && rightPanelShown && docVisible && !rightRailCollapsed;
+    (rightRailPanel === "work" || overview) && rightPanelShown && docVisible && !rightRailCollapsed;
   // The Explorer reads under the same terms, for the Files tab (never a second notion of "shown").
   const filesShown =
     rightRailPanel === "files" && rightPanelShown && docVisible && !rightRailCollapsed;
@@ -10757,7 +10851,7 @@ export function App({
   // A worktree already reads the project batch. A main checkout needs the batch for
   // the tree only when the project actually has worktrees. Its own PR uses /pull.
   const treeAsksPulls =
-    workRow === null && treeReadable && treeGroup?.rows.some((row) => row.worktreeId);
+    overview && workRow === null && treeReadable && treeGroup?.rows.some((row) => row.worktreeId);
   useTreeRefresh({
     active: workShown && treeReadable,
     projectId: treeProjectId,
@@ -10767,18 +10861,16 @@ export function App({
       ? { askPulls: (projectId: string) => projectsStore?.prChanged(projectId) }
       : {}),
   });
-  // The vault chat's Work tab lists the notes this chat changed beside the vault's changed ones.
+  // The vault chat's Overview lists the notes this chat changed beside the vault's changed ones.
   // Read from the one digest scan (`selectedDigest`) that also decides `hasChatFiles`.
   const chatChangedPaths = useMemo(
     () =>
       selectedDigest?.changed.flatMap((entry) => (entry.path === null ? [] : [entry.path])) ?? [],
     [selectedDigest],
   );
-  // A reply re-reads the rails (the changed notes) only while the vault Work tab is shown; the ref
+  // A reply re-reads changed notes only while Overview is shown; the ref
   // keeps the first render, and a render with the same reply, from reading.
-  // A vault chat keeps its vault slots beside a worktree it made (`chatTreeMade`); a worktree chat's
-  // tab draws none.
-  const vaultWorkShown = workShown && vaultWork;
+  const vaultWorkShown = overview && workShown && vaultWork;
   const railsReply = useRef(replyLanded);
   const vaultWorkShownRef = useRef(vaultWorkShown);
   vaultWorkShownRef.current = vaultWorkShown;
@@ -11472,7 +11564,7 @@ export function App({
       <SessionList
         groups={listGrouped.groups}
         other={listGrouped.other}
-        listing={listingNote(restSnapshot)}
+        listing={listingNote({ ...restSnapshot, sessions: sidebarSessions })}
         selectedId={selectedId}
         liveIds={heldIds}
         nowMs={now}
@@ -11703,7 +11795,7 @@ export function App({
   const wtId = chatCodeFolder === null ? (chatTree?.worktreeId ?? null) : null;
   const wtWorkspaceId = chatTree?.workspaceId ?? "";
   const wtName =
-    chatWorkRow?.name ??
+    projectWorkRow?.name ??
     roots.worktrees.find((row) => row.worktree_id === wtId)?.name ??
     roots.worktrees.find((row) => row.worktree_id === wtId)?.branch ??
     "";
@@ -12086,6 +12178,7 @@ export function App({
     !selectedView?.info?.code_copy &&
     roots.rootsComplete &&
     !chatRoot &&
+    !draftProjects.choices.has(railChatId) &&
     shellSnapshot.capabilitiesStatus === "ready" &&
     shellSnapshot.workspacesStatus === "ready" &&
     shellSnapshot.capabilities?.workspace.active?.kind === "vault" &&
@@ -12250,7 +12343,17 @@ export function App({
                 workspaceId: workRow.workspaceId,
                 worktreeId: workRow.worktreeId,
               });
-            else projectAction(workAction, { workspaceId: workRow.workspaceId, row: workRow });
+            else if (
+              !overview &&
+              (workAction.kind === "open_chat" ||
+                workAction.kind === "answer_in_chat" ||
+                workAction.kind === "commit_in_chat")
+            ) {
+              // A shared checkout can have other running chats. Keep this action in the current one.
+              if (drawer === "right") setDrawer(null);
+              if (railChatId && aboutTitle !== null) showChat(railChatId);
+              else focusedMessageBox()?.focus();
+            } else projectAction(workAction, { workspaceId: workRow.workspaceId, row: workRow });
           }}
         >
           {actionLabel(workAction)}
@@ -12291,7 +12394,7 @@ export function App({
       />
     ) : pullsApi && treeReadable && workMain ? (
       <MainCheckoutPull
-        key={`pull:${workRegistration}`}
+        key={`pull:${workRegistration}:${railChatId}`}
         api={pullsApi}
         workspaceId={workMain.workspace_id}
         shown={workShown}
@@ -12303,7 +12406,7 @@ export function App({
   const workBranch =
     reviewApi && treeReadable && treeProjectId ? (
       <WorkBranch
-        key={`changes:${workRegistration}`}
+        key={`changes:${workRegistration}:${workWorktreeId}:${railChatId}`}
         api={reviewApi}
         workspaceId={treeProjectId}
         worktreeId={workWorktreeId}
@@ -12323,13 +12426,13 @@ export function App({
         }}
       />
     ) : null;
-  // The project's branch tree closes the tab, for a worktree chat and a main-checkout chat alike.
+  // The project-wide tree is available only in Overview.
   // Keyed by project so "Show N more" starts shut when the chat in front moves to another one.
   // Built only while the tab is the selected one and the sidebar is on screen: `workShown` would
   // unmount the section (and its look) for a hidden window or a collapsed sidebar. The fold state is
   // App's (`folds`), so it survives the section's absence.
   const workTree =
-    treeGroup && rightRailPanel === "work" && rightPanelShown ? (
+    treeGroup && overview && rightPanelShown ? (
       <BranchTree
         key={treeGroup.workspaceId}
         project={treeGroup.name}
@@ -12351,10 +12454,10 @@ export function App({
         onRetry={() => projectsStore?.gitChanged(treeGroup.workspaceId)}
       />
     ) : null;
-  // The vault chat's Work slots. `notes` is set only when the section would draw, so a vault whose
+  // The vault chat's Overview slots. `notes` is set only when the section would draw, so a vault whose
   // changed list is missing keeps the "N uncommitted" line the tab falls back to.
   const vaultChanges =
-    vaultWork && rails && gitObservation.state === "known" ? rails.changes : undefined;
+    overview && vaultWork && rails && gitObservation.state === "known" ? rails.changes : undefined;
   // Only Git knows whether a file this chat edited is new or has since been deleted.
   const vaultActivity = useMemo(() => {
     const rows = vaultRows(vaultChanges, chatChangedPaths)?.rows ?? [];
@@ -12387,25 +12490,26 @@ export function App({
         onToggle={() => setFold(NOTES_FOLD, !foldOpen(folds, NOTES_FOLD, true))}
       />
     ) : null;
-  const sharedRows = vaultWork
-    ? sharedWorkspaceIds.flatMap((id) => {
-        if (!codeFolders.some((folder) => folder.workspace_id === id && shareable(folder)))
-          return [];
-        const group = projectGroups.find((row) => row.workspaceId === id);
-        const worktrees = group?.rows.filter((row) => row.kind === "worktree") ?? [];
-        return group
-          ? [
-              {
-                workspaceId: id,
-                name: group.name,
-                main: group.main ?? null,
-                worktrees: worktrees.length,
-                needYou: worktrees.filter((row) => row.stage === "needs_you").length,
-              },
-            ]
-          : [];
-      })
-    : [];
+  const sharedRows =
+    overview && vaultWork
+      ? sharedWorkspaceIds.flatMap((id) => {
+          if (!codeFolders.some((folder) => folder.workspace_id === id && shareable(folder)))
+            return [];
+          const group = projectGroups.find((row) => row.workspaceId === id);
+          const worktrees = group?.rows.filter((row) => row.kind === "worktree") ?? [];
+          return group
+            ? [
+                {
+                  workspaceId: id,
+                  name: group.name,
+                  main: group.main ?? null,
+                  worktrees: worktrees.length,
+                  needYou: worktrees.filter((row) => row.stage === "needs_you").length,
+                },
+              ]
+            : [];
+        })
+      : [];
   // The sidebar keeps following the last chat while a file or terminal tab is in front; the About
   // line says whose it is.
   const aboutActive = focusedGroup(panes.layout).active;
@@ -12438,7 +12542,7 @@ export function App({
         id={codeRailId}
         selected={rightRailPanel}
         onSelect={selectRightRail}
-        {...(workRow?.stage === "needs_you" ? { marks: { work: <NeedsMark /> } } : {})}
+        {...(chatWorkRow?.stage === "needs_you" ? { marks: { work: <NeedsMark /> } } : {})}
         home={
           <HomeTab
             activity={
@@ -12654,7 +12758,7 @@ export function App({
           />
         }
         work={
-          botRail ? (
+          botRail && !overview ? (
             workShown && teamVaultId && (railThread || workBot?.workspace_id === teamVaultId) ? (
               <BotWork
                 key={teamVaultId}
@@ -12695,60 +12799,77 @@ export function App({
                 {botPending ? "Loading Bot work…" : "Bot work unavailable."}
               </p>
             ) : null
+          ) : overview ? null : workCode ? (
+            <WorkTab code={workCode} pull={workPull} branch={workBranch} />
           ) : (
-            <WorkTab
-              {...(rails && vaultSurfaces(shellSnapshot) && vaultSlots
-                ? {
-                    tiles: (
-                      <VaultWork
-                        name={workspaceName}
-                        git={gitObservation}
-                        nowMs={now}
-                        counts={
-                          restSnapshot.railsStatus === "error" ||
-                          rails.counts_state === "error" ||
-                          rails.counts_state === "unknown"
-                            ? null
-                            : rails.counts
-                        }
-                        additions={vaultActivity.added}
-                        deleted={vaultActivity.deleted}
-                        digest={workShown && vaultWork && selectedInVault ? selectedDigest : null}
-                        {...(vaultApi && !recovery && shellSnapshot.workspaces?.chat_only === false
-                          ? {
-                              onOpenNote: openVaultNote,
-                              onOpen: (folder: string) =>
-                                folder === "00-inbox" && capturesApi
-                                  ? openTriage()
-                                  : openVault(folder),
-                            }
-                          : {})}
-                      />
-                    ),
-                  }
-                : {})}
-              {...(vaultSurfaces(shellSnapshot) && vaultSlots && gitObservation.dirty !== null
-                ? { uncommitted: gitObservation.dirty }
-                : {})}
-              {...(vaultNotes ? { notes: vaultNotes } : {})}
-              {...(sharedRows.length > 0
-                ? {
-                    shared: (
-                      <SharedProjects
-                        rows={sharedRows}
-                        onOpen={(workspaceId) => openProjectsPage({ kind: "project", workspaceId })}
-                        open={foldOpen(folds, SHARED_FOLD, true)}
-                        onToggle={() => setFold(SHARED_FOLD, !foldOpen(folds, SHARED_FOLD, true))}
-                      />
-                    ),
-                  }
-                : {})}
-              {...(workCode ? { code: workCode } : {})}
-              {...(workPull ? { pull: workPull } : {})}
-              {...(workBranch ? { branch: workBranch } : {})}
-              {...(workTree ? { tree: workTree } : {})}
-            />
+            <p className="rail-empty">
+              {railChatId && draftProjects.choices.has(railChatId)
+                ? "Your first message starts this chat in a new worktree."
+                : chatTree || chatRoot
+                  ? "This chat’s checkout is unavailable."
+                  : rootsApi && !roots.rootsComplete
+                    ? "This chat’s worktree could not be confirmed."
+                    : "No worktree is linked to this chat."}
+            </p>
           )
+        }
+        overview={
+          <WorkTab
+            {...(rails && vaultSurfaces(shellSnapshot) && vaultSlots
+              ? {
+                  tiles: (
+                    <VaultWork
+                      name={workspaceName}
+                      git={gitObservation}
+                      nowMs={now}
+                      counts={
+                        restSnapshot.railsStatus === "error" ||
+                        rails.counts_state === "error" ||
+                        rails.counts_state === "unknown"
+                          ? null
+                          : rails.counts
+                      }
+                      additions={vaultActivity.added}
+                      deleted={vaultActivity.deleted}
+                      digest={
+                        overview && workShown && vaultWork && selectedInVault
+                          ? selectedDigest
+                          : null
+                      }
+                      {...(vaultApi && !recovery && shellSnapshot.workspaces?.chat_only === false
+                        ? {
+                            onOpenNote: openVaultNote,
+                            onOpen: (folder: string) =>
+                              folder === "00-inbox" && capturesApi
+                                ? openTriage()
+                                : openVault(folder),
+                          }
+                        : {})}
+                    />
+                  ),
+                }
+              : {})}
+            {...(vaultSurfaces(shellSnapshot) && vaultSlots && gitObservation.dirty !== null
+              ? { uncommitted: gitObservation.dirty }
+              : {})}
+            {...(vaultNotes ? { notes: vaultNotes } : {})}
+            {...(sharedRows.length > 0
+              ? {
+                  shared: (
+                    <SharedProjects
+                      rows={sharedRows}
+                      onOpen={(workspaceId) => openProjectsPage({ kind: "project", workspaceId })}
+                      open={foldOpen(folds, SHARED_FOLD, true)}
+                      onToggle={() => setFold(SHARED_FOLD, !foldOpen(folds, SHARED_FOLD, true))}
+                    />
+                  ),
+                }
+              : {})}
+            {...(overview && workCode ? { code: workCode } : {})}
+            {...(overview && workPull ? { pull: workPull } : {})}
+            {...(overview && workBranch ? { branch: workBranch } : {})}
+            {...(workTree ? { tree: workTree } : {})}
+          />
         }
         connectors={
           <ConnectorsTab
@@ -13587,7 +13708,8 @@ export function App({
         )?.path ?? null
       );
     }
-    if (!root && rootsApi && !roots.rootsComplete) return null;
+    if (!root && (draftProjects.choices.has(key) || (rootsApi && !roots.rootsComplete)))
+      return null;
     return (
       shellSnapshot.workspaces?.workspaces.find(
         (w) => w.workspace_id === (root?.workspace_id ?? activeWorkspaceId) && w.root_available,
@@ -13710,6 +13832,22 @@ export function App({
     return (
       <IdentityContext.Provider value={focused ? chatIdentity : id ? identityFor(id) : identity}>
         {hasHistoryTurn ? <HistoryNote resumed={resumedHere} /> : null}
+        {draftAgentChoice && projectsOn && rootsApi?.startTask && !roots.roots.has(key) && (
+          <DraftProject
+            choice={draftProjects.choices.get(key)}
+            projects={codeFolders}
+            current={workspaceName ?? "Current folder"}
+            onChange={(folder) => {
+              if (
+                sendingKeys.current.has(key) ||
+                draftProjects.choices.get(key)?.status === "unknown"
+              )
+                return;
+              draftProjects.choose(key, folder);
+              setSendRefusals((current) => ({ ...current, [key]: null }));
+            }}
+          />
+        )}
         {CHAT_CAPABILITIES[agent].profiles &&
         !switchingTo &&
         focused &&

@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
-import type { WorktreeJson } from "../../clients/code/rootsApi";
+import type { SessionRootJson, WorktreeJson } from "../../clients/code/rootsApi";
 import type { HealthMainJson } from "../../clients/code/syncApi";
 import { t, tf } from "../../i18n/t";
 import { shareable } from "../../state/sharedProjects";
@@ -51,6 +51,27 @@ export function sharedCheckouts(
         })),
     ];
   });
+}
+
+/** Only exact, recorded workspace/worktree pairs belong in a chat's Work tab.
+ * A project being shared does not link any of its other checkouts to the chat. */
+export function chatCheckouts(
+  tree: { workspaceId: string; worktreeId: string } | null,
+  root: SessionRootJson | undefined,
+  folders: readonly WorkspaceJson[],
+  worktrees: readonly WorktreeJson[],
+) {
+  if (!tree) return [];
+  const primary = sharedCheckouts([], folders, worktrees, tree);
+  if (!primary.length || !root?.additional_worktree_ids) return primary;
+  return primary.concat(
+    root.additional_worktree_ids.flatMap((worktreeId, index) => {
+      const workspaceId = root.additional_workspace_ids?.[index];
+      return workspaceId
+        ? sharedCheckouts([], folders, worktrees, { workspaceId, worktreeId })
+        : [];
+    }),
+  );
 }
 
 export function WorkCheckoutPicker({

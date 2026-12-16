@@ -539,6 +539,68 @@ def test_window_selects_codex_and_reopens_the_same_thread(
     assert len(actors) == 2 and actors[-1].thread_id == NATIVE_ID
 
 
+async def test_codex_titles_use_bound_native_previews_and_keep_them_on_a_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = CodexConversations(tmp_path)
+    store = Rig(tmp_path).state.store
+    scope = draft_scope(tmp_path)
+    sid = ident()
+    store.create_codex_session(sid, scope, None, "2000-01-01")
+    store.bind_codex_thread(sid, NATIVE_ID)
+    bindings = store.codex_sessions(scope, 1)
+    thread = {
+        "id": NATIVE_ID,
+        "preview": "Review  the\n report\n\n[VIKI conversation context v1]\nQuoted content",
+    }
+    read = AsyncMock(
+        side_effect=[
+            {"data": [thread, {"id": ident(), "preview": "Outside this vault"}]},
+            None,
+            {"data": [{**thread, "name": "Quarterly review"}]},
+            {"data": []},
+        ]
+    )
+    monkeypatch.setattr(service, "_read", read)
+    for title in ("Review the report", "Review the report", "Quarterly review", "Quarterly review"):
+        rows = await service.listing(bindings)
+        assert [(row.session_id, row.title, row.first_prompt) for row in rows] == [
+            (sid, title, "Review the report")
+        ]
+    for call in read.await_args_list:
+        method, params = call.args
+        assert method == "thread/list"
+        assert set(params["sourceKinds"]) == {"appServer", "cli", "vscode"}
+        assert not params.get("useStateDbOnly")
+
+
+async def test_overlapping_codex_titles_share_one_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = CodexConversations(tmp_path)
+    store = Rig(tmp_path).state.store
+    scope = draft_scope(tmp_path)
+    sid = ident()
+    store.create_codex_session(sid, scope, None, "2000-01-01")
+    store.bind_codex_thread(sid, NATIVE_ID)
+    bindings = store.codex_sessions(scope, 1)
+    release = asyncio.Event()
+
+    async def pending(*_args: object) -> dict:
+        await release.wait()
+        return {"data": [{"id": NATIVE_ID, "preview": "Plan the workshop"}]}
+
+    read = AsyncMock(side_effect=pending)
+    monkeypatch.setattr(service, "_read", read)
+    async with asyncio.timeout(HANG_GUARD_S):
+        first = asyncio.create_task(service.listing(bindings))
+        second = asyncio.create_task(service.listing(bindings))
+        asyncio.get_running_loop().call_soon(release.set)
+        for rows in await asyncio.gather(first, second):
+            assert [row.title for row in rows] == ["Plan the workshop"]
+    read.assert_awaited_once()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stall", ["open", "call"])
 async def test_slow_native_titles_keep_the_chat_list_and_close_the_reader(

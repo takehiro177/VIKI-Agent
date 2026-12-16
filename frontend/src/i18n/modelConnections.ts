@@ -34,7 +34,8 @@ export const catalog = defineCatalog({
       "A copy run from source prepares it once with this command, run in the repository folder. Then open this page again.",
     "magpie.failed":
       "Couldn't open Magpie. Check that its local ports are free, then try Open Magpie again.",
-    "llm.title": "Chat models",
+    "llm.title": "Chat models for Claude Code",
+    "llm.switch_agent": "Choosing a default here switches new chats to Claude Code.",
     "llm.current_default": "Current default",
     "llm.missing_default": "Unavailable saved connection",
     "llm.native_title": "Claude Code sign-in",

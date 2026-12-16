@@ -13,6 +13,7 @@ Frame = dict[str, Any]
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
 ROOT = Path.cwd().parent
 HISTORY = Path("synthetic-turns.jsonl")
+PROJECT_CWD = Path("synthetic-project-cwd.txt")
 
 
 def send(**frame: object) -> None:
@@ -20,7 +21,12 @@ def send(**frame: object) -> None:
 
 
 def open_thread(params: Frame) -> Frame:
-    assert params["cwd"] == str(ROOT / "workspaces" / "vault")
+    cwd = Path(params["cwd"])
+    if cwd.parent == ROOT / "home" / "viki-work" / "code":
+        assert cwd.name.startswith("chat-") and (cwd / ".git").is_file()
+        PROJECT_CWD.write_text(str(cwd), encoding="utf-8")
+    else:
+        assert cwd == ROOT / "workspaces" / "vault"
     assert "CODEX_VIKI_VAULT_TOKEN" not in os.environ and "mcp_servers" not in params["config"]
     reviewer = params["approvalsReviewer"]
     sandbox: Frame
@@ -58,6 +64,7 @@ def open_thread(params: Frame) -> Frame:
 
 def turn(request: Frame, params: Frame, launched: Frame) -> None:
     assert params["threadId"] == THREAD
+    assert params["cwd"] == launched["cwd"]
     assert params["approvalPolicy"] == launched["approvalPolicy"]
     assert params["approvalsReviewer"] == launched["approvalsReviewer"]
     assert params["sandboxPolicy"] == launched["sandbox"]
@@ -179,9 +186,19 @@ def main() -> None:
                 result = launched
             case "thread/read":
                 assert params["threadId"] == THREAD
-                result = {"thread": {"id": THREAD, "cwd": str(ROOT / "workspaces" / "vault")}}
+                cwd = (
+                    PROJECT_CWD.read_text(encoding="utf-8")
+                    if PROJECT_CWD.exists()
+                    else str(ROOT / "workspaces" / "vault")
+                )
+                result = {"thread": {"id": THREAD, "cwd": cwd}}
             case "thread/list":
-                result = {"data": [{"id": THREAD, "name": "Agenda edits"}]}
+                # No native title for project tasks. The UI can still label the live turn.
+                result = (
+                    {"data": []}
+                    if PROJECT_CWD.exists()
+                    else {"data": [{"id": THREAD, "name": "Agenda edits"}]}
+                )
             case "thread/turns/list":
                 assert params["threadId"] == THREAD
                 turns = HISTORY.read_text(encoding="utf-8").splitlines() if HISTORY.exists() else []

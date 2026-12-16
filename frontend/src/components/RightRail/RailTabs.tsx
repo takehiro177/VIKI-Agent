@@ -1,18 +1,25 @@
 /**
- * The right sidebar's tablist and its four panels. Every panel stays mounted (only `hidden`
+ * The right sidebar's tablist and its panels. Every panel stays mounted (only `hidden`
  * changes) so a tab's own state survives a switch.
  */
 import { type KeyboardEvent, type ReactElement, type ReactNode, useRef } from "react";
 import { Icon } from "../Icon/Icon";
 import "./RailTabs.css";
 
-const tabIcons = { home: "home", work: "work", connectors: "plug", files: "folder" } as const;
+const tabIcons = {
+  home: "home",
+  work: "work",
+  overview: "capabilities",
+  connectors: "plug",
+  files: "folder",
+} as const;
 
-export type RailTabId = "home" | "work" | "connectors" | "files";
+export type RailTabId = "home" | "work" | "overview" | "connectors" | "files";
 
 export const RAIL_TABS: readonly { id: RailTabId; label: string }[] = [
   { id: "home", label: "Home" },
   { id: "work", label: "Work" },
+  { id: "overview", label: "Overview" },
   { id: "connectors", label: "Connectors" },
   { id: "files", label: "Files" },
 ];
@@ -24,6 +31,7 @@ export interface RailTabsProps {
   onSelect: (tab: RailTabId) => void;
   home: ReactNode;
   work: ReactNode;
+  overview: ReactNode;
   connectors: ReactNode;
   files: ReactNode;
   marks?: Partial<Record<RailTabId, ReactNode>>;
@@ -35,12 +43,13 @@ export function RailTabs({
   onSelect,
   home,
   work,
+  overview,
   connectors,
   files,
   marks,
 }: RailTabsProps): ReactElement {
   const refs = useRef<Partial<Record<RailTabId, HTMLButtonElement | null>>>({});
-  const panels: Record<RailTabId, ReactNode> = { home, work, connectors, files };
+  const panels: Record<RailTabId, ReactNode> = { home, work, overview, connectors, files };
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
     const last = RAIL_TABS.length - 1;

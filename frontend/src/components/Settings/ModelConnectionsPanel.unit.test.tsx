@@ -124,8 +124,8 @@ test("Claude and Magpie are the main choices while a direct default remains unch
     api,
     settingsFixture({ "chat.default_model": saved.connections[0]?.model_ref }),
   );
-  const heading = screen.getByRole("heading", { name: "Chat models" });
-  expect(heading.querySelector("img")).toBeNull();
+  const heading = screen.getByRole("heading", { name: "Chat models for Claude Code" });
+  expect(heading.querySelector('img[src$="/claude.svg"]')).toBeTruthy();
   expect(result.container.querySelector('img[src*="/brand/mark.png"]')).toBeNull();
   const advanced = screen.getByText("Advanced — Direct connections").closest("details");
   expect(advanced?.open).toBe(false);
@@ -684,6 +684,9 @@ test("a direct connection activates its agent and model in the same save", async
     effective: { ...settings.effective, "chat.default_agent": "codex" },
   });
   expect(container.querySelector(".llm-current")?.textContent).toContain("Codex");
+  expect(container.querySelector(".llm-current")?.textContent).toContain(
+    "Choosing a default here switches new chats to Claude Code.",
+  );
   expect(container.querySelector(".llm-current")?.textContent).not.toContain("My local model");
   expandAdvanced();
   fireEvent.click(screen.getByRole("button", { name: "Use for new chats" }));

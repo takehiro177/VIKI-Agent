@@ -176,6 +176,7 @@
    pill. `position-area: top span-left` is the area whose inline-end edge sits on the anchor's
    inline-end edge while the box grows upward and leftward. `inset: auto` and `transform: none`
    undo the fixed fallback's own centering so these anchor-relative insets take over instead.
+   The area extends to the viewport's left edge, so cap the width at this composer's width.
    max-height leaves 16px of room above the composer at the height measured in Edge 155;
    .mcp-servers-list already scrolls within whatever height that leaves. The fixed rule
    above stays as the fallback where position-area isn't supported. */
@@ -187,6 +188,7 @@
     transform: none;
     margin-bottom: 6px;
     width: min(480px, calc(100% - 32px));
+    max-width: anchor-size(width);
     max-height: calc(100% - 22px);
   }
 }

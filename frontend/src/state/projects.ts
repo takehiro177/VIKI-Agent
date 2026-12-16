@@ -887,6 +887,16 @@ function makeRow(
   return { ...row, stage: stage(facts), action: primaryAction(facts) };
 }
 
+/** Git and pull request facts describe the whole checkout. Only the focused chat
+ * can supply waiting/running state and chat actions on its own Work tab. */
+export function chatProjectRow(
+  row: ProjectRow,
+  id: string,
+  activity: ReadonlyMap<string, ChatActivity>,
+) {
+  return makeRow(row, { ...row.facts, chats: chatFacts([id], activity) });
+}
+
 /** One group per code folder, its rows sorted by stage then name. A row has git facts only from a
  * good health read that lists it. */
 export function projectRows(input: ProjectRowsInput): ProjectGroup[] {

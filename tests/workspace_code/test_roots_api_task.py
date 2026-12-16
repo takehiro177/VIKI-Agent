@@ -157,6 +157,28 @@ def _made_nothing(rig: Rig, ids: list[str], homes: dict[str, Path]) -> None:
 
 
 @needs_git
+def test_one_project_starts_a_session_in_its_named_worktree(tmp_path: Path) -> None:
+    rig = _rig(tmp_path, _committed(tmp_path), git=True)
+    ids = [rig.workspace_id]
+    homes = _homes(rig, ids)
+    with TestClient(_app(rig, _place(homes))) as client:
+        body = _no_store(post(client, TASK, _body(rig, ids)), 201)
+        listed = _no_store(client.get(ROOTS, headers=AUTH), 200)
+    (made,) = body["worktrees"]
+    tree = homes[rig.workspace_id] / NAME
+    assert made["workspace_id"] == rig.workspace_id and made["state"] == "ready"
+    assert Path(made["path"]) == tree
+    assert _git(tree, "rev-parse", "--abbrev-ref", "HEAD").strip() == BRANCH
+    assert body["root"] == {
+        "session_id": SESSION,
+        "workspace_id": rig.workspace_id,
+        "worktree_id": made["worktree_id"],
+    }
+    assert listed["roots"] == [body["root"]]
+    assert asyncio.run(rig.roots.resolve(SESSION)) == tree
+
+
+@needs_git
 def test_also_in_makes_a_named_tree_in_each_project_on_one_branch(tmp_path: Path) -> None:
     rig = _rig(tmp_path, _committed(tmp_path), git=True)
     ids = _folders(rig, "api", "web")
@@ -424,12 +446,14 @@ def test_a_folder_refused_at_admission_is_named_before_any_tree(tmp_path: Path, 
     placed: list[str] = []
     with TestClient(_app(rig, _place({}, placed))) as client:
         response = post(client, TASK, body)
+        single = post(client, TASK, {**body, "folders": body["folders"][1:]})
     status, code = {
         "untrusted": (409, "trust_required"),
         "unknown": (404, "unknown_workspace"),
         "missing": (409, "root_unavailable"),
     }[bad]
     _task_refused(response, status, code, refused)
+    _task_refused(single, status, code, refused)
     assert rig.state() == before and placed == []
 
 
@@ -447,8 +471,12 @@ def test_a_session_with_a_root_refuses_a_task(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        lambda body: {**body, "folders": body["folders"][:1]},
-        lambda body: {**body, "folders": body["folders"] * 5},
+        lambda body: {
+            **body,
+            "folders": [
+                {**body["folders"][0], "workspace_id": str(uuid.UUID(int=i))} for i in range(9)
+            ],
+        },
         lambda body: {**body, "folders": [body["folders"][0], body["folders"][0]]},
         lambda body: {**body, "folders": []},
         lambda body: {**body, "folders": None},
@@ -457,7 +485,7 @@ def test_a_session_with_a_root_refuses_a_task(tmp_path: Path) -> None:
             **body,
             "folders": [{"workspace_id": body["folders"][0]["workspace_id"]}] * 2,
         },
-        lambda body: {**body, "folders": [{**body["folders"][0], "policy_revision": 0}] * 2},
+        lambda body: {**body, "folders": [{**body["folders"][0], "policy_revision": 0}]},
         lambda body: {**body, "name": None},
         lambda body: {**body, "name": 7},
         lambda body: {**body, "purpose": 7},

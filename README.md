@@ -284,7 +284,7 @@ Each icon comes from the agent maker's own site: [where each one comes from](doc
 ## Bring your own model
 
 Claude Code uses the sign-in, instructions, skills, hooks and permissions it applies in that
-folder. **Settings › Providers › Chat models** also connects Claude Code to a tool-calling model
+folder. **Settings › Providers › Chat models for Claude Code** also connects Claude Code to a tool-calling model
 through Magpie or directly through a Chat Completions, Responses API or Anthropic Messages
 endpoint. A local model server keeps inference on your computer.
 

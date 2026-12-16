@@ -279,12 +279,32 @@ test("Providers and Chat share a Codex default that survives reload and reaches 
     await select(name).selectOption(value);
     expect((await saved).status()).toBe(200);
   };
+  async function checkAgents() {
+    const cards = page.locator(".provider-pair > .settings-card");
+    await cards.nth(1).waitFor();
+    for (const [index, label, file] of [
+      [0, "Claude Code", "claude"],
+      [1, "Codex", "codex"],
+    ] as const) {
+      const card = cards.nth(index);
+      const logo = card.getByRole("heading", { name: label, exact: true }).locator("img");
+      await logo.waitFor();
+      expect(await logo.getAttribute("src")).toBe(`/logos/agents/${file}.svg`);
+      await logo.evaluate((image: HTMLImageElement) => image.decode());
+      expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    }
+  }
   try {
     await page.keyboard.press("ControlOrMeta+Comma");
     await page.getByRole("tab", { name: "Providers", exact: true }).click();
+    await checkAgents();
     await change("Default chat agent", "codex");
     await page.getByRole("tab", { name: "Chat", exact: true }).click();
     await expect.poll(() => select("Default chat agent").inputValue()).toBe("codex");
+    await checkAgents();
+    await page.setViewportSize({ width: 440, height: 760 });
+    await checkAgents();
+    await page.setViewportSize({ width: 1440, height: 900 });
     await change("Codex model", "gpt-x");
     await change("Codex effort", "high");
     await page.reload();
