@@ -280,14 +280,17 @@ test("changing Codex edit mode retires the displayed tools before the new invent
   await waitFor(() => expect(container.querySelector('[data-session-id="s1"]')).toBeTruthy());
   fireEvent.click(container.querySelector('[data-session-id="s1"]') as HTMLElement);
   const start = started("s1");
-  act(() =>
-    socket.receive({ ...start, data: { ...start.data, provider: "codex", vault_edits: true } }),
-  );
+  act(() => socket.receive({ ...start, data: { ...start.data, provider: "codex", mode: "ask" } }));
   fireEvent.click(tab("Connectors"));
   expect(await screen.findByText("daily")).toBeTruthy();
   expect(get).toHaveBeenCalledTimes(1);
   act(() =>
-    socket.receive({ ...start, seq: 2, type: "status", data: { state: "idle", mode: "plan" } }),
+    socket.receive({
+      ...start,
+      seq: 2,
+      type: "status",
+      data: { state: "idle", mode: "auto_review" },
+    }),
   );
   await settled();
   expect(get).toHaveBeenCalledTimes(2);

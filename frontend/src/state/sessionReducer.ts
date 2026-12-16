@@ -58,36 +58,11 @@ function reduceEnvelope(
       return {
         ...base,
         info: envelope.data,
-        // A reviewed host process reports its sandbox. It must not replace
-        // the chat's saved note policy when host access ends.
-        mode:
-          (view.provider === "codex" || envelope.data.provider === "codex") &&
-          envelope.data.mode === "read-only" &&
-          view.mode
-            ? view.mode
-            : envelope.data.mode,
+        mode: envelope.data.mode,
         blocked: null,
         closed: false,
         error: null,
-        ...(view.codexVaultAccess
-          ? {
-              codexVaultAccess: {
-                ...view.codexVaultAccess,
-                active:
-                  view.codexVaultAccess.enabled &&
-                  !["plan", "read-only"].includes(envelope.data.mode),
-              },
-            }
-          : {}),
       };
-    case "session.codex_vault_access":
-      return {
-        ...base,
-        info: null,
-        codexVaultAccess: envelope.data,
-      };
-    case "session.codex_host_access":
-      return { ...base, info: null, codexHostAccess: envelope.data };
     case "session.blocked":
       return { ...base, blocked: envelope.data };
     case "session.closed":

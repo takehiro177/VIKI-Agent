@@ -111,7 +111,7 @@ test("a plan card and a question are not inline, a tool permission is", () => {
 
 test("a Codex change opens the conversation for review before deciding", () => {
   const card = toolCard("req-1");
-  if (card.kind === "permission") card.data.vault_edit = { old_text: "Old", new_text: "New" };
+  if (card.kind === "permission") card.data.file_change = "- Old\n+ New";
   const [item] = collectDecisions({ a: view("a", { cards: [card] }) }, null);
   expect(item?.provider).toBe("Codex");
   expect(item?.inline).toBe(false);

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
 from viki_agent import osfs, protection
+from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
 from viki_agent.messaging.bot_taint import join_sources
 from viki_agent.persistence.bot_schemas import (
     BOT_CARD_RUN_SCHEMA_STEP,
@@ -930,7 +931,6 @@ class CodexSessionRow(TypedDict):
     rooted: bool
     created_at: str
     thread_id: str | None
-    vault_write_identity: str | None
 
 
 DraftRecord = dict[str, Any]
@@ -2273,7 +2273,7 @@ class SessionStore:
         created_at: str,
         *,
         effort: str | None = None,
-        mode: str = "default",
+        mode: str = DEFAULT_CODEX_MODE,
     ) -> CodexSessionRow:
         """Bind the VIKI session before a process can create its native thread."""
         with self._connection(write=True) as connection:
@@ -2288,7 +2288,6 @@ class SessionStore:
                 rooted=root is not None,
                 created_at=created_at,
                 thread_id=None,
-                vault_write_identity=None,
             )
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
@@ -2330,7 +2329,7 @@ class SessionStore:
             if written.rowcount != 1:
                 raise StateError("conflict")
 
-    def save_codex_vault_mode(self, session_id: str, mode: str) -> None:
+    def save_codex_mode(self, session_id: str, mode: str) -> None:
         # Codex's prefixed effort must survive a mode change without Claude validation.
         with self._connection(write=True) as connection:
             updated = connection.execute(
@@ -2341,40 +2340,21 @@ class SessionStore:
             if updated.rowcount != 1:
                 raise StateError("conflict")
 
-    def save_codex_vault_access(
-        self, session_id: str, identity: str | None, *, mode: str | None = None
-    ) -> None:
-        with self._connection(write=True) as connection:
-            updated = connection.execute(
-                "UPDATE codex_sessions SET vault_write_identity=? WHERE session_id=? AND rooted=0",
-                (identity, session_id),
-            )
-            if updated.rowcount != 1:
-                raise StateError("conflict")
-            if mode is not None:
-                # The opt-in and the selected mode must survive a crash together.
-                updated = connection.execute(
-                    "UPDATE sessions SET mode=? WHERE session_id=?", (mode, session_id)
-                )
-                if updated.rowcount != 1:
-                    raise StateError("conflict")
-
     @staticmethod
-    def _codex_row(values: tuple[str, str, int, str, str | None, str | None]) -> CodexSessionRow:
-        session_id, scope, rooted, created_at, thread_id, vault_write_identity = values
+    def _codex_row(values: tuple[str, str, int, str, str | None]) -> CodexSessionRow:
+        session_id, scope, rooted, created_at, thread_id = values
         return CodexSessionRow(
             session_id=session_id,
             scope=scope,
             rooted=bool(rooted),
             created_at=created_at,
             thread_id=thread_id,
-            vault_write_identity=vault_write_identity,
         )
 
     def codex_session(self, session_id: str) -> CodexSessionRow | None:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT session_id,scope,rooted,created_at,thread_id,vault_write_identity "
+                "SELECT session_id,scope,rooted,created_at,thread_id "
                 "FROM codex_sessions "
                 "WHERE session_id=?",
                 (session_id,),
@@ -2384,7 +2364,7 @@ class SessionStore:
     def codex_sessions(self, scope: str, limit: int) -> list[CodexSessionRow]:
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT session_id,scope,rooted,created_at,thread_id,vault_write_identity "
+                "SELECT session_id,scope,rooted,created_at,thread_id "
                 "FROM codex_sessions "
                 "WHERE scope=? AND thread_id IS NOT NULL ORDER BY created_at DESC LIMIT ?",
                 (scope, limit),

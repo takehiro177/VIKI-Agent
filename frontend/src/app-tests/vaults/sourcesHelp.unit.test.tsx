@@ -143,6 +143,19 @@ async function openChat(
   await act(async () => {
     fireEvent.click(row);
   });
+  if (options.provider === "codex") {
+    act(() =>
+      socket.receive({
+        v: 2,
+        type: "session.synced",
+        session_id: SID,
+        generation: GENERATION,
+        request_id: "",
+        seq: 0,
+        data: { provider: "codex", mode: "ask" },
+      }),
+    );
+  }
   return { ...view, socket };
 }
 
@@ -325,14 +338,13 @@ test.each(["ordinary", "protected", "existing_readonly"] as const)(
     });
 
     expect(screen.queryByText("Read-only")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Mode: Ask for approval/ })).toBeTruthy();
     if (policy !== "ordinary") {
-      expect(screen.queryByRole("button", { name: /^Mode:/ })).toBeNull();
       expect(screen.queryByRole("button", { name: "Draft in vault" })).toBeNull();
       expect(createNote).not.toHaveBeenCalled();
       return;
     }
 
-    expect(screen.getByRole("button", { name: "Mode: Manual. Change mode" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Draft in vault" }));
     const path = screen.getByLabelText<HTMLInputElement>("Note path");
     expect(path.value).toBe("");
@@ -353,66 +365,33 @@ test.each(["ordinary", "protected", "existing_readonly"] as const)(
   },
 );
 
-test.each([true, false])(
-  "Codex offers the mode menu when vault edits are available (%s)",
-  async (enabled) => {
-    const { shell } = workspaceShell({ policy: "ordinary", root_physical_id: "12:34" });
+test.each(["ordinary", "protected", "existing_readonly"] as const)(
+  "Codex has three permissions in %s vaults and follows the saved choice",
+  async (policy) => {
+    const { shell } = workspaceShell({ policy, root_physical_id: "12:34" });
     const { socket } = await openChat({ shell, provider: "codex" });
+    fireEvent.click(screen.getByRole("button", { name: /^Mode: Ask for approval/ }));
+    const menu = within(screen.getByRole("menu"));
+    expect(menu.getAllByRole("menuitem")).toHaveLength(3);
+    expect(menu.queryByRole("menuitemcheckbox")).toBeNull();
+    expect(menu.getByText("Ask for approval")).toBeTruthy();
+    expect(menu.getByText("Full access")).toBeTruthy();
+    fireEvent.click(menu.getByText("Approve for me"));
+    await waitFor(() =>
+      expect(socket.sent).toContainEqual(
+        expect.objectContaining({ type: "session.set_mode", session_id: SID, mode: "auto_review" }),
+      ),
+    );
+    expect(screen.getByRole("button", { name: /^Mode: Ask for approval/ })).toBeTruthy();
     act(() => {
-      socket.receive(
-        frame(1, "session.started", {
-          model: "gpt-x",
-          mode: enabled ? "default" : "read-only",
-          effort: "medium",
-          commands: [],
-          agents: [],
-          models: [],
-          cli_version: "0.177.4",
-          resumed: true,
-          ...(enabled ? { vault_edits: true } : {}),
-        }),
-      );
+      socket.receive(frame(1, "status", { state: "idle", mode: "auto_review" }));
+      socket.receive(frame(2, "turn.started", { turn_id: "t1" }));
     });
-
-    expect(screen.queryByText("Read-only")).toBeNull();
-    const mode = screen.queryByRole("button", { name: "Mode: Manual. Change mode" });
-    expect(Boolean(mode)).toBe(enabled);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: /^Mode: Approve for me/ }).disabled,
+    ).toBe(true);
   },
 );
-
-test("Codex offers only supported note modes and follows the server's saved choice", async () => {
-  const { shell } = workspaceShell({ policy: "ordinary", root_physical_id: "12:34" });
-  const { socket } = await openChat({ shell, provider: "codex" });
-  act(() =>
-    socket.receive({
-      v: 2,
-      type: "session.synced",
-      session_id: SID,
-      generation: GENERATION,
-      request_id: "",
-      seq: 0,
-      data: { provider: "codex", mode: "plan" },
-    }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: /^Mode: Plan/ }));
-  const menu = within(screen.getByRole("menu"));
-  expect(menu.getAllByRole("menuitem")).toHaveLength(4);
-  expect(menu.getByText("Accept edits")).toBeTruthy();
-  fireEvent.click(menu.getByText("Auto"));
-  await waitFor(() =>
-    expect(socket.sent).toContainEqual(
-      expect.objectContaining({ type: "session.set_mode", session_id: SID, mode: "auto" }),
-    ),
-  );
-  expect(screen.getByRole("button", { name: /^Mode: Plan/ })).toBeTruthy();
-  act(() => {
-    socket.receive(frame(1, "status", { state: "idle", mode: "auto" }));
-    socket.receive(frame(2, "turn.started", { turn_id: "t1" }));
-  });
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Mode: Auto/ }).disabled).toBe(
-    true,
-  );
-});
 
 test("a protected vault's Save as note drops a chat draft instead of the Vault editor", async () => {
   const { shell } = workspaceShell({ policy: "protected", root_physical_id: "12:34" });

@@ -73,16 +73,14 @@ from viki_agent.drivers.claude.driver import (
     DriverConfig,
 )
 from viki_agent.drivers.claude.no_tools import hooks as deny_every_tool
+from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.codex.transport import find_cli as find_codex_cli
 from viki_agent.drivers.codex.transport import model_option
-from viki_agent.drivers.codex.vault_edits import VAULT_MODES, VaultEditTools
 from viki_agent.events import (
     AgentProvider,
     BackgroundChanged,
     CodeCopy,
-    CodexHostAccess,
-    CodexVaultAccess,
     Error,
     Event,
     ModelOption,
@@ -413,13 +411,12 @@ _EXCERPT_REASONS: Mapping[str, DispatchReason] = {
 
 
 @dataclass(frozen=True)
-class CodexHostScope:
-    """A single review opt-in, pinned to the exact launch and all its registered folders."""
+class CodexScope:
+    """The registered folders and worktree identities for one Codex process."""
 
     cwd: Path
     additional: tuple[Path, ...]
     fingerprint: str
-    vault_identity: str | None
     worktree_ids: tuple[str, ...]
     excluded: tuple[Path, ...]
 
@@ -458,21 +455,13 @@ class SessionActor:
         worker_resolver: WorkerResolver | None = None,
         provider: AgentProvider = "claude",
         codex_history_thread: str | None = None,
-        codex_vault_mode: str | None = None,
-        codex_vault_identity: Callable[[], str | None] | None = None,
-        codex_vault_write: str | None = None,
-        codex_host_scope: Callable[[str], Awaitable[CodexHostScope]] | None = None,
+        codex_mode: str = DEFAULT_CODEX_MODE,
     ) -> None:
         self.session_id = session_id
         self.provider: AgentProvider = provider
         self.codex_history_thread = codex_history_thread
         self._resumed_codex = codex_history_thread is not None
-        self.codex_vault_mode = codex_vault_mode
-        self._codex_vault_identity = codex_vault_identity
-        self._codex_vault_write = codex_vault_write
-        self._codex_host_scope = codex_host_scope
-        self._codex_host_grant: CodexHostScope | None = None
-        self._codex_host_closes: set[asyncio.Task[None]] = set()
+        self.codex_mode = codex_mode
         # The Claude account this chat was created with ("default" or an account id), or None;
         # kept here, not in the launch, like `_agent_cli`. Only a new launch reads it: a resume
         # or fork runs on the home holding its transcript (`_account_resolver`).
@@ -567,7 +556,7 @@ class SessionActor:
     def mode_for_sync(self) -> str | None:
         """A resumed chat can supply history before its native process reports its mode."""
         if self.provider == "codex":
-            return self.codex_vault_mode
+            return self.codex_mode
         if self._profile or self.live or not self._launch.resume:
             return None
         try:
@@ -825,17 +814,6 @@ class SessionActor:
         if self._closed or self._interrupt_revision != interrupt_revision:
             # A closed session or an invocation captured before Stop cannot start a process.
             return False
-        # A changed share must retire the reviewed launch, including an opt-in made
-        # before the first send. Never silently replace it with a different launch.
-        if (grant := self._codex_host_grant) is not None:
-            try:
-                await self._verify_codex_host(grant)
-            except StartError as exc:
-                await self._retire(finish_cleanup=True)
-                self._start_refused(exc)
-                return False
-            if self._closed or self._interrupt_revision != interrupt_revision:
-                return False
         if (
             self.live
             and self.provider == "codex"
@@ -859,13 +837,6 @@ class SessionActor:
             if self._closed or self._interrupt_revision != interrupt_revision:
                 return False
         if self.live:
-            if self._codex_vault_write is not None:
-                try:
-                    await asyncio.to_thread(self._require_codex_vault, self._codex_vault_write)
-                except StartError as exc:
-                    await self._retire(finish_cleanup=True)
-                    self._start_refused(exc)
-                    return False
             # A running process keeps the launch it was checked with: drift is
             # checked before a spawn, and the live session's own menu stays authoritative.
             return self.live and self._interrupt_revision == interrupt_revision
@@ -1772,225 +1743,28 @@ class SessionActor:
             self._emit(Status(model=shown_model or "", effort=effective or ""))
             return None
 
-    async def set_codex_vault_mode(
+    async def set_codex_mode(
         self, mode: str, *, expected_generation: str, current: Callable[[], bool]
     ) -> str | None:
         """Rebind the same thread with the selected permissions on its next turn."""
         async with self._lock:
             self._guard(expected_generation, current)
-            # A mode preference cannot grant access. Only set_codex_vault_access can.
-            if self.codex_vault_mode is None:
-                return "invalid_command"
-            if mode not in VAULT_MODES:
+            if mode not in CODEX_MODES:
                 return "invalid_mode"
-            was_busy = self.busy
-            if was_busy and (mode != "plan" or self._codex_host_grant is None):
+            if self.busy:
                 return "turn_running"
-            if mode == self.codex_vault_mode:
+            if mode == self.codex_mode:
                 return None
             try:
-                self._state.store.save_codex_vault_mode(self.session_id, mode)
+                self._state.store.save_codex_mode(self.session_id, mode)
             except StateError as exc:
                 self.report_state_error(exc)
                 return "storage_unavailable"
-            self.codex_vault_mode = mode
+            self.codex_mode = mode
             self._configuration_revision += 1
             await self._retire(finish_cleanup=True)
-            if was_busy:
-                self._emit(TurnDone(status="cancelled", usage=Usage()))
             self.started = None
             self._emit(Status(mode=mode))
-            return None
-
-    def codex_vault_access(self) -> CodexVaultAccess | None:
-        if self._codex_vault_identity is None and self._codex_vault_write is None:
-            return None
-        return CodexVaultAccess(
-            enabled=self._codex_vault_write is not None,
-            active=self._codex_vault_write is not None
-            and self.live
-            and self.started is not None
-            and self.started.mode not in ("plan", "read-only"),
-        )
-
-    def _require_codex_vault(self, identity: str) -> None:
-        if self._codex_vault_identity is None or self._codex_vault_identity() != identity:
-            raise StartError("bad_request", "This Codex chat's protected vault has changed.")
-
-    async def set_codex_vault_access(
-        self,
-        allow: bool,
-        *,
-        mode: str | None = None,
-        expected_generation: str,
-        current: Callable[[], bool],
-    ) -> str | None:
-        async with self._lock:
-            self._guard(expected_generation, current)
-            access = self.codex_vault_access()
-            if access is None:
-                return "invalid_command"
-            if mode is not None and (
-                not allow
-                or mode not in VAULT_MODES
-                or mode == "plan"
-                or self.codex_vault_mode is None
-            ):
-                return "invalid_mode"
-            if allow == access.enabled:
-                if mode is not None and mode != self.codex_vault_mode:
-                    return "invalid_command"
-                return None
-            identity = None
-            if allow:
-                if self.busy:
-                    return "turn_running"
-                if self._codex_vault_identity is not None:
-                    identity = await asyncio.to_thread(self._codex_vault_identity)
-                self._guard(expected_generation, current)
-                if identity is None:
-                    return "vault_unavailable"
-            # Serialize the commit and shutdown with turn dispatch. Turning access off also
-            # ends a turn using that grant. The next send starts the same thread read-only.
-            try:
-                self._state.store.save_codex_vault_access(self.session_id, identity, mode=mode)
-            except StateError as exc:
-                self.report_state_error(exc)
-                return "storage_unavailable"
-            was_busy = self.busy
-            if mode is not None:
-                self.codex_vault_mode = mode
-            self._codex_vault_write = identity
-            self._configuration_revision += 1
-            await self._retire(finish_cleanup=True)
-            if was_busy:
-                self._emit(TurnDone(status="cancelled", usage=Usage()))
-            self.started = None
-            self._emit(CodexVaultAccess(enabled=allow, active=False))
-            if allow and self.codex_vault_mode:
-                self._emit(Status(mode=self.codex_vault_mode))
-            return None
-
-    def codex_host_access(self) -> CodexHostAccess | None:
-        if self._codex_host_scope is None:
-            return None
-        grant = self._codex_host_grant
-        return CodexHostAccess(root=str(grant.cwd) if grant is not None else None)
-
-    def _host_allowed(self) -> bool:
-        return (
-            not self._closed
-            and self.codex_vault_mode != "plan"
-            and (self._codex_vault_identity is None or self._codex_vault_write is not None)
-        )
-
-    async def _verify_codex_host(self, grant: CodexHostScope) -> None:
-        if (
-            self._codex_host_scope is None
-            or self._codex_host_grant is not grant
-            or await self._codex_host_scope(self.session_id) != grant
-            or self._codex_host_grant is not grant
-            or not self._host_allowed()
-            or grant.vault_identity != self._codex_vault_write
-        ):
-            raise StartError("bad_request", "This Codex chat's host access scope has changed.")
-
-    async def _require_codex_host(
-        self, grant: CodexHostScope, cwd: Path, add_dirs: tuple[str, ...]
-    ) -> None:
-        try:
-            if cwd != grant.cwd or add_dirs != tuple(map(str, grant.additional)):
-                raise StartError("bad_request", "This Codex chat's trusted folders have changed.")
-            await self._verify_codex_host(grant)
-        except StartError:
-            self._expire_codex_host(grant)
-            raise
-
-    def _expire_codex_host(self, grant: CodexHostScope) -> None:
-        if self._codex_host_grant is not grant:
-            return
-        # A driver can be asking from its own RPC reader. Revoke immediately
-        # but never wait for that reader to close itself. Only retire its token.
-        self._codex_host_grant = None
-        self._emit(CodexHostAccess(root=None))
-        task = asyncio.create_task(self._retire_expired_host(self._token))
-        self._codex_host_closes.add(task)
-        task.add_done_callback(self._codex_host_closes.discard)
-
-    async def _retire_expired_host(self, token: object | None) -> None:
-        async with self._lock:
-            if token is None or self._token is not token:
-                return
-            was_busy = self.busy
-            await self._retire(finish_cleanup=True)
-            self.started = None
-            if was_busy:
-                self._emit(TurnDone(status="cancelled", usage=Usage()))
-            self._emit(
-                Error(
-                    code="bad_request",
-                    message="Host access changed. Review this chat's folders.",
-                    recoverable=True,
-                )
-            )
-
-    async def set_codex_host_access(
-        self,
-        allow: bool,
-        *,
-        expected_generation: str,
-        current: Callable[[], bool],
-    ) -> str | None:
-        async with self._lock:
-            self._guard(expected_generation, current)
-            if self._codex_host_scope is None:
-                return "invalid_command"
-            if allow and not self._host_allowed():
-                return "invalid_command"
-            if (previous := self._codex_host_grant) is not None and allow:
-                try:
-                    await self._verify_codex_host(previous)
-                except StartError:
-                    was_busy = self.busy
-                    await self._retire(finish_cleanup=True)
-                    if was_busy:
-                        self._emit(TurnDone(status="cancelled", usage=Usage()))
-                    return "root_unavailable"
-                self._guard(expected_generation, current)
-                return None
-            if previous is None and not allow:
-                return None
-            grant = None
-            if allow:
-                if self.busy:
-                    return "turn_running"
-                try:
-                    grant = await self._codex_host_scope(self.session_id)
-                    if grant.vault_identity != self._codex_vault_write:
-                        return "root_unavailable"
-                except StartError:
-                    return "root_unavailable"
-                self._guard(expected_generation, current)
-            was_busy = self.busy
-            had_runtime = self.live
-            self._codex_host_grant = None
-            self._configuration_revision += 1
-            await self._retire(finish_cleanup=True)
-            self._guard(expected_generation, current)
-            self.started = None
-            # A previous runtime can take time to stop. Never commit an opt-in
-            # against a different set of folders than the one we checked.
-            if grant is not None and had_runtime:
-                try:
-                    if await self._codex_host_scope(self.session_id) != grant:
-                        return "root_unavailable"
-                except StartError:
-                    return "root_unavailable"
-                self._guard(expected_generation, current)
-            self._codex_host_grant = grant
-            if was_busy:
-                self._emit(TurnDone(status="cancelled", usage=Usage()))
-            self._emit(CodexHostAccess(root=str(grant.cwd) if grant is not None else None))
             return None
 
     def set_effort(
@@ -2171,15 +1945,8 @@ class SessionActor:
         steer still waiting ends dropped here, and a background count above 0 drops to 0, since
         the gone driver's events no longer count."""
         self._driver = self._token = None
-        had_started = self.started is not None
-        if self._codex_host_grant is not None:
+        if self.provider == "codex":
             self.started = None
-            self._codex_host_grant = None
-            self._emit(CodexHostAccess(root=None))
-        if had_started and self._codex_vault_write is not None:
-            self.started = None
-            if self._codex_vault_write is not None and (access := self.codex_vault_access()):
-                self._emit(access)
         pending = list(self._native_requests.items())
         self._native_requests.clear()
         self._answered_requests.clear()
@@ -2702,10 +2469,8 @@ class SessionManager:
         root: RootResolver,
         home: Path,
         folders: FolderResolver | None = None,
-        vault_tools: VaultEditTools | None = None,
-        vault_mode: str | None = None,
-        vault_identity: Callable[[], str | None] | None = None,
-        host_scope: Callable[[str], Awaitable[CodexHostScope]] | None = None,
+        mode: str = DEFAULT_CODEX_MODE,
+        resolve_scope: Callable[[str], Awaitable[CodexScope]] | None = None,
     ) -> SessionActor:
         """Attach a committed Codex binding with its own admitted root and driver."""
         session_id = binding["session_id"]
@@ -2726,38 +2491,24 @@ class SessionManager:
             if cli is None:
                 raise StartError("bad_request", "Install Codex CLI and check Settings › Providers.")
             model, effort = self._state.store.codex_preferences(session_id)
-            identity = record["vault_write_identity"]
-            grant = codex_actor._codex_host_grant
+            pinned: CodexScope | None = None
 
-            def check_vault() -> None:
-                assert identity is not None
-                codex_actor._require_codex_vault(identity)
-
-            def host_grant_current() -> bool:
-                # Compare the exact opt-in. A later grant for identical folders
-                # must never authorize this runtime's pending approvals.
-                return (
-                    grant is not None
-                    and codex_actor._codex_host_grant is grant
-                    and codex_actor._host_allowed()
-                    and codex_actor._codex_vault_write == grant.vault_identity
-                )
-
-            async def check_host() -> None:
-                assert grant is not None
-                await codex_actor._require_codex_host(grant, cwd, launch.add_dirs)
-
-            async def check_roots() -> None:
-                try:
-                    if await root(session_id) == cwd and (
-                        folders is None
-                        or tuple(str(path) for path in await folders(session_id)) == launch.add_dirs
+            async def check_roots() -> tuple[Path, ...]:
+                # Keep one fingerprint for the process, including across a pending review.
+                nonlocal pinned
+                if resolve_scope is not None:
+                    current = await resolve_scope(session_id)
+                    if (
+                        current.cwd == cwd
+                        and tuple(map(str, current.additional)) == launch.add_dirs
+                        and (pinned is None or current == pinned)
                     ):
-                        return
-                except StateError, OSError, StartError:
-                    pass
-                if grant is not None:
-                    codex_actor._expire_codex_host(grant)
+                        pinned = current
+                        return current.excluded
+                elif await root(session_id) == cwd and (
+                    folders is None or tuple(map(str, await folders(session_id))) == launch.add_dirs
+                ):
+                    return ()
                 raise StartError(
                     "bad_request", "This chat's trusted folders changed. Reopen the chat."
                 )
@@ -2771,15 +2522,9 @@ class SessionManager:
                 thread_id=record["thread_id"],
                 save_thread=save_thread,
                 emit=emit,
-                writable=binding["rooted"],
+                mode=codex_actor.codex_mode,
                 additional_roots=launch.add_dirs,
                 check_roots=check_roots,
-                vault_tools=vault_tools,
-                vault_mode=codex_actor.codex_vault_mode,
-                check_vault=check_vault if identity is not None else None,
-                check_host=check_host if grant is not None else None,
-                host_grant_current=host_grant_current if grant is not None else None,
-                excluded_host_roots=grant.excluded if grant is not None else (),
             )
 
         async def check_root(target: str) -> None:
@@ -2804,10 +2549,7 @@ class SessionManager:
             active_vault_id=self._active_vault_id,
             provider="codex",
             codex_history_thread=binding["thread_id"],
-            codex_vault_mode=vault_mode,
-            codex_vault_identity=vault_identity,
-            codex_vault_write=binding["vault_write_identity"],
-            codex_host_scope=host_scope,
+            codex_mode=mode,
         )
         codex_actor._observer = self._observer
         self._actors[session_id] = codex_actor
@@ -3017,20 +2759,12 @@ class SessionManager:
         """Close every live session as browser_gone, each within CLOSE_TIMEOUT_S. Open cards
         are denied first: a caller that did not go through settle() (the lifespan's own
         shutdown, say) would otherwise leave a turn waiting on an answer nobody can give."""
-        await self._close_for_window(self._window_sessions())
-
-    def _window_sessions(self) -> list[SessionActor]:
-        # A reviewed host grant can precede the first send and has no live driver yet.
-        return [
-            actor
-            for actor in self._actors.values()
-            if actor.live or actor._codex_host_grant is not None
-        ]
+        await self._close_for_window(self.live())
 
     async def close_unretained(self) -> None:
         """A retained chat keeps its process and its open cards."""
         await self._close_for_window(
-            [actor for actor in self._window_sessions() if not self._retained(actor.session_id)]
+            [actor for actor in self.live() if not self._retained(actor.session_id)]
         )
 
     async def _close_for_window(self, gone: list[SessionActor]) -> None:

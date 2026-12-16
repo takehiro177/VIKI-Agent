@@ -19,7 +19,6 @@ from viki_agent.events import CodexModelOption, ModelOption
 
 # This release includes paginated native history and the stable browser login exchange.
 MIN_VERSION = "0.166.0"
-VAULT_TOKEN_ENV = "CODEX_VIKI_VAULT_TOKEN"
 CHUNK = 64 * 1024
 MAX_FRAME = 16 * 1024 * 1024
 CALL_TIMEOUT_S = 30.0
@@ -157,16 +156,11 @@ class CodexRPC:
     def pid(self) -> int | None:
         return self._child.pid if self._child is not None else None
 
-    async def open(self, *, vault_token: str | None = None, experimental: bool = False) -> None:
+    async def open(self) -> None:
         async with self._spawn_lock:
             if self._child is not None or self._closing:
                 raise CodexRPCError("closed")
             env = await asyncio.to_thread(_private_environment, self._home)
-            if vault_token is not None:
-                env[VAULT_TOKEN_ENV] = vault_token
-                # Keep the MCP credential on loopback even when the user has an HTTP proxy.
-                bypass = [env.pop(key) for key in list(env) if key.upper() == "NO_PROXY"]
-                env["NO_PROXY"] = ",".join([*bypass, "127.0.0.1"])
             if self._closing:
                 raise CodexRPCError("closed")
             try:
@@ -183,8 +177,6 @@ class CodexRPC:
             params: Object = {
                 "clientInfo": {"name": "viki-agent", "title": "VIKI Agent", "version": "0.2.0"}
             }
-            if experimental:
-                params["capabilities"] = {"experimentalApi": True}
             result = await self.call("initialize", params)
             user_agent = result.get("userAgent")
             match = _SERVER_VERSION.match(user_agent) if isinstance(user_agent, str) else None

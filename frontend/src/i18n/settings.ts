@@ -149,15 +149,21 @@ export const catalog = defineCatalog({
       "Start new vault and project chats with this agent. Open chats keep their agent.",
     "settings.value.chat_default_agent.claude": "Claude Code",
     "settings.value.chat_default_agent.codex": "Codex",
+    "settings.key.chat_codex_mode.label": "Codex permissions",
+    "settings.key.chat_codex_mode.desc":
+      "Applies to new Codex chats. Full access lets Codex use your files and network outside the working folder without asking.",
+    "settings.value.chat_codex_mode.ask": "Ask for approval",
+    "settings.value.chat_codex_mode.auto_review": "Approve for me",
+    "settings.value.chat_codex_mode.full_access": "Full access",
     "settings.key.chat_codex_model.label": "Codex model",
     "settings.key.chat_codex_model.desc":
       "Choose a model from your Codex account. Check your sign-in in Providers if the list is empty.",
     "settings.key.chat_codex_effort.label": "Codex effort",
     "settings.key.chat_codex_effort.desc":
       "Choose a thinking level supported by the selected Codex model.",
-    "settings.key.chat_default_mode.label": "Default mode",
+    "settings.key.chat_default_mode.label": "Claude Code permissions",
     "settings.key.chat_default_mode.desc":
-      "Choose a permission mode for new Claude Code and Codex chats. Without a choice, Claude Code uses its own setting and Codex starts in Manual.",
+      "Choose a permission mode for new Claude Code chats. Leave it unset to use Claude Code’s own setting.",
     "settings.key.chat_default_effort.label": "Default effort",
     "settings.key.chat_default_effort.desc":
       "The model's reasoning effort in new Claude Code chats: how much it thinks before answering.",

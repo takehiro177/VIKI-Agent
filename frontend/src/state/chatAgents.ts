@@ -6,6 +6,14 @@ import type { RootsSnapshot } from "./sessionRoots";
 import type { SessionView } from "./view";
 
 export type ChatAgent = AgentProvider;
+export const CODEX_MODES = ["ask", "auto_review", "full_access"] as const;
+export type CodexMode = (typeof CODEX_MODES)[number];
+
+export function defaultCodexMode(mode: unknown): CodexMode {
+  if (mode === undefined) return "full_access";
+  return CODEX_MODES.find((item) => item === mode) ?? "ask";
+}
+
 export const agentLabel = (agent: ChatAgent): string => t(`chat.agent.${agent}`);
 
 /** Every ordinary chat agent must declare the composer features it supports. */
@@ -75,23 +83,14 @@ export function useAgentDrafts(
     model: typeof model === "string" ? model : null,
     ...(typeof effort === "string" ? { effort } : {}),
   };
+  const codexMode = defaultCodexMode(settings?.["chat.codex_mode"]);
   const [choices, setChoices] = useState<ReadonlyMap<string, ChatAgent>>(() => new Map());
   const [codex, setCodex] = useState<ReadonlyMap<string, CodexDraft>>(() => new Map());
 
-  // A protected-vault grant is a deliberate choice for one draft in one vault.
-  const [vaults, setVaults] = useState<ReadonlyMap<string, string>>(() => new Map());
-  function vault(key: string, id?: string) {
-    setVaults((current) => {
-      if (!id && !current.has(key)) return current;
-      const next = new Map(current);
-      if (id) next.set(key, id);
-      else next.delete(key);
-      return next;
-    });
-  }
-
-  // Only an explicit mode follows a draft across agents. Model and effort belong to Codex.
-  const [modes, setModes] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // Switching agents can restore that agent's own draft choice, never the other's.
+  const [modes, setModes] = useState<ReadonlyMap<string, Partial<Record<ChatAgent, string>>>>(
+    () => new Map(),
+  );
 
   function forgetModel(key: string): void {
     setCodex((current) => {
@@ -109,8 +108,15 @@ export function useAgentDrafts(
     },
     choices,
     modes,
-    vaults,
-    vault,
+    codexMode,
+    requestedMode(key: string, agent: ChatAgent) {
+      // A default changed in another window must not turn a sandboxed draft into a
+      // Full access send. Only request Full access explicitly when the user picked it.
+      return (
+        modes.get(key)?.[agent] ??
+        (agent === "codex" && codexMode !== "full_access" ? codexMode : undefined)
+      );
+    },
     agent(key: string): ChatAgent {
       return choices.get(key) ?? defaultAgent;
     },
@@ -118,7 +124,6 @@ export function useAgentDrafts(
       setChoices((current) => new Map(current).set(key, agent));
       if (agent !== "codex") {
         forgetModel(key);
-        vault(key);
       } else {
         setCodex((current) => (current.has(key) ? current : new Map(current).set(key, defaults)));
       }
@@ -132,8 +137,8 @@ export function useAgentDrafts(
         });
       });
     },
-    mode(key: string, mode: string): void {
-      setModes((current) => new Map(current).set(key, mode));
+    mode(key: string, agent: ChatAgent, mode: string): void {
+      setModes((current) => new Map(current).set(key, { ...current.get(key), [agent]: mode }));
     },
     effort(key: string, effort: string): void {
       setCodex((current) => {
@@ -143,7 +148,6 @@ export function useAgentDrafts(
     },
     forget(key: string): void {
       forgetModel(key);
-      vault(key);
       setChoices((current) => {
         if (!current.has(key)) return current;
         const next = new Map(current);

@@ -1,6 +1,6 @@
-/** Exercise the real account, session, approval and publication routes against scripted stdio. */
+/** Exercise the real account, session and permission controls against scripted stdio. */
 // @ts-expect-error The harness's node.d.ts covers only server.ts.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 // @ts-expect-error The harness's node.d.ts covers only server.ts.
 import { join } from "node:path";
 import type { Browser } from "playwright-core";
@@ -116,18 +116,14 @@ test("Codex adds a skill from the current vault by path without sending it", asy
   }
 });
 
-test("Codex vault edits respect Auto, Manual and Plan across a reopened chat", async () => {
+test("Codex saves its own default and keeps the chat permission on reopen", async () => {
   const page = await openApp(browser, { url: appUrl(server.port) });
-  const path = join(server.scratch, "workspaces", "vault", "notes", "agenda.md");
-  const check = (day: string) =>
-    expect(readFileSync(path, "utf-8")).toBe(`# Agenda\n\nMeet on ${day}.\n`);
   const mode = (name: string) => page.getByRole("button", { name: `Mode: ${name}. Change mode` });
   async function changeMode(from: string, to: string) {
     await mode(from).click();
     await page.getByRole("menu").getByText(to, { exact: true }).click();
     await mode(to).waitFor();
   }
-  const saved = "Saved notes/agenda.md in the vault.";
   async function reply(index: number, message: string) {
     await page.locator(".reply .md").nth(index).filter({ hasText: message }).waitFor();
     await page.locator(".composer-stop").waitFor({ state: "hidden" });
@@ -135,63 +131,34 @@ test("Codex vault edits respect Auto, Manual and Plan across a reopened chat", a
 
   await page.getByRole("button", { name: "Agent: Claude Code" }).click();
   await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
-  await mode("Manual").waitFor();
+  await mode("Full access").waitFor();
   await page.keyboard.press("ControlOrMeta+Comma");
   await page.locator('[data-page="chat"]').click();
-  const setting = page.locator('[data-setting-key="chat.default_mode"]');
-  await setting.locator("select").selectOption("auto");
+  const setting = page.locator('[data-setting-key="chat.codex_mode"]');
+  await setting.locator("select").selectOption("auto_review");
   await setting.getByRole("status").filter({ hasText: "Saved" }).waitFor();
   const back = page.getByRole("button", { name: "Back", exact: true });
   await back.click();
   await page.locator('[data-page="general"][aria-selected="true"]').waitFor();
   await back.click();
-  await mode("Auto").waitFor();
+  await mode("Approve for me").waitFor();
   await page.reload();
-  await mode("Auto").waitFor();
+  await mode("Manual").waitFor();
   await page.getByRole("button", { name: "Agent: Claude Code" }).click();
   await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
-  await mode("Auto").waitFor();
-  expect(existsSync(path)).toBe(false);
-  await send(page, "Create the agenda");
-  await reply(0, saved);
-  check("Monday");
-  await send(page, "Move to Tuesday");
-  await reply(1, saved);
-  check("Tuesday");
-
-  await changeMode("Auto", "Manual");
-  for (const [day, decision] of [
-    ["Wednesday", "Deny"],
-    ["Thursday", "Allow once"],
-  ] as const) {
-    await send(page, `Move to ${day}`);
-    const card = page.locator(".card").filter({ hasText: "notes/agenda.md" });
-    const preview = card.getByRole("region", { name: "Note changes" });
-    await preview.getByText("Tuesday", { exact: true }).waitFor();
-    await preview.getByText(day, { exact: true }).waitFor();
-    check("Tuesday");
-    await card.getByRole("button", { name: decision, exact: true }).click();
-    if (decision === "Deny") {
-      await reply(2, "The user declined this vault edit.");
-      check("Tuesday");
-    } else {
-      await reply(3, saved);
-      check("Thursday");
-    }
-  }
-
-  await changeMode("Manual", "Plan");
-  await send(page, "Move to Friday");
-  await reply(4, "No vault tool available.");
-  check("Thursday");
+  await mode("Approve for me").waitFor();
+  await send(page, "Check the default");
+  await reply(0, "Codex used auto_review.");
+  await changeMode("Approve for me", "Ask for approval");
+  await send(page, "Check the override");
+  await reply(1, "Codex used ask.");
   await page.locator(".session-tab-close").click();
   await page.getByText("New conversation", { exact: true }).waitFor();
   await page.getByRole("button", { name: /^Agenda edits/ }).click();
-  await reply(4, "No vault tool available.");
-  await changeMode("Plan", "Accept edits");
-  await send(page, "Move to Friday");
-  await reply(5, saved);
-  check("Friday");
+  await reply(1, "Codex used ask.");
+  await changeMode("Ask for approval", "Full access");
+  await send(page, "Check the reopened chat");
+  await reply(2, "Codex used full_access.");
   await page.close();
 });
 
@@ -202,23 +169,19 @@ test("an unsent mode change keeps the draft editable and applies before the firs
     await page.getByRole("button", { name: `Agent: ${from}` }).click();
     await page.getByRole("menuitemradio", { name: to, exact: true }).click();
   };
-  const plan = async () => {
-    await page.getByRole("button", { name: "Mode: Manual. Change mode" }).click();
-    await page.getByRole("menu").getByText("Plan", { exact: true }).click();
-    await page.getByRole("button", { name: "Mode: Plan. Change mode" }).waitFor();
-  };
   await choose("Claude Code", "Codex");
-  await draft.fill("Create the agenda");
-  await plan();
+  await draft.fill("Check the draft");
+  await page.getByRole("button", { name: "Mode: Full access. Change mode" }).click();
+  await page.getByRole("menu").getByText("Ask for approval", { exact: true }).click();
+  await page.getByRole("button", { name: "Mode: Ask for approval. Change mode" }).waitFor();
   await choose("Codex", "Claude Code");
-  expect(await draft.inputValue()).toBe("Create the agenda");
-  await page.getByRole("button", { name: "Mode: Plan. Change mode" }).waitFor();
+  expect(await draft.inputValue()).toBe("Check the draft");
+  await page.getByRole("button", { name: "Mode: Manual. Change mode" }).waitFor();
   await choose("Claude Code", "Codex");
-  await page.getByRole("button", { name: "Mode: Plan. Change mode" }).waitFor();
+  await page.getByRole("button", { name: "Mode: Ask for approval. Change mode" }).waitFor();
   expect(await page.locator(".user-turn").count()).toBe(0);
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await page.locator(".reply .md").filter({ hasText: "No vault tool available." }).waitFor();
-  expect(existsSync(join(server.scratch, "workspaces", "vault", "notes", "agenda.md"))).toBe(false);
+  await page.locator(".reply .md").filter({ hasText: "Codex used ask." }).waitFor();
   await page.close();
 });
 

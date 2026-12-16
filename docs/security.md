@@ -38,54 +38,26 @@ in your browser. Codex manages that sign-in and its chat history in a private pr
 VIKI Agent's data folder. Reopening a Codex chat uses its existing thread.
 
 Codex sends the conversation and the results of its tools to the provider it signs in to.
-By default, VIKI asks Codex to run commands with network access off and declines requests for elevated
-permissions. On start and resume, VIKI asks Codex to check the working folder's applicable
-`AGENTS.md` instructions. VIKI keeps the local Codex project configuration untrusted.
+On start and resume, VIKI asks Codex to check the working folder's applicable `AGENTS.md`
+instructions and keeps local Codex project configuration untrusted.
 If signing in again fails, VIKI shows a sign-in error. **Ready** can still refer to the previous account.
 
-Codex uses the mode chosen in **Settings › Chat › Default mode**. Without an explicit app
-setting it starts in **Manual**. Claude Code's local permission settings do not select a
-Codex mode. VIKI saves the choice with the chat. A mode change ends the current process
-between turns and clears any host access approval.
+**Full access** is the default for new Codex chats. This includes protected and read-only
+vaults, chats without a folder, projects and worktrees. Commands can access the network,
+local services and files outside the selected folders with your account's permissions.
+Codex can make changes without an approval prompt. VIKI's vault policy and recovery journal
+apply to saves made by VIKI itself. They do not restrict or record Codex's own file writes.
 
-In an ordinary vault with note editing enabled, **Accept edits** and **Auto** allow Markdown
-note creation and exact text replacements through VIKI. Hidden paths, `SKILL.md`, `memory/`
-and `system/memory/` require review. **Manual** requires **Allow once** for every edit.
-VIKI checks the registration, write policy and expected file hash or absence before saving.
-The shell stays read-only. Edits to shared projects from these chats need separate review.
-A skill save can create missing folders for `.agents/skills/<name>/SKILL.md`. Use
-**Draft in vault** on a Markdown block to review and save it in the note editor yourself.
+Under **Settings › Chat › Codex permissions**, choose **Ask for approval** or **Approve
+for me** to run commands in a sandbox with network access off. Both choices
+allow writes in the working folder and shared projects. For extra access, **Ask for approval**
+sends requests to you and **Approve for me** uses Codex's own reviewer. An approved command
+can act outside the sandbox. Review the full command and working folder or the file changes
+before approving a request. [How Codex handles approvals](https://learn.chatgpt.com/docs/app-server#approvals)
 
-A new Codex chat in a registered protected vault starts with the vault read-only.
-Explicitly selecting **Manual**, **Accept edits** or **Auto** from that chat's mode menu
-authorizes edits in the vault. A saved default alone does not. VIKI checks the registration,
-physical identity and policy revision. **Stop vault edits** revokes access and stops a running
-turn. With the vault read-only, Codex can still propose changes in separately shared projects
-for individual review outside Plan mode. The note editor and publication services continue
-to refuse writes to protected vaults.
-
-In a trusted project, a ready worktree or an opted-in protected vault, **Manual** keeps
-the shell read-only. Review the file paths and full proposal in the chat before choosing
-**Allow once** or **Deny**. The approval receipt keeps the target and decision. Codex
-maintains its own history. **Accept edits** and **Auto** both use the same Codex sandbox.
-The approved folder and the trusted folders selected for the chat can receive changes.
-VIKI rechecks the selection before dispatch. Temporary write roots are excluded and network
-access for commands is off. Codex makes these changes directly outside VIKI's note journal.
-**Plan** disables edits, the note tool and host approval.
-
-**Ask for host access** enables per-command review in registered vaults, trusted projects
-and ready worktrees. Protected vaults require explicit vault edit permission first. VIKI
-checks the selected folders, including shared projects and additional worktrees, when
-enabling the option and again before accepting a command. A change to the trust, identity
-or selection of these folders invalidates the approval. The chat shows the full command
-and its working folder. **Allow once** permits that command to run outside the sandbox
-with your OS account's file, network and local service access. This can reach beyond the
-starting folder, even in **Manual**. Codex's managed restrictions still apply.
-
-The ordinary vault's note editing tool is unavailable while host approval is enabled.
-Clear **Ask for host access** to stop the runtime and cancel pending approvals. Completed
-actions keep their effects. A mode change, a handoff or reopening a closed chat requires
-a fresh opt-in. [Codex app-server approvals](https://learn.chatgpt.com/docs/app-server#approvals)
+VIKI saves the choice with each chat. Changing it between turns ends the current process.
+The next send resumes the same thread with the new permissions. Changes already made remain
+in place. Chats saved under the old shared modes reopen with **Ask for approval**.
 
 Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
 Your next **Send** shares up to six completed exchanges with the other provider. Each message
@@ -252,7 +224,7 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   and recall. So a chat adds or tests a routine only for a profile that has no MCP servers, no Bot
   in any vault, and no pinned permission mode that skips asking (**Accept edits** or **Auto**;
   **Default**, **Manual** and **Plan** are allowed, and a profile with no pin runs in the
-  **Default mode** setting, as a new chat does); it tests only a routine that same chat added
+  **Claude Code permissions** setting, as a new chat does); it tests only a routine that same chat added
   since VIKI Agent last started (a resumed chat keeps its own), and creates a Bot only for a
   profile that runs no routine, has no MCP servers and pins no permission mode that skips
   asking. Anything else is refused with a fix that sends the chat to you
@@ -1288,7 +1260,7 @@ work VIKI sends them. **Settings › Chat › Worker chats** decides whether it 
 - **Mode:** **Ask** runs a worker in Manual, so it asks you before edits and commands. **Auto**
   runs it in auto mode: it acts on what VIKI sends it without asking. A chat's request to change
   **Worker chats** waits for your **Apply**. Each time a worker's process starts, resume included,
-  a worker in auto mode is refused once neither **Worker chats** nor **Default mode** is Auto.
+  a worker in auto mode is refused once neither **Worker chats** nor **Claude Code permissions** is Auto.
   **Off** also refuses VIKI's messages to the workers it already started; it does not stop a turn
   that is running.
 - **No key, and what that doesn't promise:** a worker never gets a `viki-agent` key, even when you

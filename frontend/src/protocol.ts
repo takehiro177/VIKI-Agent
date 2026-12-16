@@ -228,7 +228,6 @@ export interface CodeCopy {
 
 export interface SessionStartedData {
   provider?: AgentProvider;
-  vault_edits?: boolean;
   model: string;
   mode: string;
   effort: string;
@@ -358,13 +357,8 @@ export interface PermissionRequestedData {
   reason: string;
   agent: string;
   plan: string;
-  vault_edit?: VaultEditPreview;
   host_command?: string;
   file_change?: string;
-}
-export interface VaultEditPreview {
-  old_text: string | null;
-  new_text: string;
 }
 export interface RequestCancelledData {
   tool_use_id: string;
@@ -442,22 +436,11 @@ export interface ErrorData {
 }
 
 /** Event type → its data. The keys are the wire `type` strings. */
-export interface CodexVaultAccess {
-  enabled: boolean;
-  active: boolean;
-}
-
-export interface CodexHostAccess {
-  root: string | null;
-}
-
 export interface EventMap {
   "session.open.refused": SessionOpenRefusedData;
   "session.started": SessionStartedData;
   "session.blocked": SessionBlockedData;
   "session.closed": SessionClosedData;
-  "session.codex_vault_access": CodexVaultAccess;
-  "session.codex_host_access": CodexHostAccess;
   "user.message": UserMessageData;
   "turn.started": TurnStartedData;
   "text.delta": TextDeltaData;
@@ -559,8 +542,6 @@ export interface SessionSynced {
     model?: string | null;
     effort?: string | null;
     mode?: "auto" | "default" | "manual" | "acceptEdits" | "plan";
-    vault_access?: CodexVaultAccess;
-    host_access?: CodexHostAccess;
   };
 }
 
@@ -676,21 +657,6 @@ export type ClientMessage =
       generation: string;
       command_id: string;
       mode: string;
-    }
-  | {
-      type: "session.set_vault_edits";
-      mode?: string;
-      session_id: string;
-      generation: string;
-      command_id: string;
-      allow: boolean;
-    }
-  | {
-      type: "session.set_host_access";
-      session_id: string;
-      generation: string;
-      command_id: string;
-      allow: boolean;
     }
   | {
       type: "session.close";

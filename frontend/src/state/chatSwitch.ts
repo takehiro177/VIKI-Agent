@@ -29,7 +29,7 @@ interface Switch {
   text: string;
   place: ContinuationPlace;
   rootsApi: RootsApi | undefined;
-  writableVault: boolean;
+  mode: string | undefined;
   current: () => boolean;
   savePreferences?: (id: string) => Promise<boolean>;
   onOpen: (id: string) => void;
@@ -48,32 +48,20 @@ export function switchBlocked(source: SessionView, place: ContinuationPlace) {
   return undefined;
 }
 
-export function noteMode(mode: string) {
-  if (mode === "manual") return "default";
-  if (mode === "read-only") return "plan";
-  return mode === "auto" || mode === "default" || mode === "acceptEdits" || mode === "plan"
-    ? mode
-    : null;
+export function reportedMode(mode: string) {
+  return mode === "manual" ? "default" : mode;
 }
 
 /** Either agent's control receipt can beat the status stream. Only an explicit mode
  * report confirms or contradicts the choice. Ignore unrelated activity while waiting. */
-export async function confirmMode(
-  viki: Viki,
-  id: string,
-  mode: string,
-  grantVault = false,
-): Promise<boolean> {
+export async function confirmMode(viki: Viki, id: string, mode: string): Promise<boolean> {
   const view = () => viki.store.getSnapshot().sessions[id];
   const before = view();
   if (!before?.synced || before.closed) return false;
-  const matches = (current: SessionView) =>
-    noteMode(current.mode) === mode && (!grantVault || current.codexVaultAccess?.enabled === true);
+  const matches = (current: SessionView) => reportedMode(current.mode) === mode;
   if (matches(before)) return true;
-  const status = grantVault
-    ? await viki.actions.setVaultEdits(id, true, mode)
-    : await viki.actions.setMode(id, mode);
-  if (status === "rejected" || (grantVault && status !== "applied")) return false;
+  const status = await viki.actions.setMode(id, mode);
+  if (status === "rejected") return false;
   return new Promise((resolve) => {
     const finish = (matches: boolean) => {
       clearTimeout(timer);
@@ -93,7 +81,7 @@ export async function confirmMode(
       else if (matches(current)) finish(true);
       else if (
         ((current.modeSeq ?? 0) > before.seq || current.mode !== before.mode) &&
-        noteMode(current.mode) !== mode
+        reportedMode(current.mode) !== mode
       )
         finish(false);
     };
@@ -167,14 +155,8 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
     if (!continuation) return refused(t("chat.agent.too_long"));
     if (place.kind !== "vault" && place.kind !== "project")
       return refused(t(`chat.agent.continue.${place.kind}`));
-    const keepMode = place.kind === "project" || request.writableVault;
-    // A revoked protected chat must not hand off a writable default to Claude Code.
-    const mode = keepMode
-      ? source.codexVaultAccess?.enabled === false
-        ? "plan"
-        : noteMode(source.mode)
-      : null;
-    if (keepMode && !mode) return refused(t("chat.agent.mode_failed"));
+    // Continuations use the destination agent's default unless its draft overrides it.
+    const mode = request.mode;
     const targetId = crypto.randomUUID();
     if (!editors.capacityAvailable(targetId)) return failed();
     const view = () => viki.store.getSnapshot().sessions[targetId];
@@ -232,7 +214,7 @@ export function useChatSwitch(viki: Viki, editors: EditorStore, durable: Durable
           !live.closed &&
           !live.error &&
           !live.turns.length &&
-          (!mode || noteMode(live.mode) === mode)
+          (!mode || reportedMode(live.mode) === mode)
         );
       };
       if (!admit()) return failed();

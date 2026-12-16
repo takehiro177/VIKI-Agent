@@ -147,62 +147,43 @@ to new vault and project chats. Existing chats keep their agent. In **Chat**, se
 and **Codex effort** separately from the Claude Code model, connection and effort. The
 composer lets you override these choices before sending.
 
-- Choose **Manual**, **Accept edits**, **Auto** or **Plan** in the header. Both agents
-  use the mode you choose in **Settings** › **Chat** › **Default mode**. Without a saved
-  choice, Codex starts in **Manual** and Claude Code uses its own settings.
-- **Profile chats:** a profile chat keeps the mode its profile sets.
-- **Running agents:** while a Claude Code chat's agents run, its header shows how many. Select
-  that to see their runs in the VIKI panel.
-- If VIKI cannot confirm the first mode, select the intended mode again in the header before
-  you send. Check the permission shown for a protected vault.
-- Change Codex modes between turns. **Manual** asks for approval. In trusted projects and
-  protected vaults you explicitly enable, **Accept edits** and **Auto** allow sandboxed writes in the
-  selected folders. **Plan** disables writes. The chat remembers your choice when you reopen it.
-- **Host approval** appears when Codex can ask to run a command with your account’s access.
+Use the header to choose permissions before your first message or between turns. If you
+switch agents while drafting, each keeps its own choice. VIKI remembers the permission
+when you reopen a chat. If VIKI cannot confirm your choice, select it again before sending.
 
-### Review a Codex vault edit
+For Claude Code, choose **Manual**, **Accept edits**, **Auto** or **Plan**. Set the
+default in **Settings › Chat › Claude Code permissions** or leave it to Claude Code.
+A profile chat keeps its profile's mode. When Claude Code runs agents, select their
+count in the header to see their runs in the VIKI panel.
 
-In an ordinary vault with the note editor, ask Codex to create or edit a Markdown note. **Auto** and **Accept edits** save
-ordinary notes directly through VIKI. It still asks you to review skills, hidden paths and
-memory files. **Manual** shows a card with the exact path and text for every note change.
-Choose **Allow once** to save that change or **Deny** to decline it. In each mode VIKI
-checks that the file has not changed on disk since the edit was prepared. Codex's shell
-commands stay read-only.
+### Choose Codex permissions
 
-To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md` and
-review the save. Mention `$<name>` in a Codex message to use the skill. A skill with scripts
-or other non-Markdown files needs a separate installation step. For a manual save, select
-**Draft in vault** on a Markdown code block and review it in the New note editor.
+Set the default for new chats in **Settings › Chat › Codex permissions**. This applies
+in every location, including protected and read-only vaults and chats without a folder.
+
+- **Full access** is the initial default. Codex can run commands, use the network and
+  change files anywhere your account can, without asking you first.
+- **Ask for approval** lets Codex edit files in the working folder and shared projects.
+  Commands start without network access. Review requests for extra access in the chat.
+  Check the command and working folder or the proposed file changes before choosing
+  **Allow once** or **Deny**.
+- **Approve for me** starts with the same sandbox. Codex reviews eligible requests for
+  extra access and decides whether to allow them.
+
+Older Codex chats saved with Manual, Accept edits, Auto or Plan reopen with **Ask for
+approval**. All three choices allow some edits. Codex changes files directly. VIKI's
+own note editor still follows the vault's write policy.
+
+### Use skills in a Codex chat
+
+To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`.
+Mention `$<name>` in a Codex message to use the skill. For a manual save in a writable
+vault, select **Draft in vault** on a Markdown code block and review it in the New note editor.
 
 To use an existing Claude Code skill in a Codex vault chat, open **Connectors** and expand
 **Vault skills by path**. Choose **Use by path** to add the file's path to your draft.
 Check the message before sending. This leaves the file and Codex's native skill list unchanged.
 Only skills in this vault appear here. Personal skills and project chats are excluded.
-
-### Let Codex edit a protected vault
-
-**Vault read-only** means this chat has no permission to edit the protected vault, even
-when you have a default editing mode. Select **Manual**, **Accept edits** or **Auto** in
-the chat's mode menu to authorize that mode for the vault. On a draft this takes effect
-when you send. Select **Stop vault edits** to stop the turn and revoke permission.
-You can still review individual file changes in separately shared projects while the
-vault is read-only. **Plan** disables both kinds of edits. A new handoff to Codex starts
-without vault permission. A handoff from a read-only protected chat to Claude Code uses Plan.
-
-### Approve a Codex host command
-
-Open the Codex mode menu and choose **Ask for host access**. In a protected vault,
-first select **Manual**, **Accept edits** or **Auto** for this chat. You can do this
-before the first send. **Plan** disables host approval.
-
-Ask Codex to perform the task, such as pushing a branch from a shared project.
-Check the entire command and its working folder in the chat. Choose **Allow once** or
-**Deny** for that command. An approved command can use your account's files, GitHub
-sign-in, network and local services, including outside the starting folder.
-
-Clear **Ask for host access** to stop the running turn and cancel outstanding requests.
-Changing mode, switching agents or reopening a closed chat requires a fresh opt-in.
-In an ordinary vault, the note editor's permission mode resumes when host approval is off.
 
 ### Send while a reply runs
 
@@ -493,11 +474,10 @@ From that list:
 - **Open Approvals:** in the list's heading, opens **Approvals**, the review screen. It lets
   you answer eligible tool requests and open any request in its chat.
 - **A waiting proposal:** selecting it opens Approvals on it.
-- **Plans, questions and Codex vault edits:** open their conversation for an answer.
+- Open the conversation to answer plans, questions and Codex approval requests.
 
 **Conversation requests** lists waiting tool permissions, plans and questions. Read the action
-and target before choosing **Allow once** or **Deny**. Open a Codex vault edit in its chat to
-review the full change. Check the conversation for the result.
+and target before choosing **Allow once** or **Deny**. Check the conversation for the result.
 
 A request's text is shown on the lines it was written on. A character that hides or reorders text,
 such as a text-direction control or a zero-width space, is shown as its code, such as `<U+202E>`,
@@ -505,8 +485,8 @@ and the card says so; a card whose text runs past its box says that part of it i
 a tool VIKI Agent has no summary for, such as an MCP tool, the card lists every argument, and says so
 first when they were shortened to fit.
 
-Claude Code's mode, rules and hooks can settle tool calls without an app card. Codex's
-**Auto** mode can save ordinary notes without a card.
+Claude Code's mode, rules and hooks can settle tool calls without an app card. Codex can change
+files inside the working folder without a card in all three permission settings.
 
 #### Proposal cards
 

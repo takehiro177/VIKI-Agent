@@ -29,10 +29,8 @@ import "./Cards.css";
  * words for the same failures, rather than drifting its own (merge note). */
 export const UNCERTAIN_RESULT =
   "The response delivery result is unknown. Its status will be checked after reconnecting.";
-export function approvalSaveFailed(provider: ChatAgent, vaultEdit = false): string {
-  return vaultEdit
-    ? "The decision could not be saved. Check the storage location, then choose again."
-    : `The choice could not be saved, so it was not sent to ${agentLabel(provider)}. Check the storage location, then choose again.`;
+export function approvalSaveFailed(provider: ChatAgent): string {
+  return `The choice could not be saved, so it was not sent to ${agentLabel(provider)}. Check the storage location, then choose again.`;
 }
 export const REQUEST_OVER = "This request has already ended.";
 // The reclaim only frees a previous launch's terminal rows, so a scope this launch
@@ -43,22 +41,14 @@ export const CAPACITY_FAILED =
 
 /** What the ledger's own state proves, in the user's words. `delivered_locally` means the
  * request's future resolved here — never that the tool ran. */
-function deliveryLine(
-  receipt: ApprovalReceipt | null,
-  provider: ChatAgent,
-  vaultEdit: boolean,
-): string {
+function deliveryLine(receipt: ApprovalReceipt | null, provider: ChatAgent): string {
   if (!receipt) return "";
   switch (receipt.state) {
     case "recorded":
     case "delivering":
-      return vaultEdit
-        ? "Recording the vault edit decision."
-        : `Sending to ${agentLabel(provider)}.`;
+      return `Sending to ${agentLabel(provider)}.`;
     case "delivered_locally":
-      return vaultEdit
-        ? "Decision received. Check the conversation for the save result."
-        : `Sent to ${agentLabel(provider)}. Check the conversation to see whether it ran.`;
+      return `Sent to ${agentLabel(provider)}. Check the conversation to see whether it ran.`;
     case "unknown":
       return "Delivery is unconfirmed. Check the conversation record.";
     default:
@@ -77,11 +67,10 @@ function noteFor(
   approval: ApprovalView | undefined,
   answerState: string,
   provider: ChatAgent,
-  vaultEdit = false,
 ): string {
   if (approval?.phase === "recorded") return "";
   if (approval?.refusal === "capacity") return CAPACITY_FAILED;
-  if (approval?.refusal === "save") return approvalSaveFailed(provider, vaultEdit);
+  if (approval?.refusal === "save") return approvalSaveFailed(provider);
   if (approval?.refusal === "over") return REQUEST_OVER;
   if (answerState === "unknown" || approval?.phase === "ambiguous") return UNCERTAIN_RESULT;
   return "";
@@ -127,18 +116,16 @@ function RecordRegion({
   approval,
   provider,
   isPlan = false,
-  vaultEdit = false,
   id,
 }: {
   approval: ApprovalView;
   provider: ChatAgent;
   isPlan?: boolean;
-  vaultEdit?: boolean;
   id?: string;
 }): ReactElement {
   const lines = [
     ...recordedLines(approval.choice, isPlan, provider),
-    deliveryLine(approval.receipt, provider, vaultEdit),
+    deliveryLine(approval.receipt, provider),
   ];
   return (
     <div id={id} className="card-record jp" role="status">
@@ -244,9 +231,8 @@ export function PermissionCard({
     approval?.refusal === "over" ||
     approval?.refusal === "capacity";
   const isPlan = data.kind === "plan";
-  const vaultEdit = data.vault_edit;
   const preview = data.file_change ?? data.host_command;
-  const note = noteFor(approval, answerState, provider, Boolean(vaultEdit));
+  const note = noteFor(approval, answerState, provider);
   // The box the request is read in, a command or a plan: both scroll past a set height.
   const boxRef = useRef<HTMLDivElement>(null);
   const overflowing = useOverflowing(boxRef);
@@ -254,15 +240,9 @@ export function PermissionCard({
   const planParts = splitPlanDetails(plan.text);
   const hidden =
     plan.hidden ||
-    [
-      data.tool,
-      data.summary,
-      data.reason,
-      data.agent,
-      vaultEdit?.old_text,
-      vaultEdit?.new_text,
-      preview,
-    ].some((text) => text != null && visibleText(text).hidden);
+    [data.tool, data.summary, data.reason, data.agent, preview].some(
+      (text) => text != null && visibleText(text).hidden,
+    );
   const described = [
     isPlan ? `${cardId}-outcome` : `${cardId}-target`,
     preview !== undefined ? `${cardId}-preview` : "",
@@ -326,36 +306,13 @@ export function PermissionCard({
           <div
             id={`${cardId}-target`}
             className="card-tool mono"
-            ref={vaultEdit || preview !== undefined ? undefined : boxRef}
+            ref={preview !== undefined ? undefined : boxRef}
           >
             <span className="card-tool-name">
               <DecisionText text={data.tool} />
             </span>{" "}
             <DecisionText text={data.summary} />
           </div>
-          {vaultEdit ? (
-            <section
-              aria-label="Note changes"
-              className="card-tool card-vault-edit mono"
-              ref={boxRef}
-              tabIndex={overflowing ? 0 : undefined}
-            >
-              {vaultEdit.old_text !== null ? (
-                <>
-                  <div className="card-edit-label">Replace this text</div>
-                  <div>
-                    <DecisionText text={vaultEdit.old_text} />
-                  </div>
-                </>
-              ) : null}
-              <div className="card-edit-label">
-                {vaultEdit.old_text === null ? "New file contents" : "With"}
-              </div>
-              <div>
-                {vaultEdit.new_text ? <DecisionText text={vaultEdit.new_text} /> : "(empty text)"}
-              </div>
-            </section>
-          ) : null}
           {preview !== undefined ? (
             <section
               id={`${cardId}-preview`}
@@ -381,7 +338,6 @@ export function PermissionCard({
           approval={approval}
           provider={provider}
           isPlan={isPlan}
-          vaultEdit={Boolean(vaultEdit)}
         />
       ) : (
         <div
@@ -408,9 +364,7 @@ export function PermissionCard({
           <span id={`${cardId}-outcome`} className="card-note">
             {isPlan
               ? "Approving exits plan mode and continues."
-              : vaultEdit?.old_text === null
-                ? "Allow once creates this note and any missing parent folders."
-                : "Permission applies to this request only"}
+              : "Permission applies to this request only"}
           </span>
         </div>
       )}

@@ -28,11 +28,7 @@ export interface NativeDecision {
 export type DecisionItem = NativeDecision | VaultProposalItem;
 
 export function hasCodexPreview(request: PermissionRequestedData): boolean {
-  return (
-    request.vault_edit !== undefined ||
-    request.host_command !== undefined ||
-    request.file_change !== undefined
-  );
+  return request.host_command !== undefined || request.file_change !== undefined;
 }
 
 export function canAnswerFromSummary(request: PermissionRequestedData): boolean {

@@ -124,7 +124,7 @@ from viki_agent.code.worker_chats import WorkerChats
 from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktree_reclaim import Reclaimer
 from viki_agent.code.worktrees import SWEEP_INTERVAL_S, WorktreeService, worktree_area
-from viki_agent.config import PORT, Config
+from viki_agent.config import Config
 from viki_agent.conversations.approval_api import approval_routes
 from viki_agent.conversations.approval_runtime import ApprovalDispatchRejected, ApprovalRunner
 from viki_agent.conversations.approvals import (
@@ -190,8 +190,8 @@ from viki_agent.decision_loop.vault_look import VaultLookReader
 from viki_agent.domain import Capabilities, StorageReadiness, Workspace
 from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
+from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
-from viki_agent.drivers.codex.vault_edits import VAULT_MODES, VaultEditTools
 from viki_agent.events import ModelOption, OtherSession, SessionStarted, VaultSessions
 from viki_agent.llm.api import connection_routes
 from viki_agent.llm.connections import PREFIX, Connections
@@ -245,7 +245,7 @@ from viki_agent.profiles.provider_catalogs import ProviderCatalogService
 from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.protection import ProtectionError
 from viki_agent.session import (
-    CodexHostScope,
+    CodexScope,
     CommandDispatchRejected,
     Envelope,
     SessionActor,
@@ -1022,7 +1022,6 @@ def create_app(
     model_connections = Connections(settings) if settings is not None else None
     profile_launch: ProfileLaunchService | None = None
     publications: VaultPublicationService | None = None
-    codex_vault_tools: VaultEditTools | None = None
     session_roots: SessionRoots | None = None
     worktree_service: WorktreeService | None = None
     worktree_ready: WorktreeReady | None = None
@@ -1835,10 +1834,6 @@ def create_app(
             coordinator,
             workspace_gate=lifecycle.require_writable,
         )
-        if codex_enabled:
-            codex_vault_tools = VaultEditTools(
-                workspaces, VaultService(workspaces), publications, vault_workers, port=PORT
-            )
 
     async def sessions(request: Request) -> Response:
         """GET /api/sessions → the SessionsResult as JSON: the rows in the catalog's
@@ -1946,90 +1941,20 @@ def create_app(
         body = _dumps(payload)
         return Response(body, status_code=200, media_type="application/json")
 
-    def _codex_vault_policy() -> Literal["ordinary", "notes", "protected"] | None:
-        # resolve_active pins the launch folder. Settings can change its policy in place.
-        if workspaces is None:
-            return None
-        active = workspaces.resolve_active()
-        if active.chat_only or not active.workspace.persistent:
-            return None
-        try:
-            current = workspaces.get(active.workspace.workspace_id)
-        except WorkspaceError, StateError:
-            return None
-        if current.root != active.workspace.root:
-            return None
-        if current.policy == "protected":
-            return "protected" if current.bootstrap != "pending" else None
-        # An ordinary vault without note admission can only offer reviewed host commands.
-        if current.policy != "ordinary" or current.bootstrap == "pending":
-            return None
-        if codex_vault_tools is not None and admits_note_writes(current):
-            return "notes"
-        return "ordinary"
-
-    def _protected_vault_identity() -> str | None:
-        if workspaces is None or _codex_vault_policy() != "protected":
-            return None
-        workspace_service = workspaces
-        active_workspace = workspace_service.resolve_active()
-        registered = active_workspace.workspace
-        try:
-            current = workspace_service.get(registered.workspace_id)
-            if (
-                current.policy == "protected"
-                and current.bootstrap != "pending"
-                and active_workspace.cwd == vault
-                and current.root.key == registered.root.key
-                and current.root.physical_id == registered.root.physical_id
-                and workspace_service.current_root(current) == current.root
-            ):
-                return hashlib.sha256(
-                    _dumps(
-                        (
-                            current.workspace_id,
-                            current.root.key,
-                            current.root.physical_id,
-                            current.policy_revision,
-                        )
-                    ).encode()
-                ).hexdigest()
-        except WorkspaceError, StateError:
-            pass
-        return None
-
-    def _attach_codex(binding: CodexSessionRow, policy: str | None) -> SessionActor:
+    def _attach_codex(binding: CodexSessionRow) -> SessionActor:
         if not codex_enabled or workspaces is None or binding["scope"] != scope:
             raise SessionTargetUnavailable
         workspace_service = workspaces
         active_workspace = workspace_service.resolve_active()
         registered = active_workspace.workspace
-        offer_vault_access = not binding["rooted"] and policy == "protected"
-        # The capability advertises a separate per-command review option. A protected
-        # vault also needs its own explicit edit grant before review can be enabled.
-        offer_host_access = (
-            manager.app_state.store.get_session_root(binding["session_id"]) is not None
-            if binding["rooted"]
-            else offer_vault_access
-            or (policy in {"ordinary", "notes"} and binding["vault_write_identity"] is None)
-        )
-        vault_mode = None
-        if binding["rooted"] or offer_host_access or offer_vault_access:
-            prefs = manager.app_state.store.get(binding["session_id"])
-            if prefs is None or prefs["mode"] not in VAULT_MODES:
-                raise SessionTargetUnavailable
-            vault_mode = prefs["mode"]
+        prefs = manager.app_state.store.get(binding["session_id"])
+        if prefs is None:
+            raise SessionTargetUnavailable
+        # Old Claude-style modes and grants don't imply consent to unrestricted execution.
+        mode = prefs["mode"] if prefs["mode"] in CODEX_MODES else "ask"
 
         async def folders(session_id: str) -> tuple[Path, ...]:
-            if (
-                policy is not None
-                and not binding["rooted"]
-                and await asyncio.to_thread(_codex_vault_policy) != policy
-            ):
-                raise StartError(
-                    "bad_request", "This chat's folder is no longer trusted. Reopen the chat."
-                )
-            if session_roots is None or vault_mode is None:
+            if session_roots is None:
                 return ()
             return await session_roots.codex_folders(session_id)
 
@@ -2067,7 +1992,7 @@ def create_app(
                         return root
             raise StartError("bad_request", "Codex needs this chat's trusted project or worktree.")
 
-        def fingerprint(session_id: str, cwd: Path, extra: tuple[Path, ...]) -> CodexHostScope:
+        def fingerprint(session_id: str, cwd: Path, extra: tuple[Path, ...]) -> CodexScope:
             # Resolve registrations independently of the launch paths. A path list alone misses
             # a replaced checkout, an in-place policy change, or a changed share at the same path.
             store = manager.app_state.store
@@ -2080,11 +2005,6 @@ def create_app(
                 or binding["rooted"] != (row is not None)
             ):
                 raise StartError("bad_request", "This Codex chat's roots have changed.")
-            identity = _protected_vault_identity() if offer_vault_access else None
-            if (offer_vault_access and identity is None) or record[
-                "vault_write_identity"
-            ] != identity:
-                raise StartError("bad_request", "This Codex chat's protected vault has changed.")
             protected = [w for w in workspace_service.list() if w.policy == "protected"]
             pins: list[tuple[object, ...]] = []
             admitted: list[Path] = []
@@ -2099,12 +2019,9 @@ def create_app(
                 work_home: bool = False,
                 nested: bool = False,
             ) -> None:
-                own_vault = (
-                    identity is not None and workspace.workspace_id == registered.workspace_id
-                )
                 folder = workspace_service.canonicalise(str(path))
                 if (
-                    workspace.policy != ("protected" if own_vault else "ordinary")
+                    workspace.policy != "ordinary"
                     or not workspace.persistent
                     or workspace.bootstrap == "pending"
                     or workspace_service.current_root(workspace) != workspace.root
@@ -2116,8 +2033,6 @@ def create_app(
                         "bad_request", "This Codex chat's folder is no longer trusted."
                     )
                 for other in protected:
-                    if own_vault and workspace.workspace_id == other.workspace_id:
-                        continue
                     vault_path = Path(other.root.display)
                     if path.is_relative_to(vault_path) or vault_path.is_relative_to(path):
                         raise StartError("bad_request", "The folder overlaps a protected vault.")
@@ -2161,10 +2076,21 @@ def create_app(
                     project = workspace_service.get(entry["workspace_id"], kind="code")
                     pin(project, path, entry.get("worktree_id"))
             else:
-                pin(workspace_service.get(registered.workspace_id, kind="vault"), cwd)
+                # launch_root already verified the active vault or private chat-only folder.
+                current = (
+                    workspace_service.get(registered.workspace_id, kind="vault")
+                    if registered.persistent
+                    else registered
+                )
+                if current.root != registered.root or current.bootstrap == "pending":
+                    raise StartError("bad_request", "This Codex chat's folder has changed.")
+                admitted.append(cwd)
+                pins.append(
+                    (current.workspace_id, current.root.physical_id, current.policy_revision)
+                )
                 # A project shares its registered root and, when admitted by ProjectService,
                 # its work-home folder. Pin ready checkouts inside it without adding any
-                # folder to the launch. A replacement at the same path revokes this grant.
+                # folder to the launch. A replacement invalidates a pending review.
                 selected = settings.workspace_ids() if settings is not None else ()
                 homes: list[tuple[Workspace, Path]] = []
                 for workspace_id in selected:
@@ -2198,16 +2124,15 @@ def create_app(
                             pins.append((tree_id, tree["workspace_id"], tree["state"], str(path)))
             if admitted != [cwd, *extra]:
                 raise StartError("bad_request", "This Codex chat's trusted folders have changed.")
-            return CodexHostScope(
+            return CodexScope(
                 cwd,
                 extra,
                 hashlib.sha256(_dumps(pins).encode()).hexdigest(),
-                identity,
                 tuple(worktree_ids),
                 tuple(excluded),
             )
 
-        async def host_scope(session_id: str) -> CodexHostScope:
+        async def resolve_scope(session_id: str) -> CodexScope:
             try:
                 cwd = await resolve(session_id)
                 extra = await folders(session_id)
@@ -2228,10 +2153,8 @@ def create_app(
             root=resolve,
             home=config.data_dir / "codex",
             folders=folders,
-            vault_tools=codex_vault_tools if not binding["rooted"] and policy == "notes" else None,
-            vault_mode=vault_mode,
-            vault_identity=_protected_vault_identity if offer_vault_access else None,
-            host_scope=host_scope if offer_host_access else None,
+            mode=mode,
+            resolve_scope=resolve_scope,
         )
 
     async def _actor_for(
@@ -2256,7 +2179,7 @@ def create_app(
             if binding is not None:
                 if provider == "claude":
                     raise SessionTargetUnavailable
-                return _attach_codex(binding, None if binding["rooted"] else _codex_vault_policy())
+                return _attach_codex(binding)
         if provider == "codex" and (not codex_enabled or existing_only):
             raise SessionTargetUnavailable
         if existing_only:
@@ -2311,10 +2234,7 @@ def create_app(
             model = expected_model if isinstance(expected_model, str) else None
             if model and model.startswith(PREFIX):
                 raise SessionTargetUnavailable
-            policy = _codex_vault_policy()
-            preferred = settings.codex_mode() if settings is not None else "default"
-            rooted = manager.app_state.store.get_session_root(session_id) is not None
-            mode = preferred if preferred in VAULT_MODES and (rooted or policy) else "default"
+            mode = settings.codex_mode() if settings is not None else DEFAULT_CODEX_MODE
             binding = manager.app_state.store.create_codex_session(
                 session_id,
                 scope,
@@ -2323,7 +2243,7 @@ def create_app(
                 effort=expected_effort,
                 mode=mode,
             )
-            return _attach_codex(binding, policy)
+            return _attach_codex(binding)
         if origin == "profile":
             if profile_launch is None:
                 raise StateError("corrupt")
@@ -2546,10 +2466,6 @@ def create_app(
                             }
                             if effort is not None:
                                 synced["data"]["effort"] = effort
-                            if (access := actor.codex_vault_access()) is not None:
-                                synced["data"]["vault_access"] = access.data()
-                            if (host_access := actor.codex_host_access()) is not None:
-                                synced["data"]["host_access"] = host_access.data()
                         if (saved_mode := actor.mode_for_sync()) is not None:
                             synced["data"]["mode"] = saved_mode
                         recovery = actor.recovery(msg.get("generation"), msg.get("after_seq", 0))
@@ -2682,16 +2598,8 @@ def create_app(
                 return manager.get(sid) is actor
 
             guard: dict[str, Any] = {"expected_generation": generation, "current": current}
-            if kind == "session.set_vault_edits":
-                reason = await actor.set_codex_vault_access(
-                    msg["allow"], mode=msg.get("mode"), **guard
-                )
-                return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
-            if kind == "session.set_host_access":
-                reason = await actor.set_codex_host_access(msg["allow"], **guard)
-                return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
             if actor.provider == "codex" and kind == "session.set_mode":
-                reason = await actor.set_codex_vault_mode(msg["mode"], **guard)
+                reason = await actor.set_codex_mode(msg["mode"], **guard)
                 return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
             if actor.provider == "codex" and kind == "session.fork":
                 return receipt(msg, "rejected", "invalid_command")
@@ -3250,8 +3158,6 @@ def create_app(
         Route("/api/rails", rails_route, methods=["GET"]),
         WebSocketRoute("/ws", ws_endpoint),
     ]
-    if codex_vault_tools is not None:
-        routes.extend(codex_vault_tools.routes())
     routes.extend(
         command_routes(
             commands,

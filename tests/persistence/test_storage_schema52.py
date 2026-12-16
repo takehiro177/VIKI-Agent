@@ -78,6 +78,8 @@ def test_step_53_preserves_existing_codex_threads_with_edits_off(tmp_path: Path)
     upgraded = AppState(tmp_path / "state.json", Prefs()).store
     row = upgraded.codex_session(SID)
     assert row is not None
-    assert row["thread_id"] == OTHER and row["vault_write_identity"] is None
+    assert row["thread_id"] == OTHER
+    with contextlib.closing(sqlite3.connect(state.database_path)) as db:
+        assert db.execute("SELECT vault_write_identity FROM codex_sessions").fetchone() == (None,)
     assert upgraded.codex_preferences(SID) == ("gpt-example", "high")
     assert len(list(tmp_path.glob("app.sqlite3.v52-backup-*.sqlite3"))) == 1

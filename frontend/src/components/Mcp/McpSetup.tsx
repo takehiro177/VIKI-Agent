@@ -154,8 +154,7 @@ export function CodexMcpSetup() {
         className="btn alt sm"
       />
       <p>
-        To turn off a server you added, set <code>enabled = false</code> for that server. VIKI
-        manages <code>viki_vault</code> through chat permissions.
+        To turn off a server you added, set <code>enabled = false</code> for that server.
       </p>
     </section>
   );

@@ -909,7 +909,7 @@ test.each(["claude", "codex"] as const)(
     expect(within(work).getByRole("button", { name: "Commits" })).toBeTruthy();
     expect(work.textContent).toContain("Open on GitHub");
     expect(socket.sent.filter((m) => m.type === "session.open")).toHaveLength(1);
-    expect(socket.sent.some((m) => m.type === "session.set_vault_edits")).toBe(false);
+    expect(socket.sent.some((m) => m.type === "session.set_mode")).toBe(false);
     await openChat(MAIN_SESSION);
     const main = await railTab("Work");
     expect(within(main).queryByRole("combobox", { name: "Project and checkout" })).toBeNull();

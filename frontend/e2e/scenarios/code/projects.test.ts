@@ -604,13 +604,10 @@ test("Codex reviews each Git push from a shared project in a protected vault", a
     await page.getByRole("button", { name: "Agent: Claude Code" }).click();
     await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
     const mode = page.getByRole("button", { name: /^Mode: .*Change mode/ });
-    const toggle = page.getByRole("menuitemcheckbox", { name: "Ask for host access" });
+    await page.getByRole("button", { name: /^Mode: Full access/ }).waitFor();
     await mode.click();
-    expect(await toggle.getAttribute("aria-disabled")).toBe("true");
-    await page.getByRole("menu").getByText("Accept edits", { exact: true }).click();
-    await mode.click();
-    await toggle.click();
-    await page.getByRole("button", { name: /^Mode: .*Host approval/ }).waitFor();
+    await page.getByRole("menu").getByText("Ask for approval", { exact: true }).click();
+    await page.getByRole("button", { name: /^Mode: Ask for approval/ }).waitFor();
     const card = page.locator(".card").filter({ hasText: "git push origin review-feature" });
     const replies = page.locator(".reply .md");
     for (const [index, action, result] of [
@@ -628,10 +625,10 @@ test("Codex reviews each Git push from a shared project in a protected vault", a
       await page.locator(".composer-stop").waitFor({ state: "hidden" });
     }
     await mode.click();
-    await toggle.click();
-    await page.getByRole("button", { name: /^Mode: .*Host approval/ }).waitFor({ state: "hidden" });
-    await send(page, "Try after revocation");
-    await replies.nth(2).filter({ hasText: "Synthetic command decision decline" }).waitFor();
+    await page.getByRole("menu").getByText("Full access", { exact: true }).click();
+    await page.getByRole("button", { name: /^Mode: Full access/ }).waitFor();
+    await send(page, "Check permissions");
+    await replies.nth(2).filter({ hasText: "Codex used full_access." }).waitFor();
     expect(await card.getByRole("button", { name: "Allow once" }).count()).toBe(0);
   } finally {
     await page.close();
@@ -782,7 +779,7 @@ test("Continue with Codex works before and after unsharing a project", async () 
     await page.getByRole("button", { name: /Mode: .*Change mode/ }).click();
     const menu = page.getByRole("menu");
     await menu.waitFor();
-    expect(await menu.getByRole("menuitem", { name: /^Stop vault edits/ }).count()).toBe(0);
+    expect(await menu.getByRole("menuitem").count()).toBe(3);
     await page.keyboard.press("Escape");
     expect(await draft.inputValue()).toBe("Keep going");
     expect(await page.locator(".user-turn").count()).toBe(1);
@@ -791,7 +788,7 @@ test("Continue with Codex works before and after unsharing a project", async () 
   }
 });
 
-test("a protected vault offers the same four modes for Codex and Claude Code", async () => {
+test("a protected vault shows the native choices for each agent", async () => {
   server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
   if (!browser) throw new Error("Browser unavailable");
   const page = await browser.newPage({ viewport: { width: 620, height: 580 } });
@@ -819,29 +816,27 @@ test("a protected vault offers the same four modes for Codex and Claude Code", a
     await draft.fill("Keep this draft");
     await page.getByRole("button", { name: "Agent: Claude Code" }).click();
     await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
-    const chip = page.getByRole("button", { name: "Mode: Manual. Change mode" });
+    const chip = page.getByRole("button", { name: "Mode: Full access. Change mode" });
     await chip.focus();
-    expect(await chip.textContent()).toContain("Vault read-only");
-    expect(await page.getByRole("button", { name: "Read-only" }).count()).toBe(0);
     await page.keyboard.press("ArrowDown");
     const menu = page.getByRole("menu");
     await menu.waitFor();
     expect(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     const modes = menu.getByRole("menuitem").locator(".chip-model-label");
+    expect(await modes.allTextContents()).toEqual([
+      "Ask for approval",
+      "Approve for me",
+      "Full access",
+    ]);
+    expect(await menu.getByRole("menuitemcheckbox").count()).toBe(0);
+    await menu.getByText("Ask for approval", { exact: true }).click();
+    await page.getByRole("button", { name: /^Mode: Ask for approval/ }).waitFor();
+    await page.getByRole("button", { name: "Agent: Codex" }).click();
+    await page.getByRole("menuitemradio", { name: "Claude Code", exact: true }).click();
+    await page.getByRole("button", { name: "Mode: Manual. Change mode" }).click();
+    await menu.waitFor();
     expect(await modes.allTextContents()).toEqual(["Manual", "Accept edits", "Auto", "Plan"]);
-    const host = menu.getByRole("menuitemcheckbox", { name: "Ask for host access" });
-    expect(await host.getAttribute("aria-disabled")).toBe("true");
-    expect(await host.getAttribute("aria-checked")).toBe("false");
-    await menu.getByText(/Choosing Manual, Accept edits or Auto/).waitFor();
-    await menu.getByText("Manual", { exact: true }).click();
-    await menu.waitFor({ state: "hidden" });
-    expect(await chip.textContent()).not.toContain("Vault read-only");
-    await chip.click();
-    expect(await host.isEnabled()).toBe(true);
-    expect(await host.getAttribute("aria-checked")).toBe("false");
-    await menu.getByRole("menuitem", { name: /^Stop vault edits/ }).click();
-    await menu.waitFor({ state: "hidden" });
-    expect(await chip.textContent()).toContain("Vault read-only");
+    await page.keyboard.press("Escape");
     expect(await draft.inputValue()).toBe("Keep this draft");
     expect(await page.locator(".user-turn").count()).toBe(0);
   } finally {

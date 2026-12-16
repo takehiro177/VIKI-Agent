@@ -306,7 +306,7 @@ def _document(choice: Choice, request: dict[str, Any]) -> bytes:
     if not isinstance(request, dict):
         raise ApprovalError("invalid_input")
     # Keep the choice and target. Note text, commands and diffs are only for live review.
-    live_only = {"vault_edit", "host_command", "file_change"}
+    live_only = {"host_command", "file_change"}
     if isinstance(data := request.get("data"), dict) and data.keys() & live_only:
         request = {
             **request,

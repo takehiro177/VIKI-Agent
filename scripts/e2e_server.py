@@ -29,7 +29,6 @@ reviewed fixture version; default harness runs retain their read-only existing v
 version for ordinary model-connection replays, without the Bot vault bootstrap.
 
 `--codex` adds a scripted stdio app-server to the ordinary scratch vault created by `--bots`.
-Its only HTTP requests are to this server's vault MCP route.
 
 Binds its port itself, as the launcher does, at the top of `main` once the token and flags are
 checked: before the scratch folder is cleared, the config loaded, the store opened or anything
@@ -354,7 +353,6 @@ def main(argv: list[str] | None = None) -> int:
         # account and history probes. Pin the interpreter even if a real CLI is on PATH.
         os.environ["VIKI_CODEX_CLI"] = sys.executable
         shutil.copyfile(REPO / "tests" / "fake_codex.py", cfg.data_dir / "app-server")
-        server.PORT = port  # The URL that VaultEditTools gives the scripted client.
     app = server.create_app(
         config=cfg,
         token=token,
