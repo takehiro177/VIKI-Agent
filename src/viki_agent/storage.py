@@ -1101,6 +1101,15 @@ _ASSET_FIELDS = (
 )
 
 
+def encode_codex_effort(effort: str | None) -> str:
+    return _CODEX_EFFORT_PREFIX + effort if effort else ""
+
+
+def decode_codex_effort(raw: str) -> str | None:
+    effort = raw.removeprefix(_CODEX_EFFORT_PREFIX)
+    return (effort or None) if effort != raw else None
+
+
 def _error(exc: OSError | sqlite3.Error) -> StateError:
     code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
     if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
@@ -2314,7 +2323,7 @@ class SessionStore:
                 (
                     session_id,
                     mode,
-                    _CODEX_EFFORT_PREFIX + effort if effort else "",
+                    encode_codex_effort(effort),
                     model,
                 ),
             )
@@ -2334,8 +2343,7 @@ class SessionStore:
         if row is None:
             raise StateError("conflict")
         model, raw_effort = row
-        effort = raw_effort.removeprefix(_CODEX_EFFORT_PREFIX)
-        return model, (effort or None) if effort != raw_effort else None
+        return model, decode_codex_effort(raw_effort)
 
     def save_codex_preferences(
         self, session_id: str, model: str | None, effort: str | None
@@ -2344,7 +2352,7 @@ class SessionStore:
             written = connection.execute(
                 "UPDATE sessions SET model=?, effort=? WHERE session_id=? "
                 "AND EXISTS (SELECT 1 FROM codex_sessions WHERE session_id=?)",
-                (model, _CODEX_EFFORT_PREFIX + effort if effort else "", session_id, session_id),
+                (model, encode_codex_effort(effort), session_id, session_id),
             )
             if written.rowcount != 1:
                 raise StateError("conflict")

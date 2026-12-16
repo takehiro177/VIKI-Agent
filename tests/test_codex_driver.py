@@ -344,7 +344,7 @@ async def test_native_codex_permissions_on_start_resume_and_turn(
     [
         {"bot_prompt": " "},
         {"additional_roots": ("other",)},
-        {"model": "claude"},
+        {"model": "viki-llm/connection"},
         {"effort": "high"},
     ],
 )
@@ -360,6 +360,27 @@ def test_codex_bot_requires_an_isolated_launch(tmp_path: Path, override: Frame) 
             emit=lambda _: None,
             **kwargs,
         )
+
+
+@pytest.mark.parametrize(("model", "effort"), [("claude", None), ("gpt-y", "high")])
+async def test_codex_bot_refuses_missing_model_or_effort_before_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: str, effort: str | None
+) -> None:
+    spawner = _spawn(monkeypatch, _setup(tmp_path), tmp_path)
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=model,
+        effort=effort,
+        thread_id=None,
+        save_thread=lambda _: pytest.fail("Unlisted selection started a thread"),
+        emit=lambda _: None,
+        bot_prompt="Review.",
+    )
+    with pytest.raises(StartError, match="model|reasoning"):
+        await driver.open()
+    assert spawner.children[0].process.replayer.seen[-1]["method"] == "model/list"
 
 
 @pytest.mark.parametrize("resume", [False, True])

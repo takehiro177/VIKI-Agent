@@ -25,14 +25,8 @@ export function ProfileModelField({
   onRetry(): void;
 }): ReactElement {
   const catalog = typeof models === "object" && models !== null ? models : null;
-  const listed = catalog?.models.some((model) => model.value === value) ?? false;
   const isConnection = value?.startsWith("viki-llm/") ?? false;
-  const choices = botSettings && connections.status === "ready" ? connections.labels : [];
   const connectionListed = connections.labels.some((row) => row.model_ref === value);
-  const savedUnlisted = value !== null && !listed && !(botSettings && connectionListed);
-  const unavailable = savedUnlisted && !isConnection && catalog?.status === "supported";
-  const label = (ref: string) =>
-    modelLabel(ref, catalog, connections.labels, t("profiles.model.connected"));
   const help =
     typeof defaultModel === "string" && !defaultModel.startsWith("viki-llm/")
       ? tf("profiles.model.defaultHelp", { model: modelLabel(defaultModel, catalog) })
@@ -47,31 +41,12 @@ export function ProfileModelField({
             value={value ?? ""}
             onChange={(event) => onChange(event.target.value || null)}
           >
-            <option value="">{t("profiles.model.appDefault")}</option>
-            {savedUnlisted ? (
-              <option value={value}>
-                {label(value)}
-                {unavailable ? ` (${t("profiles.model.unavailableSuffix")})` : ""}
-              </option>
-            ) : null}
-            {catalog ? (
-              <optgroup label={t("profiles.model.group")}>
-                {catalog.models.map((model) => (
-                  <option key={model.value} value={model.value}>
-                    {model.label}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null}
-            {choices.length > 0 ? (
-              <optgroup label={t("profiles.model.connections")}>
-                {choices.map((row) => (
-                  <option key={row.model_ref} value={row.model_ref}>
-                    {label(row.model_ref)}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null}
+            <ProfileModelOptions
+              value={value}
+              catalog={catalog}
+              botSettings={botSettings}
+              connections={connections}
+            />
           </select>
         )}
       </Field>
@@ -100,4 +75,62 @@ export function ProfileModelField({
       ) : null}
     </div>
   );
+}
+
+export function ProfileModelOptions({
+  value,
+  catalog,
+  botSettings,
+  connections,
+}: {
+  value: string | null;
+  catalog: ProviderModelView | null;
+  botSettings: boolean;
+  connections: ConnectionLabels;
+}) {
+  const listed = catalog?.models.some((model) => model.value === value) ?? false;
+  const isConnection = value?.startsWith("viki-llm/") ?? false;
+  const choices = botSettings && connections.status === "ready" ? connections.labels : [];
+  const connectionListed = connections.labels.some((row) => row.model_ref === value);
+  const savedUnlisted = value !== null && !listed && !(botSettings && connectionListed);
+  const unavailable = savedUnlisted && !isConnection && catalog?.status === "supported";
+  const label = (ref: string) =>
+    modelLabel(ref, catalog, connections.labels, t("profiles.model.connected"));
+  return (
+    <>
+      <option value="">{t("profiles.model.appDefault")}</option>
+      {savedUnlisted ? (
+        <option value={value}>
+          {label(value)}
+          {unavailable ? ` (${t("profiles.model.unavailableSuffix")})` : ""}
+        </option>
+      ) : null}
+      {catalog ? (
+        <optgroup label={t("profiles.model.group")}>
+          {catalog.models.map((model) => (
+            <option key={model.value} value={model.value}>
+              {model.label}
+            </option>
+          ))}
+        </optgroup>
+      ) : null}
+      {choices.length > 0 ? (
+        <optgroup label={t("profiles.model.connections")}>
+          {choices.map((row) => (
+            <option key={row.model_ref} value={row.model_ref}>
+              {label(row.model_ref)}
+            </option>
+          ))}
+        </optgroup>
+      ) : null}
+    </>
+  );
+}
+
+export function ProfileEffortOptions() {
+  return (["low", "medium", "high", "xhigh", "max"] as const).map((value) => (
+    <option key={value} value={value}>
+      {t(`profiles.effort.${value}`)}
+    </option>
+  ));
 }

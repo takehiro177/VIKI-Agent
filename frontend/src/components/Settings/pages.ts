@@ -112,6 +112,7 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
 export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "chat.llm_connections",
   "bots.codex",
+  "bots.codex_models",
   "bots.hues",
   "bots.icons",
   "bots.mcp_off",

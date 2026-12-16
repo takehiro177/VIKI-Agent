@@ -29,6 +29,8 @@ export interface BotHomeRefreshInput {
   projectIds: readonly string[];
   /** The asked projects with an open pull request; any one of them keeps the 60 s timer going. */
   openIds: readonly string[];
+  /** The task header shares its project read with the rail, including its own PR poll. */
+  taskCopy?: { workspace_id: string; worktree_id: string } | undefined;
   /** App's `${selectedId}:${replyLanded}`: changes on a chat switch or a landed reply. */
   cue: string;
   /** Kanban's change count (or any key that moves when the cards changed). */
@@ -45,6 +47,7 @@ export function useBotHomeRefresh({
   active,
   projectIds,
   openIds,
+  taskCopy,
   cue,
   rootsKey,
   pulls,
@@ -59,20 +62,34 @@ export function useBotHomeRefresh({
   const handle = useRef<number | null>(null);
   // Reads held before this hook asked for anything were settled earlier: only later ones count.
   const seen = useRef(new Map<string, PullRead | undefined>());
+  const taskProject = taskCopy?.workspace_id;
+  const read = taskProject ? pulls?.get(taskProject) : undefined;
+  const row = taskCopy && read?.byWorktree.get(taskCopy.worktree_id);
+  // The header stops polling when its own PR closes. A different visible PR in
+  // that project still needs the rail's timer, even if its read preceded this mount.
+  const pollSibling =
+    taskProject !== undefined &&
+    read?.status === "ok" &&
+    openIds.includes(taskProject) &&
+    !(row && "pull" in row && row.pull?.state === "OPEN");
   // The callbacks and lists are new objects on every render; only the triggers below may ask.
-  const latest = useRef({ ids, openIds, refreshRoots, nudge, askPulls, timers });
-  latest.current = { ids, openIds, refreshRoots, nudge, askPulls, timers };
+  const current = { ids, openIds, refreshRoots, nudge, askPulls, timers, taskProject, pollSibling };
+  const latest = useRef(current);
+  latest.current = current;
 
   const disarm = useCallback(() => {
     if (handle.current !== null) latest.current.timers.clear(handle.current);
     handle.current = null;
   }, []);
 
-  const askAll = useCallback(() => {
+  const askAll = useCallback((scheduled = false) => {
     const { ids: asked, nudge: doNudge, askPulls: doAsk } = latest.current;
     if (asked.length === 0) return;
     doNudge(asked);
-    if (doAsk) for (const id of asked) doAsk(id);
+    if (!doAsk) return;
+    for (const id of asked) {
+      if (id !== latest.current.taskProject || (scheduled && latest.current.pollSibling)) doAsk(id);
+    }
   }, []);
 
   const arm = useCallback(
@@ -80,7 +97,7 @@ export function useBotHomeRefresh({
       disarm();
       handle.current = latest.current.timers.set(() => {
         handle.current = null;
-        askAll();
+        askAll(true);
       }, ms);
     },
     [disarm, askAll],
@@ -115,6 +132,13 @@ export function useBotHomeRefresh({
     disarm();
     askAll();
   }, [active, key, cue, arm, disarm, askAll]);
+
+  // A card can also become visible later, for example by expanding Closed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key and cue disarm the previous timer above.
+  useEffect(() => {
+    if (active && pollSibling && failures.current === 0 && handle.current === null)
+      arm(PULL_OPEN_MS);
+  }, [active, pollSibling, arm, key, cue]);
 
   useEffect(() => {
     let fresh = false;

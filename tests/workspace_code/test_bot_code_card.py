@@ -173,6 +173,21 @@ async def test_start_check_and_fix_sessions_reach_one_path_and_never_a_second_co
     assert not copies.marker.exists()
 
 
+async def test_list_names_only_the_task_sessions_bound_to_this_copy(
+    copies: Copies, card: Card
+) -> None:
+    start, copy = await card.start()
+    worktree = Path(copy.path).name
+    check = card.run("check", card.checker)
+    fix = card.run("fix", card.engineer)
+    tasks = copies.code.describe([worktree])[worktree].get("tasks")
+    assert tasks is not None
+    assert tasks["vault_id"] == copies.wid
+    assert sorted(tasks["session_ids"]) == sorted([start, check, fix])
+    assert copies.store.release_card(copies.wid, card.key, live=lambda _: False) == [worktree]
+    assert "tasks" not in copies.code.describe([worktree])[worktree]
+
+
 # --- refusals ----------------------------------------------------------------------------------
 
 
@@ -499,6 +514,8 @@ async def test_a_rebound_copy_refuses_the_earlier_cycles_sessions_and_serves_the
     for session_id in (first_start, check):
         assert copies.store.card_copy_for_session(session_id) is None
         await copies.refused(session_id, MSG_UNAVAILABLE)
+    tasks = copies.code.describe([worktree_id])[worktree_id].get("tasks")
+    assert tasks is not None and tasks["session_ids"] == [start]
     assert copies.rows() == rows and copies.bindings() == bindings  # nor a copy of their own
     assert await copies.resolve(start) == copy
 

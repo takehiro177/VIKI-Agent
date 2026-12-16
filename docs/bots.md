@@ -356,13 +356,22 @@ fresh chat.
    Complete sign-in in your browser and check that the card says **Ready**.
 2. In **Settings › Bots**, find the Bot under **Agent for new chats** and select **Codex**
    or **Claude Code**. You can also do this in **Bot settings** on the Bots page.
-   The choice saves immediately for this Bot in this vault.
-3. Choose **New task thread** for a separate topic. To replace the Bot's main chat, choose
+   The agent choice saves immediately for this Bot in this vault.
+3. Choose **Model** and **Thinking level**. Each change saves immediately.
+   - **Codex** lists the models available to your account and the levels each one supports.
+     These choices belong to this Bot in this vault. You can also change them in the profile
+     overview in **Bot settings**. Changing models resets the level to **Model default**.
+     Choosing a level while using **Codex default** pins the current default model. Choose
+     **Codex default** again to follow future defaults.
+   - **Claude Code** updates the shared profile in every vault, including future routine runs.
+     **Thinking level** is called **Effort** in the profile editor. Choosing a saved connection
+     sends Bot chat data to its provider. Routines use a native model.
+4. Choose **New task thread** for a separate topic. To replace the Bot's main chat, choose
    **New conversation** from its **⋯** menu and confirm. The previous chat stays in **Task
    threads**. **Open conversation** alone reopens the existing chat with its original agent.
 
 Each new chat in a shared Bot thread also uses that participant's current choice. Existing
-chats keep their agent and profile revision. If the first recipient of a shared message
+chats keep their agent, model settings and profile revision. If the first recipient of a shared message
 uses Codex, remove images before sending. VIKI keeps the draft so you can retry.
 
 Routines and automatic card runs, including checks and fixes, use Claude Code. A card
@@ -375,7 +384,9 @@ account can, without asking first. This includes protected and read-only vaults.
 permissions for this chat, select **Full access** in its header before sending or between
 turns. VIKI remembers that choice when you reopen the chat.
 
-A Codex Bot uses the app's Codex sign-in and the CLI's default model. It receives its saved
+A Codex Bot uses the app's Codex sign-in. If its selected model or thinking level becomes
+unavailable, VIKI stops before sending. Update the Bot and start a new task thread to try a
+different choice. A Codex Bot receives its saved
 instructions and team roster. VIKI skips approved memory recall, Claude accounts, model
 connections and MCP servers for these chats. If Codex reports any MCP servers for the thread,
 VIKI stops before sending your message.
@@ -388,7 +399,8 @@ Bot's agent unchanged.
 
 A profile is the Bot's saved configuration, not a second teammate. Edit it in **Bot settings** on
 the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), or through
-**Edit profile** in the Bot.
+**Edit profile** in the Bot. In **Bot settings**, the **Profiles** list grows with the available
+height. Scroll within the list to see more Bots.
 
 **Capabilities → Subagents** and **Skills** list native helpers used inside a chat: Research Bot
 can call the `researcher` subagent through the vault's installed research skills. A subagent has
@@ -806,6 +818,10 @@ A task thread is a fresh chat with a Bot's current profile, for a separate topic
 1. Select a Bot and choose **New task thread**. Its main Bot chat stays available through
    **Open conversation**.
 2. Type the task and send when ready. Opening a thread sends no message.
+
+The chat header and task list show the linked card's title when available, or the thread's
+title for a separate task. If the task belongs to an active Bot worktree in a trusted project
+and VIKI can match a pull request to that worktree, you also see its number, such as **PR #41**.
 
 A task thread Kanban opens for a card — **Resume** on a stopped card, or VIKI Agent's own Checker
 launcher checking a review or sending a failed one back (see

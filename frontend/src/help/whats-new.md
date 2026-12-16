@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Bot models.** Choose the agent, model and thinking level for new chats in Settings › Bots. Bot settings also shows more profiles on taller screens.
+- **Bot tasks.** See the task title and the pull request number for a linked worktree in the chat header and task list.
+
 - **Choose a chat model.** Settings › Providers separates Claude Code sign-in, Magpie routing and direct connections to local servers or cloud APIs.
 - **Chat and settings.** Work in lines up with the message box. The app menu follows the sidebar, and changing settings pages brings the new page into view.
 - **Usage.** Codex shows weekly usage. Claude Code shows five-hour and weekly usage.

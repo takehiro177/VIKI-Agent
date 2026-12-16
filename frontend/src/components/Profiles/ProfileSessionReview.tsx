@@ -150,9 +150,13 @@ export function ProfileSessionReview({
           {preview.identity?.name ?? "Bot"} · revision {preview.profile_revision} · Codex
         </summary>
         <p>
-          Codex uses this Bot’s saved instructions and team list with its default model. Full access
-          lets it edit files, run commands and use the network without asking. Claude Code
-          connections and MCP servers stay off.
+          Model: {preview.prefs.model ?? "Codex default"}. Thinking level:{" "}
+          {preview.prefs.effort === "default" ? "Model default" : preview.prefs.effort}.
+        </p>
+        <p>
+          Codex uses this Bot’s saved instructions and team list. Full access lets it edit files,
+          run commands and use the network without asking. Claude Code connections and MCP servers
+          stay off.
         </p>
         {!preview.launchable && (
           <p role="alert">

@@ -415,7 +415,8 @@ function preview(
     !HEX.test(value.capability_key) ||
     !exact(value.prefs, ["mode", "effort", "model"]) ||
     !text(value.prefs.mode, 64) ||
-    !text(value.prefs.effort, 16) ||
+    !text(value.prefs.effort, value.runtime === "codex" ? 512 : 16) ||
+    (value.runtime === "codex" && Array.from(value.prefs.effort).length > 128) ||
     !nullableText(value.prefs.model, MAX_PREFS_MODEL) ||
     !exact(value.draft, ["key", "revision", "text", "saved_at", "attachments"]) ||
     value.draft.key !== value.session_id ||

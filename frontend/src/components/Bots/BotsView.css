@@ -123,6 +123,15 @@
   gap: 4px 8px;
   min-width: 0;
 }
+.bot-chat-task {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-chat-pr {
+  white-space: nowrap;
+}
 .bot-chat-meta {
   color: var(--t2);
   font-size: 11px;

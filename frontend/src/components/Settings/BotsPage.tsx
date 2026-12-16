@@ -1,21 +1,24 @@
 /** Team instructions, launch problems and active project routes. */
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { BotLaunch, BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import type { ProfileApi } from "../../clients/profiles/profileApi";
+import type { ProfileLaunchApi } from "../../clients/profiles/profileLaunchApi";
 import { t, tf } from "../../i18n/t";
-import { BotAgentHint, BotAgentSelect, type BotAgents } from "../Bots/BotAgent";
+import { BotAgentHint, BotAgentSelect, type BotAgents, CodexBotFields } from "../Bots/BotAgent";
 import { botName } from "../Bots/team";
 import { useBotRows } from "../Bots/useBotRows";
 import { Loading } from "../Loading/Loading";
 import { problemText } from "../Profiles/profileCopy";
+import { ClaudeBotFields, useClaudeBotModels } from "./ClaudeBotFields";
 import "./Settings.css";
 import { TeamTextCard } from "./TeamTextCard";
 
 export interface BotsPageProps {
   agents?: BotAgents | null;
   botsApi: Pick<BotsApi, "list"> | null;
-  profileApi?: Pick<ProfileApi, "get" | "revise"> | null;
+  profileApi?: (Pick<ProfileApi, "get" | "revise"> & Partial<Pick<ProfileApi, "list">>) | null;
+  launchApi?: Pick<ProfileLaunchApi, "models"> | null;
   vaultId: string | null;
   folders: readonly WorkspaceJson[];
   autoIds: ReadonlySet<string>;
@@ -33,6 +36,7 @@ export function BotsPage({
   agents,
   botsApi,
   profileApi,
+  launchApi,
   vaultId,
   folders,
   autoIds,
@@ -42,7 +46,21 @@ export function BotsPage({
   onManageBots,
   onOpenProfile,
 }: BotsPageProps) {
-  const rows = useBotRows(vaultId === null ? null : botsApi, agents?.ids?.join(","));
+  const [revision, setRevision] = useState(0);
+  const rows = useBotRows(
+    vaultId === null ? null : botsApi,
+    `${revision}:${agents?.ids?.join(",")}`,
+  );
+  const here = useMemo(
+    () => (rows.state === "ready" ? rows.bots.filter((bot) => bot.workspace_id === vaultId) : []),
+    [rows, vaultId],
+  );
+  const profiles = here.filter((bot) => bot.profile && !bot.profile.archived);
+  const hasClaude = profiles.some(
+    (bot) => !agents || (agents.ids && !agents.ids.includes(bot.bot_id)),
+  );
+  const claude = useClaudeBotModels(hasClaude ? profileApi : null, launchApi, revision);
+  const refresh = () => setRevision((was) => was + 1);
   const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
   const [switched, setSwitched] = useState<ReadonlySet<string>>(new Set());
   const switching = useRef(false);
@@ -62,6 +80,7 @@ export function BotsPage({
         ...read.document,
         runtime: { ...read.document.runtime, model: closest },
       });
+      if (profileApi.list) refresh();
       setSwitched((was) => new Set(was).add(bot.bot_id));
       note(tf("settings.bots.switched", { model: closest }));
     } catch {
@@ -94,8 +113,6 @@ export function BotsPage({
           ]
         : [],
     );
-    const here = rows.bots.filter((bot) => bot.workspace_id === vaultId);
-    const profiles = here.filter((bot) => bot.profile && !bot.profile.archived);
     const stuck = here.flatMap((bot) =>
       bot.launch && !(agents?.ids?.includes(bot.bot_id) && bot.launch.code !== "launch_blocked")
         ? [{ bot, launch: bot.launch }]
@@ -116,35 +133,25 @@ export function BotsPage({
                 codex={profiles.some((bot) => agents.ids?.includes(bot.bot_id))}
               />
             )}
+            {hasClaude && profileApi?.list && (
+              <p className="bot-agent-hint">
+                Claude Code changes update the shared profile in every vault. A saved connection
+                sends Bot chat data to its provider. Routines use native models.
+                {claude.connections.status === "failed" && (
+                  <> {t("profiles.model.connectionFailed")}</>
+                )}
+              </p>
+            )}
             {profiles.map((bot) => (
-              <div className="settings-row" key={bot.bot_id}>
-                <div className="settings-row-label">
-                  <span>{botName(bot)}</span>
-                  {bot.profile?.identity.purpose ? (
-                    <p className="settings-row-desc">{bot.profile.identity.purpose}</p>
-                  ) : null}
-                </div>
-                <div className="settings-row-control bot-agent-actions">
-                  {agents && (
-                    <div className="bot-agent-field">
-                      <BotAgentSelect agents={agents} id={bot.bot_id} name={botName(bot)} />
-                      {agents.ids?.includes(bot.bot_id) && (
-                        <p className="settings-row-desc">Codex default model · Full access</p>
-                      )}
-                    </div>
-                  )}
-                  {onOpenProfile && (
-                    <button
-                      type="button"
-                      className="btn alt sm"
-                      aria-label={`Edit ${botName(bot)} profile`}
-                      onClick={() => onOpenProfile(bot.profile_id)}
-                    >
-                      Edit profile
-                    </button>
-                  )}
-                </div>
-              </div>
+              <BotSettingsRow
+                key={bot.bot_id}
+                bot={bot}
+                agents={agents}
+                onOpenProfile={onOpenProfile}
+                profileApi={profileApi}
+                claude={claude}
+                refresh={refresh}
+              />
             ))}
           </div>
         ) : null}
@@ -211,6 +218,7 @@ export function BotsPage({
           <TeamTextCard
             bots={here}
             profileApi={profileApi}
+            {...(profileApi.list ? { onUpdated: refresh } : {})}
             {...(onOpenProfile ? { onOpenProfile } : {})}
           />
         ) : null}
@@ -261,5 +269,70 @@ export function BotsPage({
       </h2>
       {body()}
     </section>
+  );
+}
+
+function BotSettingsRow({
+  bot,
+  agents,
+  onOpenProfile,
+  profileApi,
+  claude,
+  refresh,
+}: {
+  bot: BotRow;
+  agents: BotsPageProps["agents"];
+  onOpenProfile: BotsPageProps["onOpenProfile"];
+  profileApi: BotsPageProps["profileApi"];
+  claude: ReturnType<typeof useClaudeBotModels>;
+  refresh(): void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const name = botName(bot);
+  const codex = agents?.ids?.includes(bot.bot_id);
+  return (
+    <div className="settings-row bot-agent-row">
+      <div className="settings-row-label">
+        <span>{name}</span>
+        {bot.profile?.identity.purpose && (
+          <p className="settings-row-desc">{bot.profile.identity.purpose}</p>
+        )}
+        {onOpenProfile && (
+          <button
+            type="button"
+            className="btn txt sm"
+            aria-label={`Edit ${name} profile`}
+            disabled={busy || agents?.pending === bot.bot_id}
+            onClick={() => onOpenProfile(bot.profile_id)}
+          >
+            Edit profile
+          </button>
+        )}
+      </div>
+      <dl className="bot-agent-fields">
+        {agents && (
+          <div>
+            <dt>Agent</dt>
+            <dd>
+              <BotAgentSelect agents={agents} id={bot.bot_id} name={name} disabled={busy} />
+            </dd>
+          </div>
+        )}
+        {codex && agents ? (
+          <CodexBotFields agents={agents} id={bot.bot_id} name={name} />
+        ) : (!agents || agents.ids) && profileApi?.list ? (
+          <ClaudeBotFields
+            api={profileApi}
+            choices={claude}
+            profileId={bot.profile_id}
+            name={name}
+            disabled={!!agents && (!agents.writable || agents.pending !== null)}
+            busy={busy}
+            setBusy={setBusy}
+            refresh={refresh}
+          />
+        ) : null}
+      </dl>
+    </div>
   );
 }

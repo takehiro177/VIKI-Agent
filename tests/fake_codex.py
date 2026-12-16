@@ -33,7 +33,7 @@ def open_thread(params: Frame) -> Frame:
         assert params["config"]["features"]["apps"] is False
         assert params["config"]["mcp_servers"] == {}
         assert "You are a Bot in VIKI Agent" in params["developerInstructions"]
-        assert "model" not in params
+        assert "model" not in params or params["model"] == "gpt-x"
     else:
         assert "mcp_servers" not in params["config"]
     reviewer = params["approvalsReviewer"]

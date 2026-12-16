@@ -36,14 +36,50 @@
   overflow-wrap: anywhere;
 }
 
-.bot-agent-field {
+.bot-agent-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  align-items: start;
+  gap: 8px 12px;
+  margin: 0;
   min-width: 0;
-  width: min(100%, 12rem);
 }
 
-.settings-row-control.bot-agent-actions {
-  flex-flow: row wrap;
-  align-items: start;
+.bot-agent-fields dt {
+  color: var(--t2);
+  font-size: 12px;
+  margin: 0 0 4px;
+}
+
+.bot-agent-fields dd {
+  margin: 0;
+}
+
+.bot-agent-fields > div,
+.profile-overview-configuration > .profile-agent,
+.profile-overview-configuration > .profile-agent dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bot-agent-fields .settings-select {
+  width: 100%;
+}
+
+.bot-agent-row .settings-row-label > .btn {
+  margin-top: 4px;
+}
+
+.bot-agent-fields [role="alert"],
+.profile-agent [role="alert"] {
+  color: var(--err);
+  font-size: 12px;
+}
+
+.bot-agent-fields [role="status"],
+.profile-agent [role="status"] {
+  color: var(--t2);
+  font-size: 12px;
 }
 
 .bot-settings .bot-agent-hint {

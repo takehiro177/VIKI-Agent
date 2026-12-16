@@ -209,6 +209,7 @@ function botChatMeta(): string | null | undefined {
 test("a task thread past the listing's cap opens as its Bot's, named by its memory binding", async () => {
   await openOlderChat(newerOnly, { ...binding, bot_memory: memoryOf(BOT) });
   expect(botChatMeta()).toBe("Task thread · r1");
+  expect(screen.getByRole("navigation", { name: "Bot chat" }).textContent).toContain("Older task");
   expect(screen.getByRole("region", { name: "Bot activity" })).toBeTruthy();
   expect(screen.queryByText("Profile", { selector: ".chip" })).toBeNull();
 });

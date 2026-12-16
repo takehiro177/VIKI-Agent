@@ -1839,14 +1839,16 @@ lists each Bot with its chats; selecting a Bot's row there opens its main chat a
   Bot**. This gives it a dedicated conversation and access to its routines.
 
 Under **Settings › Bots › Agent for new chats**, choose Claude Code or Codex for
-each Bot. Select **New task thread** to try the new agent. **Open conversation** returns to
+each Bot, then set its **Model** and **Thinking level**. Choose **New task thread** to try
+the new settings. **Open conversation** returns to
 the existing chat with its original agent. [Bot setup](bots.md#choose-an-agent-for-a-bot)
 explains how to start a new main conversation. Routines and automatic card runs use Claude Code.
 A Bot chat keeps its agent when it receives a card.
 
 A new Bot chat or task thread opens with the Bot's icon above the wordmark. Its header shows the
 Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was
-prepared with. The right panel shows **Needs you** first; its **Home** tab starts with the Bot's
+prepared with. Task threads also show the task title and, when available, the pull request
+number for the task's active worktree. The right panel shows **Needs you** first; its **Home** tab starts with the Bot's
 header (**Memory**, **Settings** and a **⋯** menu), then **Usage** and **Lessons waiting for
 you**, then the Bot's Kanban cards by state, answered in place (a working card shows its worktree
 and a closed card how it ended), then **Automations**: the Bot's routines with **Run now**, and the latest run with

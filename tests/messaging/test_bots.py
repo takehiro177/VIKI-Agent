@@ -642,6 +642,17 @@ def test_new_bot_does_not_inherit_a_stale_choice_from_another_window(
     assert settings.read().effective["bots.codex"] == "[]"
 
 
+def test_removing_a_bot_also_forgets_a_model_saved_before_switching_to_claude(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    settings = _settings(service.store)
+    models = {bot["bot_id"]: {"model": "gpt-x", "effort": None}}
+    settings.patch(_id(), 0, {"bots.codex_models": json.dumps(models)})
+    service.remove(bot["bot_id"], 1)
+    assert settings.read().effective["bots.codex_models"] == "{}"
+
+
 def test_reset_drops_only_its_codex_selections_in_one_settings_revision(
     service: bots.BotService,
 ) -> None:
@@ -655,13 +666,24 @@ def test_reset_drops_only_its_codex_selections_in_one_settings_revision(
         )
     settings = _settings(service.store)
     ids = [bot["bot_id"] for bot in (first, second, other)]
-    settings.patch(_id(), 1, {"bots.codex": json.dumps(ids)})
+    pick = {"model": "gpt-x", "effort": "high"}
+    settings.patch(
+        _id(),
+        1,
+        {
+            "bots.codex": json.dumps(ids),
+            "bots.codex_models": json.dumps(dict.fromkeys(ids, pick)),
+        },
+    )
 
     service.reset(workspace_id)
     after = settings.read().document
     assert after.revision == 3
     assert after.values == {
         "bots.codex": json.dumps([other["bot_id"]]),
+        "bots.codex_models": json.dumps(
+            {other["bot_id"]: pick}, sort_keys=True, separators=(",", ":")
+        ),
         "future.key": {"preserve": True},
     }
     unselected = _bot(service, workspace_id=workspace_id)
@@ -670,7 +692,8 @@ def test_reset_drops_only_its_codex_selections_in_one_settings_revision(
 
 
 @pytest.mark.parametrize(
-    ("version", "raw"), [(2, "{}"), (1, "not json"), (1, '{"bots.codex":"broken"}')]
+    ("version", "raw"),
+    [(2, "{}"), (1, "not json"), (1, '{"bots.codex":"broken"}'), (1, '{"bots.codex_models":"!"}')],
 )
 def test_unreadable_codex_selection_aborts_deletion(
     service: bots.BotService, version: int, raw: str

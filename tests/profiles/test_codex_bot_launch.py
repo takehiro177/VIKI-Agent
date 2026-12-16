@@ -75,6 +75,61 @@ def test_codex_chat_uses_full_access_and_pinned_prompt(
     ) == {**preview, "started": True}
 
 
+@pytest.mark.parametrize("effort", [None, "high", "x" * 128])
+def test_codex_bot_keeps_its_own_model_and_effort_across_mode_changes(
+    selected: Bot, effort: str | None
+) -> None:
+    service = selected.service
+    before = selected.prepare()
+    models = {selected.bot_id: {"model": "gpt-y", "effort": effort}}
+    settings(
+        selected,
+        **{
+            "bots.codex_models": json.dumps(models),
+            "chat.codex_mode": "ask",
+            "chat.codex_model": "gpt-other",
+            "chat.codex_effort": "low",
+        },
+    )
+    assert service.launch_check(selected.bot_id) is None
+    sid = selected.prepare()
+    assert selected.review(sid)["prefs"] == {
+        "mode": "full_access",
+        "model": "gpt-y",
+        "effort": effort or "default",
+    }
+    assert service.store.codex_preferences(sid) == ("gpt-y", effort)
+    settings(selected, **{"bots.codex_models": json.dumps({ident(): models[selected.bot_id]})})
+    for other in (before, selected.prepare()):
+        assert service.store.codex_preferences(other) == (None, None)
+        service.validate_launch(other, CODEX_BOT_PREFS)
+    service.store.save_codex_mode(sid, "ask")
+    service = restart(service, selected.vault)
+    reopened = service.inspect_session(sid)
+    assert reopened["launchable"] and reopened["prefs"]["mode"] == "ask"
+    assert service.store.codex_preferences(sid) == ("gpt-y", effort)
+    service.native_initialized(sid)
+    selected.sql("UPDATE sessions SET effort='high' WHERE session_id=?", sid)
+    with pytest.raises(ProfileError, match="launch_changed"):
+        service.native_initialized(sid)
+
+
+@pytest.mark.parametrize("value", ["broken", None])
+def test_invalid_codex_bot_model_setting_blocks_only_new_codex_chats(
+    selected: Bot, value: object
+) -> None:
+    service = selected.service
+    before = selected.prepare()
+    raw = {"bots.codex": json.dumps([selected.bot_id]), "bots.codex_models": value}
+    selected.sql("UPDATE settings SET document=?", json.dumps(raw))
+    blocked = service.launch_check(selected.bot_id)
+    assert blocked and blocked["reason"] == "settings_unavailable"
+    with pytest.raises(ProfileError, match="settings_unavailable"):
+        selected.prepare()
+    assert service.launch_check(selected.bot_id, card=True) is None
+    service.validate_launch(before, CODEX_BOT_PREFS)
+
+
 def test_switching_agent_only_affects_new_bot_chats(granted: Bot) -> None:
     old = granted.prepare(granted.chat)
     settings(granted, **{"bots.codex": json.dumps([granted.bot_id])})
@@ -113,6 +168,8 @@ def test_codex_bot_permissions_are_independent_of_vault_write_policy(
 
 def test_selection_does_not_change_profile_chats_routines_or_card_runs(selected: Bot) -> None:
     service = selected.service
+    picks = {selected.bot_id: {"model": "gpt-x", "effort": "high"}}
+    settings(selected, **{"bots.codex_models": json.dumps(picks)})
     profile = service.prepare(selected.pid, ident(), ident(), 1, selected.wid)
     assert profile["runtime"] == "claude"
     _, attempt = claim(service, selected.pid, selected.wid)
@@ -120,6 +177,7 @@ def test_selection_does_not_change_profile_chats_routines_or_card_runs(selected:
     card = selected.prepare(claim_plain(selected, "task"))
     for sid in (routine, card):
         assert selected.review(sid)["runtime"] == "claude"
+        assert selected.review(sid)["prefs"]["model"] != "gpt-x"
         assert service.store.codex_session(sid) is None
     assert selected.review(card)["prefs"]["mode"] == "auto"
     profile_with_pin = document()

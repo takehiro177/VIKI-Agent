@@ -125,6 +125,7 @@ import {
 } from "./components/Bots/botHues";
 import { BOT_MCP_OFF_KEY, parseBotMcpOff, readBotMcpOff } from "./components/Bots/botMcpOff";
 import { botStatus, type TeamLive } from "./components/Bots/botStatus";
+import { botTaskLabel, type TaskLabelOf, taskCopies } from "./components/Bots/botTaskLabel";
 import { fillStarterTeam } from "./components/Bots/seatBots";
 import { ThreadParticipants } from "./components/Bots/ThreadParticipants";
 import { botName, type SeatId, teamRoster } from "./components/Bots/team";
@@ -210,7 +211,7 @@ import type { CheckAction } from "./components/Kanban/cardChecks";
 import type { HealView, OpsAction, RetryAction } from "./components/Kanban/cardHeals";
 import type { CardCopyState, PublishAction } from "./components/Kanban/cardPublishes";
 import type { StartAction, StartMessage } from "./components/Kanban/cardStarts";
-import { KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
+import { type CardTitles, KanbanNeedsCount } from "./components/Kanban/KanbanNeedsCount";
 import {
   type CardPublishValues,
   KanbanView,
@@ -2719,6 +2720,7 @@ export function App({
     botId: string;
     bot: BotRow;
     main: boolean;
+    threadTitle?: string;
     role: string | null;
     workspaceGeneration: number;
   } | null>(null);
@@ -3432,8 +3434,9 @@ export function App({
           // memory binding can name its Bot. A binding to another Bot, a removed one included,
           // never hands the chat to this one. The listing leaves out the Bot's routine runs,
           // which carry the same binding, so past it the binding must say it is not one.
+          const thread = threads.threads.find((item) => item.session_id === sessionId);
           const listed =
-            threads.threads.some((thread) => thread.session_id === sessionId) ||
+            thread ||
             (threads.has_more &&
               binding.bot_memory?.bot_id === owner.bot_id &&
               binding.bot_memory.routine === false);
@@ -3451,6 +3454,7 @@ export function App({
               botId: owner.bot_id,
               bot: owner,
               main: false,
+              threadTitle: thread?.title ?? "",
               role,
               workspaceGeneration,
             });
@@ -5161,6 +5165,7 @@ export function App({
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   // The Kanban icon's count of cards waiting for the owner, reported by `kanbanCount` below.
   const [kanbanNeeds, setKanbanNeeds] = useState(0);
+  const [cardTitles, setCardTitles] = useState<CardTitles | null>(null);
   const [createRequest, setCreateRequest] = useState(0);
   const createSeq = useRef(0);
   const [botsChanged, setBotsChanged] = useState(0);
@@ -5214,6 +5219,32 @@ export function App({
     .sort()
     .join(",");
   const railBotRows = railBots.bots;
+  const copies = useMemo(
+    () =>
+      taskCopies(
+        teamVaultId,
+        roots.worktreesStale ? [] : roots.worktrees,
+        projectsOn ? (workspaceRows ?? []) : [],
+      ),
+    [teamVaultId, roots.worktrees, roots.worktreesStale, projectsOn, workspaceRows],
+  );
+  const taskLabelOf: TaskLabelOf = (bot, id, title) =>
+    botTaskLabel(
+      bot,
+      id,
+      title || (bot.workspace_id === teamVaultId ? lookups.titleOf(id) : ""),
+      cardTitles?.workspaceId === teamVaultId ? cardTitles : null,
+      copies,
+      projectsSnapshot.pulls,
+    );
+  const botTask =
+    botHere && !botHere.main && botHere.bot.workspace_id === teamVaultId
+      ? taskLabelOf(
+          railBotRows?.find((row) => row.bot_id === botHere.botId) ?? botHere.bot,
+          botHere.sessionId,
+          headerTitle === "Untitled session" ? (botHere.threadTitle ?? "") : headerTitle,
+        )
+      : null;
   const railCardWorktrees = cardWorktrees({
     groups: projectGroups,
     ...(projectsSnapshot.pulls ? { pulls: projectsSnapshot.pulls } : {}),
@@ -8542,6 +8573,8 @@ export function App({
       case "bots":
         return (
           <BotsPage
+            key={activeVault?.workspace_id}
+            launchApi={profileLaunchApi ?? null}
             agents={botAgents}
             onManageBots={() => showBot(null)}
             botsApi={botsAvailable ? (botsApi ?? null) : null}
@@ -9958,6 +9991,7 @@ export function App({
           ) : (
             <BotsView
               api={botsApi}
+              taskLabelOf={taskLabelOf}
               {...(profileApi ? { profiles: profileApi } : {})}
               {...(profileLaunchApi ? { launch: profileLaunchApi } : {})}
               workspaces={shellSnapshot.workspaces?.workspaces ?? []}
@@ -10899,6 +10933,18 @@ export function App({
   const homeShown =
     rightRailPanel === "home" && rightPanelShown && docVisible && !rightRailCollapsed;
   const cue = `${railChatId ?? ""}:${replyLanded}`;
+  // The task header is visible even with the sidebar closed. Home and Work share
+  // its read, and keep polling for any other open PR they show in the same project.
+  const taskCopy = docVisible && chatOnScreen && !archiveOpen ? botTask?.copy : undefined;
+  const taskProject = taskCopy?.workspace_id;
+  usePullRefresh({
+    active: Boolean(pullsApi && taskCopy),
+    workspaceId: taskProject ?? "",
+    worktreeId: taskCopy?.worktree_id ?? null,
+    cue,
+    read: taskProject ? projectsSnapshot.pulls?.get(taskProject) : undefined,
+    ask: (workspaceId) => projectsStore?.prChanged(workspaceId),
+  });
   const pullRefresh = usePullRefresh({
     active: workShown && treeReadable && workRow?.worktreeId != null,
     workspaceId: workRow?.workspaceId ?? "",
@@ -11518,6 +11564,7 @@ export function App({
                   bots: (
                     <BotsSection
                       tree={tree}
+                      taskLabelOf={taskLabelOf}
                       worktrees={railCardWorktrees}
                       providerOf={chatAgentOf}
                       read={teamVaultId === null ? "no_vault" : railBots.read}
@@ -11793,11 +11840,11 @@ export function App({
             },
             nudge: (projectIds: readonly string[]) => projectsStore.nudge(projectIds),
             ...(pullsApi
-              ? { askPulls: (projectId: string) => projectsStore.prChanged(projectId) }
+              ? { taskCopy, askPulls: (projectId: string) => projectsStore.prChanged(projectId) }
               : {}),
           }
         : null,
-    [projectsStore, rootsApi, pullsApi],
+    [projectsStore, rootsApi, pullsApi, taskCopy],
   );
   // A Bot's chat (main or task thread) with no thread tab in front has the Bot's Home; a thread
   // keeps its Participants and a plain chat keeps Up next.
@@ -12064,6 +12111,7 @@ export function App({
         online={online}
         heal={healFor(homeVault.workspace_id)}
         onCount={(n) => setKanbanNeeds(n ?? 0)}
+        onTitles={setCardTitles}
       />
     ) : null;
   const visiblePaneChats = new Set(
@@ -14437,6 +14485,7 @@ export function App({
             <BotChatBar
               bot={botChat.bot}
               main={botChat.main}
+              task={botTask}
               {...(botChat.role ? { role: botChat.role } : {})}
             />
           ) : null}
@@ -14483,6 +14532,7 @@ export function App({
                   <BotChatBar
                     bot={botChat.bot}
                     main={botChat.main}
+                    task={botTask}
                     {...(botChat.role ? { role: botChat.role } : {})}
                   />
                 ) : null}
