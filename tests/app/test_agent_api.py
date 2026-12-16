@@ -345,6 +345,7 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
     # The Apply card's list, D-1's additions, then every other `decision.*` key.
     assert {
         "chat.default_mode",
+        "chat.codex_mode",
         "decision.enabled",
         "decision.grant.run",
         "decision.limit.chats",

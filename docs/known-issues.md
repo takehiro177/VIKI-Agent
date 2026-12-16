@@ -39,8 +39,8 @@ model connections.
 | Situation | What to expect |
 |---|---|
 | You have signed in to Codex in a terminal | The VIKI Agent profile signs in separately. Open **Settings › Providers › Codex** and select **Sign in with ChatGPT**. |
-| You want to review every Codex vault edit | Choose **Manual** in the chat header. **Accept edits** and **Auto** allow routine edits. **Plan** disables edits. |
-| You want Codex to run a command with your account's access | In a registered vault or trusted project, open the mode menu and choose **Ask for host access**. In a protected vault, first choose **Manual**, **Accept edits** or **Auto** in that chat. Review each command and its working folder. |
+| You want to review requests for extra access | Choose **Ask for approval** in the chat header. Codex can still edit files in the working folder and shared projects without asking. |
+| You want new Codex chats to use a sandbox | Change **Settings › Chat › Codex permissions** from **Full access** to **Ask for approval** or **Approve for me**. Existing chats keep their choice. |
 | You share several projects with a vault chat | Both agents can continue with the same trusted folders. Reopen the chat after changing folder access. |
 | You want to send an image or steer a running reply | Use **Steer** or Enter to add text to the running Codex reply. Image attachments still require a Claude Code chat. |
 | You want to find a past Codex conversation | Open it from the sidebar. **Search sessions** searches Claude Code transcripts. |

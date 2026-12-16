@@ -47,9 +47,7 @@ def _server(name: str, state: str, server: dict[str, object]) -> dict[str, objec
     return row
 
 
-async def _servers(
-    rpc: CodexRPC, thread: str, managed_server: str | None
-) -> list[dict[str, object]]:
+async def _servers(rpc: CodexRPC, thread: str) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     seen: set[str] = set()
     params = {"threadId": thread, "detail": "toolsAndAuthOnly", "limit": MAX_INVENTORY_SERVERS}
@@ -73,10 +71,7 @@ async def _servers(
             if not isinstance(state, str) or state not in _STATUS:
                 # An auth status without a runtime result does not prove a connection.
                 raise ValueError
-            row = _server(name, state, server)
-            if name == managed_server:
-                row["source"] = "viki"
-            rows.append(row)
+            rows.append(_server(name, state, server))
         cursor = page.get("nextCursor")
         if cursor is None:
             return rows
@@ -131,9 +126,7 @@ async def _skills(rpc: CodexRPC, cwd: Path) -> tuple[list[str], dict[str, object
     }
 
 
-async def read_inventory(
-    rpc: CodexRPC, thread: str, cwd: Path, *, managed_server: str | None = None
-) -> dict[str, object]:
+async def read_inventory(rpc: CodexRPC, thread: str, cwd: Path) -> dict[str, object]:
     """A partial response must not replace an unknown count with a reported zero."""
     reasons: dict[str, str] = {}
     result: dict[str, object] = {"reasons": reasons}
@@ -142,7 +135,7 @@ async def read_inventory(
         try:
             async with asyncio.timeout(4):
                 if part == "mcp_servers":
-                    result[part] = await _servers(rpc, thread, managed_server)
+                    result[part] = await _servers(rpc, thread)
                 else:
                     result[part], result["skill_details"] = await _skills(rpc, cwd)
         except (CodexRPCError, TimeoutError) as exc:

@@ -1024,13 +1024,9 @@ test("AC-4: Also in makes the worktree in every ticked project and opens one cha
   );
 });
 
-test.each([
-  { provider: "codex", host: false },
-  { provider: "codex", host: true },
-  { provider: "claude", host: false },
-] as const)(
-  "Also in keeps the $provider default and sends once to the recorded projects (host review $host)",
-  async ({ provider, host }) => {
+test.each(["codex", "claude"] as const)(
+  "Also in keeps the %s default and sends once to the recorded projects",
+  async (provider) => {
     const { startTask, overrides, extra } = alsoInProjects();
     const shell = shellApi({
       extra,
@@ -1082,44 +1078,17 @@ test.each([
     expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
       "Add search everywhere.",
     );
-    if (host) {
-      const sync = socket.synchronize.bind(socket);
-      vi.spyOn(socket, "synchronize").mockImplementation((sessionId) => {
-        sync(sessionId);
-        socket.receive({
-          v: 2,
-          type: "session.synced",
-          session_id: sessionId,
-          generation: GENERATION,
-          request_id: "",
-          seq: 0,
-          data: { provider: "codex", mode: "default", host_access: { root: null } },
-        });
-      });
-      await click(screen.getByRole("button", { name: /^Mode: Manual/ }));
-      const toggle = screen.getByRole("menuitemcheckbox", { name: "Ask for host access" });
-      expect(toggle.getAttribute("aria-disabled")).toBeNull();
-      await click(toggle);
-      expect(socket.sent.filter((item) => item.type === "session.set_host_access")).toMatchObject([
-        { session_id: id, generation: GENERATION, allow: true },
-      ]);
-      act(() =>
-        socket.receive(frame(String(id), 1, "session.codex_host_access", { root: worktree.path })),
-      );
-      expect(screen.getByRole("button", { name: /^Mode: Manual.*Host approval/ }).title).toBe(
-        worktree.path,
-      );
-      expect(durable.submissions).toHaveLength(0);
-    }
+    expect(
+      screen.getByRole("button", {
+        name: provider === "codex" ? /^Mode: Full access/ : /^Mode: Manual/,
+      }),
+    ).toBeTruthy();
     await click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(durable.submissions).toHaveLength(1));
     const opens = socket.sent.filter((frame) => frame.type === "session.open");
     expect(opens).toHaveLength(1);
     expect(opens[0]?.session_id).toBe(id);
     expect(opens[0]?.provider ?? "claude").toBe(provider);
-    expect(socket.sent.filter((item) => item.type === "session.set_host_access")).toHaveLength(
-      host ? 1 : 0,
-    );
     if (provider === "codex") {
       expect(opens[0]).toMatchObject({ expected_model: "gpt-project", expected_effort: "high" });
     }

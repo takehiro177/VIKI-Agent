@@ -43,14 +43,12 @@ from replay import Entry, FakeChild, FakeSpawner, Frame, expect, out
 HANG_GUARD_S = 30
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
 TURN = "018d1234-7777-7999-8aaa-123456789013"
-HOST_POLICY = {
-    "granular": {
-        "sandbox_approval": True,
-        "rules": True,
-        "skill_approval": False,
-        "request_permissions": False,
-        "mcp_elicitations": False,
-    }
+WORKSPACE = {
+    "type": "workspaceWrite",
+    "writableRoots": [],
+    "networkAccess": False,
+    "excludeTmpdirEnvVar": True,
+    "excludeSlashTmp": True,
 }
 
 
@@ -118,7 +116,8 @@ def _start_result(cwd: Path, sandbox: Frame | None = None) -> Frame:
         "thread": {"id": THREAD, "cwd": str(cwd)},
         "cwd": str(cwd),
         "model": "gpt-x",
-        "sandbox": {"type": "readOnly", "networkAccess": False} if sandbox is None else sandbox,
+        "sandbox": {"type": "dangerFullAccess"} if sandbox is None else sandbox,
+        "approvalsReviewer": "user",
         "approvalPolicy": "never",
     }
 
@@ -145,12 +144,16 @@ def _command_request(cwd: Path, request_id: str = "command", **overrides: object
     "allow,keep_scope,changed",
     [(True, True, False), (False, True, False), (True, False, False), (True, True, True)],
 )
-async def test_manual_codex_edits_are_reviewed_once_in_the_authorized_folder(
+async def test_codex_requested_edits_are_reviewed_once_in_the_authorized_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow: bool, keep_scope: bool, changed: bool
 ) -> None:
     root = tmp_path / "project"
     root.mkdir()
-    report = {**_start_result(root), "approvalPolicy": "on-request", "approvalsReviewer": "user"}
+    report = {
+        **_start_result(root, WORKSPACE),
+        "approvalPolicy": "on-request",
+        "approvalsReviewer": "user",
+    }
 
     def change(key: str, path: Path) -> Entry:
         return _notify(
@@ -186,6 +189,9 @@ async def test_manual_codex_edits_are_reviewed_once_in_the_authorized_folder(
             _reply(5, {"turn": {"id": TURN}}),
             ask("unknown"),
             expect({"id": "unknown", "result": {"decision": "decline"}}),
+            change("excluded", root / "unavailable" / "draft.md"),
+            ask("excluded"),
+            expect({"id": "excluded", "result": {"decision": "decline"}}),
             change("outside", tmp_path / "other.md"),
             ask("outside"),
             expect({"id": "outside", "result": {"decision": "decline"}}),
@@ -201,9 +207,10 @@ async def test_manual_codex_edits_are_reviewed_once_in_the_authorized_folder(
     )
     trusted = True
 
-    async def check_scope() -> None:
+    async def check_scope() -> tuple[Path, ...]:
         if not trusted:
             raise StartError("bad_request", "Changed project")
+        return (root / "unavailable",)
 
     cards: list[PermissionRequested] = []
     waiting, done = asyncio.Event(), asyncio.Event()
@@ -223,12 +230,11 @@ async def test_manual_codex_edits_are_reviewed_once_in_the_authorized_folder(
         thread_id=None,
         save_thread=lambda _id: None,
         emit=emit,
-        writable=True,
-        vault_mode="default",
+        mode="ask",
         check_roots=check_scope,
     )
     try:
-        assert (await driver.open()).mode == "default"
+        assert (await driver.open()).mode == "ask"
         await driver.send("Edit the note")
         await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
         (card,) = cards
@@ -247,32 +253,54 @@ async def test_manual_codex_edits_are_reviewed_once_in_the_authorized_folder(
         await driver.close()
 
 
-@pytest.mark.parametrize("mode", ["plan", "auto", "acceptEdits"])
-async def test_native_codex_project_mode_and_additional_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+@pytest.mark.parametrize(
+    "mode,policy,reviewer,sandbox",
+    [
+        ("ask", "on-request", "user", "workspace-write"),
+        ("auto_review", "on-request", "auto_review", "workspace-write"),
+        ("full_access", "never", "user", "danger-full-access"),
+    ],
+)
+@pytest.mark.parametrize("resume", [False, True])
+async def test_native_codex_permissions_on_start_resume_and_turn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    policy: str,
+    reviewer: str,
+    sandbox: str,
+    resume: bool,
 ) -> None:
     root, extra = tmp_path / "main folder", tmp_path / "共有プロジェクト"
     root.mkdir()
     extra.mkdir()
-    sandbox: Frame = (
-        {"type": "readOnly", "networkAccess": False}
-        if mode == "plan"
-        else {
-            "type": "workspaceWrite",
-            "writableRoots": [str(extra)],
-            "excludeTmpdirEnvVar": True,
-            "excludeSlashTmp": True,
-            "networkAccess": False,
-        }
+    permissions = (
+        {"type": "dangerFullAccess"}
+        if mode == "full_access"
+        else {**WORKSPACE, "writableRoots": [str(extra)]}
     )
+    steps = _setup(tmp_path)
+    if resume:
+        steps.extend(
+            [
+                _call(4, "thread/read"),
+                _reply(4, {"thread": {"id": THREAD, "cwd": str(root)}}),
+            ]
+        )
+    index = 5 if resume else 4
+    result = {
+        **_start_result(root, permissions),
+        "approvalPolicy": policy,
+        "approvalsReviewer": reviewer,
+    }
     spawner = _spawn(
         monkeypatch,
         [
-            *_setup(tmp_path),
-            _call(4, "thread/start"),
-            _reply(4, _start_result(root, sandbox)),
-            _call(5, "turn/start"),
-            _reply(5, {"turn": {"id": TURN}}),
+            *steps,
+            _call(index, "thread/resume" if resume else "thread/start"),
+            _reply(index, result),
+            _call(index + 1, "turn/start"),
+            _reply(index + 1, {"turn": {"id": TURN}}),
         ],
         tmp_path,
     )
@@ -281,22 +309,32 @@ async def test_native_codex_project_mode_and_additional_folder(
         root,
         home=tmp_path / "data" / "codex",
         model=None,
-        thread_id=None,
+        thread_id=THREAD if resume else None,
         save_thread=lambda _id: None,
         emit=lambda _event: None,
-        writable=True,
-        vault_mode=mode,
+        mode=mode,
         additional_roots=(str(extra),),
     )
     try:
         assert (await driver.open()).mode == mode
         await driver.send("Check the other folder")
         seen = spawner.children[0].process.replayer.seen
-        assert seen[5]["params"]["sandboxPolicy"] == sandbox
-        config = seen[4]["params"]["config"]["sandbox_workspace_write"]
-        assert config["writable_roots"] == ([] if mode == "plan" else [str(extra)])
-        assert ("windows" in seen[4]["params"]["config"]) == (sys.platform == "win32")
-        assert seen[5]["params"]["sandboxPolicy"]["networkAccess"] is False
+        launch, turn = (frame["params"] for frame in seen[index : index + 2])
+        assert launch["sandbox"] == sandbox
+        assert turn["sandboxPolicy"] == permissions
+        for request in (launch, turn):
+            assert request["approvalPolicy"] == policy
+            assert request["approvalsReviewer"] == reviewer
+        config = launch["config"]
+        assert "mcp_servers" not in config
+        if mode == "full_access":
+            assert "sandbox_workspace_write" not in config and "windows" not in config
+        else:
+            assert config["sandbox_workspace_write"]["writable_roots"] == [str(extra)]
+            assert ("windows" in config) == (sys.platform == "win32")
+            if sys.platform == "win32":
+                assert config["windows"] == {"sandbox": "unelevated"}
+                assert config["features"]["prefer_mxc"] is True
     finally:
         await driver.close()
 
@@ -314,8 +352,7 @@ def test_reviewed_edits_are_bounded_by_native_roots_on_every_platform(tmp_path: 
         thread_id=None,
         save_thread=lambda _id: None,
         emit=lambda _event: None,
-        writable=True,
-        vault_mode="default",
+        mode="ask",
         additional_roots=(str(shared),),
     )
     original = shared / "original.md"
@@ -423,18 +460,15 @@ async def test_codex_streams_before_turn_start_reply_and_scopes_the_next_model(
         await driver.close()
     child = spawner.children[0]
     seen = child.process.replayer.seen
-    assert seen[4]["params"]["sandbox"] == "read-only"
+    assert seen[4]["params"]["sandbox"] == "danger-full-access"
     guidance = seen[4]["params"]["developerInstructions"]
     assert "VIKI" in guidance and "AGENTS.md" in guidance
     assert "Synthetic workspace guidance" not in guidance
     assert seen[5]["params"]["input"] == [{"type": "text", "text": "hello"}]
     assert seen[4]["params"]["config"]["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
     assert seen[4]["params"]["config"]["features"]["hooks"] is False
-    if sys.platform == "win32":
-        assert seen[4]["params"]["config"]["windows"] == {"sandbox": "unelevated"}
-        assert seen[4]["params"]["config"]["features"]["prefer_mxc"] is True
     assert seen[5]["params"]["model"] == "gpt-x"
-    assert seen[5]["params"]["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+    assert seen[5]["params"]["sandboxPolicy"] == {"type": "dangerFullAccess"}
     assert seen[6]["params"]["model"] == "gpt-y"
     assert child.released and not child.killed
 
@@ -635,7 +669,7 @@ async def test_codex_never_resumes_a_missing_saved_thread_as_new(
 
 
 @pytest.mark.parametrize(
-    "scenario", ["unrestricted", "vault_write", "outside_project", "missing_shared_folder"]
+    "scenario", ["unrestricted", "wrong_default", "outside_project", "missing_shared_folder"]
 )
 async def test_codex_refuses_an_unsafe_sandbox(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scenario: str
@@ -656,7 +690,13 @@ async def test_codex_refuses_an_unsafe_sandbox(
         [
             *_setup(tmp_path),
             _call(4, "thread/start"),
-            _reply(4, _start_result(tmp_path, sandbox)),
+            _reply(
+                4,
+                {
+                    **_start_result(tmp_path, sandbox),
+                    "approvalPolicy": "never" if scenario == "wrong_default" else "on-request",
+                },
+            ),
         ],
         tmp_path,
     )
@@ -668,7 +708,7 @@ async def test_codex_refuses_an_unsafe_sandbox(
         thread_id=None,
         save_thread=lambda _id: pytest.fail("should not write"),
         emit=lambda _: None,
-        writable=scenario in ("outside_project", "missing_shared_folder"),
+        mode="full_access" if scenario == "wrong_default" else "ask",
         additional_roots=(str(tmp_path / "extra"),) if scenario == "missing_shared_folder" else (),
     )
     with pytest.raises(StartError, match="permissions"):
@@ -703,7 +743,14 @@ async def test_codex_refuses_to_resume_protected_vault_with_wider_permissions(
             _call(4, "thread/read"),
             _reply(4, {"thread": {"id": THREAD, "cwd": str(tmp_path)}}),
             _call(5, "thread/resume"),
-            _reply(5, _start_result(tmp_path, policy)),
+            _reply(
+                5,
+                {
+                    **_start_result(tmp_path, policy),
+                    "approvalPolicy": "on-request",
+                    "approvalsReviewer": "auto_review",
+                },
+            ),
         ],
         tmp_path,
     )
@@ -715,7 +762,7 @@ async def test_codex_refuses_to_resume_protected_vault_with_wider_permissions(
         thread_id=THREAD,
         save_thread=lambda _id: pytest.fail("must keep the original binding"),
         emit=lambda _: None,
-        check_vault=lambda: None,
+        mode="auto_review",
     )
     with pytest.raises(StartError, match="permissions"):
         await driver.open()
@@ -774,13 +821,7 @@ async def test_codex_steers_the_current_turn_even_when_completion_beats_the_rece
 async def test_codex_stops_by_native_turn_id_and_declines_escalation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    permissions = {
-        "type": "workspaceWrite",
-        "writableRoots": [],
-        "networkAccess": False,
-        "excludeTmpdirEnvVar": True,
-        "excludeSlashTmp": True,
-    }
+    permissions = {"type": "dangerFullAccess"}
     script = [
         *_setup(tmp_path),
         _call(4, "thread/start"),
@@ -825,7 +866,6 @@ async def test_codex_stops_by_native_turn_id_and_declines_escalation(
         thread_id=None,
         save_thread=lambda _id: None,
         emit=events.append,
-        writable=True,
     )
     try:
         await driver.open()
@@ -851,14 +891,18 @@ async def test_codex_stops_by_native_turn_id_and_declines_escalation(
 
 
 @pytest.mark.parametrize("allow,scope_kept", [(True, True), (False, True), (True, False)])
-async def test_codex_host_decision_checks_scope_and_replies_once(
+async def test_codex_command_decision_checks_scope_and_replies_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow: bool, scope_kept: bool
 ) -> None:
     root = tmp_path / "workspace"
     cwd = root / "nested"
     cwd.mkdir(parents=True)
     accepted = allow and scope_kept
-    reported = {**_start_result(root), "approvalPolicy": HOST_POLICY, "approvalsReviewer": "user"}
+    reported = {
+        **_start_result(root, WORKSPACE),
+        "approvalPolicy": "on-request",
+        "approvalsReviewer": "user",
+    }
     spawner = _spawn(
         monkeypatch,
         [
@@ -887,9 +931,10 @@ async def test_codex_host_decision_checks_scope_and_replies_once(
     waiting, finished = asyncio.Event(), asyncio.Event()
     trusted = True
 
-    async def check_scope() -> None:
+    async def check_scope() -> tuple[Path, ...]:
         if not trusted:
             raise StartError("bad_request", "The folder has changed.")
+        return ()
 
     def emit(event: Event) -> None:
         events.append(event)
@@ -907,8 +952,8 @@ async def test_codex_host_decision_checks_scope_and_replies_once(
         thread_id=None,
         save_thread=lambda _id: None,
         emit=emit,
-        check_host=check_scope,
-        host_grant_current=lambda: True,
+        mode="ask",
+        check_roots=check_scope,
     )
     try:
         await driver.open()
@@ -927,26 +972,15 @@ async def test_codex_host_decision_checks_scope_and_replies_once(
     finally:
         await driver.close()
     seen = spawner.children[0].process.replayer.seen
-    assert seen[0]["params"]["capabilities"] == {"experimentalApi": True}
-    assert seen[4]["params"]["approvalPolicy"] == HOST_POLICY
-    assert seen[5]["params"]["approvalPolicy"] == HOST_POLICY
-    assert seen[5]["params"]["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+    assert "capabilities" not in seen[0]["params"]
+    assert seen[4]["params"]["approvalPolicy"] == "on-request"
+    assert seen[5]["params"]["approvalPolicy"] == "on-request"
+    assert seen[5]["params"]["sandboxPolicy"] == WORKSPACE
 
 
-@pytest.mark.parametrize(
-    "mode,change",
-    [
-        ("auto", "none"),
-        ("acceptEdits", "shared"),
-        ("default", "vault"),
-        ("default", "none"),
-        ("auto", "host"),
-        ("auto", "folder"),
-        ("auto", "late_revoke"),
-    ],
-)
+@pytest.mark.parametrize("change", ["none", "shared", "vault", "folder"])
 async def test_protected_vault_reviews_a_command_in_a_shared_checkout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, change: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     root, shared = tmp_path / "vault", tmp_path / "project"
     root.mkdir()
@@ -957,17 +991,7 @@ async def test_protected_vault_reviews_a_command_in_a_shared_checkout(
     kept = shared / "kept"
     (kept / "nested").mkdir(parents=True)
     command = "git push origin HEAD:refs/heads/example"
-    sandbox: Frame = (
-        {"type": "readOnly", "networkAccess": False}
-        if mode == "default"
-        else {
-            "type": "workspaceWrite",
-            "writableRoots": [str(shared)],
-            "excludeTmpdirEnvVar": True,
-            "excludeSlashTmp": True,
-            "networkAccess": False,
-        }
-    )
+    sandbox = {**WORKSPACE, "writableRoots": [str(shared)]}
     accepted = change == "none"
     spawner = _spawn(
         monkeypatch,
@@ -980,7 +1004,7 @@ async def test_protected_vault_reviews_a_command_in_a_shared_checkout(
                 5,
                 {
                     **_start_result(root, sandbox),
-                    "approvalPolicy": HOST_POLICY,
+                    "approvalPolicy": "on-request",
                     "approvalsReviewer": "user",
                 },
             ),
@@ -1003,17 +1027,10 @@ async def test_protected_vault_reviews_a_command_in_a_shared_checkout(
     events: list[Event] = []
     waiting, done = asyncio.Event(), asyncio.Event()
 
-    def check_vault() -> None:
-        if changed == "vault":
-            raise StartError("bad_request", "The vault has changed.")
-
-    async def check_roots() -> None:
-        if changed == "shared":
-            raise StartError("bad_request", "The project is no longer shared.")
-
-    async def check_host() -> None:
-        if changed == "host":
-            raise StartError("bad_request", "Host access has been revoked.")
+    async def check_roots() -> tuple[Path, ...]:
+        if changed in {"vault", "shared"}:
+            raise StartError("bad_request", "The folder has changed.")
+        return (kept,)
 
     def emit(event: Event) -> None:
         events.append(event)
@@ -1030,17 +1047,13 @@ async def test_protected_vault_reviews_a_command_in_a_shared_checkout(
         thread_id=THREAD,
         save_thread=lambda _id: None,
         emit=emit,
-        check_vault=check_vault,
-        vault_mode=mode,
-        check_host=check_host,
-        host_grant_current=lambda: changed != "host",
-        excluded_host_roots=(kept,),
+        mode="ask",
         additional_roots=(str(shared),),
         check_roots=check_roots,
     )
     try:
         started = await driver.open()
-        assert started.mode == mode
+        assert started.mode == "ask"
         await driver.send("Publish this branch")
         await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
         (card,) = [event for event in events if isinstance(event, PermissionRequested)]
@@ -1050,23 +1063,6 @@ async def test_protected_vault_reviews_a_command_in_a_shared_checkout(
         if changed == "folder":
             cwd.rename(shared / "previous")
             cwd.mkdir()
-        if changed == "late_revoke":
-            # The actor drops the opt-in immediately. The driver's close runs on
-            # a later task. Queue revocation before to_thread returns its result,
-            # after the last asynchronous scope check has already passed.
-            loop = asyncio.get_running_loop()
-            inspect = driver._command_folder
-
-            def revoke() -> None:
-                nonlocal changed
-                changed = "host"
-
-            def inspect_then_revoke(path: str) -> tuple[Path, int, int] | None:
-                folder = inspect(path)
-                loop.call_soon_threadsafe(revoke)
-                return folder
-
-            monkeypatch.setattr(driver, "_command_folder", inspect_then_revoke)
         assert driver.respond(card.tool_use_id, PermissionAnswer(allow=True))
         await asyncio.wait_for(done.wait(), HANG_GUARD_S)
         assert not driver.pending()
@@ -1081,14 +1077,14 @@ async def test_protected_vault_reviews_a_command_in_a_shared_checkout(
     finally:
         await driver.close()
     seen = spawner.children[0].process.replayer.seen
-    assert seen[5]["params"]["approvalPolicy"] == HOST_POLICY
+    assert seen[5]["params"]["approvalPolicy"] == "on-request"
     assert "mcp_servers" not in seen[5]["params"]["config"]
-    assert seen[6]["params"]["approvalPolicy"] == HOST_POLICY
+    assert seen[6]["params"]["approvalPolicy"] == "on-request"
     assert seen[6]["params"]["sandboxPolicy"] == sandbox
 
 
 @pytest.mark.parametrize("resume", [False, True])
-async def test_codex_host_revoked_during_lookup_prevents_thread_launch(
+async def test_codex_root_removed_during_lookup_prevents_thread_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool
 ) -> None:
     steps = [*_setup(tmp_path)]
@@ -1099,9 +1095,10 @@ async def test_codex_host_revoked_during_lookup_prevents_thread_launch(
         ]
     spawner = _spawn(monkeypatch, steps, tmp_path)
 
-    async def check_scope() -> None:
+    async def check_scope() -> tuple[Path, ...]:
         if spawner.children and spawner.children[0].process.replayer.seen:
-            raise StartError("bad_request", "The approval expired during discovery.")
+            raise StartError("bad_request", "The folder changed during discovery.")
+        return ()
 
     driver = CodexDriver(
         tmp_path / "codex.exe",
@@ -1109,12 +1106,12 @@ async def test_codex_host_revoked_during_lookup_prevents_thread_launch(
         home=tmp_path / "data" / "codex",
         model=None,
         thread_id=THREAD if resume else None,
-        save_thread=lambda _id: pytest.fail("An expired approval cannot bind a thread"),
+        save_thread=lambda _id: pytest.fail("A changed folder cannot bind a thread"),
         emit=lambda _event: None,
-        check_host=check_scope,
-        host_grant_current=lambda: True,
+        mode="ask",
+        check_roots=check_scope,
     )
-    with pytest.raises(StartError, match="expired"):
+    with pytest.raises(StartError, match="folder changed"):
         await driver.open()
     seen = spawner.children[0].process.replayer.seen
     assert not any(frame.get("method") in {"thread/start", "thread/resume"} for frame in seen)
@@ -1128,7 +1125,7 @@ async def test_codex_host_revoked_during_lookup_prevents_thread_launch(
         {"sandbox": {"type": "dangerFullAccess"}},
     ],
 )
-async def test_codex_host_access_requires_reported_user_review_and_sandbox(
+async def test_codex_ask_requires_reported_user_review_and_sandbox(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reported: Frame
 ) -> None:
     spawner = _spawn(
@@ -1139,8 +1136,8 @@ async def test_codex_host_access_requires_reported_user_review_and_sandbox(
             _reply(
                 4,
                 {
-                    **_start_result(tmp_path),
-                    "approvalPolicy": HOST_POLICY,
+                    **_start_result(tmp_path, WORKSPACE),
+                    "approvalPolicy": "on-request",
                     "approvalsReviewer": "user",
                     **reported,
                 },
@@ -1149,8 +1146,8 @@ async def test_codex_host_access_requires_reported_user_review_and_sandbox(
         tmp_path,
     )
 
-    async def check_scope() -> None:
-        pass
+    async def check_scope() -> tuple[Path, ...]:
+        return ()
 
     driver = CodexDriver(
         tmp_path / "codex.exe",
@@ -1160,8 +1157,8 @@ async def test_codex_host_access_requires_reported_user_review_and_sandbox(
         thread_id=None,
         save_thread=lambda _id: pytest.fail("Codex wrote an unconfirmed binding"),
         emit=lambda _event: None,
-        check_host=check_scope,
-        host_grant_current=lambda: True,
+        mode="ask",
+        check_roots=check_scope,
     )
     with pytest.raises(StartError, match="permissions"):
         await driver.open()
@@ -1601,30 +1598,19 @@ def test_codex_caps_diff_previews_by_utf8_bytes_and_lines() -> None:
         assert len(preview.splitlines()) <= 40
 
 
-@pytest.mark.parametrize("mode", ["default", "acceptEdits", "auto", "plan"])
-def test_shared_project_edits_do_not_require_a_vault_grant(tmp_path: Path, mode: str) -> None:
-    vault = tmp_path / "vault"
-    project = tmp_path / "project"
-    vault.mkdir()
-    project.mkdir()
-    driver = CodexDriver(
-        tmp_path / "codex",
-        vault,
-        home=tmp_path / "profile",
-        model=None,
-        thread_id=None,
-        save_thread=lambda _: None,
-        emit=lambda _: None,
-        vault_mode=mode,
-        additional_roots=(str(project),),
-    )
-    assert driver._permissions() == {"type": "readOnly", "networkAccess": False}
-    assert driver._review_path("note.md") is None
-    assert driver._review_path(str(tmp_path / "other")) is None
-    assert driver._review_path(str(project / "work.md")) == (
-        None if mode == "plan" else project.resolve() / "work.md"
-    )
-    assert driver._approval_policy == ("never" if mode == "plan" else "on-request")
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "auto", "plan", "unknown"])
+def test_driver_refuses_non_codex_permissions(tmp_path: Path, mode: str) -> None:
+    with pytest.raises(StartError, match="permissions"):
+        CodexDriver(
+            tmp_path / "codex",
+            tmp_path,
+            home=tmp_path / "profile",
+            model=None,
+            thread_id=None,
+            save_thread=lambda _: None,
+            emit=lambda _: None,
+            mode=mode,
+        )
 
 
 async def test_stop_during_folder_validation_prevents_turn_start_and_allows_next_send(
@@ -1642,10 +1628,11 @@ async def test_stop_during_folder_validation_prevents_turn_start_and_allows_next
     checking, release = asyncio.Event(), asyncio.Event()
     release.set()
 
-    async def check() -> None:
+    async def check() -> tuple[Path, ...]:
         if not release.is_set():
             checking.set()
             await asyncio.wait_for(release.wait(), HANG_GUARD_S)
+        return ()
 
     saved: list[str] = []
     events: list[Event] = []

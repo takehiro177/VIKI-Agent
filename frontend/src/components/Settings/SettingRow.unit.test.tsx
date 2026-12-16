@@ -153,7 +153,7 @@ test("an inherited Claude mode can be explicitly selected for both agents", () =
     source: "provider",
     spec: { allowed: ["default", "manual", "acceptEdits", "auto", "plan"] },
   });
-  const select = screen.getByLabelText("Default mode") as HTMLSelectElement;
+  const select = screen.getByLabelText("Claude Code permissions") as HTMLSelectElement;
   expect(select.value).toBe("");
   expect([...select.options].map((option) => option.textContent)).toEqual([
     "Use Claude Code setting",
@@ -172,14 +172,14 @@ test("a stored manual alias displays as Manual and stays unchanged", () => {
     source: "setting",
     spec: { allowed: ["default", "manual", "acceptEdits", "auto", "plan"] },
   });
-  const select = screen.getByLabelText("Default mode") as HTMLSelectElement;
+  const select = screen.getByLabelText("Claude Code permissions") as HTMLSelectElement;
   expect(select.selectedOptions[0]?.textContent).toBe("Manual");
   expect(onChange).not.toHaveBeenCalled();
 });
 
 test("a key that inherits offers the inherit option, and choosing it patches null", () => {
   const { onChange } = renderRow("chat.default_mode", { value: null, source: "provider" });
-  const select = screen.getByLabelText("Default mode") as HTMLSelectElement;
+  const select = screen.getByLabelText("Claude Code permissions") as HTMLSelectElement;
   expect(select.options[0]?.value).toBe("");
   expect(select.options[0]?.textContent).toBe("Use Claude Code setting");
   expect(select.value).toBe("");
@@ -232,7 +232,7 @@ test("a value the backend allows but no lane has named renders as its raw token"
     value: null,
     spec: { allowed: ["default", "brand_new_mode"] },
   });
-  const select = screen.getByLabelText("Default mode") as HTMLSelectElement;
+  const select = screen.getByLabelText("Claude Code permissions") as HTMLSelectElement;
   expect([...select.options].map((option) => option.textContent)).toEqual([
     "Use Default",
     "Default",

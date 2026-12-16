@@ -17,7 +17,7 @@ export const catalog = defineCatalog({
     "chat.agent.text_only":
       "Switch with a text message. Remove attached files and excerpts, and save slash commands for the next turn.",
     "chat.agent.mode_failed":
-      "Couldn’t keep the current edit mode. Choose a mode in the chat header, then send again.",
+      "Couldn’t confirm the permission mode. Choose a mode in the chat header, then send again.",
     "chat.agent.too_long": "Shorten this message to leave room for the recent conversation.",
     "chat.agent.failed": "Couldn’t switch agents. Your message is still here.",
     "chat.agent.no_context":

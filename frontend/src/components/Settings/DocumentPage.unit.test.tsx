@@ -732,6 +732,17 @@ test("Chat saves the default agent and clears stale effort when switching Codex 
     fireEvent.change(select("Default chat agent"), { target: { value: "codex" } });
   });
   expect(patch).toHaveBeenCalledWith({ "chat.default_agent": "codex" });
+  const permissions = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Codex permissions",
+  });
+  expect(permissions.value).toBe("full_access");
+  expect([...permissions.options].map((option) => option.text)).toEqual([
+    "Ask for approval",
+    "Approve for me",
+    "Full access",
+  ]);
+  await act(async () => fireEvent.change(permissions, { target: { value: "ask" } }));
+  expect(patch).toHaveBeenCalledWith({ "chat.codex_mode": "ask" });
   expect(within(select("Codex effort")).getByRole("option", { name: "high" })).toBeTruthy();
   await act(async () => {
     fireEvent.change(select("Codex model"), { target: { value: "b" } });

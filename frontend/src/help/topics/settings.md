@@ -40,7 +40,7 @@ is in **Routines**, and chat bridges are in **Messaging**.
 
 ## Defaults for new sessions
 
-Choose **Default chat agent** on **Chat** or **Providers** to start new vault and project chats with Claude Code or Codex. Existing chats keep their agent. **Default mode** applies to both. **Codex model** and **Codex effort** apply to Codex. **Default model** and **Default effort** apply to Claude Code, including saved model connections.
+Choose **Default chat agent** on **Chat** or **Providers** to start new vault and project chats with Claude Code or Codex. Existing chats keep their agent. Set **Claude Code permissions** and **Codex permissions** separately. Codex starts with **Full access** unless you choose **Ask for approval** or **Approve for me**. **Codex model** and **Codex effort** apply to Codex. **Default model** and **Default effort** apply to Claude Code, including saved model connections.
 
 **Sessions running at once** sets how many sessions can run at the same time. The default is 30, and you can choose any whole number from 1 to 999. Claude Code and Codex chats, routines and Bots all count. The setting applies to the next session you start. If you lower it, running sessions continue, and new sessions can start once enough have closed. Each running session uses memory for its own agent process.
 

@@ -22,10 +22,10 @@ from viki_agent.conversations.artifacts import (
 )
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError, SteerRefused
+from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.inventory import read_inventory
 from viki_agent.drivers.codex.transport import (
     CALL_TIMEOUT_S,
-    VAULT_TOKEN_ENV,
     CodexRPC,
     CodexRPCError,
     Object,
@@ -34,14 +34,6 @@ from viki_agent.drivers.codex.transport import (
     matches_folder,
     model_option,
     read_account,
-)
-from viki_agent.drivers.codex.vault_edits import (
-    APPROVAL_TIMEOUT_S,
-    SERVER_NAME,
-    STARTUP_TIMEOUT_S,
-    TOOL_NAME,
-    VaultEditConnection,
-    VaultEditTools,
 )
 from viki_agent.drivers.tool_rows import command_detail, compact, shell_row
 from viki_agent.events import (
@@ -80,15 +72,7 @@ _TOOL_TYPES = {
     "collabAgentToolCall": "Task",
 }
 _COMMAND_APPROVAL = "item/commandExecution/requestApproval"
-_HOST_APPROVAL_POLICY = {
-    "granular": {
-        "sandbox_approval": True,
-        "rules": True,
-        "skill_approval": False,
-        "request_permissions": False,
-        "mcp_elicitations": False,
-    }
-}
+APPROVAL_TIMEOUT_S = 240
 _MAX_COMMAND_APPROVALS = 8
 _MAX_COMMAND_CHARS = 8192
 # Keep one extra character so the preview can mark a cut even in ASCII output.
@@ -165,14 +149,6 @@ def _summary(item: Object) -> str:
     return "\n\n".join(sections)[:MAX_TEXT_CHARS]
 
 
-def _vault_edit_item(item: Object) -> bool:
-    return (
-        item.get("type") == "mcpToolCall"
-        and item.get("server") == SERVER_NAME
-        and item.get("tool") == TOOL_NAME
-    )
-
-
 def _command_row(item: Object) -> tuple[str, str]:
     actions = item.get("commandActions")
     action = _object(actions[0]) if isinstance(actions, list) and len(actions) == 1 else {}
@@ -212,8 +188,6 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
             return ToolStarted(block_id=block_id, tool="Shell", row=row, command=command)
     elif kind == "fileChange" and isinstance(changes := item.get("changes"), list):
         description = ", ".join(_text(_object(change).get("path"))[:160] for change in changes[:3])
-    elif _vault_edit_item(item):
-        tool, description = "Edit", _text(_object(item.get("arguments")).get("ref"))
     elif kind == "mcpToolCall":
         description = "/".join(filter(None, (_text(item.get("server")), description)))
     return ToolStarted(
@@ -286,8 +260,6 @@ def _tool_finish(item: Object, block_id: str, *, command_output: str) -> ToolDon
         output = _file_change_preview(changes)
     elif kind == "mcpToolCall":
         output = _mcp_preview(item)
-        if _vault_edit_item(item) and failed and not output:
-            output = "The vault edit did not complete."
     return ToolDone(
         block_id=block_id,
         is_error=failed,
@@ -412,16 +384,10 @@ class CodexDriver:
         thread_id: str | None,
         save_thread: Callable[[str], None],
         emit: Callable[[Event], None],
-        writable: bool = False,
+        mode: str = DEFAULT_CODEX_MODE,
         effort: str | None = None,
-        vault_tools: VaultEditTools | None = None,
-        vault_mode: str | None = None,
-        check_vault: Callable[[], None] | None = None,
-        check_host: Callable[[], Awaitable[None]] | None = None,
-        host_grant_current: Callable[[], bool] | None = None,
-        excluded_host_roots: tuple[Path, ...] = (),
         additional_roots: tuple[str, ...] = (),
-        check_roots: Callable[[], Awaitable[None]] | None = None,
+        check_roots: Callable[[], Awaitable[tuple[Path, ...]]] | None = None,
     ) -> None:
         self._cwd = cwd
         self._model = model
@@ -432,44 +398,16 @@ class CodexDriver:
         self._save_thread = save_thread
         self._emit = emit
         self._check_roots = check_roots
-        self._check_vault = check_vault
-        if check_host is not None and (
-            host_grant_current is None
-            or vault_mode == "plan"
-            or (check_vault is not None and vault_mode not in ("default", "acceptEdits", "auto"))
-            or (additional_roots and check_roots is None)
-        ):
-            raise StartError("bad_request", "Host access is unavailable for this Codex chat.")
-        self._check_host = check_host
-        self._host_grant_current = host_grant_current
-        self._excluded_host_roots = excluded_host_roots
-        native = writable or check_vault is not None
-        self._writable = native and vault_mode not in ("default", "plan")
-        self._vault_tools = vault_tools if not native and check_host is None else None
-        self._vault_mode = (
-            vault_mode
-            if native or self._vault_tools or check_host or vault_mode == "plan"
-            else None
-        )
+        self._excluded: tuple[Path, ...] = ()
+        if mode not in CODEX_MODES:
+            raise StartError("bad_request", "Unknown Codex permissions.")
+        self._mode = mode
+        self._full = mode == "full_access"
+        self._approval_policy = "never" if self._full else "on-request"
+        self._reviewer = "auto_review" if mode == "auto_review" else "user"
         self._additional = tuple(Path(p) for p in additional_roots)
-        self._review_roots: tuple[Path, ...] = ()
-        if native and vault_mode == "default":
-            self._review_roots = (self._cwd, *self._additional)
-        elif not native and vault_mode in ("default", "acceptEdits", "auto"):
-            # A workspace-write sandbox would include the vault itself. Keep the shell
-            # read-only and review patches confined to separately validated projects.
-            self._review_roots = self._additional
-        self._approval_policy = (
-            _HOST_APPROVAL_POLICY
-            if check_host is not None
-            else "on-request"
-            if self._review_roots
-            else "never"
-        )
-        self._vault_edit: VaultEditConnection | None = None
-        self._managed_server: str | None = None
+        self._review_roots = () if self._full else (cwd, *self._additional)
         self._command_approvals: dict[int | str, _CommandApproval] = {}
-        self._mode = "workspace-write" if self._writable else "read-only"
         self._preparing: _Turn | None = None
         self._turn: _Turn | None = None
         self._last_turn_id = ""
@@ -531,42 +469,23 @@ class CodexDriver:
                 str(path): {"trust_level": "untrusted"} for path in (self._cwd, *self._cwd.parents)
             },
             "features": features,
-            "sandbox_workspace_write": {
-                "writable_roots": [str(path) for path in self._additional]
-                if self._writable
-                else [],
-                "network_access": False,
-                "exclude_tmpdir_env_var": True,
-                "exclude_slash_tmp": True,
-            },
+        }
+        if self._full:
+            return config
+        config["sandbox_workspace_write"] = {
+            "writable_roots": [str(path) for path in self._additional],
+            "network_access": False,
+            "exclude_tmpdir_env_var": True,
+            "exclude_slash_tmp": True,
         }
         if sys.platform == "win32":
             # A fresh profile otherwise has no Windows command sandbox. Prefer MXC where
             # available, while retaining the restricted-token path without a setup step.
             features["prefer_mxc"] = True
             config["windows"] = {"sandbox": "unelevated"}
-        if self._vault_edit is not None and self._vault_tools is not None:
-            config["mcp_servers"] = {
-                SERVER_NAME: {
-                    "url": self._vault_tools.url,
-                    "bearer_token_env_var": VAULT_TOKEN_ENV,
-                    "startup_timeout_sec": STARTUP_TIMEOUT_S,
-                    "tool_timeout_sec": APPROVAL_TIMEOUT_S + 30,
-                    "supports_parallel_tool_calls": False,
-                    "enabled_tools": [TOOL_NAME],
-                    # Permit the RPC to reach VIKI's per-chat note policy.
-                    "tools": {TOOL_NAME: {"approval_mode": "approve"}},
-                }
-            }
-            config["mcp_optional_startup_grace_ms"] = 0
-            config["shell_environment_policy"] = {"exclude": [VAULT_TOKEN_ENV]}
         return config
 
     def _edit_turn(self) -> _Turn | None:
-        # Both command and file reviews call this after the last folder or
-        # preview await. Revocation takes effect before asynchronous close runs.
-        if self._host_grant_current is not None and not self._host_grant_current():
-            return None
         turn = self._turn
         if turn is None or turn.stopping or turn.completion is not None or not self.alive:
             return None
@@ -583,14 +502,15 @@ class CodexDriver:
 
     def _safe_launch(self, data: Object) -> bool:
         sandbox = _object(data.get("sandbox"))
+        if data.get("approvalPolicy") != self._approval_policy:
+            return False
+        if self._full:
+            return sandbox.get("type") == "dangerFullAccess"
         if (
-            data.get("approvalPolicy") != self._approval_policy
+            data.get("approvalsReviewer") != self._reviewer
             or sandbox.get("networkAccess") is not False
-            or (self._approval_policy != "never" and data.get("approvalsReviewer") != "user")
         ):
             return False
-        if not self._writable:
-            return sandbox.get("type") == "readOnly"
         roots = sandbox.get("writableRoots")
         return (
             sandbox.get("type") == "workspaceWrite"
@@ -609,28 +529,12 @@ class CodexDriver:
 
     async def _validate_scope(self) -> None:
         if self._check_roots is not None:
-            await self._check_roots()
-        if self._check_host is not None:
-            await self._check_host()
-        if self._check_vault is not None:
-            await asyncio.to_thread(self._check_vault)
-        if self._host_grant_current is not None and not self._host_grant_current():
-            raise StartError("bad_request", "Host access is no longer enabled for this chat.")
+            self._excluded = await self._check_roots()
 
     async def open(self) -> SessionStarted:
         try:
             await self._validate_scope()
-            if self._vault_tools is not None and self._vault_mode is not None:
-                self._vault_edit = await self._vault_tools.grant(
-                    self._cwd, self._emit, self._edit_turn, mode=self._vault_mode
-                )
-                # Retain the registration even if listing later fails and the
-                # grant closes. A same-named server in a profile is not ours.
-                self._managed_server = SERVER_NAME if self._vault_edit is not None else None
-            await self._rpc.open(
-                vault_token=self._vault_edit.token if self._vault_edit else None,
-                experimental=self._check_host is not None,
-            )
+            await self._rpc.open()
             ready, _ = await read_account(self._rpc)
             if not ready:
                 raise StartError("not_logged_in", "Sign in to Codex in Settings, then try again.")
@@ -638,38 +542,18 @@ class CodexDriver:
             if self._model is not None and not any(m.value == self._model for m in self._models):
                 raise StartError("bad_request", "Choose a model from Codex's current list.")
             # Keep project config untrusted. Never elevate text from the workspace to a
-            # developer instruction. Plan has neither a writable sandbox nor a vault token.
+            # developer instruction.
             guidance = _VIKI_GUIDANCE
             if self._additional:
                 guidance += " Additional trusted folders, as JSON paths: " + json.dumps(
                     [str(p) for p in self._additional]
                 )
-            if self._check_host is not None:
-                guidance += (
-                    " The owner can review individual host commands in this chat. "
-                    "For tasks requiring network access or Git metadata writes, request "
-                    "approval for the specific command in the relevant trusted folder. "
-                    "A denied request must not be retried without a new instruction."
-                )
-            if self._review_roots:
-                guidance += (
-                    " Use apply_patch for edits in authorized folders. "
-                    "VIKI will present the file changes for approval. "
-                    "Do not use a shell to write files."
-                )
-            if self._vault_mode == "plan":
-                guidance += " Plan mode. Investigate and propose a plan. Make no changes."
-            elif self._vault_edit is not None:
-                guidance += (
-                    " For vault notes use viki_vault.edit_note. VIKI handles approvals. "
-                    "Do not ask for permission in chat before calling the tool."
-                )
             params: Object = {
                 "cwd": str(self._cwd),
                 "developerInstructions": guidance,
                 "approvalPolicy": self._approval_policy,
-                "approvalsReviewer": "user",
-                "sandbox": self._mode,
+                "approvalsReviewer": self._reviewer,
+                "sandbox": "danger-full-access" if self._full else "workspace-write",
                 "config": self._thread_config(),
             }
             if self._model:
@@ -690,7 +574,7 @@ class CodexDriver:
                     raise StartError(
                         "bad_request", "The saved Codex chat belongs to a different folder."
                     )
-            # Discovery and thread lookup can outlive a grant or a shared checkout.
+            # Discovery and thread lookup can outlive a shared checkout.
             await self._validate_scope()
             if self._thread_id is None:
                 result = await self._rpc.call("thread/start", params)
@@ -708,34 +592,21 @@ class CodexDriver:
                 )
             await self._validate_scope()
             self._thread_id = thread_id
-            if self._vault_edit is not None and not await self._vault_edit.wait_for_listing():
-                self._vault_edit.close()
-                self._vault_edit = None
             if not self.alive:
                 raise CodexRPCError("closed")
             self._started = True
             if self._context_percent is not None:
                 self._emit(ContextUpdated(context_percent=self._context_percent))
             self._native_model = _text(result.get("model")) or None
-            mode = "vault-write" if self._check_vault is not None else self._mode
-            if (
-                self._vault_mode == "plan"
-                or self._vault_edit is not None
-                or self._check_host is not None
-                or self._writable
-                or self._review_roots
-            ):
-                mode = self._vault_mode or mode
             return SessionStarted(
                 model=self.model or "",
-                mode=mode,
+                mode=self._mode,
                 effort=self.effort or "",
                 commands=[],
                 agents=[],
                 models=self._models,
                 cli_version=self._rpc.version,
                 resumed=self._saved,
-                vault_edits=self._vault_edit is not None,
             )
         except CodexRPCError as exc:
             await self.close()
@@ -746,15 +617,15 @@ class CodexDriver:
             raise
 
     def _permissions(self) -> Object:
-        if self._writable:
-            return {
-                "type": "workspaceWrite",
-                "writableRoots": [str(path) for path in self._additional],
-                "excludeTmpdirEnvVar": True,
-                "excludeSlashTmp": True,
-                "networkAccess": False,
-            }
-        return {"type": "readOnly", "networkAccess": False}
+        if self._full:
+            return {"type": "dangerFullAccess"}
+        return {
+            "type": "workspaceWrite",
+            "writableRoots": [str(path) for path in self._additional],
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+            "networkAccess": False,
+        }
 
     async def inventory(self) -> dict[str, object]:
         # A resumed thread already has an ID during initialization. Wait for the
@@ -767,9 +638,7 @@ class CodexDriver:
             return {"reasons": {"mcp_servers": "unavailable", "skills": "unavailable"}}
         if self._closing or not self.alive:
             return {"reasons": {"mcp_servers": "unavailable", "skills": "unavailable"}}
-        return await read_inventory(
-            self._rpc, self._thread_id, self._cwd, managed_server=self._managed_server
-        )
+        return await read_inventory(self._rpc, self._thread_id, self._cwd)
 
     async def send(self, text: str, /) -> None:
         if not self.alive or self._thread_id is None or self._closing:
@@ -803,7 +672,7 @@ class CodexDriver:
             "cwd": str(self._cwd),
             "input": [{"type": "text", "text": text}],
             "approvalPolicy": self._approval_policy,
-            "approvalsReviewer": "user",
+            "approvalsReviewer": self._reviewer,
             "sandboxPolicy": self._permissions(),
         }
         if self._model:
@@ -822,8 +691,6 @@ class CodexDriver:
                 return  # A terminal notification already proved native pickup.
             self._turn = None
             self._cancel_commands()
-            if self._vault_edit is not None:
-                self._vault_edit.cancel()
             turn.registered.set()
             turn.settled.set()
             raise SendError("provider_disconnected", str(exc)) from None
@@ -879,8 +746,6 @@ class CodexDriver:
             return
         turn.stopping = True
         self._cancel_commands()
-        if self._vault_edit is not None:
-            self._vault_edit.cancel()
         try:
             async with asyncio.timeout(CALL_TIMEOUT_S):
                 await turn.registered.wait()
@@ -900,8 +765,6 @@ class CodexDriver:
     def respond(self, tool_use_id: str, answer: Answer) -> bool:
         if not isinstance(answer, PermissionAnswer):
             return False
-        if self._vault_edit is not None and self._vault_edit.respond(tool_use_id, answer.allow):
-            return True
         for approval in self._command_approvals.values():
             if (
                 approval.card_id == tool_use_id
@@ -913,8 +776,7 @@ class CodexDriver:
         return False
 
     def pending(self) -> list[str]:
-        notes = self._vault_edit.pending() if self._vault_edit is not None else []
-        return notes + [
+        return [
             approval.card_id
             for approval in self._command_approvals.values()
             if approval.displayed and not approval.answer.done()
@@ -929,8 +791,6 @@ class CodexDriver:
     async def close(self) -> None:
         self._closing = True
         self._cancel_commands()
-        if self._vault_edit is not None:
-            self._vault_edit.close()
         await self._rpc.close()
         if self._turn is not None:
             self._turn.registered.set()
@@ -939,8 +799,6 @@ class CodexDriver:
 
     def _exit(self) -> None:
         self._cancel_commands()
-        if self._vault_edit is not None:
-            self._vault_edit.close()
         if not self._started or self._closing:
             return
         if self._turn is not None:
@@ -953,7 +811,7 @@ class CodexDriver:
             command, cwd = _text(params.get("command")), _text(params.get("cwd"))
             decisions = params.get("availableDecisions")
             if (
-                self._check_host is None
+                self._full
                 or turn is None
                 or not turn.id
                 or params.get("threadId") != self._thread_id
@@ -1023,6 +881,11 @@ class CodexDriver:
                 if sys.platform == "win32" and os.path.isreserved(relative):
                     return None
                 target = canonical / relative
+                if any(
+                    path.is_relative_to(blocked) or target.is_relative_to(blocked)
+                    for blocked in self._excluded
+                ):
+                    return None
                 if target.resolve() != target or target.is_symlink() or target.is_junction():
                     return None
                 return target
@@ -1130,7 +993,7 @@ class CodexDriver:
                     directory = canonical / path.relative_to(root)
                     if path.resolve(strict=True) != directory or any(
                         path.is_relative_to(blocked) or directory.is_relative_to(blocked)
-                        for blocked in self._excluded_host_roots
+                        for blocked in self._excluded
                     ):
                         return None
                     info = directory.stat()
@@ -1141,8 +1004,6 @@ class CodexDriver:
         return None
 
     async def _command_in_scope(self, cwd: str) -> tuple[Path, int, int] | None:
-        if self._check_host is None:
-            return None
         try:
             await self._check_access()
             return await asyncio.to_thread(self._command_folder, cwd)
@@ -1226,8 +1087,6 @@ class CodexDriver:
                     # Only the terminal UI event waits for steer acknowledgment.
                     turn.completion = data
                     self._cancel_commands()
-                    if self._vault_edit is not None:
-                        self._vault_edit.cancel()
                     return
                 if isinstance(items := observed.get("items"), list):
                     for item in items:
@@ -1353,8 +1212,6 @@ class CodexDriver:
     def _finish(self, turn: _Turn, status: TurnStatus, duration_ms: int = 0) -> None:
         self._turn = None
         self._cancel_commands()
-        if self._vault_edit is not None:
-            self._vault_edit.cancel()
         self._last_turn_id = turn.id
         turn.registered.set()
         turn.settled.set()

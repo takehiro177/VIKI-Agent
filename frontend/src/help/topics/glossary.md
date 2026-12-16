@@ -64,8 +64,8 @@ The folder you added as a project, as opposed to a worktree of it. A chat there 
 A tool server Claude Code can call during a chat. Turn one on or off from the chat bar's **MCP servers** dialog, or for one Bot in **Bot settings** on the Bots page, then **MCP servers**.
 
 ### Permission mode
-Controls whether Claude Code asks before acting — Manual, Auto, Accept edits or Plan.
-Set the default under **Default mode** in **Settings** › **Chat**, or in a profile.
+Choose Manual, Accept edits, Auto or Plan for Claude Code. Codex offers Ask for approval, Approve for me and Full access.
+Set each agent's default in **Settings** › **Chat**. Profile chats keep their profile's mode.
 
 ### Profile
 A saved set of launch settings — provider, model, tools and instructions — you can start a session from.

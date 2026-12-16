@@ -455,6 +455,7 @@ def test_newer_or_corrupt_document_refuses_patch_reset_and_delete(tmp_path: Path
     read_back = service.read()
     assert read_back.document.read_only is True
     assert read_back.document.reason == "newer_version"
+    assert read_back.effective["chat.codex_mode"] == service.codex_mode() == "ask"
     # The raw value is still shown verbatim under "values", but a newer document must never
     # leak into "effective"/"sources" as if it had been applied: sessions (chat_defaults) and
     # the shell (read) must agree on what actually took effect.
@@ -478,6 +479,7 @@ def test_newer_or_corrupt_document_refuses_patch_reset_and_delete(tmp_path: Path
     assert corrupt.document.read_only is True
     assert corrupt.document.reason == "corrupt"
     assert corrupt.document.values is None
+    assert corrupt.effective["chat.codex_mode"] == service.codex_mode() == "ask"
     # A corrupt document never reports a "setting" source: only provider/default.
     assert set(corrupt.sources.values()) <= {"provider", "default"}
 
@@ -2772,7 +2774,9 @@ def test_chat_agent_defaults_are_separate_from_claude_preferences(tmp_path: Path
     store = _store(tmp_path)
     settings = _service(store)
     assert settings.read().effective["chat.default_agent"] == "claude"
+    assert settings.read().effective["chat.codex_mode"] == settings.codex_mode() == "full_access"
     values = {
+        "chat.codex_mode": "auto_review",
         "chat.default_agent": "codex",
         "chat.codex_model": "gpt-b",
         "chat.codex_effort": "high",
@@ -2781,6 +2785,9 @@ def test_chat_agent_defaults_are_separate_from_claude_preferences(tmp_path: Path
     settings.patch(CID_A, 0, values)
     reopened = _service(store)
     assert reopened.chat_defaults().model == "sonnet"
+    assert reopened.codex_mode() == "auto_review"
+    with pytest.raises(SettingsError):
+        reopened.patch(CID_B, 1, {"chat.codex_mode": "acceptEdits"})
     assert values.items() <= reopened.read().effective.items()
     with pytest.raises(SettingsError):
         reopened.patch(

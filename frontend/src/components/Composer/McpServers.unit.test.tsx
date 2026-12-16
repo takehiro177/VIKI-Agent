@@ -778,7 +778,7 @@ test("Codex shows tools, refreshes failed reads and keeps profile actions separa
   const dialog = within(screen.getByRole("dialog"));
   expect(await dialog.findByText(/Send a message to start Codex/)).toBeTruthy();
   fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));
-  expect(await dialog.findByText("Managed by VIKI")).toBeTruthy();
+  expect((await dialog.findAllByText("Profile settings")).length).toBeGreaterThan(0);
   expect(dialog.getByText("Partial tool list")).toBeTruthy();
   expect(dialog.getByText("broken")).toBeTruthy();
   expect(dialog.getByText(/Sign in to this server/)).toBeTruthy();

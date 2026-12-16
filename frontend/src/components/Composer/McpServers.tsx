@@ -108,8 +108,7 @@ const SCOPE_LABEL: Record<string, string> = {
 };
 
 function groupLabel(row: McpServerRow, agent: ChatAgent): string {
-  if (CHAT_CAPABILITIES[agent].mcp === "profile")
-    return row.source === "viki" && row.name === "viki_vault" ? "VIKI" : agentLabel(agent);
+  if (CHAT_CAPABILITIES[agent].mcp === "profile") return agentLabel(agent);
   if (isAppServer(row)) return "Profile";
   if (row.scope === null) return "Other";
   return Object.hasOwn(SCOPE_LABEL, row.scope) ? (SCOPE_LABEL[row.scope] ?? row.scope) : row.scope;
@@ -167,11 +166,7 @@ function ServerRow({
         {botMcpStateText(STATUS_STATE[row.status])}
       </span>
       {profile ? (
-        <span className="mcp-server-managed">
-          {row.source === "viki" && row.name === "viki_vault"
-            ? "Managed by VIKI"
-            : "Profile settings"}
-        </span>
+        <span className="mcp-server-managed">Profile settings</span>
       ) : isAppServer(row) ? (
         <span className="mcp-server-managed">{t("mcp.dialog.managed")}</span>
       ) : (

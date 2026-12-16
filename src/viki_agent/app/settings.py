@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from viki_agent.domain import SETTINGS_VERSION as SETTINGS_VERSION
 from viki_agent.domain import EffectiveSettings, SettingsDocument, SettingSource, SettingSpec
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
+from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.events import CHAT_AGENTS
 from viki_agent.profiles import service as profiles
 from viki_agent.state import Prefs
@@ -186,6 +187,9 @@ KEYS: Mapping[str, SettingSpec] = {
     ),
     "chat.default_mode": _spec(
         "chat.default_mode", "enum", tuple(sorted(PERMISSION_MODES)), None, "next_session", False
+    ),
+    "chat.codex_mode": _spec(
+        "chat.codex_mode", "enum", CODEX_MODES, DEFAULT_CODEX_MODE, "next_session", False
     ),
     "chat.codex_model": _spec(
         "chat.codex_model", "string", None, None, "next_session", False, max_len=128
@@ -1066,6 +1070,14 @@ def _override(values: Mapping[str, object] | None, key: str) -> object | None:
     return _stored_value(key, values[key])
 
 
+def _codex_mode(values: Mapping[str, object] | None, *, read_only: bool) -> str:
+    # An absent setting uses the product default. An unreadable one must not grant full access.
+    if read_only or values is None:
+        return "ask"
+    mode = values.get("chat.codex_mode", DEFAULT_CODEX_MODE)
+    return mode if isinstance(mode, str) and mode in CODEX_MODES else "ask"
+
+
 def _command_id(value: object) -> str:
     if isinstance(value, str) and len(value) == 36:
         try:
@@ -1149,7 +1161,11 @@ class SettingsService:
                 effective[key] = value
                 sources[key] = "provider" if value != getattr(baseline, chat_field) else "default"
                 continue
-            effective[key] = spec.default
+            effective[key] = (
+                _codex_mode(values, read_only=read_only)
+                if key == "chat.codex_mode"
+                else spec.default
+            )
             sources[key] = "default"
         return effective, sources
 
@@ -1468,13 +1484,12 @@ class SettingsService:
         )
 
     def codex_mode(self) -> str:
-        """Only VIKI's explicit chat setting applies outside Claude Code."""
+        """Only a healthy settings document can select unrestricted access."""
         try:
             document = self.import_snapshot()
         except SettingsError:
-            return "default"
-        mode = None if document.read_only else _override(document.values, "chat.default_mode")
-        return mode if isinstance(mode, str) else "default"
+            return "ask"
+        return _codex_mode(document.values, read_only=document.read_only)
 
     def native_chat_model(self, model: str | None) -> str | None:
         """Profiles inherit native defaults; endpoint defaults apply to ordinary chats."""

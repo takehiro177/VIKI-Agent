@@ -425,7 +425,7 @@ import {
 } from "./state/chatAgents";
 import {
   confirmMode,
-  noteMode,
+  reportedMode,
   type SwitchDraft,
   switchBlocked,
   useChatSwitch,
@@ -2855,12 +2855,8 @@ export function App({
   const attemptedForks = useRef(new Set<string>());
   const sendingKeys = useRef(new Set<string>());
   // A draft can become an open session before its first mode is confirmed.
-  const firstModes = useRef(
-    new Map<string, { generation: string | null; mode: string; vault: string | undefined }>(),
-  );
-  const [codexAccessPending, setCodexAccessPending] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const firstModes = useRef(new Map<string, { generation: string | null; mode: string }>());
+  const [modePending, setModePending] = useState<ReadonlySet<string>>(() => new Set());
   // Editor keys whose task split (BotTaskSplit) is still starting its threads: that composer
   // holds Send, as while it submits, until the chain ends, whatever the window shows meanwhile.
   const [splitting, setSplitting] = useState<ReadonlySet<string>>(new Set());
@@ -7403,7 +7399,7 @@ export function App({
       (bindings.get(id) !== "unbound" && !chatUsesCodex(id))
     )
       return refused(t("chat.agent.wait"));
-    if (codexAccessPending.has(id)) return refused(t("codex.access.change_pending"));
+    if (modePending.has(id)) return refused(t("codex.access.change_pending"));
     const place = switchPlace(source);
     const blocked = switchBlocked(source, place);
     if (blocked) return refused(blocked);
@@ -7432,9 +7428,7 @@ export function App({
         text,
         place,
         rootsApi,
-        writableVault: Boolean(
-          writeScope || (activeVault?.persistent && activeVault.policy === "protected"),
-        ),
+        mode: agentDrafts.requestedMode(key, agent),
         current: () => composerTargetMatches(id, id) && !archivingNow.current.has(id),
         ...(CHAT_CAPABILITIES[agent].connectedModels && prestart?.holds(key)
           ? { savePreferences: (targetId: string) => prestart.commit(key, targetId) }
@@ -7460,7 +7454,7 @@ export function App({
 
   function codexSendBlocked(key: string, hasImages: boolean): string | undefined {
     if (!codexWorkspaceReady) return t("codex.send.workspace_unavailable");
-    if (codexAccessPending.has(key)) return t("codex.access.change_pending");
+    if (modePending.has(key)) return t("codex.access.change_pending");
     if (hasImages) return t("codex.send.text_only");
     if (codexAccount.status?.state !== "ready" || codexAccount.status.login_pending)
       return t("codex.send.account_required");
@@ -7484,123 +7478,26 @@ export function App({
   }
 
   function takeDraftMode(key: string, generation: string | null, codex: boolean) {
-    const mode = agentDrafts.modes.get(key);
-    if (mode) {
-      firstModes.current.set(key, {
-        generation,
-        mode,
-        vault: codex ? agentDrafts.vaults.get(key) : undefined,
-      });
-    }
+    const mode = agentDrafts.requestedMode(key, codex ? "codex" : "claude");
+    if (mode) firstModes.current.set(key, { generation, mode });
     agentDrafts.forget(key);
   }
 
-  async function changeChatPermission(
-    key: string,
-    isDraft: boolean,
-    change:
-      | { kind: "vault" | "host"; allow: boolean; mode?: ModeChoice }
-      | { kind: "mode"; mode: ModeChoice },
-  ) {
-    const revoking = change.kind !== "mode" && !change.allow;
-    if ((!revoking && sendingKeys.current.has(key)) || codexAccessPending.has(key)) return;
-    if (isDraft && change.kind === "vault") {
-      agentDrafts.vault(key, change.allow ? activeVault?.workspace_id : undefined);
-      if (change.mode) agentDrafts.mode(key, change.mode);
-      setSendRefusals((current) => ({ ...current, [key]: null }));
-      return;
-    }
-    if (isDraft && change.kind === "mode") {
-      if (change.mode === "plan") agentDrafts.vault(key);
-      agentDrafts.mode(key, change.mode);
-      setSendRefusals((current) => ({ ...current, [key]: null }));
-      return;
-    }
-    setCodexAccessPending((current) => new Set(current).add(key));
+  async function changeChatPermission(key: string, mode: ModeChoice) {
+    if (sendingKeys.current.has(key) || modePending.has(key)) return;
+    setModePending((current) => new Set(current).add(key));
     setSendRefusals((current) => ({ ...current, [key]: null }));
     try {
-      if (isDraft) {
-        if (!allowEditor(key)) return;
-        consumeDraft(key);
-        startCodexChat(key);
-        select(key);
-      }
       const ready = await viki.actions.prepareTarget(key);
-      if (isDraft) {
-        takeDraftMode(key, ready?.generation ?? null, true);
-        const choice = firstModes.current.get(key);
-        // The user chose a protected editing mode and then opted into host review.
-        // Confirm that exact mode and vault before requesting the separate grant.
-        if (
-          choice &&
-          (!ready ||
-            selectionRef.current !== key ||
-            viki.store.getSnapshot().sessions[key]?.generation !== ready.generation ||
-            (choice.vault && choice.vault !== shellStore.getSnapshot().workspaces?.active_id) ||
-            !(await confirmMode(viki, key, choice.mode, !!choice.vault)))
-        ) {
-          setSendRefusals((current) => ({
-            ...current,
-            [key]: t(
-              choice.vault ? "codex.access.vault_write_change_failed" : "chat.agent.mode_failed",
-            ),
-          }));
-          return;
-        }
-      } else if (change.kind !== "host" && change.mode && firstModes.current.has(key)) {
-        // An explicit choice replaces a failed one, including after a reopen.
-        firstModes.current.set(key, {
-          generation: ready?.generation ?? null,
-          mode: change.mode,
-          vault: change.kind === "vault" ? activeVault?.workspace_id : undefined,
-        });
+      if (firstModes.current.has(key)) {
+        // Replace a failed draft choice only on an explicit selection.
+        firstModes.current.set(key, { generation: ready?.generation ?? null, mode });
       }
-      if (change.kind === "host" && change.allow) {
-        const current = viki.store.getSnapshot().sessions[key];
-        const vault = firstModes.current.get(key)?.vault;
-        if (
-          !ready ||
-          selectionRef.current !== key ||
-          !current?.synced ||
-          current.closed ||
-          current.generation !== ready.generation ||
-          !current.codexHostAccess ||
-          (vault && vault !== shellStore.getSnapshot().workspaces?.active_id) ||
-          current.mode === "plan" ||
-          current.codexVaultAccess?.enabled === false
-        ) {
-          setSendRefusals((refusals) => ({
-            ...refusals,
-            [key]: t("codex.access.host_change_failed"),
-          }));
-          return;
-        }
-      }
-      const result = ready
-        ? await (change.kind === "mode"
-            ? viki.actions.setMode(key, change.mode)
-            : change.kind === "vault"
-              ? viki.actions.setVaultEdits(key, change.allow, change.mode)
-              : viki.actions.setHostAccess(key, change.allow))
-        : null;
-      if (result === "applied" && change.kind === "vault" && !change.allow) {
-        firstModes.current.delete(key);
-      } else if (result !== "applied") {
-        setSendRefusals((current) => ({
-          ...current,
-          [key]: t(
-            change.kind === "host"
-              ? change.allow && viki.store.getSnapshot().sessions[key]?.codexVaultAccess?.enabled
-                ? "codex.access.host_partial"
-                : "codex.access.host_change_failed"
-              : change.kind === "mode"
-                ? "chat.agent.mode_failed"
-                : "codex.access.vault_write_change_failed",
-          ),
-        }));
+      if (!ready || (await viki.actions.setMode(key, mode)) !== "applied") {
+        setSendRefusals((current) => ({ ...current, [key]: t("chat.agent.mode_failed") }));
       }
     } finally {
-      setCodexAccessPending((current) => {
+      setModePending((current) => {
         const next = new Set(current);
         next.delete(key);
         return next;
@@ -7726,7 +7623,7 @@ export function App({
     const forkArmed = Boolean(forkArmedFrom) && Boolean(forkEditorId) && key === forkEditorId;
     const steering = Boolean(id) && !forkArmed;
     if (sendingKeys.current.has(key) || (runningComposer && !steering)) return false;
-    if (codexAccessPending.has(key) && firstModes.current.has(key)) {
+    if (modePending.has(key) && firstModes.current.has(key)) {
       setSendRefusal(t("codex.access.change_pending"));
       return false;
     }
@@ -7833,8 +7730,6 @@ export function App({
       const sameGeneration = () =>
         choice?.generation === target.generation &&
         viki.store.getSnapshot().sessions[key]?.generation === target.generation;
-      const sameVault = () =>
-        !choice?.vault || choice.vault === shellStore.getSnapshot().workspaces?.active_id;
       const confirmed = () => {
         const view = viki.store.getSnapshot().sessions[key];
         return (
@@ -7843,22 +7738,15 @@ export function App({
           view?.synced === true &&
           !view.closed &&
           sameGeneration() &&
-          noteMode(view.mode) === choice.mode &&
-          (!choice.vault || (sameVault() && view.codexVaultAccess?.enabled === true))
+          reportedMode(view.mode) === choice.mode
         );
       };
-      const modeFailure = () =>
-        t(choice?.vault ? "codex.access.vault_write_change_failed" : "chat.agent.mode_failed");
       // Only the initial Send may issue the draft's permission request. A retry
       // checks the effective mode again, including immediately before dispatch.
       const requested =
-        !choice ||
-        id !== null ||
-        (sameGeneration() &&
-          sameVault() &&
-          (await confirmMode(viki, key, choice.mode, !!choice.vault)));
+        !choice || id !== null || (sameGeneration() && (await confirmMode(viki, key, choice.mode)));
       if (choice && (!requested || !confirmed())) {
-        setSendRefusal(modeFailure());
+        setSendRefusal(t("chat.agent.mode_failed"));
         return false;
       }
       const receipt = await editors.submit(
@@ -7870,7 +7758,7 @@ export function App({
         choice ? confirmed : undefined,
       );
       if (choice && !receipt && !confirmed()) {
-        setSendRefusal(modeFailure());
+        setSendRefusal(t("chat.agent.mode_failed"));
         return false;
       }
       if (choice && receipt && firstModes.current.get(key) === choice)
@@ -10722,10 +10610,7 @@ export function App({
     // drift apart (merge note).
     const refused = {
       over: REQUEST_OVER,
-      save: approvalSaveFailed(
-        sessionAgent(sid, view, restSnapshot.sessions),
-        Boolean(card.data.vault_edit),
-      ),
+      save: approvalSaveFailed(sessionAgent(sid, view, restSnapshot.sessions)),
       capacity: CAPACITY_FAILED,
     };
     const ownerText = outcome === "unknown" ? UNCERTAIN_RESULT : refusal && refused[refusal];
@@ -12867,15 +12752,7 @@ export function App({
         }
         connectors={
           <ConnectorsTab
-            key={
-              composerCodex
-                ? JSON.stringify([
-                    selectedView?.mode,
-                    selectedView?.codexHostAccess?.root,
-                    selectedView?.codexVaultAccess?.enabled,
-                  ])
-                : undefined
-            }
+            key={composerCodex ? selectedView?.mode : undefined}
             codex={composerCodex && railThreadId === null}
             onInsertSkill={selectedId && skillDraft(selectedId) ? insertSkill : undefined}
             vaultSkills={vaultSkills}
@@ -13346,125 +13223,41 @@ export function App({
   function headerTrail(id: string | null, draftKey: string, tools?: ToolsToggle): ReactNode {
     const binding = id === null ? undefined : bindings.get(id);
     const trailView = id === null ? undefined : appSnapshot.sessions[id];
-    const codex = id === null ? agentDrafts.agent(draftKey) === "codex" : chatUsesCodex(id);
+    const handoff = id === null ? undefined : nextAgents.get(id);
+    const key = handoff?.key ?? id ?? draftKey;
+    const agent = handoff?.agent ?? (id === null ? agentDrafts.agent(key) : chatAgentOf(id));
+    const codex = agent === "codex";
     const place = chatPlace(id ?? draftKey);
-    const inProject = place?.kind === "main" || place?.kind === "worktree";
-    const root = roots.roots.get(id ?? draftKey);
-    const writableVault = writeScope !== null && !inProject && !root;
-    const draft = id === null && mintedRef.current.has(draftKey) && (!codex || codexWorkspaceReady);
-    const trusted = (workspaceId: string) =>
-      codeFolders.some((folder) => folder.workspace_id === workspaceId && shareable(folder));
-    const projectAvailable = root
-      ? [root.workspace_id, ...(root.additional_workspace_ids ?? [])].every(trusted)
-      : false;
-    const projectDraft = draft && inProject && projectAvailable;
-    const vaultPolicy =
-      draft &&
-      !root &&
-      activeVault?.persistent &&
-      activeVault.root_available &&
-      !shellSnapshot.workspaces?.chat_only &&
-      activeVault.bootstrap !== "pending"
-        ? activeVault.policy
-        : null;
-    const vaultAccess = trailView?.codexVaultAccess;
-    const hostAccess = trailView?.codexHostAccess;
-    const protectedVault = Boolean(vaultAccess || vaultPolicy === "protected");
-    const hostOffered = draft
-      ? projectDraft || vaultPolicy === "ordinary" || vaultPolicy === "protected"
-      : hostAccess !== undefined;
-    const controlKey = draft ? draftKey : id;
-    const hostRoot = hostAccess?.root;
-    const vaultEnabled = draft
-      ? Boolean(activeVault && agentDrafts.vaults.get(draftKey) === activeVault.workspace_id)
-      : Boolean(vaultAccess?.enabled);
-    const mode = trailView?.mode;
-    const preference =
-      draft && (!codex || shellSnapshot.settings?.sources["chat.default_mode"] === "setting")
-        ? effectiveSettings?.["chat.default_mode"]
-        : undefined;
-    const choice = mode || (draft && agentDrafts.modes.get(draftKey)) || preference;
-    const selectedMode: ModeChoice =
-      choice === "plan" || choice === "acceptEdits" || choice === "auto" ? choice : "default";
-    const notesMissing =
-      writableVault &&
-      !vaultAccess &&
-      !hostRoot &&
-      !!trailView?.info &&
-      !trailView.info.vault_edits &&
-      trailView.info.mode === "read-only";
-    const editable = protectedVault
-      ? vaultEnabled
-      : Boolean(
-          (inProject && projectAvailable) || writableVault || (!root && mode === "workspace-write"),
-        );
-    const codexAccess = notesMissing
-      ? "vault-edits-unavailable"
-      : editable
-        ? "vault-edits"
-        : "read-only";
-    const codexMode =
-      codex && (!!root || protectedVault || hostOffered || codexAccess === "vault-edits");
+    const draft =
+      !!handoff || (id === null && mintedRef.current.has(key) && (!codex || codexWorkspaceReady));
+    const preference = codex ? agentDrafts.codexMode : effectiveSettings?.["chat.default_mode"];
+    const mode = draft
+      ? (agentDrafts.modes.get(key)?.[agent] ??
+        (typeof preference === "string" ? preference : "default"))
+      : (trailView?.mode ?? "");
     const offline =
       appSnapshot.status !== "open" || (id !== null && (!trailView?.synced || trailView.closed));
-    const pending = codexAccessPending.has(id ?? draftKey);
     const running = trailView?.turns.at(-1)?.status === "running";
-    function hostDisabledReason() {
-      if (offline) return t("codex.access.host_wait");
-      if (pending) return t("codex.access.change_pending");
-      // A running turn or a lost project must not hide the option to revoke.
-      if (hostRoot) return undefined;
-      if (id && nextAgents.has(id)) return t("codex.access.host_handoff");
-      if (selectedMode === "plan") return t("codex.access.host_plan");
-      if (protectedVault && !vaultEnabled) return t("codex.access.host_vault");
-      if (root && !projectAvailable) return t("codex.access.host_trust");
-      if (!root && !sharedWorkspaceIds.every(trusted)) return t("codex.access.host_share");
-      if (!hostOffered) return t("codex.access.host_unavailable");
-      if (running) return t("codex.access.host_running");
-      return undefined;
-    }
     return (
       <HeaderTrail
         running={id === null ? 0 : (runningBySession.get(id) ?? 0)}
         onShowRuns={showRuns}
-        mode={codexMode || (!codex && draft) ? selectedMode : codex ? "" : (mode ?? "")}
-        confirmCurrentMode={id !== null && firstModes.current.has(id)}
+        mode={mode}
+        codex={codex}
+        confirmCurrentMode={firstModes.current.has(key)}
         modeLocked={
-          (binding !== undefined && binding !== "unbound") ||
-          (codexMode && (offline || pending || running || (!!root && !projectAvailable)))
-        }
-        codexAccess={codex ? codexAccess : undefined}
-        codexAccessControl={
-          codexMode && controlKey !== null && (!running || protectedVault || hostOffered)
-            ? {
-                ...(protectedVault
-                  ? {
-                      vault: {
-                        enabled: vaultEnabled,
-                        disabled: offline || pending,
-                        onStop: () =>
-                          void changeChatPermission(controlKey, draft, {
-                            kind: "vault",
-                            allow: false,
-                          }),
-                      },
-                    }
-                  : {}),
-                host: {
-                  root: hostRoot ?? null,
-                  disabledReason: hostDisabledReason(),
-                  onChange: (allow) =>
-                    void changeChatPermission(controlKey, draft, { kind: "host", allow }),
-                },
-              }
-            : undefined
+          (!draft && binding !== undefined && binding !== "unbound") ||
+          (!draft && codex && (offline || running || modePending.has(key))) ||
+          (id !== null && switching.has(id))
         }
         onMode={(mode) => {
-          if (codex && protectedVault && !vaultEnabled && mode !== "plan")
-            void changeChatPermission(id ?? draftKey, draft, { kind: "vault", allow: true, mode });
-          else if (draft || codexMode || (id !== null && firstModes.current.has(id)))
-            void changeChatPermission(id ?? draftKey, draft, { kind: "mode", mode });
-          else if (id !== null) void viki.actions.setMode(id, mode);
+          if (draft) {
+            if (sendingKeys.current.has(id ?? key)) return;
+            agentDrafts.mode(key, agent, mode);
+            setSendRefusals((current) => ({ ...current, [id ?? key]: null }));
+          } else if (id !== null && (codex || firstModes.current.has(id))) {
+            void changeChatPermission(id, mode);
+          } else if (id !== null) void viki.actions.setMode(id, mode);
         }}
         {...(tools ? { tools } : {})}
       >
@@ -13855,7 +13648,7 @@ export function App({
       ? switchBlocked(selectedView, switchPlace(selectedView))
       : undefined;
     const switchBlockedReason = switchingTo
-      ? codexAccessPending.has(key)
+      ? modePending.has(key)
         ? t("codex.access.change_pending")
         : hasImages || excerptParts.length || editor?.text.startsWith("/")
           ? t("chat.agent.text_only")
@@ -14051,20 +13844,6 @@ export function App({
         {switchingTo && (
           <div className="agent-switch-note" role="status">
             {switchBlockedReason ?? tf("chat.agent.next", { agent: agentLabel(switchingTo) })}
-            {!switchBlockedReason &&
-              switchingTo === "codex" &&
-              activeVault?.policy === "protected" &&
-              id &&
-              !roots.roots.has(id) && (
-                <span>
-                  {" "}
-                  The new Codex chat starts with the vault read-only. Select an editing mode there
-                  to allow edits.
-                </span>
-              )}
-            {!switchBlockedReason && switchingTo === "codex" && (
-              <span> {t("codex.access.host_after_switch")}</span>
-            )}
           </div>
         )}
         <SessionMediaComposer

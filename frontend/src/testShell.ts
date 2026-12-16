@@ -143,6 +143,13 @@ const SPECS: Readonly<
     applies: "next_session",
     personal: false,
   },
+  "chat.codex_mode": {
+    kind: "enum",
+    allowed: ["ask", "auto_review", "full_access"],
+    value: "full_access",
+    applies: "next_session",
+    personal: false,
+  },
   "chat.codex_model": {
     kind: "string",
     allowed: null,

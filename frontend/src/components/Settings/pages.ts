@@ -63,6 +63,7 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
   "accessibility.reduce_motion": "appearance",
   "chat.default_mode": "chat",
   "chat.default_agent": "chat",
+  "chat.codex_mode": "chat",
   "chat.codex_model": "chat",
   "chat.codex_effort": "chat",
   "chat.default_effort": "chat",

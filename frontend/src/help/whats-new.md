@@ -4,10 +4,9 @@
 
 - **Review Bot lessons together.** See proposed lessons and facts with their evidence on the Bots page. Apply one or use **Apply all** for the listed additions. Protected and read-only vaults keep new Bot records on this computer, outside the vault.
 
-- **Chat permissions.** Choose Manual, Accept edits, Auto or Plan for Claude Code and Codex. Set the default in Settings › Chat. Codex starts in Manual until you choose a default.
+- **Codex permissions.** New chats start with Full access, even in protected and read-only vaults. Choose Ask for approval or Approve for me to use a sandbox. Set each agent’s default separately in Settings › Chat.
 - **Switch agents.** Continue a conversation in the same trusted projects and worktrees. You can change agents while drafting your first message.
 - **Follow up while Codex works.** Use Steer to send another instruction. If Codex cannot take it, the text stays in the message box.
-- **Review file changes.** Check each proposed change in Manual. Choosing a mode leaves protected vault access off until you allow edits.
 - **Connectors.** Search Codex skills by name and description, see their source and check which servers have connected.
 
 ## VIKI Agent 0.2.0

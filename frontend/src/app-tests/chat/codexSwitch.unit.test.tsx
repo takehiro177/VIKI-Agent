@@ -223,7 +223,7 @@ test("a continuation waits for its project and keeps its worktree on a partial l
   );
   fireEvent.click(await screen.findByText("Project chat", { selector: "span" }));
   act(() => {
-    socket.receive({ ...syncedCodex(), data: { ...syncedCodex().data, mode: "acceptEdits" } });
+    socket.receive({ ...syncedCodex(), data: { ...syncedCodex().data, mode: "ask" } });
     socket.receive(frame(1, "user.message", { text: "Review", command: "", at: "" }));
     socket.receive(frame(2, "text.done", { block_id: "reply", text: "Ready" }));
     socket.receive(
@@ -603,7 +603,7 @@ test.each([
           provider,
           model: claude ? "sonnet" : "gpt-a",
           models: claude ? [{ value: "sonnet", label: "Sonnet", description: "" }] : MODELS,
-          mode: "default",
+          mode: claude ? "default" : "full_access",
           effort: "low",
           commands: claude
             ? [{ name: "review", description: "Review here", argument_hint: "", skill: true }]
