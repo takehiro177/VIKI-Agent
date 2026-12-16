@@ -278,7 +278,7 @@ test("a held Claude account goes with the held model in the one save", async () 
     await result.current.commit("k1");
   });
   expect(save).toHaveBeenCalledExactlyOnceWith("k1", { model: "opus", claude_account: ACCOUNT });
-  expect(result.current.account).toBe("");
+  expect(result.current.account).toBe(ACCOUNT); // App has not consumed this draft yet.
 });
 
 test("an account is held before any read lands, and letting go of it holds nothing", async () => {
@@ -300,25 +300,118 @@ test("an account is held before any read lands, and letting go of it holds nothi
   expect(save).not.toHaveBeenCalled();
 });
 
-test("a commit failure drops the pick, reports false, and reads again", async () => {
+test("a failed save keeps the draft's picks through a refresh and an explicit retry", async () => {
   const { api, get, save } = fakeApi();
   get.mockResolvedValue({ model: "sonnet", effort: "high" });
-  save.mockRejectedValue(new Error("unavailable"));
+  save.mockRejectedValueOnce(new Error("unavailable"));
+  save.mockResolvedValueOnce({ model: "opus", effort: "max" });
   const models = vi.fn(async () => MODELS);
   const { result } = renderHook(() =>
     usePrestartChip({ api, models, chatKey: "k1", enabled: true, refreshKey: null }),
   );
   await flush();
   act(() => result.current.hold("model", "opus"));
+  act(() => result.current.hold("account", ACCOUNT));
+  act(() => result.current.hold("effort", "max"));
   let outcome: boolean | undefined;
   await act(async () => {
     outcome = await result.current.commit("k1");
   });
   expect(outcome).toBe(false);
-  expect(result.current.holds("k1")).toBe(false);
+  expect(result.current.holds("k1")).toBe(true);
   await flush();
   expect(get).toHaveBeenCalledTimes(2); // refresh() re-read
-  expect(result.current.chip?.model).toBe("sonnet"); // unmoved: the dropped pick, re-read
+  expect(result.current.chip).toMatchObject({ model: "opus", effort: "max" });
+  expect(result.current.account).toBe(ACCOUNT);
+  const changes = { model: "opus", effort: "max", claude_account: ACCOUNT };
+  expect(save).toHaveBeenCalledExactlyOnceWith("k1", changes);
+  await act(async () => {
+    outcome = await result.current.commit("k1");
+  });
+  expect(outcome).toBe(true);
+  expect(save).toHaveBeenNthCalledWith(2, "k1", changes);
+  expect(result.current.account).toBe(ACCOUNT);
+});
+
+test("a late save cannot open on an account the user changed while waiting", async () => {
+  const { api, get, save } = fakeApi();
+  const prefs = { model: "sonnet", effort: "high" };
+  const saved = deferred<ChatPrefs>();
+  get.mockResolvedValue(prefs);
+  save.mockReturnValueOnce(saved.promise).mockResolvedValueOnce(prefs);
+  const { result } = renderHook(() =>
+    usePrestartChip({ api, models: undefined, chatKey: "k1", enabled: true, refreshKey: null }),
+  );
+  await flush();
+  act(() => result.current.hold("account", ACCOUNT));
+  const pending = result.current.commit("k1");
+  act(() => result.current.hold("account", ""));
+  act(() => result.current.hold("effort", "max"));
+  saved.resolve(prefs);
+  expect(await pending).toBe(false);
+  expect(result.current.account).toBe("");
+  await act(async () => {
+    expect(await result.current.commit("k1")).toBe(true);
+  });
+  expect(save).toHaveBeenNthCalledWith(2, "k1", { claude_account: "inherit", effort: "max" });
+});
+
+test.each(["received", "lost"])(
+  "returning to the original model and effort during a save rewrites both after a %s reply",
+  async (response) => {
+    const { api, get, save } = fakeApi();
+    const initial = { model: "sonnet", effort: "high" };
+    const sent = { model: "opus", effort: "max" };
+    const saved = deferred<ChatPrefs>();
+    get.mockResolvedValueOnce(initial).mockResolvedValue(sent);
+    save.mockReturnValueOnce(saved.promise).mockResolvedValueOnce(initial);
+    const { result } = renderHook(() =>
+      usePrestartChip({ api, models: undefined, chatKey: "k1", enabled: true, refreshKey: null }),
+    );
+    await flush();
+    act(() => result.current.hold("model", sent.model));
+    act(() => result.current.hold("effort", sent.effort));
+    const pending = result.current.commit("k1");
+    act(() => result.current.hold("model", initial.model));
+    act(() => result.current.hold("effort", initial.effort));
+    await act(async () => {
+      if (response === "received") saved.resolve(sent);
+      else saved.reject(new Error("unavailable"));
+      expect(await pending).toBe(false);
+    });
+    expect(save).toHaveBeenCalledExactlyOnceWith("k1", sent);
+    expect(result.current.chip).toMatchObject(initial);
+    expect(result.current.preview("k1")).toEqual({ model: initial.model });
+    expect(result.current.holds("k1")).toBe(true);
+    await act(async () => {
+      expect(await result.current.commit("k1")).toBe(true);
+    });
+    expect(save).toHaveBeenNthCalledWith(2, "k1", initial);
+  },
+);
+
+test("a late save for a continuation leaves the new choice for the next destination", async () => {
+  const { api, get, save } = fakeApi();
+  const saved = deferred<ChatPrefs>();
+  const initial = { model: "sonnet", effort: "high" };
+  get.mockResolvedValue(initial);
+  save.mockReturnValueOnce(saved.promise).mockResolvedValueOnce({ ...initial, effort: "max" });
+  const { result } = renderHook(() =>
+    usePrestartChip({ api, models: undefined, chatKey: "k1", enabled: true, refreshKey: null }),
+  );
+  await flush();
+  act(() => result.current.hold("model", "opus"));
+  const pending = result.current.commit("k1", "first");
+  act(() => result.current.hold("model", "sonnet"));
+  act(() => result.current.hold("effort", "max"));
+  saved.resolve({ model: "opus", effort: "high" });
+  expect(await pending).toBe(false);
+  expect(result.current.chip).toMatchObject({ model: "sonnet", effort: "max" });
+  expect(await result.current.commit("k1", "retry")).toBe(true);
+  expect(save.mock.calls).toEqual([
+    ["first", { model: "opus" }],
+    ["retry", { effort: "max" }],
+  ]);
 });
 
 test("commit with nothing held saves nothing and reports true", async () => {
@@ -335,6 +428,29 @@ test("commit with nothing held saves nothing and reports true", async () => {
   });
   expect(outcome).toBe(true);
   expect(save).not.toHaveBeenCalled();
+});
+
+test("a save finishing for a previous editor cannot hide the active editor's model", async () => {
+  const { api, get, save } = fakeApi();
+  const first = deferred<ChatPrefs>();
+  get.mockResolvedValueOnce({ model: "sonnet", effort: "high" });
+  get.mockResolvedValueOnce({ model: "opus", effort: "low" });
+  save.mockReturnValue(first.promise);
+  const { result, rerender } = renderHook(
+    (chatKey: string) =>
+      usePrestartChip({ api, models: undefined, chatKey, enabled: true, refreshKey: null }),
+    { initialProps: "k1" },
+  );
+  await flush();
+  act(() => result.current.hold("effort", "max"));
+  const pending = result.current.commit("k1");
+  rerender("k2");
+  await flush();
+  await act(async () => {
+    first.resolve({ model: "sonnet", effort: "max" });
+    await pending;
+  });
+  expect(result.current.chip).toMatchObject({ model: "opus", effort: "low" });
 });
 
 test("a key change ignores the old key's late answer", async () => {

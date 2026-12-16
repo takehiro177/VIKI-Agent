@@ -11,7 +11,7 @@ pages travel outside it (`HistoryPage`).
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, get_args
 
 from viki_agent.conversations.artifacts import ArtifactResult, ArtifactStart
 from viki_agent.turn_input import Attachment
@@ -20,6 +20,7 @@ VERSION = 2
 
 TurnStatus = Literal["success", "cancelled", "error"]
 AgentProvider = Literal["claude", "codex"]
+CHAT_AGENTS: tuple[AgentProvider, ...] = get_args(AgentProvider)
 # A Bot-owned session's part: the Bot's own chat, a chat opened with it, or anything else it owns.
 BotRole = Literal["main", "chat", "run"]
 ErrorCode = Literal[
@@ -414,12 +415,10 @@ class ToolStarted(Event):
     row: ToolRow
     parent_id: str = ""  # the Agent tool_use id when a subagent runs this tool
     artifact: ArtifactStart | None = None
+    command: str | None = None  # bounded source, separate from the one-line display label
 
     def data(self) -> dict[str, Any]:
-        data = asdict(self)
-        if self.artifact is None:
-            data.pop("artifact")
-        return data
+        return {key: value for key, value in asdict(self).items() if value is not None}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -431,12 +430,13 @@ class ToolDone(Event):
     preview: str  # ≤2 KB and ≤40 lines of the result, as text
     tail: str = ""  # replaces the row's tail once the result is known, e.g. "→ exit 2"
     artifact: ArtifactResult | None = None
+    # A provider can supply authoritative action metadata only at completion.
+    tool: str | None = None
+    row: ToolRow | None = None
+    command: str | None = None
 
     def data(self) -> dict[str, Any]:
-        data = asdict(self)
-        if self.artifact is None:
-            data.pop("artifact")
-        return data
+        return {key: value for key, value in asdict(self).items() if value is not None}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -770,7 +770,7 @@ CLIENT_MESSAGES: dict[str, tuple[str, ...]] = {
     ),
     "session.set_model": ("session_id", "generation", "command_id", "model"),
     "session.set_effort": ("session_id", "generation", "command_id", "effort"),
-    "session.set_vault_edits": ("session_id", "generation", "command_id", "allow"),
+    "session.set_vault_edits": ("session_id", "generation", "command_id", "allow", "?mode"),
     "session.set_host_access": ("session_id", "generation", "command_id", "allow"),
     "session.set_mode": ("session_id", "generation", "command_id", "mode"),
     "session.close": ("session_id", "generation", "command_id", "?turn_id"),

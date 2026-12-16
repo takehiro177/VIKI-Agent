@@ -22,13 +22,15 @@ Choose the new agent's model and effort before sending the follow-up. A continua
 
 If Codex takes more than five seconds to return chat titles, the sidebar lists those conversations as **Codex chat**. You can still select one to open it.
 
-Open **Connectors** to see this chat's MCP servers and skills. Expand a server to inspect its tools. Codex reports the inventory for the active thread and folder.
+Select **MCP** on the chat bar or **MCP settings** in **Connectors** to open **MCP servers**. You can check setup before sending a message. After the agent starts, search by server or tool name and expand a connected server to inspect its tools. Claude Code offers switches for the current folder. Codex reads the active thread and uses VIKI Agent's separate Codex profile for setup.
+
+In **Work**, check **Branch**, **Changes** and **Pull request** for the current project. In a vault chat, **Project and checkout** lets you inspect available shared projects and worktrees when you have more than one choice. Selecting a checkout here leaves the chat's folder and permissions unchanged.
 
 ## Send, steer and stop
 
 Type a message and press `Enter`. Press `Shift`+`Enter` for a new line or `↑` in an empty box to recall your last message. Both agents accept text and reviewed vault excerpts. In a Claude Code chat, type `/` to choose a command or skill, or paste or drop an image onto the chat bar.
 
-Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, press **Steer** or Enter to send text to the running reply. Select **MCP** to open **Connectors**, then use **Browse Skills** to search enabled skills by name, description or source. After an error, a stop or a restart, check **Send history** before sending again.
+Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, press **Steer** or Enter to send text to the running reply. In **Connectors**, use **Browse Skills** to search enabled skills by name, description or source. **Insert into draft** adds a Codex skill mention without sending the message. After an error, a stop or a restart, check **Send history** before sending again.
 
 Open the search button in the chat header and expand **Send history** to check delivery or recover the message text. Restoring text opens it in a new message box.
 
@@ -42,11 +44,18 @@ Choose the chat's permission mode in the header, even before you send the first 
 
 Codex shows **Thinking** during a reasoning step and keeps an expandable **Thought** when Codex supplies a summary. Its tool rows identify reads, file listings, and searches when Codex recognizes the command. Expand a finished row to see the command and available output, the changed paths and diff, or the MCP result.
 
-A protected vault starts with edits off in each new Codex chat. To allow edits, open the mode menu in the top right and select **Allow vault edits**. Clear **Allow vault edits** to stop a running turn and prevent further edits in this chat. A chat with access turned off keeps that choice when you reopen it. Changing modes alone keeps access off.
+If VIKI cannot confirm the first mode, choose it again in the header before sending.
+
+**Vault read-only** means Codex has no permission to change this protected vault. Choose **Manual**, **Accept edits** or **Auto** in the mode menu to authorize that mode for this vault and shared projects. A saved default alone leaves the vault read-only. **Stop vault edits** revokes access and stops a running turn. Changes to separately shared projects can still be reviewed individually. **Plan** disables all edits.
+
+To use an existing Claude Code skill in a Codex vault chat, open **Connectors** and expand
+**Vault skills by path**. Choose **Use by path** to add the file's path to your draft.
+Check the message before sending. This leaves the file and Codex's native skill list unchanged.
+Only skills in this vault appear here. Personal skills and project chats are excluded.
 
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, review the save, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 
-In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. The status bar shows the five-hour and weekly percentages used and the local reset times that each agent reports.
+In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. In Codex, select the ring to open **Context**. Claude Code also reports a breakdown of token use. The status bar shows the five-hour and weekly percentages used and the local reset times that each agent reports.
 
 ## Reply actions
 
@@ -62,7 +71,9 @@ A file opens as a tab in the same strip, and it splits and moves like any tab. O
 
 ## Terminals
 
-The terminal button beside **New session** opens a menu with **Shell**, each coding agent VIKI Agent finds installed, **More agents** (agents it did not find, with a link to get each) and **Run in**, which picks the main checkout or a worktree of a trusted project. Without a trusted project the menu says to add one in Projects. Each agent shows its own icon, from its maker's site. A terminal tab shows a state mark: **Working**, **Needs input**, **Ready** or **Ended**. VIKI Agent keeps at most 16 terminals, ended ones included; at the limit, end or close one first. **End terminal** in a tab's menu, or in the row's menu in **Live now**, stops it. **Open terminal** in a worktree's **⋯ More** menu on its page starts a **Shell** tab there.
+The terminal button beside **New session** opens a menu with **Shell**, each coding agent VIKI Agent finds installed, **More agents** (agents it did not find, with a link to get each) and **Run in**, which picks the active vault, a trusted project or a ready worktree. To use GitHub Copilot CLI with VIKI, choose your active vault under **Run in** and select **GitHub Copilot CLI**. The terminal opens at the vault root, where Copilot can read `AGENTS.md` if present. Ordinary and protected vaults are eligible. Read-only vaults and Chat only are excluded. Shells and agents run with your account permissions and can edit files outside chat approval controls.
+
+Each agent shows its own icon, from its maker's site. A terminal tab shows a state mark: **Working**, **Needs input**, **Ready** or **Ended**. VIKI Agent keeps at most 16 terminals, ended ones included; at the limit, end or close one first. **End terminal** in a tab's menu, or in the row's menu in **Live now**, stops it. **Open terminal** in a worktree's **⋯ More** menu on its page starts a **Shell** tab there.
 
 ## Find a past chat
 
@@ -90,4 +101,4 @@ In the right sidebar's **Home** tab, **Between chats** starts folded and reads n
 
 ## Good to know
 
-When you close the last window, a turn that is still running may finish first, for up to five minutes. In a Claude Code chat, the chat bar's **MCP** button opens **MCP servers**. The right sidebar's **Connectors** tab lists that chat's servers and their state. A Bot's chat follows the Bot's own switches. **Change in Bot settings** opens those switches.
+When you close the last window, a turn that is still running may finish first, for up to five minutes. A Bot's chat follows the Bot's own switches. **Change in Bot settings** opens those switches.

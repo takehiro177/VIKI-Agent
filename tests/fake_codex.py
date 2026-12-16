@@ -1,4 +1,4 @@
-"""Script one ordinary vault chat over stdio. Only VIKI's MCP endpoint edits notes."""
+"""Script a scratch vault chat over stdio. Commands are reviewed but never executed."""
 
 from __future__ import annotations
 
@@ -17,6 +17,15 @@ TOKEN = "CODEX_VIKI_VAULT_TOKEN"
 ROOT = Path.cwd().parent
 ROUTE = "/api/codex/vault-mcp"
 HISTORY = Path("synthetic-turns.jsonl")
+HOST_POLICY = {
+    "granular": {
+        "sandbox_approval": True,
+        "rules": True,
+        "skill_approval": False,
+        "request_permissions": False,
+        "mcp_elicitations": False,
+    }
+}
 EDITS = {
     "Create the agenda": (None, "# Agenda\n\nMeet on Monday.\n"),
     "Move to Tuesday": ("Monday", "Tuesday"),
@@ -45,7 +54,43 @@ def mcp(method: str, **params: object) -> Frame:
 
 def open_thread(params: Frame) -> Frame:
     assert params["cwd"] == str(ROOT / "workspaces" / "vault")
-    assert params["sandbox"] == "read-only" and params["approvalPolicy"] == "never"
+    # An ordinary vault with a shared project still has a read-only shell.
+    # Only the named scratch repository may get the reviewed patch path.
+    guidance = params["developerInstructions"]
+    shared = "Additional trusted folders" in guidance
+    if params["sandbox"] == "workspace-write":
+        # The protected-vault test explicitly enables edits and shares one
+        # scratch project. It must never get the ordinary note capability.
+        assert shared and TOKEN not in os.environ and "mcp_servers" not in params["config"]
+        assert "Plan mode" not in guidance
+        assert params["config"]["sandbox_workspace_write"] == {
+            "writable_roots": [str(ROOT / "code")],
+            "network_access": False,
+            "exclude_tmpdir_env_var": True,
+            "exclude_slash_tmp": True,
+        }
+        assert params["approvalsReviewer"] == "user"
+        assert params["approvalPolicy"] in ("never", HOST_POLICY)
+        return {
+            "thread": {"id": THREAD, "cwd": params["cwd"]},
+            "cwd": params["cwd"],
+            "model": "gpt-x",
+            "sandbox": {
+                "type": "workspaceWrite",
+                "writableRoots": [str(ROOT / "code")],
+                "networkAccess": False,
+                "excludeTmpdirEnvVar": True,
+                "excludeSlashTmp": True,
+            },
+            "approvalPolicy": params["approvalPolicy"],
+            "approvalsReviewer": "user",
+        }
+    policy = "on-request" if shared and "Plan mode" not in guidance else "never"
+    if shared:
+        assert json.dumps([str(ROOT / "code")]) in guidance
+        assert params["config"]["sandbox_workspace_write"]["writable_roots"] == []
+    assert params["sandbox"] == "read-only" and params["approvalPolicy"] == policy
+    assert params["approvalsReviewer"] == "user"
     servers = params["config"].get("mcp_servers", {})
     if TOKEN in os.environ:
         server = servers["viki_vault"]
@@ -60,7 +105,8 @@ def open_thread(params: Frame) -> Frame:
         "cwd": params["cwd"],
         "model": "gpt-x",
         "sandbox": {"type": "readOnly", "networkAccess": False},
-        "approvalPolicy": "never",
+        "approvalPolicy": policy,
+        "approvalsReviewer": "user",
     }
 
 
@@ -70,7 +116,35 @@ def turn(request: Frame, params: Frame) -> None:
     send(method="turn/started", params={"threadId": THREAD, "turn": {"id": turn_id}})
     send(id=request["id"], result={"turn": {"id": turn_id}})
     prompt = params["input"][0]["text"]
-    if prompt == "Check my first message":
+    if prompt in ("Review publishing", "Try after revocation"):
+        assert params["approvalPolicy"] == (
+            HOST_POLICY if prompt == "Review publishing" else "never"
+        )
+        assert params["sandboxPolicy"]["networkAccess"] is False
+        assert params["sandboxPolicy"]["writableRoots"] == [str(ROOT / "code")]
+        req = str(uuid.uuid4())
+        send(
+            id=req,
+            method="item/commandExecution/requestApproval",
+            params={
+                "threadId": THREAD,
+                "turnId": turn_id,
+                "itemId": "publish",
+                "command": "git push origin review-feature",
+                "cwd": str(ROOT / "code"),
+                "availableDecisions": ["accept", "decline"],
+            },
+        )
+        for line in sys.stdin:
+            response = json.loads(line)
+            if response.get("id") == req:
+                text = "Synthetic command decision " + response["result"]["decision"]
+                break
+            if "id" in response:
+                send(id=response["id"], error={"code": -32601, "message": "Unknown method"})
+        else:
+            return
+    elif prompt == "Check my first message":
         text = f"First turn used {params.get('model')} at {params.get('effort')} effort."
     elif prompt == "Wait for a follow-up":
         # Wait on the protocol, never a timer. Inventory reads can arrive mid-turn.

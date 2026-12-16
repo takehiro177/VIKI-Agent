@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
+from viki_agent.api_json import unique_object
 from viki_agent.llm.connections import ApiMode, ConnectionError
 
 
@@ -345,9 +346,15 @@ class ReplyStream:
             self.response_cursor = index + 1
 
     def accept(self, row: dict[str, Any]) -> Iterator[bytes]:
+        if "error" in row and row["error"] is not None:
+            raise ConnectionError("upstream_failed")
         if self.mode == "responses":
+            if self.complete:
+                raise ConnectionError("invalid_response")
             kind = row.get("type")
             index = row.get("output_index", self.response_cursor)
+            if type(index) is not int or index < 0:
+                raise ConnectionError("invalid_response")
             if kind in ("response.output_text.delta", "response.refusal.delta"):
                 item = self.response_items.setdefault(index, {"type": "message", "text": []})
                 item["text"].append(row.get("delta") or "")
@@ -363,6 +370,11 @@ class ReplyStream:
                             "arguments": [],
                         },
                     )
+                    if any(
+                        key in item and item[key] != expected
+                        for key, expected in (("call_id", call["id"]), ("name", call["name"][0]))
+                    ):
+                        raise ConnectionError("invalid_response")
                     if "arguments" in item:
                         call["arguments"] = [item["arguments"]]
                     self.response_items[index] = {"type": "function_call"}
@@ -397,15 +409,28 @@ class ReplyStream:
         choices = row.get("choices", [])
         if not choices:
             return
+        # Usage-only frames may follow the finish reason. A second choice must not
+        # extend a command whose original completion already ended.
+        if self.complete or not isinstance(choices, list) or len(choices) != 1:
+            raise ConnectionError("invalid_response")
         choice = choices[0]
+        if choice.get("index", 0) != 0:
+            raise ConnectionError("invalid_response")
         delta = choice.get("delta") or {}
         if delta.get("reasoning_content"):
             self.thinking.append(delta["reasoning_content"])
         yield from self._text(delta.get("content") or delta.get("refusal"))
-        for item in delta.get("tool_calls", []):
+        calls = delta.get("tool_calls")
+        if calls is not None and not isinstance(calls, list):
+            raise ConnectionError("invalid_response")
+        for item in calls or []:
             index = item["index"]
+            if type(index) is not int or index < 0:
+                raise ConnectionError("invalid_response")
             call = self.calls.setdefault(index, {"id": "", "name": [], "arguments": []})
             if item.get("id"):
+                if call["id"] and call["id"] != item["id"]:
+                    raise ConnectionError("invalid_response")
                 call["id"] = item["id"]
             function = item.get("function") or {}
             if function.get("name"):
@@ -417,6 +442,8 @@ class ReplyStream:
             self.complete = True
             if reason == "length":
                 self.reason = "max_tokens"
+            elif reason in ("tool_calls", "function_call") and not self.calls:
+                raise ConnectionError("invalid_response")
             elif reason not in ("stop", "tool_calls", "function_call"):
                 raise ConnectionError("upstream_failed")
 
@@ -424,15 +451,19 @@ class ReplyStream:
         if not self.complete or self.reason == "max_tokens" and self.calls:
             raise ConnectionError("incomplete_response")
         validated = {}
+        seen: set[str] = set()
         for index, call in self.calls.items():
-            if not isinstance(call["id"], str) or not call["id"]:
+            if not isinstance(call["id"], str) or not call["id"].strip() or call["id"] in seen:
                 raise ConnectionError("invalid_response")
+            seen.add(call["id"])
             try:
                 name = "".join(call["name"])
-                arguments = json.loads("".join(call["arguments"]) or "{}")
-            except ValueError, TypeError:
+                arguments = json.loads(
+                    "".join(call["arguments"]) or "{}", object_pairs_hook=unique_object
+                )
+            except ValueError, TypeError, RecursionError:
                 raise ConnectionError("invalid_response") from None
-            if not name or not isinstance(arguments, dict):
+            if not name.strip() or not isinstance(arguments, dict):
                 raise ConnectionError("invalid_response")
             validated[index] = {"id": call["id"], "name": name, "input": arguments}
         if self.mode == "responses":

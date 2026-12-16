@@ -1,12 +1,13 @@
 /** Exercise the real account, session, approval and publication routes against scripted stdio. */
 // @ts-expect-error The harness's node.d.ts covers only server.ts.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 // @ts-expect-error The harness's node.d.ts covers only server.ts.
 import { join } from "node:path";
 import type { Browser } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { appUrl, launchEdge, openApp, send } from "../../harness";
 import { type Server, startServer } from "../../server";
+import { navigateSidebar } from "../../sidebar-navigation";
 
 let browser: Browser;
 let server: Server;
@@ -52,6 +53,13 @@ test("New session keeps unsent tabs and sends the first turn with the chosen mod
     await pick("gpt-x");
     await pick("high");
     await message.fill("Check my first message");
+    const mcp = page.getByRole("button", { name: "MCP servers", exact: true });
+    await mcp.click();
+    const dialog = page.getByRole("dialog", { name: "MCP servers" });
+    await dialog.getByText(/Send a message to start Codex/).waitFor();
+    expect(await dialog.getByRole("button", { name: "Refresh" }).isDisabled()).toBe(true);
+    await page.keyboard.press("Escape");
+    expect(await message.inputValue()).toBe("Check my first message");
     await page.keyboard.press("Alt+n");
     await tab("Draft 3").waitFor();
     expect(await message.inputValue()).toBe("");
@@ -76,6 +84,33 @@ test("New session keeps unsent tabs and sends the first turn with the chosen mod
     await page.locator(".reply").filter({ hasText: "Never edit or overwrite" }).waitFor();
     await tab("Draft 3").click();
     expect(await message.inputValue()).toBe("");
+  } finally {
+    await page.close();
+  }
+});
+
+test("Codex adds a skill from the current vault by path without sending it", async () => {
+  const skill = join(server.scratch, "workspaces", "vault", ".claude", "skills", "scope-review");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(
+    join(skill, "SKILL.md"),
+    "---\nname: scope-review\ndescription: Review adjacent actions\n---\n\nFixture instructions.\n",
+    "utf-8",
+  );
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  try {
+    await page.getByRole("button", { name: "Agent: Claude Code" }).click();
+    await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await message.fill("Check the release.");
+    await page.getByRole("tab", { name: "Connectors" }).click();
+    await page.getByText("Vault skills by path", { exact: true }).click();
+    await page.getByRole("button", { name: "Use scope-review by path" }).click();
+    expect((await message.inputValue()).trim()).toBe(
+      "Check the release. Use the skill at .claude/skills/scope-review/SKILL.md for this task.",
+    );
+    expect(await message.evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(await page.locator(".user-turn").count()).toBe(0);
   } finally {
     await page.close();
   }
@@ -266,4 +301,40 @@ test("both continuations send the next message with the earlier exchange", async
     expect(await page.locator(".user-turn").innerText()).toContain(message);
   }
   await page.close();
+});
+
+test("Providers and Chat share a Codex default that survives reload and reaches the first turn", async () => {
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  const select = (name: string) => page.getByRole("combobox", { name, exact: true });
+  const change = async (name: string, value: string) => {
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/v2/settings") &&
+        response.request().method() === "PATCH" &&
+        response.request().postData()?.includes(value) === true,
+    );
+    await select(name).selectOption(value);
+    expect((await saved).status()).toBe(200);
+  };
+  try {
+    await page.keyboard.press("ControlOrMeta+Comma");
+    await page.getByRole("tab", { name: "Providers", exact: true }).click();
+    await change("Default chat agent", "codex");
+    await page.getByRole("tab", { name: "Chat", exact: true }).click();
+    await expect.poll(() => select("Default chat agent").inputValue()).toBe("codex");
+    await change("Codex model", "gpt-x");
+    await change("Codex effort", "high");
+    await page.reload();
+    await page.waitForSelector('[data-app-ready="true"]');
+    await navigateSidebar(page, "Chat");
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("button", { name: "Agent: Codex" }).waitFor();
+    await send(page, "Check my first message");
+    await page
+      .locator(".reply .md")
+      .filter({ hasText: "First turn used gpt-x at high effort." })
+      .waitFor();
+  } finally {
+    await page.close();
+  }
 });

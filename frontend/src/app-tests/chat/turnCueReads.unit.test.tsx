@@ -7,7 +7,7 @@ import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { ContextApi, ContextReport } from "../../clients/conversations/contextApi";
 import type { LimitsApi } from "../../clients/conversations/limitsApi";
-import type { Envelope, EventMap } from "../../protocol";
+import type { AgentProvider, Envelope, EventMap } from "../../protocol";
 import { serializeLayout } from "../../state/paneFormat";
 import { openTab, singlePane } from "../../state/panes";
 import { PANES_STORAGE_KEY } from "../../state/usePanes";
@@ -85,7 +85,7 @@ const report: ContextReport = {
   hidden: { categories: 0, memory_files: 0, mcp_servers: 0, skills: 0, agents: 0 },
 };
 
-async function mount() {
+async function mount(provider: AgentProvider = "claude") {
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(openTab(singlePane(), CHAT)));
   const fake = fakeViki();
   const get = vi.fn<ContextApi["get"]>(async () => report);
@@ -96,7 +96,7 @@ async function mount() {
         viki={fake.viki}
         rest={fakeRest({
           sessions: [
-            sessionRow({ session_id: CHAT, title: "Chat one" }),
+            sessionRow({ session_id: CHAT, title: "Chat one", provider }),
             sessionRow({ session_id: OTHER, title: "Chat two" }),
           ],
         })}
@@ -111,6 +111,30 @@ async function mount() {
   await settled();
   return { ...fake, get, limits };
 }
+
+test("a Codex chat keeps its own history notice and opens Context without querying Claude", async () => {
+  const app = await mount("codex");
+  act(() => {
+    app.socket.receive({
+      v: 2,
+      generation: GENERATION,
+      request_id: "",
+      type: "history.page",
+      session_id: CHAT,
+      seq: 1,
+      data: { events: [], next_before_uuid: null, error: "transcript_missing" },
+    });
+    app.socket.receive(frame(2, "context.updated", { context_percent: 18 }));
+  });
+  expect(await screen.findByText(/Codex may have deleted it or moved it/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Context window: 18% used" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Context" }));
+  expect(dialog.getByText(/Codex reports 18%/)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Open Context & loadout" }));
+  expect(await screen.findByRole("heading", { name: "Context & loadout" })).toBeTruthy();
+  expect(screen.getByText(/Codex reports 18%/)).toBeTruthy();
+  expect(app.get).not.toHaveBeenCalled();
+});
 
 test("the context page updates when a reply lands and the hidden plan meter stays idle", async () => {
   const app = await mount();

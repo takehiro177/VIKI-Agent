@@ -274,7 +274,7 @@ test("an active, open skill proposal offers approve, edit and reject, all enable
     {
       action: "approve",
       label: "Approve",
-      hint: "Opens a draft asking VIKI to apply this skill",
+      hint: "Opens a Claude Code draft to apply this skill.",
       note: null,
       enabled: true,
     },

@@ -245,9 +245,14 @@ test("a reopened Codex chat shows its own context, tools and Stop without using 
   expect(screen.getByText("Read sample.md")).toBeTruthy();
 
   act(() => socket.receive(frame(sessionId, 3, "context.updated", { context_percent: 0 })));
-  const meter = within(composerActions()).getByRole("img", { name: "Context window: 0% used" });
+  const meter = within(composerActions()).getByRole("button", { name: "Context window: 0% used" });
   expect(meter.title).toContain("Last reported by Codex");
+  fireEvent.click(meter);
+  const dialog = screen.getByRole("dialog", { name: "Context" });
+  expect(dialog.textContent).toContain("Codex reports 0% of the context window used.");
   expect(get).not.toHaveBeenCalled();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(document.activeElement).toBe(meter);
 
   fireEvent.click(within(composerActions()).getByRole("button", { name: "Stop" }));
   expect(socket.sent).toContainEqual(
@@ -270,7 +275,7 @@ test("a reopened Codex chat shows its own context, tools and Stop without using 
   );
   expect(within(composerActions()).queryByRole("button", { name: "Stop" })).toBeNull();
   expect(
-    within(composerActions()).getByRole("img", { name: "Context window: 0% used" }),
+    within(composerActions()).getByRole("button", { name: "Context window: 0% used" }),
   ).toBeTruthy();
   viki.client.close();
 });

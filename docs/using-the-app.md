@@ -72,13 +72,20 @@ configuration in Magpie and run **Check Claude Code** again if VIKI reports a co
 
 ### Connect directly without Magpie
 
+For a local model, start your server and select **Connect a local model** in **Settings** ›
+**Providers**. Choose **Local server** for Ollama or **LM Studio** for its local API.
+Claude Code 2.1.281 or later handles the chat tools and permissions. The selected endpoint
+runs inference. Changing the URL clears the unsaved key and model.
+
 Open **Advanced — Direct connections** in **Chat models** and fill in the **Add connection**
 form. Enter a name, API base URL, model ID and API key if the server requires one. Choose the
 server's API format: Chat Completions, Responses API or Anthropic Messages. Start your local
 model server before connecting it. Direct connection keys are encrypted on this computer.
 
 - **List models:** queries available IDs without generating a reply.
-- **Test connection:** sends a short fixed prompt. Your provider may charge for it.
+- **Test connection** checks a text reply. Your provider may charge for test requests.
+- **Test tool calling** checks a simulated call and follow-up with up to two synthetic
+  requests. It runs no tools and sends no files from your vault or projects.
 
 Select **Save connection**, then **Use for new chats**, or choose the saved connection from a
 new chat's model menu. Saved direct connections appear in the model menu alongside Magpie
@@ -130,12 +137,15 @@ Each agent keeps its own native history. Bots, profiles and routine runs use Cla
 - Press `↑` in an empty message box to recall your last message in that chat.
 - Select **Stop** or press `Esc` to interrupt a running reply.
 
-The conversation shows the tool calls that the agent reports. Expand a tool group to inspect
-its steps and results. For all keyboard shortcuts, press `?` outside a text field.
+Expand a tool group and select a running shell command to inspect its original text. Long
+commands have a truncation marker. The result appears after completion. For all keyboard shortcuts, press `?` outside a text field.
 
 ### Permission mode and running agents
 
-The chat header shows the controls for the selected agent.
+Choose **Default chat agent** in **Settings** › **Chat** or **Providers**. The choice applies
+to new vault and project chats. Existing chats keep their agent. In **Chat**, set **Codex model**
+and **Codex effort** separately from the Claude Code model, connection and effort. The
+composer lets you override these choices before sending.
 
 - Choose **Manual**, **Accept edits**, **Auto** or **Plan** in the header. Both agents
   use the mode you choose in **Settings** › **Chat** › **Default mode**. Without a saved
@@ -143,6 +153,8 @@ The chat header shows the controls for the selected agent.
 - **Profile chats:** a profile chat keeps the mode its profile sets.
 - **Running agents:** while a Claude Code chat's agents run, its header shows how many. Select
   that to see their runs in the VIKI panel.
+- If VIKI cannot confirm the first mode, select the intended mode again in the header before
+  you send. Check the permission shown for a protected vault.
 - Change Codex modes between turns. **Manual** asks for approval. In trusted projects and
   protected vaults you explicitly enable, **Accept edits** and **Auto** allow sandboxed writes in the
   selected folders. **Plan** disables writes. The chat remembers your choice when you reopen it.
@@ -162,25 +174,35 @@ review the save. Mention `$<name>` in a Codex message to use the skill. A skill 
 or other non-Markdown files needs a separate installation step. For a manual save, select
 **Draft in vault** on a Markdown code block and review it in the New note editor.
 
+To use an existing Claude Code skill in a Codex vault chat, open **Connectors** and expand
+**Vault skills by path**. Choose **Use by path** to add the file's path to your draft.
+Check the message before sending. This leaves the file and Codex's native skill list unchanged.
+Only skills in this vault appear here. Personal skills and project chats are excluded.
+
 ### Let Codex edit a protected vault
 
-Each new Codex chat in a registered protected vault starts with edits off. Open the mode
-menu in the top right and select **Allow vault edits** for this chat. Choosing a mode
-alone keeps the vault read-only. Clear the checkbox to stop a turn and prevent further edits.
-The chat keeps your choice when you reopen it. VIKI verifies the registered vault before
-starting a new turn. A handoff into a new Codex chat needs its own opt-in. A handoff from
-a read-only protected Codex chat opens Claude Code in **Plan**.
+**Vault read-only** means this chat has no permission to edit the protected vault, even
+when you have a default editing mode. Select **Manual**, **Accept edits** or **Auto** in
+the chat's mode menu to authorize that mode for the vault. On a draft this takes effect
+when you send. Select **Stop vault edits** to stop the turn and revoke permission.
+You can still review individual file changes in separately shared projects while the
+vault is read-only. **Plan** disables both kinds of edits. A new handoff to Codex starts
+without vault permission. A handoff from a read-only protected chat to Claude Code uses Plan.
 
 ### Approve a Codex host command
 
-In an ordinary registered vault, trusted project or ready worktree, open the Codex permission
-chip and select **Ask for host access**. Send the task, then review the working folder and
-command in the chat. Choose **Allow once** or **Deny**. An approved host command can use your
-OS account's GitHub sign-in, remote Git, Docker and development services.
+Open the Codex mode menu and choose **Ask for host access**. In a protected vault,
+first select **Manual**, **Accept edits** or **Auto** for this chat. You can do this
+before the first send. **Plan** disables host approval.
 
-Clear **Ask for host access** to stop a running turn and return to the restricted defaults
-on the next send. The choice lasts while the chat is open. In a writable vault, your saved note mode returns.
-Choose **Manual** to review individual note saves.
+Ask Codex to perform the task, such as pushing a branch from a shared project.
+Check the entire command and its working folder in the chat. Choose **Allow once** or
+**Deny** for that command. An approved command can use your account's files, GitHub
+sign-in, network and local services, including outside the starting folder.
+
+Clear **Ask for host access** to stop the running turn and cancel outstanding requests.
+Changing mode, switching agents or reopening a closed chat requires a fresh opt-in.
+In an ordinary vault, the note editor's permission mode resumes when host approval is off.
 
 ### Send while a reply runs
 
@@ -494,25 +516,28 @@ Proposal cards show their kind, status, source and what each choice does.
 - **Source** and **Status** filter the returned proposals.
 - **Needs review** and **Draft handoffs** appear before collapsed **History**.
 
-Approving a note or skill proposal creates a chat draft asking VIKI to apply the change.
+Approving a note or skill proposal creates a draft for you to review and send. A skill
+that installs under `.claude/skills/` opens in Claude Code, including when Codex is your
+default chat agent. A trial asks your default agent to try the skill without editing files.
 
 Retros run in a chat: ask VIKI for `/retro` and answer its proposals there.
 
 ### MCP servers
 
-In **Connectors**, expand an MCP server to see the tool names it reports. Choose **Browse
-Skills** to search the skills available to this chat. In a Codex chat, the **MCP** button
-opens this panel. VIKI marks missing inventory as unavailable.
+In Claude Code and Codex chats, select **MCP** on the chat bar or **MCP settings** in
+**Connectors** to open **MCP servers**. Opening it in a new draft leaves the agent stopped.
+After sending a message, filter the list by server or tool name and expand a connected server
+to see its tools. Press **Esc** or click outside to close the dialog.
 
-In a Claude Code chat, the chat bar's **MCP** button opens the **MCP servers** dialog for the current chat. The dialog
-opens above the chat bar; press **Esc** or click outside it to close it.
-
-- **On or off:** switch a server on or off there. A server shown as **Won't start** offers **Retry**.
-- **Where a choice applies:** Claude Code saves each choice for this chat's folder. New chats
-  there, and `/mcp` in a terminal there, follow it. Other open chats on that folder keep their
-  connection until they reconnect.
-- **Before Claude Code starts:** if this chat's Claude Code has not started yet, the dialog says so
-  and does not start it.
+- **Claude Code** lets you turn a server on or off and retry a failed connection between replies.
+  Claude Code saves each choice for the chat's folder. New chats there and `/mcp` in a terminal
+  there follow it. Other open chats in that folder keep their connection until they reconnect.
+- **Codex** reports the servers available to the running thread. **Refresh** reads the list again.
+  For setup, select **Add an MCP server**. Edit `codex/config.toml` in VIKI Agent's app data
+  folder and start a new chat. These settings apply across folders in VIKI's Codex profile.
+  The dialog leaves profile settings and servers managed by VIKI unchanged.
+- **Browse Skills** in **Connectors** searches this chat's skills. In Codex, **Insert into draft**
+  adds a skill mention to the message so you can review it before sending.
 - **In the right panel:** the **Connectors** tab lists this chat's MCP servers and each one's
   state. It reads them when you select the tab, and again when the chat starts or finishes a
   reply while the tab is selected; **Retry** reads again after a failed read. Switching a server
@@ -522,7 +547,7 @@ opens above the chat bar; press **Esc** or click outside it to close it.
 
 #### Add an MCP server
 
-Select **Add an MCP server** in that dialog for setup commands and JSON examples. VIKI Agent uses
+In Claude Code, select **Add an MCP server** for setup commands and JSON examples. VIKI Agent uses
 your own Claude Code's MCP configuration and authentication.
 
 - **Project configuration:** named `.mcp.json`, with the leading dot, at the top level of the
@@ -1145,10 +1170,18 @@ program has the folder open.
 
 #### In a chat and on Kanban
 
-In an open chat, the right panel's **Work** tab shows the worktree the chat works in: its name,
-which opens its page, its stage, "{branch} from {base}" and its main button. A chat in a
-project's own folder shows "{project} · main checkout" instead. In both, the tab ends with
-**Branches · {project}**: the base branch and the main checkout's state, then one row per worktree
+In a Claude Code or Codex chat, open **Work** in the right panel. A project draft shows
+its checkout before the first message. In the main checkout, **Branch** names the checked-out
+branch, **Changes** lists local changes, and **Pull request** shows the result for that branch.
+Select a changed file to see its diff. A worktree also shows its stage, base and main action.
+Select its name to open its project page.
+
+In a vault chat, **Work** can show a trusted project shared with vault chats. With more than
+one choice, use **Project and checkout** to inspect a different shared project or worktree.
+This selection only changes the Git details in **Work**. Your chat, permissions, files and
+terminal keep their original folders.
+
+**Branches · {project}** shows the base branch and the main checkout's state, then one row per worktree
 with its stage, commits ahead and behind, pull request number and checks, and who works there (a
 Bot's face or the chat). In a worktree chat, the chat's own worktree comes first, marked **here**
 (under the worktree it stacks on, if any), and a worktree whose pull request targets another
@@ -1165,7 +1198,7 @@ shows how far it is ahead of and behind the base and why its stage is what it is
 request is read again about every 60 seconds and after each reply, only while the **Work** tab is
 on screen and the window is visible; after a failed read the app waits longer, and **Retry** reads
 at once. Reads use your own `gh`, and the card says so when `gh` is missing or signed out. Nothing
-is written to GitHub from here. The tab's name carries a mark while the stage is **Needs you**. The project's Git status is read when the tab shows and after a reply; in a main-checkout chat the project's pull requests are read then too.
+is written to GitHub from here. The tab's name carries a mark while the stage is **Needs you**. The app reads the project's Git status when the tab opens and after a reply. It also reads the current branch's pull request and any worktree pull requests.
 
 In a vault chat, **Work** opens the active vault or its inbox and shows three folder counts.
 A dash means the count is unavailable. **Notes in this chat** links to up to three notes,
@@ -1718,11 +1751,10 @@ menu offers:
   computer. **More agents** lists the rest of that list, each with a link to get it; install it,
   then start it here. Each agent shows its own icon, from its maker's site ([where each icon comes
   from](agent-logos.md)).
-- **Run in:** last in the menu, as "Run in: folder · branch". It is the selected chat's project,
-  or its worktree when that is ready. Without a chat, it is the last place you used in
-  this window, else the first trusted folder by name. Select it to choose another trusted folder
-  or one of its ready worktrees. With no trusted project, the menu says so and offers **Open
-  Projects**, where you add one with **Add project…**.
+- **Run in** lists the active registered ordinary or protected vault, trusted projects
+  and ready worktrees. Choose the vault and **GitHub Copilot CLI** to start Copilot in
+  VIKI's folder with the local instructions available. A terminal uses your OS account
+  permissions, independently of the chat mode. Chat-only and read-only vaults are excluded.
 
 A terminal keeps running while VIKI Agent is open, up to 16 at once, ended ones included. At the
 limit, the app asks you to end or close one first. Reloading the window keeps the tabs of the
@@ -2013,7 +2045,7 @@ A vault `SKILL.md` note is just a note; it installs nothing on its own.
 
 - **Make this a skill:** drafts a request in chat.
 - **Propose this skill:** opens its exact text for review in Approvals. Approving it creates a
-  chat draft asking VIKI to apply the skill, rather than writing it silently.
+  Claude Code draft asking VIKI to apply the skill. Review the draft before sending.
 
 A memory takes effect only once you approve its exact content. A note that says
 `status: approved` is not enough.
@@ -2226,8 +2258,9 @@ The first five each show like any other item. Their one action is a ready-to-sen
 fills a message box: in that chat for a skill, a new one otherwise. They send nothing until you
 press Send yourself.
 
-A skill that fits has one action, Use this skill, which puts its `/` command there instead. It is
-offered at most once a chat, and never for one already used there. **Stop these** on it mutes only
+A skill that fits has one action, Use this skill, which puts its `/` command in a Claude Code draft.
+In Codex, VIKI checks for the skill in the current vault and inserts a request to use its file
+by path. Review the draft before sending. VIKI offers a suggestion at most once per chat. **Stop these** on it mutes only
 **Skill suggestions**.
 
 #### Vault upkeep proposals

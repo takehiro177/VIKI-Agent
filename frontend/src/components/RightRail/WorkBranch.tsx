@@ -23,7 +23,15 @@ const LETTER_WORD = {
   D: "work_tab.change.deleted",
 } as const;
 
-function ChangeRow({ row, onOpen }: { row: BranchRow; onOpen: () => void }): ReactElement {
+function ChangeRow({
+  row,
+  main,
+  onOpen,
+}: {
+  row: BranchRow;
+  main: boolean;
+  onOpen: () => void;
+}): ReactElement {
   const counts =
     row.added === null && row.deleted === null
       ? ""
@@ -33,7 +41,7 @@ function ChangeRow({ row, onOpen }: { row: BranchRow; onOpen: () => void }): Rea
       <button
         type="button"
         className="work-row"
-        title={t("work_tab.changes.open")}
+        title={t(main ? "work_tab.changes.diff" : "work_tab.changes.open")}
         onClick={onOpen}
       >
         <span
@@ -65,8 +73,8 @@ function ChangeRow({ row, onOpen }: { row: BranchRow; onOpen: () => void }): Rea
   );
 }
 
-/** The worktree chat's Changes and Commits sections: the branch's files against its base (plus the
- * uncommitted ones) and the commits ahead of that base, from one `range=base` review read. It reads
+/** A worktree shows its changes and commits against its base. The main checkout has no
+ * worktree base, so it shows its current branch and uncommitted files. It reads
  * while `shown` and again when `reloadKey` changes, never on a timer. */
 export function WorkBranch({
   api,
@@ -81,7 +89,7 @@ export function WorkBranch({
 }: {
   api: ReviewApi;
   workspaceId: string;
-  worktreeId: string;
+  worktreeId: string | null;
   /** False while the Work tab is hidden: no read, and one read when it shows again. */
   shown: boolean;
   /** A new value reads again while shown: a reply landed. */
@@ -89,7 +97,7 @@ export function WorkBranch({
   folds: ReadonlyMap<string, boolean>;
   onFold: (key: string, open: boolean) => void;
   nowMs: number;
-  onOpenChanges: () => void;
+  onOpenChanges: (path: string) => void;
 }): ReactElement | null {
   const [reading, setReading] = useState<Reading>({ status: "loading" });
   const [retry, setRetry] = useState(0);
@@ -105,9 +113,18 @@ export function WorkBranch({
   useEffect(() => {
     if (!shown) return;
     const controller = new AbortController();
-    api.review(workspaceId, worktreeId, controller.signal, { range: "base" }).then(
+    const request =
+      worktreeId === null
+        ? api.review(workspaceId, null, controller.signal)
+        : api.review(workspaceId, worktreeId, controller.signal, { range: "base" });
+    request.then(
       (review) => {
-        if (!controller.signal.aborted) setReading({ status: "ready", review });
+        if (controller.signal.aborted) return;
+        setReading(
+          review.workspace_id === workspaceId && review.worktree_id === worktreeId
+            ? { status: "ready", review }
+            : { status: "failed" },
+        );
       },
       (error) => {
         if (controller.signal.aborted) return;
@@ -162,27 +179,38 @@ export function WorkBranch({
   ].join(" · ");
   return (
     <>
-      {rows.length > 0 ? (
-        <WorkFold
-          title={t("work_tab.changes.title")}
-          total={total}
-          open={folds.get(CHANGES_FOLD) ?? true}
-          onToggle={() => flip(CHANGES_FOLD, true)}
-        >
-          <ShowAll total={rows.length}>
-            {(count) => (
-              <ul className="work-rows">
-                {rows.slice(0, count).map((row) => (
-                  <ChangeRow key={row.path} row={row} onOpen={onOpenChanges} />
-                ))}
-              </ul>
-            )}
-          </ShowAll>
-          {cut ? (
-            <p className="work-note">{tf("work_tab.changes.cut", { count: rows.length })}</p>
-          ) : null}
-        </WorkFold>
-      ) : null}
+      {worktreeId === null && (
+        <p className="rail-worktree-branch">
+          {review.branch
+            ? tf("work_tab.branch", { branch: review.branch })
+            : t("projects.refusal.detached_head")}
+        </p>
+      )}
+      <WorkFold
+        title={t("work_tab.changes.title")}
+        total={total}
+        open={folds.get(CHANGES_FOLD) ?? true}
+        onToggle={() => flip(CHANGES_FOLD, true)}
+      >
+        {rows.length === 0 && !cut && <p className="work-note">{t("work_tab.changes.clean")}</p>}
+        <ShowAll total={rows.length}>
+          {(count) => (
+            <ul className="work-rows">
+              {rows.slice(0, count).map((row) => (
+                <ChangeRow
+                  key={row.path}
+                  row={row}
+                  main={worktreeId === null}
+                  onOpen={() => onOpenChanges(row.path)}
+                />
+              ))}
+            </ul>
+          )}
+        </ShowAll>
+        {cut ? (
+          <p className="work-note">{tf("work_tab.changes.cut", { count: rows.length })}</p>
+        ) : null}
+      </WorkFold>
       {integration && integration.ahead > 0 ? (
         <WorkFold
           title={t("work_tab.commits.title")}

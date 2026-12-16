@@ -121,3 +121,42 @@ export function McpSetup({ start }: { start?: McpStart | undefined }) {
     </section>
   );
 }
+
+const CODEX_EXAMPLE = '[mcp_servers.my_server]\nurl = "https://example.com/mcp"\nenabled = false';
+
+export function CodexMcpSetup() {
+  const heading = useId();
+  return (
+    <section className="mcp-setup" aria-labelledby={heading}>
+      <h3 id={heading}>Codex MCP settings</h3>
+      <p>
+        VIKI uses a separate Codex profile. Its server settings apply to Codex chats across folders.
+      </p>
+      <ol>
+        <li>
+          Open <code>codex/config.toml</code> in the VIKI Agent app data folder.
+        </li>
+        <li>
+          Add a server you trust. For a remote server, replace the example name and URL and set{" "}
+          <code>enabled = true</code>.
+        </li>
+        <li>
+          Start a new Codex chat, send a message and check MCP. Refresh reads the running chat's
+          server list.
+        </li>
+      </ol>
+      <pre>
+        <code>{CODEX_EXAMPLE}</code>
+      </pre>
+      <CopyButton
+        label="Copy Codex server example"
+        getText={() => CODEX_EXAMPLE}
+        className="btn alt sm"
+      />
+      <p>
+        To turn off a server you added, set <code>enabled = false</code> for that server. VIKI
+        manages <code>viki_vault</code> through chat permissions.
+      </p>
+    </section>
+  );
+}

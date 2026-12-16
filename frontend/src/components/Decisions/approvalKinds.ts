@@ -119,7 +119,7 @@ function skillActions(item: SkillProposalItem, active: boolean): readonly Approv
     {
       action: "approve",
       label: "Approve",
-      hint: canApprove ? "Opens a draft asking VIKI to apply this skill" : disabledHint(active),
+      hint: canApprove ? "Opens a Claude Code draft to apply this skill." : disabledHint(active),
       note: null,
       enabled: canApprove,
     },

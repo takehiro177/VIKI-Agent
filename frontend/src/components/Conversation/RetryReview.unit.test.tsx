@@ -80,6 +80,20 @@ test("retry flags Codex commands and MCP calls without marking read-only actions
   ]);
 });
 
+test("a cancelled turn keeps its command and write warning when a tool result is missing", () => {
+  const item = toolStarted("x", "Shell", { head: "npm", rest: "run build" });
+  const turn = view([
+    userMessage("build"),
+    turnStarted,
+    { ...item, data: { ...item.data, command: "npm  run build" } },
+    turnDone("cancelled"),
+  ]).turns[0];
+  if (!turn) throw new Error("no turn");
+  expect(retryFlags(turn)).toEqual([
+    { tool: "Shell", summary: "npm  run build No result received", flag: "write" },
+  ]);
+});
+
 test("lists every tool row with its own flag under the warning sentence", () => {
   render(
     <RetryReview

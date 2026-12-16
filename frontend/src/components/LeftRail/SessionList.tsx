@@ -1,4 +1,5 @@
 /** Renders grouped session rows with selection, live state, listing status and optional archive and menu actions. The parent owns session actions; this component reports row and control interactions. */
+
 import {
   type KeyboardEvent,
   type ReactElement,
@@ -11,6 +12,7 @@ import {
 import type { SessionColor } from "../../clients/conversations/sessionMetadataApi";
 import type { SessionRow } from "../../protocol";
 import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
+import { agentLabel, CHAT_CAPABILITIES } from "../../state/chatAgents";
 import type { LiveNowState } from "../../state/liveNow";
 import type { SessionGroup } from "../../state/rows";
 import { rowTitle, timeLabel } from "../../state/rows";
@@ -259,7 +261,7 @@ export function SessionList({
         tabIndex={0}
         data-session-id={id}
         title={rowTitle(session)}
-        aria-description={session.provider === "codex" ? "Codex" : "Claude Code"}
+        aria-description={agentLabel(session.provider ?? "claude")}
         data-unread={unread || undefined}
         draggable={dragRows || undefined}
         onDragStart={
@@ -288,9 +290,9 @@ export function SessionList({
         <span
           className="session-provider"
           aria-hidden="true"
-          title={session.provider === "codex" ? "Codex" : "Claude Code"}
+          title={agentLabel(session.provider ?? "claude")}
         >
-          <AgentIcon agent={session.provider === "codex" ? "codex" : "claude"} size={14} />
+          <AgentIcon agent={session.provider ?? "claude"} size={14} />
         </span>
         {started ? (
           <span className="t jp sess-title-chip">
@@ -335,7 +337,7 @@ export function SessionList({
                 {...(newChatHere ? { newChatHere } : {})}
                 {...(live && menu
                   ? {
-                      ...(session.provider === "codex"
+                      ...(!CHAT_CAPABILITIES[session.provider ?? "claude"].fork
                         ? {}
                         : {
                             onFork: () => menu.onFork(id),
@@ -387,7 +389,7 @@ export function SessionList({
           // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard reaches the items themselves
           <div onClick={(event) => event.stopPropagation()}>
             <RowMenu
-              {...(session.provider === "codex"
+              {...(!CHAT_CAPABILITIES[session.provider ?? "claude"].fork
                 ? {}
                 : {
                     onFork: () => act(id, menu.onFork),

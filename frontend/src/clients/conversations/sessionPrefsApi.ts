@@ -13,8 +13,8 @@ export interface ChatPrefs {
   effort: string;
 }
 
-/** `claude_account` ("default" or an account id) is for a new chat only, before its first
- * `session.open`; the answer does not echo it. */
+/** Before the first `session.open`, `claude_account` sets an account id or "default".
+ * "inherit" clears any previous override. The response does not echo the choice. */
 export interface PrefsChanges {
   model?: string;
   effort?: string;

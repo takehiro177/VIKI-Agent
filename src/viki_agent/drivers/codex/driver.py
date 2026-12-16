@@ -43,6 +43,7 @@ from viki_agent.drivers.codex.vault_edits import (
     VaultEditConnection,
     VaultEditTools,
 )
+from viki_agent.drivers.tool_rows import command_detail, compact, shell_row
 from viki_agent.events import (
     ContextUpdated,
     Error,
@@ -69,7 +70,7 @@ from viki_agent.events import (
 from viki_agent.turn_input import TurnInput
 
 _TOOL_TYPES = {
-    "commandExecution": "Command",
+    "commandExecution": "Shell",
     "fileChange": "Edit",
     "mcpToolCall": "MCP",
     "dynamicToolCall": "Tool",
@@ -185,7 +186,7 @@ def _command_row(item: Object) -> tuple[str, str]:
             query = _text(action.get("query"))
             return "Search", " in ".join(filter(None, (query, path)))
         case _:
-            return "Command", _text(item.get("command"))
+            return "Shell", ""
 
 
 def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
@@ -201,8 +202,14 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
         "collabAgentToolCall": "tool",
     }.get(kind, "")
     description = _text(item.get(detail)) if detail else ""
+    command = None
     if kind == "commandExecution":
+        raw = _text(item.get("command"))
+        command = command_detail(raw)
         tool, description = _command_row(item)
+        if not description.strip():
+            row = shell_row(raw) if command else ToolRow(head="Shell")
+            return ToolStarted(block_id=block_id, tool="Shell", row=row, command=command)
     elif kind == "fileChange" and isinstance(changes := item.get("changes"), list):
         description = ", ".join(_text(_object(change).get("path"))[:160] for change in changes[:3])
     elif _vault_edit_item(item):
@@ -212,7 +219,8 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
     return ToolStarted(
         block_id=block_id,
         tool=tool,
-        row=ToolRow(head=tool, rest=" ".join(description[:480].split())[:160]),
+        row=ToolRow(head=tool, rest=compact(" ".join(description.split()))),
+        command=command,
     )
 
 
@@ -267,13 +275,13 @@ def _preview(text: str) -> str:
 def _tool_finish(item: Object, block_id: str, *, command_output: str) -> ToolDone:
     kind, status = item.get("type"), item.get("status")
     exit_code = item.get("exitCode")
-    failed = status in ("failed", "declined", "interrupted", "cancelled") or (
+    failed = status in ("failed", "declined", "interrupted", "cancelled", "inProgress") or (
         type(exit_code) is int and exit_code != 0
     )
     output = _text(item.get("aggregatedOutput"))
     if kind == "commandExecution":
-        command = _text(item.get("command"))[:_PREVIEW_PREFIX]
-        output = "\n\n".join(filter(None, (command, (output or command_output)[:_PREVIEW_PREFIX])))
+        # Input belongs to the start, so a long command cannot crowd out its result.
+        output = output or command_output
     elif kind == "fileChange" and isinstance(changes := item.get("changes"), list):
         output = _file_change_preview(changes)
     elif kind == "mcpToolCall":
@@ -283,7 +291,15 @@ def _tool_finish(item: Object, block_id: str, *, command_output: str) -> ToolDon
     return ToolDone(
         block_id=block_id,
         is_error=failed,
-        summary="Tool stopped or failed" if failed else "Tool finished",
+        summary=(
+            "Tool declined"
+            if status == "declined"
+            else "Tool stopped"
+            if status in ("interrupted", "cancelled", "inProgress")
+            else "Tool failed"
+            if failed
+            else "Tool finished"
+        ),
         preview=_preview(output),
         tail=f"→ exit {exit_code}" if type(exit_code) is int and abs(exit_code) < 2**31 else "",
     )
@@ -364,7 +380,7 @@ class _Turn:
     id: str = ""
     registered: asyncio.Event = field(default_factory=asyncio.Event)
     settled: asyncio.Event = field(default_factory=asyncio.Event)
-    active_tools: set[str] = field(default_factory=set)
+    active_tools: dict[str, ToolStarted] = field(default_factory=dict)
     edits: dict[str, list[Object]] = field(default_factory=dict)
     command_output: dict[str, str] = field(default_factory=dict)
     reasoning: dict[str, _Reasoning] = field(default_factory=dict)
@@ -402,6 +418,8 @@ class CodexDriver:
         vault_mode: str | None = None,
         check_vault: Callable[[], None] | None = None,
         check_host: Callable[[], Awaitable[None]] | None = None,
+        host_grant_current: Callable[[], bool] | None = None,
+        excluded_host_roots: tuple[Path, ...] = (),
         additional_roots: tuple[str, ...] = (),
         check_roots: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
@@ -415,21 +433,31 @@ class CodexDriver:
         self._emit = emit
         self._check_roots = check_roots
         self._check_vault = check_vault
-        if check_host is not None and (check_vault is not None or vault_mode == "plan"):
+        if check_host is not None and (
+            host_grant_current is None
+            or vault_mode == "plan"
+            or (check_vault is not None and vault_mode not in ("default", "acceptEdits", "auto"))
+            or (additional_roots and check_roots is None)
+        ):
             raise StartError("bad_request", "Host access is unavailable for this Codex chat.")
         self._check_host = check_host
+        self._host_grant_current = host_grant_current
+        self._excluded_host_roots = excluded_host_roots
         native = writable or check_vault is not None
         self._writable = native and vault_mode not in ("default", "plan")
         self._vault_tools = vault_tools if not native and check_host is None else None
         self._vault_mode = (
-            vault_mode if native or self._vault_tools or vault_mode == "plan" else None
+            vault_mode
+            if native or self._vault_tools or check_host or vault_mode == "plan"
+            else None
         )
         self._additional = tuple(Path(p) for p in additional_roots)
         self._review_roots: tuple[Path, ...] = ()
         if native and vault_mode == "default":
             self._review_roots = (self._cwd, *self._additional)
-        elif self._vault_tools and vault_mode in ("default", "acceptEdits", "auto"):
-            # Ordinary notes retain VIKI's publisher. Shared project edits need a separate review.
+        elif not native and vault_mode in ("default", "acceptEdits", "auto"):
+            # A workspace-write sandbox would include the vault itself. Keep the shell
+            # read-only and review patches confined to separately validated projects.
             self._review_roots = self._additional
         self._approval_policy = (
             _HOST_APPROVAL_POLICY
@@ -439,8 +467,10 @@ class CodexDriver:
             else "never"
         )
         self._vault_edit: VaultEditConnection | None = None
+        self._managed_server: str | None = None
         self._command_approvals: dict[int | str, _CommandApproval] = {}
         self._mode = "workspace-write" if self._writable else "read-only"
+        self._preparing: _Turn | None = None
         self._turn: _Turn | None = None
         self._last_turn_id = ""
         self._context_percent: int | None = None
@@ -466,7 +496,7 @@ class CodexDriver:
 
     @property
     def busy(self) -> bool:
-        return self._turn is not None
+        return self._preparing is not None or self._turn is not None
 
     @property
     def models(self) -> list[ModelOption]:
@@ -533,6 +563,10 @@ class CodexDriver:
         return config
 
     def _edit_turn(self) -> _Turn | None:
+        # Both command and file reviews call this after the last folder or
+        # preview await. Revocation takes effect before asynchronous close runs.
+        if self._host_grant_current is not None and not self._host_grant_current():
+            return None
         turn = self._turn
         if turn is None or turn.stopping or turn.completion is not None or not self.alive:
             return None
@@ -573,18 +607,26 @@ class CodexDriver:
             )
         )
 
+    async def _validate_scope(self) -> None:
+        if self._check_roots is not None:
+            await self._check_roots()
+        if self._check_host is not None:
+            await self._check_host()
+        if self._check_vault is not None:
+            await asyncio.to_thread(self._check_vault)
+        if self._host_grant_current is not None and not self._host_grant_current():
+            raise StartError("bad_request", "Host access is no longer enabled for this chat.")
+
     async def open(self) -> SessionStarted:
         try:
-            if self._check_roots is not None:
-                await self._check_roots()
-            if self._check_host is not None:
-                await self._check_host()
-            if self._check_vault is not None:
-                await asyncio.to_thread(self._check_vault)
+            await self._validate_scope()
             if self._vault_tools is not None and self._vault_mode is not None:
                 self._vault_edit = await self._vault_tools.grant(
                     self._cwd, self._emit, self._edit_turn, mode=self._vault_mode
                 )
+                # Retain the registration even if listing later fails and the
+                # grant closes. A same-named server in a profile is not ours.
+                self._managed_server = SERVER_NAME if self._vault_edit is not None else None
             await self._rpc.open(
                 vault_token=self._vault_edit.token if self._vault_edit else None,
                 experimental=self._check_host is not None,
@@ -601,6 +643,13 @@ class CodexDriver:
             if self._additional:
                 guidance += " Additional trusted folders, as JSON paths: " + json.dumps(
                     [str(p) for p in self._additional]
+                )
+            if self._check_host is not None:
+                guidance += (
+                    " The owner can review individual host commands in this chat. "
+                    "For tasks requiring network access or Git metadata writes, request "
+                    "approval for the specific command in the relevant trusted folder. "
+                    "A denied request must not be retried without a new instruction."
                 )
             if self._review_roots:
                 guidance += (
@@ -625,11 +674,7 @@ class CodexDriver:
             }
             if self._model:
                 params["model"] = self._model
-            if self._thread_id is None:
-                if self._check_vault is not None:
-                    await asyncio.to_thread(self._check_vault)
-                result = await self._rpc.call("thread/start", params)
-            else:
+            if self._thread_id is not None:
                 try:
                     observed = await self._rpc.call("thread/read", {"threadId": self._thread_id})
                 except CodexRPCError as exc:
@@ -645,8 +690,11 @@ class CodexDriver:
                     raise StartError(
                         "bad_request", "The saved Codex chat belongs to a different folder."
                     )
-                if self._check_vault is not None:
-                    await asyncio.to_thread(self._check_vault)
+            # Discovery and thread lookup can outlive a grant or a shared checkout.
+            await self._validate_scope()
+            if self._thread_id is None:
+                result = await self._rpc.call("thread/start", params)
+            else:
                 result = await self._rpc.call(
                     "thread/resume", {**params, "threadId": self._thread_id, "excludeTurns": True}
                 )
@@ -658,12 +706,7 @@ class CodexDriver:
                 raise StartError(
                     "bad_request", "Codex could not apply this chat's folder and permissions."
                 )
-            if self._check_vault is not None:
-                await asyncio.to_thread(self._check_vault)
-            if self._check_host is not None:
-                await self._check_host()
-            if self._check_roots is not None:
-                await self._check_roots()
+            await self._validate_scope()
             self._thread_id = thread_id
             if self._vault_edit is not None and not await self._vault_edit.wait_for_listing():
                 self._vault_edit.close()
@@ -678,6 +721,7 @@ class CodexDriver:
             if (
                 self._vault_mode == "plan"
                 or self._vault_edit is not None
+                or self._check_host is not None
                 or self._writable
                 or self._review_roots
             ):
@@ -713,16 +757,37 @@ class CodexDriver:
         return {"type": "readOnly", "networkAccess": False}
 
     async def inventory(self) -> dict[str, object]:
-        if not self.alive or self._thread_id is None or self._closing:
+        # A resumed thread already has an ID during initialization. Wait for the
+        # native folder and permission checks before reading any of its tools.
+        if not self._started or not self.alive or self._thread_id is None or self._closing:
             return {"reasons": {"mcp_servers": "not_observed", "skills": "not_observed"}}
-        return await read_inventory(self._rpc, self._thread_id, self._cwd)
+        try:
+            await self._check_access()
+        except SendError:
+            return {"reasons": {"mcp_servers": "unavailable", "skills": "unavailable"}}
+        if self._closing or not self.alive:
+            return {"reasons": {"mcp_servers": "unavailable", "skills": "unavailable"}}
+        return await read_inventory(
+            self._rpc, self._thread_id, self._cwd, managed_server=self._managed_server
+        )
 
     async def send(self, text: str, /) -> None:
         if not self.alive or self._thread_id is None or self._closing:
             raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
         if self.busy:
             raise SendError("bad_request", "Codex is still working on a turn.", unsent=True)
-        await self._check_access()
+        # The chat already shows Stop. Keep this turn interruptible during the
+        # async folder checks, but invisible to notifications for an earlier turn.
+        turn = self._preparing = _Turn()
+        try:
+            await self._check_access()
+        finally:
+            self._preparing = None
+        if turn.stopping:
+            self._emit(TurnDone(status="cancelled", usage=Usage()))
+            return
+        if not self.alive or self._closing:
+            raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
         if not self._saved:
             # Codex does not materialize an empty thread; only bind the ID once a send is due.
             try:
@@ -732,7 +797,7 @@ class CodexDriver:
                     "internal", "Could not save the Codex chat identity.", unsent=True
                 ) from None
             self._saved = True
-        turn = self._turn = _Turn()
+        self._turn = turn
         params: Object = {
             "threadId": self._thread_id,
             "cwd": str(self._cwd),
@@ -764,21 +829,10 @@ class CodexDriver:
             raise SendError("provider_disconnected", str(exc)) from None
 
     async def _check_access(self) -> None:
-        if self._check_roots is not None:
-            try:
-                await self._check_roots()
-            except StartError as exc:
-                raise SendError(exc.code, exc.message, unsent=True) from None
-        if self._check_host is not None:
-            try:
-                await self._check_host()
-            except StartError as exc:
-                raise SendError(exc.code, exc.message, unsent=True) from None
-        if self._check_vault is not None:
-            try:
-                await asyncio.to_thread(self._check_vault)
-            except StartError as exc:
-                raise SendError(exc.code, exc.message, unsent=True) from None
+        try:
+            await self._validate_scope()
+        except StartError as exc:
+            raise SendError(exc.code, exc.message, unsent=True) from None
 
     async def steer(self, message: TurnInput, steer_id: str, /) -> None:
         """Add text to exactly this reply, with no turn-level permission overrides."""
@@ -817,6 +871,9 @@ class CodexDriver:
         return
 
     async def interrupt(self) -> None:
+        if self._preparing is not None:
+            self._preparing.stopping = True
+            return
         turn = self._turn
         if turn is None or turn.completion is not None:
             return
@@ -1058,29 +1115,52 @@ class CodexDriver:
             if self._command_approvals.pop(request_id, None) is approval and approval.displayed:
                 self._emit(event(tool_use_id=approval.card_id))
 
-    def _command_folder(self, cwd: str) -> bool:
+    def _command_folder(self, cwd: str) -> tuple[Path, int, int] | None:
+        # The review names a particular directory, even when the chat has several
+        # roots. Do not approve a replacement or a redirect at the same spelling.
         path = Path(cwd)
+        if not path.is_absolute() or ".." in path.parts:
+            return None
         try:
-            return path.is_absolute() and path.resolve(strict=True).is_relative_to(self._cwd)
+            for folder in (self._cwd, *self._additional):
+                canonical = folder.resolve(strict=True)
+                for root in (folder, canonical):
+                    if not path.is_relative_to(root):
+                        continue
+                    directory = canonical / path.relative_to(root)
+                    if path.resolve(strict=True) != directory or any(
+                        path.is_relative_to(blocked) or directory.is_relative_to(blocked)
+                        for blocked in self._excluded_host_roots
+                    ):
+                        return None
+                    info = directory.stat()
+                    if stat.S_ISDIR(info.st_mode):
+                        return directory, info.st_dev, info.st_ino
         except OSError, ValueError, RuntimeError:
-            return False
+            pass
+        return None
 
-    async def _command_in_scope(self, cwd: str) -> bool:
-        assert self._check_host is not None
+    async def _command_in_scope(self, cwd: str) -> tuple[Path, int, int] | None:
+        if self._check_host is None:
+            return None
         try:
-            await self._check_host()
-            if self._check_roots is not None:
-                await self._check_roots()
+            await self._check_access()
             return await asyncio.to_thread(self._command_folder, cwd)
-        except StartError:
-            return False
+        except SendError:
+            return None
 
     async def _review_command(
         self, request_id: int | str, approval: _CommandApproval, command: str, cwd: str
     ) -> Object:
         event: type[RequestAnswered] | type[RequestCancelled] = RequestCancelled
         try:
-            if not await self._command_in_scope(cwd) or approval.answer.cancelled():
+            folder = await self._command_in_scope(cwd)
+            if (
+                folder is None
+                or approval.answer.cancelled()
+                or self._edit_turn() is not approval.turn
+                or self._command_approvals.get(request_id) is not approval
+            ):
                 return {"decision": "decline"}
             approval.displayed = True
             self._emit(
@@ -1097,7 +1177,7 @@ class CodexDriver:
             async with asyncio.timeout(APPROVAL_TIMEOUT_S):
                 allow = await approval.answer
             if allow and (
-                not await self._command_in_scope(cwd)
+                await self._command_in_scope(cwd) != folder
                 or self._edit_turn() is not approval.turn
                 or self._command_approvals.get(request_id) is not approval
             ):
@@ -1188,7 +1268,7 @@ class CodexDriver:
             self._emit(ThinkingDelta(block_id=block_id, text=""))
         started = _tool_start(item, block_id)
         if started is not None and block_id not in turn.active_tools:
-            turn.active_tools.add(block_id)
+            turn.active_tools[block_id] = started
             if kind == "commandExecution":
                 turn.command_output[block_id] = ""
             self._emit(started)
@@ -1197,7 +1277,23 @@ class CodexDriver:
         output = turn.command_output.pop(block_id, "")
         if (done := _finished_item(item, block_id, command_output=output)) is not None:
             turn.finalized.add(block_id)
-            turn.active_tools.discard(block_id)
+            previous = turn.active_tools.pop(block_id, None)
+            # Some actions and edit paths resolve at completion. Keep a known action
+            # when the provider sends a sparse completion, without a second tool start.
+            if (
+                isinstance(done, ToolDone)
+                and previous
+                and started
+                and previous != started
+                and (started.row.rest or started.command)
+                and not (previous.tool != "Shell" and started.tool == "Shell")
+            ):
+                done = replace(
+                    done,
+                    tool=started.tool,
+                    row=started.row,
+                    command=started.command if started.command != previous.command else None,
+                )
             if isinstance(done, ThinkingDone):
                 reasoning = turn.reasoning.pop(block_id, None)
                 if reasoning is not None and not done.text:
@@ -1269,7 +1365,7 @@ class CodexDriver:
                 ToolDone(
                     block_id=block_id,
                     is_error=True,
-                    summary="Tool ended",
+                    summary="Tool stopped" if status == "cancelled" else "No result received",
                     preview=_preview(turn.command_output.get(block_id, "")),
                 )
             )

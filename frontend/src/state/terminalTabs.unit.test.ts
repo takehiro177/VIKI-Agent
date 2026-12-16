@@ -103,6 +103,25 @@ describe("runInDefault", () => {
   ];
   const wts = [worktree("W", "B", "feat"), worktree("N", "B", "old", "removing")];
 
+  test("only an eligible launch vault can serve as a terminal location", () => {
+    const vault = folder("V", "VIKI", { kind: "vault", policy: "protected" });
+    const here = { workspaceId: "V", worktreeId: null };
+    const project = { workspaceId: "B", worktreeId: "W" };
+    const current = { workspace_id: "V", worktree_id: null };
+    expect(runInDefault(null, null, [vault], [], "V")).toEqual(here);
+    expect(runInDefault(current, project, folders, wts, "V")).toEqual(here);
+    expect(runInDefault(null, project, folders, wts, "V")).toEqual(project);
+    expect(runInDefault(null, here, [vault], [], "other")).toBeNull();
+    for (const change of [
+      { policy: "existing_readonly" },
+      { bootstrap: "pending" },
+      { root_available: false },
+      { persistent: false },
+    ] as const) {
+      expect(runInDefault(null, here, [{ ...vault, ...change }], [], "V")).toBeNull();
+    }
+  });
+
   test("the chat's root wins, with its worktree when ready", () => {
     expect(
       runInDefault(

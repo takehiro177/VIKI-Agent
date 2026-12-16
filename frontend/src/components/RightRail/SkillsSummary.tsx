@@ -6,6 +6,7 @@ import type {
   NativeCatalog,
   NativeSource,
 } from "../../clients/profiles/nativeAssetsApi";
+import { isSkillPath } from "../../state/skillProposalsApi";
 import { Loading } from "../Loading/Loading";
 import { RailSection } from "./RailSection";
 import "./SkillsSummary.css";
@@ -35,7 +36,7 @@ interface SkillRow {
   relative_id: string;
 }
 
-function matchingSkills(skills: readonly SkillRow[], query: string) {
+function matchingSkills<T extends SkillRow>(skills: readonly T[], query: string) {
   const needle = query.toLowerCase();
   return skills.filter((item) =>
     [item.name, item.description ?? "", item.relative_id, item.source_id].some((value) =>
@@ -50,11 +51,13 @@ export function SkillsBrowser({
   query,
   setQuery,
   openHere = false,
+  action,
 }: {
   skills: readonly SkillRow[];
   openHere?: boolean;
   query: string;
   setQuery: (query: string) => void;
+  action?: (name: string) => ReactNode;
 }) {
   const panel = useRef<HTMLDetailsElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -91,6 +94,7 @@ export function SkillsBrowser({
                 >
                   <p>{item.name}</p>
                   {item.description && <p>{item.description}</p>}
+                  {action?.(item.name)}
                   <details>
                     <summary>{openHere ? "Source" : "Location"}</summary>
                     {!openHere && <p>Ref: {item.relative_id}</p>}
@@ -115,6 +119,132 @@ export function SkillsBrowser({
         </button>
       )}
     </>
+  );
+}
+
+/** Resolve the active vault's exact skill paths for Connectors and Decision suggestions. */
+export async function readVaultSkills(
+  api: NativeAssetsApi,
+  workspaceId: string,
+  signal: AbortSignal,
+) {
+  const sourceId = `claude:workspace:${workspaceId}`;
+  const catalog = await api.catalog(sourceId, signal);
+  if (
+    catalog.source_id !== sourceId ||
+    catalog.source_scope !== "workspace" ||
+    catalog.provider !== "claude"
+  )
+    throw new Error("Unavailable vault skill catalog");
+  const skills = catalog.assets
+    .filter(
+      (item) =>
+        item.source_id === sourceId &&
+        item.source_scope === "workspace" &&
+        item.provider === "claude" &&
+        item.kind === "skill" &&
+        isSkillPath(item.name, item.relative_id),
+    )
+    .map(({ name, relative_id, description }) => ({
+      source_id: sourceId,
+      name,
+      description,
+      relative_id,
+      request: `Use the skill at .claude/${relative_id} for this task.`,
+    }));
+  return { workspaceId, skills, partial: catalog.partial };
+}
+
+/** A separate opt-in reference to a file, never a native Codex skill or a personal source. */
+export function VaultSkillReferences({
+  api,
+  workspaceId,
+  insert,
+}: {
+  api: NativeAssetsApi;
+  workspaceId: string;
+  insert: (request: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState<
+    Awaited<ReturnType<typeof readVaultSkills>> | "error" | null
+  >(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Retry triggers a fresh catalog read.
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setResult(null);
+    readVaultSkills(api, workspaceId, controller.signal).then(
+      (catalog) => {
+        if (!controller.signal.aborted) setResult(catalog);
+      },
+      () => {
+        if (!controller.signal.aborted) setResult("error");
+      },
+    );
+    return () => controller.abort();
+  }, [api, workspaceId, open, retry]);
+
+  const catalog =
+    result && result !== "error" && result.workspaceId === workspaceId ? result : null;
+  const skills = catalog?.skills;
+  const shown = matchingSkills(skills ?? [], query);
+  return (
+    <details className="skills-browser" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>Vault skills by path</summary>
+      <p>
+        Add a request to use a Claude Code skill file in this vault. Review it before sending. This
+        does not install a Codex skill.
+      </p>
+      {result === "error" ? (
+        <>
+          <p>Could not read this vault’s skills.</p>
+          <button type="button" className="btn txt sm" onClick={() => setRetry((n) => n + 1)}>
+            Retry
+          </button>
+        </>
+      ) : catalog && skills ? (
+        <div className="skills-browser-body">
+          {catalog.partial && <p>The vault skill list is incomplete.</p>}
+          {skills.length > 0 ? (
+            <label>
+              Search vault skills
+              <input
+                type="search"
+                className="skills-browser-search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+          ) : null}
+          {shown.length === 0 ? (
+            <p>
+              {skills.length ? "No matching vault skills." : "No vault skills available by path."}
+            </p>
+          ) : (
+            <ul aria-label="Vault skills by path">
+              {shown.map(({ name, relative_id, request }) => (
+                <li className="skills-browser-row" key={relative_id}>
+                  <p>.claude/{relative_id}</p>
+                  <button
+                    type="button"
+                    className="btn txt sm"
+                    aria-label={`Use ${name} by path`}
+                    onClick={() => insert(request)}
+                  >
+                    Use by path
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : open ? (
+        <Loading announce={false}>Reading vault skills…</Loading>
+      ) : null}
+    </details>
   );
 }
 

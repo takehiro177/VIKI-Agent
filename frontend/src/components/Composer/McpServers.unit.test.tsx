@@ -341,6 +341,31 @@ test("an app-server row is grouped under Profile, shows 'Added in Bot settings',
   expect(screen.queryByRole("switch")).toBeNull();
 });
 
+test("server and scope names cannot inherit row errors or labels and retry respects runtime access", async () => {
+  const get = vi.fn(async () =>
+    inventory({
+      mcp_servers: [
+        server({ name: "viki_echo", source: "dynamic", scope: "dynamic", status: "failed" }),
+        server({ name: "__proto__", scope: "constructor", status: "failed" }),
+        server({ name: "constructor", scope: "constructor" }),
+      ],
+    }),
+  );
+  render(
+    <McpServersButton
+      inventoryApi={fakeInventoryApi(get)}
+      api={fakeMcpApi()}
+      sessionId="s1"
+      running
+    />,
+  );
+  openDialog();
+  expect(await screen.findByText("constructor (2)")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  const retry = screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement;
+  expect(retry.disabled).toBe(true);
+});
+
 test("switches are disabled while running", async () => {
   const get = vi.fn(() => Promise.resolve(inventory({ mcp_servers: [server({ name: "alpha" })] })));
   render(
@@ -709,4 +734,99 @@ test("the setup panel says chat-only when no vault is active", () => {
 test("the setup panel has no folder section without a start", () => {
   openSetup(undefined);
   expect(screen.queryByRole("region", { name: "Where to put .mcp.json" })).toBeNull();
+});
+
+test("Codex setup opens before a first message and never issues a session or Claude request", () => {
+  const get = vi.fn();
+  render(
+    <McpServersButton agent="codex" inventoryApi={{ get }} sessionId={null} running={false} />,
+  );
+  openDialog();
+  const dialog = within(screen.getByRole("dialog", { name: "MCP servers" }));
+  expect(dialog.getByText(/Send a message to start Codex/)).toBeTruthy();
+  expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Refresh" }).disabled).toBe(true);
+  fireEvent.click(dialog.getByRole("button", { name: "Add an MCP server" }));
+  expect(dialog.getByText("codex/config.toml")).toBeTruthy();
+  expect(dialog.queryByText(/Claude Code|\.mcp.json/)).toBeNull();
+  expect(get).not.toHaveBeenCalled();
+});
+
+test("Codex shows tools, refreshes failed reads and keeps profile actions separate", async () => {
+  const get = vi
+    .fn()
+    .mockRejectedValueOnce(new InventoryApiError(404, "not_found"))
+    .mockResolvedValue(
+      inventory({
+        mcp_servers: [
+          server({ name: "viki_vault", source: "viki", tools: ["edit_note"], tools_omitted: true }),
+          server({ name: "broken", status: "failed" }),
+          server({ name: "sign", status: "needs-auth" }),
+        ],
+      }),
+    );
+  const api = fakeMcpApi();
+  render(
+    <McpServersButton
+      agent="codex"
+      inventoryApi={{ get }}
+      api={api}
+      sessionId="chat"
+      running={false}
+    />,
+  );
+  openDialog();
+  const dialog = within(screen.getByRole("dialog"));
+  expect(await dialog.findByText(/Send a message to start Codex/)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));
+  expect(await dialog.findByText("Managed by VIKI")).toBeTruthy();
+  expect(dialog.getByText("Partial tool list")).toBeTruthy();
+  expect(dialog.getByText("broken")).toBeTruthy();
+  expect(dialog.getByText(/Sign in to this server/)).toBeTruthy();
+  expect(dialog.queryByRole("switch")).toBeNull();
+  expect(dialog.queryByText("Retry")).toBeNull();
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: "EDIT_note" } });
+  expect(dialog.queryByText("broken")).toBeNull();
+  fireEvent.click(dialog.getByText("viki_vault"));
+  expect(dialog.getByText("edit_note")).toBeTruthy();
+  expect(get).toHaveBeenLastCalledWith("chat", expect.anything());
+  expect(api.setEnabled).not.toHaveBeenCalled();
+  expect(api.reconnect).not.toHaveBeenCalled();
+});
+
+test("a switch cancels the previous inventory and clears its filter while keeping the dialog usable", async () => {
+  let release!: (value: ToolInventory) => void;
+  const slow = new Promise<ToolInventory>((resolve) => {
+    release = resolve;
+  });
+  const get = vi
+    .fn()
+    .mockReturnValueOnce(slow)
+    .mockResolvedValue(
+      inventory({
+        mcp_servers: [server({ name: "viki_vault", source: "user" })],
+      }),
+    );
+  const api = fakeMcpApi();
+  const inventoryApi = { get };
+  const { rerender } = render(
+    <McpServersButton inventoryApi={inventoryApi} api={api} sessionId="old" running={false} />,
+  );
+  openDialog();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "previous" } });
+  rerender(
+    <McpServersButton
+      agent="codex"
+      inventoryApi={inventoryApi}
+      api={api}
+      sessionId="new"
+      running={false}
+    />,
+  );
+  expect(get.mock.calls[0]?.[1].aborted).toBe(true);
+  release(inventory({ mcp_servers: [server({ name: "previous" })] }));
+  expect(await screen.findByText("viki_vault")).toBeTruthy();
+  expect(screen.queryByText("Managed by VIKI")).toBeNull();
+  expect(screen.queryByText("previous")).toBeNull();
+  expect(screen.queryByRole("switch")).toBeNull();
+  expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("");
 });

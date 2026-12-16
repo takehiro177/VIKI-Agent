@@ -1,12 +1,10 @@
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { type ReactElement, useState } from "react";
 import { t, tf } from "../../i18n/t";
-import { CHAT_AGENTS, type ChatAgent, otherAgent } from "../../state/chatAgents";
+import { agentLabel, CHAT_AGENTS, type ChatAgent } from "../../state/chatAgents";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import "./ModelChip.css";
 import "./AgentChip.css";
-
-export const agentLabel = (agent: ChatAgent): string => t(`chat.agent.${agent}`);
 
 export function AgentChip({
   agent,
@@ -24,7 +22,7 @@ export function AgentChip({
   onChoose: (agent: ChatAgent) => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
-  const other = otherAgent(agent);
+  const alternatives = CHAT_AGENTS.filter((value) => value !== agent);
   const detail = continuationBlocked ?? (carriesContext ? t("chat.agent.continue_detail") : "");
   return (
     <Dropdown.Root open={open} onOpenChange={setOpen}>
@@ -65,21 +63,24 @@ export function AgentChip({
               </Dropdown.RadioGroup>
             </>
           ) : (
-            <Dropdown.Item
-              className="mi agent-continuation"
-              disabled={continuationBlocked !== undefined}
-              onSelect={() => onChoose(other)}
-            >
-              <AgentIcon agent={other} size={16} />
-              <span className="chip-model-text">
-                <span className="chip-model-label">
-                  {carriesContext
-                    ? t(`chat.agent.continue.${other}`)
-                    : tf("chat.agent.new", { agent: agentLabel(other) })}
+            alternatives.map((other) => (
+              <Dropdown.Item
+                key={other}
+                className="mi agent-continuation"
+                disabled={continuationBlocked !== undefined}
+                onSelect={() => onChoose(other)}
+              >
+                <AgentIcon agent={other} size={16} />
+                <span className="chip-model-text">
+                  <span className="chip-model-label">
+                    {carriesContext
+                      ? t(`chat.agent.continue.${other}`)
+                      : tf("chat.agent.new", { agent: agentLabel(other) })}
+                  </span>
+                  {detail && <span className="d chip-model-desc">{detail}</span>}
                 </span>
-                {detail && <span className="d chip-model-desc">{detail}</span>}
-              </span>
-            </Dropdown.Item>
+              </Dropdown.Item>
+            ))
           )}
         </Dropdown.Content>
       </Dropdown.Portal>

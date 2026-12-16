@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { App } from "../../App";
+import { App, type AppProps } from "../../App";
 import {
   type FakeSocket,
   fakeRest,
@@ -8,6 +8,7 @@ import {
   GENERATION,
   REQUEST,
   sessionRow,
+  snapshotData,
 } from "../../accept/m3b/fakes";
 import type { RootsApi, SessionRootJson } from "../../clients/code/rootsApi";
 import { ProfileLaunchApiError } from "../../clients/profiles/profileLaunchApi";
@@ -66,6 +67,14 @@ const ENGINES = [
 ] as const;
 
 const VAULT = workspaceFixture({ name: "Workflow vault", root_physical_id: "12:34" });
+const SHARED = workspaceFixture({
+  kind: "code",
+  workspace_id: "44444444-4444-4444-8444-444444444444",
+  name: "Meeting project",
+  root: "D:/Projects/Meeting",
+  root_physical_id: "12:35",
+  source: "opened",
+});
 const PROMPT = "Update the meeting note";
 const REPLY = "The meeting note has been updated.";
 const NOTE = "notes/meeting.md";
@@ -92,20 +101,32 @@ afterEach(() => {
 function mount(
   durable: ReturnType<typeof fakeDurable>,
   sessions: SessionRow[] = [],
-  project?: { workspace: ReturnType<typeof workspaceFixture>; roots: RootsApi },
+  project?: { workspace: ReturnType<typeof workspaceFixture>; roots?: RootsApi },
   vault = VAULT,
+  preferences: Record<string, unknown> = {},
+  sessionPrefsApi?: AppProps["sessionPrefsApi"],
 ) {
   const { viki, socket } = fakeViki();
   clients.push(viki.client);
+  const settings = settingsFixture({ "onboarding.completed": true, ...preferences });
   const view = render(
     <App
       viki={viki}
       durable={durable}
       rest={fakeRest({ sessions })}
-      {...(project ? { rootsApi: project.roots } : {})}
+      {...(sessionPrefsApi ? { sessionPrefsApi } : {})}
+      {...(project?.roots ? { rootsApi: project.roots } : {})}
       profileLaunchApi={{
         capabilities: vi.fn(),
-        models: vi.fn(),
+        models: async (provider) => ({
+          provider,
+          adapter_version: "fixture",
+          native_version: null,
+          observed_at: null,
+          catalog_key: null,
+          status: "unverified",
+          models: [],
+        }),
         prepare: vi.fn(),
         inspect: async () => {
           throw new ProfileLaunchApiError(404, "not_found");
@@ -120,6 +141,20 @@ function mount(
       shell={fakeShellApi({
         capabilities: capabilitiesFixture({
           features: { codex: true },
+          ...(sessionPrefsApi
+            ? {
+                provider: {
+                  accounts: [
+                    { id: "default", label: null, folder_exists: true },
+                    {
+                      id: "55555555-5555-4555-8555-555555555555",
+                      label: "Work",
+                      folder_exists: true,
+                    },
+                  ],
+                },
+              }
+            : {}),
           workspace: {
             active: {
               id: vault.workspace_id,
@@ -134,7 +169,7 @@ function mount(
             chat_only: false,
           },
         }),
-        settings: settingsFixture({ "onboarding.completed": true }),
+        settings: { ...settings, effective: { ...settings.effective, ...preferences } },
         workspaces: {
           ...listingFixture(project ? [vault, project.workspace] : [vault]),
           active_id: vault.workspace_id,
@@ -225,7 +260,7 @@ async function reopenMeetingChat(
 }
 
 // A fresh destination reports its own mode before the switch can submit a command.
-function nextChatMode(socket: FakeSocket, mode: string) {
+function nextChatMode(socket: FakeSocket, mode: string, protectedVault = false) {
   const synchronize = socket.synchronize.bind(socket);
   vi.spyOn(socket, "synchronize").mockImplementation((id) => {
     synchronize(id);
@@ -239,7 +274,11 @@ function nextChatMode(socket: FakeSocket, mode: string) {
       generation: GENERATION,
       request_id: "",
       seq: 0,
-      data: { mode, ...(provider === "codex" ? { provider, model: null } : {}) },
+      data: {
+        mode,
+        ...(provider === "codex" ? { provider, model: null, host_access: { root: null } } : {}),
+        ...(protectedVault ? { vault_access: { enabled: false, active: false } } : {}),
+      },
     });
   });
 }
@@ -317,74 +356,255 @@ test(
 );
 
 test(
-  "a protected Codex draft supports all four modes and can revoke write access",
+  "a Codex default opens with its own model and effort without granting protected access",
   async () => {
-    const { socket } = mount(fakeDurable(), [], undefined, { ...VAULT, policy: "protected" });
+    const durable = fakeDurable();
+    const { socket } = mount(
+      durable,
+      [],
+      undefined,
+      { ...VAULT, policy: "protected" },
+      {
+        "chat.default_agent": "codex",
+        "chat.default_model": "sonnet",
+        "chat.codex_model": "gpt-b",
+        "chat.codex_effort": "high",
+        "chat.default_mode": "auto",
+      },
+    );
+    nextChatMode(socket, "auto");
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    await screen.findByRole("button", { name: "Agent: Codex" }, WAIT);
+    expect(screen.getByRole("button", { name: /^Mode: Auto/ }).textContent).toContain(
+      "Vault read-only",
+    );
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
+    expect(socket.sent.find((x) => x.type === "session.open")).toMatchObject({
+      provider: "codex",
+      expected_model: "gpt-b",
+      expected_effort: "high",
+    });
+    expect(socket.sent.some((x) => x.type === "session.set_vault_edits")).toBe(false);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test.each(ENGINES)(
+  "$name keeps a failed Plan choice across Send until the user confirms another mode",
+  async ({ provider }) => {
+    const durable = fakeDurable();
+    const { socket } = mount(durable, [], undefined, VAULT, { "chat.default_agent": provider });
+    nextChatMode(socket, "auto");
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.click(await screen.findByRole("button", { name: /^Mode:/ }, WAIT));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Plan"));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    socket.controlStatus = "rejected";
+    const send = () => fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    send();
+    await screen.findByText(/Couldn’t keep the current edit mode/, {}, WAIT);
+    await act(async () => {
+      send();
+    });
+    expect(durable.submissions).toHaveLength(0);
+    expect(message().value).toBe(PROMPT);
+    const controls = () => socket.sent.filter((item) => item.type === "session.set_mode");
+    expect(controls()).toHaveLength(1);
+    expect(controls()[0]).toMatchObject({ mode: "plan" });
+    socket.controlStatus = "applied";
+    fireEvent.click(screen.getByRole("button", { name: /^Mode: Auto/ }));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Manual"));
+    await waitFor(() => expect(controls()[1]).toMatchObject({ mode: "default" }), WAIT);
+    await act(async () => {
+      send();
+    });
+    expect(durable.submissions).toHaveLength(0);
+    const id = String(controls()[0]?.session_id);
+    act(() => socket.receive(frame(id, 1, "status", { state: "idle", mode: "default" })));
+    send();
+    await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
+    expect(controls()).toHaveLength(2);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "a mode change while preparing the first command blocks dispatch and an unconfirmed retry",
+  async () => {
+    const durable = fakeDurable();
+    const { socket } = mount(durable);
+    nextChatMode(socket, "default");
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(await screen.findByRole("button", { name: /^Mode: Manual/ }, WAIT));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Plan"));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const id = await waitFor(() => {
+      const change = socket.sent.find((item) => item.type === "session.set_mode");
+      expect(change).toMatchObject({ mode: "plan" });
+      return String(change?.session_id);
+    }, WAIT);
+    vi.spyOn(durable, "getDraftCommand").mockImplementationOnce(async () => {
+      socket.receive(frame(id, 2, "status", { state: "idle", mode: "auto" }));
+      return null;
+    });
+    act(() => socket.receive(frame(id, 1, "status", { state: "idle", mode: "plan" })));
+    await screen.findByText(/Choose a mode in the chat header/, {}, WAIT);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(durable.submissions).toHaveLength(0);
+    expect(message().value).toBe(PROMPT);
+    expect(socket.sent.filter((item) => item.type === "session.set_mode")).toHaveLength(1);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "a replacement session must confirm the draft mode even if its label already matches",
+  async () => {
+    const durable = fakeDurable();
+    const { socket } = mount(durable);
+    nextChatMode(socket, "default");
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(await screen.findByRole("button", { name: /^Mode: Manual/ }, WAIT));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Plan"));
+    socket.controlStatus = "unknown";
+    const send = () => fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    send();
+    const controls = () => socket.sent.filter((item) => item.type === "session.set_mode");
+    await waitFor(() => expect(controls()).toHaveLength(1), WAIT);
+    const id = String(controls()[0]?.session_id);
+    act(() => socket.receive(frame(id, 1, "status", { state: "idle", mode: "default" })));
+    await screen.findByText(/Choose a mode in the chat header/, {}, WAIT);
+    const replacement = { v: 2, session_id: id, generation: REQUEST, request_id: "", seq: 0 };
+    const data = snapshotData();
+    data.state.mode = "plan";
+    act(() => {
+      socket.receive({ ...replacement, type: "session.snapshot", data });
+      socket.receive({ ...replacement, type: "session.synced", data: { mode: "plan" } });
+    });
+    await act(async () => {
+      send();
+    });
+    expect(durable.submissions).toHaveLength(0);
+    expect(controls()).toHaveLength(1);
+    socket.controlStatus = "applied";
+    fireEvent.click(screen.getByRole("button", { name: /^Mode: Plan/ }));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Plan"));
+    await waitFor(
+      () => expect(controls()[1]).toMatchObject({ mode: "plan", generation: REQUEST }),
+      WAIT,
+    );
+    send();
+    await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
+    expect(durable.submissions[0]?.generation).toBe(REQUEST);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test.each(["rejected", "unknown"] as const)(
+  "a %s protected mode change keeps the draft and does not submit a turn",
+  async (status) => {
+    const durable = fakeDurable();
+    const { socket } = mount(
+      durable,
+      [],
+      undefined,
+      { ...VAULT, policy: "protected" },
+      {
+        "chat.default_agent": "codex",
+      },
+    );
+    nextChatMode(socket, "default");
+    socket.controlStatus = status;
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.click(await screen.findByRole("button", { name: "Mode: Manual. Change mode" }, WAIT));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Manual"));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText(/confirm the change to vault access/, {}, WAIT);
+    const grants = () => socket.sent.filter((item) => item.type === "session.set_vault_edits");
+    expect(grants()[0]).toMatchObject({
+      mode: "default",
+      allow: true,
+    });
+    expect(durable.submissions).toHaveLength(0);
+    expect(message().value).toBe(PROMPT);
+    const id = String(grants()[0]?.session_id);
+    act(() =>
+      socket.receive(frame(id, 1, "session.codex_vault_access", { enabled: false, active: false })),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(durable.submissions).toHaveLength(0);
+    expect(grants()).toHaveLength(1);
+    expect(message().value).toBe(PROMPT);
+    // Only an explicit choice in the header can issue a fresh grant.
+    socket.controlStatus = "applied";
+    fireEvent.click(screen.getByRole("button", { name: /^Mode: Manual/ }));
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Accept edits"));
+    await waitFor(() => expect(grants()[1]).toMatchObject({ mode: "acceptEdits" }), WAIT);
+    act(() => {
+      socket.receive(frame(id, 2, "session.codex_vault_access", { enabled: true, active: false }));
+      socket.receive(frame(id, 3, "status", { state: "idle", mode: "acceptEdits" }));
+    });
+    expect(durable.submissions).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
+    expect(grants()).toHaveLength(2);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "choosing an editing mode grants protected access in one action and preserves revocation",
+  async () => {
+    const durable = fakeDurable();
+    const { socket } = mount(durable, [], undefined, { ...VAULT, policy: "protected" });
     nextChatMode(socket, "default");
     fireEvent.click(await screen.findByText("New session", {}, WAIT));
     fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }, WAIT));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
-
     fireEvent.click(await screen.findByRole("button", { name: "Mode: Manual. Change mode" }, WAIT));
-    expect(screen.queryByText("Read-only")).toBeNull();
     const menu = within(screen.getByRole("menu"));
     expect(
       menu
-        .getByRole("menuitemcheckbox", { name: "Allow vault edits" })
-        .getAttribute("aria-checked"),
-    ).toBe("false");
+        .getByRole("menuitemcheckbox", { name: "Ask for host access" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    expect(menu.getByText(/authorizes edits in this vault/)).toBeTruthy();
     for (const name of ["Manual", "Accept edits", "Auto", "Plan"])
       expect(menu.getByText(name)).toBeTruthy();
     fireEvent.click(menu.getByText("Accept edits"));
+    fireEvent.click(screen.getByRole("button", { name: /^Mode: Accept edits/ }));
+    fireEvent.click(screen.getByText("Stop vault edits"));
+    const restricted = screen.getByRole("button", { name: /^Mode: Accept edits/ });
+    expect(restricted.textContent).toContain("Vault read-only");
+    fireEvent.click(restricted);
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Accept edits"));
     expect(socket.sent.some((item) => item.type === "session.open")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Mode: Accept edits. Change mode" }));
-    socket.controlStatus = "unknown";
-    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Allow vault edits" }));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const sessionId = await waitFor(() => {
-      const change = socket.sent.find((item) => item.type === "session.set_mode");
-      expect(change).toMatchObject({ mode: "acceptEdits", generation: GENERATION });
+      const change = socket.sent.find((item) => item.type === "session.set_vault_edits");
+      expect(change).toMatchObject({ mode: "acceptEdits", allow: true, generation: GENERATION });
       return String(change?.session_id);
     }, WAIT);
-    expect(socket.sent.some((item) => item.type === "session.set_vault_edits")).toBe(false);
-    socket.controlStatus = "applied";
+    expect(socket.sent.some((item) => item.type === "session.set_mode")).toBe(false);
     act(() => {
-      socket.receive(frame(sessionId, 1, "status", { state: "idle", mode: "acceptEdits" }));
+      socket.receive(
+        frame(sessionId, 1, "session.codex_vault_access", { enabled: true, active: false }),
+      );
+      socket.receive(frame(sessionId, 2, "status", { state: "idle", mode: "acceptEdits" }));
     });
-    await waitFor(() => {
-      expect(socket.sent.find((item) => item.type === "session.set_vault_edits")).toMatchObject({
-        session_id: sessionId,
-        allow: true,
-      });
-    }, WAIT);
-    act(() =>
-      socket.receive(
-        frame(sessionId, 2, "session.codex_vault_access", { enabled: true, active: false }),
-      ),
-    );
-    await screen.findByRole("button", { name: /^Mode: Accept edits/ }, WAIT);
-    act(() =>
-      socket.receive(
-        frame(sessionId, 3, "session.started", {
-          provider: "codex",
-          model: "gpt-a",
-          mode: "acceptEdits",
-          effort: "medium",
-          commands: [],
-          agents: [],
-          models: CODEX_MODELS,
-          cli_version: "0.177.4",
-          resumed: false,
-        }),
-      ),
-    );
+    await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
     fireEvent.click(await screen.findByRole("button", { name: /^Mode: Accept edits/ }, WAIT));
-    const enabled = await screen.findByRole(
-      "menuitemcheckbox",
-      { name: "Allow vault edits" },
-      WAIT,
-    );
-    expect(enabled.getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(enabled);
+    fireEvent.click(screen.getByText("Stop vault edits"));
     await waitFor(() => {
       expect(socket.sent.findLast((item) => item.type === "session.set_vault_edits")).toMatchObject(
         {
@@ -395,11 +615,192 @@ test(
     }, WAIT);
     act(() =>
       socket.receive(
-        frame(sessionId, 4, "session.codex_vault_access", { enabled: false, active: false }),
+        frame(sessionId, 3, "session.codex_vault_access", { enabled: false, active: false }),
       ),
     );
-    await screen.findByRole("button", { name: "Mode: Accept edits. Change mode" }, WAIT);
-    expect(screen.queryByText("Read-only")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Mode: Accept edits/ }).textContent).toContain(
+      "Vault read-only",
+    );
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+const hostToggle = () => screen.getByRole("menuitemcheckbox", { name: "Ask for host access" });
+
+async function protectedDraft(shared?: typeof SHARED) {
+  const durable = fakeDurable();
+  const { socket } = mount(
+    durable,
+    [],
+    shared ? { workspace: shared } : undefined,
+    { ...VAULT, policy: "protected" },
+    {
+      "chat.default_agent": "codex",
+      "chat.default_mode": "auto",
+      ...(shared ? { "chat.workspace_ids": JSON.stringify([shared.workspace_id]) } : {}),
+    },
+  );
+  nextChatMode(socket, "auto", true);
+  fireEvent.click(await screen.findByText("New session", {}, WAIT));
+  fireEvent.change(message(), { target: { value: PROMPT } });
+  fireEvent.click(await screen.findByRole("button", { name: /^Mode: Auto/ }, WAIT));
+  expect(hostToggle().getAttribute("aria-disabled")).toBe("true");
+  expect(hostToggle().textContent).toContain("Git");
+  fireEvent.click(hostToggle());
+  expect(socket.sent.some((item) => item.type === "session.open")).toBe(false);
+  fireEvent.click(within(screen.getByRole("menu")).getByText("Accept edits"));
+  fireEvent.click(screen.getByRole("button", { name: /^Mode: Accept edits/ }));
+  expect(screen.getByText("Stop vault edits")).toBeTruthy();
+  expect(hostToggle().textContent).toContain("pull request");
+  return { socket, durable };
+}
+
+test(
+  "an unavailable shared project keeps host approval off and vault revocation visible",
+  async () => {
+    const { socket, durable } = await protectedDraft({ ...SHARED, root_available: false });
+    expect(hostToggle().getAttribute("aria-disabled")).toBe("true");
+    expect(hostToggle().textContent).toContain("shared project");
+    fireEvent.click(hostToggle());
+    fireEvent.click(screen.getByText("Stop vault edits"));
+    expect(socket.sent.some((item) => item.type === "session.open")).toBe(false);
+    expect(durable.submissions).toHaveLength(0);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+async function requestProtectedHost() {
+  const { socket, durable } = await protectedDraft(SHARED);
+  expect(hostToggle().getAttribute("aria-disabled")).toBeNull();
+  expect(hostToggle().textContent).toContain("next message");
+  const grants = () => socket.sent.filter((item) => item.type === "session.set_host_access");
+  fireEvent.click(hostToggle());
+  const id = await waitFor(() => {
+    const edit = socket.sent.find((item) => item.type === "session.set_vault_edits");
+    expect(edit).toMatchObject({ allow: true, generation: GENERATION, mode: "acceptEdits" });
+    return String(edit?.session_id);
+  }, WAIT);
+  expect(grants()).toHaveLength(0);
+  const confirmEdits = () =>
+    act(() => {
+      socket.receive(frame(id, 1, "session.codex_vault_access", { enabled: true, active: false }));
+      socket.receive(frame(id, 2, "status", { state: "idle", mode: "acceptEdits" }));
+    });
+  return { socket, durable, id, grants, confirmEdits };
+}
+
+test(
+  "a protected draft confirms vault edits before host approval and Stop revokes both",
+  async () => {
+    const { socket, durable, id, grants, confirmEdits } = await requestProtectedHost();
+    confirmEdits();
+    await waitFor(
+      () =>
+        expect(grants()).toMatchObject([{ session_id: id, generation: GENERATION, allow: true }]),
+      WAIT,
+    );
+    expect(durable.submissions).toHaveLength(0);
+    expect(message().value).toBe(PROMPT);
+    act(() =>
+      socket.receive(frame(id, 3, "session.codex_host_access", { root: "/scratch/vault" })),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Mode: Accept edits.*Host approval/ }, WAIT),
+    );
+    expect(hostToggle().getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByText("Stop vault edits"));
+    await waitFor(
+      () =>
+        expect(
+          socket.sent.findLast((item) => item.type === "session.set_vault_edits"),
+        ).toMatchObject({ session_id: id, allow: false }),
+      WAIT,
+    );
+    act(() => {
+      socket.receive(frame(id, 4, "session.codex_host_access", { root: null }));
+      socket.receive(frame(id, 5, "session.codex_vault_access", { enabled: false, active: false }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Mode: Accept edits/ }));
+    expect(hostToggle().getAttribute("aria-checked")).toBe("false");
+    expect(hostToggle().getAttribute("aria-disabled")).toBe("true");
+    expect(grants()).toHaveLength(1);
+    expect(durable.submissions).toHaveLength(0);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "a rejected host grant leaves protected edits visible and Plan revokes an explicit retry",
+  async () => {
+    const { socket, durable, id, grants, confirmEdits } = await requestProtectedHost();
+    socket.controlStatus = "rejected";
+    confirmEdits();
+    await screen.findByText(/Vault edits are on/, {}, WAIT);
+    expect(message().value).toBe(PROMPT);
+    expect(grants()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /^Mode: Accept edits/ }));
+    expect(screen.getByText("Stop vault edits")).toBeTruthy();
+    expect(hostToggle().getAttribute("aria-checked")).toBe("false");
+    socket.controlStatus = "applied";
+    fireEvent.click(hostToggle());
+    await waitFor(() => expect(grants()).toHaveLength(2), WAIT);
+    expect(socket.sent.filter((item) => item.type === "session.set_vault_edits")).toHaveLength(1);
+    act(() =>
+      socket.receive(frame(id, 3, "session.codex_host_access", { root: "/scratch/vault" })),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Mode: Accept edits.*Host approval/ }, WAIT),
+    );
+    fireEvent.click(within(screen.getByRole("menu")).getByText("Plan"));
+    await waitFor(
+      () =>
+        expect(socket.sent.find((item) => item.type === "session.set_mode")).toMatchObject({
+          session_id: id,
+          mode: "plan",
+        }),
+      WAIT,
+    );
+    act(() => {
+      socket.receive(frame(id, 4, "session.codex_host_access", { root: null }));
+      socket.receive(frame(id, 5, "status", { state: "idle", mode: "plan" }));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Mode: Plan/ }, WAIT));
+    expect(hostToggle().getAttribute("aria-disabled")).toBe("true");
+    expect(hostToggle().getAttribute("aria-checked")).toBe("false");
+    expect(hostToggle().textContent).toContain("off in Plan");
+    expect(grants()).toHaveLength(2);
+    expect(durable.submissions).toHaveLength(0);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "leaving the draft during edit confirmation cancels the follow-up host request",
+  async () => {
+    const { durable, grants, confirmEdits } = await requestProtectedHost();
+    fireEvent.click(screen.getByText("New session"));
+    fireEvent.change(message(), { target: { value: "New draft" } });
+    await act(async () => {
+      confirmEdits();
+    });
+    expect(grants()).toHaveLength(0);
+    expect(message().value).toBe("New draft");
+    expect(durable.submissions).toHaveLength(0);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test.each(["rejected", "unknown"] as const)(
+  "a %s protected edit request cannot start host approval",
+  async (status) => {
+    const { socket, durable } = await protectedDraft();
+    socket.controlStatus = status;
+    fireEvent.click(hostToggle());
+    await screen.findByText(/confirm the change to vault access/, {}, WAIT);
+    expect(socket.sent.some((item) => item.type === "session.set_host_access")).toBe(false);
+    expect(socket.sent.filter((item) => item.type === "session.set_vault_edits")).toHaveLength(1);
+    expect(durable.submissions).toEqual([]);
+    expect(message().value).toBe(PROMPT);
   },
   TEST_HANG_GUARD_MS,
 );
@@ -408,6 +809,7 @@ test(
   "a Codex chat shows its host grant and requires review of the command in the chat",
   async () => {
     const { socket } = mount(fakeDurable());
+    nextChatMode(socket, "default");
     fireEvent.click(await screen.findByText("New session", {}, WAIT));
     fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }, WAIT));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
@@ -631,9 +1033,21 @@ test.each(ENGINES)(
 
     first.unmount();
     window.sessionStorage.clear();
-    const second = mount(durable, [
-      sessionRow({ session_id: sessionId, title: "Meeting chat", ...(codex ? { provider } : {}) }),
-    ]);
+    const save = vi.fn(async () => ({ model: null, effort: "high" }));
+    const second = mount(
+      durable,
+      [
+        sessionRow({
+          session_id: sessionId,
+          title: "Meeting chat",
+          ...(codex ? { provider } : {}),
+        }),
+      ],
+      undefined,
+      VAULT,
+      {},
+      codex ? { get: async () => ({ model: null, effort: "high" }), save } : undefined,
+    );
     await reopenMeetingChat(second.socket, sessionId, commandId);
     expect(second.socket.sent).toContainEqual(
       expect.objectContaining({
@@ -664,11 +1078,24 @@ test.each(ENGINES)(
         ),
       ).toBe(false);
     }
+    if (codex) {
+      const account = await screen.findByRole(
+        "combobox",
+        { name: "Claude account for this chat" },
+        WAIT,
+      );
+      fireEvent.change(account, { target: { value: "55555555-5555-4555-8555-555555555555" } });
+      expect(save).not.toHaveBeenCalled();
+    }
     nextChatMode(second.socket, "default");
     const submit = vi.spyOn(durable, "submitCommand");
     const handoff = await send(durable, "Continue with the revised meeting note", 3);
     expect(handoff.session_id).not.toBe(sessionId);
     expect(handoff.continued).toBe(true);
+    if (codex)
+      expect(save).toHaveBeenCalledExactlyOnceWith(handoff.session_id, {
+        claude_account: "55555555-5555-4555-8555-555555555555",
+      });
     expect(submit).toHaveBeenCalledWith(handoff, {
       provider,
       session_id: sessionId,
@@ -691,6 +1118,40 @@ async function chooseCodex() {
   fireEvent.click(screen.getByRole("menuitem", { name: /Continue with Codex/ }));
   await screen.findByRole("button", { name: "Agent: Codex" }, WAIT);
 }
+
+test(
+  "a protected Codex handoff explains setup without carrying or enabling permissions",
+  async () => {
+    const durable = fakeDurable();
+    const { socket } = mount(
+      durable,
+      [sessionRow({ session_id: EDIT_TURN, title: "Meeting chat" })],
+      undefined,
+      { ...VAULT, policy: "protected" },
+    );
+    await reopenMeetingChat(socket, EDIT_TURN);
+    nextChatMode(socket, "default", true);
+    await chooseCodex();
+    const hint = /For Git or network commands/;
+    expect(screen.getByText(hint).textContent).toContain("new chat’s Mode menu");
+    fireEvent.click(screen.getByRole("button", { name: "Agent: Codex" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Continue with Claude Code/ }));
+    expect(screen.queryByText(hint)).toBeNull();
+    expect(socket.sent.filter((item) => item.type === "session.open")).toHaveLength(1);
+    await chooseCodex();
+    await send(durable, "Let's review the changes", 1);
+    fireEvent.click(await screen.findByRole("button", { name: /^Mode: Manual/ }, WAIT));
+    expect(hostToggle().getAttribute("aria-disabled")).toBe("true");
+    expect(hostToggle().textContent).toContain("allow vault edits first");
+    expect(
+      socket.sent.some(
+        (item) =>
+          item.type === "session.set_host_access" || item.type === "session.set_vault_edits",
+      ),
+    ).toBe(false);
+  },
+  TEST_HANG_GUARD_MS,
+);
 
 test(
   "a pending or failed first history page cannot become a context-free switch",
@@ -734,9 +1195,17 @@ test(
     await chooseCodex();
     fireEvent.change(message(), { target: { value: "Keep my message" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const change = await waitFor(() => {
+      const request = socket.sent.find((item) => item.type === "session.set_mode");
+      expect(request?.mode).toBe("default");
+      return request;
+    }, WAIT);
+    act(() =>
+      socket.receive(
+        frame(String(change?.session_id), 1, "status", { state: "idle", mode: "auto" }),
+      ),
+    );
     await screen.findByText(/Couldn’t keep the current edit mode/, {}, WAIT);
-    const change = socket.sent.find((item) => item.type === "session.set_mode");
-    expect(change?.mode).toBe("default");
     expect(socket.sent).toContainEqual(
       expect.objectContaining({
         type: "session.close",
@@ -769,16 +1238,16 @@ test(
   TEST_HANG_GUARD_MS,
 );
 
-test(
-  "Accept edits stays selected on Codex and waits for the effective mode before sending",
-  async () => {
+test.each(["unknown", "applied"] as const)(
+  "Accept edits waits for the effective mode after a %s receipt and unrelated status",
+  async (receipt) => {
     const durable = fakeDurable();
     const { socket } = mount(durable, [
       sessionRow({ session_id: EDIT_TURN, title: "Meeting chat" }),
     ]);
     await reopenMeetingChat(socket, EDIT_TURN, "", "acceptEdits");
     nextChatMode(socket, "auto");
-    socket.controlStatus = "unknown";
+    socket.controlStatus = receipt;
     await chooseCodex();
     fireEvent.change(message(), { target: { value: "Review this note" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -788,7 +1257,9 @@ test(
       return String(change?.session_id);
     }, WAIT);
     expect(durable.submissions).toEqual([]);
-    act(() => socket.receive(frame(target, 1, "status", { state: "idle", mode: "acceptEdits" })));
+    await act(async () => socket.receive(frame(target, 1, "status", { state: "idle", mode: "" })));
+    expect(durable.submissions).toEqual([]);
+    act(() => socket.receive(frame(target, 2, "status", { state: "idle", mode: "acceptEdits" })));
     await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
     expect(durable.submissions[0]).toMatchObject({ session_id: target, continued: true });
   },
@@ -882,14 +1353,7 @@ test(
 test.each([false, true])(
   "the next explicit send keeps project folders and mode (additional worktree %s)",
   async (multiple) => {
-    const workspace = workspaceFixture({
-      kind: "code",
-      workspace_id: "44444444-4444-4444-8444-444444444444",
-      name: "Meeting project",
-      root: "D:/Projects/Meeting",
-      root_physical_id: "12:35",
-      source: "opened",
-    });
+    const workspace = SHARED;
     const source: SessionRootJson = {
       session_id: EDIT_TURN,
       workspace_id: workspace.workspace_id,
@@ -950,6 +1414,16 @@ test.each([false, true])(
       expect(record.mock.calls[0]?.[0].session_id).not.toBe(source.session_id);
     }
     expect(durable.submissions[0]?.continued).toBe(true);
+    fireEvent.click(await screen.findByRole("button", { name: /^Mode: Manual/ }, WAIT));
+    expect(hostToggle().getAttribute("aria-checked")).toBe("false");
+    if (multiple) {
+      // This fixture does not register the second worktree's project in this window.
+      expect(hostToggle().getAttribute("aria-disabled")).toBe("true");
+      expect(hostToggle().textContent).toContain("available and trusted");
+    } else {
+      expect(hostToggle().getAttribute("aria-disabled")).toBeNull();
+    }
+    expect(socket.sent.some((item) => item.type === "session.set_host_access")).toBe(false);
   },
   TEST_HANG_GUARD_MS,
 );

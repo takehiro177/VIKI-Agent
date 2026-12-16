@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from viki_agent.domain import SETTINGS_VERSION as SETTINGS_VERSION
 from viki_agent.domain import EffectiveSettings, SettingsDocument, SettingSource, SettingSpec
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
+from viki_agent.events import CHAT_AGENTS
 from viki_agent.profiles import service as profiles
 from viki_agent.state import Prefs
 from viki_agent.storage import CommandReceipt, SessionStore, SettingsRow, StateError
@@ -180,8 +181,17 @@ KEYS: Mapping[str, SettingSpec] = {
     "privacy.diagnostics_include_paths": _spec(
         "privacy.diagnostics_include_paths", "bool", None, False, "now", False
     ),
+    "chat.default_agent": _spec(
+        "chat.default_agent", "enum", CHAT_AGENTS, "claude", "next_session", False
+    ),
     "chat.default_mode": _spec(
         "chat.default_mode", "enum", tuple(sorted(PERMISSION_MODES)), None, "next_session", False
+    ),
+    "chat.codex_model": _spec(
+        "chat.codex_model", "string", None, None, "next_session", False, max_len=128
+    ),
+    "chat.codex_effort": _spec(
+        "chat.codex_effort", "string", None, None, "next_session", False, max_len=128
     ),
     "chat.default_effort": _spec(
         "chat.default_effort", "enum", tuple(sorted(EFFORTS)), None, "next_session", False
@@ -940,6 +950,17 @@ def _validate_change(key: str, value: object) -> object | None:
     if spec.kind == "string":
         if not isinstance(value, str):
             raise _FieldError("invalid_type")
+        if key in {"chat.codex_model", "chat.codex_effort"}:
+            if (
+                not value.isprintable()
+                or not value
+                or value != value.strip()
+                or value.startswith("viki-llm/")
+            ):
+                raise _FieldError("not_allowed")
+            if len(value) > 128:
+                raise _FieldError("too_long")
+            return value
         # A voice URI or a layout.panes ref is an opaque id matched by exact equality.
         keep_as_sent = key in _KEEP_AS_SENT or (
             key == "chat.default_model" and value.startswith("viki-llm/")

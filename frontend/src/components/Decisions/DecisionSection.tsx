@@ -38,6 +38,7 @@ import {
 } from "./approvalKinds";
 import { focusNextRow, useDecisionQueue } from "./decisionQueue";
 import { ReasonDialog } from "./ReasonDialog";
+import { SKILL_APPLY_NOTE } from "./skillHandoff";
 import "./DecisionSection.css";
 
 export type ProposalRow =
@@ -136,7 +137,7 @@ function nextStep(item: ProposalRow): string {
   if (item.state === "rejected")
     return "Your rejection is recorded. The skill file was not changed by that decision.";
   return item.kind === "skill_proposal"
-    ? "Approve creates a chat draft asking VIKI to apply this skill. Review and send it in the conversation."
+    ? SKILL_APPLY_NOTE
     : "Approve creates a chat draft asking VIKI to apply this note change. Review and send it in the conversation.";
 }
 

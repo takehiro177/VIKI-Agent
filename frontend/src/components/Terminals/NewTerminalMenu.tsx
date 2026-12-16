@@ -14,7 +14,8 @@ import "./NewTerminalMenu.css";
 export interface NewTerminalMenuProps {
   /** The client the menu lists agents with (`agents()`); starting is the caller's job. */
   terminals: Pick<Terminals, "agents">;
-  /** Trusted code folders only; the caller filters. Empty shows the no-folder note. */
+  /** The eligible active vault and trusted projects, filtered by the caller. */
+  vaultId?: string | null;
   folders: readonly WorkspaceJson[];
   worktrees: readonly WorktreeJson[];
   /** The place and program the menu offers first; an invalid place falls back to a folder. */
@@ -33,6 +34,7 @@ const SHELL = "shell";
  * Opening it focuses the item for `initial.program`, so Enter repeats the last choice. */
 export function NewTerminalMenu({
   terminals,
+  vaultId = null,
   folders,
   worktrees,
   initial,
@@ -72,8 +74,12 @@ export function NewTerminalMenu({
   const [chosen, setChosen] = useState<RunInPlace | null>(null);
   useEffect(() => {
     if (!isOpen) setChosen(null);
-  }, [isOpen]);
-  const place = runInDefault(null, chosen ?? initial.place, folders, worktrees);
+    else if (initial.place) setChosen((current) => current ?? initial.place);
+  }, [isOpen, initial.place]);
+  const target = chosen ?? initial.place;
+  const place = runInDefault(null, target, folders, worktrees, vaultId);
+  const changed =
+    target && (target.workspaceId !== place?.workspaceId || target.worktreeId !== place.worktreeId);
 
   const items = useRef(new Map<string, HTMLDivElement>());
   const itemRef = (program: string) => (node: HTMLDivElement | null) => {
@@ -122,7 +128,11 @@ export function NewTerminalMenu({
           sideOffset={6}
           collisionPadding={8}
         >
-          {place === null ? (
+          {changed ? (
+            <p className="new-terminal-note" role="alert">
+              {t("terminals.changed")}
+            </p>
+          ) : place === null ? (
             <>
               <p className="new-terminal-note">{t("terminals.no_folders")}</p>
               <Dropdown.Item
@@ -135,6 +145,13 @@ export function NewTerminalMenu({
             </>
           ) : (
             <>
+              {place.workspaceId === vaultId && (
+                <p className="new-terminal-note">
+                  {tf("terminals.vault_permissions", {
+                    name: folders.find((folder) => folder.workspace_id === vaultId)?.name ?? "",
+                  })}
+                </p>
+              )}
               <Dropdown.Item
                 ref={itemRef(SHELL)}
                 className="mi"

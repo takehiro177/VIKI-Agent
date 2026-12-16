@@ -33,10 +33,9 @@ export const catalog = defineCatalog({
     "mcp.setup.copy_stdio": "Copy stdio server JSON",
     "mcp.where.title": "Where to put .mcp.json",
     "mcp.where.copy_path": "Copy folder path",
-    "mcp.where.start":
-      "New chats start in this folder. Claude Code reads the .mcp.json at its top level:",
+    "mcp.where.start": "Claude Code reads .mcp.json in this chat's starting folder.",
     "mcp.where.start_unknown":
-      "New chats start in the folder under Your vault in Settings › Vault. Claude Code reads the .mcp.json at its top level.",
+      "The starting folder is unavailable. Check which folder this chat uses before adding .mcp.json.",
     "mcp.where.chat_only":
       "In chat-only mode, chats start in VIKI Agent's own folder. Choose All my folders below, or set a vault in Settings › Vault.",
     "mcp.where.code":

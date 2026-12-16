@@ -194,13 +194,14 @@ test("no integration: Commits is not drawn and Changes shows the uncommitted fil
   expect(screen.getAllByTitle("Open the worktree's changes")).toHaveLength(1);
 });
 
-test("ahead 0 hides Commits and no rows hides Changes", async () => {
+test("ahead 0 hides Commits and Changes confirms a clean checkout", async () => {
   const empty = answer({ commits: 0, files: 0, ahead: 0 });
   empty.entries = [];
   const { api } = apiOf(async () => empty);
   const out = view(api);
   await flush();
-  expect(out.container.innerHTML).toBe("");
+  expect(out.container.textContent).toContain("No file changes.");
+  expect(screen.queryByRole("button", { name: "Commits" })).toBeNull();
 });
 
 test("a null target branch says ahead without a base", async () => {

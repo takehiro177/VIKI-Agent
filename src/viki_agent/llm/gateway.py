@@ -371,11 +371,99 @@ class Gateway:
         except ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError:
             raise ConnectionError("invalid_response") from None
 
-    async def test(self, connection: Connection) -> list[str]:
-        body = {"messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 16}
+    async def _probe(
+        self, connection: Connection, body: dict[str, Any], *, expect_tool: bool = False
+    ) -> str:
+        """Check the same normalized stream a chat receives. No tool is ever run."""
+        call_id = ""
+        index = None
+        fragments: list[str] = []
+        size = 0
+        has_text = False
+        stop = None
         async with aclosing(self.generate(connection, body)) as rows:
-            async for _ in rows:
-                pass
+            async for event_bytes in rows:
+                row = json.loads(event_bytes.partition(b"\ndata: ")[2])
+                if row["type"] == "content_block_start":
+                    block = row["content_block"]
+                    if block.get("type") == "tool_use":
+                        identity = block.get("id")
+                        if (
+                            not expect_tool
+                            or call_id
+                            or block.get("name") != "VikiEcho"
+                            or not isinstance(identity, str)
+                            or not 1 <= len(identity) <= 256
+                            or not identity.isascii()
+                            or not identity.isprintable()
+                            or not identity.strip()
+                        ):
+                            raise ConnectionError("tool_check_failed")
+                        call_id, index = identity, row["index"]
+                        if block.get("input"):
+                            fragments.append(json.dumps(block["input"]))
+                    elif block.get("type") == "text":
+                        text = block.get("text")
+                        has_text |= isinstance(text, str) and bool(text.strip())
+                elif row["type"] == "content_block_delta":
+                    delta = row["delta"]
+                    if delta.get("type") == "input_json_delta":
+                        part = delta.get("partial_json")
+                        if row["index"] != index or not isinstance(part, str):
+                            raise ConnectionError("tool_check_failed")
+                        size += len(part)
+                        if size > 4096:
+                            raise ConnectionError("tool_check_failed")
+                        fragments.append(part)
+                    elif delta.get("type") == "text_delta":
+                        text = delta.get("text")
+                        has_text |= isinstance(text, str) and bool(text.strip())
+                elif row["type"] == "message_delta":
+                    stop = row["delta"].get("stop_reason") or stop
+        if expect_tool:
+            try:
+                value = json.loads("".join(fragments), object_pairs_hook=unique_object)
+            except ValueError, RecursionError:
+                raise ConnectionError("tool_check_failed") from None
+            if not call_id or stop != "tool_use" or value != {"text": "OK"}:
+                raise ConnectionError("tool_check_failed")
+        elif not has_text or stop not in ("end_turn", "stop_sequence"):
+            raise ConnectionError("empty_response")
+        return call_id
+
+    async def test_tools(self, connection: Connection) -> None:
+        """Two synthetic requests, using a fixed result and no workspace or real tool data."""
+        messages: list[dict[str, Any]] = [
+            {
+                "role": "user",
+                "content": "Call VikiEcho once with text OK. After the result, reply OK.",
+            }
+        ]
+        body = {
+            "messages": messages,
+            "max_tokens": 256,
+            "tools": [
+                {
+                    "name": "VikiEcho",
+                    "description": "Echo the supplied text.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"text": {"type": "string"}},
+                        "required": ["text"],
+                    },
+                }
+            ],
+        }
+        call_id = await self._probe(connection, body, expect_tool=True)
+        call = {"type": "tool_use", "id": call_id, "name": "VikiEcho", "input": {"text": "OK"}}
+        result = {"type": "tool_result", "tool_use_id": call_id, "content": "OK"}
+        messages.append({"role": "assistant", "content": [call]})
+        messages.append({"role": "user", "content": [result]})
+        await self._probe(connection, body)
+
+    async def test(self, connection: Connection) -> list[str]:
+        body = {"messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 64}
+        await self._probe(connection, body)
         try:
             return list(dict.fromkeys([connection.model, *await self.models(connection)]))
         except ConnectionError:

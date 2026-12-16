@@ -88,7 +88,7 @@ type Phase = "idle" | "pending" | "applied" | "rejected" | "unknown" | "error";
 const NOTE_TEXT: Record<"pending" | "rejected" | "unknown" | "error", string> = {
   pending: "Sending…",
   rejected: "Not recorded: this request has already ended.",
-  unknown: "Sent; Claude Code has not confirmed it yet.",
+  unknown: "Delivery is unconfirmed. Check the conversation record.",
   error: "Could not send your answer. Try again.",
 };
 

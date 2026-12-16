@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -30,6 +31,7 @@ from tests.vaults.test_vault_excerpts import ACTIVE, part, vault
 from viki_agent import session
 from viki_agent.app import codex_login
 from viki_agent.app.codex_login import CodexLogin
+from viki_agent.code.projects import ProjectService
 from viki_agent.conversations import codex
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.drafts import draft_scope
@@ -39,6 +41,8 @@ from viki_agent.drivers.codex.vault_edits import VaultEditTools
 from viki_agent.events import Event, ModelOption, SessionStarted, TextDone, TurnDone, Usage
 from viki_agent.server import create_app
 from viki_agent.turn_input import TurnInput
+
+from replay import expect
 
 NATIVE_ID = "018d1234-7777-7999-8aaa-123456789012"
 VAULT_WRITE = {
@@ -292,7 +296,7 @@ def test_protected_codex_opt_in_resumes_and_revokes_an_active_turn(
         opened = _open(ws, sid, provider="codex")
         assert opened["data"]["vault_access"] == {"enabled": False, "active": False}
         assert opened["data"]["mode"] == "default"
-        assert "host_access" not in opened["data"]
+        assert opened["data"]["host_access"] == {"root": None}
         assert _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"] == {
             "status": "rejected",
             "reason": "invalid_command",
@@ -481,25 +485,10 @@ def test_codex_window_revokes_pending_command_and_resumes_restricted(
     project.mkdir()
     folder, _ = rig.workspaces.register_existing(ident(), str(project), kind="code")
     rig.workspaces.set_policy(ident(), folder.workspace_id, folder.policy_revision, "ordinary", [])
-    tree_id = ident() if worktree else None
-    if tree_id is not None:
+    tree_id = None
+    if worktree:
         project = tmp_path / "worktree"
-        project.mkdir()
-        stamp = session.now_iso()
-        rig.state.store.insert_worktree(
-            {
-                "worktree_id": tree_id,
-                "workspace_id": folder.workspace_id,
-                "path": str(project),
-                "branch": "feat/example",
-                "base_oid": "a" * 40,
-                "state": "creating",
-                "created_at": stamp,
-                "updated_at": stamp,
-            },
-            limit=16,
-        )
-        rig.state.store.update_worktree_state(tree_id, "creating", "ready", stamp)
+        tree_id = _ready_tree(rig, folder.workspace_id, project)
     sid = ident()
     rig.state.store.put_session_root(
         {
@@ -624,6 +613,8 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         vault_mode: str | None,
         check_vault: Callable[[], None] | None,
         check_host: object,
+        host_grant_current: Callable[[], bool] | None,
+        excluded_host_roots: tuple[Path, ...],
         additional_roots: tuple[str, ...],
         check_roots: object,
     ) -> FakeCodex:
@@ -634,7 +625,7 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         assert not additional_roots and callable(check_roots)
         assert vault_tools is None
         assert vault_mode is None and check_vault is None
-        assert check_host is None
+        assert check_host is None and host_grant_current is None and not excluded_host_roots
         driver = FakeCodex(model, thread_id, save_thread, emit)
         actors.append(driver)
         return driver
@@ -870,7 +861,175 @@ def test_codex_effort_follows_the_model_and_reopens_with_the_saved_choice(
     )
 
 
-def test_multi_project_chat_keeps_modes_without_host_access(tmp_path: Path) -> None:
+def _ready_tree(rig: Rig, workspace_id: str, path: Path) -> str:
+    path.mkdir()
+    tree_id, stamp = ident(), session.now_iso()
+    rig.state.store.insert_worktree(
+        {
+            "worktree_id": tree_id,
+            "workspace_id": workspace_id,
+            "path": str(path),
+            "branch": f"feat/{path.name}",
+            "base_oid": "a" * 40,
+            "state": "creating",
+            "created_at": stamp,
+            "updated_at": stamp,
+        },
+        limit=16,
+    )
+    rig.state.store.update_worktree_state(tree_id, "creating", "ready", stamp)
+    return tree_id
+
+
+@pytest.mark.parametrize("change", ["approve", "vault", "plan", "replace", "unshare", "policy"])
+def test_protected_chat_reviews_only_the_pinned_shared_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    rig = Rig(tmp_path)
+    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
+    project = tmp_path / "project"
+    project.mkdir()
+    folder, _ = rig.workspaces.register_existing(ident(), str(project), kind="code")
+    trusted = rig.workspaces.set_policy(
+        ident(), folder.workspace_id, folder.policy_revision, "ordinary", []
+    )
+    rig.settings.patch(ident(), 0, {"chat.workspace_ids": json.dumps([folder.workspace_id])})
+    service = ProjectService(rig.state.store, rig.workspaces, configured=rig.settings.work_home)
+    home, _ = service.place(service.ensure(folder.workspace_id))
+    checkout = home / "checkout"
+    _ready_tree(rig, folder.workspace_id, checkout)
+    blocked = []
+    if change == "approve":
+        kept = home / "retained"
+        tree = _ready_tree(rig, folder.workspace_id, kept)
+        rig.state.store.update_worktree_state(tree, "ready", "kept", session.now_iso())
+        other = tmp_path / "other"
+        other.mkdir()
+        foreign, _ = rig.workspaces.register_existing(ident(), str(other), kind="code")
+        _ready_tree(rig, foreign.workspace_id, home / "foreign")
+        for path in (kept, home / "foreign"):
+            blocked.extend(
+                [
+                    _command_request(path, path.name),
+                    expect({"id": path.name, "result": {"decision": "decline"}}),
+                ]
+            )
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        assert opened["data"]["host_access"] == {"root": None}
+        assert _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"] == {
+            "status": "rejected",
+            "reason": "invalid_command",
+        }
+        edits = _mutate(ws, opened, "session.set_vault_edits", allow=True, mode="acceptEdits")
+        assert edits[-1]["data"]["status"] == "applied"
+        host = _mutate(ws, opened, "session.set_host_access", allow=True)
+        assert host[-1]["data"]["status"] == "applied"
+        assert host[-2]["data"] == {"root": str(rig.vault)}
+        command = "gh pr status"
+        sandbox = {**VAULT_WRITE, "writableRoots": [str(project), str(home)]}
+        finish = (
+            [
+                expect({"id": "command", "result": {"decision": "accept"}}),
+                _notify(
+                    "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "completed"}
+                ),
+            ]
+            if change == "approve"
+            else [_call(6, "turn/interrupt")]
+        )
+        started = _spawn(
+            monkeypatch,
+            [
+                *_setup(tmp_path),
+                _call(4, "thread/start"),
+                _reply(
+                    4,
+                    {
+                        **_start_result(rig.vault, sandbox),
+                        "approvalPolicy": HOST_POLICY,
+                        "approvalsReviewer": "user",
+                    },
+                ),
+                _call(5, "turn/start"),
+                _notify("turn/started", threadId=NATIVE_ID, turn={"id": TURN}),
+                _reply(5, {"turn": {"id": TURN}}),
+                *blocked,
+                _command_request(checkout, command=command),
+                *finish,
+            ],
+            tmp_path,
+        )
+        sent = _mutate(ws, opened, "turn.send", text="Inspect this checkout")
+        assert sent[-1]["data"]["status"] == "applied", sent
+        while not any(event["type"] == "permission.requested" for event in sent):
+            sent.append(recv(ws, HANG_GUARD_S))
+        card = next(event for event in sent if event["type"] == "permission.requested")
+        assert card["data"]["host_command"] == command and card["data"]["summary"] == str(checkout)
+        seen = started.children[0].process.replayer.seen
+        assert not any(frame.get("id") == "command" for frame in seen)
+        if change == "vault":
+            result = _mutate(ws, opened, "session.set_vault_edits", allow=False)
+        elif change == "plan":
+            result = _mutate(ws, opened, "session.set_mode", mode="plan")
+        else:
+            if change == "replace":
+                checkout.rename(home / "previous")
+                checkout.mkdir()
+            elif change == "unshare":
+                rig.settings.patch(ident(), 1, {"chat.workspace_ids": "[]"})
+            elif change == "policy":
+                # Even returning to ordinary cannot restore the original approval.
+                revoked = rig.workspaces.set_policy(
+                    ident(), trusted.workspace_id, trusted.policy_revision, "existing_readonly", []
+                )
+                rig.workspaces.set_policy(
+                    ident(), revoked.workspace_id, revoked.policy_revision, "ordinary", []
+                )
+            result = _mutate(
+                ws,
+                opened,
+                "permission.respond",
+                allow=True,
+                tool_use_id=card["data"]["tool_use_id"],
+                native_request=card["native_request"],
+            )
+        assert result[-1]["data"]["status"] == "applied"
+        while not any(event["type"] == "turn.done" for event in result):
+            result.append(recv(ws, HANG_GUARD_S))
+        if change == "approve":
+            assert [frame.get("result") for frame in seen if frame.get("id") == "command"] == [
+                {"decision": "accept"}
+            ]
+        else:
+            assert any(
+                event["type"] == "session.codex_host_access" and event["data"] == {"root": None}
+                for event in result
+            )
+            assert any(event["type"] == "request.cancelled" for event in result)
+            assert any(
+                event["type"] == "turn.done" and event["data"]["status"] == "cancelled"
+                for event in result
+            )
+            assert not any(frame.get("result") == {"decision": "accept"} for frame in seen)
+            assert started.children[0].released
+    with _client(rig) as client, authed(client) as ws:
+        reopened = _open(ws, sid, existing_only=True)
+        assert reopened["data"]["host_access"] == {"root": None}
+        assert reopened["data"]["vault_access"]["enabled"] == (change != "vault")
+        if change in ("plan", "vault"):
+            assert (
+                _mutate(ws, reopened, "session.set_host_access", allow=True)[-1]["data"]["status"]
+                == "rejected"
+            )
+
+
+@pytest.mark.parametrize("worktrees", [False, True])
+def test_multi_project_chat_offers_scoped_host_access_and_keeps_modes(
+    tmp_path: Path, worktrees: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     rig = Rig(tmp_path)
     projects = []
     for name in ("primary", "secondary"):
@@ -881,27 +1040,108 @@ def test_multi_project_chat_keeps_modes_without_host_access(tmp_path: Path) -> N
         projects.append(row)
     first, extra = projects
     sid = ident()
+    primary = Path(first.root.display)
+    secondary = Path(extra.root.display)
+    additional = {
+        "workspace_id": extra.workspace_id,
+        "display_root": extra.root.display,
+        "physical_id": extra.root.physical_id,
+    }
+    tree_id = None
+    if worktrees:
+        primary, secondary = tmp_path / "primary-tree", tmp_path / "secondary-tree"
+        tree_id = _ready_tree(rig, first.workspace_id, primary)
+        additional["worktree_id"] = _ready_tree(rig, extra.workspace_id, secondary)
     rig.state.store.put_session_root(
         {
             "session_id": sid,
             "workspace_id": first.workspace_id,
-            "worktree_id": None,
-            "display_root": first.root.display,
+            "worktree_id": tree_id,
+            "display_root": str(primary),
             "created_at": session.now_iso(),
-            "additional_roots": [
-                {
-                    "workspace_id": extra.workspace_id,
-                    "display_root": extra.root.display,
-                    "physical_id": extra.root.physical_id,
-                }
-            ],
+            "additional_roots": [additional],
         }
     )
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
-        assert "host_access" not in opened["data"]
+        assert opened["data"]["host_access"] == {"root": None}
         assert opened["data"]["mode"] == "default"
         host = _mutate(ws, opened, "session.set_host_access", allow=True)
-        assert host[-1]["data"] == {"status": "rejected", "reason": "invalid_command"}
+        assert host[-1]["data"]["status"] == "applied"
+        assert host[-2]["data"] == {"root": str(primary)}
         mode = _mutate(ws, opened, "session.set_mode", mode="acceptEdits")
         assert mode[-1]["data"]["status"] == "applied"
+        assert mode[0]["type"] == "session.codex_host_access"
+        assert mode[0]["data"] == {"root": None}
+        assert (
+            _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"]["status"]
+            == "applied"
+        )
+        # A secondary registration or tree replaced at the same path invalidates
+        # the whole opt-in before Codex or any native command can start.
+        secondary.rename(tmp_path / "previous")
+        secondary.mkdir()
+        launch = AsyncMock()
+        monkeypatch.setattr(session, "CodexDriver", launch)
+        refused = _mutate(ws, opened, "turn.send", text="Inspect both projects")
+        assert refused[-1]["data"]["status"] == "rejected"
+        assert any(
+            frame["type"] == "session.codex_host_access" and frame["data"]["root"] is None
+            for frame in refused
+        )
+        launch.assert_not_called()
+
+
+def test_host_opt_in_cannot_survive_close_or_a_replaced_vault(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        edits = _mutate(ws, opened, "session.set_vault_edits", allow=True, mode="default")
+        assert edits[-1]["data"]["status"] == "applied"
+        host = _mutate(ws, opened, "session.set_host_access", allow=True)
+        assert host[-1]["data"]["status"] == "applied"
+        other = _open(ws, ident(), provider="codex")
+        assert other["data"]["host_access"] == {"root": None}
+        assert not other["data"]["vault_access"]["enabled"]
+        closed = _mutate(ws, opened, "session.close")
+        assert closed[-1]["data"]["status"] == "applied"
+        reopened = _open(ws, sid, existing_only=True)
+        assert reopened["data"]["host_access"] == {"root": None}
+        assert reopened["data"]["vault_access"]["enabled"]
+        assert (
+            _mutate(ws, reopened, "session.set_host_access", allow=True)[-1]["data"]["status"]
+            == "applied"
+        )
+        rig.vault.rename(tmp_path / "previous-vault")
+        rig.vault.mkdir()
+        rejected = _mutate(ws, reopened, "session.set_host_access", allow=True)
+        assert rejected[-1]["data"] == {"status": "rejected", "reason": "root_unavailable"}
+        assert any(
+            frame["type"] == "session.codex_host_access" and frame["data"] == {"root": None}
+            for frame in rejected
+        )
+        # The duplicate enable retired the grant even though there was never a driver.
+        assert _open(ws, sid, existing_only=True)["data"]["host_access"] == {"root": None}
+
+
+def test_protected_mode_choice_and_grant_commit_together(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        for mode in ("plan", "unsupported"):
+            denied = _mutate(ws, opened, "session.set_vault_edits", allow=True, mode=mode)
+            assert denied[-1]["data"]["status"] == "rejected"
+        saved = rig.state.store.codex_session(sid)
+        assert saved and saved["vault_write_identity"] is None
+        result = _mutate(ws, opened, "session.set_vault_edits", allow=True, mode="acceptEdits")
+        assert result[-1]["data"]["status"] == "applied"
+        assert result[0]["data"] == {"enabled": True, "active": False}
+        assert result[1]["data"]["mode"] == "acceptEdits"
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, existing_only=True)
+        assert opened["data"]["mode"] == "acceptEdits"
+        assert opened["data"]["vault_access"]["enabled"]

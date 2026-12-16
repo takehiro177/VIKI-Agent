@@ -167,3 +167,26 @@ def test_settings_exports_drop_connection_material_with_identity_enabled(tmp_pat
     for kind in ("settings", "diagnostics"):
         preview = exporter.preview(kind, {"identity": True, "settings": True, "paths": True})
         assert KEY not in preview.content[1]
+
+
+def test_inactive_claude_model_does_not_claim_new_codex_chats(tmp_path: Path) -> None:
+    settings, connections = service(tmp_path)
+    model = parse_connection(FORM)
+    connections.write(0, [model])
+    settings.patch(
+        str(uuid.uuid4()), 1, {"chat.default_model": model.ref, "chat.default_agent": "codex"}
+    )
+    app = Starlette(
+        routes=connection_routes(
+            connections, Gateway(), authorized=lambda _: True, origins=frozenset({BASE})
+        )
+    )
+    with TestClient(app, base_url=BASE) as client:
+        path = "/api/v2/llm/connections"
+        listing = client.get(path, headers=AUTH).json()
+        assert listing["default_model"] is None
+        assert listing["connections"][0]["is_default"] is False
+        assert settings.chat_defaults().model == model.ref
+        settings.patch(str(uuid.uuid4()), listing["revision"], {"chat.default_agent": "claude"})
+        listing = client.get(path, headers=AUTH).json()
+        assert listing["default_model"] == model.ref and listing["connections"][0]["is_default"]

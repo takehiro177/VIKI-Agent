@@ -61,10 +61,16 @@ interface ListSlot {
   models: readonly ModelOption[];
 }
 
+interface Choice {
+  value: string;
+  /** A request for this draft's own destination may already have written this field. */
+  submitted: boolean;
+}
+
 export interface Held {
-  model?: string;
-  effort?: string;
-  account?: string;
+  model?: Choice;
+  effort?: Choice;
+  account?: Choice;
 }
 
 function holdsSomething(held: Held): boolean {
@@ -153,24 +159,35 @@ export function usePrestartChip({
     async (key: string, targetId = key): Promise<boolean> => {
       const held = heldByEditor.get(key);
       if (!held) return true;
-      if (!api) {
-        heldByEditor.delete(key);
-        return true;
-      }
+      if (!api) return false;
       const changes: PrefsChanges = {};
-      if (held.model !== undefined) changes.model = held.model;
-      if (held.effort !== undefined) changes.effort = held.effort;
-      if (held.account !== undefined) changes.claude_account = held.account;
+      if (held.model) changes.model = held.model.value;
+      if (held.effort) changes.effort = held.effort.value;
+      if (held.account) changes.claude_account = held.account.value || "inherit";
+      // The server can accept a save even if its reply is lost. Only a retry on
+      // the same destination needs to clear an earlier override explicitly.
+      if (targetId === key) {
+        for (const choice of [held.model, held.effort, held.account]) {
+          if (choice) choice.submitted = true;
+        }
+      }
       try {
         const prefs = await api.save(targetId, changes);
+        // Each edit replaces this object. A late reply cannot consume a newer
+        // choice or authorize opening the destination captured before the edit.
+        if (heldByEditor.get(key) !== held) return false;
         // A switch gets a new destination on every attempt. Keep its picks on the
         // draft until the message is accepted, even if opening the chat fails.
         if (targetId !== key) return true;
-        heldByEditor.delete(key);
-        setReadSlot({ key, prefs });
+        // Leaving a tab during the save can cancel the open. A read cannot restore
+        // its account, so keep it with the draft until App consumes that draft.
+        if (held.account) heldByEditor.set(key, { account: held.account });
+        else heldByEditor.delete(key);
+        setReadSlot((slot) => (slot && slot.key !== key ? slot : { key, prefs }));
         return true;
       } catch {
-        if (targetId === key && heldByEditor.get(key) === held) heldByEditor.delete(key);
+        // A refresh only reports model and effort. Keep the draft's explicit choices
+        // so a later Send cannot silently inherit another route after a failed save.
         refresh();
         return false;
       }
@@ -183,35 +200,20 @@ export function usePrestartChip({
   function hold(kind: "model" | "effort" | "account", value: string): void {
     if (chatKey === null) return;
     const prior = heldByEditor.get(chatKey);
-    if (kind === "account") {
-      const next: Held = { ...prior };
-      if (value === "") delete next.account;
-      else next.account = value;
-      if (holdsSomething(next)) heldByEditor.set(chatKey, next);
-      else heldByEditor.delete(chatKey);
-      bumpHeld((n) => n + 1);
-      return;
-    }
-    if (!readSlot || readSlot.key !== chatKey || readSlot.prefs === null) return; // no landed read
-    const read = readSlot.prefs;
-    const priorModel = prior?.model;
-    const priorEffort = prior?.effort;
-    if (kind === "model" && priorModel === value) return;
-    const next: Held = {};
-    if (prior?.account !== undefined) next.account = prior.account;
-    if (kind === "model") {
-      if (priorEffort !== undefined) next.effort = priorEffort;
-      if (
-        value !== (read.model ?? "default") ||
-        priorModel === undefined ||
-        read.model === null ||
-        read.model.startsWith("viki-llm/")
-      )
-        next.model = value;
-    } else {
-      if (priorModel !== undefined) next.model = priorModel;
-      if (value !== read.effort) next.effort = value;
-    }
+    const choice = prior?.[kind];
+    if (choice?.value === value) return;
+    const read = readSlot?.key === chatKey ? readSlot.prefs : null;
+    if (!read && kind !== "account") return;
+    const next: Held = { ...prior };
+    const reverted =
+      kind === "account"
+        ? value === ""
+        : kind === "effort"
+          ? value === read?.effort
+          : choice !== undefined && value === read?.model && !value.startsWith("viki-llm/");
+    // Once submitted, returning to the last read is an explicit correction.
+    if (reverted && !choice?.submitted) delete next[kind];
+    else next[kind] = { value, submitted: choice?.submitted ?? false };
     if (holdsSomething(next)) heldByEditor.set(chatKey, next);
     else heldByEditor.delete(chatKey);
     bumpHeld((n) => n + 1);
@@ -223,8 +225,8 @@ export function usePrestartChip({
     if (!listSlot || listSlot.key !== chatKey) return null;
     const held = heldByEditor.get(chatKey);
     const read = readSlot.prefs;
-    const model = held?.model ?? read.model ?? "default";
-    const effort = held?.effort ?? read.effort;
+    const model = held?.model?.value ?? read.model ?? "default";
+    const effort = held?.effort?.value ?? read.effort;
     const chipModels =
       listSlot.models.length > 0
         ? listSlot.models
@@ -242,10 +244,10 @@ export function usePrestartChip({
     )
       return null;
     const held = heldByEditor.get(key);
-    const model = held?.model ?? readSlot.prefs.model;
+    const model = held?.model?.value ?? readSlot.prefs.model;
     return { model };
   }
 
-  const account = (chatKey !== null && heldByEditor.get(chatKey)?.account) || "";
+  const account = (chatKey !== null && heldByEditor.get(chatKey)?.account?.value) || "";
   return { chip: currentChip(), hold, account, holds, commit, refresh, preview };
 }

@@ -84,6 +84,7 @@ def test_a_secret_shaped_or_overlong_string_vanishes_from_every_part(planted: st
     # A list of strings loses the element; a server row loses the field, or goes whole when the
     # string is its name; any other object carrying the string goes whole.
     assert [s["tools"] for s in result["mcp_servers"]] == [["echo"]] * 3
+    assert [s["tools_omitted"] for s in result["mcp_servers"]] == [False, True, False]
     assert result["mcp_servers"][2]["egress"] is None
     for part in ("mcp_tools", "skills", "memory_files", "system_tools", "agents"):
         assert result[part] == _document()[part]
@@ -143,6 +144,7 @@ def test_lists_are_capped() -> None:
     result: dict[str, Any] = sanitize(document)
     assert len(result["mcp_servers"]) == 64
     assert {len(s["tools"]) for s in result["mcp_servers"]} == {256}
+    assert all(s["tools_omitted"] for s in result["mcp_servers"])
     assert result["skills"] == [f"skill-{i}" for i in range(256)]
 
 

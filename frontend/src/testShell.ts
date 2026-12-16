@@ -136,6 +136,27 @@ const SPECS: Readonly<
     applies: "next_session",
     personal: false,
   },
+  "chat.default_agent": {
+    kind: "enum",
+    allowed: ["claude", "codex"],
+    value: "claude",
+    applies: "next_session",
+    personal: false,
+  },
+  "chat.codex_model": {
+    kind: "string",
+    allowed: null,
+    value: null,
+    applies: "next_session",
+    personal: false,
+  },
+  "chat.codex_effort": {
+    kind: "string",
+    allowed: null,
+    value: null,
+    applies: "next_session",
+    personal: false,
+  },
   "chat.default_effort": {
     kind: "enum",
     allowed: ["high", "low", "medium"],

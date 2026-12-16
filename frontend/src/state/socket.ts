@@ -1,5 +1,10 @@
 /** One authenticated v2 connection. Mutations are never queued or replayed. */
-import { type ClientMessage, PROTOCOL_VERSION, type ServerMessage } from "../protocol";
+import {
+  type AgentProvider,
+  type ClientMessage,
+  PROTOCOL_VERSION,
+  type ServerMessage,
+} from "../protocol";
 
 export type SocketStatus =
   | "connecting"
@@ -33,7 +38,7 @@ interface Subscription {
   existingOnly: boolean;
   expectedModel?: string | null;
   expectedEffort?: string;
-  provider?: "codex";
+  provider?: AgentProvider;
 }
 
 const AUTH_REFUSED = 4401;
@@ -116,24 +121,24 @@ export class SocketClient {
     cursor: () => SessionCursor,
     existingOnly = false,
     expectedModel?: string | null,
-    provider?: "codex",
+    provider?: AgentProvider,
     expectedEffort?: string,
   ): void {
     const previous = this.tracked.get(sessionId);
     if (previous) {
       const changedModel = expectedModel !== undefined && expectedModel !== previous.expectedModel;
-      const changedCodex =
-        provider === "codex" &&
+      const changedProvider =
+        provider !== undefined &&
         (previous.provider !== provider || previous.expectedEffort !== expectedEffort);
       const upgraded = existingOnly && !previous.existingOnly;
       if (changedModel) previous.expectedModel = expectedModel;
-      if (changedCodex) {
+      if (changedProvider) {
         previous.provider = provider;
         if (expectedEffort !== undefined) previous.expectedEffort = expectedEffort;
         else delete previous.expectedEffort;
       }
       if (upgraded) previous.existingOnly = true;
-      if ((changedModel || changedCodex || upgraded) && this.open)
+      if ((changedModel || changedProvider || upgraded) && this.open)
         this.subscribe(sessionId, previous);
       return;
     }
