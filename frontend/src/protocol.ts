@@ -9,6 +9,8 @@ import type { Attachment, UnavailableAttachment } from "./turnInput";
 
 export const PROTOCOL_VERSION = 2;
 
+export type AgentProvider = "claude" | "codex";
+
 // --- nested shapes ------------------------------------------------------------------------------
 
 export interface Command {
@@ -70,7 +72,7 @@ export type BotRole = "main" | "chat" | "run";
 /** One transcript in the sessions list (REST). Live state comes from the socket, not here. */
 export interface SessionRow {
   session_id: string;
-  provider?: "claude" | "codex";
+  provider?: AgentProvider;
   title: string;
   first_prompt: string;
   entrypoint: string;
@@ -225,7 +227,7 @@ export interface CodeCopy {
 }
 
 export interface SessionStartedData {
-  provider?: "claude" | "codex";
+  provider?: AgentProvider;
   vault_edits?: boolean;
   model: string;
   mode: string;
@@ -300,6 +302,7 @@ export interface ToolStartedData {
   row: ToolRow;
   parent_id: string;
   artifact?: ArtifactStart;
+  command?: string;
 }
 export interface ToolDoneData {
   block_id: string;
@@ -308,6 +311,9 @@ export interface ToolDoneData {
   preview: string;
   tail: string;
   artifact?: ArtifactResult;
+  tool?: string;
+  row?: ToolRow;
+  command?: string;
 }
 export interface SubagentStartedData {
   block_id: string;
@@ -549,7 +555,7 @@ export interface SessionSynced {
   request_id: string;
   seq: number;
   data: {
-    provider?: "codex";
+    provider?: AgentProvider;
     model?: string | null;
     effort?: string | null;
     mode?: "auto" | "default" | "manual" | "acceptEdits" | "plan";
@@ -610,7 +616,7 @@ export type ClientMessage =
       generation?: string;
       after_seq?: number;
       existing_only?: boolean;
-      provider?: "codex";
+      provider?: AgentProvider;
       expected_model?: string | null;
       expected_effort?: string;
     }
@@ -673,6 +679,7 @@ export type ClientMessage =
     }
   | {
       type: "session.set_vault_edits";
+      mode?: string;
       session_id: string;
       generation: string;
       command_id: string;

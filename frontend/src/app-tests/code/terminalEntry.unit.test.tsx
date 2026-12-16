@@ -380,6 +380,55 @@ test("AC1: the New menu lists Shell, the installed agents, More agents and Run i
   expect(focused).toEqual([X, Y]);
 });
 
+test("the active protected vault launches Copilot without any project and captions the tab", async () => {
+  const fake = fakeTerminals({
+    agents: [{ ...CODEX, id: "copilot", label: "GitHub Copilot CLI" }],
+  });
+  const vault = workspaceFixture({ name: "VIKI", policy: "protected" });
+  const shell = fakeShellApi({
+    settings: settingsFixture({ "onboarding.completed": true }),
+    capabilities: capabilitiesFixture({
+      workspace: {
+        active: {
+          id: vault.workspace_id,
+          kind: "vault",
+          name: vault.name,
+          policy: vault.policy,
+          layout: "unknown",
+          source: "created",
+          aliased: false,
+          root_available: true,
+        },
+        chat_only: false,
+        shared_scratch: false,
+      },
+    }),
+    workspaces: { ...listingFixture([vault]), active_id: vault.workspace_id, chat_only: false },
+  });
+  await mount(fake.terminals, {
+    props: {
+      shell,
+      rootsApi: { ...roots(), roots: async () => ({ roots: [], truncated: false }) },
+    },
+  });
+  fake.list([]);
+  await settled();
+  const menu = await openMenu();
+  expect(items(menu)).toContain("Run in: VIKI");
+  await choose(menu, "GitHub Copilot CLI");
+  expect(fake.starts).toEqual([
+    { workspaceId: vault.workspace_id, worktreeId: null, agent: "copilot", cols: 120, rows: 30 },
+  ]);
+  expect(screen.getByText("Starting GitHub Copilot CLI in VIKI\u2026")).toBeTruthy();
+  await fake.reply({ terminalId: X });
+  fake.list([
+    row(X, { workspace_id: vault.workspace_id, agent: "copilot", label: "GitHub Copilot CLI" }),
+  ]);
+  await settled();
+  expect(stored().terminals).toEqual({ t1: X });
+  expect(document.body.textContent).not.toContain("Unknown folder");
+});
+
 test("AC2: with no trusted project the menu shows the note and Open Projects, and nothing starts", async () => {
   const fake = fakeTerminals();
   const pending = () => new Promise<never>(() => {});

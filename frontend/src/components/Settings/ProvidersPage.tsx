@@ -17,6 +17,7 @@ import { CopyButton } from "../Conversation/Copy";
 import { CLAUDE_SETUP_URL } from "../Onboarding/setupSteps";
 import { CodexAccountCard } from "./CodexAccount";
 import { ModelConnectionsPanel } from "./ModelConnectionsPanel";
+import { SettingRow } from "./SettingRow";
 import "./Settings.css";
 
 /** No `onCommand`/`onNavigate`: this page issues no command a dispatcher needs to see (its two
@@ -179,6 +180,11 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
   const [results, setResults] = useState<Record<CheckName, CheckResult | null>>(NO_RESULTS);
   const [errors, setErrors] = useState<Record<CheckName, ShellApiError | null>>(NO_ERRORS);
 
+  const [savingAgent, setSavingAgent] = useState(false);
+  const [agentError, setAgentError] = useState<string | null>(null);
+  const settings = snapshot.settings;
+  const agentKey = "chat.default_agent";
+  const agentSpec = settings?.keys[agentKey];
   const provider = snapshot.capabilities?.provider.claude ?? null;
   const git = snapshot.capabilities?.git ?? null;
 
@@ -365,6 +371,29 @@ export function ProvidersPage({ store, snapshot, onOpenUrl, codexAccount }: Prov
         {t("settings.tab.providers")}
       </h2>
 
+      {settings && agentSpec && (
+        <SettingRow
+          settingKey={agentKey}
+          spec={agentSpec}
+          value={settings.effective[agentKey]}
+          source={settings.sources[agentKey] ?? "default"}
+          readOnlyNoticeId={settings.read_only ? "providers-page-title" : null}
+          status={savingAgent ? "saving" : null}
+          error={agentError}
+          onChange={async (key, value) => {
+            if (savingAgent) return;
+            setSavingAgent(true);
+            setAgentError(null);
+            try {
+              await store.patch({ [key]: value });
+            } catch (error) {
+              setAgentError(error instanceof ShellApiError ? errorText(error) : t("llm.failed"));
+            } finally {
+              setSavingAgent(false);
+            }
+          }}
+        />
+      )}
       <div className="provider-pair">
         {checkCard("provider_cli")}
         {codexAccount && <CodexAccountCard account={codexAccount} onOpenUrl={onOpenUrl} />}

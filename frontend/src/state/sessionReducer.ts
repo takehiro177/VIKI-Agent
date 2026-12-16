@@ -221,6 +221,7 @@ function reduceEnvelope(
             }
           : {}),
         mode: envelope.data.mode || view.mode,
+        ...(envelope.data.mode ? { modeSeq: seq } : {}),
         compacting: envelope.data.state === "compacting",
       };
     }
@@ -407,7 +408,7 @@ export function applyHistoryPage(view: SessionView, page: HistoryPage["data"]): 
       blocks: turn.blocks.map((block) =>
         block.kind === "routing" && block.status === "running"
           ? { ...block, status: "stopped" as const }
-          : block,
+          : finishCommands(block),
       ),
     }),
   );
@@ -576,6 +577,7 @@ function applyToTurns(
         summary: "",
         preview: "",
         artifactStart: item.data.artifact,
+        command: item.data.command,
       };
       if (item.data.parent_id) {
         const nested = updateBlock(turns, item.data.parent_id, (block) =>
@@ -595,7 +597,16 @@ function applyToTurns(
       return pushBlock(turns, { kind: "tools", id: row.id, rows: [row] });
     }
     case "tool.done": {
-      const { block_id, is_error, summary, preview, tail } = item.data;
+      const {
+        block_id,
+        is_error,
+        summary,
+        preview,
+        tail,
+        tool,
+        row: finalRow,
+        command,
+      } = item.data;
       return (
         updateRow(turns, block_id, (row) => ({
           ...row,
@@ -603,7 +614,9 @@ function applyToTurns(
           isError: is_error,
           summary,
           preview,
-          row: tail ? { ...row.row, tail } : row.row,
+          tool: tool ?? row.tool,
+          command: command ?? row.command,
+          row: tail ? { ...(finalRow ?? row.row), tail } : (finalRow ?? row.row),
           artifactResult: item.data.artifact ?? row.artifactResult,
         })) ?? turns
       );
@@ -665,6 +678,7 @@ function applyToTurns(
       const ended: Turn = {
         ...last,
         status: item.data.status,
+        blocks: last.blocks.map(finishCommands),
         usage: item.data.usage,
         durationMs: item.data.duration_ms,
       };
@@ -673,6 +687,20 @@ function applyToTurns(
     default:
       return turns;
   }
+}
+
+// A forced stop or an incomplete history page can end without a tool result.
+// Do not retire routing tools here: a live background agent can outlast its parent.
+function finishCommands(block: Block): Block {
+  if (block.kind !== "tools" || !block.rows.some((row) => row.command && !row.done)) return block;
+  return {
+    ...block,
+    rows: block.rows.map((row) =>
+      row.command && !row.done
+        ? { ...row, done: true, isError: true, summary: "No result received" }
+        : row,
+    ),
+  };
 }
 
 function notice(

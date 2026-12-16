@@ -1,11 +1,84 @@
 import type { ReactElement } from "react";
+import type { WorkspaceJson } from "../../clients/app/shellApi";
+import type { WorktreeJson } from "../../clients/code/rootsApi";
 import type { HealthMainJson } from "../../clients/code/syncApi";
 import { t, tf } from "../../i18n/t";
+import { shareable } from "../../state/sharedProjects";
 import { NeedsMark } from "./NeedsMark";
 import { ShowAll, WorkFold } from "./WorkFold";
 import "./WorkRows.css";
 
 export const SHARED_FOLD = "work.shared";
+
+/** Project and checkout choices are for inspection only. No path or chat permission
+ * is derived from the selector value. Resolve it against the current listing every render. */
+export function sharedCheckouts(
+  ids: readonly string[],
+  folders: readonly WorkspaceJson[],
+  worktrees: readonly WorktreeJson[],
+  owner: { workspaceId: string; worktreeId: string } | null,
+) {
+  // A vault chat may own one checkout in an unshared project. Ownership does
+  // not put that project's main checkout or sibling trees into the picker.
+  const projects = owner && !ids.includes(owner.workspaceId) ? [owner.workspaceId, ...ids] : ids;
+  return projects.flatMap((id) => {
+    const folder = folders.find((item) => item.workspace_id === id && shareable(item));
+    if (!folder) return [];
+    const shared = ids.includes(id);
+    return [
+      ...(shared
+        ? [
+            {
+              key: id,
+              folder,
+              worktreeId: null,
+              label: tf("projects.work.main_checkout", { project: folder.name }),
+            },
+          ]
+        : []),
+      ...worktrees
+        .filter(
+          (row) =>
+            row.workspace_id === id &&
+            row.state === "ready" &&
+            (shared || row.worktree_id === owner?.worktreeId),
+        )
+        .map((row) => ({
+          key: `${id}/${row.worktree_id}`,
+          folder,
+          worktreeId: row.worktree_id,
+          label: `${folder.name} · ${row.branch}`,
+        })),
+    ];
+  });
+}
+
+export function WorkCheckoutPicker({
+  choices,
+  value,
+  onChange,
+}: {
+  choices: ReturnType<typeof sharedCheckouts>;
+  value: string;
+  onChange: (key: string) => void;
+}) {
+  return (
+    <label className="work-checkout">
+      <span className="lbl">{t("work_tab.checkout")}</span>
+      <select
+        value={value}
+        title={t("work_tab.checkout.detail")}
+        onChange={(event) => onChange(event.currentTarget.value)}
+      >
+        {choices.map((item) => (
+          <option key={item.key} value={item.key}>
+            {item.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 export interface SharedProject {
   workspaceId: string;

@@ -103,6 +103,45 @@ function toolBlockOf(v: ReturnType<typeof view>): ToolBlock {
   return found as ToolBlock;
 }
 
+test("a running command stays open across late classification, output and completion", () => {
+  const item = toolStarted("c", "Shell", { head: "rg", rest: "needle src" });
+  const command = 'bash -lc "rg  needle src\n<svg onload=alert()>"';
+  const before = view([
+    userMessage("find"),
+    turnStarted,
+    { ...item, data: { ...item.data, command } },
+  ]);
+  const { container, rerender, getByRole } = render(<ToolRows block={toolBlockOf(before)} />);
+  fireEvent.click(getByRole("button", { name: /rg needle src/ }));
+  expect(container.querySelector(".tool-command")?.textContent).toBe(command);
+  expect(container.querySelector("svg")).toBeNull();
+  const finish = toolDone("c", { preview: "main.ts", tail: "exit 0" });
+  const after = view(
+    [
+      {
+        ...finish,
+        data: {
+          ...finish.data,
+          tool: "Search",
+          row: { head: "Search", rest: "needle in src", tail: "" },
+        },
+      },
+    ],
+    before,
+  );
+  const done = toolBlockOf(after);
+  expect(done.rows).toHaveLength(1);
+  expect(done.rows[0]?.tool).toBe("Search");
+  rerender(<ToolRows block={done} />);
+  expect(
+    getByRole("button", { name: /Search needle in src exit 0/ }).getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(container.querySelector(".tool-command")?.textContent).toBe(command);
+  expect(container.querySelector(".artifact-inspector pre:last-child")?.textContent).toBe(
+    "main.ts",
+  );
+});
+
 test("exactly three rows, all done, still show every row: three is not 'more than three'", () => {
   const v = view([
     userMessage("hi"),

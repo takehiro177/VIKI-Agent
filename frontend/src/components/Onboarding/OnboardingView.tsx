@@ -12,7 +12,7 @@ import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
 import type { CreateVaultResult, PolicyInspection, ShellApi } from "../../clients/app/shellApi";
 import { type CommandState, commandFor, type Navigation } from "../../commands";
 import { t, tf } from "../../i18n/t";
-import type { ChatAgent } from "../../state/chatAgents";
+import { type ChatAgent, defaultChatAgent } from "../../state/chatAgents";
 import { type CodexAccount, useCodexProvider } from "../../state/codexProvider";
 import type { ShellStore } from "../../state/shell";
 import { useSnapshot } from "../../state/viki";
@@ -78,7 +78,8 @@ export function OnboardingView({
   const modelConnections = useContext(ModelConnectionsContext);
   const h1Ref = useRef<HTMLHeadingElement>(null);
   const [openPrefill, setOpenPrefill] = useState<string | undefined>(undefined);
-  const [agent, setAgent] = useState<ChatAgent>("claude");
+  const [choice, setAgent] = useState<ChatAgent>();
+  const agent = choice ?? defaultChatAgent(snapshot.settings?.effective["chat.default_agent"]);
   const choosingCodex = agent === "codex" && codexProviderApi !== undefined;
   const codex = useCodexProvider(codexProviderApi, mode === "choose" && choosingCodex);
 

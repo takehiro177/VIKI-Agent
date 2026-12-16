@@ -1,17 +1,19 @@
 /**
  * The context ring: a small progress ring with the percent beside it. With `api` and `onOpenPage`
- * the ring is a disclosure button that opens a popover with the live breakdown; without them it is
- * a read-only image and never reads the report. Opening fetches the full report once;
- * the fetch is aborted on close, unmount or a session change, one AbortController per request
+ * the ring opens a popover with the latest usage. Without a link to Context it stays an image.
+ * Only agents with a category breakdown fetch a report on opening.
+ * The fetch is aborted on close, unmount or a session change, one AbortController per request
  * (ArtifactInspector's own pattern). Escape/outside-click/Tab closing mirrors AppMenu.tsx,
  * trimmed to this panel's single always-present action instead of a row list.
  */
+
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
   type ContextApi,
   ContextApiError,
   type ContextReport,
 } from "../../clients/conversations/contextApi";
+import { agentLabel, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatAgents";
 import { Loading } from "../Loading/Loading";
 import {
   AUTO_COMPACT_NOT_REPORTED_TEXT,
@@ -26,7 +28,7 @@ export interface ContextMeterProps {
   /** 0-100, already computed by the caller. */
   percent: number;
   sessionId: string;
-  provider?: "claude" | "codex";
+  provider?: ChatAgent;
   api?: ContextApi;
   onOpenPage?: () => void;
 }
@@ -92,7 +94,15 @@ function autoCompactLine(report: ContextReport): string {
   return AUTO_COMPACT_NOT_REPORTED_TEXT;
 }
 
-export function ContextMeter({ percent, sessionId, provider, api, onOpenPage }: ContextMeterProps) {
+export function ContextMeter({
+  percent,
+  sessionId,
+  provider = "claude",
+  api: contextApi,
+  onOpenPage,
+}: ContextMeterProps) {
+  const api = CHAT_CAPABILITIES[provider].detailedContext ? contextApi : undefined;
+  const agent = agentLabel(provider);
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ right: number; bottom: number } | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "loading" });
@@ -170,7 +180,7 @@ export function ContextMeter({ percent, sessionId, provider, api, onOpenPage }: 
     };
   }, [open]);
 
-  const loaded = status.kind === "loaded" ? status.report : null;
+  const loaded = api && status.kind === "loaded" ? status.report : null;
   const totalOfMax = loaded
     ? `${loaded.total_tokens === null ? "—" : fmt(loaded.total_tokens)} of ${loaded.max_tokens === null ? "—" : fmt(loaded.max_tokens)} tokens`
     : "";
@@ -203,14 +213,12 @@ export function ContextMeter({ percent, sessionId, provider, api, onOpenPage }: 
     </>
   );
 
-  if (!api || !onOpenPage) {
+  const source = CHAT_CAPABILITIES[provider].detailedContext
+    ? `Reported by ${agent} after the last reply.`
+    : `Last reported by ${agent}.`;
+  if (!onOpenPage) {
     return (
-      <span
-        className="context-ring"
-        role="img"
-        aria-label={label}
-        title={`${label}. ${provider === "codex" ? "Last reported by Codex." : "Reported by Claude Code after the last reply."}`}
-      >
+      <span className="context-ring" role="img" aria-label={label} title={`${label}. ${source}`}>
         {ring}
       </span>
     );
@@ -230,7 +238,7 @@ export function ContextMeter({ percent, sessionId, provider, api, onOpenPage }: 
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={`${label}. Reported by Claude Code after the last reply. Show the breakdown.`}
+        title={`${label}. ${source} ${api ? "Show the breakdown." : "Show context usage."}`}
         onClick={toggle}
       >
         {ring}
@@ -242,10 +250,13 @@ export function ContextMeter({ percent, sessionId, provider, api, onOpenPage }: 
           className="context-popover menu-panel"
           style={anchor ?? undefined}
         >
-          {status.kind === "loading" ? (
+          {!api && (
+            <p>{`${agent} reports ${percent}% of the context window used. A category breakdown is unavailable.`}</p>
+          )}
+          {api && status.kind === "loading" ? (
             <Loading announce={false}>Reading the context…</Loading>
           ) : null}
-          {status.kind === "error" ? <p>{status.message}</p> : null}
+          {api && status.kind === "error" ? <p>{status.message}</p> : null}
           {loaded ? (
             loaded.observed_at === null ? (
               <p>{failedReportText(loaded)}</p>
@@ -275,7 +286,7 @@ export function ContextMeter({ percent, sessionId, provider, api, onOpenPage }: 
                     ))}
                   </p>
                 ) : null}
-                <p className="context-popover-meta">{`Reported by Claude Code at ${timeOf(loaded.observed_at)}`}</p>
+                <p className="context-popover-meta">{`Reported by ${agent} at ${timeOf(loaded.observed_at)}`}</p>
               </>
             )
           ) : null}

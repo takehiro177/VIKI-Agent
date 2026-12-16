@@ -26,6 +26,7 @@ from viki_agent.conversations.artifacts import (
 )
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.claude.transport import FRAME_ERROR
+from viki_agent.drivers.tool_rows import ROW_LIMIT, command_detail, shell_row
 from viki_agent.events import (
     Compacted,
     Error,
@@ -184,7 +185,7 @@ def _parse_task_notification(content: str) -> tuple[str, str] | None:
 # row: it is the sentence the user is being asked to authorise, and a command they cannot read to
 # the end is one they cannot judge. Shell cards must fit this larger limit in full; other
 # permission summaries use it as their row limit, the same 2 KB the tool preview uses.
-ROW_REST_LIMIT = 160
+ROW_REST_LIMIT = ROW_LIMIT
 CARD_REST_LIMIT = 2000
 
 # A card for a tool this module has no grammar for (an MCP tool, or one newer than this list)
@@ -298,7 +299,11 @@ def tool_row(
     (`_unlisted_rest`).
     """
     if tool in ("Bash", "PowerShell"):
-        tokens = str(tool_input.get("command", "")).split()
+        command = str(tool_input.get("command", ""))
+        if limit == ROW_REST_LIMIT:
+            return shell_row(command)
+        # Permission cards keep the invocation, including the wrapper.
+        tokens = command.split()
         head = tokens[0] if tokens else ""
         rest = " ".join(tokens[1:])
     elif tool in _PATH_TOOLS:
@@ -1163,7 +1168,18 @@ class Mapper:
                 self._artifacts.pop(next(iter(self._artifacts)))
             self._artifacts[tool_id] = artifact
         return [
-            ToolStarted(block_id=tool_id, tool=name, row=row, parent_id=parent, artifact=artifact)
+            ToolStarted(
+                block_id=tool_id,
+                tool=name,
+                row=row,
+                parent_id=parent,
+                artifact=artifact,
+                command=(
+                    command_detail(tool_input.get("command"))
+                    if self._artifacts_enabled and name in ("Bash", "PowerShell")
+                    else None
+                ),
+            )
         ]
 
     def _tool_result(self, block: dict[str, Any], structured: Any) -> list[Event]:

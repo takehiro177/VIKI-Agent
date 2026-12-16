@@ -4,6 +4,10 @@ const MAX = 8 * 1024 * 1024;
 const TIMEOUT = 15_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export function isSkillPath(name: string, relativeId: string): boolean {
+  return name.length <= 64 && SKILL_NAME.test(name) && relativeId === `skills/${name}/SKILL.md`;
+}
 // Every timestamp the server sends is its 24-character UTC form, a string.
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -160,9 +164,8 @@ export function isSkillProposalItem(value: unknown): value is SkillProposalItem 
     typeof item.attention === "boolean" &&
     isString(item.title) &&
     isString(item.name) &&
-    SKILL_NAME.test(item.name) &&
-    item.name.length <= 64 &&
-    item.relative_id === `skills/${item.name}/SKILL.md` &&
+    typeof item.relative_id === "string" &&
+    isSkillPath(item.name, item.relative_id) &&
     oneOf(item.trigger, SKILL_TRIGGERS) &&
     Array.isArray(item.sessions) &&
     item.sessions.length >= 1 &&

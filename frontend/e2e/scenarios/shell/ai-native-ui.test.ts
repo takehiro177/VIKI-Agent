@@ -55,6 +55,7 @@ async function open(
   routineCount = 0,
   codex = false,
   compareModes = false,
+  initialVaultEdits = false,
 ) {
   const url = `${ORIGIN}/`;
   if (!browser) throw new Error("Synthetic App did not start");
@@ -97,7 +98,9 @@ async function open(
   let disconnect = () => {};
   let contextReads = 0;
   const changes: string[] = [];
-  const vaultEdits: boolean[] = [];
+  const vaultEdits: { allow: boolean; mode?: string }[] = [];
+  let granted = initialVaultEdits;
+  let currentMode = "default";
   await page.routeWebSocket("**/ws", (socket) => {
     disconnect = () => socket.close({ code: 1000, reason: "Synthetic disconnect" });
     let seq = 0;
@@ -111,22 +114,32 @@ async function open(
         message.session_id === ID &&
         message.generation === GENERATION
       ) {
-        const access = message.type === "session.set_vault_edits";
-        if (access) vaultEdits.push(message.allow);
-        else changes.push(message.mode);
-        socket.send(
-          JSON.stringify({
-            v: 2,
-            type: access ? "session.codex_vault_access" : "status",
-            session_id: ID,
-            generation: GENERATION,
-            request_id: subscribed,
-            seq: ++seq,
-            data: access
-              ? { enabled: message.allow, active: false }
-              : { state: "idle", mode: message.mode },
-          }),
-        );
+        const emit = (type: string, data: unknown) =>
+          socket.send(
+            JSON.stringify({
+              v: 2,
+              type,
+              session_id: ID,
+              generation: GENERATION,
+              request_id: subscribed,
+              seq: ++seq,
+              data,
+            }),
+          );
+        if (message.type === "session.set_vault_edits") {
+          granted = message.allow;
+          vaultEdits.push({
+            allow: granted,
+            ...(message.mode !== undefined ? { mode: message.mode } : {}),
+          });
+          if (!granted && initialVaultEdits) emit("turn.done", events.turnDone("cancelled").data);
+          emit("session.codex_vault_access", { enabled: granted, active: false });
+        }
+        if (message.mode !== undefined) {
+          currentMode = message.mode;
+          changes.push(currentMode);
+          emit("status", { state: "idle", mode: currentMode });
+        }
         socket.send(
           JSON.stringify({
             v: 2,
@@ -167,9 +180,13 @@ async function open(
             type: "session.synced",
             data: compareModes
               ? {
-                  mode: "default",
+                  mode: currentMode,
                   ...(codex
-                    ? { provider: "codex", vault_access: { enabled: true, active: true } }
+                    ? {
+                        provider: "codex",
+                        vault_access: { enabled: granted, active: granted },
+                        host_access: { root: null },
+                      }
                     : {}),
                 }
               : codex
@@ -191,7 +208,19 @@ async function open(
         return route.fulfill({
           json: {
             observed_at: null,
-            mcp_servers: [],
+            mcp_servers: [
+              {
+                name: "notes",
+                status: "connected",
+                source: "codex",
+                scope: null,
+                server_name: null,
+                server_version: null,
+                egress: null,
+                tools: ["read_note"],
+                tools_omitted: false,
+              },
+            ],
             skills: ["daily", "inbox"],
             skill_details: {
               partial: false,
@@ -897,7 +926,7 @@ test("composer activity persists with the actual libraries and respects motion p
 test("Claude Code and Codex send identical mode changes from the same menu", async () => {
   const expected = ["Manual", "Accept edits", "Auto", "Plan"];
   for (const codex of [false, true]) {
-    const { page, changes } = await open(
+    const { page, changes, vaultEdits } = await open(
       [...TOOLS, events.toolDone("read"), events.turnDone()],
       [],
       0,
@@ -915,9 +944,16 @@ test("Claude Code and Codex send identical mode changes from the same menu", asy
         await trigger.click();
         const menu = page.getByRole("menu");
         await menu.waitFor();
+        const extra = codex && vaultEdits.length ? ["Stop vault edits"] : [];
         expect(
           await menu.getByRole("menuitem").locator(".chip-model-label").allTextContents(),
-        ).toEqual(expected);
+        ).toEqual([...expected, ...extra]);
+        const host = menu.getByRole("menuitemcheckbox", { name: "Ask for host access" });
+        expect(await host.count()).toBe(codex ? 1 : 0);
+        if (codex) {
+          expect(await host.getAttribute("aria-checked")).toBe("false");
+          expect(await host.isEnabled()).toBe(current !== "Plan" && vaultEdits.length > 0);
+        }
         await menu.getByText(label, { exact: true }).click();
         await page
           .getByRole("button", { name: `Mode: ${label}. Change mode`, exact: true })
@@ -925,6 +961,7 @@ test("Claude Code and Codex send identical mode changes from the same menu", asy
         current = label;
       }
       expect(changes).toEqual(["acceptEdits", "auto", "plan", "default"]);
+      expect(vaultEdits).toEqual(codex ? [{ allow: true, mode: "acceptEdits" }] : []);
       expect(await page.locator(".user-turn").count()).toBe(1);
     } finally {
       await page.close();
@@ -933,26 +970,37 @@ test("Claude Code and Codex send identical mode changes from the same menu", asy
 });
 
 test("revoking Codex vault access during a turn keeps the mode and immediately disables edits", async () => {
-  const { page, vaultEdits } = await open(TOOLS, [], 0, true, true);
+  const { page, vaultEdits } = await open(TOOLS, [], 0, true, true, true);
   try {
     await page.getByRole("button", { name: "Stop", exact: true }).waitFor();
     await page.getByRole("button", { name: /^Mode: Manual/ }).click();
-    const toggle = page.getByRole("menuitemcheckbox", { name: "Allow vault edits" });
-    await toggle.waitFor();
-    expect(await toggle.getAttribute("aria-checked")).toBe("true");
-    await toggle.focus();
+    const revoke = page.getByRole("menuitem", { name: /^Stop vault edits/ });
+    await revoke.waitFor();
+    expect(
+      await page
+        .getByRole("menuitem")
+        .filter({ has: page.getByText("Manual", { exact: true }) })
+        .isDisabled(),
+    ).toBe(true);
+    await revoke.focus();
     await page.keyboard.press("Enter");
     const restricted = page
       .getByRole("button", { name: "Mode: Manual. Change mode" })
       .and(page.getByTitle("Codex commands run in a read-only sandbox."));
     await restricted.waitFor();
-    expect(vaultEdits).toEqual([false]);
+    expect(await restricted.textContent()).toContain("Vault read-only");
+    expect(vaultEdits).toEqual([{ allow: false }]);
+    await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "hidden" });
     await restricted.click();
-    await toggle.waitFor();
-    expect(await toggle.getAttribute("aria-checked")).toBe("false");
-    expect(await toggle.isDisabled()).toBe(true);
-    await page.keyboard.press("Escape");
-    expect(vaultEdits).toEqual([false]);
+    await page.getByText(/Choosing Manual, Accept edits or Auto/).waitFor();
+    expect(await revoke.count()).toBe(0);
+    // Explicitly selecting the current mode is sufficient to enable edits again.
+    await page
+      .getByRole("menuitem")
+      .filter({ has: page.getByText("Manual", { exact: true }) })
+      .click();
+    await restricted.waitFor({ state: "hidden" });
+    expect(vaultEdits).toEqual([{ allow: false }, { allow: true, mode: "default" }]);
   } finally {
     await page.close();
   }
@@ -961,8 +1009,27 @@ test("revoking Codex vault access during a turn keeps the mode and immediately d
 test("Codex Connectors browses skills and a refused Steer preserves the text", async () => {
   const { page } = await open(TOOLS, [], 0, true);
   try {
-    await page.getByRole("button", { name: "MCP servers", exact: true }).click();
+    const trigger = page.getByRole("button", { name: "MCP servers", exact: true });
+    await trigger.click();
+    const dialog = page.getByRole("dialog", { name: "MCP servers" });
+    const filter = dialog.getByRole("textbox", { name: "Filter servers" });
+    await filter.waitFor();
+    await expect.poll(() => filter.evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(await page.getByRole("tab", { name: "Connectors", selected: true }).count()).toBe(0);
+    await filter.fill("read_note");
+    await dialog.getByText("notes", { exact: true }).click();
+    await dialog.getByText("read_note", { exact: true }).waitFor();
+    expect(await dialog.getByRole("switch").count()).toBe(0);
+    await dialog.getByRole("button", { name: "Add an MCP server" }).click();
+    await dialog.getByText("codex/config.toml", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    expect(await trigger.evaluate((el) => el === document.activeElement)).toBe(true);
+    await page.getByRole("tab", { name: "Connectors" }).click();
     await page.getByRole("tab", { name: "Connectors", selected: true }).waitFor();
+    await page.getByRole("button", { name: "MCP settings", exact: true }).click();
+    await dialog.getByText("notes", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     const rail = page.locator('.right-rail-panel[data-tab="connectors"]');
     await rail.getByText("Browse Skills (2)").waitFor();
     await rail.getByRole("button", { name: "Open Skills" }).click();

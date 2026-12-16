@@ -14,6 +14,7 @@ export const WRITE_TOOLS: readonly string[] = [
   "MultiEdit",
   "NotebookEdit",
   "PowerShell",
+  "Shell",
   "Write",
 ];
 

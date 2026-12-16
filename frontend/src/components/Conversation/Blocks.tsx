@@ -130,20 +130,30 @@ export function ToolBlockRows({ block, expandAll = false }: ToolBlockRowsProps):
         );
         return (
           <div key={row.id}>
-            {row.done ? (
+            {row.done || row.command ? (
               <button
                 type="button"
                 className={classes}
+                aria-label={
+                  row.command
+                    ? [row.row.head, row.isError ? "Error" : "", row.row.rest, row.row.tail]
+                        .filter(Boolean)
+                        .join(" ")
+                    : undefined
+                }
                 aria-expanded={open}
                 aria-controls={open ? previewId : undefined}
-                onClick={() => togglePreview(row.id)}
+                onClick={() => {
+                  if (row.command) setExpanded(true);
+                  togglePreview(row.id);
+                }}
               >
                 {line}
               </button>
             ) : (
               <div className={classes}>{line}</div>
             )}
-            {row.done && open ? (
+            {open ? (
               <div className="tool-preview" id={previewId}>
                 <ArtifactInspector
                   key={`${row.id}:${row.artifactResult?.source_revision ?? ""}`}

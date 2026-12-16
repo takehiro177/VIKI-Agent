@@ -14,8 +14,13 @@ export const catalog = defineCatalog({
     "terminals.line.done": "Ended (exit code {code})",
     "terminals.line.failed": "Failed (exit code {code})",
     "terminals.unsupported": "Terminals need Windows, macOS or Linux.",
-    "terminals.no_folders": "Add and trust a project in Projects to start a terminal.",
+    "terminals.no_folders":
+      "Open an ordinary or protected vault, or add a trusted project. Read-only vaults cannot run terminals.",
     "terminals.main_checkout": "Main checkout",
+    "terminals.vault": "{name} (active vault)",
+    "terminals.vault_permissions":
+      "This terminal opens in {name}. Shells and agents run with your account permissions and can edit vault files outside chat approval controls.",
+    "terminals.changed": "That location changed. Reopen the terminal menu and choose a folder.",
     "terminals.run_in": "Run in: {place}",
     "terminals.shell": "Shell",
     "terminals.starting": "Starting…",

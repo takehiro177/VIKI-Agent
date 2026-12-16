@@ -1,11 +1,50 @@
 import { useState } from "react";
 import type { SessionRootJson } from "../clients/code/rootsApi";
-import type { CodexModelOption, SessionRow } from "../protocol";
+import { t } from "../i18n/t";
+import type { AgentProvider, CodexModelOption, SessionRow } from "../protocol";
 import type { RootsSnapshot } from "./sessionRoots";
 import type { SessionView } from "./view";
 
-export type ChatAgent = NonNullable<SessionRow["provider"]>;
-export const CHAT_AGENTS = ["claude", "codex"] as const satisfies readonly ChatAgent[];
+export type ChatAgent = AgentProvider;
+export const agentLabel = (agent: ChatAgent): string => t(`chat.agent.${agent}`);
+
+/** Every ordinary chat agent must declare the composer features it supports. */
+export const CHAT_CAPABILITIES = {
+  claude: {
+    images: true,
+    transcriptSearch: true,
+    connectedModels: true,
+    fork: true,
+    profiles: true,
+    detailedContext: true,
+    mcp: "folder",
+  },
+  codex: {
+    images: false,
+    transcriptSearch: false,
+    connectedModels: false,
+    fork: false,
+    profiles: false,
+    detailedContext: false,
+    mcp: "profile",
+  },
+} as const satisfies Record<
+  ChatAgent,
+  {
+    images: boolean;
+    transcriptSearch: boolean;
+    connectedModels: boolean;
+    fork: boolean;
+    profiles: boolean;
+    detailedContext: boolean;
+    mcp: "folder" | "profile";
+  }
+>;
+export const CHAT_AGENTS = Object.keys(CHAT_CAPABILITIES) as ChatAgent[];
+
+export function defaultChatAgent(value: unknown): ChatAgent {
+  return CHAT_AGENTS.find((agent) => agent === value) ?? "claude";
+}
 
 export function sessionAgent(
   sessionId: string,
@@ -20,18 +59,36 @@ export function sessionAgent(
   );
 }
 
-export function otherAgent(agent: ChatAgent): ChatAgent {
-  return agent === "codex" ? "claude" : "codex";
-}
-
 interface CodexDraft {
   model: string | null;
   effort?: string;
 }
 
 /** These choices only belong to editors that have yet to open a chat. */
-export function useAgentDrafts() {
+export function useAgentDrafts(
+  defaultAgent: ChatAgent,
+  settings?: Readonly<Record<string, unknown>>,
+) {
+  const model = settings?.["chat.codex_model"];
+  const effort = settings?.["chat.codex_effort"];
+  const defaults: CodexDraft = {
+    model: typeof model === "string" ? model : null,
+    ...(typeof effort === "string" ? { effort } : {}),
+  };
+  const [choices, setChoices] = useState<ReadonlyMap<string, ChatAgent>>(() => new Map());
   const [codex, setCodex] = useState<ReadonlyMap<string, CodexDraft>>(() => new Map());
+
+  // A protected-vault grant is a deliberate choice for one draft in one vault.
+  const [vaults, setVaults] = useState<ReadonlyMap<string, string>>(() => new Map());
+  function vault(key: string, id?: string) {
+    setVaults((current) => {
+      if (!id && !current.has(key)) return current;
+      const next = new Map(current);
+      if (id) next.set(key, id);
+      else next.delete(key);
+      return next;
+    });
+  }
 
   // Only an explicit mode follows a draft across agents. Model and effort belong to Codex.
   const [modes, setModes] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -47,24 +104,31 @@ export function useAgentDrafts() {
 
   return {
     codex,
+    codexPick(key: string) {
+      return codex.get(key) ?? defaults;
+    },
+    choices,
     modes,
+    vaults,
+    vault,
     agent(key: string): ChatAgent {
-      return codex.has(key) ? "codex" : "claude";
+      return choices.get(key) ?? defaultAgent;
     },
     choose(key: string, agent: ChatAgent): void {
-      if (agent === "claude") forgetModel(key);
-      else
-        setCodex((current) =>
-          current.has(key) ? current : new Map(current).set(key, { model: null }),
-        );
+      setChoices((current) => new Map(current).set(key, agent));
+      if (agent !== "codex") {
+        forgetModel(key);
+        vault(key);
+      } else {
+        setCodex((current) => (current.has(key) ? current : new Map(current).set(key, defaults)));
+      }
     },
     model(key: string, model: string | null, efforts: readonly string[]): void {
       setCodex((current) => {
-        const draft = current.get(key);
-        if (!draft) return current;
+        const draft = current.get(key) ?? defaults;
         return new Map(current).set(key, {
           model,
-          ...(draft.effort && efforts.includes(draft.effort) ? { effort: draft.effort } : {}),
+          ...(draft?.effort && efforts.includes(draft.effort) ? { effort: draft.effort } : {}),
         });
       });
     },
@@ -73,12 +137,19 @@ export function useAgentDrafts() {
     },
     effort(key: string, effort: string): void {
       setCodex((current) => {
-        const draft = current.get(key);
-        return draft ? new Map(current).set(key, { ...draft, effort }) : current;
+        const draft = current.get(key) ?? defaults;
+        return new Map(current).set(key, { ...draft, effort });
       });
     },
     forget(key: string): void {
       forgetModel(key);
+      vault(key);
+      setChoices((current) => {
+        if (!current.has(key)) return current;
+        const next = new Map(current);
+        next.delete(key);
+        return next;
+      });
       setModes((current) => {
         if (!current.has(key)) return current;
         const next = new Map(current);

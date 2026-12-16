@@ -1,5 +1,23 @@
 /* Rows of the Work tab's lists (Changes, Commits, and the vault's changed notes). Every row must
    hold at the 240px sidebar: the name truncates, counts, marks and ages keep their size. */
+.work-checkout {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.work-checkout select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px;
+  font: inherit;
+  color: var(--t1);
+  background: var(--g2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  text-overflow: ellipsis;
+}
+
 .work-fold {
   min-width: 0;
   margin-top: 16px;

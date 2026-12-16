@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 import type { WorkspaceJson } from "../clients/app/shellApi";
 import type { RootsApi, SessionRootJson, WorktreeJson } from "../clients/code/rootsApi";
+import { shareable } from "./sharedProjects";
 
 export interface RootsSnapshot {
   roots: ReadonlyMap<string, SessionRootJson>;
@@ -160,6 +161,9 @@ export function workTreeOf(
   rootsTracked: boolean,
   folders: readonly WorkspaceJson[],
   activeWorkspaceId: string | null,
+  // Only verified earlier segments still visible in this conversation. This affects
+  // the rail, never the chat's registered root, grant or worktree ownership.
+  earlier?: { sessions: ReadonlySet<string>; sharedWorkspaceIds: readonly string[] },
 ): { workspaceId: string; worktreeId: string } | null {
   const root = roots.roots.get(sessionId);
   if (root)
@@ -173,7 +177,15 @@ export function workTreeOf(
   for (const row of roots.worktrees) {
     if (
       row.origin !== "cli" ||
-      row.owner_session !== sessionId ||
+      (row.owner_session !== sessionId &&
+        !(
+          row.owner_session &&
+          earlier?.sessions.has(row.owner_session) &&
+          roots.rootsComplete &&
+          row.state === "ready" &&
+          earlier.sharedWorkspaceIds.includes(row.workspace_id) &&
+          folders.some((folder) => folder.workspace_id === row.workspace_id && shareable(folder))
+        )) ||
       row.state === "removed" ||
       row.state === "removing"
     )

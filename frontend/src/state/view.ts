@@ -3,6 +3,7 @@
  * Components read this projection; generation-scoped recovery updates it through the store.
  */
 import type {
+  AgentProvider,
   ArtifactResult,
   ArtifactStart,
   BackgroundShell,
@@ -47,6 +48,7 @@ export interface ToolRowView {
   isError: boolean;
   summary: string;
   preview: string;
+  command?: string | undefined;
   artifactStart?: ArtifactStart | undefined;
   artifactResult?: ArtifactResult | undefined;
 }
@@ -147,7 +149,7 @@ export type Card =
 export interface SessionView {
   sessionId: string;
   /** Set by the synchronization barrier for Codex, including before a process is running. */
-  provider?: "codex";
+  provider?: AgentProvider;
   codexModel?: string | null;
   codexEffort?: string | null;
   codexVaultAccess?: CodexVaultAccess;
@@ -162,6 +164,8 @@ export interface SessionView {
   seq: number;
   info: SessionStartedData | null;
   mode: string;
+  /** Last explicit status for the permission mode, even when its value stayed the same. */
+  modeSeq?: number;
   turns: Turn[];
   /** Open cards in arrival order, keyed by tool_use_id. */
   cards: Card[];

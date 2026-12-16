@@ -41,6 +41,7 @@ from viki_agent.code.session_roots import SessionRoots
 from viki_agent.code.terminal_roster import AGENTS
 from viki_agent.code.terminal_scan import PROBE_REPLY
 from viki_agent.code.terminals import MAX_TERMINALS, TerminalError, TerminalService
+from viki_agent.domain import PolicyKind
 
 HANG_GUARD_S = 30.0
 STAMP = "2026-11-28T00:00:00.000Z"
@@ -193,10 +194,11 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         start=started,
         path=lambda: str(programs),
     )
-    yield Rig(folders, built, roots, started, programs, service)
+    state = Rig(folders, built, roots, started, programs, service)
+    yield state
     if started.gate is not None:
         started.gate.set()
-    await service.shutdown()
+    await state.service.shutdown()
     for call in started.calls:  # no fake shell outlives its test, a failed one's included
         call.pty.gone.set()
 
@@ -252,6 +254,60 @@ async def test_only_an_agent_tab_answers_a_probe_its_program_prints(rig: Rig) ->
     await asyncio.sleep(0.2)  # a wrongly queued reply would have been written by now
     assert shell.writes == []
     assert agent.writes == [PROBE_REPLY]
+
+
+def _active_vault(rig: Rig, policy: PolicyKind) -> str:
+    spaces = rig.folders.spaces(rig.built.state)
+    [vault] = spaces.list()
+    key = vault.workspace_id
+    required = spaces.inspect_policy(key).acknowledgements_required
+    if vault.policy != policy:
+        spaces.set_policy(str(uuid.uuid4()), key, vault.policy_revision, policy, required)
+    spaces.select(str(uuid.uuid4()), key, required)
+    assert spaces.resolve_active().workspace.workspace_id == key
+    rig.service = TerminalService(
+        rig.built.state.store, spaces, rig.roots, start=rig.started, path=lambda: str(rig.programs)
+    )
+    return key
+
+
+@pytest.mark.parametrize("policy", ["ordinary", "protected"])
+@pytest.mark.parametrize("agent", ["shell", "copilot"])
+async def test_terminal_starts_at_active_vault_root(
+    rig: Rig, policy: PolicyKind, agent: str
+) -> None:
+    key = _active_vault(rig, policy)
+    program = rig.install(agent) if agent != "shell" else None
+    await rig.service.start(key, None, agent, 80, 24)
+    [call] = rig.started.calls
+    assert call.cwd == rig.folders.vault
+    assert call.argv == winproc.terminal_argv(program)
+    [row] = rig.service.rows()
+    assert (row.workspace_id, row.worktree_id, row.agent) == (key, None, agent)
+
+
+async def test_vault_terminal_refuses_readonly_and_worktrees(rig: Rig) -> None:
+    key = _active_vault(rig, "existing_readonly")
+    assert await _refused(rig, key, None, "shell") == "trust_required"
+    _worktree(rig.built, rig.folders)
+    assert await _refused(rig, key, WORKTREE, "shell") == "unknown_worktree"
+
+
+async def test_replaced_vault_after_program_lookup_cannot_launch(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = _active_vault(rig, "protected")
+    rig.install("copilot")
+    find = terminals.find_program
+
+    def replace_folder(commands: Sequence[str], path: str | None) -> Path | None:
+        program = find(commands, path)
+        rig.folders.vault.rename(rig.folders.vault.with_name("original"))
+        rig.folders.vault.mkdir()
+        return program
+
+    monkeypatch.setattr(terminals, "find_program", replace_folder)
+    assert await _refused(rig, key, None, "copilot") == "root_unavailable"
 
 
 async def test_an_agent_runs_its_program_from_path_in_the_worktree(rig: Rig) -> None:

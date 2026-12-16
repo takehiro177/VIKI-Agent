@@ -6,13 +6,16 @@ account that is gone refuses the start with nothing spawned."""
 from __future__ import annotations
 
 import tempfile
+import threading
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -37,6 +40,7 @@ WORK = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 GONE = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 FOLDER = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 WRITE = {**BEARER, "Origin": ORIGIN}
+HANG_GUARD_S = 30
 
 
 def ident() -> str:
@@ -242,6 +246,90 @@ def test_the_new_chat_route_takes_an_account_and_refuses_an_unknown_one(tmp_path
             f"/api/v2/sessions/{new}/prefs", json={"claude_account": "default"}, headers=WRITE
         )
         assert (again.status_code, again.json()["error"]["code"]) == (409, "session_exists")
+
+
+def test_invalid_preferences_leave_the_first_spawn_on_the_last_accepted_account(
+    tmp_path: Path,
+) -> None:
+    stack = _stack(tmp_path)
+    plain, chosen = ident(), ident()
+    with _client(stack) as client, connected(client) as (ws, _):
+        saved = client.patch(
+            f"/api/v2/sessions/{chosen}/prefs", json={"claude_account": WORK}, headers=WRITE
+        )
+        assert saved.status_code == 200
+        for session_id, changes in (
+            (plain, {"claude_account": WORK, "model": ""}),
+            (chosen, {"claude_account": "default", "effort": "invalid"}),
+        ):
+            refused = client.patch(
+                f"/api/v2/sessions/{session_id}/prefs", json=changes, headers=WRITE
+            )
+            assert (refused.status_code, refused.json()["error"]["code"]) == (400, "invalid_input")
+            assert not stack.state.ours(session_id)
+            subscribe(ws, session_id)
+        assert [launch.claude_config_dir for launch in stack.spawned] == [None, str(stack.work)]
+
+
+def test_inherit_clears_only_this_chat_override_and_uses_the_folder_pick(tmp_path: Path) -> None:
+    stack = _stack(tmp_path)
+    reset, other = ident(), ident()
+    stack.picks[f"workspace:{FOLDER}"] = WORK
+    with _client(stack) as client, connected(client) as (ws, _):
+        for session_id in (reset, other):
+            stack.state.store.put_session_root(
+                {
+                    "session_id": session_id,
+                    "workspace_id": FOLDER,
+                    "worktree_id": None,
+                    "display_root": str(tmp_path / "code"),
+                    "created_at": now_iso(),
+                }
+            )
+            response = client.patch(
+                f"/api/v2/sessions/{session_id}/prefs",
+                json={"claude_account": "default"},
+                headers=WRITE,
+            )
+            assert response.status_code == 200
+        response = client.patch(
+            f"/api/v2/sessions/{reset}/prefs", json={"claude_account": "inherit"}, headers=WRITE
+        )
+        assert response.status_code == 200
+        subscribe(ws, reset)
+        subscribe(ws, other)
+        assert [launch.claude_config_dir for launch in stack.spawned] == [str(stack.work), None]
+
+
+def test_a_retry_cannot_overtake_an_account_save_still_running_after_a_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = _stack(tmp_path)
+    session_id = ident()
+    path = f"/api/v2/sessions/{session_id}/prefs"
+    entered, release = threading.Event(), threading.Event()
+    prefs = stack.state.prefs
+
+    def slow_read(key: str) -> Prefs:
+        entered.set()
+        assert release.wait(HANG_GUARD_S)
+        return prefs(key)
+
+    monkeypatch.setattr(stack.state, "prefs", slow_read)
+    retry = {"claude_account": "inherit", "effort": "max"}
+    with _client(stack) as client, connected(client) as (ws, _), ThreadPoolExecutor(1) as pool:
+        first = pool.submit(client.patch, path, json={"claude_account": WORK}, headers=WRITE)
+        try:
+            assert entered.wait(HANG_GUARD_S)
+            busy = client.patch(path, json=retry, headers=WRITE)
+            assert busy.status_code == 429
+            assert busy.json()["error"]["code"] == "overloaded"
+        finally:
+            release.set()
+        assert first.result(HANG_GUARD_S).status_code == 200
+        assert client.patch(path, json=retry, headers=WRITE).status_code == 200
+        subscribe(ws, session_id)
+        assert [launch.claude_config_dir for launch in stack.spawned] == [None]
 
 
 def test_the_capabilities_list_the_accounts_without_paths(tmp_path: Path) -> None:

@@ -6,6 +6,7 @@ import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
+from viki_agent.drivers.base import MAX_INVENTORY_ENTRIES, MAX_INVENTORY_SERVERS
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError, matches_folder
 
 _STATUS = {
@@ -19,10 +20,39 @@ _STATUS = {
 }
 
 
-async def _servers(rpc: CodexRPC, thread: str) -> list[dict[str, object]]:
+def _server(name: str, state: str, server: dict[str, object]) -> dict[str, object]:
+    """Keep tool names and public identity only. Discovery failures have no catalog."""
+    row: dict[str, object] = {"name": name, "status": _STATUS[state], "tools": None}
+    info = server.get("serverInfo")
+    if isinstance(info, dict):
+        for key in ("name", "version"):
+            value = info.get(key)
+            if isinstance(value, str):
+                row[f"server_{key}"] = value
+    if server.get("toolsError") is not None:
+        return row
+    tools = server.get("tools")
+    if not isinstance(tools, dict):
+        raise ValueError
+    names: set[str] = set()
+    for key, tool in tools.items():
+        # The map can use qualified keys. The Tool's own name matches a tool call.
+        label = tool.get("name", key) if isinstance(tool, dict) else None
+        if isinstance(label, str) and label:
+            names.add(label)
+    listed = sorted(names)[:MAX_INVENTORY_ENTRIES]
+    row["tools"] = listed
+    if len(tools) > len(listed):
+        row["tools_omitted"] = True
+    return row
+
+
+async def _servers(
+    rpc: CodexRPC, thread: str, managed_server: str | None
+) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     seen: set[str] = set()
-    params = {"threadId": thread, "detail": "toolsAndAuthOnly", "limit": 64}
+    params = {"threadId": thread, "detail": "toolsAndAuthOnly", "limit": MAX_INVENTORY_SERVERS}
     for _ in range(4):
         page = await rpc.call("mcpServerStatus/list", params)
         items = page.get("data")
@@ -33,18 +63,20 @@ async def _servers(rpc: CodexRPC, thread: str) -> list[dict[str, object]]:
                 raise ValueError
             name = server.get("name")
             state = server.get("runtimeStatus")
-            tools = server.get("tools")
-            if not isinstance(name, str) or not name or name in seen or not isinstance(tools, dict):
+            if not isinstance(name, str) or not name or name in seen:
                 raise ValueError
             seen.add(name)
-            if len(seen) > 64:
+            if len(seen) > MAX_INVENTORY_SERVERS:
                 raise ValueError
             if state is None and server.get("authStatus") == "notLoggedIn":
                 state = "authenticationRequired"
             if not isinstance(state, str) or state not in _STATUS:
                 # An auth status without a runtime result does not prove a connection.
                 raise ValueError
-            rows.append({"name": name, "status": _STATUS[state], "tools": sorted(tools)[:256]})
+            row = _server(name, state, server)
+            if name == managed_server:
+                row["source"] = "viki"
+            rows.append(row)
         cursor = page.get("nextCursor")
         if cursor is None:
             return rows
@@ -55,7 +87,7 @@ async def _servers(rpc: CodexRPC, thread: str) -> list[dict[str, object]]:
 
 
 async def _skills(rpc: CodexRPC, cwd: Path) -> tuple[list[str], dict[str, object]]:
-    result = await rpc.call("skills/list", {"cwds": [str(cwd)]})
+    result = await rpc.call("skills/list", {"cwds": [str(cwd)], "forceReload": True})
     groups = result.get("data")
     if not isinstance(groups, list) or len(groups) != 1:
         raise ValueError
@@ -79,32 +111,38 @@ async def _skills(rpc: CodexRPC, cwd: Path) -> tuple[list[str], dict[str, object
             raise ValueError
         if skill["enabled"]:
             enabled_count += 1
+            interface = skill.get("interface")
+            short = interface.get("shortDescription") if isinstance(interface, dict) else None
+            description = short or skill.get("shortDescription") or skill.get("description")
             # Keep the first enabled result for each name. Paths and instructions
             # stay inside Codex. The inventory API filters all display text.
             rows.setdefault(
                 name,
                 {
                     "name": name,
-                    "description": skill.get("shortDescription") or skill.get("description"),
+                    "description": description if isinstance(description, str) else None,
                     "scope": skill.get("scope"),
                 },
             )
-    names = sorted(rows)[:256]
+    names = sorted(rows)[:MAX_INVENTORY_ENTRIES]
     return names, {
         "rows": [rows[name] for name in names],
         "partial": bool(group.get("errors")) or enabled_count > len(names),
     }
 
 
-async def read_inventory(rpc: CodexRPC, thread: str, cwd: Path) -> dict[str, object]:
+async def read_inventory(
+    rpc: CodexRPC, thread: str, cwd: Path, *, managed_server: str | None = None
+) -> dict[str, object]:
     """A partial response must not replace an unknown count with a reported zero."""
     reasons: dict[str, str] = {}
     result: dict[str, object] = {"reasons": reasons}
-    for part in ("mcp_servers", "skills"):
+
+    async def read(part: str) -> None:
         try:
             async with asyncio.timeout(4):
                 if part == "mcp_servers":
-                    result[part] = await _servers(rpc, thread)
+                    result[part] = await _servers(rpc, thread, managed_server)
                 else:
                     result[part], result["skill_details"] = await _skills(rpc, cwd)
         except (CodexRPCError, TimeoutError) as exc:
@@ -115,5 +153,9 @@ async def read_inventory(rpc: CodexRPC, thread: str, cwd: Path) -> dict[str, obj
             )
         except TypeError, ValueError:
             reasons[part] = "unrecognized"
+
+    # The RPC matches replies by ID. A slow server must not delay starting the
+    # independent skills scan or consume a second timeout window.
+    await asyncio.gather(read("mcp_servers"), read("skills"))
     result["observed_at"] = datetime.now(UTC).isoformat()
     return result

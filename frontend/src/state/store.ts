@@ -135,9 +135,9 @@ export class AppStore {
         return;
       this.setView(message.session_id, {
         ...before,
+        ...(message.data.provider ? { provider: message.data.provider } : {}),
         ...(message.data.provider === "codex"
           ? {
-              provider: "codex",
               codexModel: typeof message.data.model === "string" ? message.data.model : null,
               codexEffort: typeof message.data.effort === "string" ? message.data.effort : null,
               ...(message.data.vault_access ? { codexVaultAccess: message.data.vault_access } : {}),

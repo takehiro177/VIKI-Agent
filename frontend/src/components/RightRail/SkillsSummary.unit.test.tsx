@@ -7,7 +7,7 @@ import type {
   NativeSource,
 } from "../../clients/profiles/nativeAssetsApi";
 import { PanelHost } from "../Shell/PanelHost";
-import { SkillsSummary } from "./SkillsSummary";
+import { SkillsSummary, VaultSkillReferences } from "./SkillsSummary";
 
 afterEach(cleanup);
 
@@ -65,6 +65,69 @@ async function read(client: NativeAssetsApi, onOpen = vi.fn()) {
     render(<SkillsSummary api={client} contextKey="workspace:1" onOpen={onOpen} />),
   );
 }
+
+test("vault file references accept only a matching Claude workspace, file and safe name", async () => {
+  const source = { ...workspace, source_id: "claude:workspace:one" };
+  const valid = { ...asset("skill", source), name: "example" };
+  const client = api({
+    catalog: vi.fn(async () =>
+      catalog(source, {
+        partial: true,
+        assets: [
+          valid,
+          { ...valid, source_id: "claude:user", source_scope: "user" },
+          { ...valid, source_id: "claude:workspace:other" },
+          { ...valid, source_scope: "user" },
+          { ...valid, kind: "agent" },
+          { ...valid, relative_id: "skills/alias/SKILL.md" },
+          { ...valid, name: "../bad", relative_id: "skills/../bad/SKILL.md" },
+          { ...valid, name: "a b", relative_id: "skills/a b/SKILL.md" },
+        ],
+      }),
+    ),
+  });
+  const insert = vi.fn();
+  render(<VaultSkillReferences api={client} workspaceId="one" insert={insert} />);
+  fireEvent.click(screen.getByText("Vault skills by path"));
+  const list = await screen.findByRole("list", { name: "Vault skills by path" });
+  expect(client.sources).not.toHaveBeenCalled();
+  expect(screen.getByText(/list is incomplete/)).toBeTruthy();
+  expect(within(list).getAllByRole("button")).toHaveLength(1);
+  expect(insert).not.toHaveBeenCalled();
+  fireEvent.click(within(list).getByRole("button", { name: "Use example by path" }));
+  expect(insert).toHaveBeenCalledWith(
+    "Use the skill at .claude/skills/example/SKILL.md for this task.",
+  );
+});
+
+test("a late vault read and a personal catalog cannot offer a file after a workspace change", async () => {
+  const pending = deferred<NativeCatalog>();
+  const read = vi
+    .fn<NativeAssetsApi["catalog"]>()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(catalog(user));
+  const client = api({ catalog: read });
+  const insert = vi.fn();
+  const panel = (id: string) => (
+    <VaultSkillReferences api={client} workspaceId={id} insert={insert} />
+  );
+  const { rerender } = render(panel("one"));
+  fireEvent.click(screen.getByText("Vault skills by path"));
+  await screen.findByText("Reading vault skills…");
+  rerender(panel("two"));
+  await screen.findByText("Could not read this vault’s skills.");
+  expect(read.mock.calls[0]?.[1]?.aborted).toBe(true);
+  const source = { ...workspace, source_id: "claude:workspace:one" };
+  await act(async () =>
+    pending.resolve(
+      catalog(source, {
+        assets: [{ ...asset("skill", source), name: "example" }],
+      }),
+    ),
+  );
+  expect(screen.queryByText("Use by path")).toBeNull();
+  expect(insert).not.toHaveBeenCalled();
+});
 
 test.each([
   { sources: [user, workspace], selected: workspace, label: "Folder" },

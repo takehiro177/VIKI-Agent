@@ -56,10 +56,13 @@ The shell stays read-only. Edits to shared projects from these chats need separa
 A skill save can create missing folders for `.agents/skills/<name>/SKILL.md`. Use
 **Draft in vault** on a Markdown block to review and save it in the note editor yourself.
 
-A new chat in a registered protected vault starts **Read-only**. **Allow vault edits**
-opts that chat into native file changes. VIKI checks the registration, physical identity and
-policy revision. Clearing the checkbox stops the current turn and revokes access. VIKI's
-note editor and publication services still refuse to write to protected vaults.
+A new Codex chat in a registered protected vault starts with the vault read-only.
+Explicitly selecting **Manual**, **Accept edits** or **Auto** from that chat's mode menu
+authorizes edits in the vault. A saved default alone does not. VIKI checks the registration,
+physical identity and policy revision. **Stop vault edits** revokes access and stops a running
+turn. With the vault read-only, Codex can still propose changes in separately shared projects
+for individual review outside Plan mode. The note editor and publication services continue
+to refuse writes to protected vaults.
 
 In a trusted project, a ready worktree or an opted-in protected vault, **Manual** keeps
 the shell read-only. Review the file paths and full proposal in the chat before choosing
@@ -70,17 +73,19 @@ VIKI rechecks the selection before dispatch. Temporary write roots are excluded 
 access for commands is off. Codex makes these changes directly outside VIKI's note journal.
 **Plan** disables edits, the note tool and host approval.
 
-**Ask for host access** lets Codex request approval for a command in a registered ordinary vault,
-trusted project or ready worktree. VIKI confirms the folder and its trust and asks Codex to use
-the existing sandbox with the user as the reviewer. The chat shows the exact command and its
-working folder. Codex can run an approved command outside the sandbox with the file, network and
-local service access of your OS account, including access beyond the starting folder. Codex's
-managed restrictions still apply.
+**Ask for host access** enables per-command review in registered vaults, trusted projects
+and ready worktrees. Protected vaults require explicit vault edit permission first. VIKI
+checks the selected folders, including shared projects and additional worktrees, when
+enabling the option and again before accepting a command. A change to the trust, identity
+or selection of these folders invalidates the approval. The chat shows the full command
+and its working folder. **Allow once** permits that command to run outside the sandbox
+with your OS account's file, network and local service access. This can reach beyond the
+starting folder, even in **Manual**. Codex's managed restrictions still apply.
 
-VIKI supplies its reviewed vault edit tool and its capability only in restricted vault mode.
-Clear **Ask for host access** to close the runtime and cancel pending approvals. Completed actions keep
-their effects. Reopening a closed chat uses the restricted defaults until you enable host
-approvals again. [Codex app-server approvals](https://learn.chatgpt.com/docs/app-server#approvals)
+The ordinary vault's note editing tool is unavailable while host approval is enabled.
+Clear **Ask for host access** to stop the runtime and cancel pending approvals. Completed
+actions keep their effects. A mode change, a handoff or reopening a closed chat requires
+a fresh opt-in. [Codex app-server approvals](https://learn.chatgpt.com/docs/app-server#approvals)
 
 Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
 Your next **Send** shares up to six completed exchanges with the other provider. Each message
@@ -378,10 +383,11 @@ the same checks as a typed path.
 
 ### Terminals
 
-A terminal tab runs your shell, or one coding agent from VIKI Agent's fixed list, in a trusted
-project or one of its ready worktrees, with the trust and worktree checks that Projects uses;
-a vault is refused. It is not a sandbox. The separate system-terminal launcher, which opened an
-outside terminal window, is removed: no route, module or process start for it exists.
+A terminal tab runs your shell or a coding agent in the active registered vault, a trusted
+project or one of its ready worktrees. Only ordinary and protected vaults qualify. VIKI Agent
+rechecks the vault registration and folder identity before launch. Choosing another vault in
+Settings changes the launch location only after restart. Terminal programs can modify protected
+vault files with your account permissions, even when a chat is in Plan mode.
 
 - **Permissions:** the shell, and the program you choose to start in it, run with your own
   account's rights, the same as opening that folder in a terminal yourself. A coding agent you
@@ -390,7 +396,8 @@ outside terminal window, is removed: no route, module or process start for it ex
 - **Only this window:** a terminal's messages travel only over this window's own authenticated
   connection, not a separate web address a chat could call, and a chat's own `viki-agent` command
   has no terminal operation: a chat cannot start a terminal or type into one. A start names only
-  **Shell** or one id from the fixed list, plus a trusted project, not a path or arguments.
+  **Shell** or one id from the fixed list, a vault or project id and an optional worktree id.
+  The server resolves the folder and program itself.
 - **What starts:** your shell, or the program of one agent on the fixed list, found on VIKI
   Agent's own PATH, started with no added arguments. VIKI Agent installs nothing, writes nothing
   into that agent's settings or home folder, and does not sign it in.

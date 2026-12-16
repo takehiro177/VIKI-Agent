@@ -7,6 +7,7 @@
  * none. A pure factory — no React.
  */
 import type { DecisionLoopApi } from "../../clients/decisionLoop/types";
+import type { ChatAgent } from "../../state/chatAgents";
 import {
   type DecisionsApi,
   isChangeProposalItem,
@@ -16,7 +17,7 @@ import type { ProposalNeed } from "../../state/needsYou";
 import { type SkillProposalsApi, skillRefusal } from "../../state/skillProposalsApi";
 import type { ApprovalAction } from "./approvalKinds";
 import { proposalHandoffText, proposalRejectText } from "./handoff";
-import { applyHandoffText } from "./skillHandoff";
+import { skillApplyDraft } from "./skillHandoff";
 
 /** Thrown when an approval action cannot proceed; `ownerText` is shown to the user verbatim. */
 export class ApprovalActionError extends Error {
@@ -33,7 +34,7 @@ export function createApprovalExecutor(d: {
   skills?: SkillProposalsApi;
   questions?: Pick<DecisionLoopApi, "actProposal" | "actChange">;
   activeWorkspaceId: string | null;
-  openDraft(text: string): boolean;
+  openDraft(text: string, agent?: ChatAgent): boolean;
   changed(): void;
 }): (row: ProposalNeed, action: ApprovalAction, note: string) => Promise<void> {
   return async (row, action, note) => {
@@ -59,7 +60,7 @@ export function createApprovalExecutor(d: {
           } catch (error) {
             throw new ApprovalActionError("refused", skillRefusal(error));
           }
-          if (!d.openDraft(applyHandoffText(detail))) {
+          if (!d.openDraft(...skillApplyDraft(detail))) {
             throw new ApprovalActionError(
               "editor_full",
               "The approval was recorded, but this window has no room for another draft. Close a draft, then use Approve in the proposal to make the draft again.",

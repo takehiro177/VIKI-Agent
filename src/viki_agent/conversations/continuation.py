@@ -7,6 +7,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from viki_agent.events import CHAT_AGENTS
+
 MAX_CONTINUATION_BYTES = 64 * 1024
 MAX_TURNS = 6
 MAX_MESSAGE = 1600
@@ -41,7 +43,7 @@ class Continuation:
         }:
             raise ValueError
         provider, lines = value["provider"], value["messages"]
-        if provider not in ("claude", "codex") or not isinstance(lines, list):
+        if provider not in CHAT_AGENTS or not isinstance(lines, list):
             raise ValueError
         if not 1 <= len(lines) <= MAX_TURNS:
             raise ValueError

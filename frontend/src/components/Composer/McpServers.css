@@ -190,3 +190,14 @@
     max-height: calc(100% - 22px);
   }
 }
+
+.mcp-server-row .mcp-tool-details {
+  flex: 1 1 140px;
+  overflow-wrap: anywhere;
+}
+.mcp-server-row .mcp-tool-details ul {
+  gap: 0;
+}
+.mcp-servers-note {
+  overflow-wrap: anywhere;
+}
