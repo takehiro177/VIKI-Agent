@@ -403,7 +403,10 @@ class CodexDriver:
         if mode not in CODEX_MODES:
             raise StartError("bad_request", "Unknown Codex permissions.")
         if bot_prompt is not None and (
-            not bot_prompt.strip() or additional_roots or model is not None or effort is not None
+            not bot_prompt.strip()
+            or additional_roots
+            or (model is not None and model.startswith("viki-llm/"))
+            or (effort is not None and model is None)
         ):
             raise StartError("bad_request", "Invalid Codex Bot launch.")
         self._bot_prompt = bot_prompt
@@ -553,7 +556,17 @@ class CodexDriver:
             if not ready:
                 raise StartError("not_logged_in", "Sign in to Codex in Settings, then try again.")
             self._models = await list_models(self._rpc)
-            if self._model is not None and not any(m.value == self._model for m in self._models):
+            if self._bot_prompt is not None and self._model is not None:
+                option = model_option(self._models, self._model)
+                if option is None or (
+                    self._effort is not None and self._effort not in option.reasoning_efforts
+                ):
+                    raise StartError(
+                        "bad_request",
+                        "This Bot's model or reasoning level is unavailable. "
+                        "Choose another in Settings › Bots and start a new chat.",
+                    )
+            elif self._model is not None and not any(m.value == self._model for m in self._models):
                 raise StartError("bad_request", "Choose a model from Codex's current list.")
             # Keep project config untrusted. Never elevate text from the workspace to a
             # developer instruction.

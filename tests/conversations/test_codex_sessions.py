@@ -649,6 +649,65 @@ def test_removed_bot_cannot_send_on_a_live_codex_thread_but_keeps_history(
         assert len(spawner.children) == 1 and not rig.drivers
 
 
+def test_bot_codex_model_and_effort_reach_the_thread_and_turn_after_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, bot_id = Rig(tmp_path), ident()
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    path = f"/api/v2/bots/{bot_id}/chat"
+    with _client(rig) as client:
+        sid, request = _create_codex_bot(client, rig, bot_id)
+        pick = {"model": "gpt-y", "effort": "high"}
+        rig.settings.patch(ident(), 1, {"bots.codex_models": json.dumps({bot_id: pick})})
+        result = client.post(path, headers=WRITE, json=request)
+        assert result.status_code == 200, result.text
+        assert result.json()["preview"]["prefs"] == {"mode": "full_access", **pick}
+        rig.settings.patch(ident(), 2, {"bots.codex_models": None})
+
+    for resume in (False, True):
+        steps = _setup(tmp_path)[:-1]
+        menu = {
+            "model": "gpt-y",
+            "defaultReasoningEffort": "low",
+            "supportedReasoningEfforts": [{"reasoningEffort": level} for level in ("low", "high")],
+        }
+        steps.append(_reply(3, {"data": [{"model": "gpt-x"}, menu], "nextCursor": None}))
+        if resume:
+            steps.extend(
+                [
+                    _call(4, "thread/read"),
+                    _reply(4, {"thread": {"id": NATIVE_ID, "cwd": str(rig.vault)}}),
+                ]
+            )
+        index = 5 if resume else 4
+        start = {**_start_result(rig.vault), "model": "gpt-y"}
+        spawner = _spawn(
+            monkeypatch,
+            [
+                *steps,
+                _call(index, "thread/resume" if resume else "thread/start"),
+                _reply(index, start),
+                _call(index + 1, "mcpServerStatus/list"),
+                _reply(index + 1, {"data": [], "nextCursor": None}),
+                _call(index + 2, "turn/start"),
+                _notify(
+                    "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "completed"}
+                ),
+                _reply(index + 2, {"turn": {"id": TURN}}),
+            ],
+            tmp_path,
+        )
+        with _client(rig) as client, authed(client) as ws:
+            opened = _open(ws, sid, existing_only=True)
+            assert opened["data"] == {"provider": "codex", "mode": "full_access", **pick}
+            frames = _mutate(ws, opened, "turn.send", text="Review")
+            assert frames[-1]["data"]["status"] == "applied", frames
+        seen = spawner.children[0].process.replayer.seen
+        assert seen[index]["params"]["model"] == "gpt-y"
+        assert seen[index + 2]["params"]["model"] == "gpt-y"
+        assert seen[index + 2]["params"]["effort"] == "high"
+
+
 @pytest.mark.parametrize("resume_mode", ["full_access", "ask", "auto_review"])
 def test_bot_chat_keeps_codex_after_changing_agent_and_restarting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume_mode: str

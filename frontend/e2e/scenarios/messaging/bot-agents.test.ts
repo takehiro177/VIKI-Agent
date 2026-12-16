@@ -1,7 +1,7 @@
 /** One Bot, two settings entry points and a fresh server. No provider credentials. */
 import type { Locator } from "playwright-core";
 import { expect, test } from "vitest";
-import { appUrl, launchEdge, TEST_TOKEN } from "../../harness";
+import { appUrl, launchEdge, send, TEST_TOKEN } from "../../harness";
 import { startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
@@ -51,6 +51,21 @@ test("a Bot's agent survives reload and can be changed from either settings view
     });
     expect(saved.ok).toBe(true);
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    // Supply a known native catalog without a live Claude account. Profile writes hit the server.
+    await page.route("**/api/v2/providers/claude/models", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          status: "supported",
+          models: [
+            { value: "sonnet", label: "Sonnet", description: "" },
+            { value: "opus", label: "Opus", description: "" },
+          ],
+        },
+      });
+    });
     await page.goto(appUrl(server.port));
     await page.waitForFunction(
       () => document.documentElement.style.getPropertyValue("--font-scale") === "1.5",
@@ -67,14 +82,32 @@ test("a Bot's agent survives reload and can be changed from either settings view
       await page.locator('[data-page="bots"]').click();
       await agent.waitFor();
     };
+    const model = page.getByRole("combobox", { name: "Model for Chief", exact: true });
+    const thinking = page.getByRole("combobox", { name: "Thinking level for Chief", exact: true });
     await openSettings();
     expect(await agent.inputValue()).toBe("claude");
+    await thinking.waitFor();
+    await fits(model);
+    await model.locator('option[value="sonnet"]').waitFor({ state: "attached" });
+    const claudeModel = (await model.inputValue()) === "sonnet" ? "opus" : "sonnet";
+    await model.selectOption(claudeModel);
+    await expect.poll(() => model.inputValue()).toBe(claudeModel);
+    const previous = await thinking.inputValue();
+    const changed = previous === "high" ? "medium" : "high";
+    await thinking.selectOption(changed);
+    await expect.poll(() => thinking.inputValue()).toBe(changed);
     await page.getByText(/New Codex Bot chats start with Full access/).waitFor();
     await fits(agent);
     await page.setViewportSize({ width: 400, height: 760 });
     await fits(agent);
     await agent.selectOption("codex");
-    await page.getByText("Codex default model · Full access").waitFor();
+    await expect.poll(() => agent.inputValue()).toBe("codex");
+    await model.selectOption("gpt-x");
+    await expect.poll(() => model.inputValue()).toBe("gpt-x");
+    await thinking.selectOption("low");
+    await expect.poll(() => thinking.inputValue()).toBe("low");
+    await fits(model);
+    await fits(thinking);
     await fits(agent);
     await page.reload();
     await navigateSidebar(page, "Bots");
@@ -85,6 +118,12 @@ test("a Bot's agent survives reload and can be changed from either settings view
       .waitFor();
     expect(await agent.inputValue()).toBe("codex");
     expect(await page.locator(".profile-runtime-line").count()).toBe(0);
+    await expect.poll(() => model.inputValue()).toBe("gpt-x");
+    await expect.poll(() => thinking.inputValue()).toBe("low");
+    await fits(model);
+    await fits(thinking);
+    await thinking.selectOption("high");
+    await expect.poll(() => thinking.inputValue()).toBe("high");
     await fits(agent);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole("button", { name: "Open Bot", exact: true }).click();
@@ -119,17 +158,30 @@ test("a Bot's agent survives reload and can be changed from either settings view
       [task, "codex"],
     ]) {
       const response = await fetch(`${server.origin}/api/v2/profile-sessions/${id}`, { headers });
-      expect(await response.json()).toMatchObject({ runtime, started: false });
+      expect(await response.json()).toMatchObject({
+        runtime,
+        started: false,
+        ...(runtime === "codex"
+          ? { prefs: { model: "gpt-x", effort: "high", mode: "full_access" } }
+          : {}),
+      });
     }
+    await send(page, "Check my first message");
+    await page
+      .locator(".reply .md")
+      .filter({ hasText: "First turn used gpt-x at high effort." })
+      .waitFor();
     await navigateSidebar(page, "Bots");
     await page.getByRole("button", { name: "Bot settings", exact: true }).click();
     await agent.selectOption("claude");
     await page.locator(".profile-runtime-line").waitFor();
     await openSettings();
     expect(await agent.inputValue()).toBe("claude");
-
+    await expect.poll(() => thinking.inputValue()).toBe(changed);
+    expect(await model.inputValue()).toBe(claudeModel);
     await agent.selectOption("codex");
-    await page.getByText("Codex default model · Full access").waitFor();
+    await expect.poll(() => agent.inputValue()).toBe("codex");
+    await expect.poll(() => thinking.inputValue()).toBe("high");
     await navigateSidebar(page, "Bots");
     await page.getByRole("button", { name: "Bot settings", exact: true }).click();
     await page.getByRole("button", { name: "Open Bot", exact: true }).click();
@@ -138,7 +190,9 @@ test("a Bot's agent survives reload and can be changed from either settings view
       (response) => response.url() === url && response.request().method() === "GET",
     );
     await page.getByRole("button", { name: "Remove", exact: true }).click();
-    expect(await (await refreshed).json()).toMatchObject({ effective: { "bots.codex": "[]" } });
+    expect(await (await refreshed).json()).toMatchObject({
+      effective: { "bots.codex": "[]", "bots.codex_models": "{}" },
+    });
   } finally {
     await browser.close();
     await server.stop();

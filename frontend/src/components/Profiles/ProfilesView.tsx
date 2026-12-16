@@ -28,7 +28,7 @@ import { useReportUnsavedWork } from "../../state/unsavedWork";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import { Avatar } from "../Avatar/Avatar";
 import { AvatarField } from "../Avatar/AvatarField";
-import { BotAgentHint, BotAgentSelect, type BotAgents } from "../Bots/BotAgent";
+import { BotAgentHint, BotAgentSelect, type BotAgents, CodexBotFields } from "../Bots/BotAgent";
 import { BotAvatar } from "../Bots/BotAvatar";
 import { BotHuesContext } from "../Bots/botHues";
 import { seatProfile } from "../Bots/seatBots";
@@ -48,7 +48,7 @@ import { type BotMcpOffStore, BotMcpServers } from "./BotMcpServers";
 import { readConfiguration } from "./mcpServersModel";
 import { modelLabel, useConnectionLabels } from "./modelLabel";
 import { ProfileBotLink } from "./ProfileBotLink";
-import { ProfileModelField } from "./ProfileModelField";
+import { ProfileEffortOptions, ProfileModelField } from "./ProfileModelField";
 import { problemText } from "./profileCopy";
 import { SEAT_STARTERS, type SeatStarter, starterDocument } from "./seatStarters";
 import "./ProfilesView.css";
@@ -227,7 +227,6 @@ function ownServerNames(value: Record<string, unknown> | null): readonly string[
 const NAME_MAX_BYTES = 128;
 const PURPOSE_MAX_BYTES = 2048;
 const INSTRUCTIONS_MAX_BYTES = 65_536;
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 function byteLength(value: string): number {
   return new TextEncoder().encode(value).length;
@@ -254,6 +253,26 @@ function sameProviderObservation(
     capabilities.observed_at === models.observed_at &&
     capabilities.catalog_key === models.catalog_key
   );
+}
+
+// The overview can grow in stages as the Bot's settings arrive. Keep it
+// visible alongside the focused row. While editing, scroll only the list.
+function keepBotRowVisible(row: HTMLButtonElement | null) {
+  const list = row?.parentElement;
+  if (!row || !list || typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(() => {
+    const focused = list.querySelector(":focus");
+    const options = { block: "nearest", container: focused ? "all" : "nearest" } as const;
+    (focused ?? row).scrollIntoView(options);
+    if (focused === row) {
+      list
+        .closest(".bot-settings")
+        ?.querySelector(".profile-overview")
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  });
+  observer.observe(list);
+  return () => observer.disconnect();
 }
 
 export function ProfilesView({
@@ -904,6 +923,11 @@ export function ProfilesView({
         workspace.persistent,
     ) &&
     TEAM.some((s) => seatProfile(visibleRows, s) === null);
+  const seatNote = missingSeats ? (
+    <p className="profiles-note" role="note">
+      {t("bots.config.missingSeats")}
+    </p>
+  ) : null;
   const dirty = Boolean(document && baseline && json(baseline) !== json(document));
   // App asks before leaving the view on the same signal.
   useReportUnsavedWork("profile", dirty);
@@ -1071,16 +1095,23 @@ export function ProfilesView({
                 )}
               </dd>
             </div>
-            <div>
-              <dt>Model</dt>
-              <dd>
-                {codex
-                  ? "Codex default"
-                  : document.runtime.model
+            {codex && botAgents && bot ? (
+              <CodexBotFields
+                agents={botAgents}
+                id={bot.bot_id}
+                name={document.identity.name}
+                disabled={dirty || mutating || !!definition?.archived}
+              />
+            ) : (
+              <div>
+                <dt>Model</dt>
+                <dd>
+                  {document.runtime.model
                     ? modelText(document.runtime.model)
                     : t("profiles.model.appDefault")}
-              </dd>
-            </div>
+                </dd>
+              </div>
+            )}
             <div>
               <dt>{codex ? "Initial permissions" : t("profiles.overview.permissionSetting")}</dt>
               <dd>{codex ? "Full access" : permissionLabel}</dd>
@@ -1227,13 +1258,10 @@ export function ProfilesView({
           </div>
         </>
       ) : null}
+      {botSettings ? seatNote : null}
       <div className="profiles-layout">
         <div className="profiles-catalog">
-          {missingSeats ? (
-            <p className="profiles-note" role="note">
-              {t("bots.config.missingSeats")}
-            </p>
-          ) : null}
+          {!botSettings ? seatNote : null}
           {visibleListPhase === "loading" ? <Loading>Loading profiles…</Loading> : null}
           {visibleListPhase === "error" ? <p role="alert">{listError}</p> : null}
           {visibleListPhase === "ready" && visibleRows.length === 0 ? (
@@ -1258,6 +1286,11 @@ export function ProfilesView({
                   <button
                     type="button"
                     key={profile.profile_id}
+                    ref={
+                      botSettings && profile.profile_id === selectedId
+                        ? keepBotRowVisible
+                        : undefined
+                    }
                     className="profile-summary"
                     aria-label={`${profile.identity.name} — ${runtime ? `${runtime} — ` : ""}revision ${profile.revision}`}
                     aria-describedby={
@@ -1609,11 +1642,7 @@ export function ProfilesView({
                             })
                           }
                         >
-                          {EFFORTS.map((value) => (
-                            <option key={value} value={value}>
-                              {t(`profiles.effort.${value}`)}
-                            </option>
-                          ))}
+                          <ProfileEffortOptions />
                         </select>
                       )}
                     </Field>

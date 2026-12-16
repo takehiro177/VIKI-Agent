@@ -35,7 +35,7 @@ export const catalog = defineCatalog({
     "settings.page.workspaces.desc":
       "Your vault holds your notes and is where chats start. Switch to another vault here.",
     "settings.page.bots.desc":
-      "Choose Claude Code or Codex for each Bot, edit team instructions and check assigned projects.",
+      "Choose Claude Code or Codex, set Bot models and thinking levels, edit team instructions and check assigned projects.",
     "settings.page.persona.desc":
       "Read and edit your vault's AGENTS.md and CLAUDE.md, and choose how the assistant responds in its Persona section.",
     "settings.page.privacy.desc": "Choose whether diagnostics include folder paths.",

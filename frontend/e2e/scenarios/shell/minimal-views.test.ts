@@ -87,7 +87,7 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function open(width: number, fontScale: number) {
+async function open(width: number, fontScale: number, profiles = [profile]) {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({
     viewport: { width, height: 900 },
@@ -260,14 +260,7 @@ async function open(width: number, fontScale: number) {
         selected_by: "registration",
         chat_only: false,
       },
-      "/api/v2/profiles": { profiles: [profile] },
-      [`/api/v2/profiles/${PROFILE}`]: {
-        ...profile,
-        identity: undefined,
-        runtime: undefined,
-        provenance: undefined,
-        document: profileDocument,
-      },
+      "/api/v2/profiles": { profiles },
       "/api/v2/routines": {
         routines,
         scheduler: { state: "running", attended: true, paused: false },
@@ -282,6 +275,14 @@ async function open(width: number, fontScale: number) {
       [`${vault}/bookmarks`]: { bookmarks: [] },
       "/api/v2/drafts": { drafts: [], next_after: null },
     };
+    const requested = profiles.find((row) => path === `/api/v2/profiles/${row.profile_id}`);
+    if (requested) {
+      const { identity, runtime, provenance, ...revision } = requested;
+      bodies[path] = {
+        ...revision,
+        document: { ...profileDocument, identity, runtime, provenance },
+      };
+    }
     let body: unknown = bodies[path];
     let status = body === undefined ? 404 : 200;
     if (path === `${vault}/metadata`) {
@@ -496,6 +497,88 @@ async function expectFit(page: Page, selector: string) {
     }
   }
 }
+
+test.each([
+  [1440, 1],
+  [1920, 1.5],
+  [400, 1.5],
+])("Bot settings expands the list at %i px and scale %s", async (width, fontScale) => {
+  const profiles = Array.from({ length: 20 }, (_, index) => ({
+    ...profile,
+    profile_id: PROFILE.slice(0, -2) + String(index).padStart(2, "0"),
+    identity: { ...profile.identity, name: `Bot ${index + 1}`, purpose: "Review notes." },
+  }));
+  const { page } = await open(width, fontScale, profiles);
+  try {
+    await show(page, "Bots");
+    await page.getByRole("button", { name: "Bot settings", exact: true }).click();
+    const rows = page.locator(".profile-summary");
+    await rows.last().waitFor();
+    const measure = () =>
+      page.locator(".profiles-list").evaluate((list) => {
+        const pane = list.closest(".app-view");
+        if (!pane) throw new Error("Missing profile scroll pane");
+        const clip = pane.getBoundingClientRect();
+        const rect = list.getBoundingClientRect();
+        const overview = pane.querySelector(".profile-overview")?.getBoundingClientRect();
+        const visible = [...list.children].filter((row) => {
+          const { top, bottom } = row.getBoundingClientRect();
+          return (
+            top >= Math.max(rect.top, clip.top) && bottom <= Math.min(rect.bottom, clip.bottom)
+          );
+        });
+        return {
+          count: visible.length,
+          focused: visible.some((row) => row.matches('[aria-current="true"]:focus')),
+          overview: overview && overview.top >= clip.top - 1 && overview.bottom <= clip.bottom + 1,
+          scroll: list.scrollTop,
+          paneScroll: pane.scrollTop,
+        };
+      });
+    const short = await measure();
+    await page.setViewportSize({ width, height: 1440 });
+    const tall = await measure();
+    expect(tall.count).toBeGreaterThanOrEqual(short.count + 2);
+    expect(tall.count).toBeLessThan(profiles.length);
+
+    await rows.last().focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: "Bot 20", exact: true }).waitFor();
+    await expect.poll(measure).toMatchObject({ focused: true, overview: true, paneScroll: 0 });
+    expect((await measure()).scroll).toBeGreaterThan(0);
+
+    // At 400 px the stacked overview and focused row cannot both fit in a short window.
+    await page.setViewportSize({ width, height: 900 });
+    await expect
+      .poll(measure)
+      .toMatchObject(width === 400 ? { overview: true } : { focused: true, overview: true });
+    await expectFit(page, ".profiles-view");
+  } finally {
+    await page.close();
+  }
+});
+
+test("One short Bot profile leaves no empty space in the list", async () => {
+  const { page } = await open(1440, 1, [
+    { ...profile, identity: { ...profile.identity, name: "Review", purpose: "Review notes." } },
+  ]);
+  try {
+    await show(page, "Bots");
+    await page.getByRole("button", { name: "Bot settings", exact: true }).click();
+    await page.locator(".profile-summary").click();
+    await page.getByRole("heading", { name: "Review", exact: true }).waitFor();
+    const gap = await page.locator(".profile-summary").evaluate((row) => {
+      const list = row.closest(".profiles-list");
+      if (!list) throw new Error("Missing profile list");
+      return list.clientHeight - row.getBoundingClientRect().height;
+    });
+    // Only the focus outline gutters surround the one row.
+    expect(gap).toBeGreaterThanOrEqual(7);
+    expect(gap).toBeLessThanOrEqual(9);
+  } finally {
+    await page.close();
+  }
+});
 
 test.each([
   [400, 1],

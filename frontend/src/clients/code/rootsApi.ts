@@ -73,6 +73,8 @@ export interface BotCopyJson {
   bot_name: string | null;
   title: string | null;
   released: boolean;
+  /** Sessions that reach a bound task copy, scoped to its Bot's vault. */
+  tasks?: { vault_id: string; session_ids: string[] };
 }
 export interface WorktreeJson {
   worktree_id: string;
@@ -293,11 +295,28 @@ function parseBotCopy(value: unknown): BotCopyJson {
     typeof row.released !== "boolean"
   )
     throw unavailable();
+  let tasks: BotCopyJson["tasks"];
+  if (row.tasks !== undefined) {
+    const link = record(row.tasks);
+    if (
+      row.kind !== "task" ||
+      row.released ||
+      !link ||
+      !uuid(link.vault_id) ||
+      !Array.isArray(link.session_ids) ||
+      link.session_ids.length > 4097 ||
+      !link.session_ids.every(uuid) ||
+      new Set(link.session_ids).size !== link.session_ids.length
+    )
+      throw unavailable();
+    tasks = { vault_id: link.vault_id, session_ids: link.session_ids };
+  }
   return {
     kind: row.kind,
     bot_name: row.bot_name as string | null,
     title: row.title as string | null,
     released: row.released,
+    ...(tasks ? { tasks } : {}),
   };
 }
 

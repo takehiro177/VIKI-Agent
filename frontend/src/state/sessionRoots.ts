@@ -14,6 +14,8 @@ export interface RootsSnapshot {
   loaded: boolean;
   /** Missing roots justify the legacy vault fallback only with complete local coverage. */
   rootsComplete: boolean;
+  /** Retained rows after a failed refresh cannot establish a current task binding. */
+  worktreesStale?: true;
 }
 
 // Matches session_roots.MAX_ROOT_ROWS; overflow keeps missing identities unknown until reset.
@@ -48,8 +50,8 @@ export async function refreshRoots(api: RootsApi, signal?: AbortSignal): Promise
   const before = snapshot.worktrees;
   const read = async () => Promise.all([api.roots(signal), api.worktrees(signal)]);
   const [roots, worktrees] = await read().catch((error) => {
-    if (generation === refreshGeneration && !signal?.aborted && snapshot.rootsComplete)
-      set({ ...snapshot, rootsComplete: false });
+    if (generation === refreshGeneration && !signal?.aborted && !snapshot.worktreesStale)
+      set({ ...snapshot, rootsComplete: false, worktreesStale: true });
     throw error;
   });
   if (generation !== refreshGeneration || signal?.aborted) return;

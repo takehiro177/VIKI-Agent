@@ -1,5 +1,6 @@
 /** New interactive sessions use the Bot's choice. Existing sessions keep their binding. */
 import { useRef, useState } from "react";
+import { codexModelOption } from "../../state/chatAgents";
 import type { CodexAccount } from "../../state/codexProvider";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { AgentIcon } from "../AgentMark/AgentMark";
@@ -7,6 +8,34 @@ import { CodexAccountMessage } from "../Cards/CodexSignIn";
 import "./BotAgent.css";
 
 const KEY = "bots.codex";
+const MODELS = "bots.codex_models";
+
+type CodexPick = { model: string; effort: string | null };
+
+function readModels(raw: unknown): ReadonlyMap<string, CodexPick> | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const value = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const choices = new Map<string, CodexPick>();
+    for (const [id, pick] of Object.entries(value)) {
+      if (
+        !pick ||
+        typeof pick !== "object" ||
+        !("model" in pick) ||
+        typeof pick.model !== "string" ||
+        !pick.model ||
+        !("effort" in pick) ||
+        !(pick.effort === null || typeof pick.effort === "string")
+      )
+        return null;
+      choices.set(id, { model: pick.model, effort: pick.effort });
+    }
+    return choices;
+  } catch {
+    return null;
+  }
+}
 
 function readIds(raw: unknown): string[] | null {
   if (typeof raw !== "string") return null;
@@ -28,6 +57,8 @@ export interface BotAgents {
   pending: string | null;
   failed: string | null;
   account: CodexAccount | null;
+  codexModels?: ReadonlyMap<string, CodexPick> | null;
+  chooseModel?(id: string, value: CodexPick | null): Promise<void>;
   openProviders(): void;
   choose(id: string, codex: boolean): Promise<void>;
 }
@@ -47,6 +78,32 @@ export function useBotAgents(
   // Keep a way back to Claude Code even when this window can't start Codex.
   if (!account && ids?.length === 0) return null;
   const writable = ids !== null && !settings.read_only && !!settings.values && !snapshot.recovery;
+  const codexModels = settings.keys[MODELS] ? readModels(settings.effective[MODELS]) : undefined;
+
+  async function save(
+    id: string,
+    change: (
+      current: NonNullable<ShellSnapshot["settings"]>["effective"],
+    ) => Record<string, string> | null,
+  ) {
+    if (!writable || saving.current) return;
+    saving.current = true;
+    setPending(id);
+    setFailed(null);
+    try {
+      const current = store.getSnapshot().settings;
+      if (!current || current.read_only) throw new Error("Settings unavailable");
+      const patch = change(current.effective);
+      if (patch) await store.patch(patch);
+    } catch {
+      setFailed(id);
+      await store.refreshSettings();
+    } finally {
+      saving.current = false;
+      setPending(null);
+    }
+  }
+
   return {
     ids,
     writable,
@@ -54,25 +111,33 @@ export function useBotAgents(
     failed,
     account,
     openProviders,
+    ...(codexModels !== undefined ? { codexModels } : {}),
     async choose(id, codex) {
-      if (!writable || saving.current || (codex && !account)) return;
-      saving.current = true;
-      setPending(id);
-      setFailed(null);
-      try {
-        const latest = readIds(store.getSnapshot().settings?.effective[KEY]);
+      if (codex && !account) return;
+      await save(id, (current) => {
+        const latest = readIds(current[KEY]);
         if (!latest) throw new Error("Invalid Bot agent setting");
-        if (latest.includes(id) === codex) return;
-        await store.patch({
+        if (latest.includes(id) === codex) return null;
+        return {
           [KEY]: JSON.stringify(codex ? [...latest, id] : latest.filter((row) => row !== id)),
-        });
-      } catch {
-        setFailed(id);
-        await store.refreshSettings();
-      } finally {
-        saving.current = false;
-        setPending(null);
-      }
+        };
+      });
+    },
+    async chooseModel(id, value) {
+      if (!codexModels) return;
+      await save(id, (current) => {
+        const latest = readModels(current[MODELS]);
+        if (!latest || !readIds(current[KEY])?.includes(id))
+          throw new Error("Bot settings changed");
+        const shown = codexModels.get(id);
+        const saved = latest.get(id);
+        if (shown?.model !== saved?.model || shown?.effort !== saved?.effort)
+          throw new Error("Bot model settings changed");
+        const choices = new Map(latest);
+        if (value) choices.set(id, value);
+        else choices.delete(id);
+        return { [MODELS]: JSON.stringify(Object.fromEntries(choices)) };
+      });
     },
   };
 }
@@ -110,7 +175,9 @@ export function BotAgentSelect({
       </div>
       {agents.pending === id && <span role="status">Saving…</span>}
       {agents.failed === id && (
-        <span role="alert">Couldn't save this agent. Check the selection and try again.</span>
+        <span role="alert">
+          Couldn't save these Bot settings. Check the selection and try again.
+        </span>
       )}
     </div>
   );
@@ -124,8 +191,8 @@ export function BotAgentHint({ agents, codex }: { agents: BotAgents; codex: bool
   return (
     <div className="bot-agent-hint">
       <p>
-        Use New conversation or New task thread to switch. Existing chats keep their agent,
-        including when they receive a card. Routines and automatic card runs use Claude Code.
+        Changes apply to new conversations and task threads. Existing chats keep their agent, model
+        and thinking level. Routines and automatic card runs use Claude Code.
       </p>
       {(codex || account) && (
         <p>
@@ -143,5 +210,119 @@ export function BotAgentHint({ agents, codex }: { agents: BotAgents; codex: bool
         </p>
       )}
     </div>
+  );
+}
+
+export function CodexBotFields({
+  agents,
+  id,
+  name,
+  disabled,
+}: {
+  agents: BotAgents;
+  id: string;
+  name: string;
+  disabled?: boolean;
+}) {
+  const { account, codexModels, chooseModel } = agents;
+  const saved = codexModels?.get(id);
+  const status = account?.status;
+  const ready =
+    status?.state === "ready" && !status.login_pending && !account?.error && !account?.busy;
+  const models = ready ? status.models : [];
+  const selected = codexModelOption(models, saved?.model ?? null);
+  const efforts = selected?.reasoning_efforts ?? [];
+  const missingModel = !!saved && !selected;
+  const missingEffort = !!saved?.effort && !efforts.includes(saved.effort);
+  const locked =
+    disabled || !agents.writable || agents.pending !== null || !codexModels || !chooseModel;
+  const defaultModel = codexModelOption(models, null);
+  return (
+    <>
+      <div className="profile-agent">
+        <dt>Model</dt>
+        <dd>
+          <select
+            aria-label={`Model for ${name}`}
+            className="settings-select"
+            value={saved?.model ?? ""}
+            disabled={locked || (!models.length && !saved)}
+            onChange={(event) =>
+              void chooseModel?.(
+                id,
+                event.target.value ? { model: event.target.value, effort: null } : null,
+              )
+            }
+          >
+            <option value="">
+              {defaultModel ? `Codex default (${defaultModel.label})` : "Codex default"}
+            </option>
+            {missingModel && (
+              <option value={saved.model} disabled>
+                {saved.model}
+                {ready ? " (unavailable)" : ""}
+              </option>
+            )}
+            {models.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label || m.value}
+              </option>
+            ))}
+          </select>
+          {codexModels === null && (
+            <span role="alert">Couldn't read the saved models. Reload settings.</span>
+          )}
+          {ready && !models.length && (
+            <span role="status">
+              No Codex models found.{" "}
+              <button type="button" className="btn txt sm" onClick={account?.check}>
+                Check again
+              </button>
+            </span>
+          )}
+          {ready && missingModel && (
+            <span role="alert">Choose an available model before starting a new chat.</span>
+          )}
+        </dd>
+      </div>
+      <div className="profile-agent">
+        <dt>Thinking level</dt>
+        <dd>
+          <select
+            className="settings-select"
+            aria-label={`Thinking level for ${name}`}
+            value={saved?.effort ?? ""}
+            disabled={locked || !selected || (!efforts.length && !missingEffort)}
+            onChange={(event) => {
+              if (selected)
+                void chooseModel?.(id, {
+                  model: selected.value,
+                  effort: event.target.value || null,
+                });
+            }}
+          >
+            <option value="">
+              {selected?.default_reasoning_effort
+                ? `Model default (${selected.default_reasoning_effort})`
+                : "Model default"}
+            </option>
+            {missingEffort && (
+              <option value={saved?.effort ?? ""} disabled>
+                {saved?.effort}
+                {ready ? " (unavailable)" : ""}
+              </option>
+            )}
+            {efforts.map((level) => (
+              <option key={level} value={level}>
+                {level}
+              </option>
+            ))}
+          </select>
+          {ready && !missingModel && missingEffort && (
+            <span role="alert">Choose a supported thinking level.</span>
+          )}
+        </dd>
+      </div>
+    </>
   );
 }

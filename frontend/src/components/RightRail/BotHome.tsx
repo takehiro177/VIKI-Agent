@@ -49,7 +49,7 @@ import {
   runChat,
   shownRows,
 } from "./botHomeGroups";
-import { useBotHomeRefresh } from "./botHomeRefresh";
+import { type BotHomeRefreshInput, useBotHomeRefresh } from "./botHomeRefresh";
 import { type CardWorktree, cardWorktrees, closedResult, homeProjects } from "./botHomeWork";
 import { RailSection } from "./RailSection";
 
@@ -62,6 +62,7 @@ const noop = (): void => {};
 /** What Bot Home needs from the projects store to show where a card works; App passes it only
  * when the code and roots clients exist. */
 export interface BotHomeWork {
+  taskCopy?: BotHomeRefreshInput["taskCopy"];
   groups: readonly ProjectGroup[];
   pulls?: ReadonlyMap<string, PullRead> | undefined;
   health?: ReadonlyMap<string, HealthRead> | undefined;
@@ -354,6 +355,7 @@ function BotHomeRead({
     active: shown && work !== undefined,
     projectIds: projects.ids,
     openIds: projects.open,
+    taskCopy: work?.taskCopy,
     cue,
     rootsKey: changes,
     pulls: work?.pulls,

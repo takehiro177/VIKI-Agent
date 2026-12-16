@@ -66,6 +66,23 @@ test("shows the task-thread kind and pinned revision", () => {
   expect(container.querySelector(".bot-chat-meta")?.textContent).toBe("Task thread · r3");
 });
 
+test("switches the task title and its PR together, keeping main chat clear", () => {
+  const task = { title: "Repair <b>search</b>", pr: "PR #32" };
+  const view = render(<BotChatBar bot={bot} main={false} task={task} />);
+  expect(screen.getByText(task.title).querySelector("b")).toBeNull();
+  expect(screen.getByText("PR #32")).toBeTruthy();
+  view.rerender(<BotChatBar bot={bot} main={false} task={{ title: "Second task", pr: "" }} />);
+  expect(screen.queryByText("PR #32")).toBeNull();
+  expect(screen.queryByText(task.title)).toBeNull();
+  expect(screen.getByText("Second task")).toBeTruthy();
+  const embedded = { title: "Review PR #32 before merging", pr: "", inlinePr: "PR #32" };
+  view.rerender(<BotChatBar bot={bot} main={false} task={embedded} />);
+  expect(screen.getByText("PR #32").parentElement?.textContent).toContain(embedded.title);
+  view.rerender(<BotChatBar bot={bot} main task={task} />);
+  expect(screen.queryByText("PR #32")).toBeNull();
+  expect(screen.queryByText(task.title)).toBeNull();
+});
+
 test("shows the seat role only when given", () => {
   const { container, rerender } = renderBar({ main: true, role: "Front door" });
   expect(container.querySelector(".bots-role")?.textContent).toBe("Front door");

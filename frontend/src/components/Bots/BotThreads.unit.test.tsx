@@ -72,6 +72,26 @@ function setup() {
   return { ...props, view };
 }
 
+it("keeps the original thread label when there is no separate task title", async () => {
+  const props = setup();
+  props.view.rerender(<BotThreads {...props} taskLabelOf={() => ({ title: "", pr: "" })} />);
+  const link = await screen.findByRole("button", { name: `Open thread ${thread.title}` });
+  fireEvent.click(link);
+  expect(props.onOpen).toHaveBeenCalledWith(thread.session_id);
+});
+
+it("labels a task with its card and PR while opening the original session", async () => {
+  const props = setup();
+  const taskLabelOf = vi.fn(() => ({ title: "Fix search", pr: "PR #17" }));
+  props.view.rerender(<BotThreads {...props} taskLabelOf={taskLabelOf} />);
+  await act(async () => {});
+  const link = screen.getByRole("button", { name: "Open thread Fix search · PR #17" });
+  expect(link.textContent).toContain("Fix search · PR #17");
+  expect(taskLabelOf).toHaveBeenCalledWith(bot, thread.session_id, thread.title);
+  fireEvent.click(link);
+  expect(props.onOpen).toHaveBeenCalledWith(thread.session_id);
+});
+
 it("opens saved threads as text and prepares a fresh current-revision chat without replacing main", async () => {
   const props = setup();
   await act(async () => {});

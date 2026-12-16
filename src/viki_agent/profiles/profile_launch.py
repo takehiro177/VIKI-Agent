@@ -18,6 +18,7 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     auto_project_ids,
+    codex_bot_models,
     codex_bots,
     vault_switched_off,
 )
@@ -64,7 +65,12 @@ from viki_agent.profiles.service import (
     _revision,
 )
 from viki_agent.state import CODEX_BOT_PREFS, Prefs
-from viki_agent.storage import MAX_SESSION_METADATA, StateError
+from viki_agent.storage import (
+    MAX_SESSION_METADATA,
+    StateError,
+    decode_codex_effort,
+    encode_codex_effort,
+)
 from viki_agent.turn_input import TurnInput
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
@@ -91,11 +97,26 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _uses_codex(settings: EffectiveSettings, bot_id: str) -> bool:
+def _codex_prefs(settings: EffectiveSettings, bot_id: str) -> Prefs | None:
+    """The new chat's Codex choices, or None for a Claude Bot."""
     selected = codex_bots(settings.effective["bots.codex"])
     if selected is None:
         raise ProfileError("settings_unavailable")
-    return bot_id in selected
+    if bot_id not in selected:
+        return None
+    picks = codex_bot_models(settings.effective["bots.codex_models"])
+    if picks is None:
+        raise ProfileError("settings_unavailable")
+    pick = picks.get(bot_id)
+    if pick is None:
+        return CODEX_BOT_PREFS
+    # Hash the stored representation, including the tag distinguishing an explicit
+    # Codex choice from a legacy placeholder. Keep the original default for old chats.
+    return replace(
+        CODEX_BOT_PREFS,
+        model=pick["model"],
+        effort=encode_codex_effort(pick["effort"]) or CODEX_BOT_PREFS.effort,
+    )
 
 
 def _connection_refusal(error: ConnectionError) -> str:
@@ -423,6 +444,7 @@ class ProfileLaunchService:
         if settings.document.read_only:
             raise ProfileError("settings_unavailable")
         runtime = document["runtime"]
+        codex_prefs = None
         with self.store._connection() as connection:
             routine = (
                 connection.execute(
@@ -436,18 +458,18 @@ class ProfileLaunchService:
                 ).fetchone()
                 if owner != (profile_id, workspace_id):
                     raise ProfileError("conflict")
-            codex = (
+            if (
                 bot_id is not None
                 and launch_origin == "interactive"
                 and not routine
                 and not connection.execute(
                     "SELECT 1 FROM card_runs WHERE session_id=?", (session_id,)
                 ).fetchone()
-                and _uses_codex(settings, bot_id)
-            )
+            ):
+                codex_prefs = _codex_prefs(settings, bot_id)
         workspace = self._workspace(workspace_id)
-        if codex:
-            launch_document, prefs, catalog = document, CODEX_BOT_PREFS, self._codex_catalog()
+        if codex_prefs is not None:
+            launch_document, prefs, catalog = document, codex_prefs, self._codex_catalog()
         else:
             connection_ref = isinstance(runtime["model"], str) and runtime["model"].startswith(
                 PREFIX
@@ -558,7 +580,7 @@ class ProfileLaunchService:
                     connection, "SELECT * FROM workspaces WHERE workspace_id=?", (workspace_id,)
                 )
                 saved_catalog = (
-                    codex
+                    codex_prefs is not None
                     or connection.execute(
                         "SELECT 1 FROM provider_catalogs WHERE catalog_key=?",
                         (catalog["catalog_key"],),
@@ -617,7 +639,7 @@ class ProfileLaunchService:
                     "VALUES (?,?,?,?,'profile')",
                     (session_id, prefs.mode, prefs.effort, prefs.model),
                 )
-                if codex:
+                if codex_prefs is not None:
                     if connection.execute(
                         "SELECT 1 FROM card_runs WHERE session_id=? "
                         "UNION ALL SELECT 1 FROM session_roots WHERE session_id=? "
@@ -714,8 +736,9 @@ class ProfileLaunchService:
             raise ProfileError("settings_unavailable")
         document, workspace = profile["document"], self._workspace(owner[1])
         model = document["runtime"]["model"]
-        if not card and _uses_codex(settings, bot_id):
-            catalog, prefs = self._codex_catalog(), CODEX_BOT_PREFS
+        codex_prefs = None if card else _codex_prefs(settings, bot_id)
+        if codex_prefs is not None:
+            catalog, prefs = self._codex_catalog(), codex_prefs
         else:
             prefs = Prefs()
             connection_ref = isinstance(model, str) and model.startswith(PREFIX)
@@ -928,6 +951,10 @@ class ProfileLaunchService:
                 connection, binding["profile_id"], binding["profile_revision"], document
             )
         identity = document["identity"]
+        if codex:
+            prefs = replace(
+                prefs, effort=decode_codex_effort(prefs.effort) or CODEX_BOT_PREFS.effort
+            )
         return {
             **evaluation,
             "session_id": session_id,
@@ -1311,7 +1338,7 @@ class ProfileLaunchService:
         if prefs != stored_prefs:
             raise ProfileError("launch_changed")
         if binding["runtime"] == "codex":
-            if prefs.mode not in CODEX_MODES or prefs != replace(CODEX_BOT_PREFS, mode=prefs.mode):
+            if prefs.mode not in CODEX_MODES or (prefs.model and prefs.model.startswith(PREFIX)):
                 raise ProfileError("launch_changed")
             self._require_codex_source(binding, self.transcript_exists(session_id))
             workspace = self._workspace(binding["workspace_id"])
@@ -1320,7 +1347,8 @@ class ProfileLaunchService:
                 raise ProfileError("capability_changed")
             # The header may change this chat's Codex permission between turns. Verify
             # the original launch hash with its initial mode and all other values intact.
-            self._require_unchanged(binding, document, CODEX_BOT_PREFS, workspace, catalog)
+            initial = replace(prefs, mode=CODEX_BOT_PREFS.mode)
+            self._require_unchanged(binding, document, initial, workspace, catalog)
             if not self._evaluation(document, catalog, workspace, prefs, binding["bot_id"])[
                 "launchable"
             ]:

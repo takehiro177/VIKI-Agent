@@ -19,6 +19,7 @@ import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import { timeLabel } from "../../state/rows";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import { BotFace } from "../Bots/BotFace";
+import type { TaskLabel, TaskLabelOf } from "../Bots/botTaskLabel";
 import { READINESS_TEXT } from "../Bots/teamReadiness";
 import { Icon } from "../Icon/Icon";
 import { type CardWorktree, chipFacts } from "../RightRail/botHomeWork";
@@ -40,6 +41,7 @@ export interface ThreadRow {
 
 export interface BotsSectionProps {
   tree: BotTree;
+  taskLabelOf?: TaskLabelOf;
   worktrees?: ReadonlyMap<string, CardWorktree>;
   providerOf?(sessionId: string): ChatAgent;
   read: BotsSectionRead;
@@ -81,6 +83,7 @@ const BLOCKED_REASON = {
 
 export function BotsSection({
   tree,
+  taskLabelOf,
   worktrees,
   providerOf,
   read,
@@ -136,6 +139,7 @@ export function BotsSection({
               <li key={node.bot.bot_id}>
                 <BotItem
                   node={node}
+                  taskLabelOf={taskLabelOf}
                   worktrees={worktrees}
                   providerOf={providerOf}
                   nowMs={nowMs}
@@ -244,6 +248,7 @@ export function BotsSection({
 }
 
 interface BotItemProps {
+  taskLabelOf: TaskLabelOf | undefined;
   worktrees: BotsSectionProps["worktrees"];
   providerOf: BotsSectionProps["providerOf"];
   node: BotTreeBot;
@@ -256,6 +261,7 @@ interface BotItemProps {
 
 function BotItem({
   node,
+  taskLabelOf,
   worktrees,
   providerOf,
   nowMs,
@@ -272,6 +278,7 @@ function BotItem({
       <ChatItem
         chat={chat}
         name={name}
+        task={chat.main ? undefined : taskLabelOf?.(bot, chat.sessionId, chat.title)}
         run={bot.card_runs?.find((run) => run.session_id === chat.sessionId)}
         worktrees={worktrees}
         provider={providerOf?.(chat.sessionId) ?? "claude"}
@@ -345,6 +352,7 @@ function BotItem({
 function ChatItem({
   chat,
   name,
+  task,
   run,
   worktrees,
   provider,
@@ -353,6 +361,7 @@ function ChatItem({
 }: {
   chat: BotTreeChat;
   name: string;
+  task: TaskLabel | undefined;
   run: NonNullable<BotRow["card_runs"]>[number] | undefined;
   worktrees: BotsSectionProps["worktrees"];
   provider: ChatAgent;
@@ -360,17 +369,20 @@ function ChatItem({
   /** Gets the row's own button, from which the caller reads the modal it sits in. */
   onClick(row: HTMLElement): void;
 }): ReactElement {
-  const worktree = run ? worktrees?.get(run.ref) : undefined;
+  const linked = run ? worktrees?.get(run.ref) : undefined;
+  const worktree = task && task.copy?.worktree_id !== linked?.worktreeId ? undefined : linked;
+  const copyName = worktree?.name ?? task?.copy?.name ?? task?.copy?.branch;
   const fallback =
     run?.ref.split("/").pop()?.replace(/\.md$/iu, "") || (chat.main ? "Main chat" : "Task chat");
   const title =
-    !chat.title.trim() || chat.title === name || chat.title === "Untitled session"
+    task?.title ||
+    (!chat.title.trim() || chat.title === name || chat.title === "Untitled session"
       ? fallback
-      : chat.title;
+      : chat.title);
   const pull = worktree?.row?.pull;
-  const pr = pull && pull.kind !== "none" ? `#${pull.number}` : "";
+  const pr = task?.pr ?? (pull && pull.kind !== "none" ? `#${pull.number}` : "");
   const state = chat.state ?? (run?.state === "live" ? "working" : null);
-  const details = [run?.kind, worktree?.name, worktree && chipFacts(worktree).text]
+  const details = [run?.kind, copyName, task ? pr : worktree && chipFacts(worktree).text]
     .filter(Boolean)
     .join(" · ");
   const reason = chat.blocked ? BLOCKED_REASON[chat.blocked] : null;
@@ -396,12 +408,10 @@ function ChatItem({
       <span className="rail-bot-chat-lines">
         <span className="rail-bot-chat-title">{title}</span>
         {!state || run ? <span className="sr-only">{agentLabel(provider)}</span> : null}
-        {run || state ? (
+        {run || state || task?.copy ? (
           <span className="rail-bot-chat-work">
             {state ? <AgentIcon agent={provider} size={14} /> : null}
-            <span>
-              {[run?.kind, worktree?.name].filter(Boolean).join(" · ") || agentLabel(provider)}
-            </span>
+            <span>{[run?.kind, copyName].filter(Boolean).join(" · ") || agentLabel(provider)}</span>
             {pr ? <strong>{pr}</strong> : null}
           </span>
         ) : null}

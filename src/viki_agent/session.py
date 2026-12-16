@@ -108,8 +108,8 @@ from viki_agent.messaging.bot_fence import FenceResolver, WriteFence
 from viki_agent.profiles.profile_capabilities import steer_supported
 from viki_agent.protection import ProtectionError
 from viki_agent.session_temp import SessionTemp
-from viki_agent.state import CODEX_BOT_PREFS, MODEL_UNSPECIFIED, AppState, Prefs
-from viki_agent.storage import CodexSessionRow, StateError
+from viki_agent.state import MODEL_UNSPECIFIED, AppState, Prefs
+from viki_agent.storage import CodexSessionRow, StateError, decode_codex_effort
 from viki_agent.turn_input import (
     MAX_TEXT_BYTES,
     Attachment,
@@ -852,9 +852,12 @@ class SessionActor:
         try:
             self.register()
             if self._profile and self.provider == "codex":
-                # The profile guard checks these against the binding. Claude preference
-                # validation would substitute the user's defaults.
-                prefs = replace(CODEX_BOT_PREFS, mode=self.codex_mode)
+                # The profile guard checks the exact stored effort, including its Codex tag.
+                # Claude preference validation would substitute the user's defaults.
+                stored = await asyncio.to_thread(self._state.store.get, self.session_id)
+                if stored is None:
+                    raise StateError("conflict")
+                prefs = Prefs(self.codex_mode, stored["effort"], stored["model"])
             else:
                 prefs = self._state.launch_prefs(self.session_id)
         except StateError as exc:
@@ -2504,6 +2507,9 @@ class SessionManager:
             record = self._state.store.codex_session(session_id)
             if record is None:
                 raise StartError("bad_request", "This Codex chat is unavailable.")
+            if profile:
+                # The driver must use the same snapshot that passed the profile guard.
+                return record["thread_id"], None, None
             return record["thread_id"], *self._state.store.codex_preferences(session_id)
 
         async def prepare_launch(target: str) -> Path | None:
@@ -2511,9 +2517,7 @@ class SessionManager:
             pending = await asyncio.to_thread(read_launch)
             return await root(target)
 
-        def make_driver(
-            launch: Launch, _prefs: Prefs, emit: Callable[[Event], None]
-        ) -> AgentDriver:
+        def make_driver(launch: Launch, prefs: Prefs, emit: Callable[[Event], None]) -> AgentDriver:
             nonlocal pending
             if pending is None or launch.cwd is None:
                 raise StartError("bad_request", "This Codex chat is unavailable.")
@@ -2523,13 +2527,14 @@ class SessionManager:
             cli = find_codex_cli()
             if cli is None:
                 raise StartError("bad_request", "Install Codex CLI and check Settings › Providers.")
-            if profile and (
-                not launch.append_system_prompt
-                or codex_actor.codex_mode not in CODEX_MODES
-                or model is not None
-                or effort is not None
-            ):
-                raise StartError("bad_request", "This Bot's Codex settings are unavailable.")
+            if profile:
+                if (
+                    not launch.append_system_prompt
+                    or codex_actor.codex_mode not in CODEX_MODES
+                    or prefs.mode != codex_actor.codex_mode
+                ):
+                    raise StartError("bad_request", "This Bot's Codex settings are unavailable.")
+                model, effort = prefs.model, decode_codex_effort(prefs.effort)
             pinned: CodexScope | None = None
 
             async def check_roots() -> tuple[Path, ...]:
