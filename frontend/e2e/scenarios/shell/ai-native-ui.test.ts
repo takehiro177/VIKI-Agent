@@ -182,7 +182,11 @@ async function open(
               ? {
                   mode: currentMode,
                   ...(codex
-                    ? { provider: "codex", vault_access: { enabled: granted, active: granted } }
+                    ? {
+                        provider: "codex",
+                        vault_access: { enabled: granted, active: granted },
+                        host_access: { root: null },
+                      }
                     : {}),
                 }
               : codex
@@ -944,7 +948,12 @@ test("Claude Code and Codex send identical mode changes from the same menu", asy
         expect(
           await menu.getByRole("menuitem").locator(".chip-model-label").allTextContents(),
         ).toEqual([...expected, ...extra]);
-        expect(await menu.getByRole("menuitemcheckbox").count()).toBe(0);
+        const host = menu.getByRole("menuitemcheckbox", { name: "Ask for host access" });
+        expect(await host.count()).toBe(codex ? 1 : 0);
+        if (codex) {
+          expect(await host.getAttribute("aria-checked")).toBe("false");
+          expect(await host.isEnabled()).toBe(current !== "Plan" && vaultEdits.length > 0);
+        }
         await menu.getByText(label, { exact: true }).click();
         await page
           .getByRole("button", { name: `Mode: ${label}. Change mode`, exact: true })

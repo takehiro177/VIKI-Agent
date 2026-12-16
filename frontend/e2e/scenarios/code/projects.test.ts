@@ -568,6 +568,76 @@ test("Also in makes one named worktree in two trusted projects, each on viki/<na
   await page.close();
 }, 240_000);
 
+test("Codex reviews each Git push from a shared project in a protected vault", async () => {
+  server = await startServer({
+    git: true,
+    bots: true,
+    codex: true,
+    fixture: "tests/fixtures/claude/text-two-turns.jsonl",
+  });
+  pathsOf(server.scratch);
+  makeSharedRepository();
+  if (!browser) throw new Error("Browser unavailable");
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    const headers = { authorization: `Bearer ${TEST_TOKEN}`, origin: server.origin };
+    const base = `${server.origin}/api/v2`;
+    const current = await (await page.request.get(`${base}/workspaces`, { headers })).json();
+    const vault = current.workspaces.find(
+      (entry: { workspace_id: string }) => entry.workspace_id === current.active_id,
+    );
+    const policy = await page.request.patch(`${base}/vaults/${current.active_id}/policy`, {
+      headers,
+      data: {
+        command_id: crypto.randomUUID(),
+        expected_policy_revision: vault.policy_revision,
+        policy: "protected",
+        acknowledged: [],
+      },
+    });
+    expect(await policy.json()).toMatchObject({ policy: "protected" });
+    await page.goto(appUrl(server.port));
+    const project = await addProject(page, server.origin, CODE);
+    await project.getByRole("switch", { name: "Share with vault chats" }).click();
+    await project.getByRole("switch", { name: "Share with vault chats", checked: true }).waitFor();
+    await navigateSidebar(page, "Chat");
+    await page.getByRole("button", { name: "Agent: Claude Code" }).click();
+    await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
+    const mode = page.getByRole("button", { name: /^Mode: .*Change mode/ });
+    const toggle = page.getByRole("menuitemcheckbox", { name: "Ask for host access" });
+    await mode.click();
+    expect(await toggle.getAttribute("aria-disabled")).toBe("true");
+    await page.getByRole("menu").getByText("Accept edits", { exact: true }).click();
+    await mode.click();
+    await toggle.click();
+    await page.getByRole("button", { name: /^Mode: .*Host approval/ }).waitFor();
+    const card = page.locator(".card").filter({ hasText: "git push origin review-feature" });
+    const replies = page.locator(".reply .md");
+    for (const [index, action, result] of [
+      [0, "Deny", "decline"],
+      [1, "Allow once", "accept"],
+    ] as const) {
+      await send(page, "Review publishing");
+      await card.waitFor();
+      expect(await card.textContent()).toContain(CODE);
+      await card.getByRole("button", { name: action, exact: true }).click();
+      await replies
+        .nth(index)
+        .filter({ hasText: `Synthetic command decision ${result}` })
+        .waitFor();
+      await page.locator(".composer-stop").waitFor({ state: "hidden" });
+    }
+    await mode.click();
+    await toggle.click();
+    await page.getByRole("button", { name: /^Mode: .*Host approval/ }).waitFor({ state: "hidden" });
+    await send(page, "Try after revocation");
+    await replies.nth(2).filter({ hasText: "Synthetic command decision decline" }).waitFor();
+    expect(await card.getByRole("button", { name: "Allow once" }).count()).toBe(0);
+  } finally {
+    await page.close();
+  }
+});
+
 test("Work follows the shared checkout from a Claude draft through a Codex handoff", async () => {
   server = await startServer({
     git: true,
@@ -757,18 +827,18 @@ test("a protected vault offers the same four modes for Codex and Claude Code", a
     const menu = page.getByRole("menu");
     await menu.waitFor();
     expect(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    expect(await menu.locator(".chip-model-label").allTextContents()).toEqual([
-      "Manual",
-      "Accept edits",
-      "Auto",
-      "Plan",
-    ]);
-    expect(await menu.getByRole("menuitemcheckbox").count()).toBe(0);
+    const modes = menu.getByRole("menuitem").locator(".chip-model-label");
+    expect(await modes.allTextContents()).toEqual(["Manual", "Accept edits", "Auto", "Plan"]);
+    const host = menu.getByRole("menuitemcheckbox", { name: "Ask for host access" });
+    expect(await host.getAttribute("aria-disabled")).toBe("true");
+    expect(await host.getAttribute("aria-checked")).toBe("false");
     await menu.getByText(/Choosing Manual, Accept edits or Auto/).waitFor();
     await menu.getByText("Manual", { exact: true }).click();
     await menu.waitFor({ state: "hidden" });
     expect(await chip.textContent()).not.toContain("Vault read-only");
     await chip.click();
+    expect(await host.isEnabled()).toBe(true);
+    expect(await host.getAttribute("aria-checked")).toBe("false");
     await menu.getByRole("menuitem", { name: /^Stop vault edits/ }).click();
     await menu.waitFor({ state: "hidden" });
     expect(await chip.textContent()).toContain("Vault read-only");

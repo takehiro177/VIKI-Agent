@@ -5,6 +5,7 @@
  * as a text node, never parsed as markdown or HTML.
  */
 import { type ReactElement, useEffect, useId, useRef, useState } from "react";
+import type { ChatAgent } from "../../state/chatAgents";
 import type {
   SkillProposalDetail,
   SkillProposalItem,
@@ -19,7 +20,7 @@ import { CopyButton } from "../Conversation/Copy";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import "./DecisionInbox.css";
 import { SkillProposalActions } from "./SkillProposalActions";
-import { applyHandoffText, trialHandoffText } from "./skillHandoff";
+import { SKILL_APPLY_NOTE, skillApplyDraft, trialHandoffText } from "./skillHandoff";
 
 export interface SkillProposalInspectorProps {
   api: SkillProposalsApi;
@@ -29,7 +30,7 @@ export interface SkillProposalInspectorProps {
   sessionLabel: (id: string) => string;
   onClose: () => void;
   onChanged: () => void;
-  onHandoff: (text: string) => void;
+  onHandoff: (text: string, agent?: ChatAgent) => void;
   onOpenChat: (sessionId: string, origin: HTMLDivElement) => void;
 }
 
@@ -112,7 +113,7 @@ export function SkillProposalInspector({
     run(async () => {
       await api.act(current.id, "approve", current.revision);
       onChanged();
-      onHandoff(applyHandoffText(current));
+      onHandoff(...skillApplyDraft(current));
     });
   }
 
@@ -241,9 +242,12 @@ export function SkillProposalInspector({
                 {detail.reason ? `Rejected: ${detail.reason}.` : "Rejected."}
               </p>
             ) : null}
+            {detail.state === "open" ? (
+              <p className="decision-inbox-note">{SKILL_APPLY_NOTE}</p>
+            ) : null}
             {detail.state === "handed" ? (
               <p className="decision-inbox-note">
-                Approved. It applies when you send the apply draft and VIKI writes the file.
+                Approved. Review and send the Claude Code draft to apply this skill.
               </p>
             ) : null}
             {detail.state === "applied" ? (

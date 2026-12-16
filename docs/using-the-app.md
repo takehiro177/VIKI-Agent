@@ -174,6 +174,11 @@ review the save. Mention `$<name>` in a Codex message to use the skill. A skill 
 or other non-Markdown files needs a separate installation step. For a manual save, select
 **Draft in vault** on a Markdown code block and review it in the New note editor.
 
+To use an existing Claude Code skill in a Codex vault chat, open **Connectors** and expand
+**Vault skills by path**. Choose **Use by path** to add the file's path to your draft.
+Check the message before sending. This leaves the file and Codex's native skill list unchanged.
+Only skills in this vault appear here. Personal skills and project chats are excluded.
+
 ### Let Codex edit a protected vault
 
 **Vault read-only** means this chat has no permission to edit the protected vault, even
@@ -186,14 +191,18 @@ without vault permission. A handoff from a read-only protected chat to Claude Co
 
 ### Approve a Codex host command
 
-In an ordinary registered vault, trusted project or ready worktree, open the Codex permission
-chip and select **Ask for host access**. Send the task, then review the working folder and
-command in the chat. Choose **Allow once** or **Deny**. An approved host command can use your
-OS account's GitHub sign-in, remote Git, Docker and development services.
+Open the Codex mode menu and choose **Ask for host access**. In a protected vault,
+first select **Manual**, **Accept edits** or **Auto** for this chat. You can do this
+before the first send. **Plan** disables host approval.
 
-Clear **Ask for host access** to stop a running turn and return to the restricted defaults
-on the next send. The choice lasts while the chat is open. In a writable vault, your saved note mode returns.
-Choose **Manual** to review individual note saves.
+Ask Codex to perform the task, such as pushing a branch from a shared project.
+Check the entire command and its working folder in the chat. Choose **Allow once** or
+**Deny** for that command. An approved command can use your account's files, GitHub
+sign-in, network and local services, including outside the starting folder.
+
+Clear **Ask for host access** to stop the running turn and cancel outstanding requests.
+Changing mode, switching agents or reopening a closed chat requires a fresh opt-in.
+In an ordinary vault, the note editor's permission mode resumes when host approval is off.
 
 ### Send while a reply runs
 
@@ -507,7 +516,9 @@ Proposal cards show their kind, status, source and what each choice does.
 - **Source** and **Status** filter the returned proposals.
 - **Needs review** and **Draft handoffs** appear before collapsed **History**.
 
-Approving a note or skill proposal creates a chat draft asking VIKI to apply the change.
+Approving a note or skill proposal creates a draft for you to review and send. A skill
+that installs under `.claude/skills/` opens in Claude Code, including when Codex is your
+default chat agent. A trial asks your default agent to try the skill without editing files.
 
 Retros run in a chat: ask VIKI for `/retro` and answer its proposals there.
 
@@ -2031,7 +2042,7 @@ A vault `SKILL.md` note is just a note; it installs nothing on its own.
 
 - **Make this a skill:** drafts a request in chat.
 - **Propose this skill:** opens its exact text for review in Approvals. Approving it creates a
-  chat draft asking VIKI to apply the skill, rather than writing it silently.
+  Claude Code draft asking VIKI to apply the skill. Review the draft before sending.
 
 A memory takes effect only once you approve its exact content. A note that says
 `status: approved` is not enough.
@@ -2244,8 +2255,9 @@ The first five each show like any other item. Their one action is a ready-to-sen
 fills a message box: in that chat for a skill, a new one otherwise. They send nothing until you
 press Send yourself.
 
-A skill that fits has one action, Use this skill, which puts its `/` command there instead. It is
-offered at most once a chat, and never for one already used there. **Stop these** on it mutes only
+A skill that fits has one action, Use this skill, which puts its `/` command in a Claude Code draft.
+In Codex, VIKI checks for the skill in the current vault and inserts a request to use its file
+by path. Review the draft before sending. VIKI offers a suggestion at most once per chat. **Stop these** on it mutes only
 **Skill suggestions**.
 
 #### Vault upkeep proposals

@@ -33,7 +33,7 @@ When the window is too narrow to dock the right sidebar, the **VIKI panel** togg
 
 ## Proposed changes
 
-In a protected vault, a note edit offers **Propose** instead of a direct save. A reply can also offer **Propose this skill**, or, for one of Decision's own questions, **Propose this wording**. A note edit or a skill proposal, once approved, creates a chat draft for you to review and send; nothing changes until you send that draft. Approving a question proposal is different: it applies the new wording right away, with no chat draft.
+In a protected vault, a note edit offers **Propose** instead of a direct save. A reply can also offer **Propose this skill**, or, for one of Decision's own questions, **Propose this wording**. Approving a note edit or skill proposal creates a draft for you to review and send. A skill for `.claude/skills/` opens in Claude Code even if Codex is your default agent. Approving a question proposal is different: it applies the new wording right away, with no chat draft.
 
 Decision can also raise a vault-change proposal on its own, before any reply offers one — to link two notes, mark an older one as replaced, or archive a project's ticked tasks. **Approve** makes a chat draft of that one edit, and nothing in the vault changes until you send it; once a draft has been made, the same row instead offers **Draft again**, opening another copy of it. **Reject**, with an optional reason, withdraws the proposal, and the vault is not changed.
 
@@ -47,7 +47,9 @@ In an ordinary vault with the VIKI note editor, Codex uses VIKI to save notes. *
 
 **Vault read-only** means Codex has no permission to change this protected vault. Choose **Manual**, **Accept edits** or **Auto** in the mode menu to authorize that mode for this vault and shared projects. A saved default alone leaves the vault read-only. **Stop vault edits** revokes access and stops a running turn. Changes to separately shared projects can still be reviewed individually. **Plan** disables all edits.
 
-In an ordinary registered vault, trusted project or ready worktree, open the permission chip and
-choose **Ask for host access** to enable per-command review. Approved host commands can use your
-account's files, network and local services. Clearing the choice stops the active turn. Reopening
-a closed chat starts with host approval off.
+To review a command such as a Git push from a shared project, open the Codex mode menu
+and select **Ask for host access**. In a protected vault, first choose **Manual**,
+**Accept edits** or **Auto** in this chat. Check the command and working folder before
+choosing **Allow once** or **Deny**. An approved command can use your account's files,
+network and services beyond that folder. Clearing the option stops the turn. A mode
+change, a handoff or reopening a closed chat requires a fresh opt-in.

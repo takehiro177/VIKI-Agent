@@ -3,9 +3,19 @@
  * These builders generate the exact messages sent to the model when a skill proposal
  * is approved (protected policy) or trialed (dry run).
  */
+import type { ChatAgent } from "../../state/chatAgents";
 import type { SkillProposalDetail } from "../../state/skillProposalsApi";
 import { SKILL_TRIGGER_WORDS } from "../../state/skillProposalsApi";
 import { fenceFor } from "./handoff";
+
+export const SKILL_APPLY_NOTE =
+  "Approve opens a Claude Code draft. Review and send it to apply this skill.";
+
+// Both Apply entry points install into .claude, using /retro on protected vaults.
+// A trial only exercises the proposed text and follows the user's default agent.
+export function skillApplyDraft(detail: SkillProposalDetail): [text: string, agent: ChatAgent] {
+  return [applyHandoffText(detail), "claude"];
+}
 
 /**
  * Generate hand-off text for applying an approved skill proposal through the /retro flow.

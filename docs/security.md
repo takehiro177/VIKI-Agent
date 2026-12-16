@@ -73,17 +73,19 @@ VIKI rechecks the selection before dispatch. Temporary write roots are excluded 
 access for commands is off. Codex makes these changes directly outside VIKI's note journal.
 **Plan** disables edits, the note tool and host approval.
 
-**Ask for host access** lets Codex request approval for a command in a registered ordinary vault,
-trusted project or ready worktree. VIKI confirms the folder and its trust and asks Codex to use
-the existing sandbox with the user as the reviewer. The chat shows the exact command and its
-working folder. Codex can run an approved command outside the sandbox with the file, network and
-local service access of your OS account, including access beyond the starting folder. Codex's
-managed restrictions still apply.
+**Ask for host access** enables per-command review in registered vaults, trusted projects
+and ready worktrees. Protected vaults require explicit vault edit permission first. VIKI
+checks the selected folders, including shared projects and additional worktrees, when
+enabling the option and again before accepting a command. A change to the trust, identity
+or selection of these folders invalidates the approval. The chat shows the full command
+and its working folder. **Allow once** permits that command to run outside the sandbox
+with your OS account's file, network and local service access. This can reach beyond the
+starting folder, even in **Manual**. Codex's managed restrictions still apply.
 
-VIKI supplies its reviewed vault edit tool and its capability only in restricted vault mode.
-Clear **Ask for host access** to close the runtime and cancel pending approvals. Completed actions keep
-their effects. Reopening a closed chat uses the restricted defaults until you enable host
-approvals again. [Codex app-server approvals](https://learn.chatgpt.com/docs/app-server#approvals)
+The ordinary vault's note editing tool is unavailable while host approval is enabled.
+Clear **Ask for host access** to stop the runtime and cancel pending approvals. Completed
+actions keep their effects. A mode change, a handoff or reopening a closed chat requires
+a fresh opt-in. [Codex app-server approvals](https://learn.chatgpt.com/docs/app-server#approvals)
 
 Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
 Your next **Send** shares up to six completed exchanges with the other provider. Each message

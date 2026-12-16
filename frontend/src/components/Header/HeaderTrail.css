@@ -98,3 +98,8 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.chip-menu.permission-menu .mi[data-disabled] {
+  color: var(--t3);
+  cursor: default;
+}

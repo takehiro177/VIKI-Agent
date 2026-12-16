@@ -1,6 +1,6 @@
 /** Exercise the real account, session, approval and publication routes against scripted stdio. */
 // @ts-expect-error The harness's node.d.ts covers only server.ts.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 // @ts-expect-error The harness's node.d.ts covers only server.ts.
 import { join } from "node:path";
 import type { Browser } from "playwright-core";
@@ -84,6 +84,33 @@ test("New session keeps unsent tabs and sends the first turn with the chosen mod
     await page.locator(".reply").filter({ hasText: "Never edit or overwrite" }).waitFor();
     await tab("Draft 3").click();
     expect(await message.inputValue()).toBe("");
+  } finally {
+    await page.close();
+  }
+});
+
+test("Codex adds a skill from the current vault by path without sending it", async () => {
+  const skill = join(server.scratch, "workspaces", "vault", ".claude", "skills", "scope-review");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(
+    join(skill, "SKILL.md"),
+    "---\nname: scope-review\ndescription: Review adjacent actions\n---\n\nFixture instructions.\n",
+    "utf-8",
+  );
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  try {
+    await page.getByRole("button", { name: "Agent: Claude Code" }).click();
+    await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await message.fill("Check the release.");
+    await page.getByRole("tab", { name: "Connectors" }).click();
+    await page.getByText("Vault skills by path", { exact: true }).click();
+    await page.getByRole("button", { name: "Use scope-review by path" }).click();
+    expect((await message.inputValue()).trim()).toBe(
+      "Check the release. Use the skill at .claude/skills/scope-review/SKILL.md for this task.",
+    );
+    expect(await message.evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(await page.locator(".user-turn").count()).toBe(0);
   } finally {
     await page.close();
   }

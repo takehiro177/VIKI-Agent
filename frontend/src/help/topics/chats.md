@@ -48,6 +48,11 @@ If VIKI cannot confirm the first mode, choose it again in the header before send
 
 **Vault read-only** means Codex has no permission to change this protected vault. Choose **Manual**, **Accept edits** or **Auto** in the mode menu to authorize that mode for this vault and shared projects. A saved default alone leaves the vault read-only. **Stop vault edits** revokes access and stops a running turn. Changes to separately shared projects can still be reviewed individually. **Plan** disables all edits.
 
+To use an existing Claude Code skill in a Codex vault chat, open **Connectors** and expand
+**Vault skills by path**. Choose **Use by path** to add the file's path to your draft.
+Check the message before sending. This leaves the file and Codex's native skill list unchanged.
+Only skills in this vault appear here. Personal skills and project chats are excluded.
+
 To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, review the save, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 
 In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. In Codex, select the ring to open **Context**. Claude Code also reports a breakdown of token use. The status bar shows the five-hour and weekly percentages used and the local reset times that each agent reports.

@@ -342,7 +342,7 @@ test("skill approve reads the detail, then acts with the detail's revision, then
   await h.run(row, "approve", "");
   expect(h.order).toEqual(["skillDetail", "skillAct", "openDraft", "changed"]);
   expect(h.skillAct).toHaveBeenCalledWith(row.id, "approve", detail.revision);
-  expect(h.openDraft).toHaveBeenCalledWith(applyHandoffText(detail));
+  expect(h.openDraft).toHaveBeenCalledWith(applyHandoffText(detail), "claude");
 });
 
 test("skill approve throws changed when the fetched detail's revision differs, without acting", async () => {

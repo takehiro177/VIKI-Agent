@@ -908,6 +908,7 @@ async def test_codex_host_decision_checks_scope_and_replies_once(
         save_thread=lambda _id: None,
         emit=emit,
         check_host=check_scope,
+        host_grant_current=lambda: True,
     )
     try:
         await driver.open()
@@ -930,6 +931,193 @@ async def test_codex_host_decision_checks_scope_and_replies_once(
     assert seen[4]["params"]["approvalPolicy"] == HOST_POLICY
     assert seen[5]["params"]["approvalPolicy"] == HOST_POLICY
     assert seen[5]["params"]["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+
+
+@pytest.mark.parametrize(
+    "mode,change",
+    [
+        ("auto", "none"),
+        ("acceptEdits", "shared"),
+        ("default", "vault"),
+        ("default", "none"),
+        ("auto", "host"),
+        ("auto", "folder"),
+        ("auto", "late_revoke"),
+    ],
+)
+async def test_protected_vault_reviews_a_command_in_a_shared_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, change: str
+) -> None:
+    root, shared = tmp_path / "vault", tmp_path / "project"
+    root.mkdir()
+    cwd = shared / "checkout"
+    cwd.mkdir(parents=True)
+    outside = tmp_path / "project-other"
+    outside.mkdir()
+    kept = shared / "kept"
+    (kept / "nested").mkdir(parents=True)
+    command = "git push origin HEAD:refs/heads/example"
+    sandbox: Frame = (
+        {"type": "readOnly", "networkAccess": False}
+        if mode == "default"
+        else {
+            "type": "workspaceWrite",
+            "writableRoots": [str(shared)],
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+            "networkAccess": False,
+        }
+    )
+    accepted = change == "none"
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/read"),
+            _reply(4, {"thread": {"id": THREAD, "cwd": str(root)}}),
+            _call(5, "thread/resume"),
+            _reply(
+                5,
+                {
+                    **_start_result(root, sandbox),
+                    "approvalPolicy": HOST_POLICY,
+                    "approvalsReviewer": "user",
+                },
+            ),
+            _call(6, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _reply(6, {"turn": {"id": TURN}}),
+            _command_request(outside, "outside"),
+            expect({"id": "outside", "result": {"decision": "decline"}}),
+            _command_request(kept / "nested", "kept"),
+            expect({"id": "kept", "result": {"decision": "decline"}}),
+            _command_request(cwd, "broad", additionalPermissions={"network": {"enabled": True}}),
+            expect({"id": "broad", "result": {"decision": "decline"}}),
+            _command_request(cwd, command=command, availableDecisions=["accept", "decline"]),
+            expect({"id": "command", "result": {"decision": "accept" if accepted else "decline"}}),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        ],
+        tmp_path,
+    )
+    changed = ""
+    events: list[Event] = []
+    waiting, done = asyncio.Event(), asyncio.Event()
+
+    def check_vault() -> None:
+        if changed == "vault":
+            raise StartError("bad_request", "The vault has changed.")
+
+    async def check_roots() -> None:
+        if changed == "shared":
+            raise StartError("bad_request", "The project is no longer shared.")
+
+    async def check_host() -> None:
+        if changed == "host":
+            raise StartError("bad_request", "Host access has been revoked.")
+
+    def emit(event: Event) -> None:
+        events.append(event)
+        if isinstance(event, PermissionRequested):
+            waiting.set()
+        if isinstance(event, TurnDone):
+            done.set()
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        root,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD,
+        save_thread=lambda _id: None,
+        emit=emit,
+        check_vault=check_vault,
+        vault_mode=mode,
+        check_host=check_host,
+        host_grant_current=lambda: changed != "host",
+        excluded_host_roots=(kept,),
+        additional_roots=(str(shared),),
+        check_roots=check_roots,
+    )
+    try:
+        started = await driver.open()
+        assert started.mode == mode
+        await driver.send("Publish this branch")
+        await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
+        (card,) = [event for event in events if isinstance(event, PermissionRequested)]
+        assert card.host_command == command
+        assert card.summary == str(cwd)
+        changed = change
+        if changed == "folder":
+            cwd.rename(shared / "previous")
+            cwd.mkdir()
+        if changed == "late_revoke":
+            # The actor drops the opt-in immediately. The driver's close runs on
+            # a later task. Queue revocation before to_thread returns its result,
+            # after the last asynchronous scope check has already passed.
+            loop = asyncio.get_running_loop()
+            inspect = driver._command_folder
+
+            def revoke() -> None:
+                nonlocal changed
+                changed = "host"
+
+            def inspect_then_revoke(path: str) -> tuple[Path, int, int] | None:
+                folder = inspect(path)
+                loop.call_soon_threadsafe(revoke)
+                return folder
+
+            monkeypatch.setattr(driver, "_command_folder", inspect_then_revoke)
+        assert driver.respond(card.tool_use_id, PermissionAnswer(allow=True))
+        await asyncio.wait_for(done.wait(), HANG_GUARD_S)
+        assert not driver.pending()
+        replies = [
+            frame["result"]
+            for frame in spawner.children[0].process.replayer.seen
+            if frame.get("id") == "command"
+        ]
+        assert replies == [{"decision": "accept" if accepted else "decline"}]
+        result_type = RequestAnswered if accepted else RequestCancelled
+        assert any(isinstance(event, result_type) for event in events)
+    finally:
+        await driver.close()
+    seen = spawner.children[0].process.replayer.seen
+    assert seen[5]["params"]["approvalPolicy"] == HOST_POLICY
+    assert "mcp_servers" not in seen[5]["params"]["config"]
+    assert seen[6]["params"]["approvalPolicy"] == HOST_POLICY
+    assert seen[6]["params"]["sandboxPolicy"] == sandbox
+
+
+@pytest.mark.parametrize("resume", [False, True])
+async def test_codex_host_revoked_during_lookup_prevents_thread_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool
+) -> None:
+    steps = [*_setup(tmp_path)]
+    if resume:
+        steps += [
+            _call(4, "thread/read"),
+            _reply(4, {"thread": {"id": THREAD, "cwd": str(tmp_path)}}),
+        ]
+    spawner = _spawn(monkeypatch, steps, tmp_path)
+
+    async def check_scope() -> None:
+        if spawner.children and spawner.children[0].process.replayer.seen:
+            raise StartError("bad_request", "The approval expired during discovery.")
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD if resume else None,
+        save_thread=lambda _id: pytest.fail("An expired approval cannot bind a thread"),
+        emit=lambda _event: None,
+        check_host=check_scope,
+        host_grant_current=lambda: True,
+    )
+    with pytest.raises(StartError, match="expired"):
+        await driver.open()
+    seen = spawner.children[0].process.replayer.seen
+    assert not any(frame.get("method") in {"thread/start", "thread/resume"} for frame in seen)
 
 
 @pytest.mark.parametrize(
@@ -973,6 +1161,7 @@ async def test_codex_host_access_requires_reported_user_review_and_sandbox(
         save_thread=lambda _id: pytest.fail("Codex wrote an unconfirmed binding"),
         emit=lambda _event: None,
         check_host=check_scope,
+        host_grant_current=lambda: True,
     )
     with pytest.raises(StartError, match="permissions"):
         await driver.open()

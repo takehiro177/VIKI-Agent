@@ -61,16 +61,18 @@ The approved folder and the trusted folders selected for the chat can receive ch
 VIKI rechecks the selection before dispatch. Temporary write roots are excluded and network
 access for commands is off. Codex makes these changes directly outside VIKI&#x27;s note journal.
 <strong>Plan</strong> disables edits, the note tool and host approval.</p>
-<p><strong>Ask for host access</strong> lets Codex request approval for a command in a registered ordinary vault,
-trusted project or ready worktree. VIKI confirms the folder and its trust and asks Codex to use
-the existing sandbox with the user as the reviewer. The chat shows the exact command and its
-working folder. Codex can run an approved command outside the sandbox with the file, network and
-local service access of your OS account, including access beyond the starting folder. Codex&#x27;s
-managed restrictions still apply.</p>
-<p>VIKI supplies its reviewed vault edit tool and its capability only in restricted vault mode.
-Clear <strong>Ask for host access</strong> to close the runtime and cancel pending approvals. Completed actions keep
-their effects. Reopening a closed chat uses the restricted defaults until you enable host
-approvals again. <a href="https://learn.chatgpt.com/docs/app-server#approvals">Codex app-server approvals</a></p>
+<p><strong>Ask for host access</strong> enables per-command review in registered vaults, trusted projects
+and ready worktrees. Protected vaults require explicit vault edit permission first. VIKI
+checks the selected folders, including shared projects and additional worktrees, when
+enabling the option and again before accepting a command. A change to the trust, identity
+or selection of these folders invalidates the approval. The chat shows the full command
+and its working folder. <strong>Allow once</strong> permits that command to run outside the sandbox
+with your OS account&#x27;s file, network and local service access. This can reach beyond the
+starting folder, even in <strong>Manual</strong>. Codex&#x27;s managed restrictions still apply.</p>
+<p>The ordinary vault&#x27;s note editing tool is unavailable while host approval is enabled.
+Clear <strong>Ask for host access</strong> to stop the runtime and cancel pending approvals. Completed
+actions keep their effects. A mode change, a handoff or reopening a closed chat requires
+a fresh opt-in. <a href="https://learn.chatgpt.com/docs/app-server#approvals">Codex app-server approvals</a></p>
 <p>Selecting <strong>Continue with Codex</strong> or <strong>Continue with Claude Code</strong> leaves your draft unchanged.
 Your next <strong>Send</strong> shares up to six completed exchanges with the other provider. Each message
 is limited to 1,600 characters. This text may contain private information from earlier replies.

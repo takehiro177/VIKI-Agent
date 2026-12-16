@@ -109,6 +109,7 @@ export interface ConnectorsTabProps {
   codex?: boolean;
   /** The active chat can accept a skill mention into its draft. Never send it. */
   onInsertSkill?: ((sessionId: string, mention: string) => void) | undefined;
+  vaultSkills?: ReactNode;
   manage?: ReactNode;
   /** Changes when the chat in front starts or finishes a turn; while the tab is selected it reads again. */
   refreshKey?: string;
@@ -251,6 +252,7 @@ export function ConnectorsTab({
   skills,
   codex = false,
   onInsertSkill,
+  vaultSkills,
   manage,
   refreshKey,
   bot,
@@ -387,6 +389,7 @@ export function ConnectorsTab({
                   : "Skill information is unavailable."}
             </p>
           )}
+          {active && !bot && subject.kind !== "bot" && vaultSkills}
         </RailSection>
       ) : (
         skills

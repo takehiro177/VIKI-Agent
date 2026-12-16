@@ -24,7 +24,8 @@ export const catalog = defineCatalog({
       "The vault is read-only. Choosing Manual, Accept edits or Auto authorizes edits in this vault and shared projects for this chat.",
     "codex.access.vault_active": "This mode applies to the vault and shared projects.",
     "codex.access.vault_stop": "Stop vault edits",
-    "codex.access.vault_stop_detail": "Stop the current turn and keep the vault read-only.",
+    "codex.access.vault_stop_detail":
+      "Stop the current turn, turn off host approval and keep the vault read-only.",
     "codex.access.vault_write": "Vault write",
     "codex.access.vault_write_detail": "Codex can edit files in this vault directly.",
     "codex.access.vault_write_pending": "Codex checks vault write access on the next turn.",
@@ -32,8 +33,31 @@ export const catalog = defineCatalog({
       "Couldn’t confirm the change to vault access. Choose a mode in the chat header, then send again.",
     "codex.access.allow_host": "Ask for host access",
     "codex.access.host_enabled": "Host approval",
+    "codex.access.host_hint":
+      "Change mode or review host access for Git, pull requests and network commands.",
     "codex.access.host_detail":
-      "Review one command at a time. An approved command starts in this chat’s folder and can reach other files and services available to your account. Clearing this option stops the current turn.",
+      "Review Git pushes, pull requests and other network commands. Approved commands can use your files and services outside the sandbox.",
+    "codex.access.host_next":
+      "Starting with your next message, review each host command and choose Allow once or Deny.",
+    "codex.access.host_active":
+      "Review each host command before it runs. Turning this off stops the current turn.",
+    "codex.access.host_plan":
+      "Host access is off in Plan. Choose Manual, Accept edits or Auto first.",
+    "codex.access.host_vault":
+      "Choose Manual, Accept edits or Auto to allow vault edits first. Then turn on host approval.",
+    "codex.access.host_trust": "Every project in this chat must be available and trusted.",
+    "codex.access.host_share":
+      "Reconnect or unshare any missing or untrusted shared project first.",
+    "codex.access.host_unavailable":
+      "Use a registered vault or trusted project. Reopen this chat to check availability.",
+    "codex.access.host_handoff": "Finish or cancel the agent switch before enabling host approval.",
+    "codex.access.host_after_switch":
+      "For Git or network commands, choose Ask for host access in the new chat’s Mode menu.",
+    "codex.access.host_wait": "Wait for this chat to reconnect before changing host access.",
+    "codex.access.host_running":
+      "Wait for the current turn to finish before enabling host approval.",
+    "codex.access.host_partial":
+      "Vault edits are on. Couldn’t confirm host access. Check Ask for host access in the Mode menu.",
     "codex.access.host_change_failed":
       "Couldn’t change host access. Check that this chat’s folder is still trusted and available.",
     "codex.access.change_pending": "VIKI is changing this chat’s permissions.",

@@ -19,11 +19,12 @@ export type ModeChoice = "default" | "acceptEdits" | "auto" | "plan";
 type CodexAccess = "read-only" | "vault-edits" | "vault-edits-unavailable";
 
 interface CodexAccessControl {
-  kind: "vault" | "host";
-  enabled: boolean;
-  disabled: boolean;
-  onChange: (allow: boolean) => void;
-  root?: string;
+  vault?: { enabled: boolean; disabled: boolean; onStop: () => void };
+  host: {
+    root: string | null;
+    disabledReason: string | undefined;
+    onChange: (allow: boolean) => void;
+  };
 }
 
 export interface ToolsToggle {
@@ -101,9 +102,9 @@ export function HeaderTrail({
   const findLabel = tools?.historyOnly
     ? "Send history"
     : `Find, select and export (${isMac() ? "⌘F" : "Ctrl+F"})`;
-  const host = codexAccessControl?.kind === "host";
-  const vault = codexAccessControl?.kind === "vault";
-  const restricted = vault && !codexAccessControl?.enabled;
+  const host = codexAccessControl?.host;
+  const vault = codexAccessControl?.vault;
+  const restricted = vault && !vault.enabled;
   const accessLabel = t("codex.access.allow_host");
 
   return (
@@ -124,16 +125,22 @@ export function HeaderTrail({
           <Dropdown.Trigger
             className="mode-chip"
             disabled={modeLocked && !codexAccessControl}
-            title={codexAccessControl?.root ?? modeTitle}
-            aria-description={restricted ? t("codex.access.vault_choose_mode") : undefined}
-            aria-label={`Mode: ${label}. Change mode${host && codexAccessControl?.enabled ? ` · ${t("codex.access.host_enabled")}` : ""}`}
+            title={host?.root ?? modeTitle}
+            aria-description={
+              restricted
+                ? t("codex.access.vault_choose_mode")
+                : host
+                  ? t("codex.access.host_hint")
+                  : undefined
+            }
+            aria-label={`Mode: ${label}. Change mode${host?.root ? ` · ${t("codex.access.host_enabled")}` : ""}`}
             onClick={() => {
               if (!open) setOpen(true);
             }}
           >
             {label}
             {restricted && current !== "plan" ? ` · ${t("codex.access.vault_restricted")}` : null}
-            {host && codexAccessControl?.enabled ? ` · ${t("codex.access.host_enabled")}` : null}
+            {host?.root ? ` · ${t("codex.access.host_enabled")}` : null}
             <span aria-hidden="true">▾</span>
           </Dropdown.Trigger>
           <Dropdown.Portal>
@@ -176,14 +183,10 @@ export function HeaderTrail({
                   </span>
                 </Dropdown.Item>
               ))}
-              {vault && codexAccessControl?.enabled && (
+              {vault?.enabled && (
                 <>
                   <Dropdown.Separator className="sep" />
-                  <Dropdown.Item
-                    className="mi"
-                    disabled={codexAccessControl.disabled}
-                    onSelect={() => codexAccessControl.onChange(false)}
-                  >
+                  <Dropdown.Item className="mi" disabled={vault.disabled} onSelect={vault.onStop}>
                     <span className="chip-model-text">
                       <span className="chip-model-label">{t("codex.access.vault_stop")}</span>
                       <span className="d chip-model-desc">
@@ -193,14 +196,14 @@ export function HeaderTrail({
                   </Dropdown.Item>
                 </>
               )}
-              {host && codexAccessControl ? (
+              {host ? (
                 <>
                   <Dropdown.Separator className="sep" />
                   <Dropdown.CheckboxItem
                     className="mi"
-                    checked={codexAccessControl.enabled}
-                    disabled={codexAccessControl.disabled}
-                    onCheckedChange={codexAccessControl.onChange}
+                    checked={Boolean(host.root)}
+                    disabled={Boolean(host.disabledReason)}
+                    onCheckedChange={host.onChange}
                     aria-label={accessLabel}
                     aria-describedby={accessDetails}
                   >
@@ -210,8 +213,12 @@ export function HeaderTrail({
                     <span className="chip-model-text" id={accessDetails}>
                       <span className="chip-model-label">{accessLabel}</span>
                       <span className="d chip-model-desc">{t("codex.access.host_detail")}</span>
-                      {codexAccessControl.root ? (
-                        <span className="d mono chip-model-desc">{codexAccessControl.root}</span>
+                      <span className="d chip-model-desc">
+                        {host.disabledReason ??
+                          t(host.root ? "codex.access.host_active" : "codex.access.host_next")}
+                      </span>
+                      {host.root ? (
+                        <span className="d mono chip-model-desc">{host.root}</span>
                       ) : null}
                     </span>
                   </Dropdown.CheckboxItem>

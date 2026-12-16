@@ -303,7 +303,11 @@ import {
   WorkCheckoutPicker,
 } from "./components/RightRail/SharedProjects";
 import { SkillActivity } from "./components/RightRail/SkillActivity";
-import { SkillsSummary } from "./components/RightRail/SkillsSummary";
+import {
+  readVaultSkills,
+  SkillsSummary,
+  VaultSkillReferences,
+} from "./components/RightRail/SkillsSummary";
 import { NOTES_FOLD, VaultChanges } from "./components/RightRail/VaultChanges";
 import { VaultWork } from "./components/RightRail/VaultWork";
 import { WorkBranch } from "./components/RightRail/WorkBranch";
@@ -1382,6 +1386,7 @@ interface DecisionLauncherProps {
   patch: (changes: Record<string, unknown>) => Promise<unknown>;
   /** Follows an item's open_* action to its place in the app; the panel is already closing. */
   onNavigate: (action: ItemAction) => void;
+  onDraftSkill: (action: ItemAction) => Promise<boolean>;
   /** Opens Decision at the given row; "proactive" by default (openDecisionFromLauncher). */
   onOpenDecision: (row?: string) => void;
   /** The launcher view's `started`, space-joined ("" for none), for the session list. */
@@ -1414,6 +1419,7 @@ function DecisionLauncher({
   writable,
   patch,
   onNavigate,
+  onDraftSkill,
   onOpenDecision,
   onStarted,
   onNotice,
@@ -1523,6 +1529,18 @@ function DecisionLauncher({
           (error: unknown) => onNotice(startRefusal(error)),
         );
       return;
+    }
+    if (item.candidate === "skill_suggest" && action.type === "draft_chat") {
+      return onDraftSkill(action).then((inserted) => {
+        if (!inserted) {
+          onNotice(
+            "Could not verify this skill for the current vault chat. Check the chat and refresh.",
+          );
+          return;
+        }
+        observe("acted", [item.item_key]);
+        onClose();
+      });
     }
     // A draft never starts anything by itself: it only fills a composer, so it counts as acted
     // on, the same as a started chat, not merely opened.
@@ -7511,8 +7529,22 @@ export function App({
       if (isDraft) {
         takeDraftMode(key, ready?.generation ?? null, true);
         const choice = firstModes.current.get(key);
-        if (choice && (!ready || !(await confirmMode(viki, key, choice.mode)))) {
-          setSendRefusals((current) => ({ ...current, [key]: t("chat.agent.mode_failed") }));
+        // The user chose a protected editing mode and then opted into host review.
+        // Confirm that exact mode and vault before requesting the separate grant.
+        if (
+          choice &&
+          (!ready ||
+            selectionRef.current !== key ||
+            viki.store.getSnapshot().sessions[key]?.generation !== ready.generation ||
+            (choice.vault && choice.vault !== shellStore.getSnapshot().workspaces?.active_id) ||
+            !(await confirmMode(viki, key, choice.mode, !!choice.vault)))
+        ) {
+          setSendRefusals((current) => ({
+            ...current,
+            [key]: t(
+              choice.vault ? "codex.access.vault_write_change_failed" : "chat.agent.mode_failed",
+            ),
+          }));
           return;
         }
       } else if (change.kind !== "host" && change.mode && firstModes.current.has(key)) {
@@ -7522,6 +7554,27 @@ export function App({
           mode: change.mode,
           vault: change.kind === "vault" ? activeVault?.workspace_id : undefined,
         });
+      }
+      if (change.kind === "host" && change.allow) {
+        const current = viki.store.getSnapshot().sessions[key];
+        const vault = firstModes.current.get(key)?.vault;
+        if (
+          !ready ||
+          selectionRef.current !== key ||
+          !current?.synced ||
+          current.closed ||
+          current.generation !== ready.generation ||
+          !current.codexHostAccess ||
+          (vault && vault !== shellStore.getSnapshot().workspaces?.active_id) ||
+          current.mode === "plan" ||
+          current.codexVaultAccess?.enabled === false
+        ) {
+          setSendRefusals((refusals) => ({
+            ...refusals,
+            [key]: t("codex.access.host_change_failed"),
+          }));
+          return;
+        }
       }
       const result = ready
         ? await (change.kind === "mode"
@@ -7537,7 +7590,9 @@ export function App({
           ...current,
           [key]: t(
             change.kind === "host"
-              ? "codex.access.host_change_failed"
+              ? change.allow && viki.store.getSnapshot().sessions[key]?.codexVaultAccess?.enabled
+                ? "codex.access.host_partial"
+                : "codex.access.host_change_failed"
               : change.kind === "mode"
                 ? "chat.agent.mode_failed"
                 : "codex.access.vault_write_change_failed",
@@ -10617,16 +10672,16 @@ export function App({
   /** A hand-off's draft, after the server has recorded the hand-off. The text goes into a NEW
    * editor and nothing is sent; false means this window had no editor left, so no draft exists
    * and the caller says so instead of announcing one. */
-  function openHandoffDraft(text: string): boolean {
-    if (!restoreText(text)) return false;
+  function openHandoffDraft(text: string, agent?: ChatAgent): boolean {
+    if (!restoreText(text, [], agent)) return false;
     setInboxNote({ text: t("decisions.handoff.drafted"), kind: "status" });
     return true;
   }
 
   /** Either inspector's hand-off, which the server has already recorded. Either way the inspector
    * closes, so the line below it — the announcement, or the cap refusal — is the one on screen. */
-  function inspectorHandoff(text: string): void {
-    const drafted = openHandoffDraft(text);
+  function inspectorHandoff(text: string, agent?: ChatAgent): void {
+    const drafted = openHandoffDraft(text, agent);
     setInspecting(null);
     if (drafted) {
       setDecisionsKey((key) => key + 1);
@@ -11340,6 +11395,7 @@ export function App({
         writable={decisionWritable}
         patch={(changes) => shellStore.patch(changes)}
         onNavigate={openFromLauncher}
+        onDraftSkill={draftSuggestedSkill}
         onOpenDecision={openDecisionFromLauncher}
         onStarted={setVikiStarted}
         onNotice={setLauncherNotice}
@@ -12096,11 +12152,13 @@ export function App({
       archiveOpen ||
       handoffBlocked ||
       !selectedCodex ||
-      !selectedView?.synced ||
-      selectedView.closed ||
+      (selectedId
+        ? !selectedView?.synced || selectedView.closed
+        : railChatId !== id || !mintedRef.current.has(id)) ||
       nextAgents.has(id) ||
-      (drawnPanes && focusedGroup(panes.layout).active !== id) ||
-      !composerTargetMatches(id, id) ||
+      // The initial empty chat has an editor ID before it has a tab.
+      (drawnPanes && focusedGroup(panes.layout).active !== selectedTab) ||
+      !composerTargetMatches(id, selectedId) ||
       sendingKeys.current.has(id) ||
       archivingNow.current.has(id) ||
       (entry?.status !== "saved" && entry?.status !== "saving") ||
@@ -12109,16 +12167,104 @@ export function App({
       return null;
     return entry;
   }
-  function insertSkill(id: string, mention: string) {
+  function insertSkill(id: string, mention: string): boolean {
     const entry = skillDraft(id);
-    if (!entry) return;
+    if (!entry) return false;
     const separator = entry.text && !/\s$/.test(entry.text) ? " " : "";
-    editors.edit(id, `${entry.text}${separator}${mention} `);
+    const text = `${entry.text}${separator}${mention} `;
+    if (!draftFits(text)) {
+      setRefusalNote("Shorten this message to leave room for the skill.");
+      return false;
+    }
+    editors.edit(id, text);
     if (drawer === "right") setDrawer(null);
     focusedMessageBox()?.focus();
+    return true;
   }
   // The Connectors tab's Bot: the one whose MCP switches gate the chat in front (`gateBot`).
   const frontBotId = gateBot && gateBot.sessionId === selectedId ? gateBot.botId : null;
+  // A relative .claude path only makes sense at this vault's root. Wait for complete
+  // project coverage and matching launch and registration data before offering it.
+  const vaultSkillKey = JSON.stringify([activeWorkspaceEpoch, railChatId]);
+  const vaultSkills =
+    nativeAssetsApi &&
+    railChatId &&
+    codexWorkspaceReady &&
+    !staleWindow &&
+    !handoffActive &&
+    !handoffAgent &&
+    !frontBotId &&
+    !botHere &&
+    !botPending &&
+    !botChatIds.has(railChatId) &&
+    frontThreadTab === null &&
+    !selectedView?.info?.code_copy &&
+    roots.rootsComplete &&
+    !chatRoot &&
+    shellSnapshot.capabilitiesStatus === "ready" &&
+    shellSnapshot.workspacesStatus === "ready" &&
+    shellSnapshot.capabilities?.workspace.active?.kind === "vault" &&
+    !shellSnapshot.capabilities.workspace.chat_only &&
+    !shellSnapshot.capabilities.workspace.shared_scratch &&
+    !shellSnapshot.workspaces?.chat_only &&
+    activeVault?.kind === "vault" &&
+    activeVault.workspace_id === activeWorkspaceId &&
+    activeVault.persistent &&
+    activeVault.root_available &&
+    activeVault.bootstrap !== "pending" &&
+    skillDraft(railChatId) ? (
+      <VaultSkillReferences
+        key={vaultSkillKey}
+        api={nativeAssetsApi}
+        workspaceId={activeVault.workspace_id}
+        insert={(request) => {
+          const current = shellStore.getSnapshot();
+          if (
+            activeWorkspaceGeneration.current === activeWorkspaceEpoch &&
+            current.workspaces === shellSnapshot.workspaces &&
+            current.capabilities === shellSnapshot.capabilities
+          )
+            insertSkill(railChatId, request);
+        }}
+      />
+    ) : null;
+  // A Decision suggestion is scoped to the chat in view. Cancel its lookup even on a
+  // temporary change of target so reopening the panel cannot revive a stale suggestion.
+  const skillLookup = useRef<AbortController | null>(null);
+  const skillTarget = vaultSkills && launcherPanelOpen ? vaultSkillKey : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: cancel on a change of target.
+  useLayoutEffect(() => () => skillLookup.current?.abort(), [skillTarget]);
+  async function draftSuggestedSkill(action: ItemAction): Promise<boolean> {
+    const id = action.session_id;
+    if (
+      !id ||
+      id !== selectedId ||
+      !selectedView?.synced ||
+      selectedView.closed ||
+      !action.text?.startsWith("/") ||
+      handoffAgent ||
+      handoffActive ||
+      chatRoot ||
+      !roots.rootsComplete ||
+      !composerTargetMatches(id, id)
+    )
+      return false;
+    if (chatAgentOf(id) === "claude") {
+      appendToDraft(action.text, id);
+      return true;
+    }
+    if (!skillTarget || !nativeAssetsApi || !activeWorkspaceId) return false;
+    skillLookup.current?.abort();
+    const controller = new AbortController();
+    skillLookup.current = controller;
+    const catalog = await readVaultSkills(
+      nativeAssetsApi,
+      activeWorkspaceId,
+      controller.signal,
+    ).catch(() => null);
+    const skill = catalog?.skills.find(({ name }) => action.text === `/${name}`);
+    return !!skill && !controller.signal.aborted && insertSkill(id, skill.request);
+  }
   const frontBotProfileId = frontBotId
     ? (railBots.bots?.find((row) => row.bot_id === frontBotId)?.profile_id ??
       (botHere?.botId === frontBotId ? botHere.bot.profile_id : null))
@@ -12732,6 +12878,7 @@ export function App({
             }
             codex={composerCodex && railThreadId === null}
             onInsertSkill={selectedId && skillDraft(selectedId) ? insertSkill : undefined}
+            vaultSkills={vaultSkills}
             manage={
               mcpTrigger && railThreadId === null ? (
                 <button
@@ -13205,13 +13352,12 @@ export function App({
     const root = roots.roots.get(id ?? draftKey);
     const writableVault = writeScope !== null && !inProject && !root;
     const draft = id === null && mintedRef.current.has(draftKey) && (!codex || codexWorkspaceReady);
+    const trusted = (workspaceId: string) =>
+      codeFolders.some((folder) => folder.workspace_id === workspaceId && shareable(folder));
     const projectAvailable = root
-      ? [root.workspace_id, ...(root.additional_workspace_ids ?? [])].every((workspaceId) =>
-          codeFolders.some((folder) => folder.workspace_id === workspaceId && shareable(folder)),
-        )
+      ? [root.workspace_id, ...(root.additional_workspace_ids ?? [])].every(trusted)
       : false;
-    const projectDraft =
-      draft && inProject && projectAvailable && !root?.additional_workspace_ids?.length;
+    const projectDraft = draft && inProject && projectAvailable;
     const vaultPolicy =
       draft &&
       !root &&
@@ -13223,22 +13369,15 @@ export function App({
         : null;
     const vaultAccess = trailView?.codexVaultAccess;
     const hostAccess = trailView?.codexHostAccess;
-    const kind =
-      vaultAccess || vaultPolicy === "protected"
-        ? "vault"
-        : (hostAccess && (!root || projectAvailable || hostAccess.root)) ||
-            projectDraft ||
-            vaultPolicy === "ordinary"
-          ? "host"
-          : undefined;
+    const protectedVault = Boolean(vaultAccess || vaultPolicy === "protected");
+    const hostOffered = draft
+      ? projectDraft || vaultPolicy === "ordinary" || vaultPolicy === "protected"
+      : hostAccess !== undefined;
     const controlKey = draft ? draftKey : id;
     const hostRoot = hostAccess?.root;
-    const accessEnabled =
-      kind === "vault"
-        ? draft
-          ? Boolean(activeVault && agentDrafts.vaults.get(draftKey) === activeVault.workspace_id)
-          : Boolean(vaultAccess?.enabled)
-        : Boolean(hostRoot);
+    const vaultEnabled = draft
+      ? Boolean(activeVault && agentDrafts.vaults.get(draftKey) === activeVault.workspace_id)
+      : Boolean(vaultAccess?.enabled);
     const mode = trailView?.mode;
     const preference =
       draft && (!codex || shellSnapshot.settings?.sources["chat.default_mode"] === "setting")
@@ -13254,20 +13393,36 @@ export function App({
       !!trailView?.info &&
       !trailView.info.vault_edits &&
       trailView.info.mode === "read-only";
-    const editable =
-      kind === "vault"
-        ? accessEnabled
-        : Boolean(
-            (inProject && projectAvailable) ||
-              writableVault ||
-              (!root && mode === "workspace-write"),
-          );
+    const editable = protectedVault
+      ? vaultEnabled
+      : Boolean(
+          (inProject && projectAvailable) || writableVault || (!root && mode === "workspace-write"),
+        );
     const codexAccess = notesMissing
       ? "vault-edits-unavailable"
       : editable
         ? "vault-edits"
         : "read-only";
-    const codexMode = codex && (kind !== undefined || codexAccess === "vault-edits");
+    const codexMode =
+      codex && (!!root || protectedVault || hostOffered || codexAccess === "vault-edits");
+    const offline =
+      appSnapshot.status !== "open" || (id !== null && (!trailView?.synced || trailView.closed));
+    const pending = codexAccessPending.has(id ?? draftKey);
+    const running = trailView?.turns.at(-1)?.status === "running";
+    function hostDisabledReason() {
+      if (offline) return t("codex.access.host_wait");
+      if (pending) return t("codex.access.change_pending");
+      // A running turn or a lost project must not hide the option to revoke.
+      if (hostRoot) return undefined;
+      if (id && nextAgents.has(id)) return t("codex.access.host_handoff");
+      if (selectedMode === "plan") return t("codex.access.host_plan");
+      if (protectedVault && !vaultEnabled) return t("codex.access.host_vault");
+      if (root && !projectAvailable) return t("codex.access.host_trust");
+      if (!root && !sharedWorkspaceIds.every(trusted)) return t("codex.access.host_share");
+      if (!hostOffered) return t("codex.access.host_unavailable");
+      if (running) return t("codex.access.host_running");
+      return undefined;
+    }
     return (
       <HeaderTrail
         running={id === null ? 0 : (runningBySession.get(id) ?? 0)}
@@ -13276,31 +13431,36 @@ export function App({
         confirmCurrentMode={id !== null && firstModes.current.has(id)}
         modeLocked={
           (binding !== undefined && binding !== "unbound") ||
-          (codexMode &&
-            (appSnapshot.status !== "open" ||
-              codexAccessPending.has(id ?? draftKey) ||
-              (id !== null && (!trailView?.synced || trailView.closed)) ||
-              trailView?.turns.at(-1)?.status === "running"))
+          (codexMode && (offline || pending || running || (!!root && !projectAvailable)))
         }
         codexAccess={codex ? codexAccess : undefined}
         codexAccessControl={
-          codex && kind && controlKey !== null
+          codexMode && controlKey !== null && (!running || protectedVault || hostOffered)
             ? {
-                kind,
-                enabled: accessEnabled,
-                ...(hostRoot ? { root: hostRoot } : {}),
-                disabled:
-                  appSnapshot.status !== "open" ||
-                  codexAccessPending.has(controlKey) ||
-                  (id !== null && (!trailView?.synced || trailView.closed)) ||
-                  (kind === "host" && !accessEnabled && selectedMode === "plan") ||
-                  (!accessEnabled && trailView?.turns.at(-1)?.status === "running"),
-                onChange: (allow) => void changeChatPermission(controlKey, draft, { kind, allow }),
+                ...(protectedVault
+                  ? {
+                      vault: {
+                        enabled: vaultEnabled,
+                        disabled: offline || pending,
+                        onStop: () =>
+                          void changeChatPermission(controlKey, draft, {
+                            kind: "vault",
+                            allow: false,
+                          }),
+                      },
+                    }
+                  : {}),
+                host: {
+                  root: hostRoot ?? null,
+                  disabledReason: hostDisabledReason(),
+                  onChange: (allow) =>
+                    void changeChatPermission(controlKey, draft, { kind: "host", allow }),
+                },
               }
             : undefined
         }
         onMode={(mode) => {
-          if (codex && kind === "vault" && !accessEnabled && mode !== "plan")
+          if (codex && protectedVault && !vaultEnabled && mode !== "plan")
             void changeChatPermission(id ?? draftKey, draft, { kind: "vault", allow: true, mode });
           else if (draft || codexMode || (id !== null && firstModes.current.has(id)))
             void changeChatPermission(id ?? draftKey, draft, { kind: "mode", mode });
@@ -13902,6 +14062,9 @@ export function App({
                   to allow edits.
                 </span>
               )}
+            {!switchBlockedReason && switchingTo === "codex" && (
+              <span> {t("codex.access.host_after_switch")}</span>
+            )}
           </div>
         )}
         <SessionMediaComposer

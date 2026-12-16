@@ -17,7 +17,12 @@ import type {
   SkillProposalsApi,
 } from "../../state/skillProposalsApi";
 import { fakeDurable } from "../../testDurable";
-import { capabilitiesFixture, fakeShellApi, listingFixture } from "../../testShell";
+import {
+  capabilitiesFixture,
+  fakeShellApi,
+  listingFixture,
+  settingsFixture,
+} from "../../testShell";
 
 afterEach(() => {
   cleanup();
@@ -59,15 +64,17 @@ const SKILL_BLOCK = [
 /** A vault workspace, active and not shared scratch, so the skill UI's own gate is open. Also
  * not chat-only at the workspaces-listing level, so Needs you's own background proposals read
  * (App.tsx's `useProposalAttention`) is enabled and a skill proposal can reach Open Approvals. */
-function vaultShell() {
+function vaultShell(policy: "ordinary" | "protected" = "ordinary") {
   return fakeShellApi({
+    settings: settingsFixture({ "chat.default_agent": "codex", "onboarding.completed": true }),
     capabilities: capabilitiesFixture({
+      features: { codex: true },
       workspace: {
         active: {
           id: WORKSPACE,
           kind: "vault",
           name: "Field Notes",
-          policy: "ordinary",
+          policy,
           layout: "legacy_para",
           source: "builtin",
           aliased: false,
@@ -190,6 +197,12 @@ async function mount(
       viki={viki}
       rest={rest}
       durable={durable}
+      codexProviderApi={{
+        status: async () => ({ state: "ready", models: [], login_pending: false }),
+        limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+        startLogin: vi.fn(),
+        cancelLogin: vi.fn(),
+      }}
       shell={props.shell ?? vaultShell()}
       decisions={props.decisions ?? fakeDecisions()}
       {...(props.skillProposals ? { skillProposals: props.skillProposals } : {})}
@@ -239,8 +252,11 @@ async function mount(
 }
 
 /** Mounts, proposes and opens the inspector: the shared setup for the tests past "Propose". */
-async function openInspector(skillProposals: ReturnType<typeof fakeSkillProposals>) {
-  const mounted = await mount({ skillProposals: skillProposals.api });
+async function openInspector(
+  skillProposals: ReturnType<typeof fakeSkillProposals>,
+  shell = vaultShell(),
+) {
+  const mounted = await mount({ skillProposals: skillProposals.api, shell });
   await act(async () => {
     fireEvent.click(await screen.findByRole("button", { name: "Propose this skill" }));
   });
@@ -287,25 +303,43 @@ test("Open in Approvals shows the skill proposal inspector, found by the skill's
   expect(await within(inspector).findByText("handles the test flow end to end")).toBeTruthy();
 });
 
-test("approving the proposal opens a NEW editor with the apply text, sending nothing", async () => {
-  const skillProposals = fakeSkillProposals(skillItem());
-  const { socket, inspector } = await openInspector(skillProposals);
+test("approving a protected skill drafts /retro in Claude Code with a Codex default", async () => {
+  const skillProposals = fakeSkillProposals(skillItem(), { policy: "protected" });
+  const { socket, durable, inspector } = await openInspector(
+    skillProposals,
+    vaultShell("protected"),
+  );
   const approve = await within(inspector).findByRole("button", { name: "Approve" });
   await act(async () => {
     fireEvent.click(approve);
   });
   expect(skillProposals.act).toHaveBeenCalledWith(SKILL_ID, "approve", SKILL_REVISION);
-  await waitFor(() =>
-    expect(box().value).toContain("Create .claude/skills/my-test-skill/SKILL.md"),
-  );
+  await screen.findByRole("button", { name: "Agent: Claude Code" });
+  expect(box().value).toContain("through your /retro flow");
+  expect(box().value).toContain("Target: .claude/skills/my-test-skill/SKILL.md");
   expect(box().value).toContain(SKILL_BLOCK.trim());
   expect(screen.queryByRole("dialog", { name: SKILL_NAME })).toBeNull();
   expect(socket.sent.filter((frame) => frame.type === "turn.send")).toEqual([]);
+  expect(durable.submissions).toEqual([]);
+});
+
+test("a protected skill trial stays on the Codex default without approving or sending", async () => {
+  const skillProposals = fakeSkillProposals(skillItem(), { policy: "protected" });
+  const { durable, inspector } = await openInspector(skillProposals, vaultShell("protected"));
+  fireEvent.click(await within(inspector).findByRole("button", { name: "Try in a new chat" }));
+  await screen.findByRole("button", { name: "Agent: Codex" });
+  expect(box().value).toContain("Dry run of a proposed skill");
+  expect(box().value).toContain(SKILL_BLOCK.trim());
+  expect(skillProposals.act).not.toHaveBeenCalled();
+  expect(durable.submissions).toEqual([]);
 });
 
 test("Approve on a skill row in Approvals, after the 5 s undo, calls act approve and opens the hand-off draft", async () => {
   const skillProposals = fakeSkillProposals(skillItem());
-  await mount({ skillProposals: skillProposals.api, decisions: fakeDecisions([skillItem()]) });
+  const { durable } = await mount({
+    skillProposals: skillProposals.api,
+    decisions: fakeDecisions([skillItem()]),
+  });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Open Approvals" }));
   });
@@ -326,6 +360,8 @@ test("Approve on a skill row in Approvals, after the 5 s undo, calls act approve
   expect(box().value).toContain("Create .claude/skills/my-test-skill/SKILL.md");
   expect(box().value).toContain(SKILL_BLOCK.trim());
   vi.useRealTimers();
+  await screen.findByRole("button", { name: "Agent: Claude Code" });
+  expect(durable.submissions).toEqual([]);
 });
 
 test("Open chat reselects that proposal's own chat and closes Approvals", async () => {

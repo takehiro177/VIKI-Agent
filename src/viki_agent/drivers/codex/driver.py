@@ -418,6 +418,8 @@ class CodexDriver:
         vault_mode: str | None = None,
         check_vault: Callable[[], None] | None = None,
         check_host: Callable[[], Awaitable[None]] | None = None,
+        host_grant_current: Callable[[], bool] | None = None,
+        excluded_host_roots: tuple[Path, ...] = (),
         additional_roots: tuple[str, ...] = (),
         check_roots: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
@@ -431,14 +433,23 @@ class CodexDriver:
         self._emit = emit
         self._check_roots = check_roots
         self._check_vault = check_vault
-        if check_host is not None and (check_vault is not None or vault_mode == "plan"):
+        if check_host is not None and (
+            host_grant_current is None
+            or vault_mode == "plan"
+            or (check_vault is not None and vault_mode not in ("default", "acceptEdits", "auto"))
+            or (additional_roots and check_roots is None)
+        ):
             raise StartError("bad_request", "Host access is unavailable for this Codex chat.")
         self._check_host = check_host
+        self._host_grant_current = host_grant_current
+        self._excluded_host_roots = excluded_host_roots
         native = writable or check_vault is not None
         self._writable = native and vault_mode not in ("default", "plan")
         self._vault_tools = vault_tools if not native and check_host is None else None
         self._vault_mode = (
-            vault_mode if native or self._vault_tools or vault_mode == "plan" else None
+            vault_mode
+            if native or self._vault_tools or check_host or vault_mode == "plan"
+            else None
         )
         self._additional = tuple(Path(p) for p in additional_roots)
         self._review_roots: tuple[Path, ...] = ()
@@ -552,6 +563,10 @@ class CodexDriver:
         return config
 
     def _edit_turn(self) -> _Turn | None:
+        # Both command and file reviews call this after the last folder or
+        # preview await. Revocation takes effect before asynchronous close runs.
+        if self._host_grant_current is not None and not self._host_grant_current():
+            return None
         turn = self._turn
         if turn is None or turn.stopping or turn.completion is not None or not self.alive:
             return None
@@ -592,14 +607,19 @@ class CodexDriver:
             )
         )
 
+    async def _validate_scope(self) -> None:
+        if self._check_roots is not None:
+            await self._check_roots()
+        if self._check_host is not None:
+            await self._check_host()
+        if self._check_vault is not None:
+            await asyncio.to_thread(self._check_vault)
+        if self._host_grant_current is not None and not self._host_grant_current():
+            raise StartError("bad_request", "Host access is no longer enabled for this chat.")
+
     async def open(self) -> SessionStarted:
         try:
-            if self._check_roots is not None:
-                await self._check_roots()
-            if self._check_host is not None:
-                await self._check_host()
-            if self._check_vault is not None:
-                await asyncio.to_thread(self._check_vault)
+            await self._validate_scope()
             if self._vault_tools is not None and self._vault_mode is not None:
                 self._vault_edit = await self._vault_tools.grant(
                     self._cwd, self._emit, self._edit_turn, mode=self._vault_mode
@@ -624,6 +644,13 @@ class CodexDriver:
                 guidance += " Additional trusted folders, as JSON paths: " + json.dumps(
                     [str(p) for p in self._additional]
                 )
+            if self._check_host is not None:
+                guidance += (
+                    " The owner can review individual host commands in this chat. "
+                    "For tasks requiring network access or Git metadata writes, request "
+                    "approval for the specific command in the relevant trusted folder. "
+                    "A denied request must not be retried without a new instruction."
+                )
             if self._review_roots:
                 guidance += (
                     " Use apply_patch for edits in authorized folders. "
@@ -647,11 +674,7 @@ class CodexDriver:
             }
             if self._model:
                 params["model"] = self._model
-            if self._thread_id is None:
-                if self._check_vault is not None:
-                    await asyncio.to_thread(self._check_vault)
-                result = await self._rpc.call("thread/start", params)
-            else:
+            if self._thread_id is not None:
                 try:
                     observed = await self._rpc.call("thread/read", {"threadId": self._thread_id})
                 except CodexRPCError as exc:
@@ -667,8 +690,11 @@ class CodexDriver:
                     raise StartError(
                         "bad_request", "The saved Codex chat belongs to a different folder."
                     )
-                if self._check_vault is not None:
-                    await asyncio.to_thread(self._check_vault)
+            # Discovery and thread lookup can outlive a grant or a shared checkout.
+            await self._validate_scope()
+            if self._thread_id is None:
+                result = await self._rpc.call("thread/start", params)
+            else:
                 result = await self._rpc.call(
                     "thread/resume", {**params, "threadId": self._thread_id, "excludeTurns": True}
                 )
@@ -680,12 +706,7 @@ class CodexDriver:
                 raise StartError(
                     "bad_request", "Codex could not apply this chat's folder and permissions."
                 )
-            if self._check_vault is not None:
-                await asyncio.to_thread(self._check_vault)
-            if self._check_host is not None:
-                await self._check_host()
-            if self._check_roots is not None:
-                await self._check_roots()
+            await self._validate_scope()
             self._thread_id = thread_id
             if self._vault_edit is not None and not await self._vault_edit.wait_for_listing():
                 self._vault_edit.close()
@@ -700,6 +721,7 @@ class CodexDriver:
             if (
                 self._vault_mode == "plan"
                 or self._vault_edit is not None
+                or self._check_host is not None
                 or self._writable
                 or self._review_roots
             ):
@@ -807,21 +829,10 @@ class CodexDriver:
             raise SendError("provider_disconnected", str(exc)) from None
 
     async def _check_access(self) -> None:
-        if self._check_roots is not None:
-            try:
-                await self._check_roots()
-            except StartError as exc:
-                raise SendError(exc.code, exc.message, unsent=True) from None
-        if self._check_host is not None:
-            try:
-                await self._check_host()
-            except StartError as exc:
-                raise SendError(exc.code, exc.message, unsent=True) from None
-        if self._check_vault is not None:
-            try:
-                await asyncio.to_thread(self._check_vault)
-            except StartError as exc:
-                raise SendError(exc.code, exc.message, unsent=True) from None
+        try:
+            await self._validate_scope()
+        except StartError as exc:
+            raise SendError(exc.code, exc.message, unsent=True) from None
 
     async def steer(self, message: TurnInput, steer_id: str, /) -> None:
         """Add text to exactly this reply, with no turn-level permission overrides."""
@@ -1104,29 +1115,52 @@ class CodexDriver:
             if self._command_approvals.pop(request_id, None) is approval and approval.displayed:
                 self._emit(event(tool_use_id=approval.card_id))
 
-    def _command_folder(self, cwd: str) -> bool:
+    def _command_folder(self, cwd: str) -> tuple[Path, int, int] | None:
+        # The review names a particular directory, even when the chat has several
+        # roots. Do not approve a replacement or a redirect at the same spelling.
         path = Path(cwd)
+        if not path.is_absolute() or ".." in path.parts:
+            return None
         try:
-            return path.is_absolute() and path.resolve(strict=True).is_relative_to(self._cwd)
+            for folder in (self._cwd, *self._additional):
+                canonical = folder.resolve(strict=True)
+                for root in (folder, canonical):
+                    if not path.is_relative_to(root):
+                        continue
+                    directory = canonical / path.relative_to(root)
+                    if path.resolve(strict=True) != directory or any(
+                        path.is_relative_to(blocked) or directory.is_relative_to(blocked)
+                        for blocked in self._excluded_host_roots
+                    ):
+                        return None
+                    info = directory.stat()
+                    if stat.S_ISDIR(info.st_mode):
+                        return directory, info.st_dev, info.st_ino
         except OSError, ValueError, RuntimeError:
-            return False
+            pass
+        return None
 
-    async def _command_in_scope(self, cwd: str) -> bool:
-        assert self._check_host is not None
+    async def _command_in_scope(self, cwd: str) -> tuple[Path, int, int] | None:
+        if self._check_host is None:
+            return None
         try:
-            await self._check_host()
-            if self._check_roots is not None:
-                await self._check_roots()
+            await self._check_access()
             return await asyncio.to_thread(self._command_folder, cwd)
-        except StartError:
-            return False
+        except SendError:
+            return None
 
     async def _review_command(
         self, request_id: int | str, approval: _CommandApproval, command: str, cwd: str
     ) -> Object:
         event: type[RequestAnswered] | type[RequestCancelled] = RequestCancelled
         try:
-            if not await self._command_in_scope(cwd) or approval.answer.cancelled():
+            folder = await self._command_in_scope(cwd)
+            if (
+                folder is None
+                or approval.answer.cancelled()
+                or self._edit_turn() is not approval.turn
+                or self._command_approvals.get(request_id) is not approval
+            ):
                 return {"decision": "decline"}
             approval.displayed = True
             self._emit(
@@ -1143,7 +1177,7 @@ class CodexDriver:
             async with asyncio.timeout(APPROVAL_TIMEOUT_S):
                 allow = await approval.answer
             if allow and (
-                not await self._command_in_scope(cwd)
+                await self._command_in_scope(cwd) != folder
                 or self._edit_turn() is not approval.turn
                 or self._command_approvals.get(request_id) is not approval
             ):
