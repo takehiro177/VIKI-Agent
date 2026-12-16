@@ -593,8 +593,9 @@ routines, and create Bots, if you ask it to, by running its own command. It answ
 request: **status**, **settings**, **routines** and **bots**.
 
 - **New vaults:** **Start with VIKI** ships the skill that teaches a chat to use this. A Start
-  with VIKI vault made earlier gets it through a starter update. **status** includes each
-  vault's starter update state.
+  with VIKI vault made earlier gets it through a starter update. **status** shows the starter
+  version bundled with the running app (`app.starter_version` in JSON), even for a vault
+  without a starter record. A vault's own update state is separate.
 - **Permission:** running it is an ordinary tool call, so it shows the chat's usual permission
   card in every mode except **Auto**.
 - **What changes right away:** how the window looks (theme, density, font scale, reduced
@@ -813,11 +814,19 @@ A new vault starts from one of two choices:
   **Write portable metadata**.
 
 **Starter updates:** when VIKI Agent ships newer Start with VIKI files, Settings › Vault
-says so, and Settings › Instructions and Persona lists each change. Files you never edited
+shows a notice for eligible vaults. Settings › Instructions and Persona lists the changes. Files you never edited
 take the new text, files you changed get a merge you approve, files you deleted stay deleted, and
 your notes, memory, log, Home and maps are left out. **Update in a chat** drafts one message for a
 new chat; sending it applies the update. **Open AGENTS.md with the update** puts the new rules,
 with your Persona kept, in the AGENTS.md editor for you to Save.
+
+**Weekly check.** Run `/weekly` with the starter skill from version 25 or later. In a chat
+with the VIKI Agent command, the review can report the bundled version even when a protected
+vault has no notice. It can summarize an available update and propose what to review.
+Without a reliable vault version, the review distinguishes a change in the bundled starter
+from a confirmed update for this vault. A trusted local copy of `starter-history.json`
+can supply the comparison when the command is unavailable. If neither source is available,
+the review says so and continues. The check does not apply changes or mark them reviewed.
 
 If interrupted starter setup cannot resume because its files or setup details changed, choose
 **Cancel** and start a new setup.

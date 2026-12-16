@@ -270,6 +270,38 @@ def _check_named(source: str, name: str) -> None:
     assert description and ": " not in description and " #" not in description, name
 
 
+def test_weekly_checks_the_bundle_and_only_this_vault(rendered: dict[str, str]) -> None:
+    weekly = rendered[".claude/skills/weekly/SKILL.md"]
+    assert '"$VIKI_AGENT_CLI" status --json' in weekly
+    assert "app.starter_version" in weekly
+    assert "workspaces[].starter" in weekly and "workspace_id" in weekly
+    for field in ("state", "from_version", "to_version", "notify", "counts"):
+        assert f"`{field}`" in weekly
+    for state in ("available", "current", "newer", "null"):
+        assert f"`{state}`" in weekly
+
+
+def test_weekly_can_propose_diffs_without_a_manifest(rendered: dict[str, str]) -> None:
+    weekly = " ".join(rendered[".claude/skills/weekly/SKILL.md"].split())
+    assert "## Triage" in rendered["_templates/weekly.md"] and "## Triage" in weekly
+    for term in ("starter-history.json", "versions[n][target]", "texts", starter.RECORD_FILE):
+        assert term in weekly
+    assert ".viki/vault.json" in weekly and "higher valid version" in weekly
+    assert "equal or older" in weekly and "exact versions" in weekly
+    for safeguard in (
+        "read-only",
+        "protected",
+        "observed",
+        "unknown",
+        "never apply",
+        "never propose a downgrade",
+        "even on an older cli",
+        "ignore version-only changes",
+        "propose what to adopt, adapt or keep",
+    ):
+        assert safeguard in weekly.lower()
+
+
 def test_welcome_and_moc_name_exactly_the_skill_set() -> None:
     # Parsed from the raw sources, not the rendered output: both lists are plain prose, no tokens.
     sources = _resource_files()

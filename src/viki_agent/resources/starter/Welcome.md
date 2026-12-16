@@ -1,6 +1,6 @@
 # Welcome
 
-This vault was set up from the VIKI starter v24. The assistant `{{viki.assistant_name}}` reads `AGENTS.md` and `.claude/` when a chat starts here.
+This vault was set up from the VIKI starter v25. The assistant `{{viki.assistant_name}}` reads `AGENTS.md` and `.claude/` when a chat starts here.
 
 ## What is here
 - `AGENTS.md` — the persona between its markers, plus the rules. Change the persona in Settings › Instructions and Persona, by hand, or by asking `{{viki.assistant_name}}`.
@@ -16,7 +16,7 @@ This vault was set up from the VIKI starter v24. The assistant `{{viki.assistant
 - Capture anything — a thought, a link, a task — with zero friction; it lands in `00-inbox/`.
 - Run /inbox to file what has landed.
 - Run /daily to open today's note.
-- Run /weekly for a weekly review.
+- Run /weekly to review the week and check for starter updates.
 
 ## What the app does here
 The app wrote these files once and does not rewrite them on its own. A note changes when you save it in the Vault view, when you save this vault's instructions in Settings, or when a chat you start here changes it under the permissions you grant.

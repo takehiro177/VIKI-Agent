@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Weekly review.** Run `/weekly` with the updated starter skill to check for starter changes before deciding what to update.
+
 - **Choose a chat model.** Settings › Providers separates Claude Code sign-in, Magpie routing and direct connections to local servers or cloud APIs.
 - **Chat and settings.** Work in lines up with the message box. The app menu follows the sidebar, and changing settings pages brings the new page into view.
 - **Usage.** Codex shows weekly usage. Claude Code shows five-hour and weekly usage.

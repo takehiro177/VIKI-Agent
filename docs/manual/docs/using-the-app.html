@@ -510,8 +510,9 @@ routines, and create Bots, if you ask it to, by running its own command. It answ
 request: <strong>status</strong>, <strong>settings</strong>, <strong>routines</strong> and <strong>bots</strong>.</p>
 <ul class="label-list">
 <li><strong class="label-term">New vaults</strong><div class="label-body"><strong>Start with VIKI</strong> ships the skill that teaches a chat to use this. A Start
-with VIKI vault made earlier gets it through a starter update. <strong>status</strong> includes each
-vault&#x27;s starter update state.</div></li>
+with VIKI vault made earlier gets it through a starter update. <strong>status</strong> shows the starter
+version bundled with the running app (<code>app.starter_version</code> in JSON), even for a vault
+without a starter record. A vault&#x27;s own update state is separate.</div></li>
 <li><strong class="label-term">Permission</strong><div class="label-body">running it is an ordinary tool call, so it shows the chat&#x27;s usual permission
 card in every mode except <strong>Auto</strong>.</div></li>
 <li><strong class="label-term">What changes right away</strong><div class="label-body">how the window looks (theme, density, font scale, reduced
@@ -699,11 +700,18 @@ create it.</div></li>
 <strong>Write portable metadata</strong>.</div></li>
 </ul>
 <p><strong>Starter updates:</strong> when VIKI Agent ships newer Start with VIKI files, Settings › Vault
-says so, and Settings › Instructions and Persona lists each change. Files you never edited
+shows a notice for eligible vaults. Settings › Instructions and Persona lists the changes. Files you never edited
 take the new text, files you changed get a merge you approve, files you deleted stay deleted, and
 your notes, memory, log, Home and maps are left out. <strong>Update in a chat</strong> drafts one message for a
 new chat; sending it applies the update. <strong>Open AGENTS.md with the update</strong> puts the new rules,
 with your Persona kept, in the AGENTS.md editor for you to Save.</p>
+<p><strong>Weekly check.</strong> Run <code>/weekly</code> with the starter skill from version 25 or later. In a chat
+with the VIKI Agent command, the review can report the bundled version even when a protected
+vault has no notice. It can summarize an available update and propose what to review.
+Without a reliable vault version, the review distinguishes a change in the bundled starter
+from a confirmed update for this vault. A trusted local copy of <code>starter-history.json</code>
+can supply the comparison when the command is unavailable. If neither source is available,
+the review says so and continues. The check does not apply changes or mark them reviewed.</p>
 <p>If interrupted starter setup cannot resume because its files or setup details changed, choose
 <strong>Cancel</strong> and start a new setup.</p>
 <p><strong>Other vaults</strong> lists every vault you have registered besides the active one. It also lists
