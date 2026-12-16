@@ -49,8 +49,8 @@ copying the files alone may not make those values readable under another account
 backup do not touch them. Archived worktrees are kept as Git refs under <code>refs/viki/archive/</code> for
 30 days. The app-data folder also holds <code>session-tmp/</code>, which VIKI clears at launch.</p>
 <h3 id="bot-usage-log">Bot usage log</h3>
-<p>The database also keeps a Bot usage log: each Bot chat&#x27;s calls as token counts and ids, never
-message text. A capture runs at the end of each chat turn and before each usage dashboard or CLI
+<p>The Bot usage log stores Claude Code calls as token counts and ids. It excludes message text
+and Codex calls. A capture runs at the end of each chat turn and before each usage dashboard or CLI
 read; closing VIKI Agent stops a running capture before its next write, and what it had not yet
 written is read again next time.</p>
 <ul class="label-list">

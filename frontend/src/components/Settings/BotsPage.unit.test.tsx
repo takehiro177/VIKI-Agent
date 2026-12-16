@@ -114,7 +114,7 @@ test("Bots settings omit the card guide even when Help is available", async () =
 });
 
 test("settings search for Bots and project routing finds the bots page", () => {
-  for (const query of ["Bots", "project routing"]) {
+  for (const query of ["Bots", "project routing", "Codex", "Claude Code", "Bot agents"]) {
     expect(searchSettings({}, query).map((group) => group.page)).toContain("bots");
   }
 });
@@ -282,4 +282,47 @@ test("without routes, the active vault can edit its Bot profiles directly", asyn
   fireEvent.click(await screen.findByRole("button", { name: "Edit Engineer profile" }));
   expect(onOpenProfile).toHaveBeenCalledWith(PROFILE);
   expect(screen.queryByText("Project routing")).toBeNull();
+});
+
+test("selects agents only in this vault and drops stale Claude model warnings", async () => {
+  const choose = vi.fn();
+  const openProviders = vi.fn();
+  const bot = stuck({}, "active");
+  const elsewhere = { ...bot, workspace_id: "another", bot_id: "other" };
+  setup({
+    botsApi: api([bot, elsewhere]),
+    profileApi: profiles(),
+    agents: {
+      ids: ["active"],
+      writable: true,
+      pending: null,
+      failed: null,
+      account: {
+        status: { state: "signed_out", models: [], login_pending: false },
+        busy: false,
+        error: null,
+        check: vi.fn(),
+        signIn: vi.fn(),
+        cancel: vi.fn(),
+      },
+      openProviders,
+      choose,
+    },
+  });
+  const agent = (await screen.findByRole("combobox", {
+    name: "Agent for Engineer",
+  })) as HTMLSelectElement;
+  expect(agent.value).toBe("codex");
+  expect(screen.queryByRole("button", { name: "Switch to opus" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open Providers" }));
+  expect(openProviders).toHaveBeenCalledTimes(1);
+  fireEvent.change(agent, { target: { value: "claude" } });
+  expect(choose).toHaveBeenCalledWith("active", false);
+});
+
+test("an empty vault can open Manage Bots directly, even with project routes", async () => {
+  const onManageBots = vi.fn();
+  setup({ onManageBots });
+  fireEvent.click(await screen.findByRole("button", { name: "Manage Bots" }));
+  expect(onManageBots).toHaveBeenCalledTimes(1);
 });

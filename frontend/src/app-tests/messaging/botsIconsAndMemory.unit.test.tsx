@@ -566,6 +566,26 @@ test("the Bot chat header Memory button opens the memory dialog with the editor 
   );
 });
 
+test("a Codex Bot chat shows memory files without offering Edit", async () => {
+  const { bots } = setup({
+    vaultApi: memoryFilesApi(),
+    rest: fakeRest({
+      sessions: [sessionRow({ session_id: SESSION, provider: "codex", bot: true })],
+    }),
+  });
+  bots.chat.mockResolvedValue({
+    bot_id: BOT,
+    state_revision: 1,
+    preview: { ...prepared, runtime: "codex" },
+  });
+  await openBotChat();
+  await click("Memory");
+  await settled();
+  const dialog = screen.getByRole("dialog", { name: "Bot memory" });
+  expect(within(dialog).getByText("old line")).toBeTruthy();
+  expect(within(dialog).queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
 test("the Bot chat header offers Memory only with a memory-capable Bot workspace", async () => {
   setup();
   await openBotChat();

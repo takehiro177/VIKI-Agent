@@ -388,6 +388,7 @@ class CodexDriver:
         effort: str | None = None,
         additional_roots: tuple[str, ...] = (),
         check_roots: Callable[[], Awaitable[tuple[Path, ...]]] | None = None,
+        bot_prompt: str | None = None,
     ) -> None:
         self._cwd = cwd
         self._model = model
@@ -401,6 +402,11 @@ class CodexDriver:
         self._excluded: tuple[Path, ...] = ()
         if mode not in CODEX_MODES:
             raise StartError("bad_request", "Unknown Codex permissions.")
+        if bot_prompt is not None and (
+            not bot_prompt.strip() or additional_roots or model is not None or effort is not None
+        ):
+            raise StartError("bad_request", "Invalid Codex Bot launch.")
+        self._bot_prompt = bot_prompt
         self._mode = mode
         self._full = mode == "full_access"
         self._approval_policy = "never" if self._full else "on-request"
@@ -470,6 +476,14 @@ class CodexDriver:
             },
             "features": features,
         }
+        if self._bot_prompt is not None:
+            # A Bot gets its pinned instructions, without the vault's AGENTS files.
+            config.update(project_doc_max_bytes=0, mcp_servers={})
+            features.update(
+                multi_agent=False,
+                multi_agent_v2=False,
+                skill_mcp_dependency_install=False,
+            )
         if self._full:
             return config
         config["sandbox_workspace_write"] = {
@@ -543,7 +557,7 @@ class CodexDriver:
                 raise StartError("bad_request", "Choose a model from Codex's current list.")
             # Keep project config untrusted. Never elevate text from the workspace to a
             # developer instruction.
-            guidance = _VIKI_GUIDANCE
+            guidance = self._bot_prompt or _VIKI_GUIDANCE
             if self._additional:
                 guidance += " Additional trusted folders, as JSON paths: " + json.dumps(
                     [str(p) for p in self._additional]
@@ -590,6 +604,15 @@ class CodexDriver:
                 raise StartError(
                     "bad_request", "Codex could not apply this chat's folder and permissions."
                 )
+            if self._bot_prompt is not None:
+                # An empty override alone need not clear inherited server registrations.
+                # No Bot turn can run until this specific thread reports an empty inventory.
+                servers = await self._rpc.call(
+                    "mcpServerStatus/list",
+                    {"threadId": thread_id, "detail": "toolsAndAuthOnly", "limit": 1},
+                )
+                if servers.get("data") != [] or servers.get("nextCursor") is not None:
+                    raise StartError("bad_request", "Codex Bots require MCP servers to be off.")
             await self._validate_scope()
             self._thread_id = thread_id
             if not self.alive:

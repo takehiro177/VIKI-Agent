@@ -240,6 +240,11 @@ export function BotThreads({
         answer.workspace_id !== bot.workspace_id
       )
         throw new Error("invalid_response");
+      if (answer.runtime === "codex") {
+        request.current = null;
+        setError(t("bots.memory.claudeOnly"));
+        return false;
+      }
       if (!answer.bot_memory || answer.bot_memory.bot_id !== bot.bot_id) {
         setError(t("bots.memory.draftError"));
         return false;

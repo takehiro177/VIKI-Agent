@@ -27,7 +27,15 @@ def open_thread(params: Frame) -> Frame:
         PROJECT_CWD.write_text(str(cwd), encoding="utf-8")
     else:
         assert cwd == ROOT / "workspaces" / "vault"
-    assert "CODEX_VIKI_VAULT_TOKEN" not in os.environ and "mcp_servers" not in params["config"]
+    assert "CODEX_VIKI_VAULT_TOKEN" not in os.environ
+    if "project_doc_max_bytes" in params["config"]:
+        assert params["config"]["project_doc_max_bytes"] == 0
+        assert params["config"]["features"]["apps"] is False
+        assert params["config"]["mcp_servers"] == {}
+        assert "You are a Bot in VIKI Agent" in params["developerInstructions"]
+        assert "model" not in params
+    else:
+        assert "mcp_servers" not in params["config"]
     reviewer = params["approvalsReviewer"]
     sandbox: Frame
     if params["sandbox"] == "danger-full-access":
@@ -184,6 +192,9 @@ def main() -> None:
                 assert params.get("threadId", THREAD) == THREAD
                 launched = open_thread(params)
                 result = launched
+            case "mcpServerStatus/list":
+                assert params["threadId"] == THREAD
+                result = {"data": [], "nextCursor": None}
             case "thread/read":
                 assert params["threadId"] == THREAD
                 cwd = (

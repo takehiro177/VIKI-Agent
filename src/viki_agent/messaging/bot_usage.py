@@ -79,6 +79,8 @@ _SESSIONS = (
     "s.model,coalesce(b.native_started,0) FROM owned o JOIN bots bot ON bot.bot_id=o.bot_id "
     "LEFT JOIN session_profile_bindings b ON b.session_id=o.session_id "
     "LEFT JOIN sessions s ON s.session_id=o.session_id WHERE bot.workspace_id=? "
+    # Usage scans Claude transcripts only. A Codex thread has no missing Claude log.
+    "AND NOT EXISTS (SELECT 1 FROM codex_sessions c WHERE c.session_id=o.session_id) "
     "ORDER BY b.created_at DESC,o.session_id DESC"
 )
 _UPSERT = (

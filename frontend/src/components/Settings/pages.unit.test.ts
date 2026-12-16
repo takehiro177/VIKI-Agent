@@ -90,6 +90,11 @@ describe("keysOnPage", () => {
     }
   });
 
+  it("keeps Bot agent IDs out of the generic settings editor", () => {
+    expect(HIDDEN_KEYS.has("bots.codex")).toBe(true);
+    expect(keysOnPage("general", { "bots.codex": {} as KeySpec }).other).toEqual([]);
+  });
+
   it("keeps bots.hues hidden from every settings page and out of Other", () => {
     const keys: Record<string, KeySpec> = { "bots.hues": {} as KeySpec };
     expect(HIDDEN_KEYS.has("bots.hues")).toBe(true);

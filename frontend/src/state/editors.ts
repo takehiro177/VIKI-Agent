@@ -413,7 +413,19 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
         record.selectionStart = draft.text.length;
         record.selectionEnd = draft.text.length;
         record.status = "saved";
-      } else if (draft.revision > 0 && !unchanged(record)) {
+      } else if (
+        draft.revision > 0 &&
+        !unchanged(record) &&
+        // A clear from the preceding send can arrive after the next message was
+        // typed during reload. There is nothing to overwrite in that case. The
+        // next save still checks the exact revision read.
+        (startSerial !== 0 ||
+          record.pendingCommand ||
+          record.backupKey ||
+          draft.text !== "" ||
+          record.savedAttachments.length > 0 ||
+          record.savedParts.length > 0)
+      ) {
         // A response arriving after typing cannot replace it or silently overwrite another window.
         record.status = "conflict";
         record.conflictRevision = draft.revision;

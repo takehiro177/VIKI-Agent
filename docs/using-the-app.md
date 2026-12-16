@@ -132,7 +132,8 @@ VIKI leaves out attached vault excerpts and drops the oldest exchanges first if 
 short. If even the most recent exchange will not fit, shorten your new message.
 Switching agents keeps the permission mode and the same trusted folders. Finish the active
 turn and handle pending approvals first. Use plain text for the first message after a switch.
-Each agent keeps its own native history. Bots, profiles and routine runs use Claude Code.
+Each agent keeps its own native history. [Bot chats](bots.md#choose-an-agent-for-a-bot)
+keep their original agent. Profile previews and routine runs use Claude Code.
 
 ### Send a message
 
@@ -166,8 +167,10 @@ count in the header to see their runs in the VIKI panel.
 
 ### Choose Codex permissions
 
-Set the default for new chats in **Settings › Chat › Codex permissions**. This applies
+Set the default for new ordinary chats in **Settings › Chat › Codex permissions**. This applies
 in every location, including protected and read-only vaults and chats without a folder.
+New Codex Bot chats start with **Full access** regardless of this default. You can change
+permissions for each chat in its header before sending or between turns.
 
 - **Full access** is the initial default. Codex can run commands, use the network and
   change files anywhere your account can, without asking you first.
@@ -1835,7 +1838,11 @@ lists each Bot with its chats; selecting a Bot's row there opens its main chat a
 - **Any other profile:** create it in **Bot settings** on the Bots page, then choose **Team → New
   Bot**. This gives it a dedicated conversation and access to its routines.
 
-**Open conversation** returns to that Bot's chat; routine runs have separate chats.
+Under **Settings › Bots › Agent for new chats**, choose Claude Code or Codex for
+each Bot. Select **New task thread** to try the new agent. **Open conversation** returns to
+the existing chat with its original agent. [Bot setup](bots.md#choose-an-agent-for-a-bot)
+explains how to start a new main conversation. Routines and automatic card runs use Claude Code.
+A Bot chat keeps its agent when it receives a card.
 
 A new Bot chat or task thread opens with the Bot's icon above the wordmark. Its header shows the
 Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was
@@ -1857,7 +1864,7 @@ Each row says what its Bot is doing, and shows the same status when you point at
   Kanban pack, Chief creates a card with an owner and a Done when checklist. Without it, a new seat
   profile prepares a task brief in chat.
 
-Opening Chief sends nothing, and its message box starts empty: Chief's instructions go to Claude Code as part of its system prompt. Type your request and send. See
+Opening Chief sends nothing. Use Claude Code when you want Chief to write a card. See
 [Choose Chat, Chief or a specialist](bots.md#choose-chat-chief-or-a-specialist).
 
 ### Bot threads
@@ -1961,8 +1968,8 @@ or Pause and quiet hours don't hold these starts; the project switch does. A car
 itself shows "Started by itself" until the app restarts. A card that can't start because of its tag
 or its Bot says why on the card, with a button when the fix is in a Bot's settings or in Bots. The
 note comes from the server's own check, the same rules **Start** uses, and covers the Bot's profile
-too. **Settings › Bots** lists the three conditions and, under "Bots that can't start a chat", the
-Bots that can't start. A Bot whose profile pins a model Claude Code doesn't list now reads "Can't
+too. **Settings › Bots** lists Bots with chat launch problems under "Bots that can't start a chat".
+A Claude Code Bot whose profile pins a model Claude Code doesn't list now reads "Can't
 start chats: see Settings › Bots" in the Bots list, and **Switch to <model>** there changes the
 profile to the closest listed model when you click it, for every Bot on that profile. The app
 reads Claude Code's version when it starts, so after a Claude Code update the flag shows once the

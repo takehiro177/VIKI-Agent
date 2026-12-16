@@ -3,10 +3,24 @@
 See your agent profiles, what they're running, the Skills and tools available, and how much context a chat has left.
 
 ## Bots and capabilities
-Open **Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) to create or edit a Bot's profile. **Team** shows the Bots in your vault. **Usage** shows how many tokens your Bots used: choose **Last 7 days**, **Last 30 days** or **Last 90 days**, then **Trace** or **Open** a conversation.
+Open **Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) to create or edit a Bot's profile. **Team** shows the Bots in your vault. **Usage** counts their Claude Code calls. Choose **Last 7 days**, **Last 30 days** or **Last 90 days**, then **Trace** or **Open** a conversation.
 Open **Capabilities**, then choose **Subagents** or **Skills** to browse the native helpers available to your chats.
 The right sidebar shows running subagents for the loaded chat.
 Under **Subagents**, **Running work** lists chats open in VIKI, including idle ones. You can **Open** a chat while it syncs. Once it’s ready, **Close** ends the session and **Stop** interrupts a busy chat. Work shown as **Running elsewhere** is read-only.
+
+## Choose Claude Code or Codex for a Bot
+
+1. For Codex, open **Settings** › **Providers** › **Codex** and select **Sign in with ChatGPT**. Finish in your browser and check that the card says **Ready**.
+2. Open **Settings › Bots**. Under **Agent for new chats**, choose **Codex** or **Claude Code** beside the Bot. The same choice appears in **Bot settings** on the Bots page. It saves immediately for this Bot in this vault.
+3. Choose **New task thread** to try it. To change the main chat, open the ⋯ menu on the Bot's **Home** tab, choose **New conversation** and confirm. The old chat stays in **Task threads**.
+
+Existing chats keep their agent. Each fresh chat in a shared thread uses that Bot's current choice. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
+
+A new Codex Bot chat starts with **Full access** even if you changed the default for ordinary chats. The Bot can run commands, change files and use the network with your account's permissions without asking. Change permissions in the chat header before sending or between turns. Reopening a chat keeps its last choice.
+
+A Codex Bot uses the Codex default model. VIKI includes your saved instructions and team roster, skips memory recall and leaves out Claude Code settings and model connections. If the thread reports MCP servers, VIKI stops before sending. For MCP tools, select Claude Code and start a new chat.
+
+**Use this role in Codex** opens a separate ordinary chat with the saved role in an editable draft. Check its permissions before sending. The Bot keeps its current agent.
 
 ## Profiles
 A profile configures a Bot's identity, instructions and runtime. In a saved profile, **Use as Bot** adds it to the active vault, while **Open Bot** returns to its existing Bot. Changes apply to future chats and routine runs; existing chats keep the revision they were prepared with.
@@ -18,15 +32,14 @@ Once a profile is running, watch it in the right sidebar: **Working** while it r
 
 On the Bots page, in **Bot settings**, **Choose icon** opens the emblem gallery. Choose **Automatic** or an emblem, then select **Use icon**; this saves right away. **Bot color** offers eight colors and also saves right away. Both apply to every Bot on that profile. An uploaded picture stays in the profile draft until **Save revision**. **Reset** clears the custom emblem immediately and stages picture removal; save the revision to finish removing the picture.
 
-Under **Model and permissions**, **Model** lists Claude Code's available models. **App default** uses the app's native model choice, or Claude Code's default when the app default is a connection. In Bot settings, **Your connections** lists saved connections; a Bot that pins one uses it for its chats, task threads and Bot-thread turns, and the endpoint can receive what those chats send, including prompts, attachments, earlier replies, the Bot's instructions and rules, its recalled memory records, the instruction files Claude Code loads and files read. Routine runs use the native default, and a chat on that profile in Agents is refused. A Bot thread can chain up to 24 turns per message. A saved model that is no longer listed stays visible as unavailable. **Effort** offers **Low**, **Medium**, **High**, **Extra high** and **Maximum**. **Permission mode** offers **Use my default** or **Plan first**.
+For Claude Code, **Model and permissions** lists available models. **App default** uses the app's native model choice, or Claude Code's default when the app default is a connection. **Your connections** lists saved connections. Pinning one routes the Bot's Claude Code chats, task threads and Bot-thread turns through it. The endpoint can receive prompts, attachments, earlier replies, the Bot's instructions and rules, its recalled memory records, the instruction files Claude Code loads and files read. Routine runs use the native default, and a chat on that profile in Agents is refused. A Bot thread can chain up to 24 turns per message. A saved model that is no longer listed stays visible as unavailable. **Effort** offers **Low**, **Medium**, **High**, **Extra high** and **Maximum**. **Permission mode** offers **Use my default** or **Plan first**.
 
 The **Cannot apply in a chat** section appears only when one or more of six groups has a value: context items, native assets, required tools, denied tools, memory or limits. **Clear** restores one group to its default; **Clear all** resets all six. Save the revision to keep these edits. In Agents › Profiles, **Try it in a chat** lists any launch blockers with a plain explanation. Save first, select an active vault, and resolve those blockers; if Claude Code or a saved transcript is unavailable, the message explains how to continue.
 
-With Codex enabled, **Use this role in Codex** in Bot settings opens the saved role in an editable
-Codex chat. Review the message before sending. Bot tasks, tools and memory stay with Claude Code.
-
 ## Bot memory and learning
-Bots keep no Claude Code auto memory: each Bot chat, task thread, Bot-thread turn and routine run starts with `autoMemoryEnabled` off. What a Bot knows comes from memory records you approved, which VIKI Agent adds after its memory rule, Bot rules and team block as `<profile>`, `<facts>` and `<lessons>` blocks. A note that says `status: approved` is not enough.
+You can view existing Bot memory with either agent. To draft a request to change memory files, use a Claude Code chat.
+
+These controls apply to Claude Code. Each Bot chat, task thread, Bot-thread turn and routine run starts with `autoMemoryEnabled` off. VIKI adds memory records you approved after its memory rule, Bot rules and team block as `<profile>`, `<facts>` and `<lessons>` blocks. A note that says `status: approved` is not enough.
 
 Open a saved vault and go to **Bots** to review the team's proposed lessons and facts. The list shows the evidence and the source card when available. **Apply all** approves each listed addition with an **Apply** button, one at a time. Use **Open Learning** to review corrections and retirements.
 
@@ -55,7 +68,7 @@ back on or choose another folder. The Bot memory view shows the requested folder
 check Claude Code's effective memory settings.
 
 ## Bot chats and task threads
-Open a Bot's **Open conversation** for its main chat, or **New task thread** for a separate topic. A new thread uses the current profile without copying other chats; it recalls the same approved memory records. Opening either sends no message.
+Choose **Open conversation** for the main chat or **New task thread** for a separate topic. A new thread uses the current profile and agent without copying other chats. Opening either sends no message.
 The Bot's **Task threads** list includes other interactive chats with the same profile in the same vault, up to 50, newest by creation time. Routine runs and the turns of a shared Bot thread are separate.
 A new Bot chat or task thread opens with the Bot's icon in place of the VIKI AGENT mark. Its header shows the Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was prepared with.
 In a Bot chat the right sidebar shows **Needs you** first; its **Home** tab starts with the Bot's header (**Memory**, **Settings** and a **⋯** menu), then **Usage** and **Lessons waiting for you**, then the Bot's Kanban cards by state (a working card shows its worktree, a closed card how it ended; **Needs you** and **In progress** open, **Planned** and **Closed** folded, five rows then **Show N more**), which you answer in place, then **Automations**: the Bot's routines with **Run now**, and the latest run with **Open latest run chat**. The Kanban icon in the left sidebar shows how many cards wait for you. The Bots themselves are in the left sidebar's **Bots** section.
@@ -76,7 +89,7 @@ A vault `SKILL.md` note is just a note — it installs nothing on its own.
 In **Bot settings** on the Bots page, then **MCP servers**, switch the servers from your Claude Code on or off for that Bot, and add servers that only that Bot uses. A change counts from the Bot's next tool call. The profile form in **Bot settings** shows the profile's servers read-only.
 
 ## Claude account for a Bot
-With more than one Claude account set up, **Claude account** in **Bot settings** picks the account a Bot's new chats run on. Its choice comes before its project's.
+With more than one Claude account set up, **Claude account** in **Bot settings** picks the account a Bot's new Claude Code chats run on. Its choice comes before its project's.
 
 ## Capabilities
 Open **Capabilities** in the left sidebar to explore **Skills**, **Subagents**, **Tools** and **Plugins** for your next session.

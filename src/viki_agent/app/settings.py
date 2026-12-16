@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import time
 import unicodedata
 import uuid
@@ -33,6 +34,7 @@ from viki_agent.voice.voicebox_http import DEFAULT_URL, MODEL_SIZES, loopback
 
 MAX_DOCUMENT_BYTES = 65536  # matches storage._SETTINGS_SCHEMA's `document` CHECK upper bound
 MAX_CHAT_WORKSPACES = 3  # chat.workspace_ids: ADR-050's cap on projects shared with vault chats
+MAX_CODEX_BOTS = 128
 MAX_AUTO_PROJECTS = 32  # bots.auto_projects: code folders whose Bots may work on their own
 MAX_MANUAL_VAULTS = 32  # bots.manual_vaults: vaults whose Bots don't work on their own
 MAX_CLAUDE_ACCOUNTS = 8  # chat.claude_accounts: the Claude homes the user adds besides the default
@@ -453,6 +455,8 @@ KEYS: Mapping[str, SettingSpec] = {
     "layout.launcher_panel": _spec(
         "layout.launcher_panel", "string", None, "", "now", False, max_len=9
     ),
+    # Vault-specific Bot ids whose next interactive chat starts with Codex.
+    "bots.codex": _spec("bots.codex", "string", None, "[]", "next_session", True, max_len=5120),
     # Profile id -> Bot colour; personal, machine-local ids.
     "bots.hues": _spec("bots.hues", "string", None, "{}", "now", True, max_len=4096),
     # Profile id -> Bot emblem; personal, machine-local ids.
@@ -713,6 +717,16 @@ def _workspace_id_list(text: str, cap: int = MAX_CHAT_WORKSPACES) -> str:
     if len(set(parsed)) != len(parsed):
         raise _FieldError("not_allowed")
     return json.dumps(sorted(parsed), separators=(",", ":"))
+
+
+def codex_bots(value: object) -> frozenset[str] | None:
+    """A damaged agent selection must not silently route the next chat to Claude."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return frozenset(json.loads(_workspace_id_list(value, MAX_CODEX_BOTS)))
+    except _FieldError:
+        return None
 
 
 def auto_project_ids(value: object) -> frozenset[str]:
@@ -1024,6 +1038,8 @@ def _validate_change(key: str, value: object) -> object | None:
             return json.dumps(parsed, sort_keys=True, separators=(",", ":"))
         if key == "chat.workspace_ids":
             return _workspace_id_list(normalized)
+        if key == "bots.codex":
+            return _workspace_id_list(normalized, MAX_CODEX_BOTS)
         if key == "bots.auto_projects":
             return _workspace_id_list(normalized, MAX_AUTO_PROJECTS)
         if key == "bots.manual_vaults":
@@ -1061,6 +1077,8 @@ def _stored_value(key: str, raw: object) -> object | None:
             return _NEVER_SEND_UNREADABLE
         if key == "bots.manual_vaults":
             return _MANUAL_VAULTS_UNREADABLE
+        if key == "bots.codex":
+            return "!unreadable"
         return None  # a value the current schema cannot use is treated as not set, never a crash
 
 
@@ -1068,6 +1086,25 @@ def _override(values: Mapping[str, object] | None, key: str) -> object | None:
     if values is None or key not in values:
         return None
     return _stored_value(key, values[key])
+
+
+def forget_codex_bots(connection: sqlite3.Connection, bot_ids: set[str], now: str) -> None:
+    """Clear stale Bot choices in the caller's transaction, keeping patch receipts."""
+    values, read_only, _reason = _parse_row(SessionStore._get_settings(connection))
+    if read_only or values is None:
+        raise SettingsError("read_only")
+    if "bots.codex" not in values:
+        return
+    selected = codex_bots(_override(values, "bots.codex"))
+    if selected is None:
+        raise SettingsError("invalid_settings")
+    if selected.isdisjoint(bot_ids):
+        return
+    values["bots.codex"] = json.dumps(sorted(selected - bot_ids), separators=(",", ":"))
+    connection.execute(
+        "UPDATE settings SET revision=revision+1,document=?,updated_at=? WHERE scope='app'",
+        (_serialize(values), now),
+    )
 
 
 def _codex_mode(values: Mapping[str, object] | None, *, read_only: bool) -> str:

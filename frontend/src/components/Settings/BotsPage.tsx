@@ -4,6 +4,7 @@ import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { BotLaunch, BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import type { ProfileApi } from "../../clients/profiles/profileApi";
 import { t, tf } from "../../i18n/t";
+import { BotAgentHint, BotAgentSelect, type BotAgents } from "../Bots/BotAgent";
 import { botName } from "../Bots/team";
 import { useBotRows } from "../Bots/useBotRows";
 import { Loading } from "../Loading/Loading";
@@ -12,6 +13,7 @@ import "./Settings.css";
 import { TeamTextCard } from "./TeamTextCard";
 
 export interface BotsPageProps {
+  agents?: BotAgents | null;
   botsApi: Pick<BotsApi, "list"> | null;
   profileApi?: Pick<ProfileApi, "get" | "revise"> | null;
   vaultId: string | null;
@@ -22,11 +24,13 @@ export interface BotsPageProps {
   vaultAuto?: boolean;
   /** Without it there is no Open Vault settings button. */
   onOpenVault?(): void;
+  onManageBots?(): void;
   /** Without it the Team text card has no Compare button. */
   onOpenProfile?(profileId: string): void;
 }
 
 export function BotsPage({
+  agents,
   botsApi,
   profileApi,
   vaultId,
@@ -35,9 +39,10 @@ export function BotsPage({
   onOpenProject,
   vaultAuto = false,
   onOpenVault,
+  onManageBots,
   onOpenProfile,
 }: BotsPageProps) {
-  const rows = useBotRows(vaultId === null ? null : botsApi);
+  const rows = useBotRows(vaultId === null ? null : botsApi, agents?.ids?.join(","));
   const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
   const [switched, setSwitched] = useState<ReadonlySet<string>>(new Set());
   const switching = useRef(false);
@@ -91,9 +96,58 @@ export function BotsPage({
     );
     const here = rows.bots.filter((bot) => bot.workspace_id === vaultId);
     const profiles = here.filter((bot) => bot.profile && !bot.profile.archived);
-    const stuck = here.flatMap((bot) => (bot.launch ? [{ bot, launch: bot.launch }] : []));
+    const stuck = here.flatMap((bot) =>
+      bot.launch && !(agents?.ids?.includes(bot.bot_id) && bot.launch.code !== "launch_blocked")
+        ? [{ bot, launch: bot.launch }]
+        : [],
+    );
     return (
       <>
+        {(agents || onOpenProfile) && profiles.length > 0 ? (
+          <div className="settings-card">
+            <div className="settings-card-head">
+              <h3 className="settings-card-title">
+                {agents ? "Agent for new chats" : "Bot profiles"}
+              </h3>
+            </div>
+            {agents && (
+              <BotAgentHint
+                agents={agents}
+                codex={profiles.some((bot) => agents.ids?.includes(bot.bot_id))}
+              />
+            )}
+            {profiles.map((bot) => (
+              <div className="settings-row" key={bot.bot_id}>
+                <div className="settings-row-label">
+                  <span>{botName(bot)}</span>
+                  {bot.profile?.identity.purpose ? (
+                    <p className="settings-row-desc">{bot.profile.identity.purpose}</p>
+                  ) : null}
+                </div>
+                <div className="settings-row-control bot-agent-actions">
+                  {agents && (
+                    <div className="bot-agent-field">
+                      <BotAgentSelect agents={agents} id={bot.bot_id} name={botName(bot)} />
+                      {agents.ids?.includes(bot.bot_id) && (
+                        <p className="settings-row-desc">Codex default model · Full access</p>
+                      )}
+                    </div>
+                  )}
+                  {onOpenProfile && (
+                    <button
+                      type="button"
+                      className="btn alt sm"
+                      aria-label={`Edit ${botName(bot)} profile`}
+                      onClick={() => onOpenProfile(bot.profile_id)}
+                    >
+                      Edit profile
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
         {stuck.length === 0 ? null : (
           <div className="settings-card">
             <div className="settings-card-head">
@@ -142,36 +196,17 @@ export function BotsPage({
             })}
           </div>
         )}
-        {onOpenProfile && profiles.length > 0 ? (
-          <div className="settings-card">
-            <div className="settings-card-head">
-              <h3 className="settings-card-title">Bot profiles</h3>
+        {!here.length &&
+          (onManageBots ? (
+            <div className="settings-card">
+              <p className="settings-note">Add a Bot to choose its chat agent.</p>
+              <button type="button" className="btn alt sm" onClick={onManageBots}>
+                Manage Bots
+              </button>
             </div>
-            {profiles.map((bot) => (
-              <div className="settings-row" key={bot.bot_id}>
-                <div className="settings-row-label">
-                  <span>{botName(bot)}</span>
-                  {bot.profile?.identity.purpose ? (
-                    <p className="settings-row-desc">{bot.profile.identity.purpose}</p>
-                  ) : null}
-                </div>
-                <div className="settings-row-control">
-                  <button
-                    type="button"
-                    className="btn alt sm"
-                    aria-label={`Edit ${botName(bot)} profile`}
-                    onClick={() => onOpenProfile(bot.profile_id)}
-                  >
-                    Edit profile
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {!here.length && !projects.length && (
-          <p className="settings-note">Add a Bot from the Bots menu in the sidebar.</p>
-        )}
+          ) : (
+            <p className="settings-note">Add a Bot from the Bots menu in the sidebar.</p>
+          ))}
         {profileApi ? (
           <TeamTextCard
             bots={here}

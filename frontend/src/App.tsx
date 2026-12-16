@@ -103,6 +103,7 @@ import { connectionName, isConnectionModel, runsOn } from "./components/AgentMar
 import { createAvatarUrls } from "./components/Avatar/avatarUrls";
 import { boundIdentity, createBoundIdentityCache } from "./components/Avatar/boundIdentity";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
+import { botUsesCodex, useBotAgents } from "./components/Bots/BotAgent";
 import { botErrorText } from "./components/Bots/BotChatActivity";
 import { BotChatBar } from "./components/Bots/BotChatBar";
 import { BotFace } from "./components/Bots/BotFace";
@@ -1810,38 +1811,40 @@ function SessionMediaComposer({
           }
         : {})}
       destinationLabel={destinationLabel(connections.labels)}
-      {...(codex
-        ? {
-            models: codex.models,
-            model: codex.model,
-            onModel: sessionId
-              ? (value) => {
-                  if (value) choice.pickModel(value);
-                }
-              : codex.onDraftModel,
-            effort: codex.effort,
-            modelEfforts: codex.efforts,
-            modelDefaultEffort: codex.defaultEffort,
-            onEffort: sessionId ? choice.pickEffort : codex.onDraftEffort,
-            modelNote: choice.note,
-            modelDisabledReason:
-              sessionId && !sessionView?.synced ? t("common.state.loading") : undefined,
-          }
-        : chip
+      {...(codex && profile
+        ? {}
+        : codex
           ? {
-              ...(!profile ? { models: chip.models } : {}),
-              model: chip.model,
-              effort: chip.effort,
-              onModel: sessionId ? choice.pickModel : (value) => prestart.hold("model", value),
-              onEffort: sessionId ? choice.pickEffort : (value) => prestart.hold("effort", value),
+              models: codex.models,
+              model: codex.model,
+              onModel: sessionId
+                ? (value) => {
+                    if (value) choice.pickModel(value);
+                  }
+                : codex.onDraftModel,
+              effort: codex.effort,
+              modelEfforts: codex.efforts,
+              modelDefaultEffort: codex.defaultEffort,
+              onEffort: sessionId ? choice.pickEffort : codex.onDraftEffort,
               modelNote: choice.note,
-              modelDisabledReason: modelReviewRequired
-                ? t("llm.reopen")
-                : sessionId && !sessionView?.synced
-                  ? t("common.state.loading")
-                  : undefined,
+              modelDisabledReason:
+                sessionId && !sessionView?.synced ? t("common.state.loading") : undefined,
             }
-          : {})}
+          : chip
+            ? {
+                ...(!profile ? { models: chip.models } : {}),
+                model: chip.model,
+                effort: chip.effort,
+                onModel: sessionId ? choice.pickModel : (value) => prestart.hold("model", value),
+                onEffort: sessionId ? choice.pickEffort : (value) => prestart.hold("effort", value),
+                modelNote: choice.note,
+                modelDisabledReason: modelReviewRequired
+                  ? t("llm.reopen")
+                  : sessionId && !sessionView?.synced
+                    ? t("common.state.loading")
+                    : undefined,
+              }
+            : {})}
     />
   );
 }
@@ -2328,6 +2331,17 @@ export function App({
     if (!hued) return hued;
     return {
       ...hued,
+      // Removing a Bot can update the agent selection in the same transaction.
+      remove: async (...args: Parameters<BotsApi["remove"]>) => {
+        const result = await hued.remove(...args);
+        await shellStore.refreshSettings();
+        return result;
+      },
+      reset: async (...args: Parameters<BotsApi["reset"]>) => {
+        const result = await hued.reset(...args);
+        await shellStore.refreshSettings();
+        return result;
+      },
       list: async (signal?: AbortSignal) => {
         const answer = await hued.list(signal);
         if (signal?.aborted) return answer;
@@ -2345,7 +2359,7 @@ export function App({
         return answer;
       },
     };
-  }, [botsClient, assignHue, markBotSession, noteCheckerVaults]);
+  }, [botsClient, assignHue, markBotSession, noteCheckerVaults, shellStore]);
   const [selectedBot, setSelectedBot] = useState<string | null>(() =>
     botsApi ? storedBot() : null,
   );
@@ -2826,12 +2840,14 @@ export function App({
         api: botsApi,
         profiles: profileApi,
         launch: profileLaunchApi,
+        usesCodex: (id) => botUsesCodex(shellStore.getSnapshot(), id),
         canRun: (workspaceId) => {
           const current = shellStore.getSnapshot();
           return (
             current.workspaces?.active_id === workspaceId &&
             commandFor("bots.open", current).enabled &&
-            commandFor("session.new", current).enabled
+            (commandFor("session.new", current).enabled ||
+              current.capabilities?.features.codex === true)
           );
         },
         onPrepared: (preview) => {
@@ -3271,9 +3287,19 @@ export function App({
   const codexAccount = useCodexProvider(
     codexEnabled ? codexProviderApi : undefined,
     (nav.view === "settings" && (nav.page === "providers" || nav.page === "chat")) ||
+      (((nav.view === "settings" && nav.page === "bots") ||
+        (nav.view === "bots" && botsSection === "profiles")) &&
+        shellSnapshot.settings?.effective["bots.codex"] !== "[]" &&
+        !!shellSnapshot.settings?.keys["bots.codex"]) ||
       (nav.view === "chat" &&
         (selectedCodex || (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex"))),
     codexAuthError,
+  );
+  const botAgents = useBotAgents(
+    shellStore,
+    shellSnapshot,
+    codexEnabled ? codexAccount : null,
+    () => navigate({ view: "settings", page: "providers" }),
   );
   // One list of saved connections for the marks and tooltips of every open chat; the Composer
   // keeps its own call for the chat in front. Read only while some chat runs on a connection.
@@ -3350,7 +3376,7 @@ export function App({
     profileLaunchApi.inspect(sessionId, controller.signal).then(
       (binding) => {
         if (controller.signal.aborted) return;
-        const botId = binding.bot_memory?.bot_id;
+        const botId = binding.runtime === "codex" ? undefined : binding.bot_memory?.bot_id;
         setGateBot(botId ? { sessionId, botId } : null);
       },
       () => {
@@ -3820,6 +3846,15 @@ export function App({
   for (const thread of botThreadSnapshot.threads) {
     for (const member of thread.members) if (member.sessionId) botChatIds.add(member.sessionId);
     for (const message of thread.messages) if (message.sessionId) botChatIds.add(message.sessionId);
+  }
+  // The Bot and its agent stay bound even after its settings change. Ordinary
+  // Codex chats can also have Full access, so permissions cannot identify a Bot.
+  function isCodexBot(id: string | null): boolean {
+    return (
+      id !== null &&
+      chatUsesCodex(id) &&
+      (botChatIds.has(id) || typeof bindings.get(id) === "object")
+    );
   }
   const unlisted = new Set(heldIds);
   const sidebarSessions = restSnapshot.sessions
@@ -5442,24 +5477,31 @@ export function App({
               }
             : {}),
           onOpenUrl: viki.actions.openUrl,
-          // Appends to this chat's unsent draft; refuses when a send or conflict holds the draft.
-          onDraftReplacement: async (request: string): Promise<boolean> => {
-            const sessionId = selectedId;
-            try {
-              await editors.ensure(sessionId);
-              if (selectionRef.current !== sessionId) return false;
-              const draft = editors.getSnapshot().editors[sessionId];
-              if ((draft?.status !== "saved" && draft?.status !== "saving") || draft.pendingCommand)
-                return false;
-              const text = `${draft.text}${draft.text ? "\n\n" : ""}${request}`;
-              // The cap holds for the draft the request joins, not the request alone.
-              if (!draftFits(text)) return false;
-              editors.edit(sessionId, text);
-              return true;
-            } catch {
-              return false;
-            }
-          },
+          ...(!selectedCodex
+            ? {
+                // Appends to this chat's unsent draft; refuses when a send or conflict holds the draft.
+                onDraftReplacement: async (request: string): Promise<boolean> => {
+                  const sessionId = selectedId;
+                  try {
+                    await editors.ensure(sessionId);
+                    if (selectionRef.current !== sessionId) return false;
+                    const draft = editors.getSnapshot().editors[sessionId];
+                    if (
+                      (draft?.status !== "saved" && draft?.status !== "saving") ||
+                      draft.pendingCommand
+                    )
+                      return false;
+                    const text = `${draft.text}${draft.text ? "\n\n" : ""}${request}`;
+                    // The cap holds for the draft the request joins, not the request alone.
+                    if (!draftFits(text)) return false;
+                    editors.edit(sessionId, text);
+                    return true;
+                  } catch {
+                    return false;
+                  }
+                },
+              }
+            : {}),
         }
       : undefined;
   const selectedVaultId = shellSnapshot.workspaces?.selected_id;
@@ -5634,7 +5676,7 @@ export function App({
   const chatBinding =
     chatKey === null
       ? undefined
-      : selectedId !== null && selectedCodex
+      : selectedId !== null && selectedCodex && !isCodexBot(selectedId)
         ? "unbound"
         : bindings.get(chatKey);
   // The chat column's own identity. With no profile client, no key, or an unbound key: the same
@@ -7417,7 +7459,13 @@ export function App({
   }
 
   function continueWithAgent(id: string, agent: ChatAgent): void {
-    if (selectionRef.current !== id || !codexWorkspaceReady || sendingKeys.current.has(id)) return;
+    if (
+      selectionRef.current !== id ||
+      !codexWorkspaceReady ||
+      sendingKeys.current.has(id) ||
+      isCodexBot(id)
+    )
+      return;
     const source = viki.store.getSnapshot().sessions[id];
     const cancel = agent === chatAgentOf(id);
     if (!source || (!cancel && switchBlocked(source, switchPlace(source)))) return;
@@ -7443,6 +7491,7 @@ export function App({
       !source ||
       !codexWorkspaceReady ||
       agent === chatAgentOf(id) ||
+      isCodexBot(id) ||
       (bindings.get(id) !== "unbound" && !chatUsesCodex(id))
     )
       return refused(t("chat.agent.wait"));
@@ -8493,6 +8542,8 @@ export function App({
       case "bots":
         return (
           <BotsPage
+            agents={botAgents}
+            onManageBots={() => showBot(null)}
             botsApi={botsAvailable ? (botsApi ?? null) : null}
             profileApi={profileApi ?? null}
             vaultId={activeVault?.kind === "vault" ? activeVault.workspace_id : null}
@@ -8625,6 +8676,7 @@ export function App({
         title={view === "bots" ? t("bots.config") : "Profiles"}
         api={profileApi}
         botSettings={view === "bots"}
+        agents={view === "bots" ? botAgents : null}
         {...(view === "bots" &&
         codexWorkspaceReady &&
         activeVault?.kind === "vault" &&
@@ -8821,7 +8873,7 @@ export function App({
     };
     if (!idle()) return wakeBusy(bot, threadText, ref);
     const tracked = Boolean(viki.store.getSnapshot().sessions[id]);
-    if (!tracked && (sessionsBlocked || liveIds.size >= maxLiveSessions)) return "failed";
+    if (!tracked && (newChatBlocked || liveIds.size >= maxLiveSessions)) return "failed";
     let answer: Awaited<ReturnType<BotsApi["chat"]>>;
     try {
       answer = await botsApi.chat(bot);
@@ -9431,7 +9483,7 @@ export function App({
       // "no vault" (`null`).
       workspaceId: teamVaultId,
       canStart: typeof teamVaultId === "string",
-      canSend: !sessionsBlocked && appSnapshot.status === "open",
+      canSend: !newChatBlocked && appSnapshot.status === "open",
       sendBlockedReason:
         appSnapshot.status === "open" ? readinessSentence() : t("bots.thread.disconnected"),
       sessions: appSnapshot.sessions,
@@ -10038,6 +10090,13 @@ export function App({
                         !isCurrent(openedNavigation)
                       )
                         return;
+                      if (preview.runtime === "codex") {
+                        setSendRefusals((current) => ({
+                          ...current,
+                          [preview.session_id]: t("bots.memory.claudeOnly"),
+                        }));
+                        return;
+                      }
                       if (!preview.bot_memory || preview.bot_memory.bot_id !== bot.bot_id) {
                         setSendRefusals((current) => ({
                           ...current,
@@ -12872,78 +12931,84 @@ export function App({
           />
         }
         connectors={
-          <ConnectorsTab
-            key={composerCodex ? selectedView?.mode : undefined}
-            codex={composerCodex && railThreadId === null}
-            onInsertSkill={selectedId && skillDraft(selectedId) ? insertSkill : undefined}
-            vaultSkills={vaultSkills}
-            manage={
-              mcpTrigger && railThreadId === null ? (
-                <button
-                  type="button"
-                  className="btn txt sm"
-                  onClick={() => {
-                    if (!mcpTrigger.isConnected) return;
-                    if (!layout.rightDocked) setDrawer(null);
-                    mcpTrigger.focus();
-                    mcpTrigger.click();
-                  }}
-                >
-                  MCP settings
-                </button>
-              ) : null
-            }
-            active={rightRailPanel === "connectors"}
-            subject={railSubject(
-              handoffAgent ? null : selectedId,
-              botHere?.botId ?? null,
-              railThreadId,
-            )}
-            inventoryApi={inventoryApi}
-            refreshKey={JSON.stringify([liveTurn, mcpRevision])}
-            {...(railThreadId !== null ? { thread: true } : {})}
-            {...(frontBotId && railThreadId === null
-              ? {
-                  bot: {
-                    off: readBotMcpOff(botMcpOffMap, frontBotId),
-                    ...(botsAvailable && !recovery && frontBotProfileId
-                      ? { onOpenSettings: () => openBotSettings(frontBotProfileId) }
-                      : {}),
-                  },
-                }
-              : {})}
-            skills={
-              nativeAssetsApi ? (
-                <>
-                  <SkillsSummary
-                    compact
-                    api={nativeAssetsApi}
-                    contextKey={activeWorkspaceId ?? "none"}
-                    {...(profileApi && !recovery ? { onOpen: openSkills } : {})}
-                    {...(railThreadId === null
-                      ? {
-                          activity: (
-                            <SkillActivity
-                              view={!handoffAgent && nav.view === "chat" ? selectedView : undefined}
-                            />
-                          ),
-                        }
-                      : {})}
-                  />
-                  {!profileApi ? <p>Profile client is not connected.</p> : null}
-                </>
-              ) : (
-                <RailSection title="Skills" className="skills-summary">
-                  <p>Skills catalog unavailable.</p>
-                  {railThreadId === null ? (
-                    <SkillActivity
-                      view={!handoffAgent && nav.view === "chat" ? selectedView : undefined}
+          isCodexBot(selectedId) && railThreadId === null ? (
+            <p className="settings-note">MCP servers are off for this Codex Bot chat.</p>
+          ) : (
+            <ConnectorsTab
+              key={composerCodex ? selectedView?.mode : undefined}
+              codex={composerCodex && railThreadId === null}
+              onInsertSkill={selectedId && skillDraft(selectedId) ? insertSkill : undefined}
+              vaultSkills={vaultSkills}
+              manage={
+                mcpTrigger && railThreadId === null ? (
+                  <button
+                    type="button"
+                    className="btn txt sm"
+                    onClick={() => {
+                      if (!mcpTrigger.isConnected) return;
+                      if (!layout.rightDocked) setDrawer(null);
+                      mcpTrigger.focus();
+                      mcpTrigger.click();
+                    }}
+                  >
+                    MCP settings
+                  </button>
+                ) : null
+              }
+              active={rightRailPanel === "connectors"}
+              subject={railSubject(
+                handoffAgent ? null : selectedId,
+                botHere?.botId ?? null,
+                railThreadId,
+              )}
+              inventoryApi={inventoryApi}
+              refreshKey={JSON.stringify([liveTurn, mcpRevision])}
+              {...(railThreadId !== null ? { thread: true } : {})}
+              {...(frontBotId && railThreadId === null
+                ? {
+                    bot: {
+                      off: readBotMcpOff(botMcpOffMap, frontBotId),
+                      ...(botsAvailable && !recovery && frontBotProfileId
+                        ? { onOpenSettings: () => openBotSettings(frontBotProfileId) }
+                        : {}),
+                    },
+                  }
+                : {})}
+              skills={
+                nativeAssetsApi ? (
+                  <>
+                    <SkillsSummary
+                      compact
+                      api={nativeAssetsApi}
+                      contextKey={activeWorkspaceId ?? "none"}
+                      {...(profileApi && !recovery ? { onOpen: openSkills } : {})}
+                      {...(railThreadId === null
+                        ? {
+                            activity: (
+                              <SkillActivity
+                                view={
+                                  !handoffAgent && nav.view === "chat" ? selectedView : undefined
+                                }
+                              />
+                            ),
+                          }
+                        : {})}
                     />
-                  ) : null}
-                </RailSection>
-              )
-            }
-          />
+                    {!profileApi ? <p>Profile client is not connected.</p> : null}
+                  </>
+                ) : (
+                  <RailSection title="Skills" className="skills-summary">
+                    <p>Skills catalog unavailable.</p>
+                    {railThreadId === null ? (
+                      <SkillActivity
+                        view={!handoffAgent && nav.view === "chat" ? selectedView : undefined}
+                      />
+                    ) : null}
+                  </RailSection>
+                )
+              }
+            />
+          )
         }
         files={
           <FilesTab
@@ -13365,9 +13430,10 @@ export function App({
         onShowRuns={showRuns}
         mode={mode}
         codex={codex}
+        codexBot={!draft && isCodexBot(id)}
         confirmCurrentMode={firstModes.current.has(key)}
         modeLocked={
-          (!draft && binding !== undefined && binding !== "unbound") ||
+          (!draft && !codex && binding !== undefined && binding !== "unbound") ||
           (!draft && codex && (offline || running || modePending.has(key))) ||
           (id !== null && switching.has(id))
         }
@@ -13748,6 +13814,7 @@ export function App({
     // chat whose Claude Code version has recorded steer evidence; elsewhere the server answers
     // `turn_running` and the box keeps the draft with its note, so `steer` below no longer reads
     // `binding`.
+    const codexBot = !switchingTo && isCodexBot(id);
     const binding = bindings.has(editorKey)
       ? bindings.get(editorKey)
       : mintedRef.current.has(editorKey)
@@ -13791,6 +13858,7 @@ export function App({
     const draftAgentChoice = id === null && mintedRef.current.has(editorKey) && !forkArmed;
     const showAgentControl =
       (codexWorkspaceReady || (draftAgentChoice && codex)) &&
+      !codexBot &&
       (binding === "unbound" || (id !== null && chatUsesCodex(id))) &&
       !forkArmed &&
       (draftAgentChoice || (id !== null && selectedView?.synced && !selectedView.closed));
@@ -13848,7 +13916,7 @@ export function App({
             }}
           />
         )}
-        {CHAT_CAPABILITIES[agent].profiles &&
+        {(CHAT_CAPABILITIES[agent].profiles || codexBot) &&
         !switchingTo &&
         focused &&
         profileLaunchApi &&
@@ -13988,7 +14056,7 @@ export function App({
           sessionId={switchingTo ? null : selectedId}
           preferenceKey={preferenceKey}
           sessionView={switchingTo ? undefined : selectedView}
-          binding={switchingTo ? "unbound" : binding}
+          binding={switchingTo ? "unbound" : codexBot ? null : binding}
           newChat={Boolean(switchingTo) || mintedRef.current.has(editorKey)}
           prefsApi={sessionPrefsApi}
           modelCatalog={prestartModels}
@@ -14131,7 +14199,7 @@ export function App({
                 excerptWorkspaceId: activeWorkspaceId,
               }
             : {})}
-          {...(inventoryApi
+          {...(inventoryApi && !codexBot
             ? {
                 mcpControl: (
                   <McpServersButton
