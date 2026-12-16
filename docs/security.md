@@ -396,7 +396,7 @@ vault files with your account permissions, even when a chat is in Plan mode.
 - **Only this window:** a terminal's messages travel only over this window's own authenticated
   connection, not a separate web address a chat could call, and a chat's own `viki-agent` command
   has no terminal operation: a chat cannot start a terminal or type into one. A start names only
-  **Shell** or one id from the fixed list, a workspace id and an optional project worktree id.
+  **Shell** or one id from the fixed list, a vault or project id and an optional worktree id.
   The server resolves the folder and program itself.
 - **What starts:** your shell, or the program of one agent on the fixed list, found on VIKI
   Agent's own PATH, started with no added arguments. VIKI Agent installs nothing, writes nothing

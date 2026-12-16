@@ -85,7 +85,7 @@ model server before connecting it. Direct connection keys are encrypted on this 
 - **List models:** queries available IDs without generating a reply.
 - **Test connection** checks a text reply. Your provider may charge for test requests.
 - **Test tool calling** checks a simulated call and follow-up with up to two synthetic
-  requests. It runs no tools and sends no workspace files.
+  requests. It runs no tools and sends no files from your vault or projects.
 
 Select **Save connection**, then **Use for new chats**, or choose the saved connection from a
 new chat's model menu. Saved direct connections appear in the model menu alongside Magpie
