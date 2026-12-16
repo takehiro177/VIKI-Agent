@@ -100,7 +100,7 @@ export const catalog = defineCatalog({
       "Saved sends were reset. Reload saved threads to continue. Reloading clears unsent messages and attachments.",
     "bots.thread.remove": "Remove thread",
     "bots.thread.removeHelp":
-      "Only the thread is removed. The Bots' chats and their Claude Code transcripts stay.",
+      "Only the thread is removed. The Bots' chats and their transcripts stay.",
     "bots.thread.list": "Threads",
     "bots.thread.loading": "Loading saved threads…",
     "bots.thread.loadingBots": "Loading Bots…",
@@ -167,7 +167,7 @@ export const catalog = defineCatalog({
     "bots.threads.new": "New task thread",
     "bots.threads.help": "Start a focused task with this Bot. Its main chat stays available.",
     "bots.threads.context":
-      "A new thread uses the current profile without copying other chats. Provider memory still follows Claude Code.",
+      "A new thread uses the current profile and agent without copying other chats.",
     "bots.threads.empty": "No other chats with this profile in this vault yet.",
     "bots.threads.shared":
       "Includes other interactive chats using this profile in this vault. Routine runs are separate.",

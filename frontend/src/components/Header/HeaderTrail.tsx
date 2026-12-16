@@ -58,6 +58,7 @@ export function HeaderTrail({
   confirmCurrentMode = false,
   onMode,
   codex = false,
+  codexBot = false,
   tools,
   children,
 }: {
@@ -68,6 +69,7 @@ export function HeaderTrail({
   confirmCurrentMode?: boolean;
   onMode?: (mode: ModeChoice) => void;
   codex?: boolean;
+  codexBot?: boolean;
   tools?: ToolsToggle;
   children?: ReactNode;
 }): ReactElement {
@@ -105,6 +107,7 @@ export function HeaderTrail({
           {running === 1 ? "1 subagent running" : `${running} subagents running`}
         </button>
       ) : null}
+      {codex && codexBot && <span className="bot-mode">Codex</span>}
       {mode && onMode ? (
         <Dropdown.Root open={open} onOpenChange={setOpen}>
           <Dropdown.Trigger
@@ -125,6 +128,7 @@ export function HeaderTrail({
               side="bottom"
               align="end"
               sideOffset={6}
+              collisionPadding={8}
             >
               <Dropdown.Label className="lbl">Mode</Dropdown.Label>
               {items.map((item) => (

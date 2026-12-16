@@ -12,7 +12,7 @@ a model key does not grant permission to act.
 3. Open the [Decision guide](decision-engine.md) to set what VIKI watches, what it may share,
    and what work it may start. In the app, **Decision** is the icon in the left sidebar's row.
 
-For the relationship between profiles, Bots, routines and Claude Code, start with
+For the relationship between profiles, Bots, routines and chat agents, start with
 [How VIKI Agent works](concepts.md#how-profiles-bots-and-routines-fit-together). For common
 workflow questions, see:
 

@@ -2383,13 +2383,20 @@ class SessionStore:
                 != 1
             ):
                 raise StateError("conflict")
+            # A Codex Bot first has a resumable native source at this exact commit.
+            connection.execute(
+                "UPDATE session_profile_bindings SET native_started=1 "
+                "WHERE session_id=? AND runtime='codex'",
+                (session_id,),
+            )
 
     def session_origin(self, session_id: str) -> Literal["app", "profile"] | None:
         """Return the durable session kind, refusing a missing or stray profile binding."""
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT s.origin,b.session_id FROM sessions s "
+                "SELECT s.origin,b.session_id,b.runtime,c.session_id FROM sessions s "
                 "LEFT JOIN session_profile_bindings b ON b.session_id=s.session_id "
+                "LEFT JOIN codex_sessions c ON c.session_id=s.session_id "
                 "WHERE s.session_id=?",
                 (session_id,),
             ).fetchone()
@@ -2399,7 +2406,9 @@ class SessionStore:
                 ).fetchone():
                     raise StateError("corrupt")
                 return None
-        origin, binding = row
+        origin, binding, runtime, codex = row
+        if binding is not None and ((runtime == "codex") != (codex is not None)):
+            raise StateError("corrupt")
         if origin not in {"app", "profile"} or ((origin == "profile") != (binding is not None)):
             raise StateError("corrupt")
         return origin
@@ -2428,6 +2437,13 @@ class SessionStore:
         changed: Callable[[SessionRecord | None], SessionRecord],
     ) -> SessionRecord:
         with self._connection(write=True) as connection:
+            # A profile can commit between a window's last ownership check and
+            # Claude draft registration. Keep the Codex Bot binding immutable.
+            if connection.execute(
+                "SELECT 1 FROM session_profile_bindings WHERE session_id=? AND runtime='codex'",
+                (session_id,),
+            ).fetchone():
+                raise StateError("conflict")
             record = changed(self._get(connection, session_id))
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?) "

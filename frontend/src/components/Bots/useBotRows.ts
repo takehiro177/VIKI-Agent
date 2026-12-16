@@ -8,10 +8,14 @@ export type BotRowsState =
   | { state: "ready"; bots: BotRow[]; projects?: BotProject[] }
   | { state: "error" };
 
-export function useBotRows(api: Pick<BotsApi, "list"> | null | undefined): BotRowsState {
+export function useBotRows(
+  api: Pick<BotsApi, "list"> | null | undefined,
+  refreshKey?: string,
+): BotRowsState {
   const [result, setResult] = useState<{ api: Pick<BotsApi, "list">; value: BotRowsState } | null>(
     null,
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh launch diagnostics after a settings change
   useEffect(() => {
     if (!api) return;
     const controller = new AbortController();
@@ -32,7 +36,7 @@ export function useBotRows(api: Pick<BotsApi, "list"> | null | undefined): BotRo
       },
     );
     return () => controller.abort();
-  }, [api]);
+  }, [api, refreshKey]);
   if (!api) return { state: "unavailable" };
   return result?.api === api ? result.value : { state: "loading" };
 }

@@ -19,7 +19,7 @@ completes in Claude Code's flow. VIKI does not open Claude Code's credential fil
 copy of your sign-in. Its billing check reads Claude Code's settings files and keeps only the
 names of settings that would bill another account.
 
-Chats VIKI starts on its own, routines and Bot threads run Claude Code. They count against your
+Routines and Kanban card runs use Claude Code. They count against your
 plan or bill the account your Claude Code uses. Anthropic's
 [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says the
 advertised usage limits for Pro, Max and Ultra plans "assume ordinary, individual usage of
@@ -38,11 +38,11 @@ in your browser. Codex manages that sign-in and its chat history in a private pr
 VIKI Agent's data folder. Reopening a Codex chat uses its existing thread.
 
 Codex sends the conversation and the results of its tools to the provider it signs in to.
-On start and resume, VIKI asks Codex to check the working folder's applicable `AGENTS.md`
+In ordinary chats, VIKI asks Codex to check the working folder's applicable `AGENTS.md`
 instructions and keeps local Codex project configuration untrusted.
 If signing in again fails, VIKI shows a sign-in error. **Ready** can still refer to the previous account.
 
-**Full access** is the default for new Codex chats. This includes protected and read-only
+**Full access** is the default for new Codex chats, including Bot chats. This includes protected and read-only
 vaults, chats without a folder, projects and worktrees. Commands can access the network,
 local services and files outside the selected folders with your account's permissions.
 Codex can make changes without an approval prompt. VIKI's vault policy and recovery journal
@@ -1582,15 +1582,21 @@ setup.
 
 ## Bots and routine results
 
-A Bot is built from an agent profile and has its own reopenable Claude Code conversation.
+A Bot has its own reopenable conversation with [the agent you choose](bots.md#choose-an-agent-for-a-bot).
 
-- **Bot conversation:** it keeps the profile revision and model it was prepared with.
-- **Routine runs:** each routine run uses a fresh chat with the current profile.
-- **Reading:** reading Bots or opening a Bot's conversation sends no message.
+- A Bot chat keeps its original profile revision and agent. Opening the chat sends no message.
+- Each routine run starts a fresh Claude Code chat with the current profile. Kanban card runs
+  also use Claude Code.
+- Codex Bot chats send the Bot's instructions and team roster to Codex. In shared threads,
+  handoffs can pass results to a Bot using a different provider. VIKI omits approved memory
+  records, sets the project instruction file budget to zero and checks for an empty MCP
+  server list before sending. New Codex Bot chats start with **Full access** regardless of
+  the default for ordinary chats. Codex can change files and use the network without asking.
+  To change permissions for one chat, use its header before sending or between turns.
 
 ### Bot memory
 
-Bots keep no Claude Code auto memory: every Bot chat, task thread, Bot-thread turn and routine run
+In Claude Code, each Bot chat, task thread, Bot-thread turn and routine run
 starts with `autoMemoryEnabled` off in its private settings file. The same file names a per-Bot
 folder in `autoMemoryDirectory` (`bot-memory/<bot UUID>/` in an ordinary vault, otherwise
 `<data>/bot-memory/<workspace id>/<bot id>/` in VIKI Agent's data folder, outside the vault), which

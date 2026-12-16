@@ -2,9 +2,9 @@
 
 A Bot is a named specialist built from an agent profile. It has a reopenable conversation in
 a registered vault and shows the routines that use that profile and vault.
-Chats and runs use your Claude Code login, skills, hooks and permissions. In place of your vault's
-own instructions, a Bot gets its profile's instructions and VIKI Agent's Bot rules (see
-[What a Bot reads](#what-a-bot-reads)).
+Bots start with Claude Code. You can [choose Codex for a Bot](#choose-an-agent-for-a-bot)
+to work with **Full access** by default. Both agents receive the Bot's profile instructions
+and team information. Routines and Kanban card runs use Claude Code.
 
 ## Choose Chat, Chief or a specialist
 
@@ -19,7 +19,7 @@ to in a chat; it is an entry point to the team workflow.
 | A follow-up with one specialist | That Bot's **Open conversation** | “Explain the tradeoff in the research brief.” |
 | A repeatable job | A tested routine for the Bot's profile and vault | “Pick up Research's oldest todo card and work through its Done when checklist.” |
 
-How Chief handles a request:
+Use Claude Code for Chief when you want it to create a card.
 
 - **With Kanban installed:** Chief's starter instructions route requests into cards. Chief does
   not do the specialist's work.
@@ -163,8 +163,8 @@ in front.
 
 - **Open conversation:** on a seat, this reuses its profile or creates it from the seat's
   [starter](#seat-starters). It adds the seat's Bot to the vault and opens its conversation with
-  an empty message box: the profile's instructions and VIKI Agent's memory rule and Bot rules go
-  to Claude Code as its system prompt when the chat starts. It sends nothing and makes no
+  an empty message box. VIKI sends the profile's instructions to the chosen agent when the chat
+  starts. Opening the conversation sends nothing and makes no
   routine. Opening the seat again reuses both.
 - **Starter vaults:** a vault made with **Start with VIKI** gets the Bots for Chief, Ops,
   Research, Writer, Engineer, Desk and Checker as it is made. It reuses each seat's profile or
@@ -298,7 +298,8 @@ transcripts. The report covers up to 512 recent sessions in the active vault and
 totals when older sessions fall outside that limit.
 
 
-Open **Usage** on the Bots page to see token usage for the active vault's Bots. It counts every call from
+Open **Usage** on the Bots page to see token usage for the active vault's Bots. The report
+and **Recorded tokens** cover Claude Code calls only. They exclude Codex turns. Calls come from
 a Bot's main chat, task threads, Bot thread turns and routine runs, and the subagents each one
 calls, on whichever model connection carried it. A model connection that uses Chat Completions
 or Responses reports input and output tokens only, so its calls show no cache reads or writes.
@@ -325,9 +326,8 @@ A Bot pairs a profile with a registered, persistent vault.
    that profile and a registered, persistent vault, then select **Create Bot**. If you
    have no profiles, **Create profile** opens Bot settings; choose **Team** after saving.
 3. Select the Bot and choose **Open conversation** to go directly to its chat.
-4. Type your request and send it. The profile instructions and VIKI Agent's memory rule and Bot
-   rules go to Claude Code as its system prompt, so you don't send them. Creating or opening a
-   Bot does not send a message for you.
+4. Type your request and send it. VIKI includes the Bot's instructions automatically.
+   Creating or opening a Bot does not send a message for you.
 
 To change an existing profile, edit it in **Bot settings** on the Bots page, or select
 **Edit profile** in a Bot's details.
@@ -339,7 +339,7 @@ vault, select that vault and restart VIKI Agent before opening the conversation.
 - **Open Bot:** in a saved profile, returns to its existing Bot.
 - **New Bot:** choosing the same profile and vault there also opens the existing Bot.
 
-**Open conversation** returns to the same chat while its saved Claude Code transcript is
+**Open conversation** returns to the same chat while its saved transcript is
 available. To open an archived chat:
 
 1. Select the Bot on the Bots page. A dimmed chat in the left sidebar's **Bots** section opens it
@@ -349,6 +349,36 @@ available. To open an archived chat:
 
 If the transcript is missing, the app shows that state; use **New conversation** to continue in a
 fresh chat.
+
+### Choose an agent for a Bot
+
+1. To use Codex, open **Settings › Providers › Codex** and choose **Sign in with ChatGPT**.
+   Complete sign-in in your browser and check that the card says **Ready**.
+2. In **Settings › Bots**, find the Bot under **Agent for new chats** and select **Codex**
+   or **Claude Code**. You can also do this in **Bot settings** on the Bots page.
+   The choice saves immediately for this Bot in this vault.
+3. Choose **New task thread** for a separate topic. To replace the Bot's main chat, choose
+   **New conversation** from its **⋯** menu and confirm. The previous chat stays in **Task
+   threads**. **Open conversation** alone reopens the existing chat with its original agent.
+
+Each new chat in a shared Bot thread also uses that participant's current choice. Existing
+chats keep their agent and profile revision. Routines and Kanban card runs, including checks
+and fixes, continue to use Claude Code.
+
+New Codex Bot chats start with **Full access**, even if you chose a different default for
+ordinary chats. The Bot can run commands, use the network and change files anywhere your
+account can, without asking first. This includes protected and read-only vaults. To change
+permissions for this chat, select **Full access** in its header before sending or between
+turns. VIKI remembers that choice when you reopen the chat.
+
+A Codex Bot uses the app's Codex sign-in and the CLI's default model. It receives its saved
+instructions and team roster. VIKI skips approved memory recall, Claude accounts, model
+connections and MCP servers for these chats. If Codex reports any MCP servers for the thread,
+VIKI stops before sending your message.
+
+**Use this role in Codex** copies the saved name, purpose and instructions into a separate
+ordinary Codex chat. Review the draft and its permissions before sending. This leaves the
+Bot's agent unchanged.
 
 ## Profiles and conversations
 
@@ -364,13 +394,13 @@ no Bot chat or routine of its own. Which to use:
 - **Subagent:** for a delegated task.
 - **Skill:** for a repeatable procedure.
 
-A Bot uses a native Claude model by default. In Bot settings it can instead pin one of your saved
+A Bot running Claude Code uses a native Claude model by default. In Bot settings it can instead pin one of your saved
 model connections (see below); a chat started with **Try it in a chat** in Agents › Profiles, and inbox suggestions, use native models.
 
 How each place uses the profile:
 
 - **Roster:** shows the current profile's identity.
-- **A Bot's conversation:** keeps the profile revision and model it was prepared with. Editing
+- **A Bot's conversation:** keeps the profile revision and agent it was prepared with. Editing
   the profile does not update that conversation.
 - **Bot details:** show the current profile revision and the conversation's revision separately.
 - **Routines:** use the current profile when preparing each run.
@@ -435,17 +465,20 @@ Bot settings groups profile fields under **Identity**, **Instructions**, **Model
 revision**. Existing Bot conversations keep the revision they started with; a new conversation or
 routine run uses the current profile.
 
+The following controls apply to Claude Code. Choosing Codex hides the Claude Code settings
+and preserves them for future use.
+
 **Model** uses the Claude Code model list. **App default** follows the app's default model when it
 is a native Claude Code model; if the app default is a connection, the profile uses Claude Code's
 default. Bot settings also offers your saved model connections; a pinned connection does not
 follow later changes to the app's default model. A saved model missing from the current list
 remains visible and is marked unavailable.
 
-A Bot's main chat, its task threads and its turns in Bot threads use the pinned connection. Its
+A Bot's Claude Code chats, including task threads and turns in Bot threads, use the pinned connection. Its
 routine runs use the native default model, and the routine preview says so. A profile chat on that profile
 (**Try it in a chat** in Agents › Profiles) is refused; start the chat from its Bot.
-If the saved connection is removed or unreadable, the Bot refuses to start rather than fall back
-to **Claude Code sign-in**. The endpoint can receive the whole conversation, including prompts,
+If the saved connection is removed or unreadable, chats using that connection cannot start.
+The endpoint can receive the whole conversation, including prompts,
 attachments and earlier replies, plus the Bot's profile instructions, memory rule and Bot rules,
 the memory records it recalls, the instruction files and skills Claude Code loads, tool results, and code or
 files a chat reads. A Bot thread
@@ -462,12 +495,8 @@ shows its value; once launch readiness is evaluated, the section says whether it
 explains any blocker. **Clear** removes that group's values; **Clear all**
 restores the defaults for all six groups. These edits also need **Save revision**.
 
-With more than one Claude account set up, Bot settings also shows **Claude account**. A Bot's new chats run on
+With more than one Claude account set up, Bot settings also shows **Claude account**. A Bot's new Claude Code chats run on
 the account you pick there, and its choice comes before its project's.
-
-If Codex is enabled in this vault, **Use this role in Codex** opens a separate ordinary chat.
-Review the saved name, purpose and instructions in the composer before sending. The chat uses
-Codex's own model and permissions. Bot memory, tools, scheduling and task routing stay in Claude Code.
 
 In Agents › Profiles, **Try it in a chat** shows the saved model, effort and permission choice. It
 explains blockers such as an unavailable model or provider, an unresolved vault, or a setting
@@ -478,7 +507,7 @@ Bots, or starting a new chat if its transcript is missing.
 
 ### MCP servers for a Bot
 
-On the Bots page, **a Bot › Bot settings › MCP servers** decides which MCP servers that Bot may use.
+On the Bots page, **a Bot › Bot settings › MCP servers** decides which servers a Bot may use with Claude Code.
 It has two groups and one control to add a server (`BotMcpServers.tsx`). These choices are not part of **What
 it can use** and are not drafts: they are saved as you make them.
 
@@ -641,9 +670,8 @@ after its current step.
 
 - **In the thread:** your message shows with a caption naming the Bot, such as "Waiting for
   Checker to read this", until the Bot reads it. The Bot's reply continues under your message.
-- **Version:** the steer goes to that Bot's own chat, so it works only on Claude Code 2.1.281
-  or 2.1.332; on any other version, newer ones included, it is refused and your text goes back in the box
-  with a note.
+- **Steer** works in Codex and in Claude Code 2.1.281 or 2.1.332. On other Claude Code versions
+  the message goes back in the box with a note.
 - **Text only:** Steer takes text only. While files are in the box it is off, and the files go
   with your next message after the run.
 - **Between Bots:** Steer is off until the next Bot starts; nothing is queued.
@@ -756,8 +784,8 @@ Replies come from the source chat histories; group storage does not copy them.
   native history cannot distinguish an empty reply from a reply that was removed.
 
 Choose **Remove thread…** in the thread tab's menu to review a confirmation naming the thread. The
-thread and its unsent text and files are removed, and its tab closes; its Bots' chats and Claude
-Code transcripts stay. Cancel to keep the thread. The item is off, with its reason, while the
+thread and its unsent text and files are removed, and its tab closes. The Bots' chats and
+transcripts stay. Cancel to keep the thread. The item is off, with its reason, while the
 thread runs. If no thread remains, start one with **New shared thread**. Forgetting a referenced
 chat, unregistering its vault or resetting **Send history** in **Data** also removes the
 affected grouping.
@@ -790,7 +818,7 @@ are free. Otherwise the threads start in order. When one fails to start, the res
 and the message box keeps only the items that did not start; a full start empties the box, and
 text you typed in it meanwhile stays. A split keeps running when you open another chat.
 
-Other chats are not copied into it; it recalls the same approved memory records as the main chat.
+Each task thread starts without copies of other chats. Claude Code can recall approved memory records.
 
 **Task threads** lists up to 50 other interactive chats with the same profile in the same vault,
 newest by creation time. It includes earlier main chats and chats prepared from Bot settings.
@@ -873,8 +901,8 @@ Use a [shared Bot thread](#shared-bot-threads) for a shared conversation or the 
 above for tracked cards.
 
 While a Bot's reply is running in its own chat, press Enter or choose **Steer** to send your
-message right away: it reads it after its current step. **Steer** works only on Claude Code 2.1.281
-or 2.1.332; on any other version, newer ones included, the message stays in the box with a note.
+message right away. **Steer** works in Codex and in Claude Code 2.1.281 or 2.1.332.
+On other Claude Code versions the message stays in the box with a note.
 
 ## Bot worktrees
 
@@ -939,7 +967,7 @@ See [Security](security.md#bot-worktrees) for what a Bot can do through a Bot wo
 
 ## History, context and memory
 
-Saved history is the conversation Claude Code keeps on disk. The model's active context is
+Saved history is the conversation each agent keeps on disk. The model's active context is
 finite and can hold only part of a long conversation, together with instructions, loaded files,
 tool results and memory. Reopening saved history does not guarantee recall of every earlier
 detail.
@@ -953,7 +981,7 @@ and summarize a conversation as context fills; early details and instructions ma
 - **Requesting compaction:** if `/compact` appears among this chat's available slash commands,
   use it in the message box to request compaction with the focus you need.
 
-Profile instructions are stored with the profile. In a Bot chat, task thread, Bot-thread turn or
+Profile instructions are stored with the profile. In a Claude Code Bot chat, task thread, Bot-thread turn or
 routine run, they and, after them, VIKI Agent's memory rule, Bot rules and team block go to Claude Code as an
 addition to its system prompt each time the chat starts, resume included, not as a message.
 Compaction summarizes messages, not the system prompt. The chat keeps the profile revision it started with: start a new conversation to
@@ -963,9 +991,9 @@ continuing a long one.
 
 ### What a Bot reads
 
-A Bot's main chat, task threads, Bot-thread turns and routine runs start in its vault, at any
-policy, but they don't read the vault's own instructions. Each start's settings file asks Claude
-Code, through its `claudeMdExcludes` setting, to skip the vault's `CLAUDE.md`, `CLAUDE.local.md`
+A Bot's main chat, task threads, Bot-thread turns and routine runs start in its vault. For
+Codex, VIKI sets the project instruction file budget to zero on start and resume. For Claude
+Code, the `claudeMdExcludes` setting asks it to skip the vault's `CLAUDE.md`, `CLAUDE.local.md`
 and `AGENTS.md` files, in the vault's top folder and its subfolders, and the files of a
 `.claude/rules/` folder there. In their place, the Bot gets its profile's instructions and VIKI
 Agent's [memory rule, Bot rules and team block](#bot-memory) in its system prompt.
@@ -977,7 +1005,7 @@ vault's instructions.
 
 ### Bot memory
 
-Bots don't keep Claude Code's auto memory. Every Bot chat, task thread, Bot-thread turn and
+These memory settings apply to Claude Code. Each Claude Code Bot chat, task thread, Bot-thread turn and
 routine run starts with Claude Code's `autoMemoryEnabled` setting off, so the Bot neither reads
 nor writes memory files. What a Bot knows from earlier work comes from **memory records** you
 approved on this computer. In an ordinary vault, VIKI Agent saves new facts and lessons in the
@@ -1200,7 +1228,7 @@ Use **Clear** only after checking the chat.
 
 ### The write fence
 
-Every Bot chat, task thread, Bot-thread turn and routine run starts with a write fence: Claude
+Every Claude Code Bot chat, task thread, Bot-thread turn and routine run starts with a write fence: Claude
 Code asks VIKI Agent, through a `PreToolUse` hook, before its `Write`, `Edit`, `MultiEdit` and
 `NotebookEdit` tools run. The fence refuses a write into `memory/`, `bot-memory/` or the data
 folder's Bot memory area, and, in a marked chat, also into `system/memory/`, any `.claude`
@@ -1776,7 +1804,7 @@ Claude Code's permissions and the vault's permission rules decide what a seat ma
 instructions, VIKI Agent's Bot rules and the `/kanban` skill guide it.
 
 > [!IMPORTANT]
-> Every Bot runs on this computer with your Claude Code login and the vault's permission rules,
+> Kanban card runs use Claude Code on this computer with the vault's permission rules,
 > so a profile's instructions guide a seat but do not wall it off from another seat's notes.
 
 ### Set up card pickup for a seat

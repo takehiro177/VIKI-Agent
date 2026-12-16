@@ -6,7 +6,8 @@ VIKI Agent runs Claude Code or Codex in a local window for your notes and code. 
 
 Start a chat in a vault of Markdown notes, a trusted project or worktree, or without a
 folder. Choose your agent beside the message box. VIKI Agent uses the installed CLI for that
-agent. Bots and routines use Claude Code with their own profile instructions.
+agent. Choose Claude Code or Codex for each Bot in **Settings › Bots**. Routines
+and Kanban card runs use Claude Code.
 
 VIKI Agent opens in its own window or a Chromium app window. Change its assistant name with
 **Assistant name** in **Settings** › **General**.

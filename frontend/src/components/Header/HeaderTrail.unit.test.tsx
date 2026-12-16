@@ -346,3 +346,15 @@ describe("HeaderTrail.css", () => {
     );
   });
 });
+
+test("a Codex Bot keeps Codex permission choices while ordinary chats omit the Bot label", () => {
+  const onMode = vi.fn();
+  const { rerender } = render(<HeaderTrail codex codexBot mode="full_access" onMode={onMode} />);
+  expect(screen.getByText("Codex")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Mode: Full access. Change mode" }));
+  fireEvent.click(screen.getByText("Ask for approval"));
+  expect(onMode).toHaveBeenCalledWith("ask");
+  rerender(<HeaderTrail codex mode="full_access" onMode={onMode} />);
+  expect(screen.queryByText("Codex")).toBeNull();
+  expect(screen.getByRole("button", { name: "Mode: Full access. Change mode" })).toBeTruthy();
+});

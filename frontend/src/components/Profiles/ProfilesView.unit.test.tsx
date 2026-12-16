@@ -3130,6 +3130,40 @@ describe("ProfilesView MCP servers section", () => {
     await settleAll();
   }
 
+  it("shows the Bot's Codex binding, keeps profile fields and omits Claude-only controls", async () => {
+    const profiles = api();
+    const choose = vi.fn();
+    await show(profiles, {
+      initialSelectedId: A,
+      agents: {
+        ids: [BOT],
+        writable: true,
+        pending: null,
+        failed: null,
+        account: {
+          status: { state: "ready", models: [], login_pending: false },
+          busy: false,
+          error: null,
+          check: vi.fn(),
+          signIn: vi.fn(),
+          cancel: vi.fn(),
+        },
+        openProviders: vi.fn(),
+        choose,
+      },
+    });
+    const agent = screen.getByRole("combobox", { name: "Agent for Alpha" }) as HTMLSelectElement;
+    expect(agent.value).toBe("codex");
+    expect(screen.getByText("Codex default")).toBeTruthy();
+    expect(screen.getByText("Full access")).toBeTruthy();
+    expect(screen.getByText("Synthetic instructions")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Add a server" })).toBeNull();
+    expect(screen.queryByText(t("profiles.modelPermissions"))).toBeNull();
+    fireEvent.change(agent, { target: { value: "claude" } });
+    expect(choose).toHaveBeenCalledWith(BOT, false);
+    expect(profiles.revise).not.toHaveBeenCalled();
+  });
+
   async function add(text: string): Promise<void> {
     fireEvent.change(screen.getByRole("textbox", { name: "Add a server" }), {
       target: { value: text },

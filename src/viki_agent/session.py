@@ -108,7 +108,7 @@ from viki_agent.messaging.bot_fence import FenceResolver, WriteFence
 from viki_agent.profiles.profile_capabilities import steer_supported
 from viki_agent.protection import ProtectionError
 from viki_agent.session_temp import SessionTemp
-from viki_agent.state import MODEL_UNSPECIFIED, AppState, Prefs
+from viki_agent.state import CODEX_BOT_PREFS, MODEL_UNSPECIFIED, AppState, Prefs
 from viki_agent.storage import CodexSessionRow, StateError
 from viki_agent.turn_input import (
     MAX_TEXT_BYTES,
@@ -928,6 +928,9 @@ class SessionActor:
             try:
                 if self._launch_guard is None:
                     raise StartError("bad_request", "This profile session cannot be launched yet.")
+                if self.provider == "codex":
+                    # Claude preference validation would substitute the user's defaults.
+                    prefs = replace(CODEX_BOT_PREFS, mode=self.codex_mode)
                 await self._launch_guard(self.session_id, explicit_send, prefs)
                 if self._interrupt_revision != interrupt_revision:
                     return False
@@ -939,7 +942,9 @@ class SessionActor:
                     bot_memory = await self._bot_memory_resolver(self.session_id)
                     if self._interrupt_revision != interrupt_revision:
                         return False
-                if bot_memory is not None and self._bot_prompt_resolver is not None:
+                if (
+                    bot_memory is not None or self.provider == "codex"
+                ) and self._bot_prompt_resolver is not None:
                     bot_prompt = await self._bot_prompt_resolver(self.session_id)
                     if self._interrupt_revision != interrupt_revision:
                         return False
@@ -1304,8 +1309,10 @@ class SessionActor:
             return steer_turn is None or (self.busy and self._turn_id == steer_turn)
 
         def may_steer() -> bool:
-            return not self._profile or (
-                self.started is not None and steer_supported(self.started.cli_version)
+            return (
+                not self._profile
+                or self.provider == "codex"
+                or (self.started is not None and steer_supported(self.started.cli_version))
             )
 
         async with self._lock:
@@ -1709,6 +1716,8 @@ class SessionActor:
         """Commit the next Codex turn's choices before changing a live driver."""
         async with self._lock:
             self._guard(expected_generation, current)
+            if self._profile:
+                return "profile_locked"
             driver = self._driver
             native = driver if isinstance(driver, CodexDriver) and driver.alive else None
             models = native.models if native is not None else await read_models()
@@ -2471,12 +2480,13 @@ class SessionManager:
         folders: FolderResolver | None = None,
         mode: str = DEFAULT_CODEX_MODE,
         resolve_scope: Callable[[str], Awaitable[CodexScope]] | None = None,
+        profile: bool = False,
     ) -> SessionActor:
         """Attach a committed Codex binding with its own admitted root and driver."""
         session_id = binding["session_id"]
         actor = self._actors.get(session_id)
         if actor is not None:
-            if actor.provider != "codex":
+            if actor.provider != "codex" or actor._profile != profile:
                 raise StateError("conflict")
             return actor
 
@@ -2491,6 +2501,13 @@ class SessionManager:
             if cli is None:
                 raise StartError("bad_request", "Install Codex CLI and check Settings › Providers.")
             model, effort = self._state.store.codex_preferences(session_id)
+            if profile and (
+                not launch.append_system_prompt
+                or codex_actor.codex_mode not in CODEX_MODES
+                or model is not None
+                or effort is not None
+            ):
+                raise StartError("bad_request", "This Bot's Codex settings are unavailable.")
             pinned: CodexScope | None = None
 
             async def check_roots() -> tuple[Path, ...]:
@@ -2523,6 +2540,7 @@ class SessionManager:
                 save_thread=save_thread,
                 emit=emit,
                 mode=codex_actor.codex_mode,
+                **({"bot_prompt": launch.append_system_prompt} if profile else {}),
                 additional_roots=launch.add_dirs,
                 check_roots=check_roots,
             )
@@ -2550,6 +2568,10 @@ class SessionManager:
             provider="codex",
             codex_history_thread=binding["thread_id"],
             codex_mode=mode,
+            profile=profile,
+            launch_guard=self._guard_profile if profile else None,
+            initialized=self._initialized_profile if profile else None,
+            bot_prompt_resolver=self._resolve_bot_prompt if profile else None,
         )
         codex_actor._observer = self._observer
         self._actors[session_id] = codex_actor
@@ -2617,6 +2639,7 @@ class SessionManager:
                 isinstance(exc, StateError)
                 and exc.code
                 in (
+                    "conflict",
                     "model_defaults_unavailable",
                     "model_choice_required",
                     "model_preview_changed",

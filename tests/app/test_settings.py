@@ -2075,10 +2075,11 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
     keys = list(KEYS)
     start = keys.index("voice.speak_while_writing") + 1
     assert keys[start] == "decision.enabled"
-    assert keys[-11:] == [
+    assert keys[-12:] == [
         "decision.launcher_session",
         "layout.launcher",
         "layout.launcher_panel",
+        "bots.codex",
         "bots.hues",
         "bots.icons",
         "bots.mcp_off",
@@ -2522,6 +2523,23 @@ def test_bots_max_tasks_key_sits_after_auto_dream_with_its_bounds() -> None:
     spec = KEYS["bots.max_tasks"]
     assert (spec.kind, spec.allowed, spec.default) == ("number", None, 5)
     assert (spec.applies, spec.personal, spec.bounds) == ("now", False, (1, 10))
+
+
+def test_codex_bot_selection(tmp_path: Path) -> None:
+    from viki_agent.app.settings import codex_bots
+
+    service = _service(_store(tmp_path))
+    key = "bots.codex"
+    assert service.read().effective[key] == "[]"
+    assert KEYS[key].personal and KEYS[key].applies == "next_session"
+    ids = [ident(), ident()]
+    saved, _ = service.patch(ident(), 0, {key: json.dumps(ids)})
+    assert codex_bots(saved.effective[key]) == frozenset(ids)
+    assert json.loads(str(service.read().effective[key])) == sorted(ids)
+    for value in ["!", "{}", json.dumps(ids + ids), '["unknown"]']:
+        assert codex_bots(value) is None
+        with pytest.raises(SettingsError):
+            service.patch(ident(), 1, {key: value})
 
 
 def test_bots_auto_projects_key_sits_after_max_tasks() -> None:

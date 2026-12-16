@@ -15,7 +15,7 @@ Settings opens on these pages, in this order:
 - **Chat** — defaults for new chats, voice input and reading replies aloud.
 - **Providers** — Claude Code setup, Codex sign-in, Magpie routing and chat models.
 - **Vault** — your notes folder, the other vaults, and each vault's Claude account. A project's trust, sharing and Claude account are on its page in **Projects**.
-- **Bots** — Bot profiles, team instructions and project routing.
+- **Bots** — Choose Claude Code or Codex for each Bot's new chats. Edit profiles, review team instructions and check project routing.
 - **Instructions and Persona** — shows this vault's `AGENTS.md` and `CLAUDE.md` in full, with their paths. In an Ordinary vault you can edit either file here: **Save** replaces the file, and **Discard changes** goes back to the saved text. Each agent loads instructions according to its own rules when you start or reopen the chat. Bots use their profile instructions. If the file changed on disk after you opened it, saving stops, your edit stays and the version on disk is shown: select **Replace the version on disk** to save your edit over it, or **Discard changes** to use it. Text-direction marks, zero-width characters and other characters that draw nothing are written as their code, such as `<U+202E>`, with a warning, and the editor lists the lines that hold them; the file itself keeps them. A character the file can't hold, a control character or a broken one, stops **Save** and is selected in the text. A protected vault, or a file with control characters or line endings the editor can't keep (a lone CR, or a mix of kinds), is shown read-only. A missing file can't be edited here. The Persona form drafts a change to the Persona section in a new chat for Claude Code.
 - **Privacy and Storage** — folder paths in diagnostics.
 - **Diagnostics and About** — the app's version, where your data goes, and a diagnostics report.
@@ -82,7 +82,7 @@ or choose it under **Default model** on **Chat**. New Claude Code chats use that
 started by automation.
 Before starting a chat, its model menu also offers saved connections for that chat alone.
 Inbox suggestions and chats started with **Try it in a chat** in Agents › Profiles use Claude Code's native models. In
-**Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), a Bot can pin a saved connection for its chats, task threads and
+**Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), a Bot can pin a saved connection for its Claude Code chats, task threads and
 Bot-thread turns; its routine runs use the native default. The endpoint can receive the prompts, attachments, earlier
 replies, recalled Bot memory records, project instructions, skills, tool results and files a chat reads. Changing
 the default does not retarget saved chats or a Bot that pins a connection. When an existing terminal conversation has no saved VIKI model choice,
@@ -238,4 +238,4 @@ Claude Code does not read their `.mcp.json`. In chat-only mode, chats start in V
 folder: choose **All my folders** in the setup commands, or set a vault in
 **Vault**. A running chat keeps the servers it started with, so start a new chat after you change
 `.mcp.json`. The switches in a chat's **MCP servers** dialog are saved by Claude Code in its own
-`~/.claude.json`; VIKI Agent writes nothing there. A Bot's own servers, named `viki_…`, are added in **Bot settings** on the Bots page, then **MCP servers**, where you can also switch off servers from your Claude Code for that Bot. They run for that Bot's chats in any vault.
+`~/.claude.json`. VIKI Agent writes nothing there. A Bot's own servers, named `viki_…`, are added in **Bot settings** on the Bots page, then **MCP servers**, where you can also switch off servers from your Claude Code for that Bot. They run for that Bot's Claude Code chats in any vault.

@@ -66,8 +66,8 @@ backup do not touch them. Archived worktrees are kept as Git refs under `refs/vi
 
 ### Bot usage log
 
-The database also keeps a Bot usage log: each Bot chat's calls as token counts and ids, never
-message text. A capture runs at the end of each chat turn and before each usage dashboard or CLI
+The Bot usage log stores Claude Code calls as token counts and ids. It excludes message text
+and Codex calls. A capture runs at the end of each chat turn and before each usage dashboard or CLI
 read; closing VIKI Agent stops a running capture before its next write, and what it had not yet
 written is read again next time.
 

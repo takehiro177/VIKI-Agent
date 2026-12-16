@@ -18,6 +18,7 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     auto_project_ids,
+    codex_bots,
     vault_switched_off,
 )
 from viki_agent.conversations.drafts import (
@@ -30,6 +31,7 @@ from viki_agent.conversations.drafts import (
 )
 from viki_agent.domain import CARD_VAULT_POLICIES, ProviderReadiness, Workspace
 from viki_agent.drivers.base import StartFacts
+from viki_agent.drivers.codex import CODEX_MODES
 from viki_agent.llm.connections import PREFIX, ConnectionError, Connections
 from viki_agent.messaging import bot_memory_rule, bot_team
 from viki_agent.messaging.bot_memory import app_memory_directory, memory_ref, write_settings
@@ -61,7 +63,7 @@ from viki_agent.profiles.service import (
     _one,
     _revision,
 )
-from viki_agent.state import Prefs
+from viki_agent.state import CODEX_BOT_PREFS, Prefs
 from viki_agent.storage import MAX_SESSION_METADATA, StateError
 from viki_agent.turn_input import TurnInput
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
@@ -87,6 +89,13 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [_plain(item) for item in value]
     return value
+
+
+def _uses_codex(settings: EffectiveSettings, bot_id: str) -> bool:
+    selected = codex_bots(settings.effective["bots.codex"])
+    if selected is None:
+        raise ProfileError("settings_unavailable")
+    return bot_id in selected
 
 
 def _connection_refusal(error: ConnectionError) -> str:
@@ -230,6 +239,17 @@ class ProfileLaunchService:
             >= tuple(int(part) for part in PROVEN_VERSIONS[0].split("."))
         )
 
+    def _codex_catalog(self) -> dict[str, Any]:
+        # A fixed contract, checked at each driver start. No model or Claude capability
+        # observation, and no eviction of a saved menu from the bounded catalog store.
+        return self.catalogs.preview("codex", "bot-v1", "app-server", [], [])
+
+    def _bound_catalog(self, binding: dict[str, Any]) -> dict[str, Any] | None:
+        if binding["runtime"] == "codex":
+            catalog = self._codex_catalog()
+            return catalog if binding["capability_key"] == catalog["catalog_key"] else None
+        return self.catalogs.get(binding["capability_key"])
+
     def _evaluation(
         self,
         document: dict[str, Any],
@@ -246,6 +266,15 @@ class ProfileLaunchService:
             {item.name: _plain(getattr(field, item.name)) for item in dataclass_fields(field)}
             for field in evaluation.fields
         ]
+        if catalog is not None and catalog["provider"] == "codex":
+            # The shared profile retains its Claude runtime and app MCP servers for
+            # other sessions. Only the common restrictions apply to this Codex chat.
+            fields = [
+                field
+                for field in fields
+                if not field["field"].startswith("runtime.")
+                and field["field"] != "tools.mcp_configuration"
+            ]
         for field in fields:
             if (
                 field["field"] == "runtime.model"
@@ -313,7 +342,7 @@ class ProfileLaunchService:
             "policy": workspace.policy,
             "policy_revision": workspace.policy_revision,
             "settings_revision": settings_revision,
-            "runtime": document["runtime"]["provider"],
+            "runtime": catalog["provider"],
             "capability_key": catalog["catalog_key"],
             "adapter_version": catalog["adapter_version"],
             "native_version": catalog["native_version"],
@@ -407,42 +436,61 @@ class ProfileLaunchService:
                 ).fetchone()
                 if owner != (profile_id, workspace_id):
                     raise ProfileError("conflict")
-        connection_ref = isinstance(runtime["model"], str) and runtime["model"].startswith(PREFIX)
-        launch_document = document
-        if routine and connection_ref:
-            launch_document = {**document, "runtime": {**runtime, "model": None}}
-        mode = runtime["permission_mode"] or str(settings.effective["chat.default_mode"])
-        # A Bot's Kanban card task, check or fix run starts in auto mode while its project's
-        # Bots work on their own; the spec hash freezes it and validate_launch rechecks it.
-        if (
-            bot_id is not None
-            and not routine
-            and launch_origin == "interactive"
-            and runtime["permission_mode"] is None
-            and self._auto_card(session_id, bot_id, settings)
-        ):
-            mode = "auto"
-        prefs = Prefs(
-            mode=mode,
-            effort=runtime["effort"],
-            model=launch_document["runtime"]["model"]
-            or self.settings.native_chat_model(
-                cast(str | None, settings.effective["chat.default_model"])
-            ),
-        )
+            codex = (
+                bot_id is not None
+                and launch_origin == "interactive"
+                and not routine
+                and not connection.execute(
+                    "SELECT 1 FROM card_runs WHERE session_id=?", (session_id,)
+                ).fetchone()
+                and _uses_codex(settings, bot_id)
+            )
         workspace = self._workspace(workspace_id)
-        resolved_route = False
-        if connection_ref and bot_id is not None and not routine:
-            try:
-                self.connections.resolve(runtime["model"])
-            except ConnectionError:
-                pass  # _evaluation returns the specific, path-free refusal.
-            else:
-                resolved_route = True
-        if connection_ref and not routine and not resolved_route and not self.readiness().can_start:
-            evaluation = self._evaluation(launch_document, None, workspace, prefs, bot_id)
-            return {**evaluation, "profile_id": profile_id, "profile_revision": revision}
-        catalog = self._catalog(connection_route=True) if resolved_route else self._catalog()
+        if codex:
+            launch_document, prefs, catalog = document, CODEX_BOT_PREFS, self._codex_catalog()
+        else:
+            connection_ref = isinstance(runtime["model"], str) and runtime["model"].startswith(
+                PREFIX
+            )
+            launch_document = document
+            if routine and connection_ref:
+                launch_document = {**document, "runtime": {**runtime, "model": None}}
+            mode = runtime["permission_mode"] or str(settings.effective["chat.default_mode"])
+            # A Bot's Kanban card task, check or fix run starts in auto mode while its project's
+            # Bots work on their own; the spec hash freezes it and validate_launch rechecks it.
+            if (
+                bot_id is not None
+                and not routine
+                and launch_origin == "interactive"
+                and runtime["permission_mode"] is None
+                and self._auto_card(session_id, bot_id, settings)
+            ):
+                mode = "auto"
+            prefs = Prefs(
+                mode=mode,
+                effort=runtime["effort"],
+                model=launch_document["runtime"]["model"]
+                or self.settings.native_chat_model(
+                    cast(str | None, settings.effective["chat.default_model"])
+                ),
+            )
+            resolved_route = False
+            if connection_ref and bot_id is not None and not routine:
+                try:
+                    self.connections.resolve(runtime["model"])
+                except ConnectionError:
+                    pass  # _evaluation returns the specific, path-free refusal.
+                else:
+                    resolved_route = True
+            if (
+                connection_ref
+                and not routine
+                and not resolved_route
+                and not self.readiness().can_start
+            ):
+                evaluation = self._evaluation(launch_document, None, workspace, prefs, bot_id)
+                return {**evaluation, "profile_id": profile_id, "profile_revision": revision}
+            catalog = self._catalog(connection_route=True) if resolved_route else self._catalog()
         evaluation = self._evaluation(launch_document, catalog, workspace, prefs, bot_id)
         if not evaluation["launchable"]:
             return {**evaluation, "profile_id": profile_id, "profile_revision": revision}
@@ -509,10 +557,13 @@ class ProfileLaunchService:
                 current_workspace = _one(
                     connection, "SELECT * FROM workspaces WHERE workspace_id=?", (workspace_id,)
                 )
-                saved_catalog = connection.execute(
-                    "SELECT 1 FROM provider_catalogs WHERE catalog_key=?",
-                    (catalog["catalog_key"],),
-                ).fetchone()
+                saved_catalog = (
+                    codex
+                    or connection.execute(
+                        "SELECT 1 FROM provider_catalogs WHERE catalog_key=?",
+                        (catalog["catalog_key"],),
+                    ).fetchone()
+                )
                 if (
                     current != (revision, 0)
                     or saved is None
@@ -527,7 +578,7 @@ class ProfileLaunchService:
                             "policy_revision": workspace.policy_revision,
                         }.items()
                     )
-                    or saved_catalog is None
+                    or not saved_catalog
                 ):
                     raise ProfileError("conflict")
                 # Raised before any write: closing the connection rolls back, nothing commits.
@@ -566,6 +617,20 @@ class ProfileLaunchService:
                     "VALUES (?,?,?,?,'profile')",
                     (session_id, prefs.mode, prefs.effort, prefs.model),
                 )
+                if codex:
+                    if connection.execute(
+                        "SELECT 1 FROM card_runs WHERE session_id=? "
+                        "UNION ALL SELECT 1 FROM session_roots WHERE session_id=? "
+                        "UNION ALL SELECT 1 FROM bot_code_copies "
+                        "WHERE session_id=? AND state='bound'",
+                        (session_id, session_id, session_id),
+                    ).fetchone():
+                        raise ProfileError("conflict")
+                    connection.execute(
+                        "INSERT INTO codex_sessions(session_id,scope,rooted,created_at) "
+                        "VALUES (?,?,0,?)",
+                        (session_id, self.scope, now),
+                    )
                 connection.execute(
                     "INSERT INTO session_profile_bindings "
                     "(session_id,command_id,request_hash,profile_id,profile_revision,workspace_id,"
@@ -583,7 +648,7 @@ class ProfileLaunchService:
                         workspace.policy,
                         workspace.policy_revision,
                         settings.document.revision,
-                        runtime["provider"],
+                        spec["runtime"],
                         catalog["catalog_key"],
                         _hash(spec),
                         now,
@@ -608,7 +673,7 @@ class ProfileLaunchService:
                     )
         return self.inspect_session(session_id)
 
-    def launch_check(self, bot_id: str) -> dict[str, str | None] | None:
+    def launch_check(self, bot_id: str, *, card: bool = False) -> dict[str, str | None] | None:
         """None when `prepare` of a fresh interactive task session of this Bot (on its profile's
         current revision) would launch; else why not: `{code, field, reason, model, closest}`.
 
@@ -618,9 +683,10 @@ class ProfileLaunchService:
         the first blocking profile field, or None with `reason` the refusal code). It reads the
         stores, the settings and the Claude Code state the server already holds, and spawns
         nothing, makes no network call and writes nothing, a missing or stale catalog being
-        previewed rather than stored. A failure that is not a refusal propagates."""
+        previewed rather than stored. A failure that is not a refusal propagates.
+        Card runs use the Claude profile even when new interactive chats select Codex."""
         try:
-            return self._launch_check(bot_id)
+            return self._launch_check(bot_id, card=card)
         except (ProfileError, SettingsError) as error:
             return {
                 "code": "provider_unavailable"
@@ -632,7 +698,7 @@ class ProfileLaunchService:
                 "closest": None,
             }
 
-    def _launch_check(self, bot_id: str) -> dict[str, str | None] | None:
+    def _launch_check(self, bot_id: str, *, card: bool) -> dict[str, str | None] | None:
         bot_id = _id(bot_id)
         with self.store._connection() as connection:
             owner = connection.execute(
@@ -643,25 +709,30 @@ class ProfileLaunchService:
         profile = self.profiles.get(owner[0])
         if profile["archived"]:
             raise ProfileError("profile_archived")
-        if self.settings.read().document.read_only:
+        settings = self.settings.read()
+        if settings.document.read_only:
             raise ProfileError("settings_unavailable")
         document, workspace = profile["document"], self._workspace(owner[1])
         model = document["runtime"]["model"]
-        connection_ref = isinstance(model, str) and model.startswith(PREFIX)
-        resolved = False
-        if connection_ref:
-            try:
-                self.connections.resolve(model)
-            except ConnectionError:
-                pass  # _evaluation returns the specific, path-free refusal.
-            else:
-                resolved = True
-        catalog = (
-            None
-            if connection_ref and not resolved and not self.readiness().can_start
-            else self._catalog(connection_route=resolved, observe=False)
-        )
-        evaluation = self._evaluation(document, catalog, workspace, Prefs(), bot_id)
+        if not card and _uses_codex(settings, bot_id):
+            catalog, prefs = self._codex_catalog(), CODEX_BOT_PREFS
+        else:
+            prefs = Prefs()
+            connection_ref = isinstance(model, str) and model.startswith(PREFIX)
+            resolved = False
+            if connection_ref:
+                try:
+                    self.connections.resolve(model)
+                except ConnectionError:
+                    pass  # _evaluation returns the specific, path-free refusal.
+                else:
+                    resolved = True
+            catalog = (
+                None
+                if connection_ref and not resolved and not self.readiness().can_start
+                else self._catalog(connection_route=resolved, observe=False)
+            )
+        evaluation = self._evaluation(document, catalog, workspace, prefs, bot_id)
         if evaluation["launchable"]:
             return None
         blocker = next(field for field in evaluation["fields"] if field["status"] != "supported")
@@ -808,7 +879,7 @@ class ProfileLaunchService:
     def inspect_session(self, session_id: str) -> dict[str, Any]:
         binding, document, prefs = self._binding(session_id)
         workspace = self._workspace(binding["workspace_id"])
-        catalog = self.catalogs.get(binding["capability_key"])
+        catalog = self._bound_catalog(binding)
         # A full store may evict a bound catalog, one of another native version first. With
         # nothing to evaluate against, the checks below supply the blocker (validate_launch's
         # capability_changed), so the review says what a start would answer.
@@ -824,12 +895,13 @@ class ProfileLaunchService:
             )
         )
         warnings: list[str] = []
+        codex = binding["runtime"] == "codex"
         # The revocation check runs on its own, so another blocker never hides a revoked
         # server and its preview.
         for check in (
             lambda: self.validate_launch(session_id, prefs),
             lambda: self._require_unrevoked(
-                binding["profile_id"], document["tools"]["mcp_configuration"]
+                binding["profile_id"], None if codex else document["tools"]["mcp_configuration"]
             ),
         ):
             try:
@@ -885,7 +957,9 @@ class ProfileLaunchService:
                 "saved_at": draft.saved_at if draft else None,
                 "attachments": [item.data() for item in draft.attachments] if draft else [],
             },
-            "mcp_config": None if "mcp_revoked" in warnings else self._mcp_preview(document),
+            "mcp_config": None
+            if codex or "mcp_revoked" in warnings
+            else self._mcp_preview(document),
             **self._bot_memory_preview(binding),
             **({"code_copy": code_copy} if code_copy is not None else {}),
         }
@@ -929,6 +1003,8 @@ class ProfileLaunchService:
             ).fetchone()
         if bound is None:
             return None
+        if binding["runtime"] == "codex":
+            raise ProfileError("launch_changed")
         bot, folder_id, worktree_state, branch = bound
         interactive = binding["launch_origin"] == "interactive" and routine is None
         if not interactive or bot_id is None or bot != bot_id:
@@ -990,6 +1066,8 @@ class ProfileLaunchService:
         and refuses a revoked server (`_require_unrevoked`).
         """
         binding, document, _prefs = self._binding(session_id)
+        if binding["runtime"] == "codex":
+            return None
         pinned = document["tools"]["mcp_configuration"]
         if pinned is None:
             return None
@@ -1012,8 +1090,10 @@ class ProfileLaunchService:
         servers, an unknown one, or a pinned value outside the schema. Writes nothing, and each
         store read opens its own connection, so a worker thread may call it."""
         try:
-            _binding, document, _prefs = self._binding(session_id)
+            binding, document, _prefs = self._binding(session_id)
         except ProfileError:
+            return frozenset()
+        if binding["runtime"] == "codex":
             return frozenset()
         pinned = document["tools"]["mcp_configuration"]
         if pinned is None:
@@ -1031,7 +1111,9 @@ class ProfileLaunchService:
             )
             binding = _one(
                 connection,
-                "SELECT * FROM session_profile_bindings WHERE session_id=?",
+                "SELECT b.*,c.scope AS codex_scope,c.rooted,c.thread_id "
+                "FROM session_profile_bindings b LEFT JOIN codex_sessions c USING (session_id) "
+                "WHERE b.session_id=?",
                 (session_id,),
             )
             if session is None or session["origin"] != "profile" or binding is None:
@@ -1056,10 +1138,36 @@ class ProfileLaunchService:
                 ).fetchone()
                 is not None
             )
+            codex = binding["runtime"] == "codex"
+            if codex != (binding["codex_scope"] is not None):
+                raise ProfileError("corrupt")
+            if codex and (
+                binding["bot_id"] is None
+                or binding["launch_origin"] != "interactive"
+                or binding["routine"]
+                or binding["codex_scope"] != self.scope
+                or binding["rooted"]
+                or connection.execute(
+                    # A relay or task can be linked to a card after preparation by bind_run.
+                    # That link keeps its original Bot and grants no new permissions.
+                    "SELECT 1 FROM card_runs WHERE session_id=? AND "
+                    "(kind NOT IN ('task','thread') OR bot_id<>? OR workspace_id<>?) "
+                    "UNION ALL SELECT 1 FROM session_roots WHERE session_id=? "
+                    "UNION ALL SELECT 1 FROM bot_code_copies WHERE session_id=? AND state='bound'",
+                    (
+                        session_id,
+                        binding["bot_id"],
+                        binding["workspace_id"],
+                        session_id,
+                        session_id,
+                    ),
+                ).fetchone()
+            ):
+                raise ProfileError("launch_changed")
         document = _decode(row)
-        if binding["runtime"] != document["runtime"]["provider"] or binding[
-            "request_hash"
-        ] != _hash(
+        if not codex and binding["runtime"] != document["runtime"]["provider"]:
+            raise ProfileError("corrupt")
+        if binding["request_hash"] != _hash(
             [
                 _id(binding["profile_id"]),
                 _id(binding["command_id"]),
@@ -1084,7 +1192,7 @@ class ProfileLaunchService:
 
     def bot_memory_settings_path(self, session_id: str) -> str | None:
         binding, _document, _prefs = self._binding(session_id)
-        if binding["bot_id"] is None:
+        if binding["bot_id"] is None or binding["runtime"] == "codex":
             return None
         workspace = self._bot_workspace(binding)
         directory = self.bot_settings_directory
@@ -1103,23 +1211,21 @@ class ProfileLaunchService:
             raise ProfileError("bot_memory_unavailable") from None
 
     def bot_system_prompt(self, session_id: str) -> str | None:
-        """The text every spawn of this Bot session, resume included, appends to Claude Code's
-        system prompt (ADR-084): the pinned revision's instructions, rules, team, recall: the
-        memory rule and the Bot rules, then the team block, then recall, as every Bot-bound
-        session gets its Bot's memory folder and skips the vault's
-        instruction files (bot_memory_settings_path). None without a Bot. Sent on resume too:
-        Claude Code reuses a session's recorded system prompt only until compaction. A Bot
-        session binds only a proven-version or start-checked catalog, as its required
-        `runtime.effort` needs `effort_selection` evidence."""
+        """Pinned instructions, rules and team on every Bot start and resume. Claude Code
+        also gets memory recall (ADR-087). Keep vault file contents out of Codex developer
+        instructions."""
         binding, document, _prefs = self._binding(session_id)
         if binding["bot_id"] is None:
             return None
-        text = bot_memory_rule.bot_system_prompt(
-            document["instructions"],
-            kanban=bot_memory_rule.kanban_skill_present(
-                Path(self._bot_workspace(binding).root.display)
-            ),
-        )
+        workspace = self._bot_workspace(binding)
+        codex = binding["runtime"] == "codex"
+        if codex:
+            text = bot_memory_rule.codex_bot_prompt(document["instructions"])
+        else:
+            text = bot_memory_rule.bot_system_prompt(
+                document["instructions"],
+                kanban=bot_memory_rule.kanban_skill_present(Path(workspace.root.display)),
+            )
         text = bot_team.append_team(
             text,
             bot_team.team_text(
@@ -1128,7 +1234,7 @@ class ProfileLaunchService:
         )
         # The approved memory this Bot recalls (ADR-087), as data after the rules; none until
         # the server binds recall, and none when the vault's records can't be read now.
-        if self._recall is not None:
+        if not codex and self._recall is not None:
             recalled = self._recall(binding["workspace_id"], binding["bot_id"], session_id)
             if recalled:
                 text = f"{text}\n\n{recalled}"
@@ -1194,12 +1300,28 @@ class ProfileLaunchService:
     def validate_launch(self, session_id: str, prefs: Prefs) -> None:
         binding, document, stored_prefs = self._binding(session_id)
         self._require_bot(binding)
+        if prefs != stored_prefs:
+            raise ProfileError("launch_changed")
+        if binding["runtime"] == "codex":
+            if prefs.mode not in CODEX_MODES or prefs != replace(CODEX_BOT_PREFS, mode=prefs.mode):
+                raise ProfileError("launch_changed")
+            self._require_codex_source(binding, self.transcript_exists(session_id))
+            workspace = self._workspace(binding["workspace_id"])
+            catalog = self._bound_catalog(binding)
+            if catalog is None:
+                raise ProfileError("capability_changed")
+            # The header may change this chat's Codex permission between turns. Verify
+            # the original launch hash with its initial mode and all other values intact.
+            self._require_unchanged(binding, document, CODEX_BOT_PREFS, workspace, catalog)
+            if not self._evaluation(document, catalog, workspace, prefs, binding["bot_id"])[
+                "launchable"
+            ]:
+                raise ProfileError("launch_blocked")
+            return
         runtime_model = document["runtime"]["model"]
         connection_ref = isinstance(runtime_model, str) and runtime_model.startswith(PREFIX)
         if not connection_ref and prefs.model and prefs.model.startswith(PREFIX):
             raise ProfileError("launch_blocked")
-        if prefs != stored_prefs:
-            raise ProfileError("launch_changed")
         launch_document = self._launch_document(document, stored_prefs)
         connection_route = connection_ref and launch_document is document
         if binding["native_started"] == 0 and self.transcript_exists(session_id):
@@ -1252,6 +1374,11 @@ class ProfileLaunchService:
         no report at all. Connection refs do not require a native-menu entry.
         """
         binding, document, prefs = self._binding(session_id)
+        if binding["runtime"] == "codex":
+            # Codex persists the native thread only on first send. bind_codex_thread
+            # records native_started in that same transaction.
+            self.validate_launch(session_id, prefs)
+            return
         if binding["bot_id"] is not None:
             self._bot_workspace(binding)
         catalog = self.catalogs.get(binding["capability_key"])
@@ -1309,7 +1436,20 @@ class ProfileLaunchService:
         if facts.mcp_servers is None or not names <= set(facts.mcp_servers):
             raise ProfileError("mcp_config_unconfirmed")
 
+    @staticmethod
+    def _require_codex_source(binding: dict[str, Any], exists: bool) -> None:
+        # The Claude transcript index must not claim a Codex Bot's VIKI session id.
+        if exists:
+            raise ProfileError("session_exists")
+        if bool(binding["native_started"]) != (binding["thread_id"] is not None):
+            raise ProfileError(
+                "transcript_missing" if binding["native_started"] else "session_exists"
+            )
+
     def reopenable(self, session_id: str, exists: bool) -> None:
         binding, _document, _prefs = self._binding(session_id)
+        if binding["runtime"] == "codex":
+            self._require_codex_source(binding, exists)
+            return
         if bool(binding["native_started"]) != exists:
             raise ProfileError("session_exists" if exists else "transcript_missing")

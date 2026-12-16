@@ -36,6 +36,10 @@ class Prefs:
     model: str | None = None
 
 
+# A new Codex Bot chat starts independently of Claude and ordinary chat defaults.
+CODEX_BOT_PREFS = Prefs(mode="full_access", effort="default")
+
+
 def _valid(raw: Mapping[str, Any], base: Prefs) -> Prefs:
     """`base` with each value from `raw` that is allowed; anything else keeps base's value
     (an unsafe or unknown mode never gets through)."""

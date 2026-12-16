@@ -14,7 +14,15 @@ import pytest
 from starlette.testclient import TestClient, WebSocketTestSession
 
 from tests.conversations.test_session import watch
-from tests.profiles.test_profile_launch_api import HANG_GUARD_S, TOKEN, Rig, authed, ident, recv
+from tests.profiles.test_profile_launch_api import (
+    HANG_GUARD_S,
+    TOKEN,
+    WRITE,
+    Rig,
+    authed,
+    ident,
+    recv,
+)
 from tests.test_codex_driver import (
     TURN,
     WORKSPACE,
@@ -38,7 +46,9 @@ from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
 from viki_agent.drivers.base import Answer
 from viki_agent.events import Event, ModelOption, SessionStarted, TextDone, TurnDone, Usage
+from viki_agent.messaging.bot_usage import BotUsage
 from viki_agent.server import create_app
+from viki_agent.storage import StateError
 from viki_agent.turn_input import TurnInput
 
 from replay import expect
@@ -451,6 +461,74 @@ def test_codex_stops_a_pending_request_before_changing_mode_and_resuming(
     with _client(rig) as client, authed(client) as ws:
         reopened = _open(ws, sid, existing_only=True)
         assert reopened["data"]["mode"] == "full_access"
+
+
+@pytest.mark.parametrize("resume_mode", ["full_access", "ask", "auto_review"])
+def test_bot_chat_keeps_codex_after_changing_agent_and_restarting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume_mode: str
+) -> None:
+    rig = Rig(tmp_path)
+    bot_id = ident()
+    rig.settings.patch(ident(), 0, {"bots.codex": json.dumps([bot_id]), "chat.codex_mode": "ask"})
+    launches = []
+
+    def factory(_exe: Path, cwd: Path, **params: Any) -> FakeCodex:
+        launches.append(params["thread_id"])
+        assert cwd == rig.vault
+        assert params["mode"] == ("full_access" if params["thread_id"] is None else resume_mode)
+        assert not params["additional_roots"]
+        assert params["effort"] is None and params["model"] is None
+        assert "Review the change and cite concrete evidence." in params["bot_prompt"]
+        return FakeCodex(None, params["thread_id"], params["save_thread"], params["emit"])
+
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(session, "CodexDriver", factory)
+    path = f"/api/v2/bots/{bot_id}/chat"
+    with _client(rig) as client, authed(client) as ws:
+        response = client.post(
+            "/api/v2/bots",
+            headers=WRITE,
+            json={
+                "bot_id": bot_id,
+                "profile_id": rig.profile_id,
+                "workspace_id": rig.workspace_id,
+                "expected_profile_revision": 1,
+            },
+        )
+        assert response.status_code == 201, response.text
+        bot = response.json()["bot"]
+        sid = bot["chat_session_id"]
+        request = {"expected_state_revision": bot["state_revision"]}
+        result = client.post(path, headers=WRITE, json=request)
+        assert result.status_code == 200, result.text
+        assert result.json()["preview"]["runtime"] == "codex"
+        opened = _open(ws, sid, existing_only=True)
+        assert opened["data"] == {"provider": "codex", "mode": "full_access", "model": None}
+        for key, value in (("model", "other"), ("effort", "high")):
+            frames = _mutate(ws, opened, f"session.set_{key}", **{key: value})
+            assert frames[-1]["data"]["reason"] == "profile_locked"
+        frames = _mutate(ws, opened, "turn.send", text="Review")
+        assert frames[-1]["data"]["status"] == "applied", frames
+        assert launches == [None]
+        changed = _mutate(ws, opened, "session.set_mode", mode=resume_mode)
+        assert changed[-1]["data"]["status"] == "applied"
+    assert not BotUsage(rig.state.store, rig.catalog).sessions(rig.workspace_id)
+    stale_window = rig.manager()
+    with pytest.raises(StateError) as refused:
+        stale_window.create(sid)
+    assert refused.value.code == "conflict"
+    assert stale_window.get(sid) is None
+    rig.settings.patch(ident(), 1, {"bots.codex": "[]"})
+    with _client(rig) as client, authed(client) as ws:
+        result = client.post(path, headers=WRITE, json=request)
+        assert result.status_code == 200, result.text
+        assert result.json()["preview"]["started"] is True
+        opened = _open(ws, sid, existing_only=True)
+        assert opened["data"]["mode"] == resume_mode
+        frames = _mutate(ws, opened, "turn.send", text="Continue")
+        assert frames[-1]["data"]["status"] == "applied", frames
+        assert launches == [None, NATIVE_ID]
+        assert not rig.drivers
 
 
 def test_window_selects_codex_and_reopens_the_same_thread(
