@@ -113,7 +113,9 @@ describe("NewTerminalMenu", () => {
     const { props } = show({ folders: [] });
     await openMenu();
     expect(
-      screen.getByText("Add and trust a project in Projects to start a terminal."),
+      screen.getByText(
+        "Open an ordinary or protected vault, or add a trusted project. Read-only vaults cannot run terminals.",
+      ),
     ).toBeTruthy();
     expect(names()).toEqual(["Open Projects"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Open Projects" }));
@@ -174,6 +176,48 @@ describe("NewTerminalMenu", () => {
     });
     await settle();
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  test("Run in switches to the vault without offering a project checkout or worktree there", async () => {
+    const vault = { ...folder(B, "VIKI"), kind: "vault" as const, policy: "protected" as const };
+    const { props } = show(
+      {
+        folders: [folder(A, "Alpha"), vault],
+        vaultId: B,
+        worktrees: [tree("unexpected", B, "invalid")],
+        initial: { place: { workspaceId: A, worktreeId: null }, program: null },
+      },
+      [agent({ id: "copilot", label: "GitHub Copilot CLI" })],
+    );
+    await openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Run in: Alpha" }));
+    expect(screen.queryByRole("menuitemradio", { name: "invalid" })).toBeNull();
+    expect(screen.getAllByRole("menuitemradio", { name: "Main checkout" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "VIKI (active vault)" }));
+    await settle();
+    expect(screen.getByText(/your account permissions/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "GitHub Copilot CLI" }));
+    expect(props.onStart).toHaveBeenCalledExactlyOnceWith("copilot", {
+      workspaceId: B,
+      worktreeId: null,
+    });
+  });
+
+  test("a vault that disappears after selection does not redirect the start to a project", async () => {
+    const vault = { ...folder(B, "VIKI"), kind: "vault" as const, policy: "protected" as const };
+    const { props, view } = show({
+      folders: [folder(A, "Alpha"), vault],
+      vaultId: B,
+      initial: { place: { workspaceId: A, worktreeId: null }, program: null },
+    });
+    await openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Run in: Alpha" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "VIKI (active vault)" }));
+    await settle();
+    view.rerender(<NewTerminalMenu {...props} folders={[folder(A, "Alpha")]} />);
+    expect(screen.getByRole("alert").textContent).toContain("location changed");
+    expect(screen.queryByRole("menuitem", { name: "Shell" })).toBeNull();
+    expect(props.onStart).not.toHaveBeenCalled();
   });
 
   test("changing Run in keeps the menu open and the next start uses it", async () => {

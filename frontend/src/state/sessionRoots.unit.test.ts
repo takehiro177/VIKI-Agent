@@ -345,6 +345,22 @@ test("workTreeOf cases", () => {
   const theirs = { ...newer, owner_session: OTHER };
   const ui = { ...newer, origin: "ui" as const };
   expect(workTreeOf(S, snap([], [theirs]), true, allFolders, T)).toBeNull();
+  const earlier = { sessions: new Set([OTHER]), sharedWorkspaceIds: [W] };
+  const inherited = snap([], [theirs]);
+  expect(
+    workTreeOf(S, inherited, true, allFolders, T, { ...earlier, sharedWorkspaceIds: [] }),
+  ).toBeNull();
+  expect(
+    workTreeOf(S, inherited, true, [{ ...code, root_available: false }, vault], T, earlier),
+  ).toBeNull();
+  expect(
+    workTreeOf(S, { ...inherited, rootsComplete: false }, true, allFolders, T, earlier),
+  ).toBeNull();
+  expect(workTreeOf(S, snap([], [theirs]), true, allFolders, T, earlier)).toEqual(pair(T2));
+  expect(
+    workTreeOf(S, snap([], [{ ...theirs, state: "removed" }]), true, allFolders, T, earlier),
+  ).toBeNull();
+  expect(workTreeOf(S, snap([[S, root()]], [theirs]), true, allFolders, T, earlier)).toBeNull();
   expect(workTreeOf(S, snap([], [ui]), true, allFolders, T)).toBeNull();
   // (e) a root on a code folder's main checkout gives null
   const main = snap([[S, root()]], [newer]);

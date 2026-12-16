@@ -57,7 +57,12 @@ def connection_routes(
 
     def listing() -> dict[str, object]:
         revision, rows = connections.read()
-        default = connections.settings.read().effective.get("chat.default_model")
+        settings = connections.settings.read().effective
+        default = (
+            settings.get("chat.default_model")
+            if settings.get("chat.default_agent", "claude") == "claude"
+            else None
+        )
         return {
             "revision": revision,
             "connections": [{**row.public(), "is_default": row.ref == default} for row in rows],
@@ -93,13 +98,17 @@ def connection_routes(
                     models = await _connected(request, gateway.models(connection))
                 return json_response({"ok": True, "models": models})
             if request.method == "POST" and request.url.path.endswith("/test"):
-                if set(body) != {"connection"}:
+                tools = body.get("check") == "tools"
+                if set(body) != ({"connection", "check"} if tools else {"connection"}):
                     raise ConnectionError()
                 connection = parse_connection(body["connection"])
                 if testing.locked():
                     raise ConnectionError("busy")
                 try:
-                    async with asyncio.timeout(25), testing:
+                    async with asyncio.timeout(90 if tools else 25), testing:
+                        if tools:
+                            await _connected(request, gateway.test_tools(connection))
+                            return json_response({"ok": True, "check": "tools"})
                         models = await _connected(request, gateway.test(connection))
                 except TimeoutError:
                     raise ConnectionError("endpoint_unreachable") from None

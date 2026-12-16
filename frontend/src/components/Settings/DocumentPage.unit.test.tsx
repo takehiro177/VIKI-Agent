@@ -695,3 +695,46 @@ test("sectionsOf with no start among its keys (Privacy) is one untitled run", ()
     { title: null, keys: ["privacy.hide_previews", "privacy.diagnostics_include_paths"] },
   ]);
 });
+
+test("Chat saves the default agent and clears stale effort when switching Codex models", async () => {
+  const settings = settingsFixture();
+  const patch = vi.fn(async () => patchResult(settings));
+  render(
+    <DocumentPage
+      page="chat"
+      settings={{ ...settings, effective: { ...settings.effective, "chat.codex_effort": "high" } }}
+      headingId="heading"
+      readOnlyNoticeId={null}
+      patch={patch}
+      onConflict={vi.fn()}
+      codexModels={[
+        {
+          value: "a",
+          label: "A",
+          description: "",
+          is_default: true,
+          reasoning_efforts: ["low", "high"],
+          default_reasoning_effort: "low",
+        },
+        {
+          value: "b",
+          label: "B",
+          description: "",
+          is_default: false,
+          reasoning_efforts: ["low"],
+          default_reasoning_effort: "low",
+        },
+      ]}
+    />,
+  );
+  const select = (name: string) => screen.getByRole("combobox", { name });
+  await act(async () => {
+    fireEvent.change(select("Default chat agent"), { target: { value: "codex" } });
+  });
+  expect(patch).toHaveBeenCalledWith({ "chat.default_agent": "codex" });
+  expect(within(select("Codex effort")).getByRole("option", { name: "high" })).toBeTruthy();
+  await act(async () => {
+    fireEvent.change(select("Codex model"), { target: { value: "b" } });
+  });
+  expect(patch).toHaveBeenCalledWith({ "chat.codex_model": "b", "chat.codex_effort": null });
+});

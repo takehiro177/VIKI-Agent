@@ -128,17 +128,17 @@ test("gh not installed or signed out is one line", () => {
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-test("not_github, a row error and no pull request draw nothing", () => {
+test("the panel distinguishes repository, branch and missing PR states", () => {
   const a = draw({ status: "ok", refusal: "not_github", byWorktree: new Map() });
-  expect(a.view.container.innerHTML).toBe("");
+  expect(a.view.container.textContent).toContain(pullRefusal("not_github"));
   cleanup();
   const b = draw(
     readOf(null, { byWorktree: new Map([[WT, { worktree_id: WT, error: "branch_missing" }]]) }),
   );
-  expect(b.view.container.innerHTML).toBe("");
+  expect(b.view.container.textContent).toContain(pullRefusal("branch_missing"));
   cleanup();
   const c = draw(readOf(null));
-  expect(c.view.container.innerHTML).toBe("");
+  expect(c.view.container.textContent).toContain("No pull request for this branch on GitHub.");
 });
 
 test("a failed read keeps the last good card and adds a line with Retry", () => {

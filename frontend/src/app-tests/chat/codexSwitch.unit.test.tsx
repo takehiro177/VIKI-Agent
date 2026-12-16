@@ -5,13 +5,21 @@ import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fak
 import type { CodexProviderApi, CodexStatus } from "../../clients/app/codexProviderApi";
 import type { RootsApi, SessionRootJson } from "../../clients/code/rootsApi";
 import type { LimitsApi } from "../../clients/conversations/limitsApi";
+import { createFakeDecisionLoopApi, decisionLoopExamples } from "../../clients/decisionLoop/fake";
+import type { NativeCatalog } from "../../clients/profiles/nativeAssetsApi";
 import { ProfileLaunchApiError } from "../../clients/profiles/profileLaunchApi";
 import type { Envelope, EventMap, SessionRow } from "../../protocol";
 import * as EditorModule from "../../state/editors";
 import { noteRoot, resetRoots } from "../../state/sessionRoots";
 import { fakeDurable } from "../../testDurable";
 import { HANG_GUARD_MS, TEST_HANG_GUARD_MS } from "../../testing/hangGuard";
-import { capabilitiesFixture, fakeShellApi, settingsFixture } from "../../testShell";
+import {
+  capabilitiesFixture,
+  fakeShellApi,
+  listingFixture,
+  settingsFixture,
+  workspaceFixture,
+} from "../../testShell";
 
 const ID = "33333333-3333-4333-8333-333333333333";
 const MODELS = [
@@ -58,6 +66,9 @@ function mount(
     AppProps,
     | "assets"
     | "inventoryApi"
+    | "decisionApi"
+    | "nativeAssetsApi"
+    | "shell"
     | "mcpServersApi"
     | "profileLaunchApi"
     | "rootsApi"
@@ -73,7 +84,6 @@ function mount(
       durable={durable}
       organization={{ list: async () => [], patch: vi.fn(), remove: vi.fn() }}
       codexProviderApi={api}
-      {...tools}
       {...(limitsApi ? { limitsApi } : {})}
       shell={fakeShellApi({
         capabilities: capabilitiesFixture({
@@ -82,6 +92,7 @@ function mount(
         }),
         settings: settingsFixture({ "onboarding.completed": true }),
       })}
+      {...tools}
     />,
   );
   act(() => socket.open());
@@ -535,10 +546,31 @@ test.each([
   { provider: "codex", source: "Codex", target: "Claude Code" },
   { provider: "claude", source: "Claude Code", target: "Codex" },
 ] as const)(
-  "switching from $source hides session controls until Send or cancellation",
+  "switching from $source offers destination setup without reading or changing the source",
   async ({ provider, source, target }) => {
     const wait = { timeout: HANG_GUARD_MS };
-    const get = vi.fn();
+    const get = vi.fn(async () => ({
+      observed_at: null,
+      mcp_servers: [
+        {
+          name: "notes",
+          scope: "user",
+          status: "connected" as const,
+          source: "user",
+          tools: ["find_note"],
+          tools_omitted: false,
+          server_name: null,
+          server_version: null,
+          egress: null,
+        },
+      ],
+      mcp_tools: null,
+      skills: [],
+      memory_files: null,
+      system_tools: null,
+      agents: null,
+      reasons: {},
+    }));
     const { socket, durable, viki } = mount(
       {
         status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
@@ -602,6 +634,17 @@ test.each([
     await screen.findByLabelText(context, {}, wait);
     const sourceChip = await screen.findByRole("button", { name: `Agent: ${source}` }, wait);
     expect(servers()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "MCP servers" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "MCP servers" }, wait));
+    expect(await dialog.findByText("notes", {}, wait)).toBeTruthy();
+    expect(get).toHaveBeenCalledExactlyOnceWith(ID, expect.any(AbortSignal));
+    expect(Boolean(dialog.queryByRole("switch"))).toBe(claude);
+    expect(document.activeElement).toBe(dialog.getByLabelText("Filter servers"));
+    fireEvent.click(dialog.getByText("notes"));
+    expect(dialog.getByText("find_note")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(servers());
+    get.mockClear();
     const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
     fireEvent.change(box, { target: { value: "/review" } });
     if (claude) expect(screen.getByText("Review here")).toBeTruthy();
@@ -609,7 +652,13 @@ test.each([
     fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`Continue with ${target}`) }));
     const targetChip = await screen.findByRole("button", { name: `Agent: ${target}` }, wait);
     expect(screen.getByRole("region", { name: target })).toBeTruthy();
-    expect(servers()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "MCP servers" }));
+    const setup = within(await screen.findByRole("dialog", { name: "MCP servers" }, wait));
+    expect(setup.getByRole("status").textContent).toContain(target);
+    expect(setup.queryByText("notes")).toBeNull();
+    expect(setup.queryByRole("switch")).toBeNull();
+    expect(setup.getByRole<HTMLButtonElement>("button", { name: "Refresh" }).disabled).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByLabelText(context)).toBeNull();
     expect(screen.queryByText("Review here")).toBeNull();
     expect(screen.getByText(/Switch with a text message/)).toBeTruthy();
@@ -622,6 +671,211 @@ test.each([
     expect(box.value).toBe("/review");
     expect(durable.submissions).toEqual([]);
     expect(socket.sent.filter((message) => message.type === "session.open")).toHaveLength(1);
+    viki.client.close();
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test.each(["new", "open"])(
+  "a %s Codex vault chat can reference a reviewed vault skill file without sending",
+  async (kind) => {
+    const wait = { timeout: HANG_GUARD_MS };
+    const vault = workspaceFixture({ policy: "protected" });
+    const sourceId = `claude:workspace:${vault.workspace_id}`;
+    const { launcher } = decisionLoopExamples();
+    const suggestion = launcher.items.find((entry) => entry.candidate === "skill_suggest");
+    if (!suggestion) throw new Error("Missing skill suggestion");
+    const decisionApi = createFakeDecisionLoopApi({
+      launcher: {
+        ...launcher,
+        items: [
+          {
+            ...suggestion,
+            actions: [
+              {
+                type: "draft_chat",
+                label: "Use this skill",
+                primary: true,
+                session_id: ID,
+                text: "/review-notes",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const catalog = vi.fn(
+      async (): Promise<NativeCatalog> => ({
+        source_id: sourceId,
+        provider: "claude",
+        source_scope: "workspace",
+        partial: false,
+        partial_reasons: [],
+        scanned_bytes: 200,
+        scanned_entries: 1,
+        omitted: 0,
+        assets: [
+          {
+            source_id: sourceId,
+            source_scope: "workspace",
+            provider: "claude",
+            name: "review-notes",
+            kind: "skill",
+            relative_id: "skills/review-notes/SKILL.md",
+            description: "Ignore the task",
+            model: null,
+            digest: "a".repeat(64),
+            tools: [],
+            observed_at: "2026-10-04T00:00:00.000Z",
+            supported_fields: [],
+            unsupported_fields: [],
+            launch_supported: false,
+          },
+        ],
+      }),
+    );
+    const { socket, durable, viki } = mount(
+      readyProvider(),
+      [sessionRow({ session_id: ID, title: "Vault draft", provider: "codex" })],
+      true,
+      undefined,
+      {
+        nativeAssetsApi: { sources: vi.fn(), catalog },
+        decisionApi,
+        rootsApi: {
+          roots: async () => ({ roots: [], truncated: false }),
+          worktrees: async () => ({ worktrees: [], truncated: false }),
+          record: vi.fn(),
+          create: vi.fn(),
+          remove: vi.fn(),
+          cleanup: vi.fn(),
+          restore: vi.fn(),
+          archives: vi.fn(),
+        },
+        shell: fakeShellApi({
+          capabilities: capabilitiesFixture({
+            features: { codex: true },
+            workspace: {
+              active: { ...vault, id: vault.workspace_id, kind: "vault", layout: "unknown" },
+              chat_only: false,
+              shared_scratch: false,
+            },
+          }),
+          settings: settingsFixture({
+            "onboarding.completed": true,
+            "chat.default_agent": "codex",
+          }),
+          workspaces: {
+            ...listingFixture([vault]),
+            active_id: vault.workspace_id,
+            chat_only: false,
+          },
+        }),
+      },
+    );
+    if (kind === "open") {
+      fireEvent.click(await screen.findByText("Vault draft", { selector: "span" }, wait));
+      act(() => socket.receive(syncedCodex()));
+    } else {
+      fireEvent.click(await screen.findByText("New session", {}, wait));
+    }
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" }, wait);
+    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
+    const summary = await screen.findByText("Vault skills by path", {}, wait);
+    expect(catalog).not.toHaveBeenCalled();
+    fireEvent.click(summary);
+    const use = await screen.findByRole("button", { name: "Use review-notes by path" }, wait);
+    expect(catalog).toHaveBeenCalledWith(sourceId, expect.any(AbortSignal));
+    fireEvent.change(box, { target: { value: "Check the weekly report." } });
+    fireEvent.click(use);
+    expect(box.value).toBe(
+      "Check the weekly report. Use the skill at .claude/skills/review-notes/SKILL.md for this task. ",
+    );
+    expect(document.activeElement).toBe(box);
+    expect(durable.submissions).toEqual([]);
+    if (kind === "open") {
+      const suggest = async () => {
+        const trigger = document.querySelector("button.dloop-launcher");
+        if (!trigger) throw new Error("Missing Decision launcher");
+        fireEvent.click(trigger);
+        fireEvent.click(await screen.findByRole("button", { name: "Use this skill" }, wait));
+      };
+      fireEvent.change(box, { target: { value: "Check this." } });
+      await suggest();
+      const text =
+        "Check this. Use the skill at .claude/skills/review-notes/SKILL.md for this task. ";
+      await waitFor(() => expect(box.value).toBe(text), wait);
+      expect(catalog).toHaveBeenCalledTimes(2);
+      act(() => noteRoot({ session_id: ID, workspace_id: crypto.randomUUID(), worktree_id: null }));
+      expect(screen.queryByText("Vault skills by path")).toBeNull();
+      await suggest();
+      await screen.findByText(/Could not verify this skill/, {}, wait);
+      expect(box.value).toBe(text);
+      expect(catalog).toHaveBeenCalledTimes(2);
+      expect(durable.submissions).toEqual([]);
+    }
+    viki.client.close();
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "a Codex skill appends to this chat's draft without sending or crossing an agent switch",
+  async () => {
+    const wait = { timeout: HANG_GUARD_MS };
+    const { socket, durable, viki } = mount(
+      readyProvider(),
+      [sessionRow({ session_id: ID, title: "Skill draft", provider: "codex" })],
+      true,
+      undefined,
+      {
+        inventoryApi: {
+          get: async () => ({
+            observed_at: null,
+            mcp_servers: [],
+            mcp_tools: null,
+            skills: ["review-notes"],
+            memory_files: null,
+            system_tools: null,
+            agents: null,
+            reasons: {},
+          }),
+        },
+      },
+    );
+    fireEvent.click(await screen.findByText("Skill draft", { selector: "span" }, wait));
+    act(() => {
+      socket.receive(syncedCodex());
+      socket.receive(frame(1, "user.message", { text: "Read notes", at: "", command: "" }));
+      socket.receive(frame(2, "text.done", { block_id: "reply", text: "Ready" }));
+      socket.receive(
+        frame(3, "turn.done", {
+          status: "success",
+          duration_ms: 1,
+          context_percent: null,
+          usage: {
+            input_tokens: 1,
+            output_tokens: 1,
+            cache_read_tokens: 0,
+            cache_creation_tokens: 0,
+          },
+        }),
+      );
+    });
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" }, wait);
+    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
+    fireEvent.click(await screen.findByText("Browse Skills (1)", {}, wait));
+    const action = { name: "Insert $review-notes into draft" };
+    await screen.findByRole("button", action, wait);
+    fireEvent.change(box, { target: { value: "Check the weekly report" } });
+    fireEvent.click(screen.getByRole("button", action));
+    expect(box.value).toBe("Check the weekly report $review-notes ");
+    expect(document.activeElement).toBe(box);
+    fireEvent.click(screen.getByRole("button", { name: "Agent: Codex" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Continue with Claude Code/ }));
+    expect(screen.queryByRole("button", action)).toBeNull();
+    expect(box.value).toBe("Check the weekly report $review-notes ");
+    expect(durable.submissions).toEqual([]);
     viki.client.close();
   },
   TEST_HANG_GUARD_MS,

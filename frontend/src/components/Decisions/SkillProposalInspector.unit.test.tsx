@@ -171,7 +171,8 @@ test.each([
   ],
   ["rejected", null, "Rejected."],
   ["rejected", "not helpful", "Rejected: not helpful."],
-  ["handed", null, "Approved. It applies when you send the apply draft and VIKI writes the file."],
+  ["open", null, "Approve opens a Claude Code draft. Review and send it to apply this skill."],
+  ["handed", null, "Approved. Review and send the Claude Code draft to apply this skill."],
   ["applied", null, "The skill file matches this proposal."],
 ] as const)("state %s (reason %s) shows its policy text", async (state, reason, text) => {
   setup(detail({ state, reason }));
@@ -225,7 +226,7 @@ test("Approve acts, reports changed, and hands off the apply draft", async () =>
   await settled();
   expect(actFn).toHaveBeenCalledWith(found.id, "approve", found.revision);
   expect(onChanged).toHaveBeenCalledOnce();
-  expect(onHandoff).toHaveBeenCalledWith(applyHandoffText(found));
+  expect(onHandoff).toHaveBeenCalledWith(applyHandoffText(found), "claude");
 });
 
 test("Approve after Escape keeps a dirty draft asks once, and hands off nothing on no", async () => {

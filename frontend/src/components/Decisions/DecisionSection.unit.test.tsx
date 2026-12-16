@@ -275,7 +275,7 @@ test("each card explains its kind, exact source, and what a decision changes", a
   expect(within(row("skill")).getByText("Skill proposal")).toBeTruthy();
   expect(
     within(row("skill")).getByText(
-      "Approve creates a chat draft asking VIKI to apply this skill. Review and send it in the conversation.",
+      "Approve opens a Claude Code draft. Review and send it to apply this skill.",
     ),
   ).toBeTruthy();
   expect(

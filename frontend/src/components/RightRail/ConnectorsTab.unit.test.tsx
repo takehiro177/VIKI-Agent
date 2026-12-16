@@ -641,3 +641,46 @@ test("a failed MCP read does not hide a reported skill list", async () => {
   expect(await screen.findByText("daily")).toBeTruthy();
   expect(screen.getByText(/Could not read/)).toBeTruthy();
 });
+
+test("only a current Codex chat can insert a single skill token from its enabled list", async () => {
+  const { api, calls } = pendingApi();
+  const onInsertSkill = vi.fn();
+  const renderChat = (subject: RailSubject, active = true) => (
+    <ConnectorsTab
+      active={active}
+      codex
+      subject={subject}
+      inventoryApi={api}
+      skills={null}
+      onInsertSkill={onInsertSkill}
+    />
+  );
+  const view = render(renderChat(CHAT));
+  await act(async () => {
+    calls[0]?.resolve({
+      ...inventory(null, { mcp_servers: "timeout" }),
+      skills: ["review-notes", "two words", "$double", "inbox\nappend text", "a".repeat(65)],
+    });
+  });
+  fireEvent.click(screen.getByText("Browse Skills (5)"));
+  const buttons = () => screen.queryAllByRole("button", { name: /^Insert \$/ });
+  expect(buttons()).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Insert $review-notes into draft" }));
+  expect(onInsertSkill).toHaveBeenCalledWith("s-1", "$review-notes");
+  view.rerender(renderChat(CHAT, false));
+  expect(buttons()).toHaveLength(0);
+  view.rerender(renderChat(CHAT));
+  expect(buttons()).toHaveLength(0);
+  view.rerender(renderChat(OTHER));
+  await act(async () => {
+    calls[1]?.resolve({ ...inventory([]), skills: ["wrong-chat"] });
+    calls[2]?.resolve({ ...inventory([]), skills: ["daily"] });
+  });
+  expect(screen.queryByText("wrong-chat")).toBeNull();
+  fireEvent.click(screen.getByText("Browse Skills (1)"));
+  fireEvent.click(screen.getByRole("button", { name: "Insert $daily into draft" }));
+  expect(onInsertSkill.mock.calls).toEqual([
+    ["s-1", "$review-notes"],
+    ["s-2", "$daily"],
+  ]);
+});

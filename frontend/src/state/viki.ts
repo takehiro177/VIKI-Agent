@@ -8,7 +8,7 @@
  * routes both message types as a compatibility transport, and nothing in this app produces one.
  */
 import { useSyncExternalStore } from "react";
-import type { ClientMessage, ControlReceipt, ServerMessage } from "../protocol";
+import type { AgentProvider, ClientMessage, ControlReceipt, ServerMessage } from "../protocol";
 import { SocketClient, type WebSocketLike } from "./socket";
 import { AppStore, type StoreNotifier } from "./store";
 
@@ -20,7 +20,7 @@ export interface Actions {
   newSession(
     sessionId?: string,
     expectedModel?: string | null,
-    provider?: "codex",
+    provider?: AgentProvider,
     expectedEffort?: string,
   ): string;
   prepareTarget(sessionId: string): Promise<{ session_id: string; generation: string } | null>;
@@ -37,7 +37,7 @@ export interface Actions {
   interrupt(sessionId: string): Promise<ControlOutcome>;
   setModel(sessionId: string, model: string): Promise<ControlOutcome>;
   setEffort(sessionId: string, effort: string): Promise<ControlOutcome>;
-  setVaultEdits(sessionId: string, allow: boolean): Promise<ControlOutcome>;
+  setVaultEdits(sessionId: string, allow: boolean, mode?: string): Promise<ControlOutcome>;
   setHostAccess(sessionId: string, allow: boolean): Promise<ControlOutcome>;
   setMode(sessionId: string, mode: string): Promise<ControlOutcome>;
   /** A refused view can be dismissed locally unless an expected turn requires a close receipt. */
@@ -509,9 +509,10 @@ export function createViki(options: VikiOptions): Viki {
         command_id,
         mode,
       })),
-    setVaultEdits: (id, allow) =>
+    setVaultEdits: (id, allow, mode) =>
       control(id, (generation, command_id) => ({
         type: "session.set_vault_edits",
+        ...(mode ? { mode } : {}),
         session_id: id,
         generation,
         command_id,

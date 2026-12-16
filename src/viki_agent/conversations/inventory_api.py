@@ -27,14 +27,12 @@ from starlette.routing import Route
 
 from viki_agent.api_json import failure, json_response
 from viki_agent.app.diagnostics import _looks_secret
-from viki_agent.drivers.claude.driver import MCP_STATUSES
+from viki_agent.drivers.base import MAX_INVENTORY_ENTRIES, MAX_INVENTORY_SERVERS, MCP_STATUSES
 
 MAX_INVENTORY_REQUESTS = 2
 MAX_STRING_CHARS = 256  # UTF-16 units, as the browser counts them
 TOOLS_BUDGET_BYTES = 256 * 1024
 MAX_ANSWER_BYTES = 1 << 20  # the browser refuses a larger body
-MAX_SERVERS = 64
-MAX_ENTRIES = 256  # tool names per server, and each other part's entries
 
 REASONS = frozenset({"not_observed", "absent", "unrecognized", "timeout", "unavailable"})
 
@@ -85,8 +83,11 @@ def _server(item: object) -> dict[str, object] | None:
         return None
     kept: dict[str, object] = {"name": name, "status": status}
     kept |= {key: _text(item.get(key)) for key in _SERVER_OPTIONAL}
-    kept["tools"] = None if tools is None else _capped(tools, _text, MAX_ENTRIES)
-    kept["tools_omitted"] = False
+    names = None if tools is None else _capped(tools, _text, MAX_INVENTORY_ENTRIES)
+    kept["tools"] = names
+    kept["tools_omitted"] = item.get("tools_omitted") is True or (
+        names is not None and isinstance(tools, list) and len(names) < len(tools)
+    )
     return kept
 
 
@@ -96,12 +97,12 @@ def _capped(items: list[object], keep: Callable[[object], object | None], cap: i
 
 
 _PARTS: dict[str, tuple[Callable[[object], object | None], int]] = {
-    "mcp_servers": (_server, MAX_SERVERS),
-    "mcp_tools": (partial(_fields, _TOOL_FIELDS), MAX_ENTRIES),
-    "skills": (_text, MAX_ENTRIES),
-    "memory_files": (partial(_fields, _MEMORY_FIELDS), MAX_ENTRIES),
-    "system_tools": (_text, MAX_ENTRIES),
-    "agents": (partial(_fields, _AGENT_FIELDS), MAX_ENTRIES),
+    "mcp_servers": (_server, MAX_INVENTORY_SERVERS),
+    "mcp_tools": (partial(_fields, _TOOL_FIELDS), MAX_INVENTORY_ENTRIES),
+    "skills": (_text, MAX_INVENTORY_ENTRIES),
+    "memory_files": (partial(_fields, _MEMORY_FIELDS), MAX_INVENTORY_ENTRIES),
+    "system_tools": (_text, MAX_INVENTORY_ENTRIES),
+    "agents": (partial(_fields, _AGENT_FIELDS), MAX_INVENTORY_ENTRIES),
 }
 
 
@@ -138,7 +139,7 @@ def sanitize(document: Mapping[str, object]) -> dict[str, object]:
         if isinstance(rows, list):
             allowed = set(names)
             projected = []
-            for item in rows[:MAX_ENTRIES]:
+            for item in rows[:MAX_INVENTORY_ENTRIES]:
                 if not isinstance(item, Mapping):
                     continue
                 name = _text(item.get("name"))

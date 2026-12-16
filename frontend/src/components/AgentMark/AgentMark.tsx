@@ -2,7 +2,9 @@
  * terminal glyph for the plain shell, or a letter tile where there
  * is no icon (an agent without one, a chat on a saved model connection). Every mark is decorative:
  * the name beside it carries the meaning, so it adds nothing to an accessible name. */
+
 import type { ReactElement } from "react";
+import type { AgentProvider } from "../../protocol";
 import { Icon } from "../Icon/Icon";
 import { AGENT_ICON_DIR, agentIconFiles, SHELL_ID } from "./agentIcons";
 import { isConnectionModel } from "./chatModel";
@@ -66,10 +68,10 @@ export function ChatMark({
 }: {
   model: string | null | undefined;
   connection?: string | null;
-  provider?: "codex";
+  provider?: AgentProvider;
   size?: MarkSize;
 }): ReactElement {
-  if (provider === "codex") return <AgentIcon agent={provider} size={size} />;
+  if (provider && provider !== "claude") return <AgentIcon agent={provider} size={size} />;
   if (model && isConnectionModel(model)) {
     const tail = model.split("/").slice(2).join("/");
     return <LetterTile name={connection || tail} size={size} />;

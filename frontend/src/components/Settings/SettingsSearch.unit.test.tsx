@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { settingsFixture } from "../../testShell";
 import { SettingsNav } from "./SettingsNav";
@@ -80,9 +80,15 @@ test("page descriptions make settings without document keys discoverable", () =>
   ]) {
     expect(searchSettings(KEYS, query ?? "").some((group) => group.page === page)).toBe(true);
   }
-  renderSearch("connection");
-  expect(screen.getByRole("button", { name: "Open this page" })).toBeTruthy();
-  expect(screen.getByText("Providers", { selector: "h3" })).toBeTruthy();
+  const { onOpenPage } = renderSearch("connection");
+  expect(searchSettings(KEYS, "connection")).toEqual([
+    { page: "chat", keys: ["chat.default_model"] },
+    { page: "providers", keys: [] },
+  ]);
+  const group = screen.getByRole("heading", { name: "Providers" }).closest("section");
+  if (!group) throw new Error("Missing Providers search result");
+  fireEvent.click(within(group).getByRole("button", { name: "Open this page" }));
+  expect(onOpenPage).toHaveBeenCalledWith("providers");
 });
 
 test("opening a page from a result moves focus to that page's tab, never to the document", () => {

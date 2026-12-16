@@ -30,7 +30,7 @@ afterEach(() => {
 
 /** App.tsx's own sentence, quoted rather than imported: the module keeps it private. */
 const PREFS_NOT_SAVED =
-  "Couldn't save this chat's model and effort. Check the chip, then send again.";
+  "Couldn't save this chat's settings. Check the account, model and effort, then send again.";
 const DEFAULTS: ChatPrefs = { model: null, effort: "high" };
 const ROW = "33333333-3333-4333-8333-333333333333";
 const WORK = "55555555-5555-4555-8555-555555555555";
@@ -309,20 +309,28 @@ test("an effort-only save cannot replace the model snapshot captured before its 
   }
 });
 
-test("a later picker change does not retarget a first Send already waiting on its preference save", async () => {
-  const { container, viki, socket, save, get } = renderApp({ manual: true });
+test("a later picker change pauses the first Send until the new model is confirmed", async () => {
+  const { container, viki, socket, durable, get, save } = renderApp();
   try {
-    await act(async () => Promise.resolve());
     await waitFor(() => expect(chipText(container)).not.toBeNull());
     const key = get.mock.calls[0]?.[0] as string;
     const written = deferred<ChatPrefs>();
-    save.mockReturnValue(written.promise);
+    save
+      .mockReturnValueOnce(written.promise)
+      .mockResolvedValueOnce({ model: "opus", effort: "high" });
     pick(container, "Sonnet");
     typeAndSend(container, "first prompt");
-    await act(async () => Promise.resolve());
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(key, { model: "sonnet" }));
     pick(container, "Opus");
     await act(async () => written.resolve({ model: "sonnet", effort: "high" }));
-    expect(opens(socket, key)[0]).toHaveProperty("expected_model", "sonnet");
+    expect(opens(socket)).toEqual([]);
+    expect(durable.submissions).toHaveLength(0);
+    expect(composerBox(container).value).toBe("first prompt");
+    await screen.findByText(PREFS_NOT_SAVED);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submissions).toHaveLength(1));
+    expect(save).toHaveBeenNthCalledWith(2, key, { model: "opus" });
+    expect(opens(socket, key)).toMatchObject([{ expected_model: "opus" }]);
   } finally {
     await act(async () => viki.client.close());
   }
@@ -500,7 +508,32 @@ test("a new chat's pick moves the label without a socket frame, and Send writes 
   viki.client.close();
 });
 
-test("a failed write sends nothing, keeps the text, says so, and reads the chip again", async () => {
+test("reverting effort while saving writes the original effort before opening", async () => {
+  const { container, viki, socket, durable, get, save } = renderApp();
+  try {
+    await waitFor(() => expect(chipText(container)).not.toBeNull());
+    const key = get.mock.calls[0]?.[0] as string;
+    const written = deferred<ChatPrefs>();
+    save.mockReturnValueOnce(written.promise).mockResolvedValueOnce(DEFAULTS);
+    pick(container, "max");
+    typeAndSend(container, "Keep this draft");
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(key, { effort: "max" }));
+    pick(container, "high");
+    await act(async () => written.resolve({ model: null, effort: "max" }));
+    expect(opens(socket)).toEqual([]);
+    expect(durable.submissions).toHaveLength(0);
+    expect(composerBox(container).value).toBe("Keep this draft");
+    await screen.findByText(PREFS_NOT_SAVED);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submissions).toHaveLength(1));
+    expect(save).toHaveBeenNthCalledWith(2, key, { effort: "high" });
+    expect(opens(socket, key)).toMatchObject([{ expected_model: null }]);
+  } finally {
+    viki.client.close();
+  }
+});
+
+test("a failed write keeps the text and the model and effort picks after the refresh", async () => {
   const { container, viki, socket, get, save } = renderApp();
   save.mockRejectedValue(new Error("unavailable"));
   await waitFor(() => expect(chipText(container)).toBe("Default (recommended) · high ▾"));
@@ -517,7 +550,7 @@ test("a failed write sends nothing, keeps the text, says so, and reads the chip 
   expect(composerBox(container).value).toBe("hi");
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   expect(get).toHaveBeenLastCalledWith(key, expect.anything());
-  expect(chipText(container)).toBe("Default (recommended) · high ▾");
+  expect(chipText(container)).toBe("Sonnet · max ▾");
   viki.client.close();
 });
 
@@ -732,6 +765,80 @@ test("a new chat's chosen Claude account is saved before its first session.open"
     expect(opens(socket)).toEqual([]);
     await act(async () => written.resolve(DEFAULTS));
     expect(opens(socket, key)).toHaveLength(1);
+  } finally {
+    await act(async () => viki.client.close());
+  }
+});
+
+test("a failed account save waits for Send again before opening with the same choice", async () => {
+  const { container, viki, socket, durable, get, save } = renderApp({ accounts: true });
+  try {
+    await waitFor(() => expect(accountSelect()).toBeTruthy());
+    const key = get.mock.calls[0]?.[0] as string;
+    save.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce(DEFAULTS);
+    fireEvent.change(accountSelect(), { target: { value: WORK } });
+    typeAndSend(container, "first prompt");
+    await screen.findByText(PREFS_NOT_SAVED);
+    expect(save).toHaveBeenCalledExactlyOnceWith(key, { claude_account: WORK });
+    expect(accountSelect().value).toBe(WORK);
+    expect(composerBox(container).value).toBe("first prompt");
+    expect(opens(socket)).toEqual([]);
+    expect(durable.submissions).toEqual([]);
+    fireEvent.keyDown(composerBox(container), { key: "Enter" });
+    await waitFor(() => expect(durable.submissions).toHaveLength(1));
+    expect(save).toHaveBeenNthCalledWith(2, key, { claude_account: WORK });
+    expect(opens(socket, key)).toHaveLength(1);
+  } finally {
+    await act(async () => viki.client.close());
+  }
+});
+
+test("returning to inheritance after a lost response clears the prior pick before open", async () => {
+  const { container, viki, socket, get, save } = renderApp({ accounts: true, manual: true });
+  try {
+    await waitFor(() => expect(accountSelect()).toBeTruthy());
+    const key = get.mock.calls[0]?.[0] as string;
+    const clearing = deferred<ChatPrefs>();
+    save.mockRejectedValueOnce(new Error("unavailable")).mockReturnValueOnce(clearing.promise);
+    fireEvent.change(accountSelect(), { target: { value: "default" } });
+    typeAndSend(container, "first prompt");
+    await screen.findByText(PREFS_NOT_SAVED);
+    expect(save).toHaveBeenCalledExactlyOnceWith(key, { claude_account: "default" });
+    fireEvent.change(accountSelect(), { target: { value: "" } });
+    fireEvent.keyDown(composerBox(container), { key: "Enter" });
+    expect(save).toHaveBeenNthCalledWith(2, key, { claude_account: "inherit" });
+    expect(opens(socket)).toEqual([]);
+    await act(async () => clearing.resolve(DEFAULTS));
+    expect(opens(socket, key)).toHaveLength(1);
+  } finally {
+    await act(async () => viki.client.close());
+  }
+});
+
+test("a save that finishes after leaving a draft keeps its account visible on return", async () => {
+  const { container, viki, socket, get, save } = renderApp({
+    accounts: true,
+    tabs: true,
+    sessions: [ROW],
+  });
+  try {
+    await waitFor(() => expect(accountSelect()).toBeTruthy());
+    const key = get.mock.calls[0]?.[0] as string;
+    const written = deferred<ChatPrefs>();
+    save.mockReturnValueOnce(written.promise).mockResolvedValueOnce(DEFAULTS);
+    fireEvent.change(accountSelect(), { target: { value: WORK } });
+    typeAndSend(container, "first prompt");
+    expect(save).toHaveBeenCalledExactlyOnceWith(key, { claude_account: WORK });
+    await openRow(container, ROW);
+    await act(async () => written.resolve(DEFAULTS));
+    expect(opens(socket, key)).toEqual([]);
+    fireEvent.click(screen.getByRole("tab", { name: "Draft 1" }));
+    expect(accountSelect().value).toBe(WORK);
+    expect(composerBox(container).value).toBe("first prompt");
+    fireEvent.change(accountSelect(), { target: { value: "" } });
+    fireEvent.keyDown(composerBox(container), { key: "Enter" });
+    await waitFor(() => expect(opens(socket, key)).toHaveLength(1));
+    expect(save).toHaveBeenNthCalledWith(2, key, { claude_account: "inherit" });
   } finally {
     await act(async () => viki.client.close());
   }

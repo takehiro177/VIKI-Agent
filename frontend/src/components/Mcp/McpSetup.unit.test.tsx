@@ -49,7 +49,12 @@ it("says what to do in chat-only mode and when the folder is unknown", () => {
   expect(screen.getByText(/In chat-only mode/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Copy folder path" })).toBeNull();
   rerender(<McpSetup start={{ path: null, chatOnly: false }} />);
-  expect(screen.getByText(/New chats start in the folder under Your vault/)).toBeTruthy();
+  expect(screen.getByText(/The starting folder is unavailable/)).toBeTruthy();
+  expect(
+    screen.getByText(/Check which folder this chat uses before adding \.mcp\.json/),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy folder path" })).toBeNull();
+  expect(screen.queryByText(/In chat-only mode/)).toBeNull();
 });
 
 it("has no where-to-put region without a start", () => {

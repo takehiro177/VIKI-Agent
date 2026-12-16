@@ -36,12 +36,12 @@ function toolFlag(tool: string): RetryToolRow["flag"] {
 export function retryFlags(turn: Turn): RetryToolRow[] {
   const rows: RetryToolRow[] = [];
   for (const block of turn.blocks) {
-    if (block.kind === "tools") {
-      for (const row of block.rows)
-        rows.push({ tool: row.tool, summary: row.summary, flag: toolFlag(row.tool) });
-    } else if (block.kind === "routing") {
-      for (const row of block.tools)
-        rows.push({ tool: row.tool, summary: row.summary, flag: toolFlag(row.tool) });
+    if (block.kind !== "tools" && block.kind !== "routing") continue;
+    for (const row of block.kind === "tools" ? block.rows : block.tools) {
+      const summary = row.command
+        ? [row.command, row.row.tail || row.summary].filter(Boolean).join(" ")
+        : row.summary;
+      rows.push({ tool: row.tool, summary, flag: toolFlag(row.tool) });
     }
   }
   return rows;

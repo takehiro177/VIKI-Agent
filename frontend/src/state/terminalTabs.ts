@@ -9,6 +9,7 @@ import type { SessionRootJson, WorktreeJson } from "../clients/code/rootsApi";
 import type { RunInPlace } from "../components/Terminals/RunInMenu";
 import { en, type Key } from "../i18n/index";
 import { t, tf } from "../i18n/t";
+import { shareable } from "./sharedProjects";
 import type { TerminalRow } from "./terminalProtocol";
 
 export type Activity = "working" | "waiting" | "idle" | "ended";
@@ -55,13 +56,14 @@ export function staleTerminalTabs(
   return { drop, seen: new Set([...seen, ...listed]) };
 }
 
-function trusted(folder: WorkspaceJson | undefined): folder is WorkspaceJson {
+export function terminalFolder(folder: WorkspaceJson, vaultId: string | null): boolean {
+  if (folder.kind !== "vault") return shareable(folder);
   return (
-    folder !== undefined &&
-    folder.kind === "code" &&
-    folder.policy === "ordinary" &&
     folder.persistent &&
-    folder.root_available
+    folder.root_available &&
+    folder.workspace_id === vaultId &&
+    folder.bootstrap !== "pending" &&
+    (folder.policy === "ordinary" || folder.policy === "protected")
   );
 }
 
@@ -72,7 +74,9 @@ function validPlace(
   folders: readonly WorkspaceJson[],
   worktrees: readonly WorktreeJson[],
 ): RunInPlace | null {
-  if (!trusted(folders.find((folder) => folder.workspace_id === place.workspaceId))) return null;
+  const target = folders.find((folder) => folder.workspace_id === place.workspaceId);
+  if (!target) return null;
+  if (target.kind === "vault") return place.worktreeId === null ? place : null;
   const ready =
     place.worktreeId !== null &&
     worktrees.some(
@@ -85,23 +89,25 @@ function validPlace(
 }
 
 /** Where "New terminal" runs unless the owner chooses: the selected chat's trusted root, else the
- * last place used while it is still valid, else the first trusted folder by name, else null. */
+ * last place used while it is still valid, else the active vault or first project by name. */
 export function runInDefault(
   root: Pick<SessionRootJson, "workspace_id" | "worktree_id"> | null,
   last: RunInPlace | null,
   folders: readonly WorkspaceJson[],
   worktrees: readonly WorktreeJson[],
+  vaultId: string | null = null,
 ): RunInPlace | null {
+  const available = folders.filter((folder) => terminalFolder(folder, vaultId));
   for (const place of [
     root && { workspaceId: root.workspace_id, worktreeId: root.worktree_id },
     last,
   ]) {
-    const valid = place && validPlace(place, folders, worktrees);
+    const valid = place && validPlace(place, available, worktrees);
     if (valid) return valid;
   }
-  const first = folders
-    .filter(trusted)
-    .sort(
+  const first =
+    available.find((folder) => folder.kind === "vault") ??
+    available.sort(
       (a, b) => a.name.localeCompare(b.name) || a.workspace_id.localeCompare(b.workspace_id),
     )[0];
   return first ? { workspaceId: first.workspace_id, worktreeId: null } : null;

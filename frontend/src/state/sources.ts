@@ -8,7 +8,7 @@ import type { ToolRowView, Turn } from "./view";
 
 export const NOTE_PATH = /\.(md|markdown)$/i;
 const SPECIAL_STEMS = new Set(["skill", "readme", "index"]);
-const SEARCH_TOOLS = new Set(["Grep", "Glob"]);
+const SEARCH_TOOLS = new Set(["Grep", "Glob", "Search"]);
 const CHANGED_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
 /** The success guard every digest bucket and source shares: finished, not an error, no errored

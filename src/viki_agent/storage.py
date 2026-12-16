@@ -2341,7 +2341,9 @@ class SessionStore:
             if updated.rowcount != 1:
                 raise StateError("conflict")
 
-    def save_codex_vault_access(self, session_id: str, identity: str | None) -> None:
+    def save_codex_vault_access(
+        self, session_id: str, identity: str | None, *, mode: str | None = None
+    ) -> None:
         with self._connection(write=True) as connection:
             updated = connection.execute(
                 "UPDATE codex_sessions SET vault_write_identity=? WHERE session_id=? AND rooted=0",
@@ -2349,6 +2351,13 @@ class SessionStore:
             )
             if updated.rowcount != 1:
                 raise StateError("conflict")
+            if mode is not None:
+                # The opt-in and the selected mode must survive a crash together.
+                updated = connection.execute(
+                    "UPDATE sessions SET mode=? WHERE session_id=?", (mode, session_id)
+                )
+                if updated.rowcount != 1:
+                    raise StateError("conflict")
 
     @staticmethod
     def _codex_row(values: tuple[str, str, int, str, str | None, str | None]) -> CodexSessionRow:

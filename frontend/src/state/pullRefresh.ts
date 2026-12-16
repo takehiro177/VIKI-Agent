@@ -53,7 +53,32 @@ export function usePullRefresh({
   ask,
   timers = windowTimers,
 }: PullRefreshInput): { retry(): void } {
-  const on = active && worktreeId !== null;
+  return usePullSchedule({
+    active: active && worktreeId !== null,
+    workspaceId,
+    worktreeId,
+    cue,
+    read,
+    open: read !== undefined && openPull(read, worktreeId),
+    ask,
+    timers,
+  });
+}
+
+/** Project-wide and single-branch reads follow the same visibility, retry and polling rules. */
+export function usePullSchedule({
+  active: on,
+  workspaceId,
+  worktreeId,
+  cue,
+  read,
+  open,
+  ask,
+  timers = windowTimers,
+}: Omit<PullRefreshInput, "read"> & {
+  read: Pick<PullRead, "status"> | undefined;
+  open: boolean;
+}): { retry(): void } {
   const key = `${workspaceId}\n${worktreeId ?? ""}`;
   const failures = useRef(0);
   const handle = useRef<number | null>(null);
@@ -109,9 +134,9 @@ export function usePullRefresh({
     failures.current = read.status === "failed" ? failures.current + 1 : 0;
     if (!on) return;
     if (read.status === "failed") arm(backoff(failures.current));
-    else if (openPull(read, worktreeId)) arm(PULL_OPEN_MS);
+    else if (open) arm(PULL_OPEN_MS);
     else disarm();
-  }, [read, on, worktreeId, arm, disarm]);
+  }, [read, on, open, arm, disarm]);
 
   const retry = useCallback(() => {
     failures.current = 0;

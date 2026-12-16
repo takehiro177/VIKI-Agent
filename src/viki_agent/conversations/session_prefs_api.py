@@ -8,6 +8,7 @@ the row an earlier PATCH wrote, and a `mode` key is refused. Neither starts a pr
 PATCH may also carry `claude_account`, "default" or the id of one of this launch's Claude
 accounts (`accounts.ClaudeAccounts`): the chat runs on it once its session.open creates it
 (`SessionManager.choose_account`); it is held in memory only, and the answer does not echo it.
+"inherit" clears any earlier choice for this new chat, restoring the Bot or folder pick.
 Any other value answers `invalid_input` with `fields.claude_account` = `unknown_account`.
 
 Both sit behind the Bearer token and the Origin check, and a PATCH must name its Origin; four
@@ -65,9 +66,10 @@ def session_prefs_routes(
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
     accounts: ClaudeAccounts | None = None,
-    choose_account: Callable[[str, str], None] | None = None,
+    choose_account: Callable[[str, str | None], None] | None = None,
 ) -> list[Route]:
     slots = anyio.CapacityLimiter(MAX_PREFS_REQUESTS)
+    pending_writes: list[tuple[str, dict[str, str]]] = []
 
     async def patch(request: Request, session_id: str) -> Response:
         if request.headers.get("content-type", "").split(";", 1)[0].strip() != "application/json":
@@ -96,9 +98,11 @@ def session_prefs_routes(
             or not all(isinstance(value, str) for value in changes.values())
         ):
             return failure("invalid_input", INVALID, 400)
-        account = changes.pop("claude_account", None)
+        account = changes.get("claude_account")
         if account is not None and (
-            accounts is None or choose_account is None or accounts.home_for(account) is None
+            accounts is None
+            or choose_account is None
+            or (account != "inherit" and accounts.home_for(account) is None)
         ):
             return json_response(
                 {
@@ -111,6 +115,22 @@ def session_prefs_routes(
                 400,
             )
 
+        # The caller can time out while the transcript lookup is still running. A
+        # conflicting retry must not commit first and be overwritten. Identical
+        # model/effort writes commute. The admission limit bounds this list to four.
+        if any(
+            key == session_id and (account is not None or prior != changes)
+            for key, prior in pending_writes
+        ):
+            return failure("overloaded", "The chat preferences are busy.", 429)
+        pending_writes.append((session_id, changes))
+        try:
+            prefs = {key: value for key, value in changes.items() if key != "claude_account"}
+            return await commit(session_id, prefs, account)
+        finally:
+            pending_writes.remove((session_id, changes))
+
+    async def commit(session_id: str, changes: dict[str, str], account: str | None) -> Response:
         def taken() -> bool:
             return (
                 exists(session_id)
@@ -120,16 +140,20 @@ def session_prefs_routes(
 
         if await run_sync(taken):
             return failure("session_exists", EXISTS, 409)
+        # An account-only pick leaves the preferences row untouched. Finish its read
+        # before checking the actor so a concurrent open cannot overtake the pick.
+        prefs = None if changes else await run_sync(state.prefs, session_id)
         # No await from the actor check through the commit, as in _actor_for's re-check before
         # manager.create(): a session.open either made its actor first (409) or creates it after
         # this commit and its register() merges into the row the start then reads.
         if sessions.get(session_id) is not None:
             return failure("session_exists", EXISTS, 409)
+        # A rejected model or effort must leave even the in-memory account unchanged.
+        if prefs is None:
+            prefs = state.remember(session_id, new_session=True, **changes)
         if account is not None and choose_account is not None:
-            choose_account(session_id, account)
-        if not changes:
-            return _answer(await run_sync(state.prefs, session_id))
-        return _answer(state.remember(session_id, new_session=True, **changes))
+            choose_account(session_id, None if account == "inherit" else account)
+        return _answer(prefs)
 
     async def perform(request: Request, session_id: str) -> Response:
         try:

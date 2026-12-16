@@ -87,6 +87,30 @@ test("closed by default; opening fetches the report exactly once", () => {
   expect(get).toHaveBeenCalledWith(SESSION, expect.anything());
 });
 
+test("a percentage-only provider has the same interactive ring without a report request", () => {
+  const { get } = pendingApi();
+  const onOpenPage = vi.fn();
+  const props = { sessionId: SESSION, api: { get }, onOpenPage, provider: "codex" as const };
+  const { rerender } = render(<ContextMeter {...props} percent={0} />);
+  const ring = screen.getByRole("button", { name: "Context window: 0% used" });
+  expect(ring.title).toContain("Last reported by Codex");
+  openToggle(0);
+  const dialog = screen.getByRole("dialog", { name: "Context" });
+  expect(dialog.textContent).toContain("Codex reports 0% of the context window used.");
+  expect(dialog.textContent).not.toContain("Claude");
+  rerender(<ContextMeter {...props} percent={46} />);
+  expect(dialog.textContent).toContain("Codex reports 46%");
+  const link = within(dialog).getByRole("button", { name: "Open Context & loadout" });
+  expect(document.activeElement).toBe(link);
+  fireEvent.keyDown(link, { key: "Escape" });
+  expect(document.activeElement).toBe(ring);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  openToggle(46);
+  fireEvent.click(screen.getByRole("button", { name: "Open Context & loadout" }));
+  expect(onOpenPage).toHaveBeenCalledTimes(1);
+  expect(get).not.toHaveBeenCalled();
+});
+
 test("re-rendering while open (e.g. a new percent) does not refetch", () => {
   const { get } = pendingApi();
   const api = { get };

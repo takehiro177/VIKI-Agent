@@ -20,7 +20,7 @@ export const catalog = defineCatalog({
     "settings.page.general.hint": "Names, avatars, Projects",
     "settings.page.appearance.hint": "Theme, size, motion",
     "settings.page.chat.hint": "Chat defaults and voice",
-    "settings.page.providers.hint": "Claude Code and model connections",
+    "settings.page.providers.hint": "Claude Code, Codex and model connections",
     "settings.page.workspaces.hint": "Your vault and other vaults",
     "settings.page.bots.hint": "Team instructions and project routing",
     "settings.page.persona.hint": "AGENTS.md, CLAUDE.md and Persona",
@@ -144,14 +144,25 @@ export const catalog = defineCatalog({
     "settings.key.layout_right_rail_width.desc":
       "Preferred width in pixels, from 240 to 560. Reset uses 320.",
 
+    "settings.key.chat_default_agent.label": "Default chat agent",
+    "settings.key.chat_default_agent.desc":
+      "Start new vault and project chats with this agent. Open chats keep their agent.",
+    "settings.value.chat_default_agent.claude": "Claude Code",
+    "settings.value.chat_default_agent.codex": "Codex",
+    "settings.key.chat_codex_model.label": "Codex model",
+    "settings.key.chat_codex_model.desc":
+      "Choose a model from your Codex account. Check your sign-in in Providers if the list is empty.",
+    "settings.key.chat_codex_effort.label": "Codex effort",
+    "settings.key.chat_codex_effort.desc":
+      "Choose a thinking level supported by the selected Codex model.",
     "settings.key.chat_default_mode.label": "Default mode",
     "settings.key.chat_default_mode.desc":
       "Choose a permission mode for new Claude Code and Codex chats. Without a choice, Claude Code uses its own setting and Codex starts in Manual.",
     "settings.key.chat_default_effort.label": "Default effort",
     "settings.key.chat_default_effort.desc":
-      "The model's reasoning effort in new chats: how much it thinks before answering.",
+      "The model's reasoning effort in new Claude Code chats: how much it thinks before answering.",
     "settings.key.chat_default_model.label": "Default model",
-    "settings.key.chat_default_model.desc": "The model a new session starts with.",
+    "settings.key.chat_default_model.desc": "The model or connection a new Claude Code chat uses.",
     "settings.key.chat_other_sign_in.label": "Let Claude Code use its other sign-in methods",
     "settings.key.chat_other_sign_in.desc":
       "On by default: chats, routines and Bots use the sign-in your Claude Code is set up with, such as your Claude plan, an API key, an Anthropic Console login or a cloud provider, and that account is billed. When off, chats start only on your Claude subscription sign-in, and a chat that would bill another account does not start. Set your sign-in in Claude Code's own settings: VIKI Agent does not pass ANTHROPIC_ or CLAUDE_CODE_ variables from your shell, such as ANTHROPIC_API_KEY, to Claude Code. Model connections are not affected.",

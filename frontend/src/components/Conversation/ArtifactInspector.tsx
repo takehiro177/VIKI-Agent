@@ -30,23 +30,29 @@ export function artifactFromToolRow(row: ToolRowView): Artifact {
   const start = row.artifactStart;
   const result = row.artifactResult;
   const kind: ArtifactKind = start?.kind ?? "unknown";
-  const boundedText = bounded([row.summary, row.preview].filter(Boolean).join("\n"));
+  const boundedText = bounded(
+    row.command ? row.preview : [row.summary, row.preview].filter(Boolean).join("\n"),
+  );
   // Descriptor fields are the only source of artifact facts; output text is never parsed.
   const path = start && start.path_state === "workspace_relative" ? start.path : null;
   const status: ArtifactStatus = !row.done
     ? "running"
-    : result?.observation === "result"
-      ? "completed"
-      : result?.observation === "error"
+    : row.command
+      ? row.isError
         ? "failed"
-        : "unknown";
+        : "completed"
+      : result?.observation === "result"
+        ? "completed"
+        : result?.observation === "error"
+          ? "failed"
+          : "unknown";
   return {
     id: row.id,
     kind,
     status,
     origin: row.tool || "unknown tool",
     path,
-    title: row.summary.slice(0, 256) || row.tool || "Tool result",
+    title: row.command ? "Command" : row.summary.slice(0, 256) || row.tool || "Tool result",
     detail: result?.preview ?? boundedText.value,
     hash: result?.sha256 || null,
     byteSize: result?.byte_size ?? null,
@@ -115,6 +121,7 @@ export function ArtifactInspector({ row }: ArtifactInspectorProps): ReactElement
           }
         </span>
       </header>
+      {row.command ? <pre className="tool-command">{row.command}</pre> : null}
       {artifact.path ? (
         <dl className="artifact-target">
           <div>
@@ -148,7 +155,9 @@ export function ArtifactInspector({ row }: ArtifactInspectorProps): ReactElement
           ) : null}
         </dl>
       </details>
-      <pre>{artifact.detail}</pre>
+      {row.command && artifact.detail ? <strong>Output</strong> : null}
+      {!row.command || artifact.detail ? <pre>{artifact.detail}</pre> : null}
+      {row.command && row.done && !artifact.detail ? <p>{row.summary || "No output"}</p> : null}
       {detail ? <pre>{detail}</pre> : null}
       {ref && context?.api.artifactDetail && cursor !== null ? (
         <button type="button" disabled={busy} onClick={() => void loadDetail()}>

@@ -2,6 +2,7 @@
  * its chats. `state/botTree.ts` decides which Bots and chats there are and in what order; this draws
  * them with no clock of its own (`nowMs` comes in) and no request. Names, titles and reasons render
  * as text nodes only. */
+
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { type ReactElement, useId, useRef, useState } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
@@ -14,6 +15,7 @@ import {
   botFoldKey,
   olderFoldKey,
 } from "../../state/botTree";
+import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import { timeLabel } from "../../state/rows";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import { BotFace } from "../Bots/BotFace";
@@ -39,7 +41,7 @@ export interface ThreadRow {
 export interface BotsSectionProps {
   tree: BotTree;
   worktrees?: ReadonlyMap<string, CardWorktree>;
-  providerOf?(sessionId: string): "claude" | "codex";
+  providerOf?(sessionId: string): ChatAgent;
   read: BotsSectionRead;
   nowMs: number;
   onFold(key: string): void;
@@ -353,7 +355,7 @@ function ChatItem({
   name: string;
   run: NonNullable<BotRow["card_runs"]>[number] | undefined;
   worktrees: BotsSectionProps["worktrees"];
-  provider: "claude" | "codex";
+  provider: ChatAgent;
   nowMs: number;
   /** Gets the row's own button, from which the caller reads the modal it sits in. */
   onClick(row: HTMLElement): void;
@@ -386,22 +388,19 @@ function ChatItem({
         {state ? (
           <StateMark state={state} size={14} />
         ) : (
-          <span aria-hidden="true" title={provider === "claude" ? "Claude Code" : "Codex"}>
+          <span aria-hidden="true" title={agentLabel(provider)}>
             <AgentIcon agent={provider} size={14} />
           </span>
         )}
       </span>
       <span className="rail-bot-chat-lines">
         <span className="rail-bot-chat-title">{title}</span>
-        {!state || run ? (
-          <span className="sr-only">{provider === "claude" ? "Claude Code" : "Codex"}</span>
-        ) : null}
+        {!state || run ? <span className="sr-only">{agentLabel(provider)}</span> : null}
         {run || state ? (
           <span className="rail-bot-chat-work">
             {state ? <AgentIcon agent={provider} size={14} /> : null}
             <span>
-              {[run?.kind, worktree?.name].filter(Boolean).join(" · ") ||
-                (provider === "claude" ? "Claude Code" : "Codex")}
+              {[run?.kind, worktree?.name].filter(Boolean).join(" · ") || agentLabel(provider)}
             </span>
             {pr ? <strong>{pr}</strong> : null}
           </span>

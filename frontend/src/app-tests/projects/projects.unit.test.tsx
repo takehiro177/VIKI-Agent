@@ -947,7 +947,7 @@ test("AC-3: Add project… opens its dialog over Projects", async () => {
   expect(screen.queryByRole("dialog", { name: "Add project…" })).toBeNull();
 });
 
-test("AC-4: Also in makes the worktree in every ticked project and opens one chat with the draft", async () => {
+function alsoInProjects() {
   const other = workspaceFixture({
     workspace_id: OTHER_ID,
     kind: "code",
@@ -981,12 +981,11 @@ test("AC-4: Also in makes the worktree in every ticked project and opens one cha
       },
     ],
   }));
-  const { viki, roots } = mount(
-    {},
-    { overrides: { startTask: startTask as NonNullable<RootsApi["startTask"]> } },
-    { extra: [other] },
-  );
-  const newSession = vi.spyOn(viki.actions, "newSession");
+  const overrides = { startTask: startTask as NonNullable<RootsApi["startTask"]> };
+  return { startTask, overrides, extra: [other] };
+}
+
+async function createAlsoIn() {
   await settled();
   await click(icons().getByRole("button", { name: "Projects" }));
   const head = document.querySelector(".projects-tree-pane .page-actions") as HTMLElement;
@@ -999,6 +998,13 @@ test("AC-4: Also in makes the worktree in every ticked project and opens one cha
   await click(within(dialog).getByRole("checkbox", { name: "lib" }));
   await click(within(dialog).getByRole("button", { name: "Create worktree" }));
   await settled();
+}
+
+test("AC-4: Also in makes the worktree in every ticked project and opens one chat with the draft", async () => {
+  const { startTask, overrides, extra } = alsoInProjects();
+  const { viki, roots } = mount({}, { overrides }, { extra });
+  const newSession = vi.spyOn(viki.actions, "newSession");
+  await createAlsoIn();
 
   await waitFor(() => expect(newSession).toHaveBeenCalledTimes(1));
   const id = newSession.mock.calls[0]?.[0] ?? "";
@@ -1017,6 +1023,113 @@ test("AC-4: Also in makes the worktree in every ticked project and opens one cha
     "Add search everywhere.",
   );
 });
+
+test.each([
+  { provider: "codex", host: false },
+  { provider: "codex", host: true },
+  { provider: "claude", host: false },
+] as const)(
+  "Also in keeps the $provider default and sends once to the recorded projects (host review $host)",
+  async ({ provider, host }) => {
+    const { startTask, overrides, extra } = alsoInProjects();
+    const shell = shellApi({
+      extra,
+      effective: {
+        "chat.default_agent": provider,
+        "chat.codex_model": "gpt-project",
+        "chat.codex_effort": "high",
+      },
+    });
+    shell.data.capabilities.features = { codex: true };
+    const durable = fakeDurable();
+    const { socket, roots } = mount(
+      {
+        shell,
+        durable,
+        codexProviderApi: {
+          status: async () => ({
+            state: "ready",
+            login_pending: false,
+            models: [
+              {
+                value: "gpt-project",
+                label: "Project",
+                description: "",
+                reasoning_efforts: ["high"],
+                default_reasoning_effort: "high",
+                is_default: true,
+              },
+            ],
+          }),
+          limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+          startLogin: vi.fn(),
+          cancelLogin: vi.fn(),
+        },
+      },
+      { overrides },
+    );
+    await createAlsoIn();
+    expect(startTask).toHaveBeenCalledTimes(1);
+    const id = startTask.mock.calls[0]?.[0].session_id;
+    expect(id).toBeTruthy();
+    expect(socket.sent.some((frame) => frame.type === "session.open")).toBe(false);
+    expect(durable.submissions).toHaveLength(0);
+    expect(
+      screen.getByRole("button", {
+        name: provider === "codex" ? "Agent: Codex" : "Agent: Claude Code",
+      }),
+    ).toBeTruthy();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
+      "Add search everywhere.",
+    );
+    if (host) {
+      const sync = socket.synchronize.bind(socket);
+      vi.spyOn(socket, "synchronize").mockImplementation((sessionId) => {
+        sync(sessionId);
+        socket.receive({
+          v: 2,
+          type: "session.synced",
+          session_id: sessionId,
+          generation: GENERATION,
+          request_id: "",
+          seq: 0,
+          data: { provider: "codex", mode: "default", host_access: { root: null } },
+        });
+      });
+      await click(screen.getByRole("button", { name: /^Mode: Manual/ }));
+      const toggle = screen.getByRole("menuitemcheckbox", { name: "Ask for host access" });
+      expect(toggle.getAttribute("aria-disabled")).toBeNull();
+      await click(toggle);
+      expect(socket.sent.filter((item) => item.type === "session.set_host_access")).toMatchObject([
+        { session_id: id, generation: GENERATION, allow: true },
+      ]);
+      act(() =>
+        socket.receive(frame(String(id), 1, "session.codex_host_access", { root: worktree.path })),
+      );
+      expect(screen.getByRole("button", { name: /^Mode: Manual.*Host approval/ }).title).toBe(
+        worktree.path,
+      );
+      expect(durable.submissions).toHaveLength(0);
+    }
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submissions).toHaveLength(1));
+    const opens = socket.sent.filter((frame) => frame.type === "session.open");
+    expect(opens).toHaveLength(1);
+    expect(opens[0]?.session_id).toBe(id);
+    expect(opens[0]?.provider ?? "claude").toBe(provider);
+    expect(socket.sent.filter((item) => item.type === "session.set_host_access")).toHaveLength(
+      host ? 1 : 0,
+    );
+    if (provider === "codex") {
+      expect(opens[0]).toMatchObject({ expected_model: "gpt-project", expected_effort: "high" });
+    }
+    expect([...durable.commands.values()]).toMatchObject([
+      { session_id: id, text: "Add search everywhere." },
+    ]);
+    expect(startTask).toHaveBeenCalledTimes(1);
+    expect(roots.record).not.toHaveBeenCalled();
+  },
+);
 
 test("AC-9: a worktree chat's place chip names it, and Show worktree opens its page", async () => {
   mount();
@@ -1228,44 +1341,8 @@ test("AC-5, AC-13: a stored root with plain extras resumes as a vault chat, with
 /** Also in with all three chats live: the window's limit stops the start before anything is made.
  * Returns what a test needs to free a slot and press Retry. */
 async function alsoInAtTheLimit() {
-  const other = workspaceFixture({
-    workspace_id: OTHER_ID,
-    kind: "code",
-    name: "lib",
-    root: "C:/code/lib",
-    root_physical_id: "56:78",
-  });
-  const startTask = vi.fn(async (body: { session_id: string; name: string }) => ({
-    root: {
-      session_id: body.session_id,
-      workspace_id: CODE_ID,
-      worktree_id: NEW_ID,
-      additional_workspace_ids: [OTHER_ID],
-      additional_worktree_ids: ["99999999-9999-4999-8999-999999999999"],
-    },
-    worktrees: [
-      {
-        ...worktree,
-        worktree_id: NEW_ID,
-        name: "add-search",
-        branch: "viki/add-search",
-        card: null,
-      },
-      {
-        ...worktree,
-        worktree_id: "99999999-9999-4999-8999-999999999999",
-        workspace_id: OTHER_ID,
-        name: "add-search",
-        branch: "viki/add-search",
-        card: null,
-      },
-    ],
-  }));
-  const { socket } = mount(
-    {},
-    { overrides: { startTask: startTask as NonNullable<RootsApi["startTask"]> } },
-    { extra: [other] },
-  );
+  const { startTask, overrides, extra } = alsoInProjects();
+  const { socket } = mount({}, { overrides }, { extra });
   await settled();
   const ids = [TREE_SESSION, MAIN_SESSION, VAULT_SESSION];
   const live = (seq: number, now: string[]) =>

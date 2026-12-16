@@ -2766,3 +2766,24 @@ def test_bots_max_tasks_service_is_one_when_read_only_or_store_fails(
             store, "get_settings", lambda: (_ for _ in ()).throw(StateError("unavailable"))
         )
         assert service.max_tasks() == 1  # a failed read gives the same floor
+
+
+def test_chat_agent_defaults_are_separate_from_claude_preferences(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    settings = _service(store)
+    assert settings.read().effective["chat.default_agent"] == "claude"
+    values = {
+        "chat.default_agent": "codex",
+        "chat.codex_model": "gpt-b",
+        "chat.codex_effort": "high",
+        "chat.default_model": "sonnet",
+    }
+    settings.patch(CID_A, 0, values)
+    reopened = _service(store)
+    assert reopened.chat_defaults().model == "sonnet"
+    assert values.items() <= reopened.read().effective.items()
+    with pytest.raises(SettingsError):
+        reopened.patch(
+            CID_B, 1, {"chat.default_agent": "missing", "chat.codex_model": "viki-llm/x"}
+        )
+    assert reopened.read().effective["chat.default_agent"] == "codex"

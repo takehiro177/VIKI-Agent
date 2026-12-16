@@ -15,6 +15,7 @@ import {
 import type { ApprovalChoice, ApprovalReceipt } from "../../clients/conversations/durableApi";
 import type { PermissionRequestedData, QuestionAskedData } from "../../protocol";
 import type { ApprovalView } from "../../state/approvals";
+import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import { Markdown } from "../Conversation/Markdown";
 import { AgentFace } from "../Face/AgentFace";
 import { Icon } from "../Icon/Icon";
@@ -28,27 +29,36 @@ import "./Cards.css";
  * words for the same failures, rather than drifting its own (merge note). */
 export const UNCERTAIN_RESULT =
   "The response delivery result is unknown. Its status will be checked after reconnecting.";
-export const SAVE_FAILED =
-  "The choice could not be saved, so it was not sent to Claude Code. Check the storage location, then choose again.";
+export function approvalSaveFailed(provider: ChatAgent, vaultEdit = false): string {
+  return vaultEdit
+    ? "The decision could not be saved. Check the storage location, then choose again."
+    : `The choice could not be saved, so it was not sent to ${agentLabel(provider)}. Check the storage location, then choose again.`;
+}
 export const REQUEST_OVER = "This request has already ended.";
 // The reclaim only frees a previous launch's terminal rows, so a scope this launch
-// filled stays full until it exits; unlike SAVE_FAILED this is not a transient write failure, so
+// filled stays full until it exits; unlike a save failure this is not a transient write failure, so
 // the copy does not invite a retry that can only fail again.
 export const CAPACITY_FAILED =
   "The choice record storage limit was reached, so the choice was not delivered. Stop, reopen VIKI Agent, then reset Choice records in Data.";
 
 /** What the ledger's own state proves, in the user's words. `delivered_locally` means the
  * request's future resolved here — never that the tool ran. */
-function deliveryLine(receipt: ApprovalReceipt | null, vaultEdit = false): string {
+function deliveryLine(
+  receipt: ApprovalReceipt | null,
+  provider: ChatAgent,
+  vaultEdit: boolean,
+): string {
   if (!receipt) return "";
   switch (receipt.state) {
     case "recorded":
     case "delivering":
-      return vaultEdit ? "Recording the vault edit decision." : "Sending to Claude Code.";
+      return vaultEdit
+        ? "Recording the vault edit decision."
+        : `Sending to ${agentLabel(provider)}.`;
     case "delivered_locally":
       return vaultEdit
         ? "Decision received. Check the conversation for the save result."
-        : "Sent to Claude Code. Check the conversation to see whether it ran.";
+        : `Sent to ${agentLabel(provider)}. Check the conversation to see whether it ran.`;
     case "unknown":
       return "Delivery is unconfirmed. Check the conversation record.";
     default:
@@ -66,14 +76,12 @@ function deliveryLine(receipt: ApprovalReceipt | null, vaultEdit = false): strin
 function noteFor(
   approval: ApprovalView | undefined,
   answerState: string,
+  provider: ChatAgent,
   vaultEdit = false,
 ): string {
   if (approval?.phase === "recorded") return "";
   if (approval?.refusal === "capacity") return CAPACITY_FAILED;
-  if (approval?.refusal === "save")
-    return vaultEdit
-      ? "The decision could not be saved. Check the storage location, then choose again."
-      : SAVE_FAILED;
+  if (approval?.refusal === "save") return approvalSaveFailed(provider, vaultEdit);
   if (approval?.refusal === "over") return REQUEST_OVER;
   if (answerState === "unknown" || approval?.phase === "ambiguous") return UNCERTAIN_RESULT;
   return "";
@@ -89,7 +97,11 @@ function recoverable(approval: ApprovalView | undefined, outcome: AnswerOutcome)
 
 /** The choice, as recorded. A card in this state offers no buttons, so the opposite answer is
  * not reachable from here either. */
-function recordedLines(choice: ApprovalChoice | null, isPlan: boolean): string[] {
+function recordedLines(
+  choice: ApprovalChoice | null,
+  isPlan: boolean,
+  provider: ChatAgent,
+): string[] {
   if (!choice) return [];
   if (choice.kind === "permission") {
     const label = isPlan
@@ -105,7 +117,7 @@ function recordedLines(choice: ApprovalChoice | null, isPlan: boolean): string[]
   if (choice.response !== "")
     return [
       "Recorded answer: Other response",
-      "Other text is not a structured choice; it is sent to Claude Code as the reason for declining.",
+      `Other text is not a structured choice; it is sent to ${agentLabel(provider)} as the reason for declining.`,
     ];
   const labels = Object.values(choice.answers);
   return labels.length > 0 ? [`Recorded answer: ${labels.join(" / ")}`] : [];
@@ -113,18 +125,20 @@ function recordedLines(choice: ApprovalChoice | null, isPlan: boolean): string[]
 
 function RecordRegion({
   approval,
+  provider,
   isPlan = false,
   vaultEdit = false,
   id,
 }: {
   approval: ApprovalView;
+  provider: ChatAgent;
   isPlan?: boolean;
   vaultEdit?: boolean;
   id?: string;
 }): ReactElement {
   const lines = [
-    ...recordedLines(approval.choice, isPlan),
-    deliveryLine(approval.receipt, vaultEdit),
+    ...recordedLines(approval.choice, isPlan, provider),
+    deliveryLine(approval.receipt, provider, vaultEdit),
   ];
   return (
     <div id={id} className="card-record jp" role="status">
@@ -181,6 +195,7 @@ function useCardTarget(
 
 export interface PermissionCardProps {
   data: PermissionRequestedData;
+  provider?: ChatAgent;
   onRespond: (toolUseId: string, allow: boolean) => Promise<AnswerOutcome>;
   onOpenUrl: (url: string) => void;
   disabled?: boolean;
@@ -196,6 +211,7 @@ export type AnswerOutcome = "applied" | "rejected" | "unknown";
 
 export function PermissionCard({
   data,
+  provider = "claude",
   onRespond,
   onOpenUrl,
   disabled = false,
@@ -230,7 +246,7 @@ export function PermissionCard({
   const isPlan = data.kind === "plan";
   const vaultEdit = data.vault_edit;
   const preview = data.file_change ?? data.host_command;
-  const note = noteFor(approval, answerState, Boolean(vaultEdit));
+  const note = noteFor(approval, answerState, provider, Boolean(vaultEdit));
   // The box the request is read in, a command or a plan: both scroll past a set height.
   const boxRef = useRef<HTMLDivElement>(null);
   const overflowing = useOverflowing(boxRef);
@@ -363,6 +379,7 @@ export function PermissionCard({
         <RecordRegion
           id={`${cardId}-outcome`}
           approval={approval}
+          provider={provider}
           isPlan={isPlan}
           vaultEdit={Boolean(vaultEdit)}
         />
@@ -408,6 +425,7 @@ export function PermissionCard({
 
 export interface QuestionCardProps {
   data: QuestionAskedData;
+  provider?: ChatAgent;
   onAnswer: (
     toolUseId: string,
     answers: Record<string, string>,
@@ -495,6 +513,7 @@ const NO_SELECTION: ReadonlySet<number> = new Set();
 
 export function QuestionCard({
   data,
+  provider = "claude",
   onAnswer,
   disabled = false,
   recoveryKey,
@@ -540,7 +559,7 @@ export function QuestionCard({
     approval?.phase === "posting" ||
     approval?.refusal === "over" ||
     approval?.refusal === "capacity";
-  const note = noteFor(approval, answerState);
+  const note = noteFor(approval, answerState, provider);
   const allPicked = questions.every((question) => (picked.get(question.question)?.size ?? 0) > 0);
   // Display only: the answer still carries each question and label exactly as it was asked.
   const hidden = questions.some((question) =>
@@ -667,7 +686,7 @@ export function QuestionCard({
         />
       ))}
       <DecisionNotes id={`${cardId}-notes`} hidden={hidden} overflowing={false} />
-      {recorded && approval ? <RecordRegion approval={approval} /> : null}
+      {recorded && approval ? <RecordRegion approval={approval} provider={provider} /> : null}
       {recorded ? null : showOther ? (
         <div className="card-other">
           <label>

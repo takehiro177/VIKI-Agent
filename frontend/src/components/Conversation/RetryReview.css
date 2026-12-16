@@ -33,6 +33,10 @@
   overflow-wrap: anywhere;
 }
 
+.retry-review li span:last-child {
+  white-space: pre-wrap;
+}
+
 .retry-review button {
   margin-top: 8px;
 }

@@ -28,7 +28,7 @@
 // this file's own business, so they are suppressed here rather than added to it
 // (`e2e/scenarios/code/checks.test.ts` does the same).
 // @ts-expect-error see above
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 // @ts-expect-error see above
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
@@ -225,3 +225,29 @@ test("a Shell started from the New terminal menu is a tab that runs typed input,
   expect(await tabIds(page)).toEqual([chat]);
   await page.close();
 }, 180_000);
+
+test("a vault without any projects launches a real shell in the active vault", async () => {
+  // Register an ordinary vault. The default existing_readonly fixture deliberately refuses shells.
+  server = await startServer({ fixture: FIXTURE, bots: true });
+  writeFileSync(
+    join(server.scratch, "workspaces", "vault", "location.txt"),
+    "viki-vault-shell-marker",
+  );
+  const page = await openApp();
+  try {
+    await page.getByRole("button", { name: "New terminal", exact: true }).click();
+    await page.getByText(/outside chat approval controls/).waitFor();
+    await page.getByRole("menuitem", { name: "Shell", exact: true }).click();
+    await waitForKeyboard(page);
+    await page.keyboard.type(
+      process.platform === "win32" ? "type location.txt" : "cat location.txt",
+    );
+    await page.keyboard.press("Enter");
+    await waitForText(page, ROWS, "viki-vault-shell-marker");
+    await page.keyboard.type("exit");
+    await page.keyboard.press("Enter");
+    await page.locator(".terminal-ended").waitFor();
+  } finally {
+    await page.close();
+  }
+});

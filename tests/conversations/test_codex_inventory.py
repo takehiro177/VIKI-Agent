@@ -1,11 +1,20 @@
 """Synthetic inventories from an active Codex thread, with no live provider."""
 
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
+from tests.conversations.test_codex_sessions import NATIVE_ID, _client, _mutate, _open
+from tests.conversations.test_codex_vault_edits import _Native, _ordinary
+from tests.profiles.test_profile_launch_api import AUTH, WRITE, Rig, authed, ident
+from tests.test_codex_driver import _call, _notify, _reply, _setup, _spawn, _start_result
+from viki_agent import session
+from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.inventory_api import sanitize
+from viki_agent.drivers.base import StartError
+from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.codex.inventory import read_inventory
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError
 
@@ -99,7 +108,7 @@ async def test_only_safe_skill_details_and_runtime_state_reach_the_chat(tmp_path
     assert rpc.call.await_args_list == [
         call("mcpServerStatus/list", params),
         call("mcpServerStatus/list", {**params, "cursor": "second"}),
-        call("skills/list", {"cwds": [str(tmp_path)]}),
+        call("skills/list", {"cwds": [str(tmp_path)], "forceReload": True}),
     ]
 
 
@@ -131,3 +140,211 @@ async def test_wrong_skill_root_preserves_reported_empty_servers(tmp_path: Path)
     assert raw["reasons"] == {"skills": "unrecognized"}
     assert sanitize(raw)["skills"] is None
     assert sanitize(raw)["mcp_servers"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_slow_server_does_not_delay_starting_the_skills_scan(tmp_path: Path) -> None:
+    rpc = Mock(spec=CodexRPC)
+    scanning = asyncio.Event()
+
+    async def reply(method: str, params: dict) -> dict:
+        if method == "skills/list":
+            scanning.set()
+            return {"data": [{"cwd": str(tmp_path), "skills": []}]}
+        await scanning.wait()
+        return {"data": []}
+
+    rpc.call = AsyncMock(side_effect=reply)
+    report = await read_inventory(rpc, "active", tmp_path)
+    assert report["mcp_servers"] == report["skills"] == []
+
+
+@pytest.mark.asyncio
+async def test_tool_caps_and_discovery_failures_are_distinct_from_empty(tmp_path: Path) -> None:
+    rpc = Mock(spec=CodexRPC)
+    rpc.call = AsyncMock(
+        side_effect=[
+            {
+                "data": [
+                    {
+                        "name": "large",
+                        "runtimeStatus": "connected",
+                        "tools": {str(i): {"name": f"tool_{i}"} for i in range(257)},
+                    },
+                    {
+                        "name": "discovering",
+                        "runtimeStatus": "starting",
+                        "tools": {},
+                        "toolsError": "private details",
+                    },
+                    {"name": "empty", "runtimeStatus": "disabled", "tools": {}},
+                ]
+            },
+            {"data": [{"cwd": str(tmp_path), "skills": []}]},
+        ]
+    )
+    report = await read_inventory(rpc, "active", tmp_path)
+    assert "private" not in repr(report)
+    rows = sanitize(report)["mcp_servers"]
+    assert isinstance(rows, list)
+    large, discovering, empty = rows
+    assert len(large["tools"]) == 256 and large["tools_omitted"] is True
+    assert discovering["status"] == "pending" and discovering["tools"] is None
+    assert empty["status"] == "disabled" and empty["tools"] == []
+
+
+@pytest.mark.asyncio
+async def test_inventory_waits_for_resume_and_rechecks_access_before_scanning(
+    tmp_path: Path,
+) -> None:
+    async def removed() -> None:
+        raise StartError("bad_request", "Private folder no longer available.")
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "profile",
+        model=None,
+        thread_id=NATIVE_ID,
+        save_thread=lambda _: None,
+        emit=lambda _: None,
+        check_roots=removed,
+    )
+    driver._rpc = rpc = Mock(spec=CodexRPC, active=True)
+    assert await driver.inventory() == {
+        "reasons": {"mcp_servers": "not_observed", "skills": "not_observed"}
+    }
+    driver._started = True
+    assert await driver.inventory() == {
+        "reasons": {"mcp_servers": "unavailable", "skills": "unavailable"}
+    }
+    rpc.call.assert_not_called()
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["new", "resumed"])
+def test_live_codex_inventory_and_control_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool
+) -> None:
+    rig = Rig(tmp_path)
+    sid = ident()
+    if resume:
+        store = rig.state.store
+        store.create_codex_session(sid, draft_scope(rig.vault), None, "2000-01-01")
+        store.bind_codex_thread(sid, NATIVE_ID)
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    start = 5 if resume else 4
+    server = {
+        "name": "viki_vault",
+        "source": "viki",
+        "runtimeStatus": "connected",
+        "serverInfo": {"name": "viki_vault", "version": "1.0", "websiteUrl": "private"},
+        "httpUrl": "private",
+        "tools": {"mcp__viki_vault__edit_note": {"name": "edit_note", "inputSchema": "private"}},
+    }
+    skill = {
+        "name": "organize",
+        "enabled": True,
+        "scope": "user",
+        "interface": {"shortDescription": "Sort notes", "defaultPrompt": "private"},
+        "description": "private",
+        "path": "private",
+    }
+    opening = (
+        [
+            _call(4, "thread/read"),
+            _reply(4, {"thread": {"id": NATIVE_ID, "cwd": str(rig.vault)}}),
+            _call(5, "thread/resume"),
+        ]
+        if resume
+        else [_call(4, "thread/start")]
+    )
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            *opening,
+            _reply(start, _start_result(rig.vault)),
+            _call(start + 1, "turn/start"),
+            _reply(start + 1, {"turn": {"id": "active"}}),
+            _call(start + 2, "mcpServerStatus/list"),
+            _call(start + 3, "skills/list"),
+            _reply(start + 3, {"data": [{"cwd": str(rig.vault), "skills": [skill]}]}),
+            _reply(start + 2, {"data": [server]}),
+            _notify(
+                "turn/completed", threadId=NATIVE_ID, turn={"id": "active", "status": "completed"}
+            ),
+            _call(start + 4, "mcpServerStatus/list"),
+            _call(start + 5, "skills/list"),
+            _reply(start + 4, {"data": []}),
+            _reply(start + 5, {"data": [{"cwd": str(rig.vault), "skills": []}]}),
+        ],
+        tmp_path,
+    )
+    base = f"/api/v2/sessions/{sid}"
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, existing_only=True) if resume else _open(ws, sid, provider="codex")
+        idle = client.get(f"{base}/inventory", headers=AUTH)
+        assert idle.status_code == 409 and idle.json()["error"]["code"] == "not_running"
+        assert not spawner.children
+        frames = _mutate(ws, opened, "turn.send", text="Hello")
+        assert frames[-1]["data"]["status"] == "applied"
+        response = client.get(f"{base}/inventory", headers=AUTH)
+        assert response.status_code == 200 and "private" not in response.text
+        report = response.json()
+        (row,) = report["mcp_servers"]
+        assert (row["name"], row["status"], row["tools"]) == (
+            "viki_vault",
+            "connected",
+            ["edit_note"],
+        )
+        assert (row["server_name"], row["server_version"]) == ("viki_vault", "1.0")
+        assert row["source"] is None  # Even a matching name cannot claim a VIKI-managed launch.
+        assert report["skills"] == ["organize"]
+        assert report["skill_details"]["rows"][0]["description"] == "Sort notes"
+        for action, extra in [("toggle", {"enabled": False}), ("reconnect", {})]:
+            denied = client.post(
+                f"{base}/mcp/{action}", headers=WRITE, json={"name": "viki_vault", **extra}
+            )
+            assert denied.status_code == 409
+        refreshed = client.get(f"{base}/inventory", headers=AUTH).json()
+        assert refreshed["mcp_servers"] == refreshed["skills"] == []
+    assert len(spawner.children) == 1
+    calls = spawner.children[0].process.replayer.seen
+    assert [frame["method"] for frame in calls[-4:]] == [
+        "mcpServerStatus/list",
+        "skills/list",
+        "mcpServerStatus/list",
+        "skills/list",
+    ]
+    assert calls[-2]["params"]["threadId"] == NATIVE_ID
+    assert calls[-1]["params"] == {"cwds": [str(rig.vault)], "forceReload": True}
+
+
+def test_only_the_registered_vault_server_is_managed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _ordinary(tmp_path)
+    sid = ident()
+    with _client(rig) as client, authed(client) as ws:
+        _Native(client, rig, monkeypatch, tmp_path)
+        opened = _open(ws, sid, provider="codex")
+        frames = _mutate(ws, opened, "turn.send", text="Organize notes")
+        assert frames[0]["data"]["vault_edits"] is True
+        native_call = CodexRPC.call
+
+        async def reply(rpc: CodexRPC, method: str, params: dict | None = None) -> dict:
+            if method == "mcpServerStatus/list":
+                return {
+                    "data": [
+                        {"name": name, "runtimeStatus": "connected", "tools": {}, "source": "viki"}
+                        for name in ("viki_vault", "another")
+                    ]
+                }
+            if method == "skills/list":
+                return {"data": [{"cwd": str(rig.vault), "skills": []}]}
+            return await native_call(rpc, method, params)
+
+        monkeypatch.setattr(CodexRPC, "call", reply)
+        response = client.get(f"/api/v2/sessions/{sid}/inventory", headers=AUTH)
+        rows = response.json()["mcp_servers"]
+        assert [row["source"] for row in rows] == ["viki", None]

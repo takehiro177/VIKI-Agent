@@ -1,12 +1,14 @@
 /**
- * The Work tab's pull request card for a worktree chat. Everything GitHub sends (title, number,
+ * The Work tab's pull request card for the selected checkout. Everything GitHub sends (title, number,
  * check names, url) is drawn as text nodes; the url goes to `onOpenUrl` as it came, never into an
  * anchor. The card has no action of its own beyond Open on GitHub and, after a failed read, Retry:
  * the worktree card above it keeps the one main button.
  */
-import type { ReactElement } from "react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type PullStatusJson, type PullsApi, PullsApiError } from "../../clients/code/pullsApi";
 import { t, tf } from "../../i18n/t";
 import type { PullRead } from "../../state/projects";
+import { usePullSchedule } from "../../state/pullRefresh";
 import { pullSummary } from "../../state/pullSummary";
 import { shortAge } from "../../state/shortAge";
 import { pullRefusal } from "../Workbench/PullRequest";
@@ -30,19 +32,109 @@ export function WorkPullRequest({
   onOpenUrl,
   onRetry,
 }: WorkPullRequestProps): ReactElement | null {
+  const row = read?.byWorktree.get(worktreeId);
+  return (
+    <PullCard
+      read={read}
+      result={row && "pull" in row ? row : undefined}
+      issue={row && "error" in row ? row.error : null}
+      nowMs={nowMs}
+      onOpenUrl={onOpenUrl}
+      onRetry={onRetry}
+    />
+  );
+}
+
+type Reading = Pick<PullRead, "status" | "refusal" | "readAt">;
+
+/** The project batch excludes the main checkout. Read that branch through the existing
+ * single-checkout route, cancelling pending reads when hidden or replaced. Key by registration. */
+export function MainCheckoutPull({
+  api,
+  workspaceId,
+  shown,
+  cue,
+  nowMs,
+  onOpenUrl,
+}: Pick<WorkPullRequestProps, "nowMs" | "onOpenUrl"> & {
+  api: PullsApi;
+  workspaceId: string;
+  shown: boolean;
+  cue: string;
+}) {
+  const [read, setRead] = useState<(Reading & { result?: PullStatusJson }) | undefined>();
+  const pending = useRef<AbortController | null>(null);
+  const { retry } = usePullSchedule({
+    active: shown,
+    workspaceId,
+    worktreeId: null,
+    cue,
+    read,
+    open: read?.result?.pull?.state === "OPEN",
+    ask: () => {
+      pending.current?.abort();
+      const controller = new AbortController();
+      pending.current = controller;
+      api.status(workspaceId, null, controller.signal).then(
+        (result) => {
+          if (!controller.signal.aborted)
+            setRead({ status: "ok", refusal: null, result, readAt: Date.now() });
+        },
+        (error: unknown) => {
+          if (controller.signal.aborted) return;
+          const code = error instanceof PullsApiError ? error.code : "unavailable";
+          if (
+            [
+              "gh_missing",
+              "gh_signed_out",
+              "not_github",
+              "branch_missing",
+              "trust_required",
+            ].includes(code)
+          )
+            setRead({ status: "ok", refusal: code, readAt: Date.now() });
+          else setRead({ status: "failed", refusal: null });
+        },
+      );
+    },
+  });
+  useEffect(() => {
+    if (!shown) pending.current?.abort();
+    return () => pending.current?.abort();
+  }, [shown]);
+  return (
+    <PullCard
+      read={read}
+      result={read?.result}
+      issue={null}
+      nowMs={nowMs}
+      onOpenUrl={onOpenUrl}
+      onRetry={retry}
+    />
+  );
+}
+
+function PullCard({
+  read,
+  result,
+  issue,
+  nowMs,
+  onOpenUrl,
+  onRetry,
+}: Pick<WorkPullRequestProps, "nowMs" | "onOpenUrl" | "onRetry"> & {
+  read: Reading | undefined;
+  result: PullStatusJson | undefined;
+  issue: string | null;
+}) {
   if (read === undefined)
     return section(null, <p className="work-pr-note">{t("issues.loading")}</p>);
-  if (read.refusal === "gh_missing" || read.refusal === "gh_signed_out")
-    return section(null, <p className="work-pr-note">{pullRefusal(read.refusal)}</p>);
-  if (read.refusal !== null) return null;
-
-  const row = read.byWorktree.get(worktreeId);
-  const pull = row !== undefined && "pull" in row ? row.pull : null;
-  const failed = read.status === "failed";
-  // A row error (branch_missing, not_github, ...) and "no pull request" draw nothing; only a read
-  // that did not answer at all still owes the owner a Retry.
-  if (pull === null && !failed) return null;
-  if (row !== undefined && "error" in row && !failed) return null;
+  const refusal = read.refusal ?? issue;
+  if (refusal && read.status === "ok")
+    return section(null, <p className="work-pr-note">{pullRefusal(refusal)}</p>);
+  const pull = result?.pull ?? null;
+  const failed = read.status === "failed" || !result;
+  if (pull === null && !failed)
+    return section(null, <p className="work-pr-note">{t("pulls.none")}</p>);
 
   const age =
     read.readAt === undefined
