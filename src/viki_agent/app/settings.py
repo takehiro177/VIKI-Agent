@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import time
 import unicodedata
 import uuid
@@ -1085,6 +1086,25 @@ def _override(values: Mapping[str, object] | None, key: str) -> object | None:
     if values is None or key not in values:
         return None
     return _stored_value(key, values[key])
+
+
+def forget_codex_bots(connection: sqlite3.Connection, bot_ids: set[str], now: str) -> None:
+    """Clear stale Bot choices in the caller's transaction, keeping patch receipts."""
+    values, read_only, _reason = _parse_row(SessionStore._get_settings(connection))
+    if read_only or values is None:
+        raise SettingsError("read_only")
+    if "bots.codex" not in values:
+        return
+    selected = codex_bots(_override(values, "bots.codex"))
+    if selected is None:
+        raise SettingsError("invalid_settings")
+    if selected.isdisjoint(bot_ids):
+        return
+    values["bots.codex"] = json.dumps(sorted(selected - bot_ids), separators=(",", ":"))
+    connection.execute(
+        "UPDATE settings SET revision=revision+1,document=?,updated_at=? WHERE scope='app'",
+        (_serialize(values), now),
+    )
 
 
 def _codex_mode(values: Mapping[str, object] | None, *, read_only: bool) -> str:

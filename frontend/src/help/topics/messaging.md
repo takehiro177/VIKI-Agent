@@ -35,7 +35,7 @@ Slack and Discord only take plain new top-level text: no files, and no thread re
 A Bot gives one agent profile its own reopenable conversation, separate from your regular chats.
 Bot chats are listed in the **Bots** section of the left sidebar, above the dated **Chats** list. Starting the app lists your Bots without preparing conversations.
 
-In **Settings › Bots**, under **Agent for new chats**, choose **Claude Code** or **Codex** for each Bot. Choose **New task thread** to start with that agent. Existing chats keep their agent. Routines and Kanban card runs use Claude Code.
+In **Settings › Bots**, under **Agent for new chats**, choose **Claude Code** or **Codex** for each Bot. Choose **New task thread** to start with that agent. If the first Bot in a shared thread uses Codex, remove images before sending. Existing chats keep their agent. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
 
 The **Bots** section shows each Bot of the active vault on one row, in team order: an arrow, the Bot's face, its name, and at the right either how many of its chats are working or when its newest chat last changed (a time for today, a date for an earlier day). Select the row to open the Bot's main chat as a tab. The arrow folds and unfolds the Bot's chats; selecting the row does not. The Bot whose chat is in front starts unfolded.
 

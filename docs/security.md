@@ -19,7 +19,7 @@ completes in Claude Code's flow. VIKI does not open Claude Code's credential fil
 copy of your sign-in. Its billing check reads Claude Code's settings files and keeps only the
 names of settings that would bill another account.
 
-Routines and Kanban card runs use Claude Code. They count against your
+Routines and automatic card runs use Claude Code. They count against your
 plan or bill the account your Claude Code uses. Anthropic's
 [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says the
 advertised usage limits for Pro, Max and Ultra plans "assume ordinary, individual usage of
@@ -1585,8 +1585,9 @@ setup.
 A Bot has its own reopenable conversation with [the agent you choose](bots.md#choose-an-agent-for-a-bot).
 
 - A Bot chat keeps its original profile revision and agent. Opening the chat sends no message.
-- Each routine run starts a fresh Claude Code chat with the current profile. Kanban card runs
-  also use Claude Code.
+- Each routine run starts a fresh Claude Code chat with the current profile. Automatic
+  card runs also use Claude Code. A card sent to a Bot chat goes to that chat's agent,
+  which can be Codex with **Full access**.
 - Codex Bot chats send the Bot's instructions and team roster to Codex. In shared threads,
   handoffs can pass results to a Bot using a different provider. VIKI omits approved memory
   records, sets the project instruction file budget to zero and checks for an empty MCP

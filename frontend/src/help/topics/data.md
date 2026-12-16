@@ -6,7 +6,7 @@ See where VIKI keeps your data, export or back up your vault, and reset the app 
 
 **Settings** › **Diagnostics and About** shows the same list.
 
-- Chats, routines and Bots: The agent you choose sends chat prompts, supported attachments and tool results to its model provider under your account. Bot chats include the Bot's instructions and team roster. Shared threads can pass results between providers. Routines and Kanban card runs use Claude Code. Claude Code tools such as web fetch and MCP servers can reach other sites under your permission rules.
+- Chats, routines and Bots: The agent you choose sends chat prompts, supported attachments and tool results to its model provider under your account. Bot chats include the Bot's instructions and team roster. Shared threads can pass results between providers. Routines and automatic card runs use Claude Code. Card messages sent to a Bot chat use that chat's agent. Claude Code tools such as web fetch and MCP servers can reach other sites under your permission rules.
 - Model connections: For a saved model connection, VIKI Agent forwards Claude Code's model requests to the endpoint you chose, using the key you entered. Test connection sends a short prompt. List models requests model IDs.
 - VIKI Agent itself: No VIKI account, payment or usage reporting. Nothing goes to VIKI Agent's maker.
 - Update check: The installed app asks GitHub whether a newer VIKI Agent release exists, a minute after it starts and every 6 hours while Check for updates automatically is on, and when you choose Check now. GitHub counts each check as a download of the release's update file. Download opens the release page in your web browser; the app downloads and installs nothing itself.

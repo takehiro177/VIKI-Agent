@@ -552,6 +552,32 @@ test("asking Bot to change memory opens main chat and appends only the server-bo
   expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
 });
 
+test("a Codex main chat keeps its draft when asked to change Bot memory", async () => {
+  const durable = fakeDurable();
+  const draft = { key: SESSION, revision: 1, text: "Keep my draft", saved_at: STAMP };
+  durable.drafts.set(SESSION, draft);
+  const { bots } = setup({ vaultApi: memoryApiFixture(), durable });
+  bots.chat.mockResolvedValue({
+    bot_id: BOT,
+    state_revision: 1,
+    preview: {
+      ...prepared,
+      runtime: "codex",
+      draft: { ...draft, attachments: [] },
+      bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
+    },
+  });
+  await settled();
+  await openBots();
+  await click("Planner");
+  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
+  await click("Ask Planner to change…");
+  await settled();
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveProperty("value", draft.text);
+  expect(screen.getByText(/These memory requests require Claude Code/)).toBeTruthy();
+  expect(durable.saves).toEqual([]);
+});
+
 test("a never-started Bot accepts the profile revision in its first chat preview", async () => {
   const vaultApi = memoryApiFixture();
   const neverStarted = { ...bot, chat: { ...bot.chat, profile_revision: null } };

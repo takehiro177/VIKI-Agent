@@ -103,7 +103,7 @@ import { connectionName, isConnectionModel, runsOn } from "./components/AgentMar
 import { createAvatarUrls } from "./components/Avatar/avatarUrls";
 import { boundIdentity, createBoundIdentityCache } from "./components/Avatar/boundIdentity";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
-import { useBotAgents } from "./components/Bots/BotAgent";
+import { botUsesCodex, useBotAgents } from "./components/Bots/BotAgent";
 import { botErrorText } from "./components/Bots/BotChatActivity";
 import { BotChatBar } from "./components/Bots/BotChatBar";
 import { BotFace } from "./components/Bots/BotFace";
@@ -2331,6 +2331,17 @@ export function App({
     if (!hued) return hued;
     return {
       ...hued,
+      // Removing a Bot can update the agent selection in the same transaction.
+      remove: async (...args: Parameters<BotsApi["remove"]>) => {
+        const result = await hued.remove(...args);
+        await shellStore.refreshSettings();
+        return result;
+      },
+      reset: async (...args: Parameters<BotsApi["reset"]>) => {
+        const result = await hued.reset(...args);
+        await shellStore.refreshSettings();
+        return result;
+      },
       list: async (signal?: AbortSignal) => {
         const answer = await hued.list(signal);
         if (signal?.aborted) return answer;
@@ -2348,7 +2359,7 @@ export function App({
         return answer;
       },
     };
-  }, [botsClient, assignHue, markBotSession, noteCheckerVaults]);
+  }, [botsClient, assignHue, markBotSession, noteCheckerVaults, shellStore]);
   const [selectedBot, setSelectedBot] = useState<string | null>(() =>
     botsApi ? storedBot() : null,
   );
@@ -2829,6 +2840,7 @@ export function App({
         api: botsApi,
         profiles: profileApi,
         launch: profileLaunchApi,
+        usesCodex: (id) => botUsesCodex(shellStore.getSnapshot(), id),
         canRun: (workspaceId) => {
           const current = shellStore.getSnapshot();
           return (
@@ -5465,24 +5477,31 @@ export function App({
               }
             : {}),
           onOpenUrl: viki.actions.openUrl,
-          // Appends to this chat's unsent draft; refuses when a send or conflict holds the draft.
-          onDraftReplacement: async (request: string): Promise<boolean> => {
-            const sessionId = selectedId;
-            try {
-              await editors.ensure(sessionId);
-              if (selectionRef.current !== sessionId) return false;
-              const draft = editors.getSnapshot().editors[sessionId];
-              if ((draft?.status !== "saved" && draft?.status !== "saving") || draft.pendingCommand)
-                return false;
-              const text = `${draft.text}${draft.text ? "\n\n" : ""}${request}`;
-              // The cap holds for the draft the request joins, not the request alone.
-              if (!draftFits(text)) return false;
-              editors.edit(sessionId, text);
-              return true;
-            } catch {
-              return false;
-            }
-          },
+          ...(!selectedCodex
+            ? {
+                // Appends to this chat's unsent draft; refuses when a send or conflict holds the draft.
+                onDraftReplacement: async (request: string): Promise<boolean> => {
+                  const sessionId = selectedId;
+                  try {
+                    await editors.ensure(sessionId);
+                    if (selectionRef.current !== sessionId) return false;
+                    const draft = editors.getSnapshot().editors[sessionId];
+                    if (
+                      (draft?.status !== "saved" && draft?.status !== "saving") ||
+                      draft.pendingCommand
+                    )
+                      return false;
+                    const text = `${draft.text}${draft.text ? "\n\n" : ""}${request}`;
+                    // The cap holds for the draft the request joins, not the request alone.
+                    if (!draftFits(text)) return false;
+                    editors.edit(sessionId, text);
+                    return true;
+                  } catch {
+                    return false;
+                  }
+                },
+              }
+            : {}),
         }
       : undefined;
   const selectedVaultId = shellSnapshot.workspaces?.selected_id;
@@ -10071,6 +10090,13 @@ export function App({
                         !isCurrent(openedNavigation)
                       )
                         return;
+                      if (preview.runtime === "codex") {
+                        setSendRefusals((current) => ({
+                          ...current,
+                          [preview.session_id]: t("bots.memory.claudeOnly"),
+                        }));
+                        return;
+                      }
                       if (!preview.bot_memory || preview.bot_memory.bot_id !== bot.bot_id) {
                         setSendRefusals((current) => ({
                           ...current,

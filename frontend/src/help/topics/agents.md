@@ -14,7 +14,7 @@ Under **Subagents**, **Running work** lists chats open in VIKI, including idle o
 2. Open **Settings › Bots**. Under **Agent for new chats**, choose **Codex** or **Claude Code** beside the Bot. The same choice appears in **Bot settings** on the Bots page. It saves immediately for this Bot in this vault.
 3. Choose **New task thread** to try it. To change the main chat, open the ⋯ menu on the Bot's **Home** tab, choose **New conversation** and confirm. The old chat stays in **Task threads**.
 
-Existing chats keep their agent. Each fresh chat in a shared thread uses that Bot's current choice. Routines and Kanban card runs use Claude Code.
+Existing chats keep their agent. Each fresh chat in a shared thread uses that Bot's current choice. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
 
 A new Codex Bot chat starts with **Full access** even if you changed the default for ordinary chats. The Bot can run commands, change files and use the network with your account's permissions without asking. Change permissions in the chat header before sending or between turns. Reopening a chat keeps its last choice.
 
@@ -37,6 +37,8 @@ For Claude Code, **Model and permissions** lists available models. **App default
 The **Cannot apply in a chat** section appears only when one or more of six groups has a value: context items, native assets, required tools, denied tools, memory or limits. **Clear** restores one group to its default; **Clear all** resets all six. Save the revision to keep these edits. In Agents › Profiles, **Try it in a chat** lists any launch blockers with a plain explanation. Save first, select an active vault, and resolve those blockers; if Claude Code or a saved transcript is unavailable, the message explains how to continue.
 
 ## Bot memory and learning
+You can view existing Bot memory with either agent. To draft a request to change memory files, use a Claude Code chat.
+
 These controls apply to Claude Code. Each Bot chat, task thread, Bot-thread turn and routine run starts with `autoMemoryEnabled` off. VIKI adds memory records you approved after its memory rule, Bot rules and team block as `<profile>`, `<facts>` and `<lessons>` blocks. A note that says `status: approved` is not enough.
 
 Open a saved vault and go to **Bots** to review the team's proposed lessons and facts. The list shows the evidence and the source card when available. **Apply all** approves each listed addition with an **Apply** button, one at a time. Use **Open Learning** to review corrections and retirements.

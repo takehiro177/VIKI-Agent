@@ -17,10 +17,12 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from tests.app.test_settings import _service as _settings
 from tests.automation.test_routines import _document_raw
 from tests.persistence.test_storage import _workspace
 from tests.persistence.test_storage_bot_code import _insert
 from tests.profiles.test_profile_document import document
+from viki_agent.app.settings import MAX_CODEX_BOTS, SettingsConflict, codex_bots
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import RoutineService, parse_stamp, stamp
 from viki_agent.automation.tasks import Attempt, TaskStore
@@ -603,6 +605,86 @@ def test_remove_pauses_current_owner_only_and_preserves_chats_and_runs(
         ).fetchone() == ("claimed",)
 
 
+def test_remove_frees_a_codex_selection_and_reusing_the_id_does_not_restore_it(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    sibling = _bot(service, workspace_id=bot["workspace_id"])
+    settings = _settings(service.store)
+    keep = [sibling["bot_id"], *(_id() for _ in range(MAX_CODEX_BOTS - 2))]
+    changes = {"bots.codex": json.dumps([*keep, bot["bot_id"]], separators=(",", ":"))}
+    command = _id()
+    settings.patch(command, 0, changes)
+
+    service.remove(bot["bot_id"], 1)
+    _bot(service, bot_id=bot["bot_id"], workspace_id=bot["workspace_id"])
+    latest, replayed = settings.patch(command, 0, changes)
+    assert replayed and latest.document.revision == 2
+    assert codex_bots(latest.effective["bots.codex"]) == set(keep)
+    with pytest.raises(SettingsConflict):
+        settings.patch(_id(), 1, changes)
+    fresh = _bot(service)
+    picks = [*keep, fresh["bot_id"]]
+    saved, _ = settings.patch(_id(), 2, {"bots.codex": json.dumps(picks, separators=(",", ":"))})
+    assert codex_bots(saved.effective["bots.codex"]) == set(picks)
+
+
+def test_new_bot_does_not_inherit_a_stale_choice_from_another_window(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    settings = _settings(service.store)
+    revision = settings.read().document.revision
+    service.remove(bot["bot_id"], 1)
+    # The old window still knows the ID even though the first Bot never started.
+    settings.patch(_id(), revision, {"bots.codex": json.dumps([bot["bot_id"]])})
+    _bot(service, bot_id=bot["bot_id"], workspace_id=bot["workspace_id"])
+    assert settings.read().effective["bots.codex"] == "[]"
+
+
+def test_reset_drops_only_its_codex_selections_in_one_settings_revision(
+    service: bots.BotService,
+) -> None:
+    workspace_id = _vault(service)
+    first, second = (_bot(service, workspace_id=workspace_id) for _ in range(2))
+    other = _bot(service)
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO settings VALUES ('app',1,1,?,?)",
+            (json.dumps({"future.key": {"preserve": True}}), _STAMP),
+        )
+    settings = _settings(service.store)
+    ids = [bot["bot_id"] for bot in (first, second, other)]
+    settings.patch(_id(), 1, {"bots.codex": json.dumps(ids)})
+
+    service.reset(workspace_id)
+    after = settings.read().document
+    assert after.revision == 3
+    assert after.values == {
+        "bots.codex": json.dumps([other["bot_id"]]),
+        "future.key": {"preserve": True},
+    }
+    unselected = _bot(service, workspace_id=workspace_id)
+    service.remove(unselected["bot_id"], 1)
+    assert settings.read().document == after
+
+
+@pytest.mark.parametrize(
+    ("version", "raw"), [(2, "{}"), (1, "not json"), (1, '{"bots.codex":"broken"}')]
+)
+def test_unreadable_codex_selection_aborts_deletion(
+    service: bots.BotService, version: int, raw: str
+) -> None:
+    bot = _bot(service)
+    _routine(service, bot)
+    with service.store._connection(write=True) as connection:
+        connection.execute("INSERT INTO settings VALUES ('app',?,1,?,?)", (version, raw, _STAMP))
+    before = service.store.path.read_bytes()
+    with pytest.raises(bots.BotError, match="settings_unavailable"):
+        service.remove(bot["bot_id"], 1)
+    assert service.store.path.read_bytes() == before
+
+
 def test_remove_failure_rolls_back_pauses_and_receipt_delete(
     service: bots.BotService,
     monkeypatch: pytest.MonkeyPatch,
@@ -611,6 +693,7 @@ def test_remove_failure_rolls_back_pauses_and_receipt_delete(
     routine_id = _routine(service, bot)
     attempt = _attempt(service, routine_id)
     assert _receipt(service, attempt, bot)
+    _settings(service.store).patch(_id(), 0, {"bots.codex": json.dumps([bot["bot_id"]])})
     before = service.store.path.read_bytes()
     connect = sqlite3.connect
 

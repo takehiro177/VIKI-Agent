@@ -2265,6 +2265,24 @@ class SessionStore:
         with self._connection() as connection:
             return self._get(connection, session_id)
 
+    @staticmethod
+    def _reserved_session(connection: sqlite3.Connection, session_id: str) -> bool:
+        # A Bot reserves its chat id before preparation creates either binding.
+        return (
+            connection.execute(
+                "SELECT 1 FROM bots WHERE chat_session_id=? "
+                "UNION ALL SELECT 1 FROM session_profile_bindings WHERE session_id=? "
+                "UNION ALL SELECT 1 FROM codex_sessions WHERE session_id=? LIMIT 1",
+                (session_id, session_id, session_id),
+            ).fetchone()
+            is not None
+        )
+
+    def reserved_session(self, session_id: str) -> bool:
+        """Whether an unregistered Claude transcript or label must not claim this id."""
+        with self._connection() as connection:
+            return self._reserved_session(connection, session_id)
+
     def create_codex_session(
         self,
         session_id: str,
@@ -2277,7 +2295,9 @@ class SessionStore:
     ) -> CodexSessionRow:
         """Bind the VIKI session before a process can create its native thread."""
         with self._connection(write=True) as connection:
-            if self._get(connection, session_id) is not None:
+            if self._get(connection, session_id) is not None or self._reserved_session(
+                connection, session_id
+            ):
                 raise StateError("conflict")
             root = connection.execute(
                 "SELECT 1 FROM session_roots WHERE session_id=?", (session_id,)
@@ -2435,16 +2455,22 @@ class SessionStore:
         self,
         session_id: str,
         changed: Callable[[SessionRecord | None], SessionRecord],
+        *,
+        new_session: bool = False,
     ) -> SessionRecord:
         with self._connection(write=True) as connection:
-            # A profile can commit between a window's last ownership check and
-            # Claude draft registration. Keep the Codex Bot binding immutable.
-            if connection.execute(
+            # A profile can commit after the window's last read. Check the id in the
+            # registration transaction, including when a fork or a draft gets there first.
+            existing = self._get(connection, session_id)
+            if new_session or existing is None:
+                if self._reserved_session(connection, session_id):
+                    raise StateError("conflict")
+            elif connection.execute(
                 "SELECT 1 FROM session_profile_bindings WHERE session_id=? AND runtime='codex'",
                 (session_id,),
             ).fetchone():
                 raise StateError("conflict")
-            record = changed(self._get(connection, session_id))
+            record = changed(existing)
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(session_id) DO UPDATE SET "

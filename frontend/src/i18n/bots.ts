@@ -22,7 +22,7 @@ export const catalog = defineCatalog({
     "bots.memory.edit.label": "New text of this file",
     "bots.memory.edit.save": "Save",
     "bots.memory.edit.note":
-      "Save does not write the file. It prepares an unsent message to {name} that asks it to replace the file with this text. {name} changes the file only after you send the message, under Claude Code's own permission settings.",
+      "Editing memory requires Claude Code. Save does not write the file. It prepares an unsent message to {name} asking it to replace the file with this text. {name} changes the file only after you send the message, under Claude Code's own permission settings.",
     "bots.memory.edit.prepared":
       "An unsent draft for {name} is ready. The file is unchanged until you send it.",
     "bots.memory.edit.error": "The message could not be prepared. Nothing was changed.",
@@ -62,6 +62,8 @@ export const catalog = defineCatalog({
       "These requests open as drafts targeting the folder shown. Review and send them in chat. The forget request asks you to confirm the files before any deletion.",
     "bots.memory.openVault": "Open this Bot's vault to view its memory.",
     "bots.memory.unavailable": "Bot memory can't be shown right now.",
+    "bots.memory.claudeOnly":
+      "These memory requests require Claude Code. Choose Claude Code for this Bot and start a new chat.",
     "bots.memory.noBinding":
       "This conversation started before Bot memory, so the request can't be added. Start a new conversation for this Bot, then ask again.",
     "bots.memory.draftError":
@@ -146,6 +148,8 @@ export const catalog = defineCatalog({
       "Paused after 24 Bot turns. Review the log and send a message to continue.",
     "bots.thread.failed":
       "The thread paused because a Bot or send could not be confirmed. Open its chat to review the result and any saved draft before continuing.",
+    "bots.thread.codexImages":
+      "Codex can't receive images in this thread. Remove the images or choose a Bot that uses Claude Code to go first.",
     "bots.thread.contextChanged":
       "Thread paused because the active vault or app availability changed.",
     "bots.thread.membersChanged": "Thread paused because a participant was turned off.",

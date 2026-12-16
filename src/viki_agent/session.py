@@ -768,6 +768,9 @@ class SessionActor:
             changes = asdict(source)
         if model is not None:
             changes["model"] = model
+        if self._agent_cli:
+            # A new ordinary window chat must still own this id when it registers.
+            changes["new_session"] = True
         if expected_model is MODEL_UNSPECIFIED:
             self._state.remember(self.session_id, **changes)
         else:
@@ -848,7 +851,12 @@ class SessionActor:
         configuration = self._configuration_revision
         try:
             self.register()
-            prefs = self._state.launch_prefs(self.session_id)
+            if self._profile and self.provider == "codex":
+                # The profile guard checks these against the binding. Claude preference
+                # validation would substitute the user's defaults.
+                prefs = replace(CODEX_BOT_PREFS, mode=self.codex_mode)
+            else:
+                prefs = self._state.launch_prefs(self.session_id)
         except StateError as exc:
             self.report_state_error(exc)
             return False
@@ -928,9 +936,6 @@ class SessionActor:
             try:
                 if self._launch_guard is None:
                     raise StartError("bad_request", "This profile session cannot be launched yet.")
-                if self.provider == "codex":
-                    # Claude preference validation would substitute the user's defaults.
-                    prefs = replace(CODEX_BOT_PREFS, mode=self.codex_mode)
                 await self._launch_guard(self.session_id, explicit_send, prefs)
                 if self._interrupt_revision != interrupt_revision:
                     return False
@@ -2490,17 +2495,34 @@ class SessionManager:
                 raise StateError("conflict")
             return actor
 
+        # The actor lock serializes starts and preference changes. Prepare fresh inputs
+        # off the event loop before checking roots, so a brief SQLite lock can clear
+        # without an await between admission and attaching the driver.
+        pending: tuple[str | None, str | None, str | None] | None = None
+
+        def read_launch() -> tuple[str | None, str | None, str | None]:
+            record = self._state.store.codex_session(session_id)
+            if record is None:
+                raise StartError("bad_request", "This Codex chat is unavailable.")
+            return record["thread_id"], *self._state.store.codex_preferences(session_id)
+
+        async def prepare_launch(target: str) -> Path | None:
+            nonlocal pending
+            pending = await asyncio.to_thread(read_launch)
+            return await root(target)
+
         def make_driver(
             launch: Launch, _prefs: Prefs, emit: Callable[[Event], None]
         ) -> AgentDriver:
-            record = self._state.store.codex_session(session_id)
-            if record is None or launch.cwd is None:
+            nonlocal pending
+            if pending is None or launch.cwd is None:
                 raise StartError("bad_request", "This Codex chat is unavailable.")
+            thread_id, model, effort = pending
+            pending = None
             cwd = launch.cwd
             cli = find_codex_cli()
             if cli is None:
                 raise StartError("bad_request", "Install Codex CLI and check Settings › Providers.")
-            model, effort = self._state.store.codex_preferences(session_id)
             if profile and (
                 not launch.append_system_prompt
                 or codex_actor.codex_mode not in CODEX_MODES
@@ -2536,7 +2558,7 @@ class SessionManager:
                 home=home,
                 model=model,
                 effort=effort,
-                thread_id=record["thread_id"],
+                thread_id=thread_id,
                 save_thread=save_thread,
                 emit=emit,
                 mode=codex_actor.codex_mode,
@@ -2560,7 +2582,7 @@ class SessionManager:
             admit=lambda actor: actor.live or len(self.live()) < self._max_live(),
             max_live=lambda: self._max_live(),
             holder=self._find_holder,
-            root_resolver=root,
+            root_resolver=prepare_launch,
             folder_resolver=folders,
             root_context=check_root,
             excerpt_vault=self._excerpt_vault,

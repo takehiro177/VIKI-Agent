@@ -8,7 +8,7 @@ Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also 
 
 Before sending your first message, choose **Claude Code** or **Codex** beside the message box. Open the model menu to choose a model and effort level. With more than one Claude account, use **Claude account for this chat** to pick one for a Claude Code chat.
 
-Use either agent in a vault, a trusted project or worktree, or without a folder. Both agents can use the folders you shared with the chat. For Bot chats, choose an agent in **Settings › Bots**. Routines and Kanban card runs use Claude Code.
+Use either agent in a vault, a trusted project or worktree, or without a folder. Both agents can use the folders you shared with the chat. For Bot chats, choose an agent in **Settings › Bots**. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
 
 If you have a trusted project, **Work in** lets you choose where the chat starts. Pick a project to create a new worktree on your first **Send**. From a chat in a single project, **New session** selects that project by default. Choose your vault instead to stay in the vault without creating a worktree.
 

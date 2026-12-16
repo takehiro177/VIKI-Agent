@@ -127,6 +127,18 @@ test("a Bot's agent survives reload and can be changed from either settings view
     await page.locator(".profile-runtime-line").waitFor();
     await openSettings();
     expect(await agent.inputValue()).toBe("claude");
+
+    await agent.selectOption("codex");
+    await page.getByText("Codex default model · Full access").waitFor();
+    await navigateSidebar(page, "Bots");
+    await page.getByRole("button", { name: "Bot settings", exact: true }).click();
+    await page.getByRole("button", { name: "Open Bot", exact: true }).click();
+    await page.getByRole("button", { name: "Remove Bot", exact: true }).click();
+    const refreshed = page.waitForResponse(
+      (response) => response.url() === url && response.request().method() === "GET",
+    );
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    expect(await (await refreshed).json()).toMatchObject({ effective: { "bots.codex": "[]" } });
   } finally {
     await browser.close();
     await server.stop();

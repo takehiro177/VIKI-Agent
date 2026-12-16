@@ -1841,7 +1841,8 @@ lists each Bot with its chats; selecting a Bot's row there opens its main chat a
 Under **Settings › Bots › Agent for new chats**, choose Claude Code or Codex for
 each Bot. Select **New task thread** to try the new agent. **Open conversation** returns to
 the existing chat with its original agent. [Bot setup](bots.md#choose-an-agent-for-a-bot)
-explains how to start a new main conversation. Routines and Kanban card runs use Claude Code.
+explains how to start a new main conversation. Routines and automatic card runs use Claude Code.
+A Bot chat keeps its agent when it receives a card.
 
 A new Bot chat or task thread opens with the Bot's icon above the wordmark. Its header shows the
 Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was

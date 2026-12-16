@@ -38,7 +38,7 @@ Check these requirements before you install.
 Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins.
 You can [choose Codex for a Bot](bots.md#choose-an-agent-for-a-bot) for new chats.
 Codex Bots start with **Full access** and can change files and use the network without asking.
-Routines, Kanban card runs and proactive work that VIKI starts use Claude Code.
+Routines and automatic card runs use Claude Code. A card sent to a Bot chat uses that chat's agent.
 
 ## Install the released app
 

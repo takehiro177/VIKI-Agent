@@ -22,7 +22,7 @@ export interface DataFlow {
 export const DATA_FLOWS: readonly DataFlow[] = [
   {
     label: "Chats, routines and Bots",
-    fact: "The agent you choose sends chat prompts, supported attachments and tool results to its model provider under your account. Bot chats include the Bot's instructions and team roster. Shared threads can pass results between providers. Routines and Kanban card runs use Claude Code. Claude Code tools such as web fetch and MCP servers can reach other sites under your permission rules.",
+    fact: "The agent you choose sends chat prompts, supported attachments and tool results to its model provider under your account. Bot chats include the Bot's instructions and team roster. Shared threads can pass results between providers. Routines and automatic card runs use Claude Code. Card messages sent to a Bot chat use that chat's agent. Claude Code tools such as web fetch and MCP servers can reach other sites under your permission rules.",
   },
   {
     label: "Model connections",

@@ -18,6 +18,10 @@ function readIds(raw: unknown): string[] | null {
   }
 }
 
+export function botUsesCodex(snapshot: ShellSnapshot, id: string): boolean {
+  return readIds(snapshot.settings?.effective[KEY])?.includes(id) ?? false;
+}
+
 export interface BotAgents {
   ids: readonly string[] | null;
   writable: boolean;
@@ -120,8 +124,8 @@ export function BotAgentHint({ agents, codex }: { agents: BotAgents; codex: bool
   return (
     <div className="bot-agent-hint">
       <p>
-        Use New conversation or New task thread to switch. Existing chats keep their agent. Routines
-        and Kanban runs use Claude Code.
+        Use New conversation or New task thread to switch. Existing chats keep their agent,
+        including when they receive a card. Routines and automatic card runs use Claude Code.
       </p>
       {(codex || account) && (
         <p>

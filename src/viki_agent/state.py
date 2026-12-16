@@ -210,7 +210,7 @@ class AppState:
                 raise StateError("model_preview_changed")
             return record
 
-        return Prefs(**self._store.update(session_id, changed))
+        return Prefs(**self._store.update(session_id, changed, new_session=new_session))
 
     def _legacy_sessions(self) -> dict[str, SessionRecord]:
         """A missing legacy file is first run. Existing unfamiliar data is never reset."""

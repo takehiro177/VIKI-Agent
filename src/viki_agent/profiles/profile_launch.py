@@ -1266,6 +1266,14 @@ class ProfileLaunchService:
         if owner != (binding["profile_id"], binding["workspace_id"]):
             raise ProfileError("launch_changed")
 
+    def codex_bot_owner(self, session_id: str, workspace_id: str) -> str:
+        """Recheck the live Bot for dispatch. Historical bindings outlast Bot removal."""
+        binding, _, _ = self._binding(session_id)
+        if binding["runtime"] != "codex" or binding["workspace_id"] != workspace_id:
+            raise ProfileError("launch_changed")
+        self._require_bot(binding)
+        return binding["bot_id"]
+
     def bot_for(self, profile_id: str, workspace_id: str) -> str | None:
         with self.store._connection() as connection:
             row = connection.execute(

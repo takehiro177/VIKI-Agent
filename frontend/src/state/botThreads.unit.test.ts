@@ -200,14 +200,17 @@ function setup(
     }));
     return receipt;
   });
+  const onPrepared = vi.fn();
+  const usesCodex = vi.fn((_botId: string) => false);
   const store = createBotThreadStore({
+    usesCodex,
     viki,
     editors,
     durable,
     api,
     profiles,
     launch,
-    onPrepared: vi.fn(),
+    onPrepared,
     canRun,
     startTimeoutMs: 50,
   });
@@ -225,12 +228,22 @@ function setup(
     editors,
     app,
     launch,
+    onPrepared,
+    usesCodex,
     api,
     interrupt,
     viki,
     canRun,
     profiles,
   };
+}
+
+function mockCodexBot(launch: ProfileLaunchApi, botId: string) {
+  const prepare = vi.mocked(launch.prepare).getMockImplementation();
+  vi.mocked(launch.prepare).mockImplementation(async (...args) => ({
+    ...((await prepare?.(...args)) as PreparedProfilePreview),
+    runtime: args[6] === botId ? "codex" : "claude",
+  }));
 }
 
 function savedThread(thread: TeamThread): SavedBotThread {
@@ -1383,6 +1396,7 @@ describe("shared Bot threads", () => {
 
   it("gives files only to the first member's editor and submit; a handoff member gets none", async () => {
     const f = setup((n) => (n === 0 ? `Continue.\nVIKI_HANDOFF ${id(2)}` : "Done.\nVIKI_DONE"));
+    mockCodexBot(f.launch, id(2));
     const attachments = [attachment(1)];
     const attachSpy = vi.spyOn(f.editors, "attach");
     const submitSpy = vi.spyOn(f.editors, "submit");
@@ -1408,6 +1422,32 @@ describe("shared Bot threads", () => {
       phase: "paused",
     });
   });
+
+  it.each([true, false])(
+    "keeps the draft and images when the first Bot uses Codex (known: %s)",
+    async (known) => {
+      const f = setup();
+      f.usesCodex.mockImplementation((botId) => known && botId === id(1));
+      const attachments = [attachment(1)];
+      mockCodexBot(f.launch, id(1));
+      const attach = vi.spyOn(f.editors, "attach");
+      const submit = vi.spyOn(f.editors, "submit");
+      await f.store.send(f.threadId, "unsent request", undefined, attachments);
+      expect(f.store.getSnapshot().threads[0]).toMatchObject({
+        draft: "unsent request",
+        attachments,
+        messages: [],
+        phase: "paused",
+        note: "bots.thread.codexImages",
+      });
+      expect(f.launch.prepare).toHaveBeenCalledTimes(known ? 0 : 1);
+      expect(f.onPrepared).not.toHaveBeenCalled();
+      expect(f.viki.actions.openExistingSession).not.toHaveBeenCalled();
+      expect(attach).not.toHaveBeenCalled();
+      expect(submit).not.toHaveBeenCalled();
+      expect(f.send).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["edit", "attach"] as const)(
     "keeps the newer draft when a %s happens during a refused send",
