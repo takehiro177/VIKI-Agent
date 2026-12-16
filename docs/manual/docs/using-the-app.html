@@ -5,14 +5,14 @@
 ordinary chat in a vault, a trusted project or worktree, or without a folder. A chat uses the
 selected agent&#x27;s tools and permissions. See <a href="security.html">Security</a> before trusting a project.</p>
 </header><details class="manual-toc"><summary>On this page</summary><ol><li><a href="#using-your-own-model"><span class="toc-number" aria-hidden="true">01</span><span class="toc-label">Using your own model</span></a></li><li><a href="#chat-and-approve-work"><span class="toc-number" aria-hidden="true">02</span><span class="toc-label">Chat and approve work</span></a></li><li><a href="#read-and-organize-conversations"><span class="toc-number" aria-hidden="true">03</span><span class="toc-label">Read and organize conversations</span></a></li><li><a href="#vaults-notes-and-projects"><span class="toc-number" aria-hidden="true">04</span><span class="toc-label">Vaults, notes and projects</span></a></li><li><a href="#terminals"><span class="toc-number" aria-hidden="true">05</span><span class="toc-label">Terminals</span></a></li><li><a href="#bots"><span class="toc-number" aria-hidden="true">06</span><span class="toc-label">Bots</span></a></li><li><a href="#routines-skills-and-context"><span class="toc-number" aria-hidden="true">07</span><span class="toc-label">Routines, skills and context</span></a></li><li><a href="#decision"><span class="toc-number" aria-hidden="true">08</span><span class="toc-label">Decision</span></a></li><li><a href="#messaging"><span class="toc-number" aria-hidden="true">09</span><span class="toc-label">Messaging</span></a></li><li><a href="#save-and-recover-data"><span class="toc-number" aria-hidden="true">10</span><span class="toc-label">Save and recover data</span></a></li></ol></details><section class="manual-section" aria-labelledby="using-your-own-model"><h2 id="using-your-own-model"><span class="section-number" aria-hidden="true">01</span>Using your own model</h2>
-<p>Open <strong>Settings › Providers › Chat models for Claude Code</strong> to use your Claude Code sign-in
-or add a model or routing group from Magpie. Magpie manages provider API keys and
-routing. VIKI chooses which model or group a chat uses. Claude Code handles its tools and
-permissions. Codex chats choose from the models Codex reports for its own sign-in.</p>
-<p><strong>Claude Code sign-in</strong> uses the sign-in your Claude Code is set up with: your Claude plan, an
-API key or a cloud provider. To use a cloud API or local
-model server, set it up in Magpie as described below. You can save up to eight models or direct
-connections in VIKI.
+<p>In <strong>Settings › Providers</strong>, check <strong>Current default</strong> and choose how Claude Code gets its model.</p>
+<ul>
+<li><strong>Claude Code sign-in</strong> uses the Claude plan, API key or cloud provider configured in Claude Code.</li>
+<li><strong>Magpie routing and providers</strong> lets you choose a model or routing group. Magpie manages provider keys and routing rules.</li>
+<li><strong>Direct connections</strong> connects to a local model server or cloud API without Magpie.</li>
+</ul>
+<p>Claude Code handles tools and permissions for all three options. Codex uses its own sign-in
+and model list. You can save up to eight Magpie models and direct connections in total.
 Choose a model with tool-calling support. Image input and reasoning controls depend on the model.</p>
 <p>Adding a model leaves your default unchanged. Select <strong>Use for new chats</strong> beside a saved
 model to make it the default and switch new chats to Claude Code. To use it for just one
@@ -23,18 +23,18 @@ manages the conversation, tool execution and permission prompts. The model&#x27;
 must support streaming replies and tool calling.</p>
 <p>For example, add a Qwen endpoint in Magpie, add its model to VIKI and select it for a new chat.
 Requests travel from Claude Code through VIKI&#x27;s local gateway, then Magpie, to Qwen.
-You can also add the Qwen endpoint under <strong>Advanced — Direct connections</strong>. That route uses
+You can also add the Qwen endpoint under <strong>Direct connections</strong>. That route uses
 Claude Code and VIKI&#x27;s gateway and skips Magpie; Magpie&#x27;s routing groups and failover do not apply.
 Use the model ID and API format exposed by your serving endpoint.</p>
 <h3 id="manage-routing-with-magpie">Manage routing with Magpie</h3>
 <p>Select <strong>Open Magpie</strong> in <strong>Settings › Providers</strong> to manage providers, routing
 groups and usage. In VIKI Agent&#x27;s own window, the dashboard opens in VIKI&#x27;s main content area and
 follows VIKI&#x27;s colors, typography and font size. VIKI&#x27;s navigation stays available; select
-<strong>Back to chat models</strong> to return to <strong>Chat models for Claude Code</strong>. In a browser window, Magpie opens
+<strong>Back to chat models</strong> to return to <strong>Magpie routing and providers</strong>. In a browser window, Magpie opens
 in your system browser.</p>
 <ol>
 <li>Add providers and, optionally, a routing group in Magpie. Enter provider API keys there.</li>
-<li>Return to <strong>Chat models for Claude Code</strong> and select <strong>Choose a model or group</strong>.</li>
+<li>Return to <strong>Magpie routing and providers</strong> and select <strong>Choose a model or group</strong>.</li>
 <li>Select <strong>List models</strong>, choose a <strong>Magpie model or routing group</strong>, and <strong>Add model to VIKI</strong>.</li>
 <li>Select <strong>Use for new chats</strong>, or choose that saved model for an individual new chat.</li>
 </ol>
@@ -64,8 +64,7 @@ configuration in Magpie and run <strong>Check Claude Code</strong> again if VIKI
 <strong>Providers</strong>. Choose <strong>Local server</strong> for Ollama or <strong>LM Studio</strong> for its local API.
 Claude Code 2.1.281 or later handles the chat tools and permissions. The selected endpoint
 runs inference. Changing the URL clears the unsaved key and model.</p>
-<p>Open <strong>Advanced — Direct connections</strong> in <strong>Chat models for Claude Code</strong> and fill in the <strong>Add connection</strong>
-form. Enter a name, API base URL, model ID and API key if the server requires one. Choose the
+<p>Under <strong>Direct connections</strong>, open <strong>Add connection</strong>. Enter a name, API base URL, model ID and API key if the server requires one. Choose the
 server&#x27;s API format: Chat Completions, Responses API or Anthropic Messages. Start your local
 model server before connecting it. Direct connection keys are encrypted on this computer.</p>
 <ul>
@@ -894,7 +893,7 @@ never run <code>--admin</code>, <code>--auto</code>, close, comment or review
 (<a href="security.html#pull-request-writes-from-the-window">Pull request writes from the window</a>).</p>
 <p>A chat can read every worktree&#x27;s pull request in one project with <code>viki-agent project pulls &lt;project-id&gt;</code>.</p>
 <p>A project&#x27;s page has the tabs <strong>Worktrees</strong> (a table with stage, worktree, branch and base, Git state,
-pull request, size and the main button, plus archived changes with <strong>Restore</strong>, and
+pull request, size and the main button, plus <strong>Archived worktrees</strong> with <strong>Restore</strong>, and
 <a href="#worktrees-made-outside-viki-agent">worktrees made outside VIKI Agent</a>), <strong>Files</strong> (the folder&#x27;s
 tree and quick open; a file opens read-only), <strong>Issues</strong> and <strong>Settings</strong> (see
 <a href="#a-projects-settings-tab">A project&#x27;s Settings tab</a>).</p>
@@ -1201,7 +1200,9 @@ github.com repositories. A sweep waits up to 20 seconds for <code>gh</code> if a
 Without <code>gh</code> (not installed, signed out, busy or too slow), the pull request check proves nothing
 and cannot see an open pull request. A worktree only that check could prove is then archived,
 never removed. The two Git checks still work.</p>
-<p><strong>Restore</strong> an archived worktree from its project&#x27;s <strong>Worktrees</strong> tab for 30 days.</p>
+<p>In <strong>Projects › Worktrees › Archived worktrees</strong>, find the branch and archive date and select
+<strong>Restore</strong> within 30 days. VIKI recreates the worktree on its original branch with saved
+uncommitted changes and untracked files. Git-ignored files are excluded.</p>
 <p>A chat whose worktree was archived says so when you send to it, and points to the <strong>Worktrees</strong>
 tab. <strong>Settings › General › Clean up idle worktrees</strong> turns this off, and the Storage panel has
 the same switch. A worktree folder VIKI Agent
@@ -1364,8 +1365,8 @@ upgraded database; going back means restoring the backup, which loses what chang
 </div></li>
 </ul>
 <h3 id="bot-worktrees-in-the-worktrees-tab">Bot worktrees in the Worktrees tab</h3>
-<p>Archived changes of a Bot worktree list under <strong>Archived changes</strong> with <strong>Restore</strong>, and a restored
-copy is no longer labeled as a Bot&#x27;s.</p>
+<p>When VIKI archives a Bot worktree, it appears under <strong>Archived worktrees</strong>. After you select <strong>Restore</strong>, the restored
+copy loses its Bot label.</p>
 <p>Cleanup leaves such a released copy in place, marked <strong>Released</strong>, when it cannot handle it safely:
 the repository has a submodule, the copy&#x27;s branch was switched or its HEAD detached, a merge,
 rebase, cherry-pick or revert is in progress, a bisect is in progress or it holds per-worktree or
@@ -1888,9 +1889,8 @@ produce a recorded Skill tool call. These call rows do not identify a native sou
 <ul>
 <li><strong>Clicking the chip:</strong> shows the repository, branch, HEAD and last commit. A project&#x27;s changes
 are on the chat&#x27;s <strong>Work</strong> tab and on its worktree page in <strong>Projects</strong>.</li>
-<li>Claude Code and Codex can each report the percentage used in a five-hour window and a weekly
-window. The status bar shows the selected agent&#x27;s readings and each available reset time in
-local time. A dash means the percentage is unavailable. The bar also shows notices such as
+<li>Codex shows weekly usage. Claude Code shows five-hour and weekly usage.
+The status bar shows available reset times in local time. A dash means the percentage is unavailable. The bar also shows notices such as
 missing Git.</li>
 </ul>
 <p>Open <strong>Overview</strong> in the right panel for note counts.</p>

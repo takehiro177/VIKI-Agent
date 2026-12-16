@@ -104,6 +104,7 @@ export interface RemovalJson {
   changes: number | null;
 }
 export interface ArchiveJson {
+  branch?: string;
   worktree_id: string;
   oid: string;
   archived_at: string;
@@ -307,10 +308,16 @@ function parseArchive(value: unknown): ArchiveJson {
     !uuid(row.worktree_id) ||
     !str(row.oid) ||
     !OID.test(row.oid) ||
-    !str(row.archived_at)
+    !str(row.archived_at) ||
+    (row.branch !== undefined && !str(row.branch))
   )
     throw unavailable();
-  return { worktree_id: row.worktree_id, oid: row.oid, archived_at: row.archived_at };
+  return {
+    worktree_id: row.worktree_id,
+    oid: row.oid,
+    archived_at: row.archived_at,
+    ...(row.branch === undefined ? {} : { branch: row.branch }),
+  };
 }
 
 export function parseDecision(value: unknown): DecisionJson {

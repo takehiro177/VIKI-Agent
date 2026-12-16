@@ -987,13 +987,13 @@ test("a project without a physical id disables Remove, Move in and Restore and s
     true,
   );
   expect(
-    (screen.getByRole("button", { name: /^Restore archived changes from / }) as HTMLButtonElement)
+    (screen.getByRole("button", { name: /^Restore worktree archived / }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
   expect(screen.getByText("This folder can't be changed now.")).toBeTruthy();
 });
 
-// --- Archived changes ------------------------------------------------------------------------
+// --- Archived worktrees ------------------------------------------------------------------------
 
 const archive = (over: Partial<ArchiveJson> = {}): ArchiveJson => ({
   worktree_id: "00000000-0000-4000-8000-0000000000a1",
@@ -1004,7 +1004,7 @@ const archive = (over: Partial<ArchiveJson> = {}): ArchiveJson => ({
 const A1 = "00000000-0000-4000-8000-0000000000c1";
 const A2 = "00000000-0000-4000-8000-0000000000c2";
 const date = (iso: string) => new Date(iso).toLocaleString();
-const SECTION = { name: "Archived changes" };
+const SECTION = { name: "Archived worktrees" };
 
 test("a removed worktree is no row and its archive is listed by date with Restore", async () => {
   const gone = worktree({ branch: "viki/gone", state: "removed" });
@@ -1057,7 +1057,7 @@ test("Restore sends both identity fields with no confirm, then the worktree is a
     }),
   });
   await setup(api);
-  fireEvent.click(screen.getByRole("button", { name: /^Restore archived changes from / }));
+  fireEvent.click(screen.getByRole("button", { name: /^Restore worktree archived / }));
   await settle();
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(api.restore).toHaveBeenCalledWith(gone.worktree_id, {
@@ -1084,16 +1084,59 @@ test("archives show with an empty active list, by date, and never by id", async 
   });
   await setup(api);
   const section = within(screen.getByRole("region", SECTION));
-  expect(section.getByText("Archived changes")).toBeTruthy();
+  expect(section.getByRole("heading", SECTION)).toBeTruthy();
+  expect(section.getByText(/Restore recreates the worktree on its branch/)).toBeTruthy();
+  expect(section.getByText(/untracked files/)).toBeTruthy();
+  expect(section.getByText(/Git-ignored files/)).toBeTruthy();
   const buttons = section.getAllByRole("button");
   // Newest first, each named by its date.
   expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
-    `Restore archived changes from ${date("2026-10-20T00:00:00Z")}`,
-    `Restore archived changes from ${date("2026-10-01T00:00:00Z")}`,
+    `Restore worktree archived ${date("2026-10-20T00:00:00Z")}`,
+    `Restore worktree archived ${date("2026-10-01T00:00:00Z")}`,
   ]);
   expect(section.getByText(`Archived ${date("2026-10-20T00:00:00Z")}`)).toBeTruthy();
   expect(text(screen.getByRole("region", SECTION))).not.toMatch(/0000000/);
   expect(screen.getByText(/^Idle worktrees are archived and removed/)).toBeTruthy();
+});
+
+test("an archive names its branch as text and in the Restore button", async () => {
+  const branch = "topic/<example>";
+  const api = stub([], {
+    archives: vi.fn().mockResolvedValue({ enabled: true, archives: [archive({ branch })] }),
+  });
+  await setup(api);
+  const region = screen.getByRole("region", SECTION);
+  expect(within(region).getByText(branch)).toBeTruthy();
+  expect(region.querySelector("example")).toBeNull();
+  expect(
+    within(region).getByRole("button", {
+      name: `Restore worktree on ${branch} archived ${date("2026-10-20T00:00:00Z")}`,
+    }),
+  ).toBeTruthy();
+});
+
+test("same-time archives have distinct visible dates and Restore labels without exposing ids", async () => {
+  const api = stub([], {
+    archives: vi.fn().mockResolvedValue({
+      enabled: true,
+      archives: [archive({ worktree_id: A1 }), archive({ worktree_id: A2 })],
+    }),
+    restore: vi.fn().mockRejectedValue(new RootsApiError("branch_in_use")),
+  });
+  await setup(api);
+  const region = screen.getByRole("region", SECTION);
+  const stamp = date("2026-10-20T00:00:00Z");
+  for (const n of [1, 2]) {
+    const label = `${stamp} (${n} of 2)`;
+    const item = within(region).getByText(`Archived ${label}`).closest("li");
+    const button = within(item as HTMLElement).getByRole("button", {
+      name: `Restore worktree archived ${label}`,
+    });
+    if (n === 2) fireEvent.click(button);
+  }
+  await settle();
+  expect(api.restore).toHaveBeenCalledWith(A2, { policy_revision: 3, root_physical_id: "1:2" });
+  for (const id of [A1, A2, OID]) expect(region.innerHTML).not.toContain(id);
 });
 
 test("no section without archives or with a failed read", async () => {
@@ -1111,9 +1154,7 @@ test("an archive with cleanup off still lists and restores", async () => {
       .mockResolvedValue({ enabled: false, archives: [archive({ worktree_id: A1 })] }),
   });
   await setup(api);
-  expect(screen.getAllByRole("button", { name: /^Restore archived changes from / })).toHaveLength(
-    1,
-  );
+  expect(screen.getAllByRole("button", { name: /^Restore worktree archived / })).toHaveLength(1);
 });
 
 test("an archive a listed worktree already shows is not listed twice", async () => {
@@ -1125,9 +1166,7 @@ test("an archive a listed worktree already shows is not listed twice", async () 
     }),
   });
   await setup(api);
-  expect(screen.getAllByRole("button", { name: /^Restore archived changes from / })).toHaveLength(
-    1,
-  );
+  expect(screen.getAllByRole("button", { name: /^Restore worktree archived / })).toHaveLength(1);
 });
 
 test("restoring an archive sends its worktree id and identity, then reads archives and roots again", async () => {
@@ -1146,7 +1185,7 @@ test("restoring an archive sends its worktree id and identity, then reads archiv
   });
   await setup(api);
   const roots = vi.mocked(api.worktrees).mock.calls.length;
-  fireEvent.click(screen.getByRole("button", { name: /^Restore archived changes from / }));
+  fireEvent.click(screen.getByRole("button", { name: /^Restore worktree archived / }));
   await settle();
   expect(api.restore).toHaveBeenCalledTimes(1);
   expect(api.restore).toHaveBeenCalledWith(A1, { policy_revision: 3, root_physical_id: "1:2" });
@@ -1168,7 +1207,7 @@ test("a restored copy that no Bot uses is not labelled as a Bot's", async () => 
     restore: vi.fn().mockResolvedValue(restored),
   });
   await setup(api);
-  fireEvent.click(screen.getByRole("button", { name: /^Restore archived changes from / }));
+  fireEvent.click(screen.getByRole("button", { name: /^Restore worktree archived / }));
   await settle();
   expect(text(screen.getByText("viki/former").closest("tbody") as HTMLElement)).not.toMatch(
     /Bot (thread )?copy|Released/,
@@ -1199,7 +1238,7 @@ test.each([
     await setup(api);
     fireEvent.click(
       screen.getByRole("button", {
-        name: `Restore archived changes from ${date("2026-10-20T00:00:00Z")}`,
+        name: `Restore worktree archived ${date("2026-10-20T00:00:00Z")}`,
       }),
     );
     await settle();
@@ -1207,9 +1246,7 @@ test.each([
     expect(alerts.map(text)).toEqual([words]);
     expect(alerts[0]?.closest("li")?.textContent).toContain(date("2026-10-20T00:00:00Z"));
     // Still offered, still named by its date.
-    expect(screen.getAllByRole("button", { name: /^Restore archived changes from / })).toHaveLength(
-      2,
-    );
+    expect(screen.getAllByRole("button", { name: /^Restore worktree archived / })).toHaveLength(2);
   },
 );
 
@@ -1227,7 +1264,7 @@ test("only one restore runs at a time", async () => {
   });
   await setup(api);
   const [first, second] = screen.getAllByRole("button", {
-    name: /^Restore archived changes from /,
+    name: /^Restore worktree archived /,
   });
   fireEvent.click(first as HTMLElement);
   await settle();
@@ -1453,7 +1490,7 @@ test.each([
         [row],
       );
       await setup(api);
-      fireEvent.click(screen.getByRole("button", { name: /^Restore archived changes from / }));
+      fireEvent.click(screen.getByRole("button", { name: /^Restore worktree archived / }));
       await settle();
     },
   ],

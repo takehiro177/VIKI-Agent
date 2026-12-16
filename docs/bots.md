@@ -922,7 +922,7 @@ them, and Claude Code gets only that worktree. Claude Code's permissions decide 
 - **Unregistering a project's folder:** releases its Bot worktrees at the next release pass, at app start or at the
   start of each cleanup sweep, every 6 hours.
 - **What a release does:** a Bot worktree whose work is already merged is removed. Any other one is
-  archived and its branch stays; restore it from **Archived changes** in the project's
+  archived and its branch stays; restore it from **Archived worktrees** in the project's
   **Worktrees** tab with **Restore**. A Bot worktree a chat is still using stays until that chat ends, and
   VIKI Agent retries one it could not settle at its next cleanup pass or deletion.
 - **A Bot worktree that stays:** cleanup leaves a released one in place, marked **Released**, when it

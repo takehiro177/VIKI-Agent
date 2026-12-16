@@ -252,6 +252,13 @@ class Worktree:
 
 
 @dataclass(frozen=True)
+class ArchivedWorktree(worktree_archive.Archive):
+    """A restorable archive with the branch recorded for its removed worktree."""
+
+    branch: str
+
+
+@dataclass(frozen=True)
 class CardLink:
     """The Kanban card a worktree serves: the vault's workspace id and the card's ref in it."""
 
@@ -3294,7 +3301,7 @@ class WorktreeService:
 
     # --- restore ----------------------------------------------------------------------------
 
-    def archives(self, workspace_id: str) -> list[worktree_archive.Archive]:
+    def archives(self, workspace_id: str) -> list[ArchivedWorktree]:
         """The archives a restore can bring back in this trusted folder: those whose row is this
         folder's and `removed`, newest first, at most `MAX_ARCHIVES`."""
         try:
@@ -3306,12 +3313,16 @@ class WorktreeService:
                 found = worktree_archive.list_archives(self._git, code_root)
             except worktree_archive.ArchiveError:
                 raise WorktreeError("git_failed") from None  # logged there
-        listed: list[worktree_archive.Archive] = []
+        listed: list[ArchivedWorktree] = []
         for archive in sorted(found, key=lambda each: each.archived_at, reverse=True):
             row = self._store.get_worktree(archive.worktree_id)
             if row is None or row["workspace_id"] != workspace_id or row["state"] != "removed":
                 continue
-            listed.append(archive)
+            listed.append(
+                ArchivedWorktree(
+                    archive.worktree_id, archive.oid, archive.archived_at, row["branch"]
+                )
+            )
             if len(listed) == MAX_ARCHIVES:
                 break
         return listed

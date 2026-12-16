@@ -1,5 +1,5 @@
 /** A project's worktrees as one table, a row per `ProjectRow`: stage, name, branch from base commit,
- * Git facts and the row's one main button. Beside it: archived changes with Restore, Git settings
+ * Git facts and the row's one main button. Beside it: archived worktrees with Restore, Git settings
  * that changed under a Bot copy and the way to confirm them, and the list of trees Git holds
  * outside VIKI Agent. New worktree is the Projects view's dialog, not part of this table. */
 import { type FormEvent, type ReactElement, useEffect, useRef, useState } from "react";
@@ -120,7 +120,25 @@ function botCopyLabel(bot: BotCopyJson): string | null {
   return bot.title === null ? label.replace(/\s*·\s*$/, "") : label;
 }
 
-const archivedAt = (archive: ArchiveJson) => new Date(archive.archived_at).toLocaleString();
+/** A cleanup can archive several trees in one second. Number matching local timestamps
+ * so even an older response without branch names gives each Restore a distinct label. */
+function archiveRows(archives: ArchiveJson[], rows: readonly ProjectRow[]) {
+  const visible = archives
+    .filter((item) => !rows.some((row) => row.worktreeId === item.worktree_id))
+    .sort((a, b) => (a.archived_at < b.archived_at ? 1 : a.archived_at > b.archived_at ? -1 : 0))
+    .map((item) => ({ item, date: new Date(item.archived_at).toLocaleString() }));
+  for (const [date, group] of Map.groupBy(visible, (row) => row.date)) {
+    if (group.length < 2) continue;
+    for (const [index, row] of group.entries()) {
+      row.date = tf("worktrees.archive.same_time", {
+        date,
+        number: index + 1,
+        total: group.length,
+      });
+    }
+  }
+  return visible;
+}
 
 const confirmWords = (branch: string) => tf("projects.remove.confirm", { branch });
 
@@ -266,9 +284,7 @@ export function WorktreeTable({
   const rows = group.rows;
   const rootId = folder.root_physical_id;
   // An archive a listed row already shows is not listed twice.
-  const archiveOnly = (archiveData?.archives ?? [])
-    .filter((item) => !rows.some((row) => row.worktreeId === item.worktree_id))
-    .sort((a, b) => (a.archived_at < b.archived_at ? 1 : a.archived_at > b.archived_at ? -1 : 0));
+  const archiveOnly = archiveRows(archiveData?.archives ?? [], rows);
 
   // A failed read keeps the rows already held; the Projects view's store polls them.
   const refresh = () => refreshRoots(api, alive.current?.signal).catch(() => {});
@@ -832,23 +848,23 @@ export function WorktreeTable({
         </div>
       )}
       {archiveOnly.length > 0 && (
-        <section aria-label={t("worktrees.archive.title")}>
-          <p>
-            <strong>{t("worktrees.archive.title")}</strong>
-          </p>
+        <section className="wtable-history" aria-label={t("worktrees.archive.title")}>
+          <h3>{t("worktrees.archive.title")}</h3>
+          <p className="wtable-reason">{t("worktrees.archive.description")}</p>
           <ul className="wtable-archives">
-            {archiveOnly.map((item) => (
+            {archiveOnly.map(({ item, date }) => (
               <li key={item.worktree_id} className="wtable-archive">
                 <div className="wtable-head">
-                  <span className="chip">
-                    {tf("worktrees.archived_chip", { date: archivedAt(item) })}
-                  </span>
+                  {item.branch && <bdi className="wtable-branch">{item.branch}</bdi>}
+                  <span className="chip">{tf("worktrees.archived_chip", { date })}</span>
                   <button
                     type="button"
                     className="btn txt sm"
-                    aria-label={tf("worktrees.archive.restore_label", {
-                      date: archivedAt(item),
-                    })}
+                    aria-label={
+                      item.branch
+                        ? tf("worktrees.archive.restore_branch", { branch: item.branch, date })
+                        : tf("worktrees.archive.restore_label", { date })
+                    }
                     disabled={acting !== null || !rootId}
                     onClick={() => void restore(item.worktree_id)}
                   >
@@ -867,7 +883,7 @@ export function WorktreeTable({
           </ul>
         </section>
       )}
-      {outsideApi && <OutsideList api={outsideApi} folder={folder} />}
+      {outsideApi && <OutsideList api={outsideApi} folder={folder} onArchived={loadArchives} />}
     </div>
   );
 }

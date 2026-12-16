@@ -68,8 +68,12 @@ export const catalog = defineCatalog({
       "VIKI Agent will use this folder's current Git settings and hooks as its new baseline. Review them before confirming.",
     "worktrees.git_settings.confirming": "Confirming…",
     "worktrees.git_settings.confirmed": "The current settings are confirmed.",
-    "worktrees.archive.title": "Archived changes",
-    "worktrees.archive.restore_label": "Restore archived changes from {date}",
+    "worktrees.archive.title": "Archived worktrees",
+    "worktrees.archive.description":
+      "VIKI keeps snapshots of these removed worktrees for 30 days. Restore recreates the worktree on its branch with any uncommitted changes, including untracked files. Git-ignored files are excluded.",
+    "worktrees.archive.same_time": "{date} ({number} of {total})",
+    "worktrees.archive.restore_branch": "Restore worktree on {branch} archived {date}",
+    "worktrees.archive.restore_label": "Restore worktree archived {date}",
     "worktrees.refusal.bot_copy_root":
       "This worktree belongs to a Bot chat. Open that chat instead.",
     "worktrees.refusal.too_many_sessions":

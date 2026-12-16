@@ -44,7 +44,7 @@ model connections.
 | You share several projects with a vault chat | Both agents can continue with the same trusted folders. Reopen the chat after changing folder access. |
 | You want to send an image or steer a running reply | Use **Steer** or Enter to add text to the running Codex reply. Image attachments still require a Claude Code chat. |
 | You want to find a past Codex conversation | Open it from the sidebar. **Search sessions** searches Claude Code transcripts. |
-| A usage percentage is missing | Plans differ. VIKI shows the five-hour and weekly figures that the selected agent reports. A dash means the figure is unavailable or its window has reset. |
+| A usage percentage is missing | The status bar shows weekly usage for Codex and five-hour and weekly usage for Claude Code, with local reset times when available. A dash means the figure is unavailable or its window has reset. |
 
 ## Vault notes and app data
 

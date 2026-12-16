@@ -685,6 +685,19 @@ button.settings-pill {
   gap: 8px;
 }
 
+/* Keep the category list accessible while a long settings page scrolls. */
+.settings-nav[aria-orientation="vertical"] {
+  position: sticky;
+  top: 0;
+  max-height: calc(100dvh / var(--font-scale, 1) - 112px);
+  overflow-y: auto;
+}
+
+.settings-nav[aria-orientation="vertical"] .settings-tab {
+  flex: none;
+  outline-offset: -2px;
+}
+
 /* SettingsNav's root-scale-aware orientation is also the visual navigation layout. */
 .settings-grid:has(.settings-nav[aria-orientation="horizontal"]) {
   grid-template-columns: minmax(0, 1fr);
@@ -692,12 +705,15 @@ button.settings-pill {
 }
 
 .settings-nav[aria-orientation="horizontal"] {
+  max-height: max(96px, calc(100dvh / var(--font-scale, 1) - 180px));
+  overflow-y: auto;
   flex-direction: row;
   flex-wrap: wrap;
   gap: 4px;
 }
 
 .settings-nav[aria-orientation="horizontal"] .settings-tab {
+  outline-offset: -2px;
   width: auto;
   max-width: 100%;
   flex: none;

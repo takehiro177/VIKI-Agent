@@ -41,10 +41,8 @@
   min-width: 0;
 }
 
-.llm-current,
-.llm-choice,
-.llm-magpie-picker,
-.llm-advanced {
+.llm-summary,
+.llm-magpie-picker {
   margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--hair);
@@ -55,30 +53,19 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
-}
-
-.llm-current > .mono {
   overflow-wrap: anywhere;
 }
 
-.llm-choice h4 {
-  margin: 0 0 8px;
-  font-size: 16px;
+.magpie-controls > * + * {
+  margin-top: 12px;
 }
 
-.llm-choice > .settings-details {
-  border-top: 0;
-  padding-top: 0;
-}
-
-.llm-advanced > summary,
 .llm-gateway-key > summary {
   width: fit-content;
   cursor: pointer;
   font-weight: 500;
 }
 
-.llm-advanced > summary:focus-visible,
 .llm-gateway-key > summary:focus-visible {
   outline: 2px solid var(--or);
   outline-offset: 3px;

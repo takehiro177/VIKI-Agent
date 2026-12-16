@@ -47,6 +47,20 @@ describe("RailTabs", () => {
     expect(screen.getByRole("tablist").getAttribute("aria-label")).toBe("Right sidebar");
   });
 
+  test("icon-only tabs keep their labels and show distinct glyphs for each panel", () => {
+    render(<Stateful />);
+    const names = ["home", "gitBranch", "dashboard", "plug", "document"];
+    const paths = RAIL_TABS.map(({ label }, index) => {
+      const tab = screen.getByRole("tab", { name: label });
+      expect(tab.title).toBe(label);
+      const icon = tab.querySelector('svg.ico[aria-hidden="true"]');
+      expect(icon?.getAttribute("data-icon")).toBe(names[index]);
+      return icon?.querySelector("path")?.getAttribute("d");
+    });
+    expect(paths.every(Boolean)).toBe(true);
+    expect(new Set(paths).size).toBe(RAIL_TABS.length);
+  });
+
   test("aria-selected and tabIndex follow selected", () => {
     const { container } = render(<Stateful start="work" />);
     const tabs = tabEls(container);

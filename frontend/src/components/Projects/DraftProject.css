@@ -3,7 +3,8 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
-  margin-bottom: 6px;
+  max-width: 760px;
+  margin: 0 auto 6px;
   font-size: 12px;
   color: var(--t2);
 }

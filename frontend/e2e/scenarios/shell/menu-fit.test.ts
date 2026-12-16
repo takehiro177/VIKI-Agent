@@ -375,3 +375,96 @@ test("menus retain a bounded sheet when anchor positioning is unavailable", asyn
     await page.close();
   }
 });
+
+test("the app menu follows a widened sidebar and Settings opens the selected page at its start", async () => {
+  const page = await open(1440, 600, 1, "VIKI");
+  try {
+    await page.locator('[data-resize-rail="left"] > .resize-handle').press("End");
+    await settle(page);
+    const gear = page.locator(".rail-footer .app-menu-toggle");
+    await gear.click();
+    const menu = page.locator(".app-menu-panel");
+    const button = await gear.boundingBox();
+    const box = await menu.boundingBox();
+    if (!button || !box) throw new Error("Missing gear or menu");
+    expect(box.x + box.width).toBeCloseTo(button.x + button.width, 0);
+    expect(box.y + box.height).toBeCloseTo(button.y - 6, 0);
+    await menu.getByRole("menuitem").first().click();
+    const last = page.locator(".settings-tab").last();
+    await last.click();
+    await settle(page);
+    expect(await last.getAttribute("aria-selected")).toBe("true");
+    const panel = await page.locator(".settings-panel").boundingBox();
+    const view = await page.locator(".app-view").boundingBox();
+    if (!panel || !view) throw new Error("Missing settings view");
+    expect(panel.y).toBeGreaterThanOrEqual(view.y);
+    const selected = await last.boundingBox();
+    if (!selected) throw new Error("Missing selected tab");
+    expect(selected.y).toBeGreaterThanOrEqual(view.y);
+    expect(selected.y + selected.height).toBeLessThanOrEqual(view.y + view.height);
+    await page.keyboard.press("Home");
+    await settle(page);
+    expect(await page.locator(".settings-tab").first().getAttribute("aria-selected")).toBe("true");
+  } finally {
+    await page.close();
+  }
+});
+
+test("Settings fits beside a widened sidebar at the docking threshold", async () => {
+  const page = await open(800, 720, 1, "VIKI");
+  try {
+    await page.locator('[data-resize-rail="left"] > .resize-handle').press("End");
+    await page.locator(".rail-footer .app-menu-toggle").click();
+    await page.locator(".app-menu-panel").getByRole("menuitem").first().click();
+    await page.locator("#settings-tab-providers").click();
+    await page.locator(".llm-direct").waitFor();
+    await settle(page);
+    const nav = page.locator(".settings-nav");
+    expect(await nav.getAttribute("aria-orientation")).toBe("horizontal");
+    const panel = page.locator(".settings-panel");
+    expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.locator('[data-resize-rail="left"] > .resize-handle').press("Home");
+    await settle(page);
+    expect(await nav.getAttribute("aria-orientation")).toBe("vertical");
+  } finally {
+    await page.close();
+  }
+});
+
+test("Settings keeps the last tab in view when a scaled window gains a sidebar", async () => {
+  const page = await open(760, 600, 1.5, "VIKI");
+  try {
+    await page.keyboard.press("ControlOrMeta+Comma");
+    const last = page.locator("#settings-tab-diagnostics");
+    await last.click();
+    await page.setViewportSize({ width: 1440, height: 600 });
+    await page.locator('.settings-nav[aria-orientation="vertical"]').waitFor();
+    await settle(page);
+    const tab = await last.boundingBox();
+    const nav = await page.locator(".settings-nav").boundingBox();
+    const panel = await page.locator(".settings-panel").boundingBox();
+    if (!tab || !nav || !panel) throw new Error("Missing settings controls");
+    expect(tab.y + tab.height).toBeLessThanOrEqual(Math.min(600, nav.y + nav.height) + 1);
+    expect(panel.y).toBeGreaterThanOrEqual(0);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a short window shows the selected category and the start of its page", async () => {
+  const page = await open(400, 450, 1.5, "VIKI");
+  try {
+    await page.keyboard.press("ControlOrMeta+Comma");
+    await page.locator("#settings-tab-appearance").click();
+    await settle(page);
+    const selected = await page.locator(".settings-tab-on").boundingBox();
+    const heading = await page.locator(".settings-panel h2").first().boundingBox();
+    const view = await page.locator(".app-view").boundingBox();
+    if (!selected || !heading || !view) throw new Error("Missing settings controls");
+    expect(selected.y).toBeGreaterThanOrEqual(view.y - 1);
+    expect(selected.y + selected.height).toBeLessThanOrEqual(heading.y + 1);
+    expect(heading.y + heading.height).toBeLessThanOrEqual(view.y + view.height + 1);
+  } finally {
+    await page.close();
+  }
+});

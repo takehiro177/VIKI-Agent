@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { BotLaunch, BotRow } from "../../clients/messaging/botsApi";
 import { TEAM } from "../Bots/team";
-import { resetHelp, useHelpHost, useHelpTarget } from "../Help/helpStore";
+import { resetHelp, useHelpHost } from "../Help/helpStore";
 import { BotsPage } from "./BotsPage";
 import { searchSettings } from "./SettingsSearch";
 
@@ -27,13 +27,9 @@ function api(bots: BotRow[], withProjects = true) {
   };
 }
 
-function Host(props: { onHelp?: boolean }) {
-  return props.onHelp ? <HelpHost /> : null;
-}
 function HelpHost() {
   useHelpHost();
-  const target = useHelpTarget();
-  return <output data-testid="help">{target ? JSON.stringify(target) : ""}</output>;
+  return null;
 }
 
 function setup(over: Partial<Parameters<typeof BotsPage>[0]> = {}, help = false) {
@@ -47,7 +43,7 @@ function setup(over: Partial<Parameters<typeof BotsPage>[0]> = {}, help = false)
   };
   render(
     <>
-      <Host onHelp={help} />
+      {help && <HelpHost />}
       <BotsPage {...props} />
     </>,
   );
@@ -111,14 +107,10 @@ test("no vault, no api, loading and error states", async () => {
   expect(screen.getByText(/couldn't be read/)).toBeTruthy();
 });
 
-test("the guide button shows only with a help host and opens the agents topic", async () => {
-  setup();
-  expect(screen.queryByRole("button", { name: "How cards start by themselves" })).toBeNull();
-  cleanup();
+test("Bots settings omit the card guide even when Help is available", async () => {
   setup({}, true);
-  await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "How cards start by themselves" }));
-  expect(screen.getByTestId("help").textContent).toBe('{"kind":"topic","id":"agents"}');
+  await screen.findByText("project/alpha");
+  expect(screen.queryByRole("button", { name: "How cards start by themselves" })).toBeNull();
 });
 
 test("settings search for Bots and project routing finds the bots page", () => {

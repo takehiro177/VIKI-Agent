@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MagpieStatus, MagpieView } from "../../clients/app/magpieApi";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
@@ -33,7 +33,6 @@ export function MagpiePanel({
   const [stage, setStage] = useState<{ id: string; target: HTMLElement } | null>(null);
   const request = useRef<AbortController | null>(null);
   const embedded = useRef<EmbeddedView | null>(null);
-  const id = useId();
 
   useLayoutEffect(() => {
     if (!stage) return;
@@ -181,8 +180,7 @@ export function MagpiePanel({
           </div>,
           stage.target,
         )}
-      <section className="settings-details" aria-labelledby={`${id}-title`} aria-busy={busy}>
-        <h4 id={`${id}-title`}>{t("magpie.title")}</h4>
+      <div className="magpie-controls" aria-busy={busy}>
         <p className="settings-row-desc">{t("magpie.help")}</p>
         <p className="settings-row-desc">{t("magpie.authority")}</p>
         <p className="settings-row-desc">{t("magpie.storage")}</p>
@@ -226,7 +224,7 @@ export function MagpiePanel({
         </div>
         <p className="settings-row-desc">{t("magpie.connect_help")}</p>
         {failed && <p role="alert">{t("magpie.failed")}</p>}
-      </section>
+      </div>
     </>
   );
 }
