@@ -69,6 +69,11 @@ test("every help topic file starts with # (heading level 1)", () => {
 
 test("every bold label in help topics is found in the source code", () => {
   const source = sourceCode();
+  // Terminal agent names and Decision actions arrive as labels from the server.
+  const serverSources = [
+    "../../../src/viki_agent/code/terminal_roster.py",
+    "../../../src/viki_agent/decision_loop/templates.py",
+  ].map((path) => readFileSync(fileURLToPath(new URL(path, here)), "utf-8") as string);
   const missing: string[] = [];
 
   for (const file of helpTopicFiles()) {
@@ -76,8 +81,10 @@ test("every bold label in help topics is found in the source code", () => {
     const labels = extractBoldLabels(content);
 
     for (const label of labels) {
-      // Check if label exists in source code (as text that could be a UI label)
-      if (!source.includes(label)) {
+      if (
+        !source.includes(label) &&
+        !serverSources.some((text) => text.includes(JSON.stringify(label)))
+      ) {
         missing.push(`${file}: **${label}**`);
       }
     }
