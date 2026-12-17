@@ -16,7 +16,7 @@ test("the run's Vite server is on a free loopback port", async () => {
   expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   const response = await fetch(`${origin}/`);
   expect(response.status).toBe(200);
-  expect(await response.text()).toContain("/src/main.tsx");
+  expect(await response.text()).toContain("/src/launch.tsx");
 });
 
 test("/api answers 404 with no backend behind it", async () => {

@@ -47,6 +47,19 @@ export function appUrl(port: number, token = TEST_TOKEN): string {
   return `http://127.0.0.1:${port}/#token=${token}`;
 }
 
+/** Follow the launcher's own import so a leftover main chunk can't pass a build check. */
+export async function servedAppBundle(origin: string) {
+  const index = await (await fetch(`${origin}/`)).text();
+  const entry = /<script[^>]* src="(\/assets\/[\w-]+\.js)"/.exec(index)?.[1];
+  if (!entry) throw new Error("Missing served entry script");
+  const launcher = await (await fetch(origin + entry)).text();
+  const name = /import\(["'`]\.\/(main-[\w-]+\.js)["'`]\)/.exec(launcher)?.[1];
+  if (!name) throw new Error(`Missing app import in ${entry}. Rebuild the frontend.`);
+  const src = `/assets/${name}`;
+  const bundle = await (await fetch(origin + src)).text();
+  return { src, bundle };
+}
+
 /**
  * Wait until some element matching `selector` contains `needle`.
  *
