@@ -196,6 +196,7 @@ from viki_agent.messaging.bot_usage import BotUsageError
 from viki_agent.messaging.bots import BotError, BotService
 from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.vault_storage import VaultBootstrap
+from viki_agent.vaults.starter import STARTER_VERSION
 from viki_agent.vaults.vault import VaultService
 from viki_agent.voice.dictation_setup import DictationSetup
 from viki_agent.voice.voice_api import _in_app_model
@@ -821,7 +822,7 @@ def agent_routes(
 
         return {
             "chat": {"session_id": grant.session_id},
-            "app": {"version": app_version},
+            "app": {"version": app_version, "starter_version": STARTER_VERSION},
             "code_work": CODE_WORK,
             "settings_revision": settings.import_snapshot().revision,
             "workspaces": [

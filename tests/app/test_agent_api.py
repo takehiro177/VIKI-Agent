@@ -754,7 +754,7 @@ def test_status_names_the_chat_and_what_its_commands_can_target(rig: Rig) -> Non
     assert response.headers["cache-control"] == "no-store"
     assert response.json() == {
         "chat": {"session_id": SESSION},
-        "app": {"version": VERSION},
+        "app": {"version": VERSION, "starter_version": starter.STARTER_VERSION},
         "code_work": (
             "Code changes go in a worktree: run viki-agent worktree new --project <project> "
             "--name <name>, then work in the folder it prints. viki-agent project list names "
@@ -1447,7 +1447,9 @@ def test_status_shows_a_fresh_starter_vault_as_current(rig: Rig) -> None:
     workspace, _created, _files = rig.bootstrap.create(
         ident(), "Starter Vault", None, None, "en", True, template="viki"
     )
-    entry = workspace_entry(rig.send("GET", "status"), workspace.workspace_id)
+    response = rig.send("GET", "status")
+    assert response.json()["app"]["starter_version"] == starter.STARTER_VERSION
+    entry = workspace_entry(response, workspace.workspace_id)
     assert entry["starter"] == {
         "state": "current",
         "from_version": starter.STARTER_VERSION,
@@ -1457,17 +1459,26 @@ def test_status_shows_a_fresh_starter_vault_as_current(rig: Rig) -> None:
     }
 
 
-def test_status_shows_a_vault_with_no_manifest_as_no_starter(rig: Rig) -> None:
-    entry = workspace_entry(rig.send("GET", "status"), rig.workspace_id)
-    assert entry["starter"] is None
+@pytest.mark.parametrize("manifest", [None, "{invalid"])
+def test_status_reports_the_app_starter_without_a_valid_manifest(
+    rig: Rig, tmp_path: Path, manifest: str | None
+) -> None:
+    if manifest is not None:
+        path = tmp_path / "vault" / ".viki" / "vault.json"
+        path.parent.mkdir()
+        path.write_text(manifest, encoding="utf-8")
+    response = rig.send("GET", "status")
+    assert response.json()["app"]["starter_version"] == starter.STARTER_VERSION
+    assert workspace_entry(response, rig.workspace_id)["starter"] is None
 
 
-def test_status_without_a_bootstrap_shows_no_starter(tmp_path: Path) -> None:
+def test_status_without_a_bootstrap_shows_only_the_app_starter(tmp_path: Path) -> None:
     rig = Rig(tmp_path, bootstrap=False)
     with rig.client:
         assert rig.bootstrap is None
-        entry = workspace_entry(rig.send("GET", "status"), rig.workspace_id)
-        assert entry["starter"] is None
+        response = rig.send("GET", "status")
+        assert response.json()["app"]["starter_version"] == starter.STARTER_VERSION
+        assert workspace_entry(response, rig.workspace_id)["starter"] is None
 
 
 def test_a_starter_plan_s_files_diffs_text_and_proposal_never_reach_status(

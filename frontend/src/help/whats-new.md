@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Weekly review.** Run `/weekly` with the updated starter skill to check for starter changes before deciding what to update.
 - **Opening VIKI Agent.** White tiles move across the window while VIKI Agent loads. With reduced motion on, the logo stays still.
 - **Saved actions.** When you keep accepting the same kind of idea, VIKI offers in Approvals to save it as an action; it runs silently for a week, then you turn it on in Decision, where you can mute or retire it.
 - **Bot models.** Choose the agent, model and thinking level for new chats in Settings › Bots. Bot settings also shows more profiles on taller screens.

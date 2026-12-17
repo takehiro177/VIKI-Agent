@@ -37,6 +37,7 @@ DELETED_TEMPLATE = "_templates/area.md"
 # Shipped only from the current version on: absent from a v5 vault by construction, so the
 # plan must offer to "add" it.
 NEW_SKILL = ".claude/skills/viki-agent/SKILL.md"
+WEEKLY = ".claude/skills/weekly/SKILL.md"
 OWNER_NOTE = "\n<!-- the owner's own note: not part of any shipped version -->\n"
 
 assert EDITED_SKILL in HISTORY.versions[FROM_VERSION]
@@ -115,7 +116,8 @@ assert len(HISTORY.versions[7][NEW_SKILL]) == 2
 # What a vault holding v7's own last texts is offered: every managed file whose shipped text
 # changed after v7, AGENTS.md aside (only its version-number line changed, and its rules compare
 # version-insensitively). v9 added the viki-agent skill's dictation commands; v10 changed
-# /kanban's step 2; v23 added the card template's `## Request` section.
+# /kanban's step 2; v23 added the card template's `## Request` section. V25 adds the
+# weekly starter check.
 CHANGED_SINCE_V7 = frozenset(
     target
     for target in starter.MANAGED
@@ -123,18 +125,17 @@ CHANGED_SINCE_V7 = frozenset(
     and target in HISTORY.versions[7]
     and HISTORY.text_at(7, target) != HISTORY.text_at(starter.STARTER_VERSION, target)
 )
-assert {EDITED_SKILL, NEW_SKILL, "_templates/card.md"} == CHANGED_SINCE_V7
+assert {EDITED_SKILL, NEW_SKILL, WEEKLY, "_templates/card.md"} == CHANGED_SINCE_V7
 
 
-def _build_v7_vault(
-    tmp_path: Path, skill_text: str | None = None
+def _build_historical_vault(
+    tmp_path: Path, skill_text: str | None = None, *, version: int = 7
 ) -> tuple[VaultBootstrap, str, Path, str]:
-    """A "viki" vault whose every `MANAGED` file is its own last-v7 text (AGENTS.md and
-    CLAUDE.md filled), with a manifest naming version 7 and those files' own hashes. With
-    `skill_text`, `NEW_SKILL` is written as that text instead of its last-v7 text."""
+    """Build a vault from the last shipped texts at `version` and fingerprint the filled files.
+    With `skill_text`, use that variant of `NEW_SKILL` instead of its last historical text."""
     bootstrap = bootstrap_at(tmp_path)
     workspace, _created, _files = bootstrap.create(
-        COMMAND, "V7 Vault", None, None, "en", True, template="viki"
+        COMMAND, f"V{version} Vault", None, None, "en", True, template="viki"
     )
     destination = Path(workspace.root.display)
     vault_id = workspace.portable_id
@@ -148,19 +149,51 @@ def _build_v7_vault(
     ).values()
 
     manifest_files: dict[str, str] = {}
-    for target in HISTORY.versions[7]:
+    for target in HISTORY.versions[version]:
         if target == NEW_SKILL and skill_text is not None:
             text = skill_text
         else:
-            text = _text_at(7, target, vault_id, persona_values)
+            text = _text_at(version, target, vault_id, persona_values)
         _write(destination.joinpath(*target.split("/")), text)
         manifest_files[target] = starter.text_sha(text)
 
     manifest_path = destination / MANIFEST
     document = json.loads(manifest_path.read_text(encoding="utf-8"))
-    document["starter"] = {"name": starter.STARTER_NAME, "version": 7, "files": manifest_files}
+    document["starter"] = {
+        "name": starter.STARTER_NAME,
+        "version": version,
+        "files": manifest_files,
+    }
     _write(manifest_path, json.dumps(document, ensure_ascii=False, indent=2) + "\n")
     return bootstrap, workspace.workspace_id, destination, vault_id
+
+
+@pytest.mark.parametrize("action", ["replace", "merge", "deleted"])
+def test_v24_weekly_check_is_offered_without_changing_the_vault(
+    tmp_path: Path, action: str
+) -> None:
+    bootstrap, workspace_id, root, _ = _build_historical_vault(tmp_path, version=24)
+    weekly = root / WEEKLY
+    if action == "merge":
+        _write(weekly, weekly.read_text(encoding="utf-8") + OWNER_NOTE)
+    elif action == "deleted":
+        weekly.unlink()
+
+    before = snapshot(root)
+    plan = bootstrap.starter_plan(workspace_id)
+    assert snapshot(root) == before
+    assert plan["from_version"] == 24
+    items = plan["items"]
+    assert isinstance(items, list)
+    offers = [item for item in items if item["path"] == WEEKLY]
+    if action == "deleted":
+        assert not offers
+    else:
+        assert plan["notify"] is True
+        [offer] = offers
+        assert offer["action"] == action
+        assert "app.starter_version" in offer["diff"]
+        assert OWNER_NOTE not in offer["diff"]
 
 
 def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: Path) -> None:
@@ -250,10 +283,8 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
 
 def test_v7_vault_with_last_v7_texts_is_offered_only_what_changed_since(tmp_path: Path) -> None:
     """FX5 point 7(a): a vault whose every file is v7's own last text, reviewed at v7, is offered
-    exactly `CHANGED_SINCE_V7` (the viki-agent skill's v9 edit and /kanban's v10 edit), each as a
-    replace: AGENTS.md's version-number line alone offers nothing, since the version-insensitive
-    rules comparison ignores it."""
-    bootstrap, workspace_id, destination, _vault_id = _build_v7_vault(tmp_path)
+    exactly `CHANGED_SINCE_V7` for replacement, plus a review of the changed AGENTS.md rules."""
+    bootstrap, workspace_id, destination, _vault_id = _build_historical_vault(tmp_path)
     before = snapshot(destination)
     result = bootstrap.starter_plan(workspace_id)
     assert snapshot(destination) == before  # starter_plan never writes
@@ -284,7 +315,7 @@ def test_v7_vault_with_owner_edited_agents_rules_still_gets_no_merge_for_the_bum
     by the version number on line 1, which the comparison ignores, so the bump alone offers no
     merge and the owner's edit is left untouched. What changed since v7 is still offered, as for
     an unedited v7 vault."""
-    bootstrap, workspace_id, destination, _vault_id = _build_v7_vault(tmp_path)
+    bootstrap, workspace_id, destination, _vault_id = _build_historical_vault(tmp_path)
     agents = destination / "AGENTS.md"
     _write(agents, agents.read_text(encoding="utf-8") + "\n- My own rule, added by the owner.\n")
     before = snapshot(destination)
@@ -308,7 +339,7 @@ def test_v7_vault_with_the_first_v7_skill_text_offers_that_replace_too(tmp_path:
     since v7."""
     first_sha = HISTORY.versions[7][NEW_SKILL][0]
     first_text = HISTORY.texts[first_sha]
-    bootstrap, workspace_id, destination, _vault_id = _build_v7_vault(
+    bootstrap, workspace_id, destination, _vault_id = _build_historical_vault(
         tmp_path, skill_text=first_text
     )
     before = snapshot(destination)
