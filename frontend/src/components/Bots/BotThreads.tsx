@@ -354,7 +354,6 @@ export function BotThreads({
           {t(busy ? "bots.threads.preparing" : "bots.threads.new")}
         </button>
       </div>
-      <p>{t("bots.threads.help")}</p>
       <p className="bots-note">{t("bots.threads.context")}</p>
       {error ? <p role="alert">{error}</p> : null}
       {api.threads ? (

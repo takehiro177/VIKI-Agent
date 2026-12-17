@@ -60,7 +60,6 @@ export function AgentsView({
         <h1 className="page-title" ref={headingRef} tabIndex={-1}>
           Agents
         </h1>
-        <p className="page-intro">{t("bots.agents.help")}</p>
         <div className="page-actions">
           {onBots ? (
             <button type="button" className="btn alt" onClick={onBots}>

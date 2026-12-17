@@ -1159,7 +1159,6 @@ export function BotsView({
                 <span className="bots-home">
                   <strong>{t("bots.home.title")}</strong>
                   <span>{t("bots.home.body")}</span>
-                  <span className="bots-note">{t("bots.home.context")}</span>
                 </span>
               )}
             </p>

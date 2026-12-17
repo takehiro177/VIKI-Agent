@@ -216,7 +216,7 @@ describe("ProfilesView", () => {
     expect(screen.getByRole("group", { name: "Identity" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "Model and permissions" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "What it can use" })).toBeTruthy();
-    expect(screen.getByText("Give this profile its role and working guidance.")).toBeTruthy();
+    expect(screen.queryByText("Give this profile its role and working guidance.")).toBeNull();
     expect(
       screen.getByText("Servers of its own are added and removed in Bot settings."),
     ).toBeTruthy();
@@ -2124,16 +2124,17 @@ describe("ProfilesView", () => {
     fireEvent.click(screen.getByRole("button", { name: /Alpha .* claude/ }));
     await settle();
     for (const [name, hint] of [
-      ["Vaults", "Choose which registered vaults this profile may use."],
+      ["Vaults", null],
       ["MCP servers", "Servers of its own are added and removed in Bot settings."],
     ] as const) {
       const group = screen.getByRole("group", { name });
       const title = group.parentElement?.querySelector(".field-label");
-      const description = screen.getByText(hint);
       expect(group.tagName).toBe("FIELDSET");
       expect(title?.textContent).toBe(name);
       expect(group.getAttribute("aria-labelledby")).toBe(title?.id);
-      expect(group.getAttribute("aria-describedby")).toBe(description.id);
+      expect(group.getAttribute("aria-describedby")).toBe(
+        hint === null ? null : screen.getByText(hint).id,
+      );
       expect(title?.tagName).not.toBe("LABEL");
       expect(group.querySelectorAll("fieldset")).toHaveLength(0);
     }

@@ -172,7 +172,7 @@ test("the page head, the card and the strip come first, then five groups in orde
   const card = await screen.findByRole("region", { name: "Proactive VIKI" });
   const head = container.querySelector("header.page-head");
   expect(head?.querySelector("h1.page-title")?.textContent).toBe("Decision");
-  expect(head?.querySelector("p.page-intro")?.textContent).toBe(t("decision_page.intro"));
+  expect(head?.querySelector("p.page-intro")).toBeNull();
 
   const groups = Array.from(container.querySelectorAll<HTMLElement>("section.dloop-group"));
   const titles = groups.map((group) => group.querySelector("h2.dloop-group-title"));

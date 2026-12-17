@@ -45,7 +45,6 @@ export function BotConversationHelp() {
         memory folder: under bot-memory/ in an ordinary vault, otherwise in VIKI Agent's data folder
         on this computer.
       </p>
-      <p>New conversation starts a fresh chat and keeps the previous conversation.</p>
     </details>
   );
 }
@@ -107,7 +106,6 @@ export function BotDeliverySummary({
       ) : (
         <p>No routine delivery result yet.</p>
       )}
-      <p className="bots-note">Bot notice decisions are separate from desktop brief statistics.</p>
     </section>
   );
 }

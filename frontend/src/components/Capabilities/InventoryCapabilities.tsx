@@ -220,8 +220,7 @@ export function InventoryCapabilities({
                 : `Observed: ${inventory.observed_at}`}
             </p>
             <p>
-              Reported session inventory. Manage provider capabilities with Claude; app MCP servers
-              are configured in profiles.
+              Manage provider capabilities with Claude. Add app MCP servers in Bots › Bot settings.
             </p>
           </header>
           <div className="inventory-capabilities-toolbar">

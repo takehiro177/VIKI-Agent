@@ -13252,8 +13252,8 @@ export function App({
   const autoSetting = shellSnapshot.settings?.effective["bots.auto_projects"];
   // Stable while the setting is, so the runners' props do not change on every render.
   const autoIds = useMemo(() => new Set(sharedIds(autoSetting)), [autoSetting]);
-  // This vault's Bots work on their own: on unless Settings › Vault switched it off, and off
-  // while the vault, the settings or the list can't say (`vaultAutoOn`, as the switch shows it).
+  // This vault's Bots work on their own: on unless `bots.manual_vaults` lists the vault, and off
+  // while the vault, the settings or the list can't say (`vaultAutoOn`).
   const autoVault = vaultAutoOn(shellSnapshot, activeVault?.workspace_id);
   // The store reads pull requests only on Projects start or refresh and after a window pull request
   // action, so a switched-on project's card copy could stay unread, and its card unpublished, for
