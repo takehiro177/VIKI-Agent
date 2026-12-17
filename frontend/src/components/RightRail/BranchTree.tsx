@@ -104,11 +104,13 @@ function BaseLine({ tree }: { tree: Tree }): ReactElement {
 
 function Body({
   tree,
+  terminal,
   onOpenChat,
   onOpenPage,
   onRetry,
 }: {
   tree: Tree;
+  terminal: boolean;
   onOpenChat: (sessionId: string) => void;
   onOpenPage: (worktreeId: string) => void;
   onRetry: () => void;
@@ -140,7 +142,7 @@ function Body({
                 <div
                   className="work-tree-row"
                   data-depth={row.depth}
-                  title={rowTitle(row)}
+                  title={terminal ? "This terminal started here" : rowTitle(row)}
                   aria-current="true"
                 >
                   <Cells row={row} />
@@ -173,6 +175,7 @@ function Body({
 
 export function BranchTree({
   project,
+  terminal = false,
   tree,
   open,
   onToggle,
@@ -181,6 +184,7 @@ export function BranchTree({
   onRetry,
 }: {
   project: string;
+  terminal?: boolean;
   tree: Tree;
   open?: boolean | undefined;
   onToggle?: (() => void) | undefined;
@@ -195,7 +199,13 @@ export function BranchTree({
       open={open}
       onToggle={onToggle}
     >
-      <Body tree={tree} onOpenChat={onOpenChat} onOpenPage={onOpenPage} onRetry={onRetry} />
+      <Body
+        tree={tree}
+        terminal={terminal}
+        onOpenChat={onOpenChat}
+        onOpenPage={onOpenPage}
+        onRetry={onRetry}
+      />
     </WorkFold>
   );
 }

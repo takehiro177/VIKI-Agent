@@ -201,9 +201,14 @@ export class TerminalScreens {
     // embedded in replayed scrollback (cursor position, DECRQSS, DA, focus/mouse/colour reports,
     // …) must not be echoed back to the live pty as if the user had just typed it.
     let replayWritesInFlight = 0;
+    const send = (data: string) => this.streams.input(id, new TextEncoder().encode(data));
+    // The screen can already have focus during the first replay. xterm emits onKey before
+    // onData for a keystroke, but never for a parser reply. Use only one source at a time.
+    term.onKey(({ key }) => {
+      if (replayWritesInFlight > 0) send(key);
+    });
     term.onData((data) => {
-      if (replayWritesInFlight > 0) return;
-      this.streams.input(id, new TextEncoder().encode(data));
+      if (replayWritesInFlight === 0) send(data);
     });
     term.onBinary((data) => {
       this.streams.input(
@@ -228,7 +233,9 @@ export class TerminalScreens {
         event.key === "Enter"
       ) {
         event.preventDefault();
-        term.input("\x1b\r");
+        // This custom chord bypasses xterm's onKey.
+        if (replayWritesInFlight > 0) send("\x1b\r");
+        else term.input("\x1b\r");
         return false;
       }
       // These four chords return false and touch nothing else: left alone, the browser's own

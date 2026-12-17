@@ -64,6 +64,9 @@ describe("activityOf and folderCaption", () => {
     expect(folderCaption(row(), folders, wts)).toBe("Alpha");
     expect(folderCaption(row({ worktree_id: "W" }), folders, wts)).toBe("Alpha · feat");
     expect(folderCaption(row({ workspace_id: "Z" }), folders, wts)).toBe("Unknown folder");
+    expect(folderCaption(row({ worktree_id: "W" }), folders, [worktree("W", "B", "other")])).toBe(
+      "Alpha",
+    );
   });
 });
 

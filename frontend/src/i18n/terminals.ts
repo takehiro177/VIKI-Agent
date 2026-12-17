@@ -20,7 +20,8 @@ export const catalog = defineCatalog({
     "terminals.vault": "{name} (active vault)",
     "terminals.vault_permissions":
       "This terminal opens in {name}. Shells and agents run with your account permissions and can edit vault files outside chat approval controls.",
-    "terminals.changed": "That location changed. Reopen the terminal menu and choose a folder.",
+    "terminals.changed": "That location changed. Choose a folder to start a terminal.",
+    "terminals.choose_folder": "Choose a folder",
     "terminals.run_in": "Run in: {place}",
     "terminals.shell": "Shell",
     "terminals.starting": "Starting…",

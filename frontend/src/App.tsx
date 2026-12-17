@@ -4279,8 +4279,7 @@ export function App({
     if (id !== undefined) terminalScreensRef.current?.focus(id);
   }
   /** Terminal tab `tab` active in its pane, which takes the focus (with one pane on screen, it is
-   * that pane). The selected chat stays as it is: the rails and the message box keep following
-   * the last chat chosen. */
+   * that pane). Work and Overview follow the terminal without changing the selected chat. */
   function showTerminal(tab: string): void {
     if (terminalOf(newestPanes.current, tab) === undefined) return;
     updatePanes((l) => openTab(l, tab));
@@ -6404,12 +6403,14 @@ export function App({
     Boolean(organization) &&
     !recovery &&
     !staleWindow;
-  // A Live now terminal row is selected while its tab is the one the focused pane shows on Chat.
-  const focusedTab =
-    view === "chat" && !archiveOpen && terminalEntries && terminalsListed
-      ? focusedGroup(panes.layout).active
-      : null;
+  // The tab establishes focus even before terminal.list arrives. Until then, don't show
+  // another chat's checkout in a starting or restored terminal.
+  const focusedTab = chatViewShown && drawnPanes ? focusedGroup(panes.layout).active : null;
   const shownTerminal = focusedTab === null ? undefined : terminalOf(panes.layout, focusedTab);
+  const terminalFocused = shownTerminal !== undefined;
+  const focusedTerminal = terminalFocused
+    ? terminalsSnapshot.rows.find((row) => row.terminal_id === shownTerminal)
+    : undefined;
   const terminalRows = terminalEntries
     ? terminalLiveRows(terminalsSnapshot.rows, terminalFolders, roots.worktrees).map(
         (row): LiveNowRow => ({
@@ -6511,17 +6512,22 @@ export function App({
     openTerminalInChatRef.current(result.terminalId, false, askedFrom);
   }
   const lastTerminal = readLast();
+  const launchPlace = focusedTerminal && {
+    workspaceId: focusedTerminal.workspace_id,
+    worktreeId: focusedTerminal.worktree_id,
+  };
   const newMenu =
     terminalEntries && menuTerminals ? (
       <NewTerminalMenu
         terminals={menuTerminals}
         folders={terminalFolders}
         vaultId={terminalVaultId}
-        worktrees={roots.worktrees}
+        worktrees={roots.worktreesStale ? [] : roots.worktrees}
         initial={{
-          place:
-            terminalRoot(selectedId ?? newEditorId) ??
-            runInDefault(null, lastTerminal, terminalFolders, roots.worktrees, terminalVaultId),
+          place: terminalFocused
+            ? launchPlace
+            : (terminalRoot(selectedId ?? newEditorId) ??
+              runInDefault(null, lastTerminal, terminalFolders, roots.worktrees, terminalVaultId)),
           program: lastTerminal?.program ?? null,
         }}
         open={newMenuOpen}
@@ -10879,8 +10885,22 @@ export function App({
 
   const rightPanelShown = view === "chat" && (layout.rightDocked || drawer === "right");
 
-  // Work follows the focused conversation. Only Overview may inspect other checkouts.
+  // A terminal has one launch folder, independent of the selected chat or its shared
+  // projects. A missing or stale worktree must not resolve to the project's main checkout.
   const overview = rightRailPanel === "overview";
+  const launchFolder = focusedTerminal
+    ? terminalFolders.find((folder) => folder.workspace_id === focusedTerminal.workspace_id)
+    : undefined;
+  const terminalMain = focusedTerminal?.worktree_id === null ? launchFolder : undefined;
+  const terminalTree =
+    launchFolder?.kind === "code" && focusedTerminal?.worktree_id && !roots.worktreesStale
+      ? roots.worktrees.find(
+          (tree) =>
+            tree.workspace_id === launchFolder.workspace_id &&
+            tree.worktree_id === focusedTerminal.worktree_id &&
+            tree.state === "ready",
+        )
+      : undefined;
   const linked = chatCheckouts(
     chatRoot || roots.rootsComplete ? chatTree : null,
     chatRoot,
@@ -10888,9 +10908,11 @@ export function App({
     roots.worktrees,
   );
   const projectWorkRow = projectRowOf(linked[0]?.worktreeId ?? null);
-  const vaultSlots = !chatRoot?.worktree_id;
-  const vaultWork = vaultSlots && !chatCodeFolder && vaultSurfaces(shellSnapshot);
+  const vaultSlots = terminalFocused ? terminalMain?.kind === "vault" : !chatRoot?.worktree_id;
+  const vaultWork =
+    vaultSlots && (terminalFocused || !chatCodeFolder) && vaultSurfaces(shellSnapshot);
   const inspectShared =
+    !terminalFocused &&
     overview &&
     vaultWork &&
     projectsOn &&
@@ -10905,11 +10927,12 @@ export function App({
     activeVault.workspace_id === activeWorkspaceId &&
     activeVault.root_available &&
     !shellSnapshot.workspaces?.chat_only;
-  const workChoices = !overview
-    ? linked
-    : inspectShared
-      ? sharedCheckouts(sharedWorkspaceIds, codeFolders, roots.worktrees, chatTree)
-      : [];
+  const workChoices =
+    !overview && !terminalFocused
+      ? linked
+      : inspectShared
+        ? sharedCheckouts(sharedWorkspaceIds, codeFolders, roots.worktrees, chatTree)
+        : [];
   const [workSelection, setWorkSelection] = useState<{ scope: string; key: string } | null>(null);
   const workScope = JSON.stringify([overview, activeWorkspaceId, railChatId, chatTree?.worktreeId]);
   const selectedCheckout =
@@ -10920,15 +10943,23 @@ export function App({
     selectedCheckout ??
     workChoices.find((item) => item.worktreeId === chatTree?.worktreeId) ??
     workChoices[0];
-  const focusedRow = overview ? projectWorkRow : projectRowOf(checkout?.worktreeId ?? null);
-  const chatWorkRow =
-    focusedRow && railChatId ? chatProjectRow(focusedRow, railChatId, chatActivity) : null;
-  const workRow = overview
-    ? checkout
-      ? projectRowOf(checkout.worktreeId)
-      : projectWorkRow
-    : chatWorkRow;
-  const workMain = checkout && checkout.worktreeId === null ? checkout.folder : chatCodeFolder;
+  const focusedRow = terminalFocused
+    ? projectRowOf(terminalTree?.worktree_id ?? null)
+    : overview
+      ? projectWorkRow
+      : projectRowOf(checkout?.worktreeId ?? null);
+  const hereRow =
+    !terminalFocused && focusedRow && railChatId
+      ? chatProjectRow(focusedRow, railChatId, chatActivity)
+      : focusedRow;
+  const workRow = overview ? (checkout ? projectRowOf(checkout.worktreeId) : focusedRow) : hereRow;
+  const mainFolder = terminalFocused ? terminalMain : chatCodeFolder;
+  const workMain =
+    checkout?.worktreeId === null
+      ? checkout.folder
+      : mainFolder?.kind === "code"
+        ? mainFolder
+        : null;
   const treeProjectId = workRow?.workspaceId ?? workMain?.workspace_id ?? null;
   const treeGroup =
     treeProjectId === null
@@ -10959,6 +10990,10 @@ export function App({
   const homeShown =
     rightRailPanel === "home" && rightPanelShown && docVisible && !rightRailCollapsed;
   const cue = `${railChatId ?? ""}:${replyLanded}`;
+  const workSubject = terminalFocused ? `terminal:${shownTerminal}` : railChatId;
+  const workCue = terminalFocused
+    ? `${workSubject}:${focusedTerminal?.ended ? "ended" : focusedTerminal?.activity}`
+    : cue;
   // The task header is visible even with the sidebar closed. Home and Work share
   // its read, and keep polling for any other open PR they show in the same project.
   const taskCopy = docVisible && chatOnScreen && !archiveOpen ? botTask?.copy : undefined;
@@ -10975,7 +11010,7 @@ export function App({
     active: workShown && treeReadable && workRow?.worktreeId != null,
     workspaceId: workRow?.workspaceId ?? "",
     worktreeId: workRow?.worktreeId ?? null,
-    cue,
+    cue: workCue,
     read: workRow ? projectsSnapshot.pulls?.get(workRow.workspaceId) : undefined,
     ask: (workspaceId) => projectsStore?.prChanged(workspaceId),
   });
@@ -10986,7 +11021,7 @@ export function App({
   useTreeRefresh({
     active: workShown && treeReadable,
     projectId: treeProjectId,
-    cue,
+    cue: workCue,
     nudge: (projectId) => projectsStore?.nudge([projectId]),
     ...(treeAsksPulls
       ? { askPulls: (projectId: string) => projectsStore?.prChanged(projectId) }
@@ -11001,7 +11036,7 @@ export function App({
   );
   // A reply re-reads changed notes only while Overview is shown; the ref
   // keeps the first render, and a render with the same reply, from reading.
-  const vaultWorkShown = overview && workShown && vaultWork;
+  const vaultWorkShown = overview && workShown && vaultWork && !terminalFocused;
   const railsReply = useRef(replyLanded);
   const vaultWorkShownRef = useRef(vaultWorkShown);
   vaultWorkShownRef.current = vaultWorkShown;
@@ -12483,6 +12518,7 @@ export function App({
               });
             else if (
               !overview &&
+              !terminalFocused &&
               (workAction.kind === "open_chat" ||
                 workAction.kind === "answer_in_chat" ||
                 workAction.kind === "commit_in_chat")
@@ -12532,11 +12568,11 @@ export function App({
       />
     ) : pullsApi && treeReadable && workMain ? (
       <MainCheckoutPull
-        key={`pull:${workRegistration}:${railChatId}`}
+        key={`pull:${workRegistration}:${workSubject}`}
         api={pullsApi}
         workspaceId={workMain.workspace_id}
         shown={workShown}
-        cue={cue}
+        cue={workCue}
         nowMs={now}
         onOpenUrl={viki.actions.openUrl}
       />
@@ -12544,12 +12580,12 @@ export function App({
   const workBranch =
     reviewApi && treeReadable && treeProjectId ? (
       <WorkBranch
-        key={`changes:${workRegistration}:${workWorktreeId}:${railChatId}`}
+        key={`changes:${workRegistration}:${workWorktreeId}:${workSubject}`}
         api={reviewApi}
         workspaceId={treeProjectId}
         worktreeId={workWorktreeId}
         shown={workShown}
-        reloadKey={cue}
+        reloadKey={workCue}
         folds={folds}
         onFold={setFold}
         nowMs={now}
@@ -12574,11 +12610,12 @@ export function App({
       <BranchTree
         key={treeGroup.workspaceId}
         project={treeGroup.name}
+        terminal={terminalFocused}
         tree={branchTree({
           group: treeGroup,
           worktrees: roots.worktrees,
           pulls: projectsSnapshot.pulls?.get(treeGroup.workspaceId),
-          hereId: chatWorkRow?.worktreeId ?? null,
+          hereId: hereRow?.worktreeId ?? null,
           healthFailed: projectsSnapshot.health?.get(treeGroup.workspaceId)?.status === "failed",
           bots: railBots.bots ?? [],
           chatsIn: chatsInWorktreeRef.current,
@@ -12598,7 +12635,7 @@ export function App({
     overview && vaultWork && rails && gitObservation.state === "known" ? rails.changes : undefined;
   // Only Git knows whether a file this chat edited is new or has since been deleted.
   const vaultActivity = useMemo(() => {
-    const rows = vaultRows(vaultChanges, chatChangedPaths)?.rows ?? [];
+    const rows = vaultRows(vaultChanges, terminalFocused ? [] : chatChangedPaths)?.rows ?? [];
     return {
       listed: rows.length,
       added: rows
@@ -12611,14 +12648,14 @@ export function App({
         .map((row) => row.path),
       deleted: new Set(rows.filter((row) => row.change === "deleted").map((row) => row.path)),
     };
-  }, [vaultChanges, chatChangedPaths]);
+  }, [vaultChanges, terminalFocused, chatChangedPaths]);
   const vaultNotes =
     vaultChanges !== undefined && (gitObservation.dirty ?? 0) > 0 && vaultActivity.listed > 0 ? (
       <VaultChanges
         changes={vaultChanges}
         dirty={gitObservation.dirty}
         git={gitObservation}
-        mine={chatChangedPaths}
+        mine={terminalFocused ? [] : chatChangedPaths}
         nowMs={now}
         onOpenNote={(path) => {
           openVaultNote(path);
@@ -12629,7 +12666,7 @@ export function App({
       />
     ) : null;
   const sharedRows =
-    overview && vaultWork
+    overview && vaultWork && !terminalFocused
       ? sharedWorkspaceIds.flatMap((id) => {
           if (!codeFolders.some((folder) => folder.workspace_id === id && shareable(folder)))
             return [];
@@ -12648,17 +12685,17 @@ export function App({
             : [];
         })
       : [];
-  // The sidebar keeps following the last chat while a file or terminal tab is in front; the About
-  // line says whose it is.
-  const aboutActive = focusedGroup(panes.layout).active;
-  const aboutTitle =
-    drawnPanes &&
-    chatViewShown &&
-    frontThreadTab === null &&
-    selectedId !== null &&
-    aboutActive !== null &&
-    (fileOf(panes.layout.files, aboutActive) ||
-      (isTerminalTab(aboutActive) && tabDrawn(aboutActive)))
+  // Keep chat-specific panels labelled even when the terminal covers the chat.
+  const terminalPanel = terminalFocused && (rightRailPanel === "work" || overview);
+  const aboutTitle = terminalPanel
+    ? focusedTerminal
+      ? `${focusedTerminal.label} · ${terminalWhere(focusedTerminal)}`
+      : null
+    : frontThreadTab === null &&
+        selectedId !== null &&
+        focusedTab !== null &&
+        (fileOf(panes.layout.files, focusedTab) ||
+          (isTerminalTab(focusedTab) && tabDrawn(focusedTab)))
       ? sessionLabel(selectedId, restSnapshot.sessions, metadata.sessions)
       : null;
   const plainHome =
@@ -12680,7 +12717,7 @@ export function App({
         id={codeRailId}
         selected={rightRailPanel}
         onSelect={selectRightRail}
-        {...(chatWorkRow?.stage === "needs_you" ? { marks: { work: <NeedsMark /> } } : {})}
+        {...(hereRow?.stage === "needs_you" ? { marks: { work: <NeedsMark /> } } : {})}
         home={
           <HomeTab
             activity={
@@ -12896,7 +12933,7 @@ export function App({
           />
         }
         work={
-          botRail && !overview ? (
+          botRail && !terminalFocused && !overview ? (
             workShown && teamVaultId && (railThread || workBot?.workspace_id === teamVaultId) ? (
               <BotWork
                 key={teamVaultId}
@@ -12941,13 +12978,19 @@ export function App({
             <WorkTab code={workCode} pull={workPull} branch={workBranch} />
           ) : (
             <p className="rail-empty">
-              {railChatId && draftProjects.choices.has(railChatId)
-                ? "Your first message starts this chat in a new worktree."
-                : chatTree || chatRoot
-                  ? "This chat’s checkout is unavailable."
-                  : rootsApi && !roots.rootsComplete
-                    ? "This chat’s worktree could not be confirmed."
-                    : "No worktree is linked to this chat."}
+              {terminalFocused
+                ? !focusedTerminal
+                  ? t("terminals.starting")
+                  : terminalMain?.kind === "vault"
+                    ? "This terminal started in the vault. Open Overview for vault changes."
+                    : "This terminal’s checkout is unavailable."
+                : railChatId && draftProjects.choices.has(railChatId)
+                  ? "Your first message starts this chat in a new worktree."
+                  : chatTree || chatRoot
+                    ? "This chat’s checkout is unavailable."
+                    : rootsApi && !roots.rootsComplete
+                      ? "This chat’s worktree could not be confirmed."
+                      : "No worktree is linked to this chat."}
             </p>
           )
         }
@@ -12969,11 +13012,7 @@ export function App({
                       }
                       additions={vaultActivity.added}
                       deleted={vaultActivity.deleted}
-                      digest={
-                        overview && workShown && vaultWork && selectedInVault
-                          ? selectedDigest
-                          : null
-                      }
+                      digest={vaultWorkShown && selectedInVault ? selectedDigest : null}
                       {...(vaultApi && !recovery && shellSnapshot.workspaces?.chat_only === false
                         ? {
                             onOpenNote: openVaultNote,
