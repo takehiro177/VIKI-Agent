@@ -118,8 +118,20 @@ function divide(
   const gen = tile.cell.generation;
   const r0 = tile.random[0];
   const born = generationAt(gen) + (gen === GENERATIONS ? r0 * 3 : 0);
-  const blink = gen === 0 && t >= T.blink && t < T.blink + 5;
-  if (gen > base.level || (t < born && !blink)) return false;
+  if (gen > base.level) return false;
+  if (base.level === 0) {
+    // Start at the CSS angle and ease the time offset to zero so the
+    // rotation meets the lattice at its normal speed on the split.
+    const progress = t / T.divide;
+    disk(p, tile, base, 0, sphere);
+    p.w *= 1 + 0.1 * Math.sin(Math.PI * progress) ** 2;
+    p.h = p.w;
+    p.angle = angleAt(t + T.blink * (1 - progress) ** 2);
+    p.alpha = 1;
+    p.glow = 0.25;
+    return true;
+  }
+  if (t < born) return false;
   const g = base.level;
   const start = g === gen ? born : generationAt(g);
   disk(p, tile, base, Math.max(0, g - 1), sphere);
@@ -132,7 +144,7 @@ function divide(
   p.w = lerp(w * (g === gen && g > 0 ? 0.6 : 1), p.w, q);
   p.h = p.w;
   p.angle = base.angle;
-  p.alpha = clamp01((t - born) / 2.5) || (blink ? 1 : 0);
+  p.alpha = clamp01((t - born) / 2.5);
   if (hash01(i, Math.floor(t / SIXTEENTH)) < 0.06) p.alpha *= 0.3;
   p.glow = 0.25 + 0.75 * pulse(t, start, 7);
   return true;
@@ -361,14 +373,22 @@ function letter(p: Pose, tile: Tile, t: number, word: Layout["word"]) {
   p.alpha *= 1 - clamp01((t - crisp) / 10);
 }
 
-export function simulate(set: TileSet, prep: Prepared, t: number, out: TileFrame) {
+export const portraitScan = (t: number) => easeInOutCubic((t - T.lock - 2) / 18);
+
+export function simulate(
+  set: TileSet,
+  prep: Prepared,
+  t: number,
+  out: TileFrame,
+  scan = portraitScan(t),
+) {
   const { sphere, word } = prep.layout;
-  const scan = easeInOutCubic((t - T.lock - 2) / 18);
   const scanY = sphere.cy - 1.18 * sphere.r + 2.36 * sphere.r * scan;
   out.alpha.fill(0);
   out.visible = 0;
   // A minimized window can temporarily round the destination radius to zero.
-  if (sphere.r <= 0 || t < T.blink || t >= T.word + wordmark.letters * SIXTEENTH + 20) return out;
+  if (sphere.r <= 0 || t < 0 || (scan === 1 && t >= T.word + wordmark.letters * SIXTEENTH + 20))
+    return out;
   const base = t < T.drop ? lattice(t, sphere.r) : null;
   const p = blank();
   set.points.forEach((tile, i) => {

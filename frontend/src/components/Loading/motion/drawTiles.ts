@@ -2,7 +2,7 @@ import type { TileFrame } from "./simulate";
 
 type TileContext = Pick<
   CanvasRenderingContext2D,
-  "fillStyle" | "globalAlpha" | "beginPath" | "rect" | "moveTo" | "lineTo" | "closePath" | "fill"
+  "globalAlpha" | "beginPath" | "rect" | "moveTo" | "lineTo" | "fill"
 >;
 const LEVELS = 12;
 
@@ -43,7 +43,8 @@ export function drawTiles(
       ctx.lineTo(x + w * c + h * s, y + w * s - h * c);
       ctx.lineTo(x + w * c - h * s, y + w * s + h * c);
       ctx.lineTo(x - w * c - h * s, y - w * s + h * c);
-      ctx.closePath();
+      // fill() closes each subpath. Explicitly closing thousands of tiles
+      // repeatedly walks the growing path in Chromium and stalls the burst.
     }
     ctx.fill();
   }

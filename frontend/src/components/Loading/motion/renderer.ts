@@ -1,8 +1,8 @@
 import portraitUrl from "../../../../../docs/showcase/assets/sphere.webp?url";
 import { tiles, wordmark } from "./data";
 import { drawTiles } from "./drawTiles";
-import { clamp01, easeInOutCubic, easeOutCubic, lerp, pulse } from "./math";
-import { camera, createFrame, prepare, simulate } from "./simulate";
+import { clamp01, easeOutCubic, lerp, pulse } from "./math";
+import { camera, createFrame, portraitScan, prepare, simulate } from "./simulate";
 import { FPS, SIXTEENTH, T } from "./timeline";
 
 // Stop painting once the last letter has landed. The three CSS dots remain live.
@@ -47,6 +47,19 @@ function backdrop(
   return ctx.canvas;
 }
 
+// Cache the scan as a one-pixel strip. A four-stop canvas gradient can stall
+// the first reveal on a cold GPU, so draw its two short fades just once.
+function scanLine(ink: string) {
+  const ctx = layer(256, 1);
+  const width = ctx.canvas.width;
+  ctx.fillStyle = ink;
+  for (let x = 0; x < width; x++) {
+    ctx.globalAlpha = clamp01((Math.min(x, width - 1 - x) + 0.5) / (0.32 * width));
+    ctx.fillRect(x, 0, 1, 1);
+  }
+  return ctx.canvas;
+}
+
 function reveal(
   ctx: CanvasRenderingContext2D,
   portrait: HTMLImageElement,
@@ -54,35 +67,34 @@ function reveal(
   cx: number,
   cy: number,
   r: number,
-  ink: string,
+  line: HTMLCanvasElement,
 ) {
   if (progress <= 0) return;
   const size = 2.36 * r;
   const top = cy - size / 2;
   const y = top + size * progress;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(cx - size / 2, top, size, size * progress);
-  ctx.clip();
-  ctx.drawImage(portrait, cx - size / 2, top, size, size);
-  ctx.restore();
+  ctx.drawImage(
+    portrait,
+    0,
+    0,
+    portrait.naturalWidth,
+    portrait.naturalHeight * progress,
+    cx - size / 2,
+    top,
+    size,
+    size * progress,
+  );
   if (progress >= 1) return;
   const chord = Math.sqrt(1 - (2 * progress - 1) ** 2) * 1.035 * r;
-  const sweep = ctx.createLinearGradient(cx - chord, 0, cx + chord, 0);
-  sweep.addColorStop(0, "transparent");
-  sweep.addColorStop(0.32, ink);
-  sweep.addColorStop(0.68, ink);
-  sweep.addColorStop(1, "transparent");
   ctx.save();
-  ctx.fillStyle = sweep;
   ctx.globalAlpha = 0.78 * Math.sin(progress * Math.PI);
-  ctx.fillRect(cx - chord, y - 1, 2 * chord, Math.max(1, r * 0.016));
+  ctx.drawImage(line, cx - chord, y - 1, 2 * chord, Math.max(1, r * 0.016));
   ctx.restore();
 }
 
-/** Keep the original grid spacing and camera in CSS pixels. The two offscreen
+/** Keep the original grid spacing and camera in CSS pixels. The offscreen
  * buffers are reused between frames, with the glow drawn at quarter resolution. */
-function scene(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement) {
+function scene(ctx: CanvasRenderingContext2D) {
   const { canvas } = ctx;
   const w = Math.max(1, canvas.clientWidth),
     h = Math.max(1, canvas.clientHeight);
@@ -112,6 +124,7 @@ function scene(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement) {
   const style = getComputedStyle(canvas);
   const ink = style.getPropertyValue("--or");
   const background = backdrop(width, height, cx, cy, unit, style);
+  const line = scanLine(ink);
   const glow = layer(Math.ceil(w / 4), Math.ceil(h / 4));
   ctx.fillStyle = ink;
   glow.fillStyle = ink;
@@ -123,16 +136,15 @@ function scene(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement) {
   const anchor = cy + Math.max(unit * 0.342, 70 * dpr);
   let lastY = -1;
 
-  return (time: number) => {
-    // Continue from the static first tile without flashing an empty canvas.
-    const frame = Math.max(T.blink, time);
+  return (frame: number, portrait: HTMLImageElement | null) => {
     // Both layouts coincide on the screen-wide grid. Contract to the launch
     // portrait from there, without moving cells between the two layouts.
     const prep = frame < T.grid + 16 ? early : late;
     const cam = camera(frame);
-    simulate(tiles, prep, frame, state);
+    const scan = portrait ? portraitScan(frame) : 0;
+    simulate(tiles, prep, frame, state, scan);
     ctx.drawImage(background, 0, 0);
-    reveal(ctx, portrait, easeInOutCubic((frame - T.lock - 2) / 18), cx, centerY, radius, ink);
+    if (portrait) reveal(ctx, portrait, scan, cx, centerY, radius, line);
     glow.clearRect(0, 0, glow.canvas.width, glow.canvas.height);
     drawTiles(glow, state, tiles.n, 0.25, bloom, buckets);
 
@@ -197,40 +209,73 @@ function scene(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement) {
   };
 }
 
+// Visibility, motion preferences and the slow-start action restart the effect
+// on the same canvas. Keep both the clock and the decoded artwork for its life.
+export interface LaunchPlayback {
+  frame: number;
+  portrait: HTMLImageElement | null;
+  decoding?: Promise<void>;
+}
+
+async function loadPortrait(playback: LaunchPlayback) {
+  const image = new Image();
+  image.src = portraitUrl;
+  try {
+    await image.decode();
+    playback.portrait = image;
+  } catch {
+    // Keep the sphere assembled from tiles if the image is unavailable.
+  }
+}
+
 export async function startLaunchMotion(
   canvas: HTMLCanvasElement,
-  elapsed: { current: number },
+  playback: LaunchPlayback,
   still: boolean,
   signal: AbortSignal,
 ) {
   if (signal.aborted || !canvas.isConnected) return;
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) return;
-  const portrait = new Image();
-  portrait.src = portraitUrl;
-  await portrait.decode();
+  playback.decoding ??= loadPortrait(playback);
+  // Reduced motion gets a single still. Playing tiles can start immediately.
+  if (still && !canvas.dataset.motion) await playback.decoding;
   if (signal.aborted || !canvas.isConnected) return;
 
-  let paint = scene(ctx, portrait);
+  let paint = scene(ctx);
   let request = 0;
-  const start = performance.now() - (elapsed.current * 1000) / FPS;
-  function tick(now: number) {
+  let resized = false;
+  const start = performance.now() - (playback.frame * 1000) / FPS;
+  const tick = (now: number) => {
     if (signal.aborted || !canvas.isConnected) return;
-    elapsed.current = still ? END : Math.min(END, Math.max(0, ((now - start) * FPS) / 1000));
-    paint(elapsed.current);
-    const mode = still ? "still" : elapsed.current >= END ? "settled" : "playing";
+    request = 0;
+    if (resized) {
+      paint = scene(ctx);
+      resized = false;
+    }
+    playback.frame = still
+      ? END
+      : Math.min(END, Math.max(playback.frame, ((now - start) * FPS) / 1000));
+    paint(playback.frame, playback.portrait);
+    const mode = still ? "still" : playback.frame >= END ? "settled" : "playing";
     if (canvas.dataset.motion !== mode) canvas.dataset.motion = mode;
-    if (elapsed.current < END) request = requestAnimationFrame(tick);
+    if (playback.frame < END) schedule();
+  };
+  function schedule() {
+    if (!request && !signal.aborted && canvas.isConnected) request = requestAnimationFrame(tick);
   }
   signal.addEventListener("abort", () => cancelAnimationFrame(request), { once: true });
   window.addEventListener(
     "resize",
     () => {
-      if (!canvas.isConnected) return;
-      paint = scene(ctx, portrait);
-      paint(elapsed.current);
+      resized = true;
+      schedule();
     },
     { signal },
   );
   tick(performance.now());
+  if (!playback.portrait) {
+    await playback.decoding;
+    if (playback.portrait && playback.frame >= END) schedule();
+  }
 }

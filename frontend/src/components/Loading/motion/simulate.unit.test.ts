@@ -17,8 +17,29 @@ it("divides on the 96 BPM clock and adds sparks on the drop", () => {
     83.55, 144.4875, 163.2375, 214.8, 224.175,
   ]);
   expect([0, 10, 44.4, 73.8, 83, 97.2].map((frame) => sample(frame).visible)).toEqual([
-    0, 1, 16, 1024, 4096, 4628,
+    1, 1, 16, 1024, 4096, 4628,
   ]);
+});
+
+it("moves the opaque CSS square continuously into the first split", () => {
+  const seed = tiles.points.findIndex((tile) => tile.cell.generation === 0);
+  const state = sample(0);
+  const width = 172.8 * 0.24;
+  expect(state.a[seed]).toBeCloseTo(-0.26, 5);
+  expect(state.w[seed]).toBeCloseTo(width, 4);
+  let angle = state.a[seed] ?? 0;
+  for (let t = 0.25; t < T.divide; t += 0.25) {
+    sample(t, state);
+    expect(state.visible).toBe(1);
+    expect(state.alpha[seed]).toBe(1);
+    expect(state.a[seed]).toBeGreaterThan(angle);
+    angle = state.a[seed] ?? 0;
+  }
+  expect(sample(T.divide / 2, state).w[seed]).toBeGreaterThan(width + 2);
+  sample(T.divide, state);
+  expect(state.alpha[seed]).toBe(1);
+  expect(state.a[seed]).toBeCloseTo(-0.2, 5);
+  expect(state.w[seed]).toBeCloseTo(width, 4);
 });
 
 it.each([
@@ -80,6 +101,13 @@ it("keeps scan values finite when resizing collapses the portrait to zero pixels
   expect(state.glow.every(Number.isFinite)).toBe(true);
 });
 
+it("retains the assembled sphere until the portrait can replace it", () => {
+  const state = simulate(tiles, late, 290, createFrame(tiles.n), 0);
+  expect(state.visible).toBe(tiles.nSphere);
+  expect(state.alpha[0]).toBe(1);
+  expect(sample(290, state).visible).toBe(0);
+});
+
 it("hands off the sphere, then all nine letters, to stationary artwork", () => {
   expect(tiles.nSphere).toBe(3742);
   expect(wordmark.letters).toBe(9);
@@ -110,12 +138,12 @@ it("batches like opacities, skips hidden tiles and draws rotated corners at devi
     rect: vi.fn(),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
-    closePath: vi.fn(),
   };
   drawTiles(ctx, state, 4, 2, (i) => state.alpha[i] ?? 0, new Uint8Array(4));
   expect(ctx.fill).toHaveBeenCalledTimes(2);
   expect(ctx.rect).toHaveBeenCalledTimes(2);
   expect(ctx.rect).toHaveBeenCalledWith(-4, -2, 8, 4);
+  expect(ctx.moveTo).toHaveBeenCalledTimes(1);
   expect(ctx.lineTo).toHaveBeenCalledTimes(3);
   expect(ctx.globalAlpha).toBe(1);
 });
