@@ -34,7 +34,7 @@ When the window is too narrow to dock the right sidebar, the **VIKI panel** togg
 
 In a protected vault, a note edit offers **Propose** instead of a direct save. A reply can also offer **Propose this skill**, or, for one of Decision's own questions, **Propose this wording**. Approving a note edit or skill proposal creates a draft for you to review and send. A skill for `.claude/skills/` opens in Claude Code even if Codex is your default agent. Approving a question proposal is different: it applies the new wording right away, with no chat draft.
 
-Decision can also raise a vault-change proposal on its own, before any reply offers one — to link two notes, mark an older one as replaced, or archive a project's ticked tasks. **Approve** makes a chat draft of that one edit, and nothing in the vault changes until you send it; once a draft has been made, the same row instead offers **Draft again**, opening another copy of it. **Reject**, with an optional reason, withdraws the proposal, and the vault is not changed.
+Decision can also raise a vault-change proposal on its own, before any reply offers one, to link two notes, mark an older one as replaced, or archive a project's ticked tasks. **Approve** makes a chat draft of that one edit, and nothing in the vault changes until you send it. Once a draft has been made, the same row instead offers **Draft again**, opening another copy of it. **Reject**, with an optional reason, withdraws the proposal, and the vault is not changed.
 
 ## Permission modes
 

@@ -33,7 +33,7 @@ require a card. Neither opening Chief nor creating a card sets up a routine for 
 
 1. Activate the persistent vault you want the team to use.
 2. Open the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), then
-   choose **Core team → Chief → Open conversation**. This prepares the seat's profile and Bot if
+   choose **Core team › Chief › Open conversation**. This prepares the seat's profile and Bot if
    needed.
 3. On the first conversation, type your request and send it; Chief's instructions, the memory
    rule and the Bot rules go to Claude Code as part of its system prompt. Opening the
@@ -55,6 +55,9 @@ Chief asks for clarification when it cannot choose an owner or a checkable outco
 comes from the profile's instructions and `/kanban`; the Decision model does not write the card.
 
 ### From a card to automatic work
+
+This section covers a routine that picks up a waiting card. A card can also start by itself, with no
+routine: see [Kanban](#kanban).
 
 ```text
 Your request in Chief's conversation
@@ -83,7 +86,7 @@ choose **Only when a card is waiting**. Then choose how it starts:
 |---|---|
 | **Test run** or **Run now** | You start an attempt; these controls do not check for a waiting card. |
 | Its **Daily** or **Weekly** schedule | The scheduler checks Kanban at that time and starts one run per waiting card, up to **Tasks at once per Bot**; it skips the time when none is waiting. This path is independent of Decision. |
-| **Decision → What VIKI may do → Start Bots' work** | With proactivity on, **Ask first** offers **Start** in the launcher; **Allowed** can start an eligible routine at the next check, between scheduled times. |
+| **Decision › What VIKI may do › Start Bots' work** | With proactivity on, **Ask first** offers **Start** in the launcher; **Allowed** can start an eligible routine at the next check, between scheduled times. |
 
 For the proactive path, the seat needs:
 
@@ -94,7 +97,8 @@ For the proactive path, the seat needs:
 Plan-use holds, pauses and quiet-hour rules also apply. A card written during a routine run or a
 chat VIKI started gets a **Start** offer rather than an automatic handoff, unless
 **Let seats hand work to each other** is on. That setting governs seat routines only: a card
-handed on Kanban's card line follows the vault or project switch (see [Kanban](#kanban)). See
+handed on Kanban's card line follows the project switch or the vault's `bots.manual_vaults` setting
+(see [Kanban](#kanban)). See
 [Start Bots' work](decision-engine.md#start-bots-work) for the complete start and repeat-run rules.
 
 Each attempt opens a fresh chat with the current profile and routine prompt. Read its result with
@@ -402,7 +406,7 @@ the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar)
 **Edit profile** in the Bot. In **Bot settings**, the **Profiles** list grows with the available
 height. Scroll within the list to see more Bots.
 
-**Capabilities → Subagents** and **Skills** list native helpers used inside a chat: Research Bot
+**Capabilities › Subagents** and **Skills** list native helpers used inside a chat: Research Bot
 can call the `researcher` subagent through the vault's installed research skills. A subagent has
 no Bot chat or routine of its own. Which to use:
 
@@ -719,7 +723,7 @@ thread. Bots list what they assumed or did not verify under their questions.
   handoff uses one; removing a thread does not free that capacity. At the limit,
   preparation stops before sending.
 
-A reply that ends with nothing to act on — no Bot addressed, no question for you, and not done —
+A reply that ends with nothing to act on (no Bot addressed, no question for you, and not done)
 gets one fixed message in the same chat asking the Bot to finish with a result. A second reply
 with still nothing to act on pauses the thread for you instead of sending that message again (see
 [Participants and pauses](#participants-and-pauses)).
@@ -823,10 +827,10 @@ The chat header and task list show the linked card's title when available, or th
 title for a separate task. If the task belongs to an active Bot worktree in a trusted project
 and VIKI can match a pull request to that worktree, you also see its number, such as **PR #41**.
 
-A task thread Kanban opens for a card — **Resume** on a stopped card, or VIKI Agent's own Checker
+A task thread Kanban opens for a card is bound to that card, so Kanban can show whether it is
+still live or has stopped. This covers **Resume** on a stopped card, and VIKI Agent's own Checker
 launcher checking a review or sending a failed one back (see
-[A team using Kanban](#a-team-using-kanban)) — is bound to that card, so Kanban can show whether
-it is still live or has stopped.
+[A team using Kanban](#a-team-using-kanban)).
 
 Writing a message that is one plain list of two or more items, in a Bot's main chat or a task
 thread, offers **Send as N task threads**: one fresh task thread per item, with the text above the
@@ -1347,7 +1351,7 @@ the vault the [Kanban](#kanban) shows.
 - **None waiting:** the time is recorded as **Skipped** (No card was waiting on Kanban) and no
   chat starts.
 - **The time runs as usual:** when VIKI Agent cannot list the whole vault or read a Kanban
-  note's frontmatter, or the folder holds more than 128 notes — one run starts with no card named.
+  note's frontmatter, or the folder holds more than 128 notes. One run starts with no card named.
 
 **Start Bots' work** in Decision's **What VIKI may do** can also start a routine set to
 **Only when a card is waiting**. It does so between its scheduled times, when one of your `todo`
@@ -1479,7 +1483,7 @@ ago" from the note's file time, counted by the calendar day on this computer. A 
 unchanged for 24 hours or a `todo` card unchanged for 72 hours shows **Stopped moving**, the
 thresholds Decision uses. A card a Bot is working names that on the tile instead: "{bot} is
 working on it"; a card whose run ended while it was still To do or Working shows "{bot} stopped
-before finishing" there in place of **Stopped moving**. A To do card whose newest Handoff line passes it to a seat, or that has a `waits:` line, is not counted as stopped: its tile shows **Handed to** the Bot or **Waiting for** the card instead, and the card is not counted in **Needs you** or in a Bot's **Home**. A tile with either of those lines, or with
+before finishing" there in place of **Stopped moving**. A To do card whose newest Handoff line passes it to a seat, or that has a `waits:` line, is not counted as stopped. Its tile shows **Handed to** the Bot or **Waiting for** the card instead, and the card is not counted in **Needs you** or in a Bot's **Home**. A tile with either of those lines, or with
 "{bot} is checking it" while the Checker reads the card, also shows **Open chat**, which opens the
 chat that run works in; a card a Bot works in its own main chat has no run, so no button. Once
 Kanban has read a `todo`, `working`, `blocked` or `review` card's own
@@ -1502,9 +1506,9 @@ Each item shows its title, lane, owners and update time from the listing. Its ch
 count, check result, `What:` and `Now:` lines, and its question wait for Kanban to read the
 card's own text. While that read is still running the item shows no actions yet, and if that read
 stops before reaching it, the item says Kanban couldn't read the card and points you to open it
-instead. Kanban tries that read again on its own. A Blocked card shows a tile per lettered option —
-its label, **Recommended.** for the one
-recommended, and its effect — or **Reply in your own words…** when it has none; a section whose
+instead. Kanban tries that read again on its own. A Blocked card shows a tile per lettered option
+(its label, **Recommended.** for the one recommended, and its effect), or
+**Reply in your own words…** when it has none; a section whose
 options don't all read as `- A. <label>: <what happens>` shows its question as free text with the
 reply box open instead. A Ready for review card offers **Approve** or **Send back…**.
 
@@ -1514,7 +1518,7 @@ the start of that run. A verdict on the card alone does not establish that link.
 worker is available and supporting details are missing, **Request evidence…** can prepare
 an editable note. Use **Send back** to proceed or **Cancel** to discard it.
 
-A stopped card asks what happens next instead: **Resume** — recommended — opens a fresh task
+A stopped card asks what happens next instead: **Resume** (recommended) opens a fresh task
 thread of the Bot whose run stopped and continues the card from its own newest Handoff line, sent
 unread the same way a busy Bot's wake is; **Review as is** sets the card to `review` yourself, and
 **Cancel card** sets it to `cancelled`. The last two save at once with the same 10-second Undo as
@@ -1525,7 +1529,8 @@ afterward, or reopening one you had closed, picks the run back up unless another
 the card.
 
 A stopped card first heals by itself where VIKI Agent starts cards by itself: a plain card needs
-its vault out of `bots.manual_vaults` (on by default, **Settings › Vault**), and a code card needs
+its vault out of `bots.manual_vaults` (no vault is listed there by default, and the window has no
+switch for it), and a code card needs
 its project in `bots.auto_projects` (**Bots work on their own** in the project's **Settings**).
 While a VIKI Agent window is open on the vault, a stopped card tries once more in a new task chat
 of the Bot whose run stopped, about a minute after that run ended, unless you stopped it yourself.
@@ -1569,7 +1574,7 @@ save changes only the front matter's `status` and `modified` lines, the **Needs 
 and the top of **Handoff**; every other byte stays. It then offers **Undo** for 10 seconds; undoing
 writes the previous text back and wakes nobody. Once the 10 seconds pass, or you leave Kanban or
 switch vault first, Kanban tries to send the card's seat Bot one message asking it to load
-`/kanban`, then continue the card whose newest Handoff line is yours — except after **Approve**,
+`/kanban`, then continue the card whose newest Handoff line is yours, except after **Approve**,
 which wakes no one. A seat with no Bot yet, a Bot Kanban can't reach right now, or a card naming
 no owner each leave the answer on the card and say so, instead of sending. A busy Bot follows the
 task thread below instead.
@@ -1598,7 +1603,7 @@ When the card's Bot is busy in its own main chat, the answer goes to a new task 
 instead, if it has room under **Tasks at once per Bot** (its limit less its chats with a reply
 running and its open routine runs). A saved answer's thread gets the fixed wake text plus the
 card's path, alone on its own line; in message mode, the thread gets the exact message you read.
-With no room, Kanban says the Bot is full and the answer waits on the card — in message mode, the
+With no room, Kanban says the Bot is full and the answer waits on the card. In message mode, the
 message is not sent, and you can send it again later. Nothing is queued. An idle main chat gets the
 answer as before.
 
@@ -1618,27 +1623,28 @@ In a project switched to **Bots work on their own** (project **Settings**), a ca
 itself. While a VIKI Agent window is open on the vault, a To do code card with exactly one
 `project/<slug>` tag of that project, starts within about a minute. At most 2 such
 cards run at once; **Start** clicks of your own don't count toward the 2. Only a card that has never
-started does this, apart from the retry and the hand to Ops described above: a stopped or failed card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for your **Start**, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A Bot-thread turn that names
-the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In eligible vaults, To do vault cards start automatically unless the vault was previously opted out.
+started does this, apart from the retry and the hand to Ops described above. A stopped or failed card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat. A card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for your **Start**, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A Bot-thread turn that names
+the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In an eligible vault, To do vault cards start by themselves unless the vault is listed in `bots.manual_vaults` (an earlier opt-out; the window has no switch for it).
 Their task, check and fix chats run in auto mode. Code and vault cards share the limit
 of 2.
 **Stop all** in Decision stops the cards that started by themselves and holds new automatic starts,
 and the Checker's checks and fixes, for one check interval, and the pause at Claude plan usage holds
 them too. After an app restart, no card starts by itself and no check or fix starts until a chat has
 run a turn, because Decision has no plan reading until then. **Proactive VIKI** being off or paused,
-and quiet hours, don't hold these starts; the project switch does. A card that started by itself
+and quiet hours, don't hold these starts; the project switch, or the vault's `bots.manual_vaults`
+setting, does. A card that started by itself
 shows "Started by itself" until the app restarts. A card that can't start because of its tag or its
 Bot says what is missing on the card; when no Bot works the card's seat, **Open Bots** opens the
 Bots page. A code card needs the project switch, its one `project/<slug>` tag of a registered,
-trusted project, and a Bot of the vault that works its owner seat; a vault card needs the vault
-switch and that Bot.
+trusted project, and a Bot of the vault that works its owner seat; a vault card needs its vault out
+of `bots.manual_vaults` and that Bot.
 
 A card that already ran can start by itself again when the team passes it on. A card a Bot hands
 to another seat (its owner tag changed and a new Handoff line, in To do) starts that seat's Bot
 the same way, once per hand-off. A card with a `waits:` line starts once every card it names is
 done or has passed its check. A card starts by itself at most 8 times; after that it waits for
-your **Start**, which has no such limit. These starts follow the vault or project switch and the
-limit of 2 above. Decision's **Let seats hand work to each other** governs only seat routines, not
+your **Start**, which has no such limit. These starts follow the project switch or the vault's
+`bots.manual_vaults` setting, and the limit of 2 above. Decision's **Let seats hand work to each other** governs only seat routines, not
 the cards Kanban passes on (see [A team using Kanban](#a-team-using-kanban)).
 
 A card with **Start** also shows the first reason the server's own check gives, from the same
@@ -1682,7 +1688,7 @@ reports cards that stopped moving; see the [Decision guide's Items](decision-eng
 
 Kanban reads the vault listing and the front matter of up to 128 cards when Kanban opens and each
 time it updates. It then reads the text of up to 48 of the `todo`, `working`, `blocked` and
-`review` cards — Blocked and Ready for review first, then Working, then To do — one at a time: a
+`review` cards (Blocked and Ready for review first, then Working, then To do), one at a time: a
 Blocked or Ready for review card's text on every read, another card's text only when its file time
 changed. A failed or unreadable read stops the rest for that pass. Kanban tries a failed read, or a
 card it couldn't read yet, again on its own: after 1 second, then after twice the wait each time up

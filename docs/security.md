@@ -136,7 +136,7 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
 - **Who gets a key:** VIKI Agent issues a new credential to each ordinary chat's Claude process,
   including on resume, and revokes it when that process closes. A profile chat, a Bot's chat or
   task thread, and a routine run never get one, reopened or not. A chat VIKI starts and runs on
-  its own — a Decision mission, an inbox suggestion run, a messaging bridge's conversation — gets
+  its own (a Decision mission, an inbox suggestion run, a messaging bridge's conversation) gets
   none of its own either, but reopening its transcript from the window gets it a key like any
   chat you opened there. A worker chat is the exception: it never gets one, reopened or not
   ([Worker chats](#worker-chats)).
@@ -159,10 +159,10 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   **Install dictation**). Every other setting, and turning on a
   routine, waits for your **Apply** in the window; that Apply route accepts only the window's own
   token, never a chat's. **Reject**, or leaving it, changes nothing.
-- **What Apply shows:** the whole change — a setting's current and new value (for a reset, the
-  value it discards), a routine's schedule, profile, vault and whole prompt — each long value
-  in its own scrolling box, with any hidden or text-reordering character written out as its code,
-  for example `<U+202E>`. A setting value longer than `agent_api.py`'s `REVIEW_CHARS` is refused
+- **What Apply shows:** the whole change: a setting's current and new value (for a reset, the
+  value it discards), a routine's schedule, profile, vault and whole prompt. Each long value
+  shows in its own scrolling box, with any hidden or text-reordering character written out as its
+  code, for example `<U+202E>`. A setting value longer than `agent_api.py`'s `REVIEW_CHARS` is refused
   rather than held cut short.
 - **Worktrees:** the same command lists projects and worktrees and makes, labels, pins, finishes
   and restores a worktree in the work home (`viki-agent worktree`; see
@@ -306,8 +306,8 @@ skills, hooks and permission rules.
 
 ### Vaults you open
 
-Choosing a vault you open — **Open a folder**, **Change vault…**, a vault from **Other vaults**,
-or a restored backup — is its trust step, the way trusting a project is.
+Choosing a vault you open (**Open a folder**, **Change vault…**, a vault from **Other vaults**,
+or a restored backup) is its trust step, the way trusting a project is.
 
 - **What you confirm:** its instructions (`AGENTS.md`, or `CLAUDE.md` or `CLAUDE.local.md` in it
   or a folder above it), hooks, `.claude/` or `.mcp.json`, and a Git repository it holds or sits
@@ -438,8 +438,8 @@ CLI (`gh`), found on VIKI Agent's own PATH.
   request when the **Pull request** tab shows it or you choose **Refresh**. `gh`'s own error output is never
   shown or logged; VIKI Agent's log keeps only its exit code.
 - **Issue text is external text:** anyone who can open an issue on that repository can write its
-  title and text. VIKI Agent removes control, format and other invisible characters — zero-width,
-  text-reordering and tag characters included — keeping line breaks and tabs, shows the text as
+  title and text. VIKI Agent removes control, format and other invisible characters (zero-width,
+  text-reordering and tag characters included), keeping line breaks and tabs, shows the text as
   plain text, and keeps only an issue whose link is that repository's own issue page. **New
   worktree from issue** puts the issue in **New worktree**'s **First message (not sent)** box,
   marked as text from GitHub, and sends nothing: it reaches Claude only when you send the chat's
@@ -447,8 +447,8 @@ CLI (`gh`), found on VIKI Agent's own PATH.
   text as that command's output.
 - **Pull request text is external text too:** whoever can comment on the pull request writes its
   reviews and comments, and a check's name comes from whatever ran it. VIKI Agent removes control,
-  format and other invisible characters — zero-width, text-reordering and tag characters included
-  — keeping line breaks and tabs, cuts each comment at 8,000 characters and keeps at most 200
+  format and other invisible characters (zero-width, text-reordering and tag characters included),
+  keeping line breaks and tabs, cuts each comment at 8,000 characters and keeps at most 200
   (65,536 characters) in all, keeps only a pull request whose link is that repository's own pull request page and a
   comment whose link is on that page, and keeps a check's link only when it is an https link on
   github.com. **Send to chat** puts the review comments and the failed checks into the chat's
@@ -699,14 +699,15 @@ the card through Claude Code's permissions, as in their other chats.
   still asks you when an explicit ask rule covers it, when it targets a protected path, when the
   Bot asks a question, or after repeated blocks, when auto mode falls back to asking; Kanban shows
   that card as Needs you. Only a trusted project's card sessions, and the card sessions of a vault
-  you switched on in **Settings › Vault**, get auto mode. Every start and
+  whose Bots work on their own, get auto mode. Every start and
   resume rechecks the switch and the project's trust: switching the project off, or a project no
   longer trusted, refuses the next start or resume of such a session (`auto_off`), unless your
   default mode is Auto. A copy that has gone `former` leaves that recheck, but a spawn on it is refused
   (`unavailable`). A card session that reaches no Bot worktree, on a card that never had one, gets
   auto mode the same way when its own task, check or fix run belongs to that Bot and its vault is
-  not switched off in **Settings › Vault** (`bots.manual_vaults` lists the vaults switched off) and is registered, persistent, and
-  ordinary or protected; every start and resume rechecks that switch (`auto_off`) unless your
+  not listed in `bots.manual_vaults` (the vaults whose Bots don't work on their own; none by
+  default, and the window has no switch for it) and is registered, persistent, and
+  ordinary or protected; every start and resume rechecks that list (`auto_off`) unless your
   default mode is Auto. A vault card has no Bot worktree, so its auto-mode chat works in the vault
   itself, among your notes; what auto mode still asks shows in Needs you, and a guard refuses the
   Bots' pushes and GitHub changes. When a vault passes 256 card runs, VIKI Agent deletes ended
@@ -915,7 +916,7 @@ What a proposed pair sends follows the rules above:
   or the note's opening.
 - **Held-back notes:** anything under a **Never send** folder or tag (written in its frontmatter
   or anywhere in the note) is held back. Here, a held-back note on either side blocks the whole
-  pair, not just that one note.
+  pair.
 
 A ticked-tasks proposal sends its tasks file's path and project name, never the tasks themselves.
 
@@ -1138,9 +1139,9 @@ what it leaves out.
 
 While a VIKI Agent window is open on an ordinary or protected vault, the window can start a
 code card by itself, in a project whose **Bots work on their own** switch is on, or a vault card (no
-project tag) in a vault whose **Bots work on their own** switch is on (**Settings › Vault**;
-on by default, `bots.manual_vaults` lists the vaults switched off; a chat's change to it waits for Apply). It sends the same
-Start the Start button sends, with `auto: true`, so it is a third automatic start path beside
+project tag) in a vault whose Bots work on their own (the default; `bots.manual_vaults` lists the
+vaults opted out, the window has no switch for it, and a chat's change to it waits for Apply). It
+sends the same Start the Start button sends, with `auto: true`, so it is a third automatic start path beside
 Decision's routine and the Checker launcher. Like Start, it takes the window token only: no
 Bot, routine or other client can send it. The server decides every time and trusts nothing the
 window says:
@@ -1151,8 +1152,8 @@ window says:
   a link to a worktree bound to a session that never prepared and has no run does not count),
   or the start carries a start key this card has not used yet and the card has had fewer than 8
   task runs (Kanban sends a key when a card is handed on or its waits are met; the server checks
-  the key and the count, not the card), and VIKI is not holding automatic starts. A vault card needs no Bot worktree link and the vault
-  switched on. The Bot's profile check is part of it, right after the
+  the key and the count, not the card), and VIKI is not holding automatic starts. A vault card needs no Bot worktree link and a vault
+  whose Bots work on their own. The Bot's profile check is part of it, right after the
   Bot (for your own Start too): a profile that can't start a chat now is refused before any claim,
   worktree or write.
 - **At most 2 cards:** no more than two automatic cards have a live run at once, counted in the
@@ -1169,7 +1170,7 @@ window says:
   and the cap of 2 bound it. An automatic Start of a code card whose Bot worktree belongs to
   another Bot is `card_seat`, keyed or not; the card waits for your Start.
 - **Refusals:** `auto_off` (project not switched on or not trusted, or settings unreadable or
-  read-only), `auto_vault_off` (vault not switched on, or settings unreadable or read-only),
+  read-only), `auto_vault_off` (vault's Bots don't work on their own, or settings unreadable or read-only),
   `auto_held`, `auto_full`, `card_started`, `auto_budget` and `card_seat`. A card that is no longer `todo` gets
   `card_changed`. The profile check adds `provider_unavailable`, `models_unread`, `model_unlisted`
   and `launch_blocked`; they carry codes only, never a path or id.
@@ -1211,7 +1212,7 @@ window says:
   begun its first turn, is interrupted when that turn begins. The plan-usage pause holds them. After a restart there is no plan
   reading, so none start until a chat has run a turn.
 - **Not held by Proactive VIKI:** **Off**, **Pause** and quiet hours do not hold it; the project
-  or vault switch does.
+  or the vault's `bots.manual_vaults` setting does.
 - **Label:** "Started by itself" on the card comes from server memory only, so it ends with an app
   restart.
 
@@ -1219,7 +1220,8 @@ window says:
 
 While a VIKI Agent window is open, the window can retry a stopped card once and hand a stuck card
 to the Ops Bot. The scope is the card starter's: a plain card needs its vault out of
-`bots.manual_vaults` (on by default), and a code card needs its project in `bots.auto_projects`.
+`bots.manual_vaults` (no vault is listed there by default), and a code card needs its project in
+`bots.auto_projects`.
 Both are fresh card starts in a new session, as an automatic first start is, and not a respawn or a
 resent turn. Like Start, both take the window token only, and the server decides every time.
 
@@ -1788,8 +1790,8 @@ todo card's **Start**, by your click or by the card starter, a stopped card's **
 Checker launcher's check of a card a Bot sets to review, and a
 FAILed card's send-back to the reviewed seat's Bot. Each names the card only in its first
 message, alone on its own line as a JSON string, at most 200 characters. A card whose name holds
-a hidden character — a control or format character, a line or paragraph separator, or another
-character a reader cannot see for what it is — is not named this way, so that card's runs and
+a hidden character (a control or format character, a line or paragraph separator, or another
+character a reader cannot see for what it is) is not named this way, so that card's runs and
 task threads carry no name. A
 Bot can write a card's own name, the same way it can write the text on the card a run follows.
 

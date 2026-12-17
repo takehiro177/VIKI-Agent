@@ -1,8 +1,8 @@
-import portraitUrl from "../../../../../docs/showcase/assets/sphere.webp?url";
 import { tiles, wordmark } from "./data";
 import { drawTiles } from "./drawTiles";
 import { clamp01, easeOutCubic, lerp, pulse } from "./math";
 import { camera, createFrame, portraitScan, prepare, simulate } from "./simulate";
+import portraitUrl from "./sphere.webp?url";
 import { FPS, SIXTEENTH, T } from "./timeline";
 
 // Stop painting once the last letter has landed. The three CSS dots remain live.

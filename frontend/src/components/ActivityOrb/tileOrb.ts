@@ -1,5 +1,5 @@
 // VIKI Agent's thinking orb: a 64 px globe of small white tiles that folds and unfolds in the
-// showcase film's motion language (docs/assets/motion/viki-showcase). Every 5 s, at the film's
+// retired showcase film's motion language. Every 5 s, at the film's
 // 96 BPM, the globe unfolds ring by ring into a flat lattice over its disk, computes there (a wave
 // runs through the cells and a few glitch out of line on sixteenth notes), then folds back onto
 // shuffled slots, left to right, settling in quantized steps; a scan line seals the globe, which

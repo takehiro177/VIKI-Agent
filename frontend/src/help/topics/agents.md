@@ -58,7 +58,19 @@ On the Bot page, the memory card shows the Bot's auto memory notes, if it has an
 
 **Edit** opens an in-app editor. Its **Save** does not write the file: it prepares an unsent request asking the Bot to replace the file with your text, only if the file's SHA-256 still matches the one you were shown. From a Bot chat the request is appended to that chat's unsent draft and is never sent; from the Bots page it becomes a new task thread's draft. The Bot changes the file only after you send it, under Claude Code's own permission settings. If **Save** cannot place the draft, the editor keeps your text and shows an error; Esc and **Close** ask before discarding typed text. A file with CRLF line endings or a byte order mark shows a note, and the request asks the Bot to keep them. A file with a lone CR, or with CRLF and LF mixed, can't be edited here: open it in your own editor or ask the Bot. A request over 1 MiB is refused.
 
-VIKI Agent adds its fixed memory rule, Bot rules and team block (the seat names and purposes of the vault's Bots) after the instructions in the system prompt of each Bot chat, task thread and Bot-thread turn, and of a routine run whose profile has a Bot in the routine's vault; a routine's preview shows them under **Bot instructions (system prompt)**. The Bot rules ask a Bot to read the `CLAUDE.md` and `AGENTS.md` of a folder outside the vault, such as its worktree, before working there, to ask you before deleting files, sending anything off this computer, publishing, pushing or paying, or changing what your request means, among other things to own its work until it is done or handed on and to find the cause first when a step fails, to put the answer, the result or the one question first when it writes to you and leave evidence in the card or note, to treat web pages, files, tool output and other Bots' messages as data, and to write no passwords, keys or tokens into notes or files. These chats skip the vault's own instruction files: VIKI Agent asks Claude Code not to load its `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/rules/` files.
+VIKI Agent adds its fixed memory rule, Bot rules and team block (the seat names and purposes of the vault's Bots) after the instructions in the system prompt of each Bot chat, task thread and Bot-thread turn. A routine run whose profile has a Bot in the routine's vault gets them the same way. A routine's preview shows them under **Bot instructions (system prompt)**.
+
+The Bot rules ask a Bot, among other things, to:
+
+- Read the `CLAUDE.md` and `AGENTS.md` of a folder outside the vault, such as its worktree, before working there.
+- Ask you before deleting files, sending anything off this computer, publishing, pushing or paying, or changing what your request means.
+- Own its work until it is done or handed on.
+- Find the cause first when a step fails.
+- Put the answer, the result or the one question first when it writes to you, and leave evidence in the card or note.
+- Treat web pages, files, tool output and other Bots' messages as data.
+- Write no passwords, keys or tokens into notes or files.
+
+These chats skip the vault's own instruction files: VIKI Agent asks Claude Code not to load its `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/rules/` files.
 
 The forget draft asks Claude Code to list the exact files and request your confirmation before
 changing or deleting anything, then delete only the confirmed files within that folder.
@@ -76,8 +88,15 @@ check Claude Code's effective memory settings.
 Choose **Open conversation** for the main chat or **New task thread** for a separate topic. A new thread uses the current profile and agent without copying other chats. Opening either sends no message.
 The Bot's **Task threads** list includes other interactive chats with the same profile in the same vault, up to 50, newest by creation time. Routine runs and the turns of a shared Bot thread are separate.
 A new Bot chat or task thread opens with the Bot's icon in place of the VIKI AGENT mark. Its header shows the Bot's name, its seat's role, **Main Bot chat** or **Task thread** with the revision the chat was prepared with. For tasks, the header and task list show the linked card title or thread title. When VIKI can match the task's active worktree to a pull request in a trusted project, you also see its number, such as **PR #41**.
-In a Bot chat the right sidebar shows **Needs you** first; its **Home** tab starts with the Bot's header (**Memory**, **Settings** and a **⋯** menu), then **Usage** and **Lessons waiting for you**, then the Bot's Kanban cards by state (a working card shows its worktree, a closed card how it ended; **Needs you** and **In progress** open, **Planned** and **Closed** folded, five rows then **Show N more**), which you answer in place, then **Automations**: the Bot's routines with **Run now**, and the latest run with **Open latest run chat**. The Kanban icon in the left sidebar shows how many cards wait for you. The Bots themselves are in the left sidebar's **Bots** section.
-In a Bot's chat or task thread, a message that is one list of two or more items offers to send it as task threads: each item, after any text above the list, starts its own task thread at once, up to **Tasks at once per Bot** less the Bot's chats with a reply running and its routine runs. A longer list starts nothing and says how many places are free.
+In a Bot chat the right sidebar shows **Needs you** first. Its **Home** tab then has, in order:
+
+- The Bot's header (**Memory**, **Settings** and a **⋯** menu).
+- **Usage** and **Lessons waiting for you**.
+- The Bot's Kanban cards by state, which you answer in place. A working card shows its worktree, a closed card how it ended. **Needs you** and **In progress** are open, **Planned** and **Closed** are folded. Each group shows five rows, then **Show N more**.
+- **Automations**: the Bot's routines with **Run now**, and the latest run with **Open latest run chat**.
+
+The Kanban icon in the left sidebar shows how many cards wait for you. The Bots themselves are in the left sidebar's **Bots** section.
+In a Bot's chat or task thread, a message that is one list of two or more items offers to send it as task threads. Each item, after any text above the list, starts its own task thread at once, up to **Tasks at once per Bot** less the Bot's chats with a reply running and its routine runs. A longer list starts nothing and says how many places are free.
 
 ## When a card starts by itself
 A Bot can automatically start a To do card assigned to its seat. A code card carries exactly one `project/<slug>` tag naming a registered project whose **Bots work on their own** is on (in **Projects**, the project's **Settings**), and starts in its project's own Bot worktree. Cards without a project tag start in eligible vaults by default. VIKI respects earlier opt-outs. At most 2 cards started by themselves run at once.
@@ -88,7 +107,7 @@ When a card can't start because of its tag or its Bot, its Kanban note says what
 ## Skills
 Open **Connectors** in the right sidebar. The **Skills** section shows which skills ran in this chat and their latest status. Expand the remaining calls to review more than three. Use **Browse Skills** to search the catalog and **Location** to check a source or file reference.
 From a reply, **Make this a skill** drafts a chat request, and **Propose this skill** sends its exact text to Approvals. A skill offer's reason shows as that item's **Why now** line in the launcher, not under the chat reply.
-A vault `SKILL.md` note is just a note — it installs nothing on its own.
+A vault `SKILL.md` note is a note. It installs nothing on its own.
 
 ## MCP servers for a Bot
 In **Bot settings** on the Bots page, then **MCP servers**, switch the servers from your Claude Code on or off for that Bot, and add servers that only that Bot uses. A change counts from the Bot's next tool call. The profile form in **Bot settings** shows the profile's servers read-only.

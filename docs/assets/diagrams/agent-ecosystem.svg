@@ -64,7 +64,7 @@
     <text x="427" y="414">Conversation + its routines</text>
     <text x="862" y="380">Prompt + profile + vault</text>
     <text x="862" y="414">Trigger and run settings</text>
-    <text x="52" y="610">You open a workspace</text>
+    <text x="52" y="610">You start a chat</text>
     <text x="52" y="642">and send a request</text>
     <text x="427" y="610">Your installed agent runtime</text>
     <text x="427" y="642">Tools, hooks and permissions</text>

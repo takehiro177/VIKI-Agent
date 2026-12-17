@@ -7,18 +7,18 @@ prompt. For a profile that has a Bot in the routine's vault, the instructions an
 its regular conversation. Use **Open session** on a run to read its result or answer a request.
 
 ## Find your routines
-Open **Routines** in the left sidebar — its badge flags routines that need you.
+Open **Routines** in the left sidebar. Its badge flags routines that need you.
 
 ## Create and test
-Select **New routine** and write its prompt. Then pick a profile, a vault, and a schedule — **Manual only**, **Daily** or **Weekly**.
+Select **New routine** and write its prompt. Then pick a profile, a vault, and a schedule: **Manual only**, **Daily** or **Weekly**.
 A routine moves through states: **Draft**, **Tested**, **Enabled**, **Paused**, **Archived**.
 You can enable it only once it's **Tested** or **Paused**. Editing a **Tested** routine's prompt or schedule sends it back to **Draft**, so it needs another **Test run**.
 Select **Test run** to try it, or, once enabled, **Run now** to run it right away.
 
 ## Wait for a card, or stop at a draft
-A **Daily** or **Weekly** routine can wait for work: under **Scheduled runs**, choose **Only when a card is waiting** and enter its **Seat**. Before each scheduled time, VIKI Agent checks `kanban/` in the routine's vault for a note with `status: todo` and the tag `owner/<seat>`; with none, that time shows as **Skipped** and no chat starts. **Test run** and **Run now** run without checking Kanban.
-Or choose **Only when a note changed** and enter a **Folder** of the routine's vault, such as `00-inbox`: a scheduled time runs only when a note there was added or edited after the start of the routine's last run at this version that succeeded or stopped at a draft; otherwise it shows as **Skipped** and no chat starts. A folder with no notes, or a misspelled one, never counts as changed. **Test run** and **Run now** run without checking the folder.
-Under **When a confirmation is needed**, **Stop at a draft** denies a permission or plan request at once, so Claude finishes with a draft and reports what needs your decision; a run that ends this way shows as **Stopped for your decision**. Questions still wait, and it applies to **Test run** too. **Wait until the time limit** is the default.
+A **Daily** or **Weekly** routine can wait for work: under **Scheduled runs**, choose **Only when a card is waiting** and enter its **Seat**. Before each scheduled time, VIKI Agent checks `kanban/` in the routine's vault for a note with `status: todo` and the tag `owner/<seat>`. With none, that time shows as **Skipped** and no chat starts. **Test run** and **Run now** run without checking Kanban.
+Or choose **Only when a note changed** and enter a **Folder** of the routine's vault, such as `00-inbox`. A scheduled time runs only when a note there was added or edited after the start of the routine's last run at this version that succeeded or stopped at a draft. Otherwise it shows as **Skipped** and no chat starts. A folder with no notes, or a misspelled one, never counts as changed. **Test run** and **Run now** run without checking the folder.
+Under **When a confirmation is needed**, **Stop at a draft** denies a permission or plan request at once, so Claude finishes with a draft and reports what needs your decision. A run that ends this way shows as **Stopped for your decision**. Questions still wait, and it applies to **Test run** too. **Wait until the time limit** is the default.
 With **Start Bots' work** in **Decision**, VIKI can also start a Bot's tested routine set to **Only when a card is waiting** when one of your cards waits for its seat; that run shows as **Started by VIKI**.
 
 A routine run of a Bot whose profile pins a model connection uses the native default model with your Claude Code sign-in; the preview says so. A Bot routine's preview shows the team block after the rules.
@@ -31,7 +31,7 @@ does not create, test or enable a routine.
 
 ## Your routine list
 Routines are grouped as **Needs you**, **Scheduled** or **Not scheduled**.
-At most 10 routine runs go at once across the app. Starting another shows **Only 10 routine runs can go at the same time.** A routine set to **Only when a card is waiting** can have up to **Tasks at once per Bot** runs going, one per waiting card; any other routine runs one at a time.
+At most 10 routine runs go at once across the app. Starting another shows **Only 10 routine runs can go at the same time.** A routine set to **Only when a card is waiting** can have up to **Tasks at once per Bot** runs going, one per waiting card. Any other routine runs one at a time.
 
 ## Runs only while open
 Routines run only while VIKI Agent is open. Each run uses your Claude Code sign-in and its usage limits or billing, like a chat you start. Closing the last window denies any waiting confirmation at once.

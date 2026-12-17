@@ -185,13 +185,13 @@ MUST_REACH = ("tests/fixtures/", "tests/contracts/", "frontend/src/", "scripts/"
 PUBLIC_REPO_URL = "https://github.com/" + "take" + "hiro177/VIKI-Agent"
 SPONSOR_URL = "https://github.com/sponsors/" + "take" + "hiro177"
 PROFILE_URL = "https://github.com/" + "take" + "hiro177"
-# The GitHub Pages site serves docs/: the README may link its front page (the visual guide) or its
-# showcase, each with an optional anchor, and nothing else on that host.
+# The GitHub Pages site serves docs/: the README may link its front page (the guide), with an
+# optional anchor, and nothing else on that host.
 PAGES_URL = "https://" + "take" + "hiro177.github.io/VIKI-Agent/"
-PAGES_TAIL = r"(?:showcase/)?(?:#[a-z0-9-]+)?"
-REPO_URL_PAGES = frozenset({"README.md", "docs/index.html", "docs/showcase/assets/showcase.js"})
+PAGES_TAIL = r"(?:#[a-z0-9-]+)?"
+REPO_URL_PAGES = frozenset({"README.md", "docs/index.html"})
 PROFILE_URL_PAGES = frozenset({"README.md"})
-SPONSOR_URL_PAGES = frozenset({"README.md", "docs/index.html", "docs/showcase/assets/showcase.js"})
+SPONSOR_URL_PAGES = frozenset({"README.md", "docs/index.html"})
 PAGES_URL_PAGES = frozenset({"README.md"})
 # FOSSA scans the public repository: the README shows its license and security badges, each
 # linking to the project's FOSSA page for the same issue type, and no other FOSSA URL.
@@ -274,32 +274,6 @@ def _owner_data_problems(name: str, content: str) -> set[str]:
 type MediaSpan = tuple[str, int, int, str]
 type MediaAdmission = tuple[str, tuple[MediaSpan, ...]]
 
-# Each reviewed collision binds one regex category and byte span, not a string-wide exemption.
-# The complete file hash also pins the codec/container evidence reviewed for that span.
-_DEMO_ADMISSION: MediaAdmission = (
-    "59ce76ca43796f2338d4a4deae4c55fff2c4854cb0ea08459c1cbf44cbe609fe",
-    (
-        (
-            "non_allowlisted_email",
-            1589947,
-            1589953,
-            "e61ececc2a576717da5f83691473d2e8a4666cc410e037dee54e447a390e46d1",
-        ),
-        (
-            "non_allowlisted_email",
-            28610859,
-            28610866,
-            "b9ce63ced384b0dfb1a64570e65f7cdbd73855edbba27b10c91a95994211d074",
-        ),
-        (
-            "non_allowlisted_email",
-            30847576,
-            30847584,
-            "1d79f1c42a6d6fa2260d95e6d15ce8e22df52503b08725d0ff3e01db8c8611bc",
-        ),
-    ),
-)
-
 
 def _with_private_collisions(records: dict[str, MediaAdmission]) -> dict[str, MediaAdmission]:
     """Add a contributor's reviewed chance matches of their own private words
@@ -313,15 +287,10 @@ def _with_private_collisions(records: dict[str, MediaAdmission]) -> dict[str, Me
     return merged
 
 
-MEDIA_COLLISIONS: dict[str, MediaAdmission] = _with_private_collisions(
-    {
-        "docs/assets/videos/chat-launcher-demo.mp4": _DEMO_ADMISSION,
-        "docs/assets/videos/viki-agent-cinematic-launch-paced.mp4": (
-            "b17499f8d3e4c32206b14cf91d5e11278d05a1f45b9e921d5ee71619aa3d2bd1",
-            (),
-        ),
-    }
-)
+# Each reviewed collision binds one regex category and byte span, not a string-wide exemption.
+# The complete file hash also pins the codec/container evidence reviewed for that span. No tracked
+# media file needs one now, so only a contributor's private records fill this table.
+MEDIA_COLLISIONS: dict[str, MediaAdmission] = _with_private_collisions({})
 
 MAX_ARCHIVE_MEMBERS = 64
 MAX_ARCHIVE_BYTES = 100_000_000
@@ -492,9 +461,11 @@ def test_public_entry_documents_reject_owner_data(
     assert _owner_data_problems(name, PUBLIC_REPO_URL + "-fork")
     assert _owner_data_problems(name, PAGES_URL + "private/" + scrub_fixture.OWNER)
     assert _owner_data_problems(name, PAGES_URL + "manual/docs/security.html")
+    assert _owner_data_problems(name, PAGES_URL + "showcase/")
+    assert _owner_data_problems(name, PAGES_URL + "showcase/#core-team")
     assert _owner_data_problems(name, FOSSA_PAGE_URL + "/refs/branch/main")
     assert _owner_data_problems(name, f"[![FOSSA]({FOSSA_BADGE_URL}?type=large)]")
-    site = [PAGES_URL, PAGES_URL + "#core-team", PAGES_URL + "showcase/"]
+    site = [PAGES_URL, PAGES_URL + "#core-team"]
     fossa = [
         f"[![FOSSA {kind} scan]({FOSSA_BADGE_URL}?type=shield&issueType={kind})]"
         f"({FOSSA_PAGE_URL}?ref=badge_shield&issueType={kind})"
@@ -566,8 +537,6 @@ def test_funding_exempts_only_its_one_rule_line(monkeypatch: pytest.MonkeyPatch)
         ("README.md", PROFILE_URL),
         ("docs/index.html", SPONSOR_URL),
         ("docs/index.html", PUBLIC_REPO_URL),
-        ("docs/showcase/assets/showcase.js", SPONSOR_URL),
-        ("docs/showcase/assets/showcase.js", PUBLIC_REPO_URL),
     ],
 )
 def test_public_pages_exempt_only_their_exact_links(

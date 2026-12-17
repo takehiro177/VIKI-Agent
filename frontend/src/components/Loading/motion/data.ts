@@ -3,7 +3,7 @@ import { randomSequence, shuffledIndices } from "./math";
 import sphere from "./sphere.txt?raw";
 import { GENERATIONS } from "./timeline";
 
-// Read the published docs/showcase/assets/showcase.js sphere in its original order.
+// Read the retired showcase film's sphere in its original order.
 // sphere.txt stores the first five fields per tile as integers: x,y,w,h in 1/10000
 // of the radius and the angle in milliradians. Whitespace separates points.
 function sphereTargets() {

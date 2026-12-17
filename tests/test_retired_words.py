@@ -10,8 +10,8 @@ is `frontend/src/retiredWords.unit.test.ts`.
 What is not scanned: code spans, fenced blocks, link targets and URLs in Markdown; docstrings,
 logger calls and string constants without a space in Python (they are ids, keys and flag names);
 `docs/manual` (generated) and the other folders under `docs/`. Exempt on purpose, because they
-are not scanned (HTML and TypeScript): `docs/showcase/**` and `frontend/e2e/shell.shots.ts`
-(both re-made in the public video re-shoot task) and `docs/blog/*.html` (dated posts, history).
+are not scanned (HTML and TypeScript): `frontend/e2e/shell.shots.ts` (re-made in the public
+video re-shoot task) and `docs/blog/*.html` (dated posts, history).
 A word inside an identifier (`workspace_id`, `workspaces.add.button`, `/api/v2/workspaces`) is
 not a hit. `ALLOW` lists the rest: file -> exact text -> why it stays; a hit is allowed when it
 begins inside that text.

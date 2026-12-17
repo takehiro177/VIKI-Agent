@@ -220,4 +220,4 @@ Whether your own installation updates itself depends on how it was installed:
 Settings › Providers flags a version older than the tested range.
 
 For setup and the source-checkout commands, see [Getting started](getting-started.md). For the
-illustrated overview, see the [visual guide](index.html).
+illustrated overview, see the [guide](index.html).

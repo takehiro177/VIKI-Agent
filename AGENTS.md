@@ -562,10 +562,10 @@ route or control only once it is implemented and tested. The read and wire contr
   run without the requester's recorded go.
 - Repo files never hold a home path, your username or a PR URL. Write `<repo>`, `<vault>`,
   `%LOCALAPPDATA%`, "PR #n". The owner's handle is allowed only where `tests/test_fixtures_clean.py`
-  exempts it: the exact public repository URL in the root README, `docs/index.html` and the
-  showcase bundle, the exact GitHub profile URL in the root README, the exact GitHub Sponsors URL
-  in the root README, `docs/index.html` and the showcase bundle, the GitHub Pages site's front page
-  and showcase URLs (each with an optional anchor) in the root README, the exact URLs of the FOSSA
+  exempts it: the exact public repository URL in the root README and `docs/index.html`, the
+  exact GitHub profile URL in the root README, the exact GitHub Sponsors URL in the root README
+  and `docs/index.html`, the GitHub Pages site's front page URL (with an optional anchor) in the
+  root README, the exact URLs of the FOSSA
   license and security badges and the FOSSA project page they link to in the root README, and the
   single rule line of `.github/CODEOWNERS` and of `.github/FUNDING.yml`. That test scans tracked
   and untracked files.
@@ -667,6 +667,10 @@ For every change:
   cite (a number after the colon) in the shipped docs.
 - State only what a test or a measurement shows. No "never", "always" or "no longer" unless a test
   pins it.
+- Before writing a page a user reads (README, `docs/`, Help), read CONTRIBUTING.md › Write
+  documentation. `tests/test_doc_style.py` fails on the rules a test can check: em dashes, the
+  listed words, arrows on links, small labels and decorative numbers on the guide's front page,
+  exclamation marks, videos, and a README feature the guide does not list.
 - Release notes go in the GitHub release, one line per user-visible change, with no mechanisms
   and no test counts; the in-app **What's new** (`frontend/src/help/whats-new.md`) summarizes the
   release for users. `docs/known-issues.md`: only what a user could hit. An ADR: only a decision

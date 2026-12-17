@@ -68,7 +68,7 @@ Choose Manual, Accept edits, Auto or Plan for Claude Code. Codex offers Ask for 
 Set each agent's default in **Settings** › **Chat**. Profile chats keep their profile's mode.
 
 ### Profile
-A saved set of launch settings — provider, model, tools and instructions — you can start a session from.
+A saved set of launch settings (provider, model, tools and instructions) you can start a session from.
 
 ### Project
 A code repository you added to VIKI Agent. Trust it before chats can start there; each chat or Bot works in its own worktree, and you manage them in **Projects**.

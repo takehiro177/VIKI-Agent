@@ -1,10 +1,8 @@
 # VIKI Agent documentation
 
-These guides describe VIKI Agent. VIKI watches for things that need you and raises them in a
-floating launcher; it starts work only within the grants you set.
-
-VIKI can ask TypeSafe's Decision model whether to tell you about something now or hold it. Saving
-a model key does not grant permission to act.
+These guides describe VIKI Agent, a software factory for your computer: a Markdown vault that
+keeps what you know, a Bot team that works Kanban cards, and a Decision Engine that asks you when
+a call is yours.
 
 1. Start with [Getting started](getting-started.md) to set up Claude Code or Codex.
 2. See [Chat and approve work](using-the-app.md#chat-and-approve-work) to choose an agent,
@@ -26,7 +24,7 @@ workflow questions, see:
 |---|---|
 | [Getting started](getting-started.md) | Source installation, the browser window, VIKI Agent’s own desktop window, voice and optional local builds |
 | [Using VIKI Agent](using-the-app.md) | Chats, permissions, vaults, notes, projects with worktrees and pull requests, terminals, Bots, routines and Decision |
-| [Decision](decision-engine.md) | JEV's inputs and outputs, goals, proactive examples, the launcher, grants, sharing and learning |
+| [Decision](decision-engine.md) | The Decision Engine: what it watches, goals, proactive examples, the launcher, grants, sharing and learning |
 | [Configuration](configuration.md) | Launch settings, app data, saved messaging setup and CLI discovery |
 
 ## Keep control of work and data
@@ -46,19 +44,17 @@ workflow questions, see:
 | [Mattermost mobile access](mattermost.md) | Chat with VIKI from the Mattermost mobile app, plus optional Bot result notices |
 | [Slack and Discord messaging](messaging.md) | Setup, text chat and approvals for Slack or Discord direct messages |
 
-Messaging is configured separately. Under Decision, VIKI starts a Bot only through its tested
-routine, under **Start Bots' work**. Outside Decision, the Checker launcher starts the Checker on a
-card set to review and the card's Bot after a FAIL
-([The Checker launcher](security.md#the-checker-launcher)), and the card starter starts a
-never-started `todo` card in a project you switched on, two at a time
-([The card starter](security.md#the-card-starter)). Apart from the notice of a Bot whose
-delivery you turned on, it does not send to your phone or message other chats or people.
+Without a message from you, a Bot starts through a routine (on its schedule, or under Decision's
+**Start Bots' work**), [the Checker launcher](security.md#the-checker-launcher),
+[the card starter](security.md#the-card-starter) or
+[the card healer](security.md#the-card-healer), which retries a stopped card once and hands a
+stuck card to Ops. Apart from the notice of a Bot whose delivery you turned on, VIKI does not send
+to your phone or message other chats or people.
 
-Keep the desktop host awake and the app running when you use a messaging bridge.
+Messaging is configured separately. Keep the desktop host awake and the app running when you use
+a messaging bridge.
 
-## Watch and explore
+## Explore
 
-- [Visual guide](index.html)
+- [Guide](index.html)
 - [How VIKI Agent works](concepts.md)
-- [Launch film](index.html#cinematic-launch)
-- [Proactive workflow guide transcript](assets/videos/chat-launcher-demo-transcript.md)

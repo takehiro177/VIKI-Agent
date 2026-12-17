@@ -3,7 +3,7 @@
 Browse, search, and edit the notes in your current vault.
 
 ## Layout
-The tabs under the search box switch between the **Front page**, **Knowledge**, **Sources**, **Maps**, **Everything else** and **All notes**; the number beside a tab counts the listed files in that folder, or in the whole list for **All notes**. In a window 800 pixels wide or more, the list sits on the left and the note you open sits on the right, and each side scrolls on its own. Until you open a note, the right side of **Knowledge**, **Sources** and **Maps** shows the section at a glance: its notes by status, its most linked maps, and its topics. Drag the divider between the two sides to resize them; **Reset** on the divider restores the default split. In a narrower window the note replaces the list, and **Back to notes** returns to it.
+The tabs under the search box switch between the **Front page**, **Knowledge**, **Sources**, **Maps**, **Everything else** and **All notes**. The number beside a tab counts the listed files in that folder, or in the whole list for **All notes**. In a window 800 pixels wide or more, the list sits on the left and the note you open sits on the right, and each side scrolls on its own. Until you open a note, the right side of **Knowledge**, **Sources** and **Maps** shows the section at a glance: its notes by status, its most linked maps, and its topics. Drag the divider between the two sides to resize them; **Reset** on the divider restores the default split. In a narrower window the note replaces the list, and **Back to notes** returns to it.
 
 ## Front page
 When the vault has notes in `30-knowledge/`, `40-sources/` or `50-maps/`, the **Front page** brings together **Featured**, **Latest**, **Topics**, **This week**, **Rediscover** and your **Bookmarks**. **Latest** groups recently added or updated notes by day. **Rediscover** lists Knowledge files whose modification time is at least 30 days old. A newer note in another folder does not appear in **Latest**.
@@ -15,7 +15,7 @@ A card shows the note's exact relative path, except when the note sits directly 
 **Bookmarks** point to exact paths. If a note is moved or renamed, its bookmark can appear as missing; it does not follow the note to another path. **Related** shows resolved or ambiguous links and backlinks with their exact paths. Missing links remain text and are not matched to another note.
 
 ## Sections, all notes and search
-**Knowledge**, **Sources** and **Maps** browse the notes in those folders. **Everything else** appears when the list has another folder to show. These sections can show a file-name title with **Details not read** when overview details are unavailable. A partial list may not include every folder. **All notes** lists readable notes; filter by folder, change the sort order, or show only your bookmarks. **Search note contents** searches inside notes, not just their titles or paths. Rows show the exact relative path, including in search results, so notes with the same title remain distinct. A row with only file-name details says **Titles from file names; details not read.** A header that could not be read says **Some details in this note's header could not be read.**
+**Knowledge**, **Sources** and **Maps** browse the notes in those folders. **Everything else** appears when the list has another folder to show. These sections can show a file-name title with **Details not read** when overview details are unavailable. A partial list may not include every folder. **All notes** lists readable notes; filter by folder, change the sort order, or show only your bookmarks. **Search note contents** searches inside notes as well as their titles and paths. Rows show the exact relative path, including in search results, so notes with the same title remain distinct. A row with only file-name details says **Titles from file names; details not read.** A header that could not be read says **Some details in this note's header could not be read.**
 
 ## Reading a note
 A note opens with its title and available details, followed by its text without the header block. A link written as `[[Note name]]` opens a matching note. **Related** includes links and backlinks, with exact paths; missing links remain text. **Bookmark** saves the current path, and a moved note stays missing at that bookmark. **History** opens the note's edit history.
@@ -23,7 +23,7 @@ A note opens with its title and available details, followed by its text without 
 ## Creating and changing notes
 With an ordinary vault open, you can also edit notes from this view.
 Select **New note**, enter a path and its Markdown content, then select **Create note**.
-Nothing is written until you select **Create note** — review the path first, since it becomes the note's saved location.
+Nothing is written until you select **Create note**. Review the path first, since it becomes the note's saved location.
 Open a note and select **Edit note** to change it.
 Or open its **Note actions** menu to attach an excerpt to your message, or for **Rename**, **Move**, **Archive** or **Delete**.
 Archived notes move under `archive/` and can be moved back.
