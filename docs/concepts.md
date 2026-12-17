@@ -48,7 +48,7 @@ own meaning.
 
 ## How profiles, Bots and routines fit together
 
-A profile, a Bot and a routine describe different ways to run work with Claude Code.
+A profile defines a role. A Bot uses that role in a vault. A routine runs a saved task.
 VIKI Agent supplies the interface and the controls for choosing a vault or project, managing
 chat state, and reviewing work. An ordinary chat can use Claude Code or Codex.
 
@@ -56,7 +56,7 @@ chat state, and reviewing work. An ordinary chat can use Claude Code or Codex.
 |---|---|---|
 | Profile | Saved role instructions and launch configuration | Research's instructions, model and tools |
 | Bot | A profile and persistent vault pair, its reopenable conversation and the routines using that pair | Research in your product vault |
-| Chat/session | One conversation with an agent. Bots and runs use Claude Code. | A follow-up about the research brief |
+| Chat/session | One conversation with an agent. A Bot can use Claude Code or Codex. | A follow-up about the research brief |
 | Routine | A prompt, profile, vault, trigger and run settings; each attempt gets a fresh chat | Pick up Research's oldest `todo` card |
 | Native subagent | A helper called from a chat for one task | The Kanban pack's Checker checks the card's Done when list |
 | Vault | Markdown project overviews, tasks, cards, sources and results | `10-projects/website/website.md` and `kanban/backup-comparison.md` |
@@ -74,6 +74,9 @@ Where things are kept:
 See [Conversations and local state](sessions-and-data.md#conversations-and-local-state) for
 storage and recovery details.
 
+This example follows Claude Code. You can also [choose Codex for a Bot](bots.md#choose-an-agent-for-a-bot)
+to run commands and edit files with **Full access** by default.
+
 ```text
 VIKI Agent runs on your computer; JEV is a separate model service
 Vault signals --> Decision loop <--> JEV (optional assessments)
@@ -85,7 +88,7 @@ Regular chat --> Claude Code --> Review reply and resulting files
 
 ### Chief routes requests
 
-Chief is a Bot conversation for routing requests. With the Kanban pack, it records a request
+Chief is a Bot conversation for routing requests. With Claude Code and the Kanban pack, it records a request
 as a card for a specialist.
 
 - **VIKI's local Kanban and routine checks:** can then start that specialist through
@@ -571,7 +574,7 @@ are separate outcomes.
 Continuity also needs review:
 
 - Saved history can include material that has left the model's active context.
-- A Bot's profile instructions are part of Claude Code's system prompt, which compaction does
+- In Claude Code, a Bot's profile instructions are part of its system prompt, which compaction does
   not summarize. An Agents › Profiles chat's instructions are first-turn text, which compaction
   can drop.
 

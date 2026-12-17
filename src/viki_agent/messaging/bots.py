@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, get_args
 
+from viki_agent.app.settings import SettingsError, forget_codex_bots
 from viki_agent.automation.routines import (
     MAX_ROUTINES,
     RoutineError,
@@ -582,6 +583,9 @@ class BotService:
                     raise BotError("conflict")
                 if connection.execute("SELECT count(*) FROM bots").fetchone()[0] >= MAX_BOTS:
                     raise BotError("capacity")
+                # A stale window may have saved the old ID after removal. A newly
+                # registered Bot must never inherit its previous owner's permissions.
+                self._clear_agent_choices(connection, {bot_id}, now)
                 connection.execute(
                     "INSERT INTO bots VALUES (?,?,?,?,?,1,?,?)",
                     (bot_id, profile_id, workspace_id, chat_id, request_hash, now, now),
@@ -622,11 +626,19 @@ class BotService:
     def new_chat(self, bot_id: str, expected_state_revision: int) -> dict[str, Any]:
         return self._change(bot_id, expected_state_revision, new_chat=True)
 
+    @staticmethod
+    def _clear_agent_choices(connection: sqlite3.Connection, ids: set[str], now: str) -> None:
+        try:
+            forget_codex_bots(connection, ids, now)
+        except SettingsError:
+            raise BotError("settings_unavailable") from None
+
     def _forget(
         self, connection: sqlite3.Connection, rows: list[dict[str, Any]], now: str
     ) -> list[str]:
         if not rows:
             return []
+        self._clear_agent_choices(connection, {row["bot_id"] for row in rows}, now)
         pairs = {(row["profile_id"], row["workspace_id"]) for row in rows}
         owned = [
             row

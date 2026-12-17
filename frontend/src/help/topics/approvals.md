@@ -40,7 +40,7 @@ Decision can also raise a vault-change proposal on its own, before any reply off
 
 A new Claude Code chat starts in the mode set by **Claude Code permissions** in **Settings** › **Chat**, or by a profile's own **Permission mode** setting. To switch an open chat, use the mode chip in its header; a profile's chat keeps its profile's mode. **Manual** asks before edits and commands that Claude Code's settings do not allow. Reading files in the chat's folders does not need a card. **Accept edits** lets Claude edit files and run `rm`, `mv`, `cp` and `sed` in those folders without asking. **Auto** lets Claude Code's own classifier review actions first; a request it still makes arrives as a card. **Plan** has VIKI plan first, for you to approve before it acts. See [Claude Code's permission guide](https://code.claude.com/docs/en/permissions) for the rest.
 
-Set **Codex permissions** separately in **Settings** › **Chat**. Change the current chat's choice in its header between turns.
+Set **Codex permissions** for ordinary chats in **Settings** › **Chat**. Change the current chat's choice in its header between turns. Each new Codex Bot chat starts with **Full access**, independently of the default for ordinary chats.
 
 - **Full access** is the default. Codex can change files and run commands anywhere your account allows, including on the network, without asking first.
 - **Ask for approval** lets Codex edit files in the working folder and shared projects. Commands start without network access. You review requests for extra access.

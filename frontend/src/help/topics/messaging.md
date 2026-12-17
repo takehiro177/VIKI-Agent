@@ -35,6 +35,8 @@ Slack and Discord only take plain new top-level text: no files, and no thread re
 A Bot gives one agent profile its own reopenable conversation, separate from your regular chats.
 Bot chats are listed in the **Bots** section of the left sidebar, above the dated **Chats** list. Starting the app lists your Bots without preparing conversations.
 
+In **Settings › Bots**, under **Agent for new chats**, choose **Claude Code** or **Codex** for each Bot. Choose **New task thread** to start with that agent. If the first Bot in a shared thread uses Codex, remove images before sending. Existing chats keep their agent. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
+
 The **Bots** section shows each Bot of the active vault on one row, in team order: an arrow, the Bot's face, its name, and at the right either how many of its chats are working or when its newest chat last changed (a time for today, a date for an earlier day). Select the row to open the Bot's main chat as a tab. The arrow folds and unfolds the Bot's chats; selecting the row does not. The Bot whose chat is in front starts unfolded.
 
 Under an unfolded Bot, **Main chat** comes first. Chats that need you or have failed follow, then chats that are working, then the rest, newest first. A chat with a state shows that state's mark; the main chat otherwise shows a home symbol. Once a Bot has two or more chats that settled more than a day ago, they fold under a row such as “Show 3 older”, and **Hide older** folds them again. The chat in front stays in the list. A chat that cannot be opened, because its Bot chat is archived or its transcript is missing, is dimmed with the reason; selecting it opens that Bot on the Bots page.
@@ -51,7 +53,7 @@ Each routine the Bot runs opens in its own separate chat. Select **Remove Bot** 
 
 Open **Work** in a Bot chat to see recent tasks, worktrees and pull requests. In a shared thread
 it shows the members and recent handoffs. Select **Daily totals** for the last seven days of recorded
-token use in the Bot or thread.
+token use in the Bot or thread. These totals and **Usage** exclude Codex calls.
 
 For a vault-wide comparison, open **Usage** on the Bots page. Choose the last 7, 30 or
 90 days. The bars beside **Daily tokens** compare cache reads with input including cache
@@ -63,8 +65,8 @@ explains retention. If conversations are still being read, select **Refresh**.
 
 Use a regular chat for questions, discussion or work you want to guide directly. Use Chief
 when you want a task routed to a team seat. Open the Bots page, select Chief under **Core team**,
-then choose **Open conversation**. Type your request and send it; Chief's instructions go to Claude Code as part of its system
-prompt, and opening it alone sends nothing.
+then choose **Open conversation**. Use Claude Code when Chief needs to write a card.
+Type your request and send it. Opening Chief alone sends nothing.
 
 For example: “Have Research compare three backup tools, with sources and a recommendation.”
 With the Kanban pack, Chief creates a card with an `owner/research` tag and a Done when
@@ -137,13 +139,13 @@ needs you also shows under **Needs you**; select it to open the tab.
 Bots hand off concise task details, criteria, artifact references and evidence. The log shows
 their replies, tools, permissions and questions. Each Checker review starts in a fresh chat;
 completion requires its PASS with criteria and proof. Turning Checker off leaves review pending.
-Finished turns release their live slots. Each handoff starts a fresh chat with the task and
-result packet; earlier source chats remain available.
+Finished turns release their live slots. Each handoff starts a fresh chat with the recipient's
+current agent. The task and results can reach another provider. Earlier source chats remain available.
 
 While a Bot works, press Enter or choose **Steer** to send it a message right away: it reads it
-after its current step, and its reply continues under your message. This works only on Claude Code
-2.1.281 or 2.1.332, since the steer goes to that Bot's own chat; on any other version, newer ones
-included, it is refused and your text goes back in the box. Steer takes text only: while
+after its current step, and its reply continues under your message. This works in Codex and in
+Claude Code 2.1.281 or 2.1.332. On other Claude Code versions, your text goes back in the box.
+Steer takes text only. While
 files are in the box it is off, and the files go with your next message after the run.
 
 **Stop** in the message box, or Esc, stops the current Bot and further handoffs; a message still
@@ -158,7 +160,7 @@ Unsent text and files clear on refresh. Replies come from the existing source ch
 searching up to 16 older pages for a saved reply. If a source chat contains
 an empty reply, its native history cannot establish whether that reply is complete.
 Choose **Remove thread…** in the tab's menu to review a confirmation. It
-removes only the grouping and closes the tab: the Bot chats and their Claude Code transcripts stay.
+removes only the grouping and closes the tab. The Bot chats and their transcripts stay.
 Unsent text and files in that thread are discarded.
 Forgetting a source chat or resetting **Send history** in **Data** also removes the affected grouping. Save
 conflicts pause the thread; **Reload saved threads**, a button in the tab, waits for pending saves, then reloads the saved grouping and

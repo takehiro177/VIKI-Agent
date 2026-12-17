@@ -29,6 +29,7 @@ import {
   statusCounts,
   type TeamLive,
 } from "./botStatus";
+import type { TaskLabelOf } from "./botTaskLabel";
 import { DeskHead, ROUTINES_NEED_ORDINARY, SeatDesk } from "./SeatDesk";
 import { fillTeam, openSeat, seatErrorText, seatProfile, type TeamFill } from "./seatBots";
 import { TeamLessons } from "./TeamLessons";
@@ -45,6 +46,7 @@ const BLOCKED_CHAT_STATES = new Set<BotDetail["chat_status"]["state"]>([
 
 export interface BotsViewProps {
   api: BotsApi;
+  taskLabelOf?: TaskLabelOf;
   profiles?: ProfileApi;
   launch?: ProfileLaunchApi;
   workspaces: readonly WorkspaceJson[];
@@ -135,6 +137,7 @@ function teamFillText({ added, present, failed }: TeamFill): string {
 
 export function BotsView({
   api,
+  taskLabelOf,
   profiles,
   launch,
   workspaces,
@@ -1018,6 +1021,7 @@ export function BotsView({
                   api={api}
                   launch={launch}
                   bot={selected.bot}
+                  {...(taskLabelOf ? { taskLabelOf } : {})}
                   vaultActive={selected.bot.workspace_id === activeWorkspaceId}
                   disabled={busy || selected.bot.workspace_id !== activeWorkspaceId}
                   onPrepared={(preview, request, placeFirst) =>

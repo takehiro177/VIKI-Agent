@@ -1,4 +1,4 @@
-import { type ReactElement, useContext, useEffect, useRef, useState } from "react";
+import { type ReactElement, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { InventoryApi } from "../../clients/conversations/inventoryApi";
 import type { McpServersApi } from "../../clients/conversations/mcpServersApi";
@@ -28,15 +28,18 @@ import { useReportUnsavedWork } from "../../state/unsavedWork";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import { Avatar } from "../Avatar/Avatar";
 import { AvatarField } from "../Avatar/AvatarField";
+import { BotAgentHint, BotAgentSelect, type BotAgents, CodexBotFields } from "../Bots/BotAgent";
 import { BotAvatar } from "../Bots/BotAvatar";
 import { BotHuesContext } from "../Bots/botHues";
 import { seatProfile } from "../Bots/seatBots";
 import { TEAM } from "../Bots/team";
+import { useBotRows } from "../Bots/useBotRows";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { LineDiff } from "../Diff/LineDiff";
 import { Field } from "../Field/Field";
 import { Loading } from "../Loading/Loading";
 import type { AccountPicking } from "../Settings/claudeAccounts";
+import { rootScale } from "../Shell/useLayoutMode";
 import { BotClaudeAccount } from "./BotClaudeAccount";
 import { BotHueField } from "./BotHueField";
 import { BotLookField } from "./BotLookField";
@@ -45,7 +48,7 @@ import { type BotMcpOffStore, BotMcpServers } from "./BotMcpServers";
 import { readConfiguration } from "./mcpServersModel";
 import { modelLabel, useConnectionLabels } from "./modelLabel";
 import { ProfileBotLink } from "./ProfileBotLink";
-import { ProfileModelField } from "./ProfileModelField";
+import { ProfileEffortOptions, ProfileModelField } from "./ProfileModelField";
 import { problemText } from "./profileCopy";
 import { SEAT_STARTERS, type SeatStarter, starterDocument } from "./seatStarters";
 import "./ProfilesView.css";
@@ -224,7 +227,6 @@ function ownServerNames(value: Record<string, unknown> | null): readonly string[
 const NAME_MAX_BYTES = 128;
 const PURPOSE_MAX_BYTES = 2048;
 const INSTRUCTIONS_MAX_BYTES = 65_536;
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 function byteLength(value: string): number {
   return new TextEncoder().encode(value).length;
@@ -253,6 +255,26 @@ function sameProviderObservation(
   );
 }
 
+// The overview can grow in stages as the Bot's settings arrive. Keep it
+// visible alongside the focused row. While editing, scroll only the list.
+function keepBotRowVisible(row: HTMLButtonElement | null) {
+  const list = row?.parentElement;
+  if (!row || !list || typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(() => {
+    const focused = list.querySelector(":focus");
+    const options = { block: "nearest", container: focused ? "all" : "nearest" } as const;
+    (focused ?? row).scrollIntoView(options);
+    if (focused === row) {
+      list
+        .closest(".bot-settings")
+        ?.querySelector(".profile-overview")
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  });
+  observer.observe(list);
+  return () => observer.disconnect();
+}
+
 export function ProfilesView({
   api,
   launchApi,
@@ -265,6 +287,7 @@ export function ProfilesView({
   onOpenBot,
   onOpenBotChat,
   botSettings = false,
+  agents,
   title = "Profiles",
   defaultModel,
   accountPicking,
@@ -280,6 +303,7 @@ export function ProfilesView({
   initialSelectedId?: string;
   bots?: BotsApi;
   botSettings?: boolean;
+  agents?: BotAgents | null;
   defaultModel?: string | null;
   /** Bot settings' Claude account select; absent while no extra account runs this launch. */
   accountPicking?: AccountPicking | null;
@@ -394,16 +418,28 @@ export function ProfilesView({
     detailOwner.reload === detailReload
       ? storedDefinition
       : null;
-  const providerName = document?.runtime.provider ?? null;
+  const botAgents = botSettings && workspaceId && bots ? agents : null;
+  const team = useBotRows(botAgents ? bots : null);
+  const botOf = (id: string) =>
+    team.state === "ready"
+      ? team.bots.find((bot) => bot.profile_id === id && bot.workspace_id === workspaceId)
+      : undefined;
+  const bot = definition && !newId ? botOf(definition.profile_id) : undefined;
+  const codex = !!(bot && botAgents?.ids?.includes(bot.bot_id));
+  const readingAgent = botAgents && !newId && team.state === "loading";
+  const unknownAgent = botAgents && !newId && (team.state === "error" || !botAgents.ids);
+  const showClaude = !codex && !readingAgent && !unknownAgent;
+  const providerName = showClaude ? (document?.runtime.provider ?? null) : null;
   const evidenceProfile = definition?.profile_id ?? null;
   const evidenceRevision = definition?.revision ?? null;
   const isConnectionRef = (value: unknown): boolean =>
     typeof value === "string" && value.startsWith("viki-llm/");
   // Names load for Bot choices, and for a saved, draft or compared ref in either view.
   const connections = useConnectionLabels(
-    (botSettings && document !== null) ||
-      isConnectionRef(definition?.document.runtime.model) ||
-      isConnectionRef(document?.runtime.model) ||
+    (showClaude &&
+      ((botSettings && document !== null) ||
+        isConnectionRef(definition?.document.runtime.model) ||
+        isConnectionRef(document?.runtime.model))) ||
       Boolean(
         comparison?.changes.some(
           (change) =>
@@ -540,6 +576,26 @@ export function ProfilesView({
     listOwner.reload === listReload;
   const visibleRows = ownedList ? rows : [];
   const visibleListPhase = ownedList ? listPhase : "loading";
+  // Open a single Bot directly. Keep a profile draft or explicit selection intact.
+  useEffect(() => {
+    const only = visibleRows.length === 1 ? visibleRows[0] : undefined;
+    if (botAgents && !showArchived && !selectedId && !newId && only) setSelectedId(only.profile_id);
+  }, [botAgents, visibleRows, showArchived, selectedId, newId]);
+
+  const overviewRef = useRef<HTMLElement>(null);
+  const revealSelection = useRef(false);
+  useLayoutEffect(() => {
+    const overview = overviewRef.current;
+    if (!definition || !overview || !revealSelection.current) return;
+    revealSelection.current = false;
+    const view = overview.closest(".app-view");
+    if (!view) return;
+    const bounds = view.getBoundingClientRect();
+    const box = overview.getBoundingClientRect();
+    if (box.top < bounds.top || box.bottom > bounds.bottom)
+      view.scrollTop += (box.top - bounds.top) / rootScale();
+  }, [definition]);
+
   function requestDiscard(action: DiscardAction): void {
     if (dirty) setPendingDiscard(action);
     else performDiscard(action);
@@ -552,6 +608,7 @@ export function ProfilesView({
   }
 
   function choose(profileId: string): void {
+    revealSelection.current = botSettings;
     ++lookResetOperation.current;
     setLookFailure(null);
     ++previewGeneration.current;
@@ -866,6 +923,11 @@ export function ProfilesView({
         workspace.persistent,
     ) &&
     TEAM.some((s) => seatProfile(visibleRows, s) === null);
+  const seatNote = missingSeats ? (
+    <p className="profiles-note" role="note">
+      {t("bots.config.missingSeats")}
+    </p>
+  ) : null;
   const dirty = Boolean(document && baseline && json(baseline) !== json(document));
   // App asks before leaving the view on the same signal.
   useReportUnsavedWork("profile", dirty);
@@ -981,7 +1043,7 @@ export function ProfilesView({
 
   const profileOverview =
     document && profileId ? (
-      <section className="profile-overview" aria-label="Profile overview">
+      <section ref={overviewRef} className="profile-overview" aria-label="Profile overview">
         <div className="profile-overview-identity">
           {botSettings ? (
             <BotAvatar
@@ -1007,33 +1069,67 @@ export function ProfilesView({
             {document.identity.purpose ? <p>{document.identity.purpose}</p> : null}
           </div>
         </div>
-        <dl className="profile-overview-configuration">
-          <div>
-            <dt>{t("profiles.runtime.runsOn")}</dt>
-            <dd>
-              {document.runtime.provider === "claude" ? (
-                <>
-                  <AgentIcon agent="claude" size={14} />
-                  {t("profiles.runtime.claudeCode")}
-                </>
-              ) : (
-                document.runtime.provider
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>Model</dt>
-            <dd>
-              {document.runtime.model
-                ? modelText(document.runtime.model)
-                : t("profiles.model.appDefault")}
-            </dd>
-          </div>
-          <div>
-            <dt>{t("profiles.overview.permissionSetting")}</dt>
-            <dd>{permissionLabel}</dd>
-          </div>
-        </dl>
+        {readingAgent ? (
+          <Loading>Reading Bot agent…</Loading>
+        ) : unknownAgent ? (
+          <p role="alert">Couldn't read the Bot agent. Reopen Bot settings to try again.</p>
+        ) : (
+          <dl className="profile-overview-configuration">
+            <div className={botAgents && bot ? "profile-agent" : undefined}>
+              <dt>{botAgents && bot ? "Agent for new chats" : t("profiles.runtime.runsOn")}</dt>
+              <dd>
+                {botAgents && bot ? (
+                  <BotAgentSelect
+                    agents={botAgents}
+                    id={bot.bot_id}
+                    name={document.identity.name}
+                    disabled={dirty || mutating || !!definition?.archived}
+                  />
+                ) : document.runtime.provider === "claude" ? (
+                  <>
+                    <AgentIcon agent="claude" size={14} />
+                    {t("profiles.runtime.claudeCode")}
+                  </>
+                ) : (
+                  document.runtime.provider
+                )}
+              </dd>
+            </div>
+            {codex && botAgents && bot ? (
+              <CodexBotFields
+                agents={botAgents}
+                id={bot.bot_id}
+                name={document.identity.name}
+                disabled={dirty || mutating || !!definition?.archived}
+              />
+            ) : (
+              <div>
+                <dt>Model</dt>
+                <dd>
+                  {document.runtime.model
+                    ? modelText(document.runtime.model)
+                    : t("profiles.model.appDefault")}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>{codex ? "Initial permissions" : t("profiles.overview.permissionSetting")}</dt>
+              <dd>{codex ? "Full access" : permissionLabel}</dd>
+            </div>
+          </dl>
+        )}
+        {botAgents && bot && !unknownAgent && <BotAgentHint agents={botAgents} codex={codex} />}
+        {botAgents &&
+          definition &&
+          !definition.archived &&
+          team.state === "ready" &&
+          !bot &&
+          onOpenBot && (
+            <p>
+              Choose Use as Bot to add this profile to the vault. Then choose its chat agent in Bot
+              settings.
+            </p>
+          )}
         {bots && onOpenBot && workspaceId && definition && !newId ? (
           <ProfileBotLink
             api={bots}
@@ -1162,13 +1258,10 @@ export function ProfilesView({
           </div>
         </>
       ) : null}
+      {botSettings ? seatNote : null}
       <div className="profiles-layout">
         <div className="profiles-catalog">
-          {missingSeats ? (
-            <p className="profiles-note" role="note">
-              {t("bots.config.missingSeats")}
-            </p>
-          ) : null}
+          {!botSettings ? seatNote : null}
           {visibleListPhase === "loading" ? <Loading>Loading profiles…</Loading> : null}
           {visibleListPhase === "error" ? <p role="alert">{listError}</p> : null}
           {visibleListPhase === "ready" && visibleRows.length === 0 ? (
@@ -1179,51 +1272,69 @@ export function ProfilesView({
               className="profiles-list"
               aria-label={showArchived ? "Archived profiles" : "Active profiles"}
             >
-              {visibleRows.map((profile) => (
-                <button
-                  type="button"
-                  key={profile.profile_id}
-                  className="profile-summary"
-                  aria-label={`${profile.identity.name} — ${profile.runtime.provider} — revision ${profile.revision}`}
-                  aria-describedby={
-                    profile.identity.purpose ? `profile-purpose-${profile.profile_id}` : undefined
-                  }
-                  aria-current={profile.profile_id === selectedId || undefined}
-                  disabled={rowSaving}
-                  onClick={() => requestDiscard({ kind: "choose", profileId: profile.profile_id })}
-                >
-                  {botSettings ? (
-                    <BotAvatar
-                      profileId={profile.profile_id}
-                      identity={profile.identity}
-                      name={profile.identity.name}
-                      size={40}
-                    />
-                  ) : (
-                    <Avatar
-                      name={profile.identity.name}
-                      avatarId={profile.identity.avatar_asset_id}
-                      accent={profile.identity.accent}
-                      shape={profile.identity.shape}
-                      size={32}
-                    />
-                  )}
-                  <span className="profile-summary-content">
-                    <strong className="profile-summary-name">{profile.identity.name}</strong>
-                    {profile.identity.purpose ? (
-                      <span
-                        id={`profile-purpose-${profile.profile_id}`}
-                        className="profile-summary-purpose"
-                      >
-                        {profile.identity.purpose}
+              {visibleRows.map((profile) => {
+                const row = botOf(profile.profile_id);
+                const runtime =
+                  readingAgent || unknownAgent
+                    ? null
+                    : row && botAgents?.ids
+                      ? botAgents.ids.includes(row.bot_id)
+                        ? "Codex"
+                        : "Claude Code"
+                      : profile.runtime.provider;
+                return (
+                  <button
+                    type="button"
+                    key={profile.profile_id}
+                    ref={
+                      botSettings && profile.profile_id === selectedId
+                        ? keepBotRowVisible
+                        : undefined
+                    }
+                    className="profile-summary"
+                    aria-label={`${profile.identity.name} — ${runtime ? `${runtime} — ` : ""}revision ${profile.revision}`}
+                    aria-describedby={
+                      profile.identity.purpose ? `profile-purpose-${profile.profile_id}` : undefined
+                    }
+                    aria-current={profile.profile_id === selectedId || undefined}
+                    disabled={rowSaving}
+                    onClick={() =>
+                      requestDiscard({ kind: "choose", profileId: profile.profile_id })
+                    }
+                  >
+                    {botSettings ? (
+                      <BotAvatar
+                        profileId={profile.profile_id}
+                        identity={profile.identity}
+                        name={profile.identity.name}
+                        size={40}
+                      />
+                    ) : (
+                      <Avatar
+                        name={profile.identity.name}
+                        avatarId={profile.identity.avatar_asset_id}
+                        accent={profile.identity.accent}
+                        shape={profile.identity.shape}
+                        size={32}
+                      />
+                    )}
+                    <span className="profile-summary-content">
+                      <strong className="profile-summary-name">{profile.identity.name}</strong>
+                      {profile.identity.purpose ? (
+                        <span
+                          id={`profile-purpose-${profile.profile_id}`}
+                          className="profile-summary-purpose"
+                        >
+                          {profile.identity.purpose}
+                        </span>
+                      ) : null}
+                      <span className="profile-summary-runtime">
+                        {runtime && `${runtime} — `}revision {profile.revision}
                       </span>
-                    ) : null}
-                    <span className="profile-summary-runtime">
-                      {profile.runtime.provider} — revision {profile.revision}
                     </span>
-                  </span>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </nav>
           ) : null}
           {botSettings && activeLook ? (
@@ -1243,7 +1354,13 @@ export function ProfilesView({
           {document && profileId ? (
             <>
               {!botSettings ? profileOverview : null}
-              {botSettings && bots && workspaceId && definition && !newId && mcpOff ? (
+              {showClaude &&
+              botSettings &&
+              bots &&
+              workspaceId &&
+              definition &&
+              !newId &&
+              mcpOff ? (
                 <BotMcpServers
                   bots={bots}
                   profileId={profileId}
@@ -1267,7 +1384,13 @@ export function ProfilesView({
                   )}
                 />
               ) : null}
-              {botSettings && bots && workspaceId && accountPicking && definition && !newId ? (
+              {showClaude &&
+              botSettings &&
+              bots &&
+              workspaceId &&
+              accountPicking &&
+              definition &&
+              !newId ? (
                 <BotClaudeAccount
                   api={bots}
                   profileId={profileId}
@@ -1449,137 +1572,112 @@ export function ProfilesView({
                       />
                     )}
                   </Field>
-                  {botSettings ? (
+                  {botSettings && (showClaude || codex) ? (
                     <p className="profiles-note" role="note">
-                      {t("profiles.botMemoryRule")}
+                      {codex
+                        ? "Codex receives these instructions when a new Bot chat starts."
+                        : t("profiles.botMemoryRule")}
                     </p>
                   ) : null}
                 </fieldset>
-                <fieldset disabled={mutating || Boolean(definition?.archived)}>
-                  <legend>{t("profiles.modelPermissions")}</legend>
-                  <p className="profile-runtime-line">
-                    {document.runtime.provider === "claude" ? (
-                      <AgentIcon agent="claude" size={16} />
-                    ) : null}
-                    {t("profiles.runtime.runsOn")}:{" "}
-                    {document.runtime.provider === "claude"
-                      ? t("profiles.runtime.claudeCode")
-                      : document.runtime.provider}
-                  </p>
-                  {document.runtime.provider !== "claude" ? (
-                    <button
-                      type="button"
-                      className="btn alt sm"
-                      onClick={() =>
-                        setDocument({
-                          ...document,
-                          runtime: { ...document.runtime, provider: "claude" },
-                        })
-                      }
-                    >
-                      {t("profiles.runtime.useClaudeCode")}
-                    </button>
-                  ) : null}
-                  {botSettings && onCodexRole && definition && !newId ? (
-                    <details className="profile-codex-role">
-                      <summary>
-                        <AgentIcon agent="codex" size={16} /> Use this role in Codex
-                      </summary>
-                      <p>
-                        Review the name, purpose and instructions in a separate Codex chat. Bot
-                        tasks, tools and memory stay in Claude Code.
-                      </p>
+                {showClaude && (
+                  <fieldset disabled={mutating || Boolean(definition?.archived)}>
+                    <legend>{t("profiles.modelPermissions")}</legend>
+                    <p className="profile-runtime-line">
+                      {document.runtime.provider === "claude" ? (
+                        <AgentIcon agent="claude" size={16} />
+                      ) : null}
+                      {t("profiles.runtime.runsOn")}:{" "}
+                      {document.runtime.provider === "claude"
+                        ? t("profiles.runtime.claudeCode")
+                        : document.runtime.provider}
+                    </p>
+                    {document.runtime.provider !== "claude" ? (
                       <button
                         type="button"
                         className="btn alt sm"
-                        disabled={dirty || definition.archived || mutating}
-                        onClick={() => {
-                          const { identity, instructions } = definition.document;
-                          onCodexRole(
-                            [`Role: ${identity.name}`, identity.purpose, instructions]
-                              .filter(Boolean)
-                              .join("\n\n"),
-                          );
-                        }}
+                        onClick={() =>
+                          setDocument({
+                            ...document,
+                            runtime: { ...document.runtime, provider: "claude" },
+                          })
+                        }
                       >
-                        Open Codex chat
+                        {t("profiles.runtime.useClaudeCode")}
                       </button>
-                    </details>
-                  ) : null}
-                  <ProfileModelField
-                    value={document.runtime.model}
-                    models={modelsForField}
-                    {...(defaultModel !== undefined ? { defaultModel } : {})}
-                    botSettings={botSettings}
-                    connections={connections}
-                    onChange={(model) =>
-                      setDocument({
-                        ...document,
-                        runtime: { ...document.runtime, model },
-                      })
-                    }
-                    onRetry={() =>
-                      setEvidenceRetry((value) => {
-                        const next = value + 1;
-                        evidenceRetryRef.current = next;
-                        return next;
-                      })
-                    }
-                  />
-                  <Field label={t("profiles.field.effort")} hint={t("profiles.hint.effort")}>
-                    {(control) => (
-                      <select
-                        {...control}
-                        value={document.runtime.effort}
-                        onChange={(event) =>
-                          setDocument({
-                            ...document,
-                            runtime: {
-                              ...document.runtime,
-                              effort: event.target.value as ProfileDocumentV1["runtime"]["effort"],
-                            },
-                          })
-                        }
-                      >
-                        {EFFORTS.map((value) => (
-                          <option key={value} value={value}>
-                            {t(`profiles.effort.${value}`)}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </Field>
-                  <Field
-                    label={t("profiles.field.permission")}
-                    hint={t("profiles.hint.permission")}
-                  >
-                    {(control) => (
-                      <select
-                        {...control}
-                        value={document.runtime.permission_mode ?? ""}
-                        onChange={(event) =>
-                          setDocument({
-                            ...document,
-                            runtime: {
-                              ...document.runtime,
-                              permission_mode: (event.target.value ||
-                                null) as ProfileDocumentV1["runtime"]["permission_mode"],
-                            },
-                          })
-                        }
-                      >
-                        <option value="">{t("profiles.permission.default")}</option>
-                        {permissionMode !== null && permissionMode !== "plan" ? (
-                          <option value={permissionMode} disabled>
-                            {permissionMode} —{" "}
-                            {problemText("runtime.permission_mode", { permissionMode })}
-                          </option>
-                        ) : null}
-                        <option value="plan">{t("profiles.permission.plan")}</option>
-                      </select>
-                    )}
-                  </Field>
-                </fieldset>
+                    ) : null}
+                    <ProfileModelField
+                      value={document.runtime.model}
+                      models={modelsForField}
+                      {...(defaultModel !== undefined ? { defaultModel } : {})}
+                      botSettings={botSettings}
+                      connections={connections}
+                      onChange={(model) =>
+                        setDocument({
+                          ...document,
+                          runtime: { ...document.runtime, model },
+                        })
+                      }
+                      onRetry={() =>
+                        setEvidenceRetry((value) => {
+                          const next = value + 1;
+                          evidenceRetryRef.current = next;
+                          return next;
+                        })
+                      }
+                    />
+                    <Field label={t("profiles.field.effort")} hint={t("profiles.hint.effort")}>
+                      {(control) => (
+                        <select
+                          {...control}
+                          value={document.runtime.effort}
+                          onChange={(event) =>
+                            setDocument({
+                              ...document,
+                              runtime: {
+                                ...document.runtime,
+                                effort: event.target
+                                  .value as ProfileDocumentV1["runtime"]["effort"],
+                              },
+                            })
+                          }
+                        >
+                          <ProfileEffortOptions />
+                        </select>
+                      )}
+                    </Field>
+                    <Field
+                      label={t("profiles.field.permission")}
+                      hint={t("profiles.hint.permission")}
+                    >
+                      {(control) => (
+                        <select
+                          {...control}
+                          value={document.runtime.permission_mode ?? ""}
+                          onChange={(event) =>
+                            setDocument({
+                              ...document,
+                              runtime: {
+                                ...document.runtime,
+                                permission_mode: (event.target.value ||
+                                  null) as ProfileDocumentV1["runtime"]["permission_mode"],
+                              },
+                            })
+                          }
+                        >
+                          <option value="">{t("profiles.permission.default")}</option>
+                          {permissionMode !== null && permissionMode !== "plan" ? (
+                            <option value={permissionMode} disabled>
+                              {permissionMode} —{" "}
+                              {problemText("runtime.permission_mode", { permissionMode })}
+                            </option>
+                          ) : null}
+                          <option value="plan">{t("profiles.permission.plan")}</option>
+                        </select>
+                      )}
+                    </Field>
+                  </fieldset>
+                )}
                 <fieldset disabled={mutating || Boolean(definition?.archived)}>
                   <legend>{t("profiles.whatItCanUse")}</legend>
                   <Field label={t("profiles.field.vaults")} hint={t("profiles.hint.vaults")} group>
@@ -1680,6 +1778,33 @@ export function ProfilesView({
                 </button>
                 {mutationError ? <p role="alert">{mutationError}</p> : null}
               </form>
+              {botSettings && onCodexRole && definition && !newId ? (
+                <details className="profile-codex-role">
+                  <summary>
+                    <AgentIcon agent="codex" size={16} /> Use this role in Codex
+                  </summary>
+                  <p>
+                    Copy the saved name, purpose and instructions to a separate Codex chat. The
+                    Bot's agent stays the same.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    disabled={dirty || definition.archived || mutating}
+                    onClick={() => {
+                      const { identity, instructions } = definition.document;
+                      onCodexRole(
+                        [`Role: ${identity.name}`, identity.purpose, instructions]
+                          .filter(Boolean)
+                          .join("\n\n"),
+                      );
+                    }}
+                  >
+                    Open Codex chat
+                  </button>
+                </details>
+              ) : null}
+
               {!botSettings || definition ? (
                 <details className="profile-advanced">
                   <summary>{botSettings ? "Manage profile" : t("profiles.advanced")}</summary>

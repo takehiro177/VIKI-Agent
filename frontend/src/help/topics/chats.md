@@ -8,7 +8,7 @@ Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also 
 
 Before sending your first message, choose **Claude Code** or **Codex** beside the message box. Open the model menu to choose a model and effort level. With more than one Claude account, use **Claude account for this chat** to pick one for a Claude Code chat.
 
-Use either agent in a vault, a trusted project or worktree, or without a folder. Both agents can use the folders you shared with the chat. Bots and routines use Claude Code.
+Use either agent in a vault, a trusted project or worktree, or without a folder. Both agents can use the folders you shared with the chat. For Bot chats, choose an agent in **Settings › Bots**. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
 
 If you have a trusted project, **Work in** lets you choose where the chat starts. Pick a project to create a new worktree on your first **Send**. From a chat in a single project, **New session** selects that project by default. Choose your vault instead to stay in the vault without creating a worktree.
 
@@ -44,7 +44,7 @@ Choose the plus button, drop a file or paste it. Select **Insert into message** 
 
 Choose permissions in the header before your first message or between turns. Each agent keeps its own choice when you switch while drafting. VIKI remembers the setting for this chat. In **Settings** › **Chat**, set **Claude Code permissions** and **Codex permissions** separately.
 
-Claude Code offers **Manual**, **Accept edits**, **Auto** and **Plan**. Codex starts with **Full access** in all chats, including protected and read-only vaults. It can use your account's files and network without asking. Choose **Ask for approval** to review requests for extra access or **Approve for me** to let Codex review them. Both allow edits in the working folder and shared projects.
+Claude Code offers **Manual**, **Accept edits**, **Auto** and **Plan**. Codex chats default to **Full access**, including in protected and read-only vaults. Codex can use your account's files and network without asking. Choose **Ask for approval** to review requests for extra access or **Approve for me** to let Codex review them. Both allow edits in the working folder and shared projects. New Codex Bot chats start with **Full access** even if you change the default for ordinary chats.
 
 Codex shows **Thinking** during a reasoning step and keeps an expandable **Thought** when Codex supplies a summary. Its tool rows identify reads, file listings, and searches when Codex recognizes the command. Expand a finished row to see the command and available output, the changed paths and diff, or the MCP result.
 

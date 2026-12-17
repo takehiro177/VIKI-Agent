@@ -97,6 +97,33 @@ function fixtureApi() {
 }
 
 describe("KanbanNeedsCount", () => {
+  it("shares card titles from the existing pass and clears them on unmount", async () => {
+    const api = fixtureApi();
+    api.metadata.mockImplementation(async (_, refs) =>
+      batchOf(refs.map((ref) => item(ref, { display_title: "Repair search" }))),
+    );
+    const onTitles = vi.fn();
+    const view = render(
+      <KanbanNeedsCount
+        api={api}
+        workspaceId={WS}
+        bots={bots}
+        changes={0}
+        online
+        onCount={vi.fn()}
+        onTitles={onTitles}
+      />,
+    );
+    await waitFor(
+      () =>
+        expect(onTitles.mock.lastCall?.[0]?.titles.get("kanban/plain.md")).toBe("Repair search"),
+      { timeout: HANG_GUARD_MS },
+    );
+    expect(onTitles.mock.lastCall?.[0]?.workspaceId).toBe(WS);
+    expect(api.metadata).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(onTitles).toHaveBeenLastCalledWith(null);
+  });
   it("reports the number of Needs you items KanbanView renders for the same data", async () => {
     const api = fixtureApi();
     const onCount = vi.fn();

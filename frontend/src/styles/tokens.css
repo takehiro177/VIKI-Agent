@@ -471,3 +471,10 @@ html {
 [data-bot-hue="pink"] {
   --bot-hue: var(--bot-pink);
 }
+
+/* The launch artwork uses the same dark vignette in either app theme. */
+#launch {
+  --launch-center: #0b0b0d;
+  --launch-mid: #070708;
+  --launch-edge: #020202;
+}

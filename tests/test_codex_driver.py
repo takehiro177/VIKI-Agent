@@ -339,6 +339,176 @@ async def test_native_codex_permissions_on_start_resume_and_turn(
         await driver.close()
 
 
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"bot_prompt": " "},
+        {"additional_roots": ("other",)},
+        {"model": "viki-llm/connection"},
+        {"effort": "high"},
+    ],
+)
+def test_codex_bot_requires_an_isolated_launch(tmp_path: Path, override: Frame) -> None:
+    kwargs: Frame = {"mode": "full_access", "bot_prompt": "Review.", "model": None, **override}
+    with pytest.raises(StartError, match="Invalid Codex Bot launch"):
+        CodexDriver(
+            tmp_path / "codex",
+            tmp_path,
+            home=tmp_path / "profile",
+            thread_id=None,
+            save_thread=lambda _: None,
+            emit=lambda _: None,
+            **kwargs,
+        )
+
+
+@pytest.mark.parametrize(("model", "effort"), [("claude", None), ("gpt-y", "high")])
+async def test_codex_bot_refuses_missing_model_or_effort_before_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: str, effort: str | None
+) -> None:
+    spawner = _spawn(monkeypatch, _setup(tmp_path), tmp_path)
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=model,
+        effort=effort,
+        thread_id=None,
+        save_thread=lambda _: pytest.fail("Unlisted selection started a thread"),
+        emit=lambda _: None,
+        bot_prompt="Review.",
+    )
+    with pytest.raises(StartError, match="model|reasoning"):
+        await driver.open()
+    assert spawner.children[0].process.replayer.seen[-1]["method"] == "model/list"
+
+
+@pytest.mark.parametrize("resume", [False, True])
+@pytest.mark.parametrize("mode", ["full_access", "ask", "auto_review"])
+async def test_codex_bot_keeps_its_prompt_and_permissions_on_start_resume_and_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool, mode: str
+) -> None:
+    full = mode == "full_access"
+    permissions = {"type": "dangerFullAccess"} if full else WORKSPACE
+    policy = "never" if full else "on-request"
+    reviewer = "auto_review" if mode == "auto_review" else "user"
+    steps = _setup(tmp_path)
+    if resume:
+        steps.extend(
+            [
+                _call(4, "thread/read"),
+                _reply(4, {"thread": {"id": THREAD, "cwd": str(tmp_path)}}),
+            ]
+        )
+    index = 5 if resume else 4
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *steps,
+            _call(index, "thread/resume" if resume else "thread/start"),
+            _reply(
+                index,
+                {
+                    **_start_result(tmp_path, permissions),
+                    "approvalPolicy": policy,
+                    "approvalsReviewer": reviewer,
+                },
+            ),
+            _call(index + 1, "mcpServerStatus/list"),
+            _reply(index + 1, {"data": [], "nextCursor": None}),
+            _call(index + 2, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _reply(index + 2, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    saved: list[str] = []
+    prompt = "You are the editor. Suggest edits here."
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD if resume else None,
+        save_thread=saved.append,
+        emit=lambda _: None,
+        mode=mode,
+        bot_prompt=prompt,
+    )
+    try:
+        assert (await driver.open()).mode == mode
+        await driver.send("Review the draft")
+        assert saved == ([] if resume else [THREAD])
+    finally:
+        await driver.close()
+    seen = spawner.children[0].process.replayer.seen
+    launch, inventory, turn = (frame["params"] for frame in seen[index : index + 3])
+    assert launch["developerInstructions"] == prompt
+    assert launch["sandbox"] == ("danger-full-access" if full else "workspace-write")
+    assert inventory["threadId"] == THREAD
+    assert turn["input"] == [{"type": "text", "text": "Review the draft"}]
+    assert turn["sandboxPolicy"] == permissions
+    for request in (launch, turn):
+        assert request["approvalPolicy"] == policy and request["approvalsReviewer"] == reviewer
+        assert "model" not in request
+    config = launch["config"]
+    assert config["project_doc_max_bytes"] == 0
+    assert config["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
+    if full:
+        assert "sandbox_workspace_write" not in config and "windows" not in config
+    else:
+        assert config["sandbox_workspace_write"]["writable_roots"] == []
+    assert config["mcp_servers"] == {}
+    for name in (
+        "apps",
+        "hooks",
+        "plugins",
+        "memories",
+        "multi_agent",
+        "skill_mcp_dependency_install",
+    ):
+        assert config["features"][name] is False
+
+
+@pytest.mark.parametrize(
+    "override,inventory",
+    [
+        ({"sandbox": WORKSPACE}, None),
+        ({"sandbox": {"type": "readOnly", "networkAccess": False}}, None),
+        ({"sandbox": {}}, None),
+        ({"approvalPolicy": "on-request"}, None),
+        ({}, {"data": [{"name": "inherited"}]}),
+        ({}, {"data": [], "nextCursor": "second"}),
+        ({}, {}),
+    ],
+)
+async def test_codex_bot_refuses_unconfirmed_permissions_or_mcp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: Frame, inventory: Frame | None
+) -> None:
+    steps = [
+        *_setup(tmp_path),
+        _call(4, "thread/start"),
+        _reply(4, {**_start_result(tmp_path), **override}),
+    ]
+    if inventory is not None:
+        steps.extend([_call(5, "mcpServerStatus/list"), _reply(5, inventory)])
+    spawner = _spawn(monkeypatch, steps, tmp_path)
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: pytest.fail("unexpected thread binding"),
+        emit=lambda _: None,
+        mode="full_access",
+        bot_prompt="Review notes.",
+    )
+    with pytest.raises(StartError, match="permissions" if inventory is None else "MCP"):
+        await driver.open()
+    assert spawner.children[0].released
+
+
 def test_reviewed_edits_are_bounded_by_native_roots_on_every_platform(tmp_path: Path) -> None:
     root = tmp_path / "Project with spaces"
     shared = tmp_path / "共有"
@@ -1598,7 +1768,7 @@ def test_codex_caps_diff_previews_by_utf8_bytes_and_lines() -> None:
         assert len(preview.splitlines()) <= 40
 
 
-@pytest.mark.parametrize("mode", ["default", "acceptEdits", "auto", "plan", "unknown"])
+@pytest.mark.parametrize("mode", ["default", "acceptEdits", "auto", "plan", "unknown", "read_only"])
 def test_driver_refuses_non_codex_permissions(tmp_path: Path, mode: str) -> None:
     with pytest.raises(StartError, match="permissions"):
         CodexDriver(

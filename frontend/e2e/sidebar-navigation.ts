@@ -2,6 +2,7 @@ import type { Locator, Page } from "playwright-core";
 
 /** The same sidebar owns primary destinations in docked and drawer layouts. */
 export async function sidebarNavigation(page: Page) {
+  await page.locator("#launch").waitFor({ state: "detached" });
   // A resize delivers matchMedia changes during rendering. Let that frame commit before
   // deciding whether navigation is docked or needs its drawer.
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));

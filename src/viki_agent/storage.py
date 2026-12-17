@@ -1101,6 +1101,15 @@ _ASSET_FIELDS = (
 )
 
 
+def encode_codex_effort(effort: str | None) -> str:
+    return _CODEX_EFFORT_PREFIX + effort if effort else ""
+
+
+def decode_codex_effort(raw: str) -> str | None:
+    effort = raw.removeprefix(_CODEX_EFFORT_PREFIX)
+    return (effort or None) if effort != raw else None
+
+
 def _error(exc: OSError | sqlite3.Error) -> StateError:
     code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
     if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
@@ -2265,6 +2274,24 @@ class SessionStore:
         with self._connection() as connection:
             return self._get(connection, session_id)
 
+    @staticmethod
+    def _reserved_session(connection: sqlite3.Connection, session_id: str) -> bool:
+        # A Bot reserves its chat id before preparation creates either binding.
+        return (
+            connection.execute(
+                "SELECT 1 FROM bots WHERE chat_session_id=? "
+                "UNION ALL SELECT 1 FROM session_profile_bindings WHERE session_id=? "
+                "UNION ALL SELECT 1 FROM codex_sessions WHERE session_id=? LIMIT 1",
+                (session_id, session_id, session_id),
+            ).fetchone()
+            is not None
+        )
+
+    def reserved_session(self, session_id: str) -> bool:
+        """Whether an unregistered Claude transcript or label must not claim this id."""
+        with self._connection() as connection:
+            return self._reserved_session(connection, session_id)
+
     def create_codex_session(
         self,
         session_id: str,
@@ -2277,7 +2304,9 @@ class SessionStore:
     ) -> CodexSessionRow:
         """Bind the VIKI session before a process can create its native thread."""
         with self._connection(write=True) as connection:
-            if self._get(connection, session_id) is not None:
+            if self._get(connection, session_id) is not None or self._reserved_session(
+                connection, session_id
+            ):
                 raise StateError("conflict")
             root = connection.execute(
                 "SELECT 1 FROM session_roots WHERE session_id=?", (session_id,)
@@ -2294,7 +2323,7 @@ class SessionStore:
                 (
                     session_id,
                     mode,
-                    _CODEX_EFFORT_PREFIX + effort if effort else "",
+                    encode_codex_effort(effort),
                     model,
                 ),
             )
@@ -2314,8 +2343,7 @@ class SessionStore:
         if row is None:
             raise StateError("conflict")
         model, raw_effort = row
-        effort = raw_effort.removeprefix(_CODEX_EFFORT_PREFIX)
-        return model, (effort or None) if effort != raw_effort else None
+        return model, decode_codex_effort(raw_effort)
 
     def save_codex_preferences(
         self, session_id: str, model: str | None, effort: str | None
@@ -2324,7 +2352,7 @@ class SessionStore:
             written = connection.execute(
                 "UPDATE sessions SET model=?, effort=? WHERE session_id=? "
                 "AND EXISTS (SELECT 1 FROM codex_sessions WHERE session_id=?)",
-                (model, _CODEX_EFFORT_PREFIX + effort if effort else "", session_id, session_id),
+                (model, encode_codex_effort(effort), session_id, session_id),
             )
             if written.rowcount != 1:
                 raise StateError("conflict")
@@ -2383,13 +2411,20 @@ class SessionStore:
                 != 1
             ):
                 raise StateError("conflict")
+            # A Codex Bot first has a resumable native source at this exact commit.
+            connection.execute(
+                "UPDATE session_profile_bindings SET native_started=1 "
+                "WHERE session_id=? AND runtime='codex'",
+                (session_id,),
+            )
 
     def session_origin(self, session_id: str) -> Literal["app", "profile"] | None:
         """Return the durable session kind, refusing a missing or stray profile binding."""
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT s.origin,b.session_id FROM sessions s "
+                "SELECT s.origin,b.session_id,b.runtime,c.session_id FROM sessions s "
                 "LEFT JOIN session_profile_bindings b ON b.session_id=s.session_id "
+                "LEFT JOIN codex_sessions c ON c.session_id=s.session_id "
                 "WHERE s.session_id=?",
                 (session_id,),
             ).fetchone()
@@ -2399,7 +2434,9 @@ class SessionStore:
                 ).fetchone():
                     raise StateError("corrupt")
                 return None
-        origin, binding = row
+        origin, binding, runtime, codex = row
+        if binding is not None and ((runtime == "codex") != (codex is not None)):
+            raise StateError("corrupt")
         if origin not in {"app", "profile"} or ((origin == "profile") != (binding is not None)):
             raise StateError("corrupt")
         return origin
@@ -2426,9 +2463,22 @@ class SessionStore:
         self,
         session_id: str,
         changed: Callable[[SessionRecord | None], SessionRecord],
+        *,
+        new_session: bool = False,
     ) -> SessionRecord:
         with self._connection(write=True) as connection:
-            record = changed(self._get(connection, session_id))
+            # A profile can commit after the window's last read. Check the id in the
+            # registration transaction, including when a fork or a draft gets there first.
+            existing = self._get(connection, session_id)
+            if new_session or existing is None:
+                if self._reserved_session(connection, session_id):
+                    raise StateError("conflict")
+            elif connection.execute(
+                "SELECT 1 FROM session_profile_bindings WHERE session_id=? AND runtime='codex'",
+                (session_id,),
+            ).fetchone():
+                raise StateError("conflict")
+            record = changed(existing)
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(session_id) DO UPDATE SET "

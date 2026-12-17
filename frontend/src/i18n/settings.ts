@@ -22,7 +22,7 @@ export const catalog = defineCatalog({
     "settings.page.chat.hint": "Chat defaults and voice",
     "settings.page.providers.hint": "Claude Code, Codex and model connections",
     "settings.page.workspaces.hint": "Your vault and other vaults",
-    "settings.page.bots.hint": "Team instructions and project routing",
+    "settings.page.bots.hint": "Bot agents and project routing",
     "settings.page.persona.hint": "AGENTS.md, CLAUDE.md and Persona",
     "settings.page.privacy.hint": "Previews and paths in diagnostics",
     "settings.page.diagnostics.hint": "App details and troubleshooting",
@@ -34,7 +34,8 @@ export const catalog = defineCatalog({
       "Set up Claude Code or Codex. Use Magpie or direct connections for local and hosted models in Claude Code.",
     "settings.page.workspaces.desc":
       "Your vault holds your notes and is where chats start. Switch to another vault here.",
-    "settings.page.bots.desc": "Team instructions, assigned projects and Bots that need attention.",
+    "settings.page.bots.desc":
+      "Choose Claude Code or Codex, set Bot models and thinking levels, edit team instructions and check assigned projects.",
     "settings.page.persona.desc":
       "Read and edit your vault's AGENTS.md and CLAUDE.md, and choose how the assistant responds in its Persona section.",
     "settings.page.privacy.desc": "Choose whether diagnostics include folder paths.",

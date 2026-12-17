@@ -143,6 +143,32 @@ export function ProfileSessionReview({
     );
   const preview = result.preview;
   if (!preview) return null;
+  if (preview.runtime === "codex") {
+    return (
+      <details className="profile-session-review" open={preview.launchable ? undefined : true}>
+        <summary>
+          {preview.identity?.name ?? "Bot"} · revision {preview.profile_revision} · Codex
+        </summary>
+        <p>
+          Model: {preview.prefs.model ?? "Codex default"}. Thinking level:{" "}
+          {preview.prefs.effort === "default" ? "Model default" : preview.prefs.effort}.
+        </p>
+        <p>
+          Codex uses this Bot’s saved instructions and team list. Full access lets it edit files,
+          run commands and use the network without asking. Claude Code connections and MCP servers
+          stay off.
+        </p>
+        {!preview.launchable && (
+          <p role="alert">
+            This Bot chat cannot start. Check the Bot and its vault, then start a new chat.
+          </p>
+        )}
+        <button type="button" onClick={() => setRefresh((value) => value + 1)}>
+          Refresh review
+        </button>
+      </details>
+    );
+  }
   const name = preview.fields.find((field) => field.field === "identity.name")?.effective_value;
   return (
     <details className="profile-session-review" open={preview.launchable ? undefined : true}>

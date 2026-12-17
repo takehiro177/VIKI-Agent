@@ -20,7 +20,7 @@ interface Props {
   status: string;
   titleOf(id: string): string;
   worktrees: ReadonlyMap<string, CardWorktree>;
-  projects: Pick<BotHomeWork, "refreshRoots" | "nudge" | "askPulls" | "pulls"> | null;
+  projects: Pick<BotHomeWork, "refreshRoots" | "nudge" | "askPulls" | "pulls" | "taskCopy"> | null;
   usage: BotUsageApi | undefined;
   cue: string;
   changes: number;
@@ -94,6 +94,7 @@ export function BotWork({
     active: !!bot && !!projects,
     projectIds: ids,
     openIds: open,
+    taskCopy: projects?.taskCopy,
     cue,
     rootsKey: changes,
     pulls: projects?.pulls,

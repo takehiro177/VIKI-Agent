@@ -109,7 +109,7 @@ from viki_agent.profiles.profile_capabilities import steer_supported
 from viki_agent.protection import ProtectionError
 from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MODEL_UNSPECIFIED, AppState, Prefs
-from viki_agent.storage import CodexSessionRow, StateError
+from viki_agent.storage import CodexSessionRow, StateError, decode_codex_effort
 from viki_agent.turn_input import (
     MAX_TEXT_BYTES,
     Attachment,
@@ -768,6 +768,9 @@ class SessionActor:
             changes = asdict(source)
         if model is not None:
             changes["model"] = model
+        if self._agent_cli:
+            # A new ordinary window chat must still own this id when it registers.
+            changes["new_session"] = True
         if expected_model is MODEL_UNSPECIFIED:
             self._state.remember(self.session_id, **changes)
         else:
@@ -848,7 +851,15 @@ class SessionActor:
         configuration = self._configuration_revision
         try:
             self.register()
-            prefs = self._state.launch_prefs(self.session_id)
+            if self._profile and self.provider == "codex":
+                # The profile guard checks the exact stored effort, including its Codex tag.
+                # Claude preference validation would substitute the user's defaults.
+                stored = await asyncio.to_thread(self._state.store.get, self.session_id)
+                if stored is None:
+                    raise StateError("conflict")
+                prefs = Prefs(self.codex_mode, stored["effort"], stored["model"])
+            else:
+                prefs = self._state.launch_prefs(self.session_id)
         except StateError as exc:
             self.report_state_error(exc)
             return False
@@ -939,7 +950,9 @@ class SessionActor:
                     bot_memory = await self._bot_memory_resolver(self.session_id)
                     if self._interrupt_revision != interrupt_revision:
                         return False
-                if bot_memory is not None and self._bot_prompt_resolver is not None:
+                if (
+                    bot_memory is not None or self.provider == "codex"
+                ) and self._bot_prompt_resolver is not None:
                     bot_prompt = await self._bot_prompt_resolver(self.session_id)
                     if self._interrupt_revision != interrupt_revision:
                         return False
@@ -1304,8 +1317,10 @@ class SessionActor:
             return steer_turn is None or (self.busy and self._turn_id == steer_turn)
 
         def may_steer() -> bool:
-            return not self._profile or (
-                self.started is not None and steer_supported(self.started.cli_version)
+            return (
+                not self._profile
+                or self.provider == "codex"
+                or (self.started is not None and steer_supported(self.started.cli_version))
             )
 
         async with self._lock:
@@ -1709,6 +1724,8 @@ class SessionActor:
         """Commit the next Codex turn's choices before changing a live driver."""
         async with self._lock:
             self._guard(expected_generation, current)
+            if self._profile:
+                return "profile_locked"
             driver = self._driver
             native = driver if isinstance(driver, CodexDriver) and driver.alive else None
             models = native.models if native is not None else await read_models()
@@ -2471,26 +2488,53 @@ class SessionManager:
         folders: FolderResolver | None = None,
         mode: str = DEFAULT_CODEX_MODE,
         resolve_scope: Callable[[str], Awaitable[CodexScope]] | None = None,
+        profile: bool = False,
     ) -> SessionActor:
         """Attach a committed Codex binding with its own admitted root and driver."""
         session_id = binding["session_id"]
         actor = self._actors.get(session_id)
         if actor is not None:
-            if actor.provider != "codex":
+            if actor.provider != "codex" or actor._profile != profile:
                 raise StateError("conflict")
             return actor
 
-        def make_driver(
-            launch: Launch, _prefs: Prefs, emit: Callable[[Event], None]
-        ) -> AgentDriver:
+        # The actor lock serializes starts and preference changes. Prepare fresh inputs
+        # off the event loop before checking roots, so a brief SQLite lock can clear
+        # without an await between admission and attaching the driver.
+        pending: tuple[str | None, str | None, str | None] | None = None
+
+        def read_launch() -> tuple[str | None, str | None, str | None]:
             record = self._state.store.codex_session(session_id)
-            if record is None or launch.cwd is None:
+            if record is None:
                 raise StartError("bad_request", "This Codex chat is unavailable.")
+            if profile:
+                # The driver must use the same snapshot that passed the profile guard.
+                return record["thread_id"], None, None
+            return record["thread_id"], *self._state.store.codex_preferences(session_id)
+
+        async def prepare_launch(target: str) -> Path | None:
+            nonlocal pending
+            pending = await asyncio.to_thread(read_launch)
+            return await root(target)
+
+        def make_driver(launch: Launch, prefs: Prefs, emit: Callable[[Event], None]) -> AgentDriver:
+            nonlocal pending
+            if pending is None or launch.cwd is None:
+                raise StartError("bad_request", "This Codex chat is unavailable.")
+            thread_id, model, effort = pending
+            pending = None
             cwd = launch.cwd
             cli = find_codex_cli()
             if cli is None:
                 raise StartError("bad_request", "Install Codex CLI and check Settings › Providers.")
-            model, effort = self._state.store.codex_preferences(session_id)
+            if profile:
+                if (
+                    not launch.append_system_prompt
+                    or codex_actor.codex_mode not in CODEX_MODES
+                    or prefs.mode != codex_actor.codex_mode
+                ):
+                    raise StartError("bad_request", "This Bot's Codex settings are unavailable.")
+                model, effort = prefs.model, decode_codex_effort(prefs.effort)
             pinned: CodexScope | None = None
 
             async def check_roots() -> tuple[Path, ...]:
@@ -2519,10 +2563,11 @@ class SessionManager:
                 home=home,
                 model=model,
                 effort=effort,
-                thread_id=record["thread_id"],
+                thread_id=thread_id,
                 save_thread=save_thread,
                 emit=emit,
                 mode=codex_actor.codex_mode,
+                **({"bot_prompt": launch.append_system_prompt} if profile else {}),
                 additional_roots=launch.add_dirs,
                 check_roots=check_roots,
             )
@@ -2542,7 +2587,7 @@ class SessionManager:
             admit=lambda actor: actor.live or len(self.live()) < self._max_live(),
             max_live=lambda: self._max_live(),
             holder=self._find_holder,
-            root_resolver=root,
+            root_resolver=prepare_launch,
             folder_resolver=folders,
             root_context=check_root,
             excerpt_vault=self._excerpt_vault,
@@ -2550,6 +2595,10 @@ class SessionManager:
             provider="codex",
             codex_history_thread=binding["thread_id"],
             codex_mode=mode,
+            profile=profile,
+            launch_guard=self._guard_profile if profile else None,
+            initialized=self._initialized_profile if profile else None,
+            bot_prompt_resolver=self._resolve_bot_prompt if profile else None,
         )
         codex_actor._observer = self._observer
         self._actors[session_id] = codex_actor
@@ -2617,6 +2666,7 @@ class SessionManager:
                 isinstance(exc, StateError)
                 and exc.code
                 in (
+                    "conflict",
                     "model_defaults_unavailable",
                     "model_choice_required",
                     "model_preview_changed",

@@ -149,6 +149,17 @@ describe("profile launch API", () => {
     expect(parseProfilePreview(blocked, 422)).toEqual(blocked);
     expect(parseProfilePreview(blocked, 200)).toBeNull();
   });
+  it("counts Codex effort in Unicode code points and keeps the Claude limit", () => {
+    const at = (effort: string, runtime = "codex") => ({
+      ...prepared,
+      runtime,
+      prefs: { ...prepared.prefs, effort },
+    });
+    const limit = at("é".repeat(128));
+    expect(parseProfilePreview(limit, 200)).toEqual(limit);
+    expect(parseProfilePreview(at("x".repeat(129)), 200)).toBeNull();
+    expect(parseProfilePreview(at("x".repeat(17), "claude"), 200)).toBeNull();
+  });
   it("bounds the prepared prefs model at 4096 bytes", () => {
     const at = (model: string) => ({ ...prepared, prefs: { ...prepared.prefs, model } });
     expect(parseProfilePreview(at("m".repeat(4096)), 200)).toEqual(at("m".repeat(4096)));

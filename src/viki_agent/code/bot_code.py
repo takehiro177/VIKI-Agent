@@ -29,7 +29,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from viki_agent.code import roots_api
 from viki_agent.code.code_api import GIT_SETTINGS_CHANGED
@@ -127,11 +127,17 @@ _NOT_MADE = {
 }
 
 
+class _TaskSessions(TypedDict):
+    vault_id: str
+    session_ids: list[str]
+
+
 class BotCopyDescription(TypedDict):
     kind: Literal["session", "task", "thread"]
     bot_name: str | None
     title: str | None
     released: bool
+    tasks: NotRequired[_TaskSessions]
 
 
 @dataclass(frozen=True)
@@ -616,6 +622,19 @@ class BotCode:
                     thread_ids,
                 )
             }
+            # The task that owns a copy and the other runs that reach it can be different
+            # Bots' sessions. Use the same link date as card_copy_for_session: a previous
+            # check on a card since reopened must not acquire the new copy's PR. Bound the
+            # worktree list's extra payload to 4096 run ids plus each copy's own session.
+            runs: dict[str, list[str]] = {}
+            for tree, session in connection.execute(
+                "SELECT l.worktree_id,r.session_id FROM worktree_cards l "
+                "JOIN card_runs r ON r.workspace_id=l.vault_id AND r.card_key=l.card_key "
+                f"WHERE l.worktree_id IN ({','.join('?' * len(copies))}) AND {_CARD_RUN_REACHES} "
+                "ORDER BY r.started_at DESC,r.session_id LIMIT 4096",
+                tuple(copies),
+            ):
+                runs.setdefault(tree, []).append(session)
         names = {bot_id: self._bot_name(profile_id) for bot_id, (profile_id, _, _) in bots.items()}
         titles = self._thread_titles(thread_vaults)
         described: dict[str, BotCopyDescription] = {}
@@ -630,12 +649,19 @@ class BotCode:
                     released=released,
                 )
             elif (bot := bots.get(copy["bot_id"])) is not None and copy["session_id"] is not None:
-                described[worktree_id] = BotCopyDescription(
+                description = BotCopyDescription(
                     kind="session" if bot[2] == copy["session_id"] else "task",
                     bot_name=name,
                     title=self._chat_title(bot[1], copy["session_id"]),
                     released=released,
                 )
+                if not released and description["kind"] == "task":
+                    sessions = dict.fromkeys([copy["session_id"], *runs.get(worktree_id, [])])
+                    description["tasks"] = {
+                        "vault_id": bot[1],
+                        "session_ids": [sid for sid in sessions if _canonical_uuid(sid)],
+                    }
+                described[worktree_id] = description
         return described
 
     def _bot_name(self, profile_id: str) -> str | None:

@@ -200,6 +200,29 @@ test.each(BOT_KINDS)("a %s bot_copy keeps exactly its four fields", async (kind)
   expect("bot_copy" in (answer.worktrees[1] ?? {})).toBe(false);
 });
 
+test("a bound task copy carries only the vault and validated task session ids", async () => {
+  const read = (tasks: unknown) =>
+    createRootsApi(
+      "t",
+      reply({
+        worktrees: [
+          tree({
+            bot_copy: { kind: "task", bot_name: "Ada", title: null, released: false, tasks },
+          }),
+        ],
+        truncated: false,
+      }),
+    ).worktrees();
+  const tasks = { vault_id: W, session_ids: [S, U] };
+  expect((await read({ ...tasks, extra: "ignored" })).worktrees[0]?.bot_copy?.tasks).toEqual(tasks);
+  for (const invalid of [
+    { ...tasks, vault_id: "bad" },
+    { ...tasks, session_ids: [S, S] },
+    { ...tasks, session_ids: ["bad"] },
+  ])
+    expect(await code(read(invalid))).toBe("unavailable");
+});
+
 test("a bot_copy keeps null names as unknown, not as a label", async () => {
   const bot_copy = { kind: "session", bot_name: null, title: null, released: true };
   const rows = [tree({ bot_copy })];

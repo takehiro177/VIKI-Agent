@@ -536,7 +536,7 @@ def existing_session_source(
             profile_launch.reopenable(session_id, exists)
         except ProfileError:
             raise SessionTargetUnavailable from None
-    elif not exists:
+    elif not exists or (origin is None and store.reserved_session(session_id)):
         raise SessionTargetUnavailable
     if store.session_origin(session_id) != origin or catalog.exists(session_id) != exists:
         raise SessionTargetUnavailable
@@ -1414,6 +1414,31 @@ def create_app(
             guard_profile, observe_profile_catalog, initialized=initialized_profile
         )
 
+    def attach_profile(
+        session_id: str, exists: bool, provider: events.AgentProvider | None = None
+    ) -> SessionActor:
+        held = manager.get(session_id)
+        if held is not None:
+            if (
+                not held._profile
+                or held.history_source != session_id
+                or (provider is not None and provider != held.provider)
+            ):
+                raise SessionTargetUnavailable
+            return held
+        # Also cover a concurrent Bot preparation after the socket's initial binding read.
+        binding = manager.app_state.store.codex_session(session_id)
+        runtime = "codex" if binding is not None else "claude"
+        if provider is not None and provider != runtime:
+            raise SessionTargetUnavailable
+        if binding is not None:
+            return _attach_codex(binding)
+        return (
+            manager.open(session_id, profile=True)
+            if exists
+            else manager.attach_prepared(session_id, profile=True)
+        )
+
     async def prepare_profile(
         profile_id: str,
         raw: dict[str, Any],
@@ -1444,11 +1469,10 @@ def create_app(
             await asyncio.to_thread(profile_launch.reopenable, session_id, exists)
             if admitted is not None and not admitted():
                 raise BotError("app_closing")
-            actor = manager.get(session_id) or (
-                manager.open(session_id, profile=True)
-                if exists
-                else manager.attach_prepared(session_id, profile=True)
-            )
+            try:
+                actor = attach_profile(session_id, exists, result["runtime"])
+            except SessionTargetUnavailable:
+                raise ProfileError("provider_unavailable") from None
             result["generation"] = actor.generation
         return result
 
@@ -1614,11 +1638,10 @@ def create_app(
             raise BotError("transcript_missing")
         if actor is not None and (not actor._profile or actor.history_source != session_id):
             raise BotError("session_exists")
-        actor = actor or (
-            manager.open(session_id, profile=True)
-            if exists
-            else manager.attach_prepared(session_id, profile=True)
-        )
+        try:
+            actor = attach_profile(session_id, exists, preview["runtime"])
+        except SessionTargetUnavailable:
+            raise BotError("provider_unavailable") from None
         preview["generation"] = actor.generation
         return preview
 
@@ -1953,8 +1976,14 @@ def create_app(
         # Old Claude-style modes and grants don't imply consent to unrestricted execution.
         mode = prefs["mode"] if prefs["mode"] in CODEX_MODES else "ask"
 
+        profile = manager.app_state.store.session_origin(binding["session_id"]) == "profile"
+        if profile and (
+            profile_launch is None or binding["rooted"] or prefs["mode"] not in CODEX_MODES
+        ):
+            raise SessionTargetUnavailable
+
         async def folders(session_id: str) -> tuple[Path, ...]:
-            if session_roots is None:
+            if profile or session_roots is None:
                 return ()
             return await session_roots.codex_folders(session_id)
 
@@ -2091,7 +2120,7 @@ def create_app(
                 # A project shares its registered root and, when admitted by ProjectService,
                 # its work-home folder. Pin ready checkouts inside it without adding any
                 # folder to the launch. A replacement invalidates a pending review.
-                selected = settings.workspace_ids() if settings is not None else ()
+                selected = settings.workspace_ids() if settings is not None and not profile else ()
                 homes: list[tuple[Workspace, Path]] = []
                 for workspace_id in selected:
                     project = workspace_service.get(workspace_id, kind="code")
@@ -2124,6 +2153,13 @@ def create_app(
                             pins.append((tree_id, tree["workspace_id"], tree["state"], str(path)))
             if admitted != [cwd, *extra]:
                 raise StartError("bad_request", "This Codex chat's trusted folders have changed.")
+            if profile:
+                assert profile_launch is not None
+                try:
+                    owner = profile_launch.codex_bot_owner(session_id, registered.workspace_id)
+                except ProfileError, ProtectionError:
+                    raise StartError("bad_request", "This Codex Bot is unavailable.") from None
+                pins.append((owner,))
             return CodexScope(
                 cwd,
                 extra,
@@ -2155,6 +2191,7 @@ def create_app(
             folders=folders,
             mode=mode,
             resolve_scope=resolve_scope,
+            profile=profile,
         )
 
     async def _actor_for(
@@ -2195,32 +2232,38 @@ def create_app(
                 # An ordinary open may have admitted a held actor during the source read.
                 actor = manager.get(session_id)
                 if actor is not None:
-                    return actor
+                    return check_provider(actor)
                 raise
-            actor = manager.get(session_id)
-            if actor is not None:
-                return actor
             # The worker made the complete source proof; no await separates this held-actor
             # recheck from allocation, and neither attachment starts a provider.
-            return (
-                manager.open(session_id, profile=profile, agent_cli=True)
-                if exists
-                else manager.attach_prepared(session_id, profile=True)
-            )
+            if profile:
+                return attach_profile(session_id, exists, provider)
+            actor = manager.get(session_id)
+            if actor is not None:
+                return check_provider(actor)
+            return manager.open(session_id, profile=False, agent_cli=True)
         exists = await asyncio.to_thread(catalog.exists, session_id)
-        origin = await asyncio.to_thread(manager.app_state.store.session_origin, session_id)
         # An id with any label row (pinned, titled, archived, or an all-default row left by an
         # unpin) whose transcript is gone is a missing source, not a new chat: starting a fresh
         # process under it would fabricate a conversation the label never described. Read before
         # the re-check below, so no await separates that re-check from manager.create().
         labelled = (
             not exists
-            and origin != "profile"
             and await asyncio.to_thread(
                 manager.app_state.store.get_session_metadata, scope, session_id
             )
             is not None
         )
+        # Preparation commits a profile and its label together. Read the origin last so a
+        # newly committed Bot label cannot be mistaken for a missing Claude transcript.
+        origin = await asyncio.to_thread(manager.app_state.store.session_origin, session_id)
+        # A resume has no registration write to catch an id reserved by an unprepared Bot.
+        if (
+            origin is None
+            and (exists or labelled)
+            and await asyncio.to_thread(manager.app_state.store.reserved_session, session_id)
+        ):
+            raise SessionTargetUnavailable
         # Re-check: another command for the same new session id can have run manager.create()
         # while this one was awaiting catalog.exists() (dispatch runs each message as its own
         # task). manager.create() is not idempotent, so without this check two commands for one
@@ -2228,6 +2271,14 @@ def create_app(
         actor = manager.get(session_id)
         if actor is not None:
             return check_provider(actor)
+        if origin == "profile":
+            if profile_launch is None:
+                raise StateError("corrupt")
+            try:
+                await asyncio.to_thread(profile_launch.reopenable, session_id, exists)
+            except ProfileError:
+                raise StateError("corrupt") from None
+            return attach_profile(session_id, exists, provider)
         if provider == "codex":
             if exists or origin is not None or labelled:
                 raise SessionTargetUnavailable
@@ -2244,20 +2295,8 @@ def create_app(
                 mode=mode,
             )
             return _attach_codex(binding)
-        if origin == "profile":
-            if profile_launch is None:
-                raise StateError("corrupt")
-            try:
-                await asyncio.to_thread(profile_launch.reopenable, session_id, exists)
-            except ProfileError:
-                raise StateError("corrupt") from None
-            actor = manager.get(session_id)
-            if actor is not None:
-                return actor
         if exists:
-            return manager.open(session_id, profile=origin == "profile", agent_cli=True)
-        if origin == "profile":
-            return manager.attach_prepared(session_id, profile=True)
+            return manager.open(session_id, profile=False, agent_cli=True)
         if labelled:
             # A resume actor that never starts here: its history answers transcript_missing,
             # and a send reaches the CLI's own "no conversation found".
@@ -2414,8 +2453,11 @@ def create_app(
                     return
                 raise
             except StateError as exc:
+                if exc.code == "conflict":
+                    refuse("unavailable")
+                    return
                 if msg.get("provider") == "codex":
-                    refuse("unavailable" if exc.code == "conflict" else "storage_unavailable")
+                    refuse("storage_unavailable")
                     return
                 if expected_model is not MODEL_UNSPECIFIED:
                     refuse("model_review_required")
@@ -2425,6 +2467,9 @@ def create_app(
                     return
                 actor = manager.get(sid)
                 if actor is None:
+                    return
+                if msg.get("provider") not in (None, actor.provider):
+                    refuse("unavailable")
                     return
                 actor.report_state_error(exc)
             except Exception:
@@ -2621,10 +2666,8 @@ def create_app(
                 return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
             if kind == "session.fork":
                 exists = await asyncio.to_thread(catalog.exists, msg["fork_id"])
-                if (
-                    workspaces is not None
-                    and await run_sync(manager.app_state.store.codex_session, msg["fork_id"])
-                    is not None
+                if workspaces is not None and await run_sync(
+                    manager.app_state.store.reserved_session, msg["fork_id"]
                 ):
                     return receipt(msg, "rejected", "conflict")
                 origin = await asyncio.to_thread(manager.app_state.store.session_origin, sid)
@@ -3837,7 +3880,7 @@ def create_app(
                     card_launches = profile_launch
 
                     def launch_code(bot_id: str) -> str | None:
-                        refusal = card_launches.launch_check(bot_id)
+                        refusal = card_launches.launch_check(bot_id, card=True)
                         return None if refusal is None else refusal["code"]
 
                     card_line.bind_launch(launch_code)

@@ -25,7 +25,12 @@ function appProps(node: ReactNode): { viki: Viki; rest: Rest } {
 }
 
 async function loadDocument() {
-  await import("./main");
+  const { mountApp } = await import("./main");
+  const root = document.getElementById("root");
+  if (!root) throw new Error("missing fixture root");
+  mountApp(root, vi.fn(), vi.fn(), (error) => {
+    throw error;
+  });
   const app = appProps(bootstrap.render.mock.calls.at(-1)?.[0]);
   clients.push(app.viki);
   sockets.at(-1)?.open();

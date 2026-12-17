@@ -5,7 +5,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import { appUrl, launchEdge, openApp, send } from "../../harness";
+import { blankProfileDocument } from "../../../src/clients/profiles/profileApi";
+import { appUrl, launchEdge, openApp, send, TEST_TOKEN } from "../../harness";
 import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 
@@ -28,6 +29,70 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await server?.stop();
+});
+
+test("a Codex Bot starts with Full access and keeps its chat permission on reload", async () => {
+  const profile = blankProfileDocument();
+  profile.identity.name = "Linden";
+  profile.instructions = "Summarize findings.";
+  const profileId = crypto.randomUUID();
+  const saved = await fetch(`${server.origin}/api/v2/profiles`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${TEST_TOKEN}`,
+      origin: server.origin,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      profile_id: profileId,
+      command_id: crypto.randomUUID(),
+      document: profile,
+    }),
+  });
+  expect(saved.ok).toBe(true);
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  try {
+    await navigateSidebar(page, "Bots");
+    await page.getByRole("button", { name: "New Bot", exact: true }).click();
+    const create = page.getByRole("region", { name: "New Bot", exact: true });
+    await create.getByRole("combobox", { name: "Profile", exact: true }).selectOption(profileId);
+    await create.getByRole("button", { name: "Create Bot", exact: true }).click();
+    await page.getByRole("heading", { name: "Linden", exact: true }).waitFor();
+    await page.keyboard.press("ControlOrMeta+Comma");
+    await page.locator("#settings-tab-bots").click();
+    const agent = page.getByRole("combobox", { name: "Agent for Linden" });
+    await agent.selectOption("codex");
+    await expect.poll(() => agent.inputValue()).toBe("codex");
+    await page
+      .locator("section.rail-bots")
+      .getByRole("button", { name: "Open Linden", exact: true })
+      .click();
+    const mode = (name: string) => page.getByRole("button", { name: `Mode: ${name}. Change mode` });
+    const change = async (from: string, to: string) => {
+      await mode(from).click();
+      await page.getByRole("menu").getByText(to, { exact: true }).click();
+      await mode(to).waitFor();
+    };
+    const reply = (text: string) => page.locator(".reply .md").filter({ hasText: text });
+    await page.locator(".bot-mode").filter({ hasText: "Codex" }).waitFor();
+    await mode("Full access").waitFor();
+    await send(page, "Read this folder");
+    await reply("Codex used full_access.").waitFor();
+    expect(await page.locator('.model-chip[aria-haspopup="menu"]').count()).toBe(0);
+    expect(await page.getByRole("button", { name: "MCP servers", exact: true }).count()).toBe(0);
+    await change("Full access", "Ask for approval");
+    await page.reload();
+    await page.locator(".bot-mode").waitFor();
+    await mode("Ask for approval").waitFor();
+    await reply("Codex used full_access.").waitFor();
+    await send(page, "Continue");
+    await reply("Codex used ask.").waitFor();
+    await change("Ask for approval", "Approve for me");
+    await send(page, "Continue again");
+    await reply("Codex used auto_review.").waitFor();
+  } finally {
+    await page.close();
+  }
 });
 
 test("New session keeps unsent tabs and sends the first turn with the chosen model and effort", async () => {

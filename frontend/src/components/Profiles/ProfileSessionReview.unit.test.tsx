@@ -442,3 +442,19 @@ it.each([
   expect(alert).not.toContain(code);
   expect(alert).not.toContain("start a new draft from the profile in Agents");
 });
+
+it("explains Full access and keeps Claude Code controls out of a Codex Bot review", async () => {
+  const bot = preview("b", "Agent", {
+    runtime: "codex",
+    launchable: true,
+    blockers: [],
+    warnings: [],
+  });
+  render(<ProfileSessionReview api={api(vi.fn().mockResolvedValue(bot))} sessionId="b" />);
+  expect(
+    await screen.findByText(
+      /Full access lets it edit files, run commands and use the network without asking/,
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/system prompt/)).toBeNull();
+});

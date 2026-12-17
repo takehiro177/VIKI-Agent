@@ -104,6 +104,20 @@ async function open(
     let subscribed = "";
     socket.onMessage((raw) => {
       const message = JSON.parse(String(raw));
+      if (message.type === "auth") {
+        socket.send(
+          JSON.stringify({
+            v: 2,
+            type: "vault.sessions",
+            session_id: "",
+            generation: GENERATION,
+            request_id: "",
+            seq: 1,
+            data: { live: [], others: [] },
+          }),
+        );
+        return;
+      }
       if (
         compareModes &&
         message.type === "session.set_mode" &&

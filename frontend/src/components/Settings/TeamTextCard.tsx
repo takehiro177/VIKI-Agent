@@ -23,9 +23,10 @@ export interface TeamTextCardProps {
   profileApi: Pick<ProfileApi, "get" | "revise">;
   /** Without it there is no Compare button. */
   onOpenProfile?(profileId: string): void;
+  onUpdated?(): void;
 }
 
-export function TeamTextCard({ bots, profileApi, onOpenProfile }: TeamTextCardProps) {
+export function TeamTextCard({ bots, profileApi, onOpenProfile, onUpdated }: TeamTextCardProps) {
   const [rows, setRows] = useState<readonly Row[] | null>(null);
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
   const [notes, setNotes] = useState<readonly string[]>([]);
@@ -96,7 +97,8 @@ export function TeamTextCard({ bots, profileApi, onOpenProfile }: TeamTextCardPr
         }
       }
       setNotes([...said, tf("settings.bots.team_text_done", { count: saved })]);
-      setReload((n) => n + 1);
+      if (onUpdated) onUpdated();
+      else setReload((n) => n + 1);
     } finally {
       working.current = false;
     }
