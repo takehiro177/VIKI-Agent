@@ -127,7 +127,6 @@ export const catalog = defineCatalog({
     "settings.key.workbench_code_font_size.desc":
       "Text size of code files and the editor in Projects, in pixels.",
     "settings.key.workbench_line_wrap.label": "Wrap long lines in code files",
-    "settings.key.workbench_line_wrap.desc": "Long lines wrap instead of scrolling sideways.",
     "settings.key.workbench_worktree_cleanup.label": "Clean up idle worktrees",
     "settings.key.workbench_worktree_cleanup.desc":
       "Archive and remove the worktrees VIKI made once they sit idle: 24 hours for auto-named ones, 72 hours for ones you named. Restore archives from the Worktrees tab for 30 days. Copies in use by a Bot chat are kept, and copies of deleted chats are removed, or archived when they hold changes, even with this off. A copy VIKI Agent can't safely clean up stays in the Worktrees tab, marked Released.",
@@ -265,8 +264,6 @@ export const catalog = defineCatalog({
     "settings.key.privacy_hide_previews.desc":
       "Hide the previews of CLAUDE.md and AGENTS.md in a vault's Details.",
     "settings.key.privacy_diagnostics_include_paths.label": "Include folder paths in diagnostics",
-    "settings.key.privacy_diagnostics_include_paths.desc":
-      "Include folder paths in the diagnostics document and its exports.",
 
     "settings.persona.intro":
       "Persona is one section of AGENTS.md, between its two viki:persona marker lines. It sets the assistant's name, how it addresses you, its tone, reply language, guidance in chats and Do and Don't lists. {vault}'s instruction files are shown in full below.",

@@ -9,7 +9,6 @@ export const catalog = defineCatalog({
     "work_tab.pr.more": "+{count} more",
     "work_tab.pr.open": "Open on GitHub",
     "work_tab.checkout": "Project and checkout",
-    "work_tab.checkout.detail": "Inspect a checkout without moving the chat.",
     "work_tab.branch": "Branch · {branch}",
     "work_tab.changes.clean": "No file changes.",
     "work_tab.changes.diff": "Open file and diff",

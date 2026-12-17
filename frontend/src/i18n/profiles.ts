@@ -7,7 +7,6 @@ export const catalog = defineCatalog({
     "profiles.model.appDefault": "App default",
     "profiles.model.claudeDefault": "Claude Code's default",
     "profiles.model.saved": "Saved value",
-    "profiles.model.help": "Choose a model from Claude Code's available models.",
     "profiles.model.empty": "No Claude Code models are available.",
     "profiles.model.loading": "Loading Claude Code models…",
     "profiles.model.failed": "Claude Code models could not be loaded.",
@@ -71,11 +70,6 @@ export const catalog = defineCatalog({
     "profiles.field.vaults": "Vaults",
     "profiles.field.mcp": "MCP servers",
     "profiles.field.instructions": "Instructions",
-    "profiles.hint.model": "Uses Claude Code's available models.",
-    "profiles.hint.effort": "Choose how much reasoning Claude Code uses.",
-    "profiles.hint.permission": "Choose whether Claude Code plans before acting.",
-    "profiles.hint.vaults": "Choose which registered vaults this profile may use.",
-    "profiles.hint.instructions": "Give this profile its role and working guidance.",
     "profiles.field.permission": "Permission mode",
     "profiles.runtime.runsOn": "Runs on",
     "profiles.runtime.claudeCode": "Claude Code",
@@ -112,7 +106,7 @@ export const catalog = defineCatalog({
       "Available capabilities changed. Reload the profile and try again.",
     "profiles.chat.launch_changed": "The launch details changed. Reload the profile and try again.",
     "profiles.chat.auto_off":
-      "Bots work on their own is off for this card's project or vault, so this auto-mode chat can't continue. Turn it back on in the project's Settings or in Settings › Vault, or start the card again.",
+      "Bots work on their own is off for this card's project or vault, so this auto-mode chat can't continue. Turn it back on in the project's Settings, or start the card again.",
     "profiles.chat.unavailable": "The Bot chat is unavailable. Try again.",
     "profiles.chat.app_closing": "VIKI Agent is closing. Try again after it restarts.",
     "profiles.chat.provider_unavailable":

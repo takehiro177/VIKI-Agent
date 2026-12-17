@@ -169,7 +169,6 @@ export const catalog = defineCatalog({
       "VIKI Agent can save 20 threads, with 200 messages each. Remove a thread to make room.",
     "bots.threads": "Task threads",
     "bots.threads.new": "New task thread",
-    "bots.threads.help": "Start a focused task with this Bot. Its main chat stays available.",
     "bots.threads.context":
       "A new thread uses the current profile and agent without copying other chats.",
     "bots.threads.empty": "No other chats with this profile in this vault yet.",
@@ -244,11 +243,7 @@ export const catalog = defineCatalog({
     "bots.home.title": "Choose a Bot for the work",
     "bots.home.body":
       "Keep ongoing work in a Bot's main chat. Start a task thread for a separate topic. Chief can route work through Kanban when its skills are installed.",
-    "bots.home.context":
-      "Opening Bots does not send a message. Pick one specialist to keep the conversation focused.",
     "bots.config": "Bot settings",
-    "bots.agents.help":
-      "Bots own conversations and routines. Profiles configure them; subagents and skills support their work.",
     "bots.subagents": "Subagents",
     "bots.subagents.tab": "Subagents & skills",
     "bots.config.help":

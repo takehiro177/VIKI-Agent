@@ -1556,10 +1556,7 @@ export function ProfilesView({
                 </fieldset>
                 <fieldset disabled={mutating || Boolean(definition?.archived)}>
                   <legend>{t("profiles.instructions")}</legend>
-                  <Field
-                    label={t("profiles.field.instructions")}
-                    hint={t("profiles.hint.instructions")}
-                  >
+                  <Field label={t("profiles.field.instructions")}>
                     {(control) => (
                       <textarea
                         {...control}
@@ -1626,7 +1623,7 @@ export function ProfilesView({
                         })
                       }
                     />
-                    <Field label={t("profiles.field.effort")} hint={t("profiles.hint.effort")}>
+                    <Field label={t("profiles.field.effort")}>
                       {(control) => (
                         <select
                           {...control}
@@ -1646,10 +1643,7 @@ export function ProfilesView({
                         </select>
                       )}
                     </Field>
-                    <Field
-                      label={t("profiles.field.permission")}
-                      hint={t("profiles.hint.permission")}
-                    >
+                    <Field label={t("profiles.field.permission")}>
                       {(control) => (
                         <select
                           {...control}
@@ -1680,7 +1674,7 @@ export function ProfilesView({
                 )}
                 <fieldset disabled={mutating || Boolean(definition?.archived)}>
                   <legend>{t("profiles.whatItCanUse")}</legend>
-                  <Field label={t("profiles.field.vaults")} hint={t("profiles.hint.vaults")} group>
+                  <Field label={t("profiles.field.vaults")} group>
                     {(control) => (
                       <fieldset {...control}>
                         {document.workspace.allowed_workspace_ids.length === 0 ? (

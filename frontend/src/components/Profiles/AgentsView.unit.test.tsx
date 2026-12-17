@@ -105,7 +105,7 @@ it("focuses the heading on mount", () => {
   expect(screen.getByRole("heading", { name: "Agents" })).toBe(document.activeElement);
 });
 
-it("holds the title, intro and actions in one page head", () => {
+it("holds the title and actions in one page head", () => {
   const { container } = render(
     <AgentsView
       section="native"
@@ -120,7 +120,7 @@ it("holds the title, intro and actions in one page head", () => {
   );
   const head = container.querySelector("header.page-head");
   expect(head?.querySelector("h1.page-title")?.textContent).toBe("Agents");
-  expect(head?.querySelector("p.page-intro")?.textContent).not.toBe("");
+  expect(head?.querySelector("p.page-intro")).toBeNull();
   const actions = head?.querySelector("div.page-actions");
   expect(
     Array.from(actions?.querySelectorAll("button") ?? []).map((button) => button.className),

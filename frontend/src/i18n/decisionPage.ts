@@ -4,8 +4,6 @@ import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({
   en: {
-    "decision_page.intro":
-      "Set up proactive VIKI: what it notices, how it tells you, and what work it may start for you.",
     "decision_page.read_only": "Settings aren't ready to change right now.",
     "decision_page.group.notices": "What VIKI notices",
     "decision_page.group.decides": "How VIKI decides",

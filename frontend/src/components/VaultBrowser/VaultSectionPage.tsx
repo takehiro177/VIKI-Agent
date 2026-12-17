@@ -43,17 +43,14 @@ const PAGE_SIZE = 32;
 const COVERED_SECTIONS = {
   knowledge: {
     label: "vault.nav.knowledge",
-    description: "vault.intro.knowledge",
     growth: "knowledge",
   },
   sources: {
     label: "vault.nav.sources",
-    description: "vault.intro.sources",
     growth: "sources",
   },
   maps: {
     label: "vault.nav.maps",
-    description: "vault.intro.maps",
     growth: "maps",
   },
 } as const;
@@ -201,11 +198,10 @@ export function VaultSectionInsight({
 
   return (
     <section className="vsp-insight" aria-labelledby={headingId}>
-      <p className="vsp-kicker">{t(config.label)}</p>
+      {overview ? <p className="vsp-kicker">{t(config.label)}</p> : null}
       <h2 id={headingId} className="vsp-total">
         {overview ? total : t(config.label)}
       </h2>
-      <p className="vsp-meta">{t(config.description)}</p>
       {overview && section === "knowledge" ? (
         <StateBar
           label={`Knowledge notes by status: ${growth.knowledge.status.evergreen} evergreen, ${growth.knowledge.status.draft} draft`}
@@ -317,7 +313,6 @@ export function VaultSectionPage({
         <header className="vsp-head">
           <div className="vsp-title">
             <h2>{t("vault.nav.else")}</h2>
-            <p className="vsp-meta">{t("vault.intro.else")}</p>
           </div>
         </header>
         {!listingReady ? (

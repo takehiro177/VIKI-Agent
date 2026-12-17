@@ -86,11 +86,7 @@ export function WorkCheckoutPicker({
   return (
     <label className="work-checkout">
       <span className="lbl">{t("work_tab.checkout")}</span>
-      <select
-        value={value}
-        title={t("work_tab.checkout.detail")}
-        onChange={(event) => onChange(event.currentTarget.value)}
-      >
+      <select value={value} onChange={(event) => onChange(event.currentTarget.value)}>
         {choices.map((item) => (
           <option key={item.key} value={item.key}>
             {item.label}
