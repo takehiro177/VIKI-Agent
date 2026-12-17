@@ -10,7 +10,8 @@ In **Settings › Providers**, check **Current default** and choose how Claude C
 
 - **Claude Code sign-in** uses the Claude plan, API key or cloud provider configured in Claude Code.
 - **Magpie routing and providers** lets you choose a model or routing group. Magpie manages provider keys and routing rules.
-- **Direct connections** connects to a local model server or cloud API without Magpie.
+- **Direct connections** connects to a local LLM server (Ollama on port 11434, LM Studio on port
+  1234, or another server on this computer) or to a cloud API, without Magpie.
 
 Claude Code handles tools and permissions for all three options. Codex uses its own sign-in
 and model list. You can save up to eight Magpie models and direct connections in total.
@@ -72,7 +73,7 @@ configuration in Magpie and run **Check Claude Code** again if VIKI reports a co
 
 ### Connect directly without Magpie
 
-For a local model, start your server and select **Connect a local model** in **Settings** ›
+For a local LLM server, start it and select **Connect a local model** in **Settings** ›
 **Providers**. Choose **Local server** for Ollama or **LM Studio** for its local API.
 Claude Code 2.1.281 or later handles the chat tools and permissions. The selected endpoint
 runs inference. Changing the URL clears the unsaved key and model.
@@ -553,7 +554,7 @@ your own Claude Code's MCP configuration and authentication.
   `.mcp.json`.
 - **New chats:** a running chat keeps the servers it started with. After you add or change
   `.mcp.json`, start a new chat.
-- **Profile servers:** servers named `viki_…` are added in **Bot settings → MCP servers** on the
+- **Profile servers:** servers named `viki_…` are added in **Bot settings › MCP servers** on the
   Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar) and run for that
   Bot's sessions in any vault. The dialog marks them **Added in Bot settings**.
 - **VS Code's `.vscode/mcp.json`:** uses a different format, and is not Claude Code's project
@@ -586,7 +587,7 @@ options and server requirements.
 
 #### MCP servers for one agent profile
 
-A Bot's own servers are added and removed in **Bot settings → MCP servers** on the Bots page. See
+A Bot's own servers are added and removed in **Bot settings › MCP servers** on the Bots page. See
 [MCP servers for a Bot](bots.md#mcp-servers-for-a-bot).
 
 ### Ask a chat to change settings
@@ -605,9 +606,9 @@ request: **status**, **settings**, **routines** and **bots**.
   motion), the sidebars' and launcher's layout, the code editor's font and wrap, a Bot's color and
   icon, and read-aloud speed and voice.
 - **Everything else waits for your Apply:** every other setting, and turning a routine on, adds
-  a banner naming the chat and the exact change — a setting's whole current and new value (for a
-  reset, the value it discards), or a routine's schedule, profile, vault and whole prompt —
-  with **Apply** and **Reject**. A long value scrolls in its own box, and a hidden or
+  a banner with **Apply** and **Reject**. The banner names the chat and the exact change: a
+  setting's whole current and new value (for a reset, the value it discards), or a routine's
+  schedule, profile, vault and whole prompt. A long value scrolls in its own box, and a hidden or
   text-reordering character shows as its code, for example `<U+202E>`. **Reject**, or leaving it
   for 10 minutes, changes nothing.
 - **Testing a routine:** add it, then test it once before turning it on, and wait for that run to
@@ -617,7 +618,7 @@ request: **status**, **settings**, **routines** and **bots**.
   permission mode that skips asking (**Accept edits** or **Auto**); or create a Bot for a profile
   that already runs routines. Do those from **Routines** or **Agents** yourself.
 - **Which chats can do this:** a chat you opened in the window. A chat VIKI starts and runs on
-  its own — a Decision mission, an inbox suggestion run, a messaging bridge's conversation — gets
+  its own (a Decision mission, an inbox suggestion run, a messaging bridge's conversation) gets
   none of its own while VIKI runs it, but behaves like any other chat you opened once you reopen
   it from the window. A profile chat, a Bot's chat or task thread, and a routine run never do,
   reopened or not.
@@ -944,8 +945,8 @@ Select a project's name, then **Settings**. It holds:
   start from now on; open chats keep theirs. A shared project shows **Shared with vault chats** in
   its page header. Untrusting or removing a project stops sharing it.
 - **Bots work on their own:** off by default. When it is on, a todo code card with this project's
-  tag starts by itself while a VIKI Agent window is open on the vault, at most 2 at once; a
-  stopped card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for you. A card whose owner seat no Bot works says so, with **Open Bots**. The Engineer, Checker and fix
+  tag starts by itself while a VIKI Agent window is open on the vault, at most 2 at once. A
+  stopped card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat. A card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for you. A card whose owner seat no Bot works says so, with **Open Bots**. The Engineer, Checker and fix
   sessions of this project's code cards run in auto mode, so Claude Code's auto mode decides most
   of their commands instead of you (see [Kanban](#kanban)). The push guard refuses pushes and
   GitHub changes in the spellings it recognises; it is a guard rail, so protect important branches
@@ -1857,7 +1858,7 @@ lists each Bot with its chats; selecting a Bot's row there opens its main chat a
 - **Another persistent vault:** **Open conversation** on a seat makes its profile and Bot if
   missing, and opens its chat without sending anything. **Add missing Bots** under **Core team**
   makes every missing seat's profile and Bot in one step and sends nothing.
-- **Any other profile:** create it in **Bot settings** on the Bots page, then choose **Team → New
+- **Any other profile:** create it in **Bot settings** on the Bots page, then choose **Team › New
   Bot**. This gives it a dedicated conversation and access to its routines.
 
 Under **Settings › Bots › Agent for new chats**, choose Claude Code or Codex for
@@ -1983,7 +1984,7 @@ project or vault, so this auto-mode chat can't continue", unless your default mo
 In that project a card can also start by itself. While a VIKI Agent window is open on the vault, a
 todo code card with exactly one `project/<slug>` tag of that project, starts
 within about a minute. At most 2 such cards run at once; your own **Start** clicks don't count.
-Only a card that has never started does this, apart from the retry and the hand to Ops described here: a stopped or failed card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for you, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A
+Only a card that has never started does this, apart from the retry and the hand to Ops described here. A stopped or failed card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat. A card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for you, except that a card another seat hands on, or whose waits are met, can start by itself again once per hand-off, up to 8 task runs. A
 Bot-thread turn that names the card is not a start, so a card one Bot hands to another in a Bot
 thread still starts by itself. Decision's **Stop all** stops the cards that started by themselves
 and holds new automatic starts for one check interval, and the plan-usage pause holds them too.
@@ -2053,7 +2054,7 @@ See [Create and run routines](bots.md#create-and-run-routines) and
 
 ### Subagents and running work
 
-**Capabilities → Subagents** and **Skills** show the available native helpers. Running subagents
+**Capabilities › Subagents** and **Skills** show the available native helpers. Running subagents
 appear on the right panel's **Home** tab. In a chat that is not a Bot's or a thread's, so do
 background commands, while they run, but only those that Claude Code reports; a command it does
 not report does not show.

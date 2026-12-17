@@ -65,7 +65,7 @@ Select text to copy it. Under a finished turn, **More actions** (⋯) offers **Q
 
 ## Tabs and panes
 
-Tabs sit in the conversation header. A tab shows a state mark after its title while its chat needs you, is working, has failed, or finished since you last opened it; a Bot's chat also shows the Bot's icon before the title. A chat's tab leads with its provider's logo, or with the first letter of its saved model connection's name when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon. Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
+Tabs sit in the conversation header. A tab shows a state mark after its title while its chat needs you, is working, has failed, or finished since you last opened it; a Bot's chat also shows the Bot's icon before the title. A chat's tab leads with its provider's logo, or with the first letter of its saved model connection's name when it runs on one. A Bot's chat leads with the Bot's face and a terminal with its agent's icon. Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
 
 A terminal opens as a tab beside your chats, from the terminal button next to **New session** or with `Alt`+`Shift`+`N`. Its tab has no pin, and it splits and moves like a chat tab. Closing the tab keeps the terminal running; **End terminal** in the tab's menu stops it. **Open in terminal** on a chat's menu starts a shell in that chat's folder.
 
@@ -75,7 +75,14 @@ A file opens as a tab in the same strip, and it splits and moves like any tab. O
 
 When you focus a terminal, **Work** and **Overview** follow its launch folder. **Run in** starts with that folder selected the next time you open the terminal menu. These stay put if you use `cd`. For a separate checkout, create a worktree in **Projects** and choose it in **Run in** before starting the agent. **Home**, **Files** and **Connectors** still follow the selected chat.
 
-The terminal button beside **New session** opens a menu with **Shell**, each coding agent VIKI Agent finds installed, **More agents** (agents it did not find, with a link to get each) and **Run in**, which picks the active vault, a trusted project or a ready worktree. To use GitHub Copilot CLI with VIKI, choose your active vault under **Run in** and select **GitHub Copilot CLI**. The terminal opens at the vault root, where Copilot can read `AGENTS.md` if present. Ordinary and protected vaults are eligible. Read-only vaults and Chat only are excluded. Shells and agents run with your account permissions and can edit files outside chat approval controls.
+The terminal button beside **New session** opens a menu with:
+
+- **Shell**
+- Each coding agent VIKI Agent finds installed
+- **More agents**: agents it did not find, with a link to get each.
+- **Run in**: picks the active vault, a trusted project or a ready worktree.
+
+To use GitHub Copilot CLI with VIKI, choose your active vault under **Run in** and select **GitHub Copilot CLI**. The terminal opens at the vault root, where Copilot can read `AGENTS.md` if present. Ordinary and protected vaults are eligible. Read-only vaults and Chat only are excluded. Shells and agents run with your account permissions and can edit files outside chat approval controls.
 
 Each agent shows its own icon, from its maker's site. A terminal tab shows a state mark: **Working**, **Needs input**, **Ready** or **Ended**. VIKI Agent keeps at most 16 terminals, ended ones included; at the limit, end or close one first. **End terminal** in a tab's menu, or in the row's menu in **Live now**, stops it. **Open terminal** in a worktree's **⋯ More** menu on its page starts a **Shell** tab there.
 
@@ -97,7 +104,13 @@ A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark a
 
 ## Chat status and Outline
 
-In a chat that is not a Bot's or a thread's, the right sidebar's **Home** tab opens with the chat's status (needs you, working, done, failed or stopped), how long the turn has run or how long ago it ended when that is known, and one line of what it asks, does or finished. After a Codex turn ends, **Home** shows the whole turn's elapsed time when Codex reports it. **Outline** lists your prompts, with a mark on a turn that changed files or asked you something. With more than six prompts it shows the newest five, and **Show all** lists the rest. Select a prompt to scroll the chat to it. Background commands show under **Working** on the same tab, only in a chat that is not a Bot's or a thread's and only those Claude Code reports.
+In a chat that is not a Bot's or a thread's, the right sidebar's **Home** tab opens with:
+
+- The chat's status (needs you, working, done, failed or stopped).
+- How long the turn has run or how long ago it ended, when that is known.
+- One line of what it asks, does or finished.
+
+After a Codex turn ends, **Home** shows the whole turn's elapsed time when Codex reports it. **Outline** lists your prompts, with a mark on a turn that changed files or asked you something. With more than six prompts it shows the newest five, and **Show all** lists the rest. Select a prompt to scroll the chat to it. Background commands show under **Working** on the same tab, only in a chat that is not a Bot's or a thread's and only those Claude Code reports.
 
 ## Between chats
 

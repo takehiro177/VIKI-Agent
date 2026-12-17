@@ -22,6 +22,66 @@ does not require a CLA.
 - Keep secrets, personal conversation records, credentials and private vault content out of the
   contribution. Do not post private contact details to sign the CLA.
 
+## Write documentation
+
+Every page answers one reader. The README and the guide's front page (`docs/index.html`) answer
+someone deciding whether to try VIKI Agent. The manuals (`docs/*.md`) and Help
+(`frontend/src/help/`) answer someone using it. `tests/test_doc_style.py` checks the rules a test
+can check, and a review checks the rest.
+
+On every page:
+
+1. Give every sentence a job. Ask what the reader does with it at that point of the page, and cut
+   it when there is no answer. A label that repeats its heading, a caption that tells how to read
+   the picture and a reassurance under a button have none.
+2. State a fact once, on the page that owns it, and link to it from elsewhere.
+3. Describe the app as it is today. A pull request that removes a control removes it from the
+   pages too, and no page shows a button, face or state the app does not have.
+4. Use one name for one thing, and the name the reader knows: "local LLM", not "a local endpoint
+   you connect directly". Define a product term in the sentence that first uses it. Keep two kinds
+   of choice in separate lists, such as what you connect to and how requests are routed.
+5. Write plain sentences: one idea each, active voice, no em dashes, no "not just X but Y", no
+   filler such as "in order to", no adverb without a number behind it. A colon introduces a list,
+   an example or a label. It does not join two clauses.
+6. Avoid words that fit any product: crucial, seamless, powerful, robust, comprehensive, leverage,
+   unlock, empower, streamline, supercharge, revolutionize, game-changing, cutting-edge,
+   effortless, delve, pivotal, vibrant, testament, and "harness" or "paradigm" as metaphors. Say
+   what the feature does.
+7. Name a link by where it goes. No "Learn more", and no arrow after link text. The mark "↗"
+   belongs only on a link that leaves the site.
+8. Headings and labels use sentence case and end without a period. No exclamation marks.
+
+On the README and the guide's front page:
+
+9. Lead with what only VIKI Agent does. A feature earns a place when it is unique to VIKI Agent or
+   answers a rival's headline feature. What every chat app or coding agent already has, such as
+   attachments, permission prompts, saving and exporting, stays in the manuals.
+10. Sell a feature by its outcome ("Checker tests the result before it reaches you"), not by a
+    scheme the reader must learn first ("pick a workflow", "one loop, four moves").
+11. Show the product. A current picture of the app replaces a paragraph that lists its controls.
+    Retake a picture when the screen it shows changes.
+12. No films, videos or audio, embedded or linked (the Project Owner's decision, 2026-12-17). Use
+    short silent clips of the app as animated WebP, and still pictures, each with alt text that
+    says what it shows.
+13. Keep limits, caveats, matrices and recovery steps in the manuals, one link away. On the front
+    page say the simple true thing ("Your data stays on your computer") and link to the detail.
+14. Keep the page quiet: no small label above a heading, no decorative numbering (real steps keep
+    their numbers), no badge or dot without live state, no icon added for decoration, no
+    gradients, glows, edge stripes or looping motion.
+15. Run the swap test. Put another product's name into the sentence. If it still reads true,
+    rewrite it with VIKI Agent's own nouns or cut it.
+
+In the manuals and Help:
+
+16. A page is for lookup. Open each section with what the reader can do or what happens, then give
+    the limits and exceptions.
+17. Bold only what the app shows, spelled as the app spells it.
+18. Removing a sentence never removes a fact. Move the fact to the page that owns it.
+
+These rules come from the Project Owner's review of the README and the guide (2026-12-17) and from
+two skills applied to this documentation: unslop by Damir Sokolovsky (CC BY 4.0) and unslop-ui by
+Felipe Basurto (MIT), whose writing rules adapt Lauren Tan's unslop (MIT).
+
 ## Accept the agreement
 
 Ask a maintainer in your pull request for the approved canonical repository commit containing CLA

@@ -37,11 +37,11 @@ Bot chats are listed in the **Bots** section of the left sidebar, above the date
 
 In **Settings › Bots**, under **Agent for new chats**, choose **Claude Code** or **Codex** for each Bot. Choose **New task thread** to start with that agent. If the first Bot in a shared thread uses Codex, remove images before sending. Existing chats keep their agent. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
 
-The **Bots** section shows each Bot of the active vault on one row, in team order: an arrow, the Bot's face, its name, and at the right either how many of its chats are working or when its newest chat last changed (a time for today, a date for an earlier day). Select the row to open the Bot's main chat as a tab. The arrow folds and unfolds the Bot's chats; selecting the row does not. The Bot whose chat is in front starts unfolded.
+The **Bots** section shows each Bot of the active vault on one row, in team order. A row has an arrow, the Bot's face, its name, and at the right either how many of its chats are working or when its newest chat last changed (a time for today, a date for an earlier day). Select the row to open the Bot's main chat as a tab. The arrow folds and unfolds the Bot's chats; selecting the row does not. The Bot whose chat is in front starts unfolded.
 
 Under an unfolded Bot, **Main chat** comes first. Chats that need you or have failed follow, then chats that are working, then the rest, newest first. A chat with a state shows that state's mark; the main chat otherwise shows a home symbol. Once a Bot has two or more chats that settled more than a day ago, they fold under a row such as “Show 3 older”, and **Hide older** folds them again. The chat in front stays in the list. A chat that cannot be opened, because its Bot chat is archived or its transcript is missing, is dimmed with the reason; selecting it opens that Bot on the Bots page.
 
-The heading of the section folds it and shows how many Bots there are. Its “+” button, **Add or manage Bots**, holds **New Bot**, which opens the Bots page with its New Bot form, and **Manage Bots**, which opens the Bots page. With no Bots the section says “No Bots yet.” with **Add your team**; when the active folder is not a vault, it says “Open a vault to start your team.”; if the list cannot be read, it says “Bots could not be read.” with **Retry**.
+The heading of the section folds it and shows how many Bots there are. Its “+” button, **Add or manage Bots**, holds **New Bot**, which opens the Bots page with its New Bot form, and **Manage Bots**, which opens the Bots page. With no Bots the section says “No Bots yet.” with **Add your team**. When the active folder is not a vault, it says “Open a vault to start your team.” If the list cannot be read, it says “Bots could not be read.” with **Retry**.
 
 Routine runs and the turns of a shared Bot thread are not listed under a Bot. While one is live it shows in **Live now**.
 
@@ -84,8 +84,8 @@ then check for work at the saved times. For pickup between those times, turn on
 Open **Kanban** in the left sidebar for a Kanban view of the notes directly in `kanban/`; it updates
 on its own as cards change. Each
 status has its own lane, color and glyph: **To do**, **Working**, **Blocked**, **Ready for review**
-and **Done**, plus **Cancelled** once a card is cancelled. A card shows its owner's face and name,
-when it last changed, and either **Stopped moving** after a day in Working or three days in To do,
+and **Done**, plus **Cancelled** once a card is cancelled. A card shows its owner's face and name and
+when it last changed. It also shows either **Stopped moving** after a day in Working or three days in To do,
 or, once VIKI Agent is tracking a run on it, the Bot working it or the Bot that stopped before
 finishing. A blocked or review card also shows under **Needs you**, atop the page: answer it, or
 **Approve** or send it back, with one click. The click saves at once and offers **Undo** for 10
@@ -93,7 +93,7 @@ seconds; after that, it tries to send the card's Bot one message to continue, ex
 **Approve**, which sends nothing. With a Bot on the Checker seat, VIKI Agent also starts it by
 itself to check a card a Bot sets to review, and sends a failed check back to its worker up to twice
 before leaving the card for you. In a vault VIKI Agent doesn't save to, the click instead shows the
-message Kanban would send the card's Bot, naming the card and your answer: **Send message** sends
+message Kanban would send the card's Bot, naming the card and your answer. **Send message** sends
 it as your message and saves nothing in the vault, and **Cancel** sends nothing. **Send message**
 turns on a moment after the message appears. Select a card to open its note. Open a routine's
 result with **Open session**; it is separate from the Bot's regular conversation.
@@ -106,11 +106,21 @@ findings are the Bot's report. VIKI Agent asks Checker to verify each item and d
 what it saw. If evidence is missing, **Request evidence…** prepares a note for the worker.
 Edit it and choose **Send back** to proceed. You can still **Approve** the card yourself.
 
-A todo card with one `project/<slug>` tag naming a registered, trusted project, whose owner seat has a Bot of the vault, shows **Start**. It makes one worktree for the card, and the Engineer and the Checker share it. On a review card the Checker passed, **Publish** asks first, then pushes the card's branch and opens a draft pull request. A push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises (a guard rail, so protect important branches on GitHub too); VIKI Agent publishes from the card on your click. In a project with **Bots work on their own** on, the card's Engineer, Checker and fix sessions run in auto mode (Claude Code's auto mode decides most of their commands instead of you, unless the Bot's profile pins a mode); a card whose chat still waits for you shows under **Needs you** with **Open chat**. While a VIKI Agent window is open on the vault, such a project's todo code cards that have never started also start by themselves, at most 2 at once, and show "Started by itself"; a stopped card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat; a card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for you. In that project a card the Checker passed also publishes by itself: within about a minute, once per check, VIKI Agent pushes the checked commit and opens a draft pull request without asking you, and the card shows "Draft PR opened by itself". This holds for every code card there, including ones you started; connected services such as preview deploys can run on it, and a public repository makes the work public. Stop all, the plan-usage pause, a branch that moved after the check, a change under `.github/` and workflows that run on a push or pull request hold it, and so does an app restart: the card then waits for your **Publish**. **Merge** on the card's worktree page also finishes the card ("The card is done."); a queued merge or one made on GitHub shows "Merged — Approve to finish" instead, and you **Approve** the card. Switching the project off stops the card's auto chat at its next start or resume, unless your default mode is Auto. A card chat's process closes when its run ends, and your next message reopens it. A second session of the card is refused until the first has fully closed; it doesn't wait or queue. **Approve** or **Cancel** releases the worktree, and the card asks for the release only then. Cleanup then removes it once its work is proven merged, keeps it while its pull request is open, and otherwise archives it with its branch kept. After a release, while the worktree is still on disk (for example kept for its open pull request), a reopened card's **Start** continues on the same worktree and branch.
+A todo card with one `project/<slug>` tag naming a registered, trusted project, whose owner seat has a Bot of the vault, shows **Start**. It makes one worktree for the card, and the Engineer and the Checker share it. On a review card the Checker passed, **Publish** asks first, then pushes the card's branch and opens a draft pull request. A push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises (a guard rail, so protect important branches on GitHub too); VIKI Agent publishes from the card on your click. In a project with **Bots work on their own** on, the card's Engineer, Checker and fix sessions run in auto mode (Claude Code's auto mode decides most of their commands instead of you, unless the Bot's profile pins a mode); a card whose chat still waits for you shows under **Needs you** with **Open chat**. While a VIKI Agent window is open on the vault, these apply in such a project:
+
+- Todo code cards that have never started also start by themselves, at most 2 at once, and show "Started by itself".
+- A stopped card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat.
+- A card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for you.
+
+In that project a card the Checker passed also publishes by itself. Within about a minute, once per check, VIKI Agent pushes the checked commit and opens a draft pull request without asking you, and the card shows "Draft PR opened by itself". This holds for every code card there, including ones you started; connected services such as preview deploys can run on it, and a public repository makes the work public. Stop all, the plan-usage pause, a branch that moved after the check, a change under `.github/` and workflows that run on a push or pull request hold it, and so does an app restart. The card then waits for your **Publish**. **Merge** on the card's worktree page also finishes the card ("The card is done."). A queued merge or one made on GitHub shows "Merged — Approve to finish" instead, and you **Approve** the card. Switching the project off stops the card's auto chat at its next start or resume, unless your default mode is Auto. A card chat's process closes when its run ends, and your next message reopens it. A second session of the card is refused until the first has fully closed; it doesn't wait or queue. **Approve** or **Cancel** releases the worktree, and the card asks for the release only then. Cleanup then removes it once its work is proven merged, keeps it while its pull request is open, and otherwise archives it with its branch kept. After a release, while the worktree is still on disk (for example kept for its open pull request), a reopened card's **Start** continues on the same worktree and branch.
 
 Kanban is optional. New seat profiles include instructions for working without it:
-Chief drafts a task brief, Ops summarizes the notes you name, and specialists handle your requests
-in their own conversation and, in a shared Bot thread, hand finished work to Checker. Saved profiles
+
+- Chief drafts a task brief.
+- Ops summarizes the notes you name.
+- Specialists handle your requests in their own conversation and, in a shared Bot thread, hand finished work to Checker.
+
+Saved profiles
 keep their instructions; use **Edit profile**
 if they expect Kanban skills your vault does not have. Checker has its own Bot profile. The optional native checker subagent is available only
 when installed in the vault.

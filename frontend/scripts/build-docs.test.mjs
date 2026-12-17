@@ -140,7 +140,7 @@ test("navigation and section search use the canonical manuals", (t) => {
   assert.ok(validateSite(site).links > 20);
 });
 
-test("the published site contains only canonical operator guides and current video transcripts", () => {
+test("the published site contains only canonical operator guides", () => {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const site = createSite({ root });
   const pages = [...site.files.keys()].map((file) =>
@@ -149,8 +149,6 @@ test("the published site contains only canonical operator guides and current vid
   assert.deepEqual(pages.sort(), [
     "docs/README.html",
     "docs/agent-logos.html",
-    "docs/assets/videos/chat-launcher-demo-transcript.html",
-    "docs/assets/videos/viki-agent-cinematic-launch-paced-transcript.html",
     "docs/bots.html",
     "docs/concepts.html",
     "docs/configuration.html",
@@ -299,16 +297,12 @@ test("manual sections preserve source order and IDs with the jump grid after the
     ),
     ["first-step", "second-step"],
   );
-  assert.deepEqual(
-    [...article.querySelectorAll("h2 > .section-number")].map((span) => [
-      span.textContent,
-      span.getAttribute("aria-hidden"),
-    ]),
-    [
-      ["01", "true"],
-      ["02", "true"],
-    ],
+  assert.equal(
+    document.querySelectorAll(".edition, .eyebrow, .section-number, .manual-icon").length,
+    0,
   );
+  assert.equal(document.querySelectorAll(".toc-number, .manual-nav .icon").length, 0);
+  assert.equal(document.title, "Working guide | VIKI Agent");
   assert.deepEqual(
     [...article.querySelectorAll(".manual-toc a")].map((link) => [
       link.getAttribute("href"),
@@ -320,7 +314,6 @@ test("manual sections preserve source order and IDs with the jump grid after the
     ],
   );
   article.querySelector(".manual-toc").remove();
-  for (const number of article.querySelectorAll(".section-number")) number.remove();
   assert.equal(
     article.textContent.replace(/\s+/g, " ").trim(),
     "Working guide Opening context. Another intro. First step One fact. Details A detail. Second step Two facts.",
@@ -521,7 +514,7 @@ test("table cells that only state a status render as badges", (t) => {
   assert.equal(document.querySelectorAll("th .badge").length, 0);
 });
 
-test("manual pages carry an icon, reading facts outside the article and previous/next links", (t) => {
+test("manual pages carry reading facts outside the article and previous/next links", (t) => {
   const files = fixture(t);
   for (const [slug, title] of [
     ["concepts", "Concepts"],
@@ -540,7 +533,6 @@ test("manual pages carry an icon, reading facts outside the article and previous
       url: `https://docs.example.test/manual/${name}`,
     }).window.document;
   const started = page("docs/getting-started.html");
-  assert.ok(started.querySelector(".manual-hero > .manual-icon .icon-terminal"));
   assert.equal(started.querySelector(".manual-facts").textContent, "2 min read · 1 section");
   assert.equal(started.querySelector("article .manual-facts"), null);
   const link = (document, rel) => {
@@ -551,10 +543,9 @@ test("manual pages carry an icon, reading facts outside the article and previous
   };
   assert.deepEqual(link(started, "prev"), ["/manual/docs/concepts.html", "Concepts"]);
   assert.deepEqual(link(started, "next"), ["/manual/docs/security.html", "Security"]);
-  assert.deepEqual(link(page("docs/concepts.html"), "prev"), ["/index.html", "Field guide"]);
+  assert.deepEqual(link(page("docs/concepts.html"), "prev"), ["/index.html", "Guide"]);
   assert.equal(link(page("docs/security.html"), "next"), null);
   assert.equal(page("docs/README.html").querySelector(".manual-pager"), null);
-  assert.ok(page("docs/README.html").querySelector(".manual-hero .icon-book"));
   assert.deepEqual(
     [...started.querySelectorAll(".manual-nav .nav-label")].map((label) => label.textContent),
     ["Start here", "Reference"],
@@ -681,21 +672,18 @@ test("provider documentation uses its HTML endpoint while GitHub Markdown pages 
     document.querySelector(".header-link").getAttribute("href"),
     "../../../index.html#library",
   );
-  assert.equal(document.querySelector(".eyebrow").textContent, "VIKI Agent / Guide");
+  assert.equal(document.querySelector(".header-link").textContent, "All guides");
+  assert.equal(document.querySelector(".brand").getAttribute("aria-label"), "VIKI Agent guide");
   assert.equal(document.querySelector('meta[name="color-scheme"]').content, "dark");
   assert.equal(document.querySelector('meta[name="theme-color"]').content, "#0b0b0b");
   assert.doesNotMatch(page, /Reference library|Documentation map/);
 });
 
-test("search includes section text and local video pages, with working forms and section links", (t) => {
+test("search includes section text, with working forms and section links", (t) => {
   const files = fixture(t);
   files.write(
     "docs/index.html",
-    '<!doctype html><title>Field guide</title><main><h1 id="guide">Guide</h1><a id="library" href="manual/docs/README.html">Manuals</a><a href="assets/videos/launch.html">Launch film</a><script>unsearchableScriptMarker</script></main>',
-  );
-  files.write(
-    "docs/assets/videos/launch.html",
-    '<!doctype html><title>Cinematic launch</title><main><video aria-label="VIKI Agent launch film"></video><h1>Take a look</h1><p>Work with your project.</p></main>',
+    '<!doctype html><title>Field guide</title><main><h1 id="guide">Guide</h1><a id="library" href="manual/docs/README.html">Manuals</a><script>unsearchableScriptMarker</script></main>',
   );
   files.write(
     "docs/guides/start.md",
@@ -711,11 +699,6 @@ test("search includes section text and local video pages, with working forms and
   );
   assert.match(visible[0].querySelector(".search-result-excerpt").textContent, /copper otter/);
   assert.equal(document.querySelector('[role="status"]').textContent, "1 result.");
-  const video = searchDocument(t, site, "product launch video");
-  assert.equal(
-    video.querySelector(".search-result:not([hidden]) a").getAttribute("href"),
-    "../assets/videos/launch.html",
-  );
   assert.doesNotMatch(site.files.get(files.output("search.html")), /unsearchableScriptMarker/);
   for (const [file, html] of site.files) {
     const page = new JSDOM(html).window.document;

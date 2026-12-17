@@ -4,7 +4,7 @@ All of VIKI Agent's keyboard shortcuts, with notes on dialogs, IME typing and ma
 
 ## Dialogs, IME and macOS
 
-Shortcuts do nothing while a dialog is open, or while an IME is composing text — except
+Shortcuts do nothing while a dialog is open, or while an IME is composing text, except
 `Alt`+`V` and `Alt`+`T`, which also work while VIKI's panel is open. On macOS, ⌘ replaces
 `Ctrl` and ⌥ replaces `Alt` on this page, unless a row says otherwise.
 
@@ -33,4 +33,4 @@ While a terminal has the keyboard, only these reach VIKI Agent: `Ctrl`+`K`, `Alt
 | `Shift`+`Enter` | Add a line without sending |
 | `↑` | Recall your last message, in an empty message box |
 | `↑` `↓` `Enter` `Esc` | Move, pick or close, in the slash menu and the search palette |
-| `Ctrl`+`Shift`+`Left`/`Right` | Reorder the focused tab — the same on every platform |
+| `Ctrl`+`Shift`+`Left`/`Right` | Reorder the focused tab (the same on every platform) |

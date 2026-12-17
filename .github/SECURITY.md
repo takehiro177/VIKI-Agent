@@ -1,6 +1,6 @@
 # Reporting a security vulnerability
 
-Use **Security → Report a vulnerability** in this repository to send a private report. Keep
+Use **Security › Report a vulnerability** in this repository to send a private report. Keep
 vulnerability details out of public issues and pull requests.
 
 Include the VIKI Agent version or commit, operating system, steps to reproduce, and expected

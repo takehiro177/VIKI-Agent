@@ -1,5 +1,7 @@
 # Decision
 
+**Decision** is VIKI Agent's Decision Engine: the part that notices work and decides whether to stay quiet, tell you or start it.
+
 VIKI watches for things that need you and raises them through a floating launcher. It does this
 while **Proactive VIKI** is enabled, proactivity is unpaused and an app window is open.
 
@@ -524,7 +526,7 @@ While **Take a second look at my work** is not **Off** and a vault whose policy 
 - **Offer:** when a reply there finishes after a long task, or after you corrected VIKI in that
   chat, and the reply edited notes in the vault, it shows as a **Suggestion**. It offers
   **Open chat** and, while the grant is **Ask first**, **Take a second look**. It closes once VIKI
-  has started the second look, or once that chat gets a new reply — even while another chat is the
+  has started the second look, or once that chat gets a new reply, even while another chat is the
   one you have open.
 - **Plan waiting:** while a second look's plan waits for you, a **Suggestion** names what it found:
   a possible flaw, a better approach or a missing piece. It offers **Open plan** and closes once you
@@ -817,7 +819,8 @@ none of its own while one is open, so one stays free for yours.
 **Under Decision, VIKI starts a Bot only through its own tested routine, under Start Bots' work.
 Outside Decision, the Checker launcher starts the Checker on a card set to review and the card's
 Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the card starter
-starts a never-started `todo` card in a project or vault you switched on, two at a time
+starts a never-started `todo` card, two at a time, in a project you switched on or in a vault
+whose Bots work on their own, which is the default
 ([The card starter](security.md#the-card-starter)). In the same projects the card publisher
 pushes a card's checked commit and opens its draft pull request after the Checker passes it
 ([Automatic Card Publish](security.md#pull-request-writes-from-the-window)). Stop all holds the card starter for one
@@ -826,8 +829,8 @@ after a restart it waits until a chat has run a turn. The card publisher answers
 switch and the same holds (`auto_off` with the switch off, `auto_held` while Stop all or the
 plan-usage pause holds starts), and after a restart it publishes nothing until a new check runs.**
 Apart from the
-notice of a Bot whose delivery you turned on, it does not message other chats or people or send to
-your phone.
+notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send
+to your phone.
 
 Ordinary Claude Code chats can start **worker chats**, each in a worktree the chat
 made in the work home, while **Settings › Chat › Worker chats** is **Ask** or **Auto**; **Off**,
@@ -1084,8 +1087,8 @@ plan:
 - three next actions for the project;
 - ticks for the overdue tasks that look done, and new dates for the rest.
 
-VIKI asks each plan to open with a line on where things stand — the project overall, or how many
-tasks look done and how many need a new date — before that list, with its reasons under a closing
+VIKI asks each plan to open with a line on where things stand (the project overall, or how many
+tasks look done and how many need a new date) before that list, with its reasons under a closing
 **Details** heading that the card folds shut until you open it. The chat waits for your approval
 before it changes anything. On that plan:
 

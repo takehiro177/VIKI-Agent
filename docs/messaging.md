@@ -108,7 +108,7 @@ In the Slack card in **Messaging**:
 3. Copy the active human owner's member ID, not the bot ID, display name or email, into
    **Your member ID**. Slack's
    [member ID instructions](https://slack.com/help/articles/360003827751-Create-a-link-to-a-members-profile)
-   describe **More → Copy member ID** in a profile.
+   describe **More › Copy member ID** in a profile.
 4. Select **Save changes**. Save refuses a **Bot token** that does not start with `xoxb-` or an
    **App token** that does not start with `xapp-`, and says which.
 5. Turn the Slack bot on.

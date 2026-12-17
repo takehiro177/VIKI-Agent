@@ -1,6 +1,5 @@
 /* The blog (docs/blog/) reuses the manual layout from guide.css and manual.css. This sheet adds
-   the post byline, the inline diagram frame and the post list; the guide's link to the newest
-   post (.hero-news) lives in guide.css. */
+   the post byline, the inline diagram frame and the post list. */
 .blog-byline { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: 0 0 1rem; color: var(--faint); font-size: .9rem; }
 .blog-byline time { color: var(--muted); }
 .blog-byline > span::before { content: "·"; margin-right: 1rem; color: var(--faint); }
@@ -19,4 +18,4 @@
   .manual-content .blog-figure { border-color: #999; background: white; }
 }
 .evidence-tag { display: inline-block; padding: 0 .45rem; border: 1px solid var(--line); border-radius: 999px; color: var(--faint); font-size: .72rem; line-height: 1.55; white-space: nowrap; vertical-align: .08em; }
-.manual-content th[scope="rowgroup"] { background: var(--surface-alt); color: var(--ink); font-size: .76rem; letter-spacing: .08em; text-transform: uppercase; }
+.manual-content th[scope="rowgroup"] { background: var(--surface-alt); color: var(--ink); font-size: .85rem; font-weight: 600; }

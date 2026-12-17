@@ -15,7 +15,7 @@ VIKI Agent's parts form a workflow rather than one automatic authority.
 
 | Part | What it does | Why it helps |
 |---|---|---|
-| Decision | Evaluates supported signals with a model, current context, history and local gates; falls back to rules | Can raise a suggestion or start eligible work within your grants |
+| Decision (the Decision Engine) | Evaluates supported signals with a model, current context, history and local gates; falls back to rules | Can raise a suggestion or start eligible work within your grants |
 | Chat agent | Uses the installed Claude Code or Codex CLI for the conversation and presents its tool activity and permission requests | Lets you review the work from the chat |
 | Project | Connects a trusted code repository to chat, its worktrees, git health and pull requests | Lets you inspect a change in its project context |
 | Worktree | A separate working folder VIKI Agent makes for a chat, with a git line, pull request buttons and cleanup | Keeps each chat's changes apart from the main checkout |
@@ -99,6 +99,8 @@ Both paths produce a new run chat, separate from the Bot's regular conversation.
 [Chat, Chief or a specialist](bots.md#choose-chat-chief-or-a-specialist) for the entry points
 and a worked example.
 
+A card can also start by itself, with no routine. See [Kanban](bots.md#kanban).
+
 ### JEV's part in Decision
 
 - **JEV:** receives the state VIKI permits it to see and returns probabilities, scores and
@@ -114,26 +116,10 @@ rules fallback, and [where goals come from](decision-engine.md#where-goals-come-
 The workflow is covered in several places:
 
 - **[HTML guide](index.html):** explains
-  [how Decision, Claude Code and the vault work together](index.html#system) and
-  [keeping context current](index.html#freshness).
+  [how Decision, Claude Code and the vault work together](index.html#system).
 - **This page:** the sections below explain the workflow's operating boundaries.
 - **[Manual](using-the-app.md):** contains the complete feature workflows.
 - **[Getting started](getting-started.md):** gives the installation commands.
-
-The optional [demonstration](index.html#chat-launcher-demo) follows
-**Notice → Decide → Work → Learn**, in this order:
-
-- a skill suggestion;
-- VIKI noticing code left half-done for a day and starting a plan-mode look on its own;
-- the plan it proposes, which changes nothing until you approve it, then the change and its
-  local checks;
-- **Not useful** feedback and the **Learning** screen.
-
-It shows the real app working through a scripted example, so the **Learning** numbers on screen
-are sample data, not anyone's real results. A generated voice narrates it, and captions are
-optional.
-
-The [launch film](index.html#cinematic-launch) is a shorter introduction.
 
 ## The proactive loop
 
@@ -206,8 +192,6 @@ learned numbers while learning is enabled.
 This is local preference calibration. It does not train Claude or the optional Decision
 service's underlying model, and it does not guarantee better outcomes on every decision.
 
-In the demonstration, the **Learning** screen shows sample numbers: across 20 sample decisions,
-the goal-link weight moves from 0.600 to 1.266. They are sample data, not anyone's real results.
 A single **Not useful** click does not refit the weights at once.
 
 Learning can be turned off or reset. A reset:
@@ -223,8 +207,6 @@ Decision and Claude Code use separate model connections:
 - **Decision:** uses a separate model service and sharing controls, with a rules fallback. You
   can pick the model version; you can't switch to another provider.
 - **Claude Code:** uses its own provider connection.
-
-The [demonstration in the guide](index.html#chat-launcher-demo) shows both at work.
 
 ## Proactive attention: Decision
 
@@ -303,7 +285,8 @@ The loop reaches you inside the app.
   **Only when a card is waiting**, under **Start Bots' work**.
 - Outside the loop, the Checker launcher starts the Checker on a card set to review and the
   card's Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the
-  card starter starts a never-started `todo` card in a project you switched on, two at a time
+  card starter starts a never-started `todo` card, two at a time, in a project you switched on or
+  in a vault whose Bots work on their own, which is the default
   ([The card starter](security.md#the-card-starter)).
 - Messaging connections and Bot routine notices have separate controls.
 
@@ -338,7 +321,7 @@ Where Claude Code's model requests go depends on the connection:
 - **Claude Code sign-in:** the sign-in your Claude Code is set up with: your Claude plan, an API key
   or a cloud provider. To keep chats on your Claude subscription only, turn off **Let Claude Code
   use its other sign-in methods** in **Settings › Chat**.
-- **Your own model:** set up in **Settings → Providers**, it instead sends Claude Code's model
+- **Your own model:** set up in **Settings › Providers**, it instead sends Claude Code's model
   requests through VIKI's local gateway to the endpoint you choose. Claude Code still runs the
   tools.
 
@@ -454,8 +437,8 @@ from the app's reviewed `memory/<id>.md` records. A folder name or a skill's pre
 prove that any particular memory was loaded into the running session.
 
 Use [Context window and loadout](using-the-app.md#context-window-and-loadout) to inspect what Claude Code reported, and attach the
-source you want the agent to use. See [Keep and recover work](index.html#keep) for the guide's
-overview of the available copies.
+source you want the agent to use. See [Save and recover data](using-the-app.md#save-and-recover-data)
+for the available copies.
 
 ### A review loop for the next turn
 

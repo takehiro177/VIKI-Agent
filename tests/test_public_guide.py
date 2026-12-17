@@ -17,8 +17,6 @@ GENERATED = {
     for name in (
         "docs/README.html",
         "docs/agent-logos.html",
-        "docs/assets/videos/chat-launcher-demo-transcript.html",
-        "docs/assets/videos/viki-agent-cinematic-launch-paced-transcript.html",
         "docs/bots.html",
         "docs/concepts.html",
         "docs/configuration.html",
@@ -46,9 +44,6 @@ PUBLIC_DOWNLOADS = {
         "diagrams/work-review-loop.svg",
     )
 }
-CAPTIONS = REPO / "docs/assets/videos/chat-launcher-demo.en.vtt"
-LAUNCH_CAPTIONS = REPO / "docs/assets/videos/viki-agent-cinematic-launch-paced.en.vtt"
-CAPTION_URL = "data:text/vtt;charset=utf-8,"
 # The guide links the public GitHub Sponsors page, the public repository and the latest release's
 # three installers: the only places the owner's handle may appear in it, as
 # tests/test_fixtures_clean.py also allows. Split so the privacy scan of this file passes.
@@ -58,9 +53,8 @@ INSTALLER_HREFS = tuple(
     REPO_HREF[:-1] + f'/releases/latest/download/viki-agent-{name}"'
     for name in ("windows-x64-setup.exe", "macos-arm64.dmg", "linux-amd64.deb")
 )
-# The showcase is its own built site beside the guide (docs/showcase/). The guide's header links to
-# it, and tests/test_fixtures_clean.py scans its bundle.
-SHOWCASE = REPO / "docs/showcase/index.html"
+# The owner decided on 2026-12-17 that the documentation has no video, film or narrated demo.
+MEDIA_TAGS = {"video", "audio", "source", "track"}
 CSS_URL = re.compile(r"url\(\s*['\"]?([^'\")\s]+)['\"]?\s*\)", re.IGNORECASE)
 sys.path.insert(0, str(REPO / "scripts"))
 
@@ -146,7 +140,6 @@ def test_guide_has_semantic_navigation_and_only_local_assets() -> None:
     styles = set()
     for page in PUBLIC_PAGES:
         _, parser = read_guide(page)
-        inline_captions = None
         tags = {element.tag for element in parser.elements}
         assert {"header", "nav", "main", "footer"} <= tags, page
         if page == GUIDE or page in GENERATED:
@@ -159,13 +152,10 @@ def test_guide_has_semantic_navigation_and_only_local_assets() -> None:
         if page == GUIDE:
             assert "section" in tags
         for element in parser.elements:
-            if element.tag == "video":
-                source = next(
-                    child
-                    for child in element.children
-                    if isinstance(child, Element) and child.tag == "source"
-                )
-                inline_captions = local_target(page, source.attrs["src"]).with_suffix(".en.vtt")
+            assert element.tag not in MEDIA_TAGS, (
+                f"{page}: <{element.tag}> found. The owner decided on 2026-12-17 that the "
+                "documentation has no video, audio or captions."
+            )
             assert element.tag not in {"iframe", "object", "embed", "base"}, page
             assert not any(key.lower().startswith("on") for key in element.attrs), page
             assert "srcset" not in element.attrs, page
@@ -184,14 +174,6 @@ def test_guide_has_semantic_navigation_and_only_local_assets() -> None:
             for key in ("src", "href", "poster", "action"):
                 value = element.attrs.get(key)
                 if value is None:
-                    continue
-                if value.startswith(CAPTION_URL):
-                    assert element.tag == "track" and key == "src"
-                    assert element.attrs.get("kind") == "captions"
-                    assert inline_captions is not None
-                    assert unquote(value[len(CAPTION_URL) :]) == inline_captions.read_text(
-                        encoding="utf-8"
-                    )
                     continue
                 target = urlsplit(value)
                 if target.scheme or target.netloc:
@@ -266,7 +248,7 @@ def test_local_links_resolve_to_public_pages_and_unique_sections() -> None:
                     continue
                 resolved = local_target(page, value)
                 if key == "href" and element.tag == "a":
-                    assert resolved in PUBLIC_PAGES | PUBLIC_DOWNLOADS | {SHOWCASE}, (page, value)
+                    assert resolved in PUBLIC_PAGES | PUBLIC_DOWNLOADS, (page, value)
                 fragment = urlsplit(value).fragment
                 if fragment:
                     assert resolved in ids_by_page, (page, value)
@@ -291,7 +273,7 @@ def test_guide_covers_source_setup_permissions_data_and_current_limits() -> None
         "Reset does not undo changes already made to files in a vault",
     ):
         assert fact in text
-    assets = PUBLIC_PAGES | {CAPTIONS, LAUNCH_CAPTIONS}
+    assets = set(PUBLIC_PAGES)
     for page in PUBLIC_PAGES:
         _, parser = read_guide(page)
         for element in parser.elements:
@@ -300,7 +282,7 @@ def test_guide_covers_source_setup_permissions_data_and_current_limits() -> None
                 if not value or urlsplit(value).scheme or urlsplit(value).netloc:
                     continue
                 target = local_target(page, value)
-                if target.suffix in {".css", ".js", ".svg", ".vtt"}:
+                if target.suffix in {".css", ".js", ".svg"}:
                     assets.add(target)
     for asset in assets:
         text = asset.read_text(encoding="utf-8")

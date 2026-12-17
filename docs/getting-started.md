@@ -1,11 +1,9 @@
 # Getting started
 
 Install VIKI Agent from a source checkout, connect a model, and start a chat. The
-[visual guide](index.html) gives an illustrated overview; these manuals have the full steps.
+[guide](index.html) gives an illustrated overview; these manuals have the full steps.
 
 ## What you need
-
-Check these requirements before you install.
 
 - **Operating system:** Windows 11, macOS on Apple silicon, or desktop Linux on x86_64 or aarch64
   with glibc 2.28 or later. macOS also needs `git`, which Xcode Command Line Tools provide
@@ -40,6 +38,27 @@ You can [choose Codex for a Bot](bots.md#choose-an-agent-for-a-bot) for new chat
 Codex Bots start with **Full access** and can change files and use the network without asking.
 Routines and automatic card runs use Claude Code. A card sent to a Bot chat uses that chat's agent.
 
+## What works on each platform
+
+The app's own actions differ by platform and by the filesystem a vault or project sits on.
+
+| Capability | Windows 11 | macOS and Linux |
+|---|---|---|
+| Chat, note browsing and search | Yes. Readiness and setup limits apply. | Yes. Readiness and setup limits apply. |
+| App code editing, worktrees, commit, integrate and push | Yes, on NTFS, under trust checks. | Partly: APFS (macOS); ext4, XFS, Btrfs or tmpfs (Linux). Other filesystems refuse. |
+| Checks and terminal | Yes, under trust and feature checks. Includes Decision's **Run my saved checks**. | Yes, under trust and feature checks. Starting a terminal on Linux needs xdg-terminal-exec or x-terminal-emulator. |
+| Previews | Yes, under trust and feature checks. | No. |
+| Create a vault in a new or empty folder | Yes. | Yes. |
+| App save, rename, move, archive, delete and recovery restore in an ordinary vault | Yes, on NTFS. | Partly: APFS (macOS); ext4, XFS, Btrfs or tmpfs (Linux). Other filesystems stay read-only. |
+| App writes to a protected vault or an agent's home (`~/.claude` or `~/.codex`) | Refused by design. | Refused by design. |
+| Notes backup copy | Partly: under backup checks; ordinary vaults need NTFS. | Partly: under backup checks on supported local filesystems. Protected or read-only sources use a separate path. |
+| Restore a verified backup into a new read-only folder | Yes, under restore policy and path checks. | Yes, under restore policy and path checks. |
+| Sign in from the app | Yes, in a separate PowerShell login console. | Yes, in a login console in your system terminal. Linux needs a supported terminal launcher, or log in with the CLI yourself. |
+
+These limits cover the app's own actions. Claude Code follows its own permissions and hooks, and
+Codex follows the chat's [Codex permissions](using-the-app.md#choose-codex-permissions).
+[Known issues](known-issues.md) lists more limits.
+
 ## Install the released app
 
 Skip the source build below and install a prebuilt release instead. The repository's README
@@ -61,15 +80,15 @@ PowerShell's `Get-FileHash`.
 ### Update the released app
 
 The installed app asks GitHub whether a newer release exists a minute after it starts and every
-6 hours, while **Settings → Diagnostics and About**'s **Check for updates automatically** is on,
+6 hours, while **Settings › Diagnostics and About**'s **Check for updates automatically** is on,
 and whenever you choose that page's **Check now**. A ready update shows a notice: choose
 **Download** to open the releases page in your browser, quit VIKI Agent, then run the new
-installer. Your settings and chats are kept: on Windows, the installer's uninstall step does not
+installer. Your settings and chats are kept. On Windows, the installer's uninstall step does not
 delete the app data folder (`deleteAppDataOnUninstall` is off).
 
 ## Install and start
 
-Clone VIKI Agent's GitHub repository (the [visual guide](index.html#start) links to it), then run
+Clone VIKI Agent's GitHub repository (the [guide](index.html#start) links to it), then run
 these commands from its root on Windows, macOS, or Linux:
 
 ```sh
@@ -134,7 +153,7 @@ To update:
    - **macOS:** quit the browser if it remains open.
    - **Linux:** wait until the command you started VIKI Agent with, such as
      `uv run viki-agent`, returns to the prompt.
-3. Back up VIKI Agent's [app data folder](configuration.md#app-data-location): an older version
+3. Back up VIKI Agent's [app data folder](configuration.md#app-data-location). An older version
    refuses to open app data that a newer version has updated.
 4. Update the checkout, for example with `git pull`.
 5. Repeat the install and start commands.

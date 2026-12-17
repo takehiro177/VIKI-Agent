@@ -33,7 +33,7 @@ function compose(text: string, gap: number, space: number): string[] {
 
 export const SMALL_TILES: readonly string[] = compose("VIKI AGENT", 2, 8);
 
-/** The film's grid (docs/showcase), with both I stems three tiles wide. */
+/** The retired showcase film's grid, with both I stems three tiles wide. */
 export const LARGE_TILES: readonly string[] = [
   "####.........####....###......###.......#####....###....................####.............###########......##############....#####........####...###############",
   ".####........####....###......###.....#####......###...................#####............#############.....##############....######.......####...###############",

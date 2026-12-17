@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 968 470" role="img" aria-labelledby="fl-title fl-desc" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
+  <title id="fl-title">From a request to a merge in VIKI Agent</title>
+  <desc id="fl-desc">You give Chief a request. Chief writes a Kanban card, a specialist Bot works the card, a code card in its own worktree, and Checker tests the result. A code card's draft pull request then waits for you to merge. The card is a Markdown file in the vault. The vault gives each step its context and keeps the lessons you approve. The Decision Engine watches the line and asks you when a call is yours.</desc>
+  <defs>
+    <marker id="fl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#8f8f8f"/></marker>
+  </defs>
+
+  <g fill="none" stroke="#8f8f8f" stroke-width="1.5">
+    <path d="M148 174H163" marker-end="url(#fl-arrow)"/>
+    <path d="M312 174H327" marker-end="url(#fl-arrow)"/>
+    <path d="M476 174H491" marker-end="url(#fl-arrow)"/>
+    <path d="M640 174H655" marker-end="url(#fl-arrow)"/>
+    <path d="M804 174H819" marker-end="url(#fl-arrow)"/>
+    <path d="M238 216V262M402 216V262M566 216V262"/>
+    <path d="M332 378V328" marker-end="url(#fl-arrow)"/>
+    <path d="M472 324V374" marker-end="url(#fl-arrow)"/>
+    <path d="M166 56H74V128" stroke-dasharray="5 5" marker-end="url(#fl-arrow)"/>
+    <path d="M802 56H894V128" stroke-dasharray="5 5" marker-end="url(#fl-arrow)"/>
+    <path d="M238 88V132M402 88V132M566 88V132M730 88V132" stroke="#555555" stroke-dasharray="2 6"/>
+  </g>
+
+  <rect x="166" y="24" width="636" height="64" rx="8" fill="#111111" stroke="#555555" stroke-dasharray="6 5"/>
+  <text x="484" y="51" text-anchor="middle" font-size="18" font-weight="600" fill="#f8f8ff">Decision Engine</text>
+  <text x="484" y="74" text-anchor="middle" font-size="15" fill="#b3b3b3">Watches the line. Asks you when a call is yours.</text>
+  <text x="86" y="46" font-size="14" fill="#b3b3b3">asks you</text>
+  <text x="882" y="46" text-anchor="end" font-size="14" fill="#b3b3b3">asks you</text>
+
+  <g stroke="#333333">
+    <rect x="2" y="132" width="144" height="84" rx="8" fill="#f8f8ff" stroke="#f8f8ff"/>
+    <rect x="166" y="132" width="144" height="84" rx="8" fill="#161616"/>
+    <rect x="330" y="132" width="144" height="84" rx="8" fill="#161616"/>
+    <rect x="494" y="132" width="144" height="84" rx="8" fill="#161616"/>
+    <rect x="658" y="132" width="144" height="84" rx="8" fill="#161616"/>
+    <rect x="822" y="132" width="144" height="84" rx="8" fill="#f8f8ff" stroke="#f8f8ff"/>
+  </g>
+  <g text-anchor="middle" font-size="18" font-weight="600">
+    <text x="74" y="168" fill="#0b0b0b">You</text>
+    <text x="238" y="168" fill="#f8f8ff">Chief</text>
+    <text x="402" y="168" fill="#f8f8ff">Specialist</text>
+    <text x="566" y="168" fill="#f8f8ff">Checker</text>
+    <text x="730" y="168" fill="#f8f8ff">Draft PR</text>
+    <text x="894" y="168" fill="#0b0b0b">You</text>
+  </g>
+  <g text-anchor="middle" font-size="15">
+    <text x="74" y="193" fill="#333333">your request</text>
+    <text x="238" y="193" fill="#b3b3b3">writes the card</text>
+    <text x="402" y="193" fill="#b3b3b3">works the card</text>
+    <text x="566" y="193" fill="#b3b3b3">tests the result</text>
+    <text x="730" y="193" fill="#b3b3b3">waits for review</text>
+    <text x="894" y="193" fill="#333333">merge</text>
+  </g>
+
+  <rect x="166" y="262" width="472" height="60" rx="8" fill="#111111" stroke="#333333"/>
+  <text x="184" y="288" font-size="18" font-weight="600" fill="#f8f8ff">Kanban card</text>
+  <text x="620" y="288" text-anchor="end" font-size="15" fill="#b3b3b3">To do → Working → Ready for review</text>
+  <text x="184" y="310" font-size="15" fill="#b3b3b3">A Markdown file in the vault</text>
+
+  <text x="322" y="357" text-anchor="end" font-size="14" fill="#b3b3b3">context</text>
+  <text x="482" y="357" font-size="14" fill="#b3b3b3">lessons you approve</text>
+
+  <rect x="2" y="380" width="964" height="72" rx="8" fill="#111111" stroke="#333333"/>
+  <text x="22" y="410" font-size="18" font-weight="600" fill="#f8f8ff">Vault</text>
+  <text x="22" y="434" font-size="15" fill="#b3b3b3">Your notes, decisions and cards, in Markdown you own. Agents read it as they work.</text>
+</svg>

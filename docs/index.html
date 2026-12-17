@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Chat with Claude Code or Codex in VIKI Agent. Work with your code and Markdown vault, review changes, and set up proactive work with Decision and Bots.">
+  <meta name="description" content="VIKI Agent is a software factory for your computer: a Markdown vault that keeps what you know, a Bot team that works Kanban cards, and a Decision Engine that asks you when a call is yours. It runs Claude Code, Codex or a local LLM.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0b0b0b">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self' data:; base-uri 'none'; form-action 'self'; frame-src 'none'">
-  <title>VIKI Agent — Proactive coding. Decisions you control.</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'none'">
+  <title>VIKI Agent: a software factory that keeps your context</title>
   <link rel="icon" href="assets/brand-icon.ico" sizes="any">
   <link rel="stylesheet" href="assets/guide.css">
 </head>
@@ -15,139 +15,208 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="masthead">
     <a class="brand" href="#top" aria-label="VIKI Agent guide, back to top"><img class="brand-mark" src="assets/brand-mark.png" alt="" width="42" height="42"><img class="wordmark" src="assets/wordmark.svg" alt="VIKI Agent" width="318" height="28"></a>
-    <span class="edition">User guide</span>
-    <form class="doc-search" role="search" aria-label="Documentation search" action="manual/search.html" method="get"><label class="doc-search-label" for="docs-query">Search guides and videos</label><input id="docs-query" name="q" type="search" placeholder="Search guides and videos" maxlength="160" autocomplete="off"><button type="submit">Search</button></form>
+    <form class="doc-search" role="search" aria-label="Documentation search" action="manual/search.html" method="get"><label class="doc-search-label" for="docs-query">Search guides</label><input id="docs-query" name="q" type="search" placeholder="Search guides" maxlength="160" autocomplete="off"><button type="submit">Search</button></form>
     <nav class="header-links" aria-label="Site">
-      <a class="header-link" href="#library">All guides <span aria-hidden="true">↗</span></a>
-      <a class="header-link" href="showcase/index.html">Showcase <span aria-hidden="true">↗</span></a>
-      <a class="header-link" href="blog/index.html">Blog <span aria-hidden="true">↗</span></a>
+      <a class="header-link" href="#library">All guides</a>
+      <a class="header-link" href="blog/index.html">Blog</a>
       <a class="header-link" href="https://github.com/takehiro177/VIKI-Agent">GitHub <span aria-hidden="true">↗</span></a>
-      <a class="header-link sponsor-link" href="https://github.com/sponsors/takehiro177">Sponsor <span aria-hidden="true">♥</span></a>
+      <a class="header-link" href="https://github.com/sponsors/takehiro177">Sponsor <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
 
   <div class="guide-layout" id="top">
     <nav class="side-nav" aria-label="Guide sections">
-      <div class="nav-group"><p class="nav-label">Get started</p>
-        <a href="#overview"><span class="icon icon-compass" aria-hidden="true"></span>Overview</a>
-        <a href="#cinematic-launch"><span class="icon icon-play" aria-hidden="true"></span>Launch film · 1:33</a>
-        <a href="#system"><span class="icon icon-bulb" aria-hidden="true"></span>What it is</a>
-        <a href="#start"><span class="icon icon-terminal" aria-hidden="true"></span>Install and launch</a>
-      </div>
-      <div class="nav-group"><p class="nav-label">Explore</p>
-        <a href="#workflows"><span class="icon icon-layers" aria-hidden="true"></span>Workflows</a>
-        <a href="#team-workflow"><span class="icon icon-kanban" aria-hidden="true"></span>Chat or Chief</a>
-        <a href="#context"><span class="icon icon-clip" aria-hidden="true"></span>Add context</a>
-        <a href="#watch"><span class="icon icon-play" aria-hidden="true"></span>Watch the demo</a>
-        <a href="#proactive-examples"><span class="icon icon-sparkle" aria-hidden="true"></span>Proactive examples</a>
-        <a href="#freshness"><span class="icon icon-repeat" aria-hidden="true"></span>Keep context current</a>
-      </div>
-      <div class="nav-group"><p class="nav-label">Reference</p>
-        <a href="#capabilities"><span class="icon icon-monitor" aria-hidden="true"></span>Platforms</a>
-        <a href="#trust"><span class="icon icon-shield" aria-hidden="true"></span>Privacy and control</a>
-        <a href="#keep"><span class="icon icon-save" aria-hidden="true"></span>Save and recover</a>
-        <a href="#help"><span class="icon icon-lifebuoy" aria-hidden="true"></span>Get unstuck</a>
-        <a href="#library"><span class="icon icon-book" aria-hidden="true"></span>All guides</a>
-      </div>
-      <div class="nav-foot"><span class="status-dot" aria-hidden="true"></span>Runs on your desktop<br><a href="manual/docs/known-issues.html">Check what’s available ↗</a></div>
+      <a href="#overview">Overview</a>
+      <a href="#system">What it is</a>
+      <a href="#features">Features</a>
+      <a href="#start">Install and launch</a>
+      <a href="#proactive">Proactive work</a>
+      <a href="#privacy">Your data</a>
+      <a href="#library">All guides</a>
     </nav>
 
     <main id="main" tabindex="-1">
       <section class="hero" id="overview" aria-labelledby="hero-title">
-        <div class="hero-head">
-          <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span>User guide</p>
-          <h1 id="hero-title"><img class="wordmark" src="assets/wordmark.svg" alt="VIKI Agent" width="1113" height="98"> <em>Proactive coding. Decisions you control.</em></h1>
-        </div>
+        <h1 id="hero-title"><img class="wordmark" src="assets/wordmark.svg" alt="VIKI Agent" width="1113" height="98"> <em>A software factory that keeps your context</em></h1>
         <div class="hero-copy">
-          <p class="hero-lead" id="overview-equivalent">Chat with Claude Code or Codex, work on code, and reuse your Markdown notes in one desktop app. Sign in with your Claude or ChatGPT account, or connect a model for Claude Code.</p>
-          <div class="hero-actions" id="product-overview">
-            <a class="button" href="#start">Install and launch <span aria-hidden="true">↓</span></a>
-            <a class="button ghost" href="#cinematic-launch"><span class="icon icon-play" aria-hidden="true"></span>Watch the launch film · 1:33</a>
+          <p class="hero-lead">Coding agents build what you type. VIKI Agent gives Claude Code and Codex what you know: a vault of your notes and decisions, a Bot team that works Kanban cards and checks its own results, and a Decision Engine that brings you in when a call is yours.</p>
+          <div class="hero-actions">
+            <a class="button" href="#start">Install and launch</a>
+            <a class="button ghost" href="#features">See the features</a>
           </div>
-          <ul class="chips" aria-label="Supported desktops"><li class="chip">Windows 11</li><li class="chip">macOS · Apple silicon</li><li class="chip">Desktop Linux</li></ul>
-          <p class="hero-news"><strong>From the blog</strong><a href="blog/bots-learn-what-you-approve.html">Bots that learn only what you approve <span aria-hidden="true">↗</span></a></p>
+          <ul class="platforms" aria-label="Runs on"><li><span class="icon icon-windows" aria-hidden="true"></span>Windows 11</li><li><span class="icon icon-macos" aria-hidden="true"></span>macOS on Apple silicon</li><li><span class="icon icon-linux" aria-hidden="true"></span>Linux</li></ul>
         </div>
-        <div class="hero-visual"><img class="hero-art" src="assets/original-banner.png" alt="The VIKI globe mark" width="2160" height="817"></div>
-
-        <article class="film-card hero-film" id="cinematic-launch" aria-labelledby="launch-title">
-          <div class="film-heading"><span class="eyebrow">Launch film · 1 min 33 sec</span><h2 id="launch-title">Turn context into reviewed work.</h2><p id="launch-summary">See Vault context, Decision and the Bot team turn a request into reviewed work, with Kanban tracking each task. English narration and captions.</p></div>
-          <video controls playsinline preload="metadata" poster="assets/videos/viki-agent-cinematic-launch.png?v=title-card-20261207" width="1920" height="1080" aria-label="VIKI Agent launch film: Vault, Decision, Bots and Kanban" aria-describedby="launch-summary"><source src="assets/videos/viki-agent-cinematic-launch-paced.mp4?v=look-example-20261129" type="video/mp4"><track kind="captions" src="data:text/vtt;charset=utf-8,WEBVTT%0A%0A00%3A00%3A00.459%20--%3E%2000%3A00%3A03.887%0AVIKI%20Agent%20brings%20Claude%20Code%2C%20your%20project%20knowledge%2C%0A%0A00%3A00%3A04.229%20--%3E%2000%3A00%3A07.246%0Aand%20a%20team%20of%20Bots%20into%20one%20local%20workspace.%0A%0A00%3A00%3A08.010%20--%3E%2000%3A00%3A10.317%0ATurn%20context%20into%20reviewed%20work.%0A%0A00%3A00%3A12.524%20--%3E%2000%3A00%3A13.770%0AStart%20with%20the%20Vault.%0A%0A00%3A00%3A14.766%20--%3E%2000%3A00%3A20.938%0AYour%20goals%2C%20tasks%2C%20sources%2C%20and%20decisions%20stay%20in%20Markdown%20you%20own.%0A%0A00%3A00%3A21.853%20--%3E%2000%3A00%3A24.990%0ABring%20the%20knowledge%20that%20matters%20into%20each%20conversation.%0A%0A00%3A00%3A28.669%20--%3E%2000%3A00%3A32.672%0ADecision%20considers%20project%20signals%2C%20timing%2C%20and%20your%20feedback.%0A%0A00%3A00%3A33.355%20--%3E%2000%3A00%3A34.358%0AIt%20can%20stay%20quiet%2C%0A%0A00%3A00%3A34.597%20--%3E%2000%3A00%3A35.934%0Asuggest%20a%20next%20step%2C%0A%0A00%3A00%3A36.127%20--%3E%2000%3A00%3A39.475%0Aor%20start%20eligible%20work%20within%20the%20grants%20and%20limits%20you%20set.%0A%0A00%3A00%3A44.367%20--%3E%2000%3A00%3A45.288%0AMeet%20your%20Bots.%0A%0A00%3A00%3A45.648%20--%3E%2000%3A00%3A48.383%0AChief%20routes%20requests.%20Ops%20runs%20standups.%0A%0A00%3A00%3A48.494%20--%3E%2000%3A00%3A50.821%0AResearch%20finds%20sources.%20Writer%20drafts.%0A%0A00%3A00%3A51.023%20--%3E%2000%3A00%3A52.952%0AEngineer%20plans%20code%20changes.%0A%0A00%3A00%3A53.051%20--%3E%2000%3A00%3A54.668%0ADesk%20handles%20one-off%20jobs.%0A%0A00%3A00%3A54.941%20--%3E%2000%3A00%3A56.327%0AChecker%20reviews%20the%20evidence.%0A%0A00%3A00%3A58.344%20--%3E%2000%3A00%3A59.814%0AGive%20Chief%20the%20outcome.%0A%0A00%3A01%3A00.223%20--%3E%2000%3A01%3A04.748%0AKanban%20shows%20each%20task%27s%20status%2C%20Bot%20owner%2C%20and%20Done-when%20checklist.%0A%0A00%3A01%3A08.719%20--%3E%2000%3A01%3A12.124%0AOpen%20the%20specialists%27%20work%2C%20then%20inspect%20Checker%27s%20review.%0A%0A00%3A01%3A18.750%20--%3E%2000%3A01%3A21.527%0AInspect%20the%20file%20and%20the%20changes.%0A%0A00%3A01%3A22.100%20--%3E%2000%3A01%3A24.641%0ARead%20the%20result%20and%20its%20checks.%0A%0A00%3A01%3A25.248%20--%3E%2000%3A01%3A28.820%0AVIKI%20Agent.%20Proactive%20coding.%0A%0A00%3A01%3A28.961%20--%3E%2000%3A01%3A31.470%0ADecisions%20you%20control.%0A" srclang="en" label="English"><p>Your browser cannot play this video. <a href="manual/docs/assets/videos/viki-agent-cinematic-launch-paced-transcript.html">Read the transcript.</a></p></video>
-          <p class="film-links"><a href="manual/docs/assets/videos/viki-agent-cinematic-launch-paced-transcript.html">Read the transcript ↗</a></p>
-        </article>
-
-        <div class="loop-band">
-          <h2 class="loop-title">One loop, four moves</h2>
-          <ol class="loop">
-            <li class="tint-blue"><span class="icon-chip"><span class="icon icon-eye" aria-hidden="true"></span></span><span class="loop-step">01</span><h3>Notice</h3><p>Decision weighs supported project signals, context, timing and feedback.</p></li>
-            <li class="tint-violet"><span class="icon-chip"><span class="icon icon-branch" aria-hidden="true"></span></span><span class="loop-step">02</span><h3>Decide</h3><p>With proactivity on, unpaused and a window open, it stays quiet, suggests work or starts eligible work within your grants.</p></li>
-            <li class="tint-green"><span class="icon-chip"><span class="icon icon-bolt" aria-hidden="true"></span></span><span class="loop-step">03</span><h3>Work</h3><p>A chat VIKI starts runs within your grants and daily limits and is marked Started by VIKI; a look at your code leaves its plan under Needs you.</p></li>
-            <li class="tint-orange"><span class="icon-chip"><span class="icon icon-trend" aria-hidden="true"></span></span><span class="loop-step">04</span><h3>Learn</h3><p>Your feedback tunes local decision scoring, and a weekly check asks whether VIKI was right to hold things back. It doesn’t retrain Claude.</p></li>
-          </ol>
-          <ul class="pill-row">
-            <li><span class="icon icon-folder" aria-hidden="true"></span>No vault needed to start</li>
-            <li><span class="icon icon-stop" aria-hidden="true"></span>Proactivity starts off: review sharing and grants first</li>
-            <li><span class="icon icon-monitor" aria-hidden="true"></span>Actions vary by platform and project. <a href="manual/docs/known-issues.html">Check</a></li>
-          </ul>
-        </div>
+        <figure class="hero-shot"><img src="assets/shots/kanban.jpg" alt="The Kanban view of the vault Ingest reliability, with the seven Bots listed in the left sidebar. Needs you holds one card, Confirm the 1.4 release scope: Ready for review, owner Chief, 3 of 3 done, Checker passed, with the buttons Approve and Send back. Below it are five lanes: two cards in To do, two in Working, none in Blocked, one in Ready for review and one in Done, each with its Bot&#x27;s face and name." width="1600" height="1000"></figure>
       </section>
 
-      <section class="chapter system-chapter" id="system" aria-labelledby="system-title">
-        <div class="section-heading" id="product-concept-video"><p class="eyebrow"><span class="eyebrow-num">01</span>What it is</p><h2 id="system-title">A coding agent with a second brain and a harness</h2><p class="lead">VIKI Agent runs a coding agent on the model you choose and adds two parts around it: a Markdown vault that grows into a second brain as you work, and Decision, a harness that picks the moment for work and hands waiting Kanban cards to your Bots.</p></div>
-        <div class="harmony" id="concept-equivalent">
-          <article class="card pillar pillar-vault tint-blue">
-            <p class="pillar-tag"><span class="icon-chip"><span class="icon icon-folder" aria-hidden="true"></span></span>Your vault · the second brain</p>
-            <h3>Knowledge that compounds</h3>
-            <dl class="scenario pillar-rows">
-              <div><dt>Holds</dt><dd>Markdown you own: projects and their tasks, sources, knowledge notes, maps, daily notes and Kanban cards. An active project’s overview, such as <code>10-projects/website/website.md</code>, gives Decision a goal. Your chats there run with the vault’s own instructions and skills; a Bot uses its skills and its own instructions.</dd></div>
-              <div><dt>Grows</dt><dd>With the skills a <strong>Start with VIKI</strong> vault includes:<ul class="grow-list"><li><span class="grow-cmd"><code>/capture</code><code>/inbox</code></span>Catch a thought in <code>00-inbox/</code>, then file it.</li><li><span class="grow-cmd"><code>/learn</code><code>/research</code></span>Turn a link, a file or a question into source notes and cited knowledge notes.</li><li><span class="grow-cmd"><code>/connect</code><code>/lint</code></span>Link related notes; report dead links, orphans and stale facts.</li><li><span class="grow-cmd"><code>/retro</code></span>Turn your corrections and repeated wins into changes to the vault’s memory and skills. Only what you approve is applied.</li></ul></dd></div>
-              <div><dt>Shows</dt><dd>The <strong>Vault</strong> view’s overview shows what changed lately, captures waiting in the inbox, knowledge counts by status and confidence, and maps and tags.</dd></div>
-            </dl>
-            <p class="pillar-links"><a href="manual/docs/using-the-app.html#choose-or-create-a-vault">Create a vault ↗</a><a href="manual/docs/using-the-app.html#the-vault-view">The Vault view ↗</a></p>
+      <section class="chapter" id="system" aria-labelledby="system-title">
+        <div class="section-heading"><h2 id="system-title">What a software factory adds to a coding agent</h2><p class="lead">A coding agent writes code fast. Two things stay slow: telling it what you mean, and checking what it made. The vault answers the first and Checker the second.</p></div>
+        <div class="parts">
+          <article class="part">
+            <h3>A vault that keeps what you know</h3>
+            <p>Most of what makes a change right is never in the request: why a decision was made, how the project works, what was tried before. The vault holds it as Markdown you own. Chats read the notes they need and list them as sources.</p>
+            <p>A <strong>Start with VIKI</strong> vault comes with skills that add to it as you work, such as <code>/capture</code>, <code>/learn</code> and <code>/retro</code>. A Bot keeps a lesson only after you approve it.</p>
+            <p class="part-links"><a href="manual/docs/using-the-app.html#choose-or-create-a-vault">Create a vault</a><a href="manual/docs/using-the-app.html#the-vault-view">The Vault view</a></p>
           </article>
-          <div class="flow flow-across" aria-hidden="true"><span class="flow-label"><span>goals</span><span>tasks</span><span>cards</span></span><span class="flow-line"></span></div>
-          <article class="card pillar pillar-decision tint-violet">
-            <p class="pillar-tag"><span class="icon-chip"><span class="icon icon-branch" aria-hidden="true"></span></span>Decision · the harness</p>
-            <h3>Work between your requests</h3>
-            <dl class="scenario pillar-rows">
-              <div><dt>Reads</dt><dd>Your vault and chats: due and overdue tasks, stalled projects, inbox captures, Kanban cards, waiting approvals and idle code changes, weighed against your active projects.</dd></div>
-              <div><dt>Orchestrates</dt><dd>Chief turns your request into a Kanban card for a seat. When the card waits, VIKI can start that seat’s tested routine in a fresh chat, or offer it to you first. Checker checks the result against the card’s Done-when items.<a class="pillar-team" href="#core-team"><span class="pillar-team-faces" aria-hidden="true"><span class="bot-face bot-chief"></span><span class="bot-face bot-ops"></span><span class="bot-face bot-research"></span><span class="bot-face bot-writer"></span><span class="bot-face bot-engineer"></span><span class="bot-face bot-desk"></span><span class="bot-face bot-checker"></span></span><span class="pillar-team-text">Meet the core team <span aria-hidden="true">↓</span></span></a></dd></div>
-              <div><dt>Authority</dt><dd>Each kind of work has its own grant, daily limit and holds: <strong>Allowed</strong> can start it, <strong>Ask first</strong> offers it to you. TypeSafe’s optional Decision model (JEV) only rates items; without it, local rules still run.</dd></div>
-              <div><dt>Improves</dt><dd>Offers improvements to your vault and to itself, such as a skill from a repeated workflow, a literature note for a captured source, a link between two notes or better wording for one of its own questions. Nothing changes until you approve or send it.</dd></div>
-            </dl>
-            <p class="pillar-links"><a href="manual/docs/decision-engine.html#where-goals-come-from">Where goals come from ↗</a><a href="manual/docs/decision-engine.html#what-jev-contributes">What JEV contributes ↗</a><a href="manual/docs/decision-engine.html#self-improvement">Self-improvement ↗</a></p>
+          <article class="part">
+            <h3>A Bot team on a Kanban line</h3>
+            <p>Give Chief an outcome and it writes a card with an owner and a <strong>Done when</strong> list. The Bot that owns the card does the work, a code card in a worktree of its own. Checker tests the result against the list before it reaches you.</p>
+            <p>Cards are Markdown files in the vault, so the state of the work outlives any chat. A checked code card becomes a draft pull request, and merging stays yours.</p>
+            <p class="part-links"><a href="manual/docs/bots.html#send-a-request-to-chief">Send a request to Chief</a><a href="manual/docs/bots.html#kanban">Kanban</a></p>
           </article>
-          <div class="flow flow-down flow-from-vault" aria-hidden="true"><span class="down">instructions · skills</span><span class="up">notes it writes</span></div>
-          <div class="flow flow-down flow-from-decision" aria-hidden="true"><span class="down">starts chats</span><span class="up">approvals · runs</span></div>
-          <article class="pillar-core">
-            <div class="core-head"><p class="pillar-tag"><span class="icon-chip"><span class="icon icon-terminal" aria-hidden="true"></span></span>Coding agent · your model</p><h3>Choose Claude Code or Codex</h3><p>Start a chat in a vault, trusted project or worktree. Use the same conversation view to send messages, inspect tool activity and review requests.</p><p>Choose Claude Code or read-only Codex for each Bot in <strong>Settings › Bots</strong>. Routines and Kanban card runs use Claude Code.</p></div>
-            <div class="core-body"><p class="mini-title">Sign in or connect a model</p><ul class="model-options"><li><span class="icon icon-key" aria-hidden="true"></span><strong>Claude Code sign-in</strong><span>Your Claude plan, an API key or a cloud provider</span></li><li><span class="icon icon-terminal" aria-hidden="true"></span><strong>Codex sign-in</strong><span>Sign in with ChatGPT and choose a model in the chat</span></li><li><span class="icon icon-cloud" aria-hidden="true"></span><strong>Claude Code connection</strong><span>A Magpie model or a direct cloud or local endpoint</span></li></ul><p class="fine">Manage both agents in <strong>Settings › Providers</strong>. For a custom Claude Code connection, use a tool-calling model that speaks Chat Completions, the Responses API or Anthropic Messages. VIKI Agent encrypts saved connection keys on this computer.</p><p class="core-links"><a href="manual/docs/using-the-app.html#using-your-own-model">Use your own model ↗</a><a href="manual/docs/concepts.html#how-profiles-bots-and-routines-fit-together">Profiles, Bots and routines ↗</a></p></div>
+          <article class="part">
+            <h3>A Decision Engine that knows when to ask</h3>
+            <p>The Decision Engine, VIKI in the window, watches your vault, chats, cards and worktrees. For each thing it notices it stays quiet, tells you, or starts work you allowed. <strong>Why now</strong> says what triggered an item.</p>
+            <p>Each kind of work has its own grant, <strong>Off</strong>, <strong>Ask first</strong> or <strong>Allowed</strong>, and a daily limit.</p>
+            <p class="part-links"><a href="manual/docs/decision-engine.html">Decision guide</a><a href="manual/docs/decision-engine.html#what-viki-may-do">What VIKI may do</a></p>
+          </article>
+          <article class="part">
+            <h3>Your agents and your models</h3>
+            <p>Chat with Claude Code or Codex. Open your shell or any of 19 known coding agents as a terminal tab. Connect a local LLM such as Ollama or LM Studio, and Claude Code chats run on it.</p>
+            <p>Switch agents or models, and your vault, cards and checks stay the same.</p>
+            <p class="part-links"><a href="manual/docs/using-the-app.html#using-your-own-model">Use your own model</a><a href="manual/docs/using-the-app.html#terminals">Terminals</a></p>
           </article>
         </div>
-        <figure class="workflow-figure"><div class="diagram-tools"><a href="assets/diagrams/agent-ecosystem.svg" aria-label="Open full-size diagram: VIKI Agent ecosystem">Open full-size diagram <span aria-hidden="true">↗</span></a></div><img src="assets/diagrams/agent-ecosystem.svg" alt="Vault signals feed Decision, with optional assessments from JEV. Profiles configure Bots and routines. The example shows Claude Code conversations and fresh routine runs, with a review step for their results." width="1160" height="810"><figcaption>The example follows Claude Code through regular chats and Bot runs. You can also choose Codex for regular chats and read-only Bot chats.</figcaption></figure>
-        <aside class="callout integrity-panel"><span class="icon icon-shield" aria-hidden="true"></span><div><p><strong>Which safeguard applies?</strong> Claude Code runs under its own permissions and hooks. Codex starts with Full access, including in protected and read-only vaults. It can use your account’s files and network without asking. Choose Ask for approval or Approve for me for a sandbox.</p><p>Check what the agent proposes and review its results. <a href="manual/docs/concepts.html#integrity-has-separate-layers">Read the integrity model ↗</a></p></div></aside>
+        <figure class="line-figure"><div class="line-scroll"><img src="assets/diagrams/factory-line.svg" alt="A request goes to Chief, who writes a Kanban card. A specialist Bot works the card, a code card in its own worktree, and Checker tests the result. A code card&#x27;s draft pull request then waits for you to merge. The vault gives every step its context and keeps the lessons you approve. The Decision Engine watches the line and asks you when a call is yours." width="968" height="470"></div><figcaption>From a request to a merge.</figcaption></figure>
+      </section>
+
+      <section class="chapter" id="features" aria-labelledby="features-title">
+        <div class="section-heading"><h2 id="features-title">Features</h2><p class="lead">Each clip or picture shows the app working through a scripted example with sample data.</p></div>
+        <div class="features">
+          <article class="feature" id="feature-vault-knowledge">
+            <div class="feature-copy">
+            <h3>Vault knowledge</h3>
+            <p>Keep notes, sources and maps in a Markdown vault: your own, or a ready-made one from <strong>Start with VIKI</strong>. Chats read the notes they need and list them as sources.</p>
+            <a href="manual/docs/using-the-app.html#the-vault-view">The Vault view</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/vault.webp" alt="The Vault front page with seven knowledge notes; the user opens Retries resume from the saved offset, not from the start, then asks a chat what caused the duplicate rows on 11-21, and the reply reads that note and the incident note and lists both as sources; the Files tab&#x27;s Vault view marks the incident note as read, and it opens as a tab beside the chat" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/vault.poster.jpg" alt="The Vault front page with seven knowledge notes; the user opens Retries resume from the saved offset, not from the start, then asks a chat what caused the duplicate rows on 11-21, and the reply reads that note and the incident note and lists both as sources; the Files tab&#x27;s Vault view marks the incident note as read, and it opens as a tab beside the chat" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-decision-engine">
+            <div class="feature-copy">
+            <h3>Decision Engine</h3>
+            <p>VIKI notices work worth doing, such as code you left half-done for a day, and shows you why now. Take a look in one click, or let VIKI start the kinds of work you allow, within daily limits you set.</p>
+            <a href="manual/docs/decision-engine.html">Decision guide</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/decision.webp" alt="VIKI&#x27;s launcher shows that ingest-pipeline has uncommitted changes, untouched for a day or more, held for quiet hours; Take a look starts VIKI&#x27;s plan-mode look and the item clears" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/decision.poster.jpg" alt="VIKI&#x27;s launcher shows that ingest-pipeline has uncommitted changes, untouched for a day or more, held for quiet hours; Take a look starts VIKI&#x27;s plan-mode look and the item clears" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-looks-viki-starts-while-you-work">
+            <div class="feature-copy">
+            <h3>Looks VIKI starts while you work</h3>
+            <p>A look runs in a plan-mode chat of VIKI’s own while you keep working. Its plan leads with what it found, and <strong>Live now</strong>, at the top of the left sidebar, tells you when it needs you.</p>
+            <a href="manual/docs/decision-engine.html#look-on-my-behalf">Look on my behalf</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/plan.webp" alt="Your chat about the 11-21 duplicate rows cites two vault notes while Live now marks VIKI&#x27;s ingest-pipeline chat Needs you, waiting for plan approval; the plan leads with what it found, Approve makes the change and runs python -m pytest -q: 14 passed, and the chat&#x27;s Home reads Done" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/plan.poster.jpg" alt="Your chat about the 11-21 duplicate rows cites two vault notes while Live now marks VIKI&#x27;s ingest-pipeline chat Needs you, waiting for plan approval; the plan leads with what it found, Approve makes the change and runs python -m pytest -q: 14 passed, and the chat&#x27;s Home reads Done" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-your-bot-team">
+            <div class="feature-copy">
+            <h3>Your Bot team</h3>
+            <p>Add the core team of seven, Chief to Checker, in one step from the Bots page. Each Bot’s <strong>Home</strong> shows its Kanban cards and the ones waiting on you; <strong>Files</strong> shows its memory, skills and what it wrote.</p>
+            <ul class="seats" aria-label="The core team"><li><span class="bot-face bot-chief" aria-hidden="true"></span><strong>Chief</strong><span>Turns your request into a card for the right Bot</span></li><li><span class="bot-face bot-ops" aria-hidden="true"></span><strong>Ops</strong><span>Moves a stuck card on or asks you about it, and writes the standup and the weekly review</span></li><li><span class="bot-face bot-research" aria-hidden="true"></span><strong>Research</strong><span>Sources, literature notes and research briefs</span></li><li><span class="bot-face bot-writer" aria-hidden="true"></span><strong>Writer</strong><span>Drafts that wait for you to send or publish</span></li><li><span class="bot-face bot-engineer" aria-hidden="true"></span><strong>Engineer</strong><span>Specs, scripts, code reviews and fixes in the card’s worktree</span></li><li><span class="bot-face bot-desk" aria-hidden="true"></span><strong>Desk</strong><span>Small one-off jobs no other Bot owns</span></li><li><span class="bot-face bot-checker" aria-hidden="true"></span><strong>Checker</strong><span>Checks finished work against Done when, then reports PASS or FAIL</span></li></ul>
+            <a href="manual/docs/bots.html#your-team">Your team</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/bots.webp" alt="The left sidebar lists the core team; Chief&#x27;s chat opens with its Home in the right sidebar, where the user approves Confirm the 1.4 release scope and the closed cards say Checker passed; Files shows Chief&#x27;s memory and skills and the four cards written by Chief" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/bots.poster.jpg" alt="The left sidebar lists the core team; Chief&#x27;s chat opens with its Home in the right sidebar, where the user approves Confirm the 1.4 release scope and the closed cards say Checker passed; Files shows Chief&#x27;s memory and skills and the four cards written by Chief" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-bot-thread-with-chief">
+            <div class="feature-copy">
+            <h3>Bot thread with Chief</h3>
+            <p>Give Chief one outcome in a shared Bot thread. Bots hand the work along until Checker reports PASS with evidence, or the thread needs you.</p>
+            <a href="manual/docs/bots.html#shared-bot-threads">Shared Bot threads</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/botthread.webp" alt="A Bot thread with Chief, Engineer and Checker: the user asks Chief to ship the resume-from-offset fix this week, Engineer&#x27;s fix passes all 14 tests, and Checker&#x27;s PASS finishes the thread" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/botthread.poster.jpg" alt="A Bot thread with Chief, Engineer and Checker: the user asks Chief to ship the resume-from-offset fix this week, Engineer&#x27;s fix passes all 14 tests, and Checker&#x27;s PASS finishes the thread" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-bots-work-on-their-own">
+            <div class="feature-copy">
+            <h3>Bots work on their own</h3>
+            <p>In a project you switch to <strong>Bots work on their own</strong>, code cards start by themselves and run in auto mode. Engineer works in the card’s own worktree, and Checker checks the result against the card’s <strong>Done when</strong> list. VIKI Agent can then push the checked commit and open a draft pull request without asking. A repository whose GitHub workflows run on a push or a pull request waits for your <strong>Publish</strong> instead. Merging stays yours.</p>
+            <a href="manual/docs/bots.html#kanban">Kanban</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/kanban.webp" alt="ingest-pipeline&#x27;s project settings switch on Bots work on their own; on Kanban, the code card Resume retries from the saved offset starts by itself and moves to Working while Engineer fixes it in the card&#x27;s worktree, Checker passes it with 4 of 4 done, and the card reads Draft PR opened by itself, In review" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/kanban.poster.jpg" alt="ingest-pipeline&#x27;s project settings switch on Bots work on their own; on Kanban, the code card Resume retries from the saved offset starts by itself and moves to Working while Engineer fixes it in the card&#x27;s worktree, Checker passes it with 4 of 4 done, and the card reads Draft PR opened by itself, In review" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-a-worktree-for-every-chat">
+            <div class="feature-copy">
+            <h3>A worktree for every chat</h3>
+            <p>Pick a project under <strong>Work in</strong>, and your first <strong>Send</strong> gives the chat its own worktree and branch. The right sidebar’s <strong>Work</strong> tab shows its changes, commits and pull request, and VIKI Agent cleans the worktree up once its work is proven merged.</p>
+            <a href="manual/docs/using-the-app.html#new-worktree">New worktree</a>
+            </div>
+            <figure class="feature-shot"><img src="assets/readme-features/worktree.poster.jpg" alt="The chat Resume retries from the saved offset runs in ingest-pipeline&#x27;s retry-fix worktree, marked In review; its reply says the fix passed python -m pytest -q with 14 passed and is committed on the worktree&#x27;s branch; the right sidebar&#x27;s Work tab shows the branch viki/retry-fix from main, draft pull request #42 with 2 checks passed, two changed files and one commit ahead of origin/main" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-projects">
+            <div class="feature-copy">
+            <h3>Projects</h3>
+            <p>See every worktree of a project with its stage and next step. One button takes it from <strong>Publish draft PR</strong> to <strong>Merge #N</strong> and cleanup; the chat’s <strong>Work</strong> tab shows the pull request’s checks.</p>
+            <a href="manual/docs/using-the-app.html#projects">Projects</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/projects.webp" alt="The Projects tree lists ingest-pipeline&#x27;s retry-fix worktree; its page shows the diff of ingest/loader.py, commits it and publishes draft pull request #42; the worktree chat&#x27;s Work tab shows #42 with 2 checks passed, its changes, its commit and the branch tree; then the page merges #42 and removes the worktree" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/projects.poster.jpg" alt="The Projects tree lists ingest-pipeline&#x27;s retry-fix worktree; its page shows the diff of ingest/loader.py, commits it and publishes draft pull request #42; the worktree chat&#x27;s Work tab shows #42 with 2 checks passed, its changes, its commit and the branch tree; then the page merges #42 and removes the worktree" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-worker-chats">
+            <div class="feature-copy">
+            <h3>Worker chats</h3>
+            <p>VIKI splits a big change across worker chats, up to three at once, each in a worktree it made, then reads their results back. Turn it on in <strong>Settings › Chat › Worker chats</strong>.</p>
+            <a href="manual/docs/decision-engine.html#chats-viki-starts">Worker chats</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/workers.webp" alt="In the chat Ingest 1.4 release, the user asks VIKI to split the 1.4 work into three parallel pieces; VIKI makes three worktrees and starts a worker chat in each, Live now lists the three workers running, and Decision&#x27;s Running chats shows each one with Open and Stop; VIKI then reads their results back: 14 tests passed, a regression test that fails on main and passes with the fix, and a release-notes draft, with nothing pushed" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/workers.poster.jpg" alt="In the chat Ingest 1.4 release, the user asks VIKI to split the 1.4 work into three parallel pieces; VIKI makes three worktrees and starts a worker chat in each, Live now lists the three workers running, and Decision&#x27;s Running chats shows each one with Open and Stop; VIKI then reads their results back: 14 tests passed, a regression test that fails on main and passes with the fix, and a release-notes draft, with nothing pushed" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-between-chats">
+            <div class="feature-copy">
+            <h3>Between chats</h3>
+            <p><strong>Between chats</strong>, in the right sidebar’s <strong>Home</strong> tab, lists the newest messages your chats received from other Claude Code sessions: who sent each one, which chat it went to, and its first line. Select one to open that chat.</p>
+            <a href="manual/docs/using-the-app.html#between-chats">Between chats</a>
+            </div>
+            <figure class="feature-shot"><img src="assets/readme-features/between-chats.poster.jpg" alt="In the chat Ingest 1.4 release the user asks what the other chats sent, and the reply sums up three messages. The right sidebar&#x27;s Home tab has Between chats open with four rows, newest first, such as Incident 11-21 evidence to Ingest 1.4 release at 22:37: The timeout hit after row 600, so the retry must resume there." width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-your-shell-and-19-coding-agents">
+            <div class="feature-copy">
+            <h3>Your shell and 19 coding agents</h3>
+            <p>Start your shell, or any of 19 known coding agents you have installed, such as Codex, Gemini CLI or OpenCode (<a href="manual/docs/agent-logos.html">all 19</a>), as a tab in the project or worktree you choose. Each tab, and its row in <strong>Live now</strong>, shows whether the program is working, waiting for you or ready, as far as its output tells.</p>
+            <a href="manual/docs/using-the-app.html#terminals">Terminals</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/terminals.webp" alt="In this demo the agents are stand-in programs, and a caption says so; no real agent runs. The terminal button beside New session opens a menu with Shell, Claude Code, Codex, Gemini CLI and OpenCode, More agents with fifteen more to get, and Run in ingest-pipeline&#x27;s retry-fix worktree; a Codex tab opens there, and when the stand-in asks whether to run the test suite, the tab and its Live now row show Needs input; a Shell tab beside it lists the last three commits; after yes, the stand-in runs python -m pytest -q: 14 passed, and both terminals read Ready" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/terminals.poster.jpg" alt="In this demo the agents are stand-in programs, and a caption says so; no real agent runs. The terminal button beside New session opens a menu with Shell, Claude Code, Codex, Gemini CLI and OpenCode, More agents with fifteen more to get, and Run in ingest-pipeline&#x27;s retry-fix worktree; a Codex tab opens there, and when the stand-in asks whether to run the test suite, the tab and its Live now row show Needs input; a Shell tab beside it lists the last three commits; after yes, the stand-in runs python -m pytest -q: 14 passed, and both terminals read Ready" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-your-model-a-local-llm-included">
+            <div class="feature-copy">
+            <h3>Your model, a local LLM included</h3>
+            <p>Use your Claude plan, or run a chat on another tool-calling model: a cloud API, or a local LLM such as Ollama or LM Studio. The bundled Magpie routes requests across providers.</p>
+            <a href="manual/docs/using-the-app.html#using-your-own-model">Using your own model</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/models.webp" alt="The message box&#x27;s model menu lists a Magpie model, a local Llama server and a cloud API; after choosing the local server, the reply says the chat runs on llama3.1-70b-instruct" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/models.poster.jpg" alt="The message box&#x27;s model menu lists a Magpie model, a local Llama server and a cloud API; after choosing the local server, the reply says the chat runs on llama3.1-70b-instruct" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-tabs-and-panes">
+            <div class="feature-copy">
+            <h3>Tabs and panes</h3>
+            <p>Work in up to four chats, files and terminals side by side. Each opens as a tab, and dragging a tab to a pane’s edge splits the window.</p>
+            <a href="manual/docs/using-the-app.html#tabs-and-panes">Tabs and panes</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/panes.webp" alt="Three chats open as tabs: Ingest 1.4 release, Incident 11-21 evidence and Retry plan; the user asks Retry plan to note the saved-offset fix in the release notes, drags its tab into a second pane while it answers; loader.py from the Files tab opens there as a preview tab, Keep open keeps it, and a terminal opens as a tab" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/panes.poster.jpg" alt="Three chats open as tabs: Ingest 1.4 release, Incident 11-21 evidence and Retry plan; the user asks Retry plan to note the saved-offset fix in the release notes, drags its tab into a second pane while it answers; loader.py from the Files tab opens there as a preview tab, Keep open keeps it, and a terminal opens as a tab" width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-routines">
+            <div class="feature-copy">
+            <h3>Routines</h3>
+            <p>Save a prompt as a routine, test it, then put it on a schedule. Routines run while VIKI Agent is open.</p>
+            <a href="manual/docs/using-the-app.html#routines">Routines</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/routines.webp" alt="The routine Morning load check shows its profile, vault, first message and next runs; Test run comes back Tested with a Done run in its history, and Enable puts it on the schedule" width="800" height="500" loading="lazy"><img class="clip-still" src="assets/readme-features/routines.poster.jpg" alt="The routine Morning load check shows its profile, vault, first message and next runs; Test run comes back Tested with a Done run in its history, and Enable puts it on the schedule" width="960" height="600" loading="lazy"></figure>
+          </article>
+        </div>
       </section>
 
       <section class="chapter" id="start" aria-labelledby="start-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">02</span>Set up</p><h2 id="start-title">Install and launch</h2><p class="lead">Download the installer for your desktop, or clone the <a href="https://github.com/takehiro177/VIKI-Agent">VIKI Agent repository on GitHub</a> and run four commands from its root.</p></div>
-        <h3 class="mini-title">Download</h3>
-        <ul class="need-list more-kinds">
-          <li><span class="icon-chip"><span class="icon icon-download" aria-hidden="true"></span></span><div><strong><a href="https://github.com/takehiro177/VIKI-Agent/releases/latest/download/viki-agent-windows-x64-setup.exe">Windows 11 x64</a></strong><span>Run the setup. It adds Start menu and desktop shortcuts.</span></div></li>
-          <li><span class="icon-chip"><span class="icon icon-download" aria-hidden="true"></span></span><div><strong><a href="https://github.com/takehiro177/VIKI-Agent/releases/latest/download/viki-agent-macos-arm64.dmg">macOS, Apple silicon</a></strong><span>Open the disk image and drag VIKI Agent to Applications.</span></div></li>
-          <li><span class="icon-chip"><span class="icon icon-download" aria-hidden="true"></span></span><div><strong><a href="https://github.com/takehiro177/VIKI-Agent/releases/latest/download/viki-agent-linux-amd64.deb">Linux x64 (.deb), glibc 2.28+</a></strong><span>Run <code>sudo apt install ./viki-agent-linux-amd64.deb</code>, then open VIKI Agent from the app menu.</span></div></li>
+        <div class="section-heading"><h2 id="start-title">Install and launch</h2><p class="lead">Download the installer for your desktop, or clone the <a href="https://github.com/takehiro177/VIKI-Agent">VIKI Agent repository on GitHub</a> and build it with four commands.</p></div>
+        <ul class="downloads">
+          <li><span class="icon icon-windows" aria-hidden="true"></span><div><a href="https://github.com/takehiro177/VIKI-Agent/releases/latest/download/viki-agent-windows-x64-setup.exe">Windows 11 x64</a><span>Run the setup. It adds Start menu and desktop shortcuts.</span></div></li>
+          <li><span class="icon icon-macos" aria-hidden="true"></span><div><a href="https://github.com/takehiro177/VIKI-Agent/releases/latest/download/viki-agent-macos-arm64.dmg">macOS, Apple silicon</a><span>Open the disk image and drag VIKI Agent to Applications.</span></div></li>
+          <li><span class="icon icon-linux" aria-hidden="true"></span><div><a href="https://github.com/takehiro177/VIKI-Agent/releases/latest/download/viki-agent-linux-amd64.deb">Linux x64 (.deb), glibc 2.28+</a><span>Run <code>sudo apt install ./viki-agent-linux-amd64.deb</code>, then open VIKI Agent from the app menu.</span></div></li>
         </ul>
-        <p class="callout"><span class="icon icon-alert" aria-hidden="true"></span><span>These builds are unsigned: <a href="manual/docs/known-issues.html#viki-agents-own-window-and-installers">Known issues</a> has the steps Windows and macOS ask for on first open. The app tells you when a newer release is ready. On Linux aarch64, build from source below.</span></p>
-        <h3 class="mini-title then-title">Or build from source</h3>
+        <p class="note">These builds are unsigned. <a href="manual/docs/known-issues.html#viki-agents-own-window-and-installers">Known issues</a> has the steps Windows and macOS ask for on first open. On Linux aarch64, build from source.</p>
+
+        <h3 class="sub-title">Or build from source</h3>
         <div class="setup-grid">
-          <div class="needs">
-            <h3 class="mini-title">You’ll need</h3>
-            <ul class="need-list">
-              <li><span class="icon-chip"><span class="icon icon-monitor" aria-hidden="true"></span></span><div><strong>A supported desktop</strong><span>Windows 11 · macOS on Apple silicon · Linux x86_64/aarch64 with glibc 2.28 or later and X11 or Wayland</span></div></li>
-              <li><span class="icon-chip"><span class="icon icon-terminal" aria-hidden="true"></span></span><div><strong>Build tools</strong><span>Python 3.14 or newer, uv, Node.js 24 and npm</span></div></li>
-              <li><span class="icon-chip"><span class="icon icon-layers" aria-hidden="true"></span></span><div><strong>A window to run in</strong><span>A Chromium-family browser, or VIKI Agent’s own Electron window</span></div></li>
-              <li><span class="icon-chip"><span class="icon icon-key" aria-hidden="true"></span></span><div><strong>Claude Code or Codex</strong><span>Install the CLI for the agent you want to use, then sign in</span></div></li>
-            </ul>
-          </div>
-          <div class="terminal"><div class="terminal-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>PowerShell / shell · repository root</span></div><pre><code><span class="comment"># 1  Install the locked Python dependencies</span>
+          <dl class="needs">
+            <div><dt>A supported desktop</dt><dd>Windows 11, macOS on Apple silicon, or Linux (x86_64 or aarch64) with glibc 2.28 or later and X11 or Wayland</dd></div>
+            <div><dt>Build tools</dt><dd>Python 3.14 or newer, uv, Node.js 24 and npm</dd></div>
+            <div><dt>A window to run in</dt><dd>A Chromium-family browser, or VIKI Agent’s own Electron window</dd></div>
+            <div><dt>Claude Code or Codex</dt><dd>Claude Code comes with <code>uv sync</code>. For Codex, install Codex CLI 0.166.0 or later. Sign in to the one you use</dd></div>
+          </dl>
+          <div class="terminal"><p class="terminal-bar">PowerShell or a shell, from the repository root</p><pre><code><span class="comment"># 1  Install the locked Python dependencies</span>
 uv sync
 
 <span class="comment"># 2–3  Install and build the interface</span>
@@ -155,226 +224,62 @@ npm --prefix frontend ci
 npm --prefix frontend run build
 
 <span class="comment"># 4  Open VIKI Agent</span>
-uv run viki-agent</code></pre><p><span class="icon icon-alert" aria-hidden="true"></span><span>A fresh checkout has no <code>frontend/dist/</code> until the build finishes, and the app needs it.</span></p></div>
+uv run viki-agent</code></pre></div>
         </div>
 
-        <h3 class="mini-title then-title">Then</h3>
+        <h3 class="sub-title">Then</h3>
         <ol class="then-row">
-          <li><span class="then-num">1</span><div><strong>Set up an agent</strong><p>In the setup guide, choose <strong>Claude Code</strong> or <strong>Codex</strong>. Sign in to that agent. For Codex, use <strong>Sign in with ChatGPT</strong>.</p></div></li>
+          <li><span class="then-num">1</span><div><strong>Set up an agent</strong><p>In the setup guide, choose <strong>Claude Code</strong> or <strong>Codex</strong> and sign in to it. For Codex, use <strong>Sign in with ChatGPT</strong>.</p></div></li>
           <li><span class="then-num">2</span><div><strong>Start a chat</strong><p>Create a vault, open a folder, or chat without one. Open <strong>New session</strong> and choose your agent beside the message box.</p></div></li>
-          <li><span class="then-num">3</span><div><strong>Optional: Decision’s model</strong><p>The model behind Decision has its own saved key under <strong>Decision model</strong>.</p></div></li>
+          <li><span class="then-num">3</span><div><strong>Optional: the Decision model</strong><p>The model that rates what the Decision Engine notices has its own saved key under <strong>Decision model</strong>.</p></div></li>
         </ol>
-
-        <div class="fold-stack">
-          <details><summary>Platform extras and the Electron window</summary><div class="details-body"><ul class="tight"><li><strong>Linux</strong> also needs git, xdg-open and Secret Service via secret-tool.</li><li><strong>macOS</strong> keeps the app’s sealing key in the login Keychain.</li><li><strong>Browser discovery:</strong> Edge on Windows; Edge, Chrome or Chromium on macOS; non-confined Edge, Chrome or Chromium on Linux (snap and Flatpak launchers are skipped).</li><li><strong>No browser?</strong> After building, <code>npm --prefix desktop ci</code> then <code>npm --prefix desktop start</code> opens the Electron window. On Linux, Electron’s sandbox helper must belong to root first; <a href="manual/docs/known-issues.html#viki-agents-own-window-and-installers">Known issues</a> has the two commands.</li></ul><a href="manual/docs/getting-started.html">Full prerequisites and checks ↗</a></div></details>
-          <details><summary>Upgrade the app</summary><div class="details-body"><p><strong>Installed from a download:</strong> VIKI Agent checks GitHub a minute after it starts and every 6 hours while <strong>Settings › Diagnostics and About › Updates › Check for updates automatically</strong> is on, and when you choose <strong>Check now</strong>. When a newer release is ready, choose <strong>Download</strong>, quit VIKI Agent, then run the new installer. Your settings and chats are kept. The app never downloads or installs an update itself.</p><p><strong>Built from source:</strong> close VIKI Agent and wait for its process to exit, update your checkout (<code>git pull</code>), then repeat the install and build commands. Back up VIKI Agent’s data first: an older version refuses to open app data that a newer version has updated.</p><a href="manual/docs/getting-started.html#update-the-released-app">Upgrade details ↗</a></div></details>
-          <details><summary>Close the app or stop work</summary><div class="details-body"><ul class="tight"><li>Closing the last window gives running chats up to 300 seconds to finish.</li><li>Waiting permission requests are denied while no window is open.</li><li>To end work on purpose, use the chat’s <strong>Stop</strong> first.</li><li>On macOS, quit the app browser with <kbd>⌘</kbd><kbd>Q</kbd> if it stays open.</li></ul><p><a href="manual/docs/getting-started.html">Shutdown details</a> · <a href="manual/docs/using-the-app.html#decision">Chats VIKI starts</a></p></div></details>
-        </div>
+        <p class="small"><a href="manual/docs/getting-started.html">Full setup, upgrades and shutdown</a> · <a href="manual/docs/getting-started.html#what-works-on-each-platform">What works on each platform</a></p>
       </section>
 
-      <section class="chapter" id="workflows" aria-labelledby="workflows-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">03</span>Put it to work</p><h2 id="workflows-title">Pick a workflow</h2><p class="lead">Four everyday ways to use VIKI Agent. Start with one; add more as the work grows.</p></div>
-        <div class="card-grid two">
-          <article class="card tint-blue"><span class="icon-chip"><span class="icon icon-note" aria-hidden="true"></span></span><h3>Make sense of your notes</h3><p>Search the vault, attach an excerpt and ask with the source beside you.</p><p class="try">“Compare these excerpts and list the questions they leave open.”</p><a href="manual/docs/using-the-app.html">Explore the Vault view ↗</a></article>
-          <article class="card tint-green"><span class="icon-chip"><span class="icon icon-code" aria-hidden="true"></span></span><h3>Work through a code change</h3><p>Add a project, trust it, give a chat its own worktree, then review the changes, publish a draft pull request and merge it from the window. <strong>Issues</strong> on a project’s page opens <strong>New worktree from issue</strong> with the issue as an unsent first message. Checks and the terminal run on all three OSes; previews run on Windows.</p><p class="try">“Explain this module and propose the smallest change for this bug.”</p><a href="manual/docs/using-the-app.html#projects">Explore Projects ↗</a></article>
-          <article class="card tint-violet"><span class="icon-chip"><span class="icon icon-bot" aria-hidden="true"></span></span><h3>Keep a longer task in view</h3><p>Watch subagents under <strong>VIKI and subagents</strong> in the right sidebar’s <strong>Home</strong> tab go from <strong>Working</strong> to <strong>Ready for review</strong>, and your Bots in the left sidebar’s <strong>Bots</strong> section. <strong>Live now</strong> at the top of the left list shows what needs you.</p><p class="try tip">Start with one conversation. Add a Bot or a task thread when the work needs one.</p><a href="manual/docs/using-the-app.html#subagents-and-running-work">Explore Bots and subagents ↗</a></article>
-          <article class="card tint-orange"><span class="icon-chip"><span class="icon icon-repeat" aria-hidden="true"></span></span><h3>Build a repeatable routine</h3><p>Save a repeatable brief and review its runs. <strong>Only when a card is waiting</strong> or <strong>Only when a note changed</strong> skips a scheduled time with nothing to do.</p><p class="try tip">Review a project or prepare a recurring check-in.</p><a href="manual/docs/bots.html#create-and-run-routines">Explore routines ↗</a></article>
-        </div>
-        <aside class="callout"><span class="icon icon-branch" aria-hidden="true"></span><p><strong>Worktrees tidy themselves.</strong> VIKI removes a worktree it made after 24 hours idle (72 hours for one you named) only when its work is proven merged. It keeps one whose pull request is open and archives any other for 30 days with its branch kept. <strong>Restore</strong> in a project’s <strong>Worktrees</strong> tab brings an archive back, and <strong>Storage</strong> in <strong>Projects</strong> shows what the next sweep would do. Turn it off in <strong>Settings › General</strong>. <a href="manual/docs/using-the-app.html#worktree-cleanup">Worktree cleanup ↗</a></p></aside>
-      </section>
+      <section class="chapter" id="proactive" aria-labelledby="proactive-title">
+        <div class="section-heading"><h2 id="proactive-title">What proactive work looks like</h2><p class="lead">Turn on <strong>Proactive VIKI</strong> on the <strong>Decision</strong> page and the Decision Engine checks about once a minute by default.</p></div>
+        <figure class="wide-shot"><img src="assets/shots/decision-sees.jpg" alt="The Decision page with Proactive VIKI switched on: Watching, 4 open, checked just now. What VIKI sees is open and counts 4 chats, 1 worktree, 1 pull request, 6 cards and 3 tasks. Under it are the three things that need you, each with an Open note button: the card Confirm the 1.4 release scope, which Checker passed with 3 of 3 done, and two overdue tasks." width="1600" height="1000" loading="lazy"><figcaption><strong>What VIKI sees</strong>: counts of your chats, pull requests, worktrees, cards and tasks, and the things that need you.</figcaption></figure>
 
-      <section class="chapter" id="team-workflow" aria-labelledby="team-workflow-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">04</span>Choose an entry point</p><h2 id="team-workflow-title">Chat or Chief?</h2><p class="lead">Start a chat to direct the work yourself. Ask Chief to assign a request to a Bot.</p></div>
-        <div class="versus">
-          <article class="card tint-blue">
-            <p class="versus-tag"><span class="icon-chip"><span class="icon icon-chat" aria-hidden="true"></span></span>Chat · you direct</p>
-            <ul class="tick-list"><li>Choose Claude Code or Codex and send a request</li><li>Ask, inspect code, compare notes or direct a change</li><li>Review tool activity and answer approval requests</li></ul>
-            <p class="try">“Explain this module and propose the smallest fix.”</p>
-            <a href="manual/docs/using-the-app.html#chat-and-approve-work">Work in a regular chat ↗</a>
-          </article>
-          <span class="vs-badge" aria-hidden="true">or</span>
-          <article class="card tint-violet">
-            <p class="versus-tag"><span class="icon-chip"><span class="icon icon-kanban" aria-hidden="true"></span></span>Chief · you assign an outcome</p>
-            <ul class="tick-list"><li>Needs a persistent vault; the Kanban skills are optional</li><li>Open <strong>Chief</strong> in the left sidebar’s <strong>Bots</strong> section. With no Bot yet: <strong>+</strong> › <strong>Manage Bots</strong> › <strong>Core team</strong> › <strong>Chief</strong> › <strong>Open conversation</strong></li><li>Use Claude Code for Chief to write cards. Type your request and send. Opening Chief alone sends nothing.</li><li>With Kanban, Chief makes a card with an owner and a Done-when checklist; without it, a task brief in the chat</li></ul>
-            <p class="try">“Have Research compare three backup tools, with sources and a recommendation.”</p>
-            <a href="manual/docs/bots.html#send-a-request-to-chief">Send your first request to Chief ↗</a>
-          </article>
+        <h3 class="sub-title">What VIKI may start</h3>
+        <div class="grants">
+          <div class="grant-row"><span class="grant allowed">Allowed</span><ul class="grant-names"><li>Prepare drafts</li><li>Look on my behalf</li><li>Take a second look at my work</li><li>Plan next steps for my projects</li><li>Suggest destinations for my inbox</li></ul></div>
+          <div class="grant-row"><span class="grant ask">Ask first</span><ul class="grant-names"><li>Start chats to do work</li><li>Start Bots’ work</li><li>Run my saved checks</li></ul></div>
+          <p class="fine">These are the starting settings. <strong>Ideas</strong> and vault upkeep proposals have limits of their own.</p>
         </div>
-        <div class="team-roster" id="core-team">
-          <div class="roster-head"><h3 id="core-team-title">Meet the core team</h3><p>Seven seats, each with its own job, icon and color. A <strong>Start with VIKI</strong> vault already has all seven in <strong>Bots</strong>, and each starts nothing until you send it a message.</p></div>
-          <ul class="seat-grid" aria-labelledby="core-team-title">
-            <li class="seat-card seat-chief"><span class="bot-face bot-chief" aria-hidden="true"></span><div><p class="seat-role">Front door</p><h4>Chief</h4><p>Turns your requests into Kanban cards for the right seat. It routes; it doesn’t do the work.</p></div></li>
-            <li class="seat-card seat-ops"><span class="bot-face bot-ops" aria-hidden="true"></span><div><p class="seat-role">Manager</p><h4>Ops</h4><p>Runs the daily standup and the weekly review from its own routine, and takes no card.</p></div></li>
-            <li class="seat-card seat-research"><span class="bot-face bot-research" aria-hidden="true"></span><div><p class="seat-role">Specialist</p><h4>Research</h4><p>Works cards tagged <code>owner/research</code>: sources, literature notes and research briefs.</p></div></li>
-            <li class="seat-card seat-writer"><span class="bot-face bot-writer" aria-hidden="true"></span><div><p class="seat-role">Specialist</p><h4>Writer</h4><p>Works cards tagged <code>owner/writer</code>: drafts that wait for you to send or publish.</p></div></li>
-            <li class="seat-card seat-engineer"><span class="bot-face bot-engineer" aria-hidden="true"></span><div><p class="seat-role">Specialist</p><h4>Engineer</h4><p>Works cards tagged <code>owner/engineer</code>: specs, scripts, code reviews and fix plans.</p></div></li>
-            <li class="seat-card seat-desk"><span class="bot-face bot-desk" aria-hidden="true"></span><div><p class="seat-role">General desk</p><h4>Desk</h4><p>Works cards tagged <code>owner/desk</code>: small one-off jobs no other seat owns.</p></div></li>
-            <li class="seat-card seat-checker"><span class="bot-face bot-checker" aria-hidden="true"></span><div><p class="seat-role">Quality gate</p><h4>Checker</h4><p>Checks finished work against its Done-when items and evidence, then reports PASS or FAIL.</p></div></li>
-          </ul>
-          <div class="bot-family"><span class="bot-family-faces" aria-hidden="true"><span class="bot-face bot-builder"></span><span class="bot-face bot-example-1"></span><span class="bot-face bot-example-2"></span><span class="bot-face bot-example-3"></span></span><p><strong>Your own Bots get faces too.</strong> A Bot without an uploaded avatar gets a drawn robot face, with its head, visor, eyes and emblem drawn from its profile. A new Bot gets the least-used of eight colors. <a href="manual/docs/bots.html#avatars-and-colors">Avatars and colors ↗</a></p></div>
-        </div>
-        <figure class="workflow-figure"><div class="diagram-tools"><a href="assets/diagrams/chief-to-routine.svg" aria-label="Open full-size diagram: Chief request to a routine result">Open full-size diagram <span aria-hidden="true">↗</span></a></div><img src="assets/diagrams/chief-to-routine.svg" alt="Send a request to Chief; Chief creates a card; VIKI checks the routine and grant; Research works in a fresh Claude Code run; you review the result and card." width="1160" height="580"><figcaption>A card alone starts no specialist: a Bot needs a tested, enabled routine to pick it up automatically. <a href="manual/docs/bots.html#from-a-card-to-automatic-work">Set up card-to-run ↗</a></figcaption></figure>
-        <div class="thread-panel" id="bot-threads">
-          <div class="thread-copy">
-            <h3 id="bot-threads-title">Or put several Bots in one thread</h3>
-            <ul class="tick-list"><li>In the left sidebar's <strong>Bots</strong> section, open the <strong>+</strong> menu and choose <strong>New shared thread</strong>. The thread opens as a tab with Chief and Checker; add or remove Bots under <strong>Participants</strong> in the right sidebar’s <strong>Home</strong> tab.</li><li>Choose the first Bot with <strong>To</strong>, then <strong>Send to team</strong>. Bots hand work to each other, and the thread finishes when Checker reports PASS.</li><li>While a Bot works, <strong>Steer</strong> sends it your message at once (on Codex or Claude Code 2.1.281 or 2.1.332). <strong>Stop</strong> or Esc interrupts it.</li></ul>
-            <a href="manual/docs/bots.html#shared-bot-threads">Shared Bot threads ↗</a>
-          </div>
-          <figure class="thread-demo">
-            <div class="thread-mock" aria-hidden="true"><div class="thread-mock-bots"><span class="bot-face bot-chief is-idle"></span><span class="bot-face bot-research seat-research is-lit needs-you"></span><span class="bot-face bot-writer is-idle"></span><span class="bot-face bot-checker is-idle"></span></div><div class="thread-mock-box"><span class="mock-text">Talk to Research…</span><span class="mock-steer">↑</span><span class="mock-stop">Stop</span></div></div>
-            <figcaption>Above the message box, the working Bot is lit in its color and the others wait in grey. The dot means that Bot needs your answer.</figcaption>
-          </figure>
-        </div>
-        <aside class="callout"><span class="icon icon-kanban" aria-hidden="true"></span><p><strong>Where’s the work?</strong> <strong>Kanban</strong>, in the left sidebar, shows the cards in <code>kanban/</code> by status and updates on its own as Bots move them: answer what needs you at the top, or select a card to open its note, then edit the note or ask a Bot. Only cards directly in <code>kanban/</code> show there (<a href="manual/docs/bots.html#kanban">Bots</a>). A routine’s <strong>Open session</strong> opens that attempt’s own chat, separate from the Bot’s regular conversation. A card shows <strong>Open chat</strong> for the Bot working it. A code card has <strong>Start</strong>, and <strong>Publish</strong> once its work is ready.</p></aside>
-      </section>
 
-      <section class="chapter" id="context" aria-labelledby="context-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">05</span>Add context</p><h2 id="context-title">Give the conversation a source</h2><p class="lead">Notes, files and skills each play a different role. A familiar filename or tag doesn’t grant permission to run or change anything.</p></div>
-        <div class="card-grid three">
-          <article class="card"><span class="icon-chip"><span class="icon icon-note" aria-hidden="true"></span></span><h3>Note excerpts</h3><p>Browse, search and bookmark notes, then attach the passage you want to discuss.</p><p class="fine">Exact refs tell similar titles apart. Bookmarks don’t silently follow a renamed note.</p><a href="manual/docs/using-the-app.html">Notes, bookmarks and history ↗</a></article>
-          <article class="card"><span class="icon-chip"><span class="icon icon-clip" aria-hidden="true"></span></span><h3>Attachments</h3><p>Add supported files in the message box and wait for each to show <strong>Ready</strong>.</p><p class="fine">Keeping an eligible chat image in a vault is a separate, explicit step, in an ordinary vault only.</p><a href="manual/docs/using-the-app.html">Attachment and excerpt limits ↗</a></article>
-          <article class="card"><span class="icon-chip"><span class="icon icon-user" aria-hidden="true"></span></span><h3>Profiles and skills</h3><p>A profile sets up a Claude Code session. Each agent discovers skills from its own skill folders.</p><p class="fine">A Codex project skill lives in <code>.agents/skills/&lt;name&gt;/SKILL.md</code>.</p><a href="manual/docs/using-the-app.html#use-skills-in-a-codex-chat">Use skills in a Codex chat ↗</a></article>
+        <h3 class="sub-title">Four things it does</h3>
+        <div class="examples">
+          <article class="example"><h4>Code left half-done</h4><dl><div><dt>When</dt><dd>A trusted project has uncommitted changes that have not changed for a day or more.</dd></div><div><dt>VIKI</dt><dd>Starts a plan-mode chat of its own to look them over, under <strong>Look on my behalf</strong>.</dd></div><div><dt>You</dt><dd>Read the plan, which leads with what it found, then choose <strong>Approve</strong> or <strong>Keep planning</strong>. Nothing changes before <strong>Approve</strong>.</dd></div></dl><a href="manual/docs/decision-engine.html#look-on-my-behalf">Look on my behalf</a></article>
+          <article class="example"><h4>A long reply changed your notes</h4><dl><div><dt>When</dt><dd>A reply in your open chat finishes a long task, or work you corrected, and it edited notes in the vault.</dd></div><div><dt>VIKI</dt><dd>Takes a second look in a plan-mode chat and reports at most one finding.</dd></div><div><dt>You</dt><dd>Approve the plan or turn it down.</dd></div></dl><a href="manual/docs/decision-engine.html#take-a-second-look-at-my-work">Take a second look at my work</a></article>
+          <article class="example"><h4>A project has stalled</h4><dl><div><dt>When</dt><dd>Nothing in an active project has changed for two weeks, or its tasks are three days or more overdue.</dd></div><div><dt>VIKI</dt><dd>Opens a plan-mode chat that proposes three next actions, or new dates for the overdue tasks.</dd></div><div><dt>You</dt><dd>Review the plan before it goes any further.</dd></div></dl><a href="manual/docs/decision-engine.html#plan-next-steps-for-my-projects">Plan next steps for my projects</a></article>
+          <article class="example"><h4>Inbox captures need a home</h4><dl><div><dt>When</dt><dd>More than three captures wait, or one is older than three days.</dd></div><div><dt>VIKI</dt><dd>Suggests a destination for each in a read-only run. No note moves.</dd></div><div><dt>You</dt><dd>Pick the destinations in inbox triage.</dd></div></dl><a href="manual/docs/decision-engine.html#suggest-destinations-for-my-inbox">Suggest destinations for my inbox</a></article>
         </div>
-        <aside class="callout"><span class="icon icon-key" aria-hidden="true"></span><p><strong>Memories:</strong> approving the exact content on this device makes a memory Active. A note’s <code>status: approved</code> doesn’t. <a href="manual/docs/using-the-app.html">Memory controls and limits ↗</a></p></aside>
-      </section>
 
-      <section class="chapter cinema-chapter" id="watch" aria-labelledby="watch-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">06</span>Watch</p><h2 id="watch-title">See it work in under 3 minutes</h2><p class="lead">Watch VIKI Agent suggest work, look over unfinished code on its own and learn from feedback.</p></div>
-        <div class="film-grid">
-          <article class="film-card film-feature" id="chat-launcher-demo">
-            <div class="film-heading"><span class="eyebrow">Worked demonstration · 2 min 37 sec</span><h3>Notice. Decide. Work. Learn.</h3><p>A suggestion, a look VIKI starts on its own at unfinished code, the plan you approve, its changes and checks, then how feedback shapes local decisions. A generated voice narrates; English captions are available.</p></div>
-            <video controls playsinline preload="none" poster="assets/videos/chat-launcher-demo.png?v=title-card-20261207" width="1920" height="1080" aria-label="VIKI Agent proactive coding and decision learning, narrated by a generated voice" aria-describedby="launcher-equivalent"><source src="assets/videos/chat-launcher-demo.mp4?v=look-example-20261129" type="video/mp4"><track kind="captions" src="data:text/vtt;charset=utf-8,WEBVTT%0A%0A00%3A00%3A00.490%20--%3E%2000%3A00%3A09.560%0AVIKI%20Agent%20is%20a%20proactive%20coding%20agent%20with%20a%0Adecision%20engine%20that%20chooses%20when%20to%20help%2C%0Awhat%20to%20suggest%2C%20and%20which%20work%20may%20start.%0A%0A00%3A00%3A10.630%20--%3E%2000%3A00%3A18.910%0AIt%20brings%20Claude%20Code%20and%20your%20Markdown%0Aproject%20knowledge%20together%2C%20so%20a%20useful%20next%0Astep%20can%20reach%20you%20before%20you%20ask.%0A%0A00%3A00%3A19.430%20--%3E%2000%3A00%3A26.750%0AWith%20proactivity%20enabled%20and%20the%20app%0Aopen%2C%20it%20considers%20your%20goals%2C%20context%2C%0Atiming%2C%20and%20granted%20authority.%0A%0A00%3A00%3A27.360%20--%3E%2000%3A00%3A32.840%0AIt%20can%20stay%20quiet%2C%20surface%20a%20suggestion%2C%0Aor%20start%20eligible%20work.%0A%0A00%3A00%3A33.700%20--%3E%2000%3A00%3A40.450%0AYour%20vault%20provides%20durable%20goals%2C%0Atasks%2C%20sources%2C%20and%20decisions.%0A%0A00%3A00%3A41.100%20--%3E%2000%3A00%3A45.630%0AVIKI%20turns%20that%20context%20into%20opportunities%0Ato%20move%20your%20project%20forward.%0A%0A00%3A00%3A45.880%20--%3E%2000%3A00%3A49.080%0AThat%20includes%20proposing%20work%0Abeyond%20your%20task%20list.%0A%0A00%3A00%3A49.520%20--%3E%2000%3A00%3A55.200%0AAfter%20repeated%20API%20reviews%2C%20VIKI%20offers%20to%0Aturn%20that%20workflow%20into%20a%20reusable%20skill.%0A%0A00%3A00%3A55.700%20--%3E%2000%3A00%3A58.850%0AThe%20launcher%20explains%20why%20and%0Alinks%20to%20the%20source%20chats.%0A%0A00%3A00%3A59.350%20--%3E%2000%3A01%3A02.700%0AMake%20this%20a%20skill%20prepares%20an%20unsent%0Amessage%20for%20your%20review.%0A%0A00%3A01%3A03.340%20--%3E%2000%3A01%3A09.660%0AOther%20offers%20help%20you%20learn%20from%20captured%0Asources%2C%20run%20a%20retrospective%2C%20or%20improve%0ADecision%20questions.%0A%0A00%3A01%3A10.150%20--%3E%2000%3A01%3A12.120%0AThese%20proposals%20stay%20in%20your%20hands.%0A%0A00%3A01%3A12.720%20--%3E%2000%3A01%3A16.290%0ANow%20follow%20a%20separate%20coding%20task%0Afrom%20context%20to%20result.%0A%0A00%3A01%3A20.214%20--%3E%2000%3A01%3A23.504%0AAsk%20first%20reserves%20mission%20starts%20for%20you.%0A%0A00%3A01%3A24.164%20--%3E%2000%3A01%3A28.604%0AAllowed%20lets%20eligible%20work%20begin%0Awithin%20your%20activity%20limits.%0A%0A00%3A01%3A31.730%20--%3E%2000%3A01%3A35.200%0AOn%20its%20next%20decision%20cycle%2C%20VIKI%20starts%0Awithout%20another%20chat%20prompt.%0A%0A00%3A01%3A41.867%20--%3E%2000%3A01%3A46.967%0AThe%20agent%20responses%20are%20scripted%3B%0Athe%20app%20workflow%2C%20disposable%20edit%2C%0Aand%20local%20checks%20are%20real.%0A%0A00%3A01%3A47.397%20--%3E%2000%3A01%3A51.077%0AYou%20can%20follow%20what%20happened%20and%20review%20the%0Aevidence%20before%20deciding%20what%20comes%20next.%0A%0A00%3A01%3A51.725%20--%3E%2000%3A01%3A54.185%0AYour%20responses%20also%20shape%20future%20decisions.%0A%0A00%3A01%3A54.425%20--%3E%2000%3A01%3A59.035%0AOpening%20a%20suggestion%2C%20acting%20on%20it%2C%20or%0Achoosing%20Not%20useful%20gives%20VIKI%20feedback.%0A%0A00%3A01%3A59.665%20--%3E%2000%3A02%3A05.555%0AWith%20enough%20labeled%20decisions%2C%20local%0Alearning%20adapts%20the%20scoring%20weights%3B%0Aattention%20estimates%20also%20adjust.%0A%0A00%3A02%3A06.145%20--%3E%2000%3A02%3A11.415%0ALearning%20shows%20what%20changed%2C%20the%20starting%20and%0Acurrent%20values%2C%20and%20the%20evidence%20behind%20them.%0A%0A00%3A02%3A12.205%20--%3E%2000%3A02%3A14.095%0AYou%20can%20turn%20it%20off%20or%20reset%20it.%0A%0A00%3A02%3A14.405%20--%3E%2000%3A02%3A18.135%0AThis%20adapts%20VIKI%27s%20decisions%2C%0Awithout%20retraining%20Claude.%0A%0A00%3A02%3A18.465%20--%3E%2000%3A02%3A23.555%0ABroader%20improvements%20to%20skills%2C%20knowledge%2C%20and%0ADecision%20questions%20begin%20as%20drafts%20for%20review.%0A%0A00%3A02%3A24.005%20--%3E%2000%3A02%3A27.875%0ASensitive%20instruction%20and%20system%20files%0Aare%20excluded%20from%20knowledge%20upkeep.%0A%0A00%3A02%3A28.175%20--%3E%2000%3A02%3A29.725%0ADiscover%20useful%20work.%0A%0A00%3A02%3A30.055%20--%3E%2000%3A02%3A31.355%0ADelegate%20with%20control.%0A%0A00%3A02%3A31.835%20--%3E%2000%3A02%3A32.905%0ALearn%20from%20the%20outcome.%0A%0A00%3A02%3A33.365%20--%3E%2000%3A02%3A34.195%0AVIKI%20Agent.%0A" srclang="en" label="English"><p>Your browser cannot play this video.</p></video>
-            <div class="demo-chapters"><h4>Chapters</h4><p class="demo-chapters-help">Jump with the player’s timeline.</p><ol><li><time datetime="PT0S">0:00</time><span>What VIKI notices</span></li><li><time datetime="PT45.7S">0:46</time><span>Review a suggestion</span></li><li><time datetime="PT72.6S">1:13</time><span>Grant authority and start work</span></li><li><time datetime="PT101.566667S">1:42</time><span>Inspect the change and checks</span></li><li><time datetime="PT111.566667S">1:52</time><span>Give feedback and inspect Learning</span></li><li><time datetime="PT138.133333S">2:18</time><span>Understand drafts and safeguards</span></li></ol></div>
-            <aside class="demo-edition-note" id="demo-edition-note"><strong class="demo-edition-title">About this demonstration</strong><p class="demo-edition-copy">The app runs a scripted example: Decision and agent replies are scripted, and the <strong>Learning</strong> numbers come from 20 sample decisions, not anyone’s real results.</p><p class="demo-edition-copy">The floating launcher, the chats VIKI starts and local learning are all part of Decision. <a href="manual/docs/decision-engine.html">Read the Decision guide ↗</a></p></aside>
-            <p class="film-links"><a href="manual/docs/assets/videos/chat-launcher-demo-transcript.html">Read the complete transcript ↗</a></p>
-            <details id="launcher-equivalent"><summary>Follow the workflow in words</summary><div class="details-body"><p>Begin with a goal and the relevant project context. A suggestion can prepare a message for your review; eligible work can start under your Allowed authority when proactivity is enabled and unpaused and an app window is open. A look VIKI starts at unfinished code is marked Started by VIKI and leaves its plan under Needs you: approve it, inspect the resulting changes and checks, and give feedback on whether a suggestion helped.</p></div></details>
-          </article>
-        </div>
-      </section>
-
-      <section class="chapter" id="proactive-examples" aria-labelledby="proactive-examples-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">07</span>Between your requests</p><h2 id="proactive-examples-title">What proactive work looks like</h2><p class="lead">Each kind of work has its own grant, daily limit and policy checks.</p></div>
-        <div class="switch-pair">
-          <div class="switches"><p class="mini-title">For Decision-started work, all three must hold</p><ul><li><span class="switch" aria-hidden="true"></span><strong>Proactive VIKI</strong> on</li><li><span class="switch" aria-hidden="true"></span>Not paused</li><li><span class="switch" aria-hidden="true"></span>An app window open</li></ul></div>
-          <div class="grant-scale"><p class="mini-title">Then each grant sets how work starts</p><p><span class="grant ask">Ask first</span>offers the action to you</p><p><span class="grant allowed">Allowed</span>can start eligible work</p></div>
-        </div>
-        <div class="grant-defaults">
-          <p class="mini-title">Each grant’s starting setting</p>
-          <div class="default-row"><span class="grant allowed">Allowed</span><ul class="grant-names"><li>Prepare drafts</li><li>Look on my behalf</li><li>Take a second look at my work</li><li>Plan next steps for my projects</li><li>Suggest destinations for my inbox</li></ul></div>
-          <div class="default-row"><span class="grant ask">Ask first</span><ul class="grant-names"><li>Start chats to do work</li><li>Start Bots’ work</li><li>Run my saved checks</li></ul></div>
-          <p class="fine">Proactivity itself starts off. Review <strong>What VIKI may do</strong> before you turn it on.</p>
-        </div>
-        <div class="card-grid two">
-          <article class="card scenario-card tint-violet"><h3><span class="icon-chip"><span class="icon icon-kanban" aria-hidden="true"></span></span>A research card is waiting</h3><dl class="scenario"><div><dt>When</dt><dd>You asked Chief for the backup comparison, and a card waits for <code>research</code>.</dd></div><div><dt>Needs</dt><dd>One enabled Research routine, tested at its current version and set to <strong>Only when a card is waiting</strong>, plus <strong>Start Bots’ work: Allowed</strong> in an ordinary vault. VIKI can then pick it up at the next check.</dd></div><div><dt>You review</dt><dd>The run’s chat, sources and card. Permissions and answers happen in that run; its result belongs to its own chat.</dd></div></dl><a href="manual/docs/bots.html#from-a-card-to-automatic-work">Configure card pickup ↗</a></article>
-          <article class="card scenario-card tint-orange"><h3><span class="icon-chip"><span class="icon icon-clock" aria-hidden="true"></span></span>A project has stalled</h3><dl class="scenario"><div><dt>When</dt><dd>Your active website project has had no note changes for two weeks.</dd></div><div><dt>Needs</dt><dd><strong>Plan next steps for my projects: Allowed</strong> (the default). VIKI can then open a plan-mode chat proposing three next actions.</dd></div><div><dt>You review</dt><dd>The plan, before allowing it to proceed. JEV can help assess attention; Claude Code prepares the plan.</dd></div></dl><a href="manual/docs/decision-engine.html#project-plans">Review proactive project plans ↗</a></article>
-          <article class="card scenario-card tint-blue"><h3><span class="icon-chip"><span class="icon icon-inbox" aria-hidden="true"></span></span>Inbox captures need a home</h3><dl class="scenario"><div><dt>When</dt><dd>Four captures have no suggested destination. The newest changed ten minutes ago, after the last suggestion run.</dd></div><div><dt>Needs</dt><dd><strong>Inbox</strong> watched, <strong>Suggest destinations for my inbox: Allowed</strong> (the default) and no blocking sharing exclusion.</dd></div><div><dt>You review</dt><dd>Suggested destinations in inbox triage. The read-only run moves no note; filing waits for your choice and the filing draft. The run sends each capture’s name and opening text, and your project names, to Anthropic through Claude Code.</dd></div></dl><a href="manual/docs/decision-engine.html#inbox-suggestions">Review inbox suggestions ↗</a></article>
-          <article class="card scenario-card tint-green"><h3><span class="icon-chip"><span class="icon icon-repeat" aria-hidden="true"></span></span>A daily standup is due</h3><dl class="scenario"><div><dt>When</dt><dd>An Ops routine runs <code>/standup</code> each morning, in a vault that has that skill.</dd></div><div><dt>Needs</dt><dd>You created, tested and enabled the routine. With the host awake and an app window open, the scheduler can start it at the saved time.</dd></div><div><dt>You review</dt><dd>The daily note and the run’s result. This is scheduled automation: no JEV, no request to Chief.</dd></div></dl><a href="manual/docs/bots.html#create-and-run-routines">Set up a scheduled routine ↗</a></article>
-        </div>
-        <h3 class="mini-title more-title">More in What VIKI may do</h3>
-        <ul class="need-list more-kinds">
-          <li><span class="icon-chip"><span class="icon icon-code" aria-hidden="true"></span></span><div><strong>Look on my behalf</strong><span>Looks over a trusted project’s changes that have sat for a day, in a plan-mode chat.</span></div></li>
-          <li><span class="icon-chip"><span class="icon icon-eye" aria-hidden="true"></span></span><div><strong>Take a second look at my work</strong><span>Reviews a long or corrected task in the chat you have open and proposes one finding as a plan.</span></div></li>
-          <li><span class="icon-chip"><span class="icon icon-clock" aria-hidden="true"></span></span><div><strong>Overdue tasks</strong><span><strong>Plan next steps for my projects</strong> also checks tasks three or more days overdue.</span></div></li>
-          <li><span class="icon-chip"><span class="icon icon-note" aria-hidden="true"></span></span><div><strong>Prepare drafts</strong><span>A handoff for a nearly full chat, or literature notes for pages its last reply fetched. A draft waits for you to send it.</span></div></li>
-          <li><span class="icon-chip"><span class="icon icon-terminal" aria-hidden="true"></span></span><div><strong>Run my saved checks</strong><span>Reruns the checks you ran before when a trusted folder moves to a new commit.</span></div></li>
-          <li><span class="icon-chip"><span class="icon icon-alert" aria-hidden="true"></span></span><div><strong>Launcher alerts</strong><span>Stopped saves, deleted notes about to expire, chats waiting five minutes for you and messaging bridges that stopped.</span></div></li>
+        <ul class="facts">
+          <li><strong>Holds.</strong> VIKI holds its own starts during your quiet hours, when your Claude plan use reaches the level you set (80% by default), and while another chat it started is open. A held item still offers its start, and <strong>Why now</strong> says what holds it. <strong>Stop all</strong> stops the chats and Bot runs VIKI started and holds new starts for one check.</li>
+          <li><strong>Learning.</strong> <strong>Useful</strong>, <strong>Not useful</strong> and a weekly check tune when VIKI speaks up. <strong>Learning</strong> shows what changed, and you can turn it off or reset it. No model is retrained.</li>
+          <li><strong>Saved actions.</strong> When you keep accepting the same kind of idea, VIKI offers to save it as an action of your own. You approve it in <strong>Approvals</strong>, it runs silently for a week, and then you turn it on. <a href="manual/docs/decision-engine.html#saved-actions">Saved actions</a></li>
+          <li><strong>Kanban has its own starter.</strong> While a window is open on the vault, To do cards without a project start by themselves by default, two at a time, in Claude Code’s auto mode, and Checker checks each result. Code cards do the same in a project switched to <strong>Bots work on their own</strong>. Proactive VIKI does not hold them.</li>
+          <li><strong>What it sends.</strong> Chats and runs VIKI starts send what they read to Claude Code’s provider, as your own chats do. With the optional Decision model on, TypeSafe receives titles and short excerpts by default, at the level you pick, and nothing under <strong>Never send</strong>. <a href="manual/docs/decision-engine.html#what-leaves-this-computer">What leaves this computer</a></li>
         </ul>
-        <aside class="callout"><span class="icon icon-clock" aria-hidden="true"></span><p><strong>VIKI holds its own starts</strong> in your quiet hours, when your plan use reaches the level set in <strong>Pause automatic starts at Claude plan usage</strong> (80% by default), while another chat VIKI started is open, or for a better moment. A held item still offers its start, and <strong>Why now</strong> says what holds it. Chats VIKI starts read <strong>Started by VIKI</strong>, and <strong>Stop all</strong> stops them together. In a protected vault VIKI only prepares plans; in a read-only vault it starts no chat of its own.</p></aside>
-        <p class="small"><a href="manual/docs/decision-engine.html#examples-of-proactive-work">More examples and the controls each needs ↗</a> · <a href="manual/docs/decision-engine.html#what-viki-may-do">Grants, limits and holds ↗</a></p>
+        <p class="small"><a href="manual/docs/decision-engine.html#examples-of-proactive-work">More examples and the controls each needs</a> · <a href="manual/docs/decision-engine.html#what-viki-may-do">Grants, limits and holds</a></p>
       </section>
 
-      <section class="chapter" id="freshness" aria-labelledby="freshness-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">08</span>Keep context current</p><h2 id="freshness-title">Give the next session a reliable start</h2><p class="lead">Long-running work collects old assumptions. Check the source, context and outcome again as the project changes.</p></div>
-        <figure class="context-flow" aria-labelledby="context-flow-caption"><figcaption id="context-flow-caption"><strong>A review loop for the next turn</strong><span>Go around again whenever the work changes.</span></figcaption><ol class="context-flow-nodes"><li class="tint-blue"><span class="flow-number" aria-hidden="true">01</span><h3>Current source</h3><p>Open the current note or code and restate the goal. Moved bookmarks don’t silently relink.</p></li><li class="tint-violet"><span class="flow-number" aria-hidden="true">02</span><h3>Explicit context</h3><p>Choose passages. Attached text is read again before sending; changed excerpts must be refreshed.</p></li><li class="tint-green"><span class="flow-number" aria-hidden="true">03</span><h3>Reviewed outcome</h3><p>Inspect changed files and check results before relying on an answer.</p></li><li class="tint-orange"><span class="flow-number" aria-hidden="true">04</span><h3>Updated knowledge</h3><p>Keep useful decisions, fix outdated claims, and reuse a profile or routine once it’s ready to repeat.</p></li></ol></figure>
-        <div class="card-grid two">
-          <article class="card status-card"><span class="capability-label">What the app does</span><h3>Records the version you approved</h3><p>An Active memory records this device’s approval of that exact version. Corrections and retirement have their own review controls.</p></article>
-          <article class="card status-card"><span class="capability-label">Your part</span><h3>Claims can go stale</h3><p>A memory can stay Active after its source changes. Check the current note and the memory’s status and sources before reuse.</p></article>
-        </div>
-        <p class="small"><a href="manual/docs/concepts.html#keep-context-from-aging">Safeguards and their limits ↗</a></p>
-        <div class="fold-stack">
-          <details><summary>How do Bots keep an ongoing workflow organized?</summary><div class="details-body"><ul class="tight"><li>A Bot links a profile and a persistent vault to one reopenable conversation and its own routines. Each routine run has its own conversation.</li><li>Several Bots can work as a team through cards in the vault’s <code>kanban/</code> folder. The <strong>Bots</strong> page lists the seats: Chief, Ops, Research, Writer, Engineer, Desk and Checker.</li><li>A <strong>Start with VIKI</strong> vault already has all seven. <strong>Add missing Bots</strong> under <strong>Core team</strong> adds every missing one; neither sends anything. In another registered vault, <strong>Open conversation</strong> on a seat creates its profile and Bot if missing, and sends nothing.</li><li>A routine set to <strong>Only when a card is waiting</strong> skips its scheduled time when no <code>todo</code> card in <code>kanban/</code> is tagged for its seat. VIKI’s launcher lists the cards that need you.</li><li>Claude Code Bot chats and routine runs start with auto memory off and can recall records you approved under <strong>Learning</strong>. Codex Bot chats skip memory recall. A <code>bot-memory/</code> folder holds only older files saved before that change.</li><li><strong>Tasks at once per Bot</strong> in <strong>Settings › Chat</strong> sets how many tasks one Bot runs together.</li><li>Saved history can contain material that has left the model’s active context.</li><li>Both agents receive the Bot’s profile instructions when a chat starts or resumes. An Agents › Profiles chat gives them as first-turn text, which compaction can drop: check Context &amp; loadout, restate current requirements, or start a New conversation.</li></ul><p><a href="manual/docs/bots.html">Set up and use a Bot ↗</a> · <a href="manual/docs/bots.html#a-team-using-kanban">Run a team on Kanban ↗</a> · <a href="manual/docs/mattermost.html">Routine results in Mattermost ↗</a></p></div></details>
-          <details class="research-details"><summary>Research background and evaluation limits</summary><div class="details-body">
-<figure class="aging-figure"><img src="assets/diagrams/agent-aging.svg" alt="Four aging mechanisms: compression, interference, revision and maintenance." width="640" height="560"><figcaption><strong>Why a long-running agent needs review.</strong> Zhu et al.’s <a href="https://arxiv.org/pdf/2605.26302">Your Agents Are Aging Too: Agent Lifespan Engineering for Deployed Systems</a> (2026) describes four ways reliability can change as an agent’s state evolves. <a href="manual/docs/concepts.html#agent-aging-research-and-coverage">See how the controls relate.</a> VIKI Agent has not been evaluated with AgingBench.</figcaption></figure>
-            <p>These safeguards do not establish that long-running behavior stays reliable.</p>
-          </div></details>
-        </div>
-      </section>
-
-      <section class="chapter" id="capabilities" aria-labelledby="capabilities-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">09</span>Know your setup</p><h2 id="capabilities-title">What works on your platform</h2><p class="lead">Ordinary vaults, protected vaults and projects have different limits. Check yours before choosing a workflow.</p></div>
-        <ul class="legend" aria-label="Legend"><li><span class="badge yes">Yes</span>available</li><li><span class="badge part">Partly</span>on some filesystems</li><li><span class="badge no">No</span>not available</li><li><span class="badge refused">Refused</span>blocked by design</li></ul>
-        <p class="table-hint" id="platform-table-help">On a narrow screen, scroll the table sideways.</p>
-        <div class="table-scroll matrix-scroll" tabindex="0" role="region" aria-label="Platform capability comparison" aria-describedby="platform-table-help"><table class="matrix"><caption>App capabilities by desktop platform</caption><thead><tr><th scope="col">Capability</th><th scope="col">Windows 11</th><th scope="col">macOS / Linux</th></tr></thead><tbody>
-          <tr><th scope="row">Chat, note browsing and search</th><td data-label="Windows 11"><span class="badge yes">Yes</span><span class="cell-note">Readiness and setup limits apply</span></td><td data-label="macOS / Linux"><span class="badge yes">Yes</span><span class="cell-note">Readiness and setup limits apply</span></td></tr>
-          <tr><th scope="row">App code editing, worktrees, commit, integrate and push</th><td data-label="Windows 11"><span class="badge yes">Yes</span><span class="cell-note">On NTFS, under trust checks</span></td><td data-label="macOS / Linux"><span class="badge part">Partly</span><span class="cell-note">APFS (macOS); ext4, XFS, Btrfs or tmpfs (Linux). Other filesystems refuse.</span></td></tr>
-          <tr><th scope="row">Checks and terminal</th><td data-label="Windows 11"><span class="badge yes">Yes</span><span class="cell-note">Under trust and feature checks. Includes Decision’s <strong>Run my saved checks</strong>.</span></td><td data-label="macOS / Linux"><span class="badge yes">Yes</span><span class="cell-note">Under trust and feature checks. Linux terminal launching needs xdg-terminal-exec or x-terminal-emulator.</span></td></tr>
-          <tr><th scope="row">Previews</th><td data-label="Windows 11"><span class="badge yes">Yes</span><span class="cell-note">Under trust and feature checks</span></td><td data-label="macOS / Linux"><span class="badge no">No</span></td></tr>
-          <tr><th scope="row">Create a vault in a new or empty folder</th><td data-label="Windows 11"><span class="badge yes">Yes</span></td><td data-label="macOS / Linux"><span class="badge yes">Yes</span></td></tr>
-          <tr><th scope="row">App save, rename, move, archive, delete and recovery restore in an ordinary vault</th><td data-label="Windows 11"><span class="badge yes">Yes</span><span class="cell-note">On NTFS</span></td><td data-label="macOS / Linux"><span class="badge part">Partly</span><span class="cell-note">APFS (macOS); ext4, XFS, Btrfs or tmpfs (Linux). Other filesystems stay read-only.</span></td></tr>
-          <tr><th scope="row">App writes to a protected vault or an agent’s home (<code>~/.claude</code> or <code>~/.codex</code>)</th><td data-label="Windows 11"><span class="badge refused">Refused</span></td><td data-label="macOS / Linux"><span class="badge refused">Refused</span></td></tr>
-          <tr><th scope="row">Notes backup copy</th><td data-label="Windows 11"><span class="badge part">Partly</span><span class="cell-note">Under backup checks; ordinary vaults need NTFS</span></td><td data-label="macOS / Linux"><span class="badge part">Partly</span><span class="cell-note">Under backup checks on supported local filesystems. Protected or read-only sources use a separate path.</span></td></tr>
-          <tr><th scope="row">Restore a verified backup into a new read-only folder</th><td data-label="Windows 11"><span class="badge yes">Yes</span><span class="cell-note">Under restore policy and path checks</span></td><td data-label="macOS / Linux"><span class="badge yes">Yes</span><span class="cell-note">Under restore policy and path checks</span></td></tr>
-          <tr><th scope="row">Sign in from the app</th><td data-label="Windows 11"><span class="badge yes">Yes</span><span class="cell-note">Separate PowerShell login console</span></td><td data-label="macOS / Linux"><span class="badge yes">Yes</span><span class="cell-note">Login console in your system terminal. Linux needs a supported terminal launcher, or log in with the CLI yourself.</span></td></tr>        </tbody></table></div>
-        <p class="small">These limits cover the app’s own actions. Claude Code operations follow its permissions and hooks. Codex follows the chat’s <a href="manual/docs/using-the-app.html#choose-codex-permissions">Codex permissions</a>. <a href="manual/docs/using-the-app.html">Code workflow</a> · <a href="manual/docs/known-issues.html">All limits</a> · <a href="manual/docs/getting-started.html">Supported setup</a></p>
-      </section>
-
-      <section class="chapter trust-chapter" id="trust" aria-labelledby="trust-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">10</span>Privacy and control</p><h2 id="trust-title">Privacy and permissions</h2><p class="lead">The window and server run on your computer. The selected agent runs its tools under that chat’s permissions.</p></div>
-        <figure class="architecture-figure">
-          <div class="arch">
-            <div class="arch-local"><p class="arch-label">On your computer</p><div class="arch-row">
-              <div class="arch-node"><span class="icon-chip"><span class="icon icon-monitor" aria-hidden="true"></span></span><h3>App window</h3><p>Conversation, context, review</p></div>
-              <span class="arch-link" aria-hidden="true">↔</span>
-              <div class="arch-node"><span class="icon-chip"><span class="icon icon-server" aria-hidden="true"></span></span><h3>Local server</h3><p><code>127.0.0.1:8765</code></p></div>
-              <span class="arch-link" aria-hidden="true">↔</span>
-              <div class="arch-node"><span class="icon-chip"><span class="icon icon-terminal" aria-hidden="true"></span></span><h3>Claude Code or Codex</h3><p>Instructions and tools</p></div>
-            </div></div>
-            <span class="arch-link arch-exit" aria-hidden="true">↔</span>
-            <div class="arch-node provider-node"><span class="icon-chip"><span class="icon icon-cloud" aria-hidden="true"></span></span><h3>Provider service</h3><p>Model requests, across the network</p></div>
-          </div>
-          <figcaption>Each agent connects to its own provider. A Claude Code chat with a custom model connection uses VIKI’s local gateway to reach your endpoint. Decision and messaging have separate connections and sharing controls.</figcaption>
-        </figure>
-        <div class="card-grid three trust-grid">
-          <article class="card"><span class="icon-chip"><span class="icon icon-send" aria-hidden="true"></span></span><h3>What leaves your computer</h3><p>Claude Code and Codex send chat context through their provider connections. Chats and runs that Decision starts use Claude Code.</p><p class="fine">Use <strong>What leaves this computer</strong> to set how much data Decision sends to its assessment model and which folders or tags it excludes. <a href="manual/docs/decision-engine.html#what-leaves-this-computer">See Decision’s sharing controls ↗</a></p></article>
-          <article class="card"><span class="icon-chip"><span class="icon icon-shield" aria-hidden="true"></span></span><h3>What VIKI may start</h3><p>Each kind of work VIKI can start on its own has a grant, <strong>Off</strong>, <strong>Ask first</strong> or <strong>Allowed</strong>, and a daily limit. Quiet hours hold its starts.</p><p class="fine">Memory activation, note saves and code integration each have their own review.</p></article>
-          <article class="card"><span class="icon-chip"><span class="icon icon-lock" aria-hidden="true"></span></span><h3>Limits of local protection</h3><p>Per-launch authentication, origin checks and sealed state don’t isolate you from a malicious process running as the same OS user.</p><p class="fine">Plaintext exports and note backups need separate care.</p></article>
-        </div>
-        <p class="small"><a href="manual/docs/security.html">Threat model and controls ↗</a> · <a href="manual/docs/sessions-and-data.html">What is stored ↗</a> · <a href="manual/docs/configuration.html">Configuration and data locations ↗</a></p>
-      </section>
-
-      <section class="chapter" id="keep" aria-labelledby="keep-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">11</span>Keep and recover</p><h2 id="keep-title">Save, export or recover work</h2><p class="lead">A chat record, a note, a notes backup and app settings are separate things. Exporting one doesn’t keep the others.</p></div>
-        <div class="card-grid three keep-grid">
-          <article class="card keep-card"><span class="icon-chip"><span class="icon icon-chat" aria-hidden="true"></span></span><h3>Save a conversation</h3><p class="keep-location">Session controls · archives</p><p>Each agent keeps its own conversation records. Reopen a chat to resume with its agent, or choose the other agent to start an editable draft with recent messages.</p><a href="manual/docs/sessions-and-data.html">Archives and resume ↗</a></article>
-          <article class="card keep-card"><span class="icon-chip"><span class="icon icon-save" aria-hidden="true"></span></span><h3>Save a note</h3><p class="keep-location">Vault editor</p><p>Needs an ordinary vault on a supported filesystem. A save stops if the note changed elsewhere (your draft stays) or the new name is taken (the file already there is kept).</p><a href="manual/docs/using-the-app.html">Note save and review ↗</a></article>
-          <article class="card keep-card"><span class="icon-chip"><span class="icon icon-restore" aria-hidden="true"></span></span><h3>Restore a deleted note</h3><p class="keep-location">Vault recovery · Deleted notes</p><p>Limited by retention and storage. Not the same as restoring a backup.</p><a href="manual/docs/using-the-app.html">Deleted-note recovery ↗</a></article>
-          <article class="card keep-card"><span class="icon-chip"><span class="icon icon-archive" aria-hidden="true"></span></span><h3>Back up notes</h3><p class="keep-location">Data view · backup</p><p>The backup isn’t encrypted. Check the platform limits above before copying. Restore creates a new folder, registered read-only; it doesn’t replace a vault.</p><a href="manual/docs/sessions-and-data.html">Notes backup and restore ↗</a></article>
-          <article class="card keep-card"><span class="icon-chip"><span class="icon icon-download" aria-hidden="true"></span></span><h3>Export settings or diagnostics</h3><p class="keep-location">App menu → Data locations / Diagnostics</p><p>Preview first, keep optional sensitive content off unless needed, and review before sharing. Not a transcript or vault backup.</p><a href="manual/docs/sessions-and-data.html">Export, import and reset ↗</a></article>
-          <article class="card keep-card"><span class="icon-chip"><span class="icon icon-lifebuoy" aria-hidden="true"></span></span><h3>Recover the app store</h3><p class="keep-location">Read-only Recovery window</p><p>Stop the app first. Keep the damaged store and backups; don’t reset first if you want your data back.</p><a href="manual/docs/troubleshooting.html">Store recovery steps ↗</a></article>
-        </div>
-      </section>
-
-      <section class="chapter" id="help" aria-labelledby="help-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">12</span>Troubleshooting</p><h2 id="help-title">Get unstuck</h2><p class="lead">Keep the exact message. It usually points to a better next step than restarting or resending.</p></div>
-        <div class="help-grid">
-          <details><summary><span class="icon icon-monitor" aria-hidden="true"></span>The window doesn’t open</summary><div class="details-body"><ul class="tight"><li>Read the launcher’s message and exit code.</li><li>Not built yet? Run <code>npm --prefix frontend run build</code>.</li><li>Port 8765 is fixed: another process on it prevents startup.</li><li>If the alert names the browser, check browser discovery.</li></ul><a href="manual/docs/troubleshooting.html">Launcher messages and fixes ↗</a></div></details>
-          <details><summary><span class="icon icon-chat" aria-hidden="true"></span>The window opens, but I can’t send</summary><div class="details-body"><p>Check the provider readiness state. A missing login, a missing CLI or a billing conflict can let the window open but refuse a session start. Follow the repair shown, then use the offered action.</p><a href="manual/docs/troubleshooting.html">Provider readiness and error cards ↗</a></div></details>
-          <details><summary><span class="icon icon-alert" aria-hidden="true"></span>A send or Stop has an unclear outcome</summary><div class="details-body"><ul class="tight"><li>Check the conversation and affected files before resending; the app doesn’t retry turns automatically.</li><li>A forced Stop can leave partial work.</li><li>A session ended before its first transcript existed may need a new conversation.</li></ul><a href="manual/docs/known-issues.html">Known stop and resume limits ↗</a></div></details>
-          <details><summary><span class="icon icon-pulse" aria-hidden="true"></span>I need to report a problem</summary><div class="details-body"><ul class="tight"><li>Open an issue in the <a href="https://github.com/takehiro177/VIKI-Agent">GitHub repository</a> with the OS, VIKI Agent version or commit, agent and CLI version, exact message, steps and expected result. Report a suspected vulnerability privately, as the repository’s security policy describes.</li><li>Use <strong>Diagnostics</strong> for the app’s bounded report, and review its preview before sharing.</li><li>Leave out raw transcripts and private vault content by default.</li></ul><a href="manual/docs/troubleshooting.html">Diagnostics and safe sharing ↗</a></div></details>
-        </div>
+      <section class="chapter" id="privacy" aria-labelledby="privacy-title">
+        <div class="section-heading"><h2 id="privacy-title">Your data stays on your computer</h2><p class="lead">VIKI Agent has no account, no payment and no usage reporting. Nothing goes to its maker. Your notes, chats and settings are files and folders on your computer.</p></div>
+        <p class="plain">The agent you pick sends its prompts to its own provider, as it does in a terminal. Connect a local LLM and a chat’s model requests go to your own server. Beyond that, VIKI Agent goes online for an update check you can turn off and for what you set up: model connections, GitHub through your own <code>gh</code> and Git, voice downloads, messaging bridges and the optional Decision model.</p>
+        <p class="small"><a href="manual/docs/security.html">Security model</a> · <a href="manual/docs/sessions-and-data.html">What is stored</a></p>
       </section>
 
       <section class="chapter library-chapter" id="library" aria-labelledby="library-title">
-        <div class="section-heading"><p class="eyebrow"><span class="eyebrow-num">13</span>Go deeper</p><h2 id="library-title">Find a detailed guide</h2><p class="lead">Controls, limits and safeguards, by topic.</p></div>
-        <div class="library-group"><h3>Start and use</h3><div class="library-links"><a href="manual/docs/getting-started.html"><span class="icon icon-terminal" aria-hidden="true"></span><strong>Getting started</strong><span>Install, sign in, launch, verify and stop.</span></a><a href="manual/docs/using-the-app.html"><span class="icon icon-monitor" aria-hidden="true"></span><strong>Using the app</strong><span>Chats, permissions, notes, code, worktrees and Decision’s controls.</span></a><a href="manual/docs/concepts.html"><span class="icon icon-layers" aria-hidden="true"></span><strong>Product concepts</strong><span>Chat agents, Decision, vault permissions and context.</span></a></div></div>
-        <div class="library-group"><h3>Proactive help and specialists</h3><div class="library-links"><a href="manual/docs/decision-engine.html"><span class="icon icon-sparkle" aria-hidden="true"></span><strong>Decision</strong><span>Proactivity, grants, sharing, feedback and local learning.</span></a><a href="manual/docs/bots.html"><span class="icon icon-bot" aria-hidden="true"></span><strong>Bots</strong><span>The core team, Bot threads, routines and Kanban.</span></a></div></div>
-        <div class="library-group"><h3>Configure and protect work</h3><div class="library-links"><a href="manual/docs/configuration.html"><span class="icon icon-sliders" aria-hidden="true"></span><strong>Configuration</strong><span>Settings, environment, fixed limits and directories.</span></a><a href="manual/docs/sessions-and-data.html"><span class="icon icon-archive" aria-hidden="true"></span><strong>Sessions &amp; data</strong><span>Ownership, retention, archives, exports and recovery.</span></a><a href="manual/docs/security.html"><span class="icon icon-shield" aria-hidden="true"></span><strong>Security &amp; privacy</strong><span>Trust boundaries, permissions and protection limits.</span></a></div></div>
-        <div class="library-group"><h3>Troubleshoot and connect</h3><div class="library-links"><a href="manual/docs/troubleshooting.html"><span class="icon icon-lifebuoy" aria-hidden="true"></span><strong>Troubleshooting</strong><span>Exact symptoms, repairs and diagnostic sharing.</span></a><a href="manual/docs/known-issues.html"><span class="icon icon-alert" aria-hidden="true"></span><strong>Known issues</strong><span>Limits you may run into.</span></a><a href="manual/docs/messaging.html"><span class="icon icon-send" aria-hidden="true"></span><strong>Slack and Discord</strong><span>Optional bridges: setup, approvals and boundaries.</span></a><a href="manual/docs/mattermost.html"><span class="icon icon-chat" aria-hidden="true"></span><strong>Mattermost</strong><span>Chat and answer requests from your phone, plus Bot routine notices.</span></a></div></div>
+        <div class="section-heading"><h2 id="library-title">Find a detailed guide</h2></div>
+        <div class="library-group"><h3>Start and use</h3><div class="library-links"><a href="manual/docs/getting-started.html"><strong>Getting started</strong><span>Install, sign in, launch, platforms and updates</span></a><a href="manual/docs/using-the-app.html"><strong>Using the app</strong><span>Chats, notes, projects, worktrees, terminals and settings</span></a><a href="manual/docs/concepts.html"><strong>Product concepts</strong><span>How the parts fit, and how to keep context current</span></a></div></div>
+        <div class="library-group"><h3>Proactive help and Bots</h3><div class="library-links"><a href="manual/docs/decision-engine.html"><strong>Decision</strong><span>Proactivity, grants, sharing, feedback and learning</span></a><a href="manual/docs/bots.html"><strong>Bots</strong><span>The core team, Bot threads, routines and Kanban</span></a></div></div>
+        <div class="library-group"><h3>Configure and protect</h3><div class="library-links"><a href="manual/docs/configuration.html"><strong>Configuration</strong><span>Settings, environment, fixed limits and folders</span></a><a href="manual/docs/sessions-and-data.html"><strong>Sessions and data</strong><span>History, archives, exports, backups and recovery</span></a><a href="manual/docs/security.html"><strong>Security and privacy</strong><span>Trust, permissions and what each protection covers</span></a></div></div>
+        <div class="library-group"><h3>Troubleshoot and connect</h3><div class="library-links"><a href="manual/docs/troubleshooting.html"><strong>Troubleshooting</strong><span>Exact symptoms, repairs and diagnostics</span></a><a href="manual/docs/known-issues.html"><strong>Known issues</strong><span>Limits you may run into</span></a><a href="manual/docs/messaging.html"><strong>Slack and Discord</strong><span>Optional bridges: setup, approvals and limits</span></a><a href="manual/docs/mattermost.html"><strong>Mattermost</strong><span>Chat and answer requests from your phone</span></a></div></div>
       </section>
 
-      <details class="brand-details"><summary>About the VIKI name</summary><div class="brand-banner"><img src="assets/original-banner.png" alt="VIKI — Virtual Interactive Kinetic Intelligence" width="2160" height="817"></div></details>
-
-      <footer class="guide-footer"><div><img class="wordmark" src="assets/wordmark.svg" alt="VIKI Agent" width="477" height="42"><p>A desktop app for Claude Code, Codex and your Markdown vault.</p></div><a class="button ghost" href="#start">Install and launch <span aria-hidden="true">↑</span></a><p class="footer-meta"><a href="manual/docs/getting-started.html">Get started</a> · <a href="manual/docs/security.html">Privacy and control</a> · <a href="manual/docs/troubleshooting.html">Get help</a> · <a href="https://github.com/sponsors/takehiro177">Sponsor VIKI Agent on GitHub</a></p></footer>
+      <footer class="guide-footer"><img class="wordmark" src="assets/wordmark.svg" alt="VIKI Agent" width="477" height="42"><p class="footer-meta"><a href="manual/docs/getting-started.html">Get started</a> · <a href="manual/docs/security.html">Security</a> · <a href="manual/docs/troubleshooting.html">Get help</a> · <a href="https://github.com/sponsors/takehiro177">Sponsor VIKI Agent on GitHub</a></p></footer>
     </main>
   </div>
 </body>

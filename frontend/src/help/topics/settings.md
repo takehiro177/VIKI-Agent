@@ -10,15 +10,15 @@ Select **Settings** from the gear (**App menu**) at the bottom of the left sideb
 
 Settings opens on these pages, in this order:
 
-- **General** — names and avatars, and **Projects** settings: code font size, line wrap, idle-worktree cleanup, **Work home** and **Work home budget (GB)**.
-- **Appearance and Accessibility** — theme, display size, spacing and motion.
-- **Chat** — defaults for new chats, voice input and reading replies aloud.
-- **Providers** — Claude Code setup, Codex sign-in, Magpie routing and chat models.
-- **Vault** — your notes folder, the other vaults, and each vault's Claude account. A project's trust, sharing and Claude account are on its page in **Projects**.
-- **Bots** — Choose Claude Code or Codex for each Bot's new chats. Edit profiles, review team instructions and check project routing.
-- **Instructions and Persona** — shows this vault's `AGENTS.md` and `CLAUDE.md` in full, with their paths. In an Ordinary vault you can edit either file here: **Save** replaces the file, and **Discard changes** goes back to the saved text. Each agent loads instructions according to its own rules when you start or reopen the chat. Bots use their profile instructions. If the file changed on disk after you opened it, saving stops, your edit stays and the version on disk is shown: select **Replace the version on disk** to save your edit over it, or **Discard changes** to use it. Text-direction marks, zero-width characters and other characters that draw nothing are written as their code, such as `<U+202E>`, with a warning, and the editor lists the lines that hold them; the file itself keeps them. A character the file can't hold, a control character or a broken one, stops **Save** and is selected in the text. A protected vault, or a file with control characters or line endings the editor can't keep (a lone CR, or a mix of kinds), is shown read-only. A missing file can't be edited here. The Persona form drafts a change to the Persona section in a new chat for Claude Code.
-- **Privacy and Storage** — folder paths in diagnostics.
-- **Diagnostics and About** — the app's version, where your data goes, and a diagnostics report.
+- **General**: names and avatars, and **Projects** settings: code font size, line wrap, idle-worktree cleanup, **Work home** and **Work home budget (GB)**.
+- **Appearance and Accessibility**: theme, display size, spacing and motion.
+- **Chat**: defaults for new chats, voice input and reading replies aloud.
+- **Providers**: Claude Code setup, Codex sign-in, Magpie routing and chat models.
+- **Vault**: your notes folder, the other vaults, and each vault's Claude account. A project's trust, sharing and Claude account are on its page in **Projects**.
+- **Bots**: choose Claude Code or Codex for each Bot's new chats. Edit profiles, review team instructions and check project routing.
+- **Instructions and Persona**: shows this vault's `AGENTS.md` and `CLAUDE.md` in full, with their paths. In an Ordinary vault you can edit either file here: **Save** replaces the file, and **Discard changes** goes back to the saved text. Each agent loads instructions according to its own rules when you start or reopen the chat. Bots use their profile instructions. If the file changed on disk after you opened it, saving stops, your edit stays and the version on disk is shown. Select **Replace the version on disk** to save your edit over it, or **Discard changes** to use it. Text-direction marks, zero-width characters and other characters that draw nothing are written as their code, such as `<U+202E>`, with a warning, and the editor lists the lines that hold them; the file itself keeps them. A character the file can't hold, a control character or a broken one, stops **Save** and is selected in the text. A protected vault, or a file with control characters or line endings the editor can't keep (a lone CR, or a mix of kinds), is shown read-only. A missing file can't be edited here. The Persona form drafts a change to the Persona section in a new chat for Claude Code.
+- **Privacy and Storage**: folder paths in diagnostics.
+- **Diagnostics and About**: the app's version, where your data goes, and a diagnostics report.
 
 ## Finding a setting
 
@@ -44,7 +44,10 @@ Choose **Default chat agent** on **Chat** or **Providers** to start new vault an
 
 **Sessions running at once** sets how many sessions can run at the same time. The default is 30, and you can choose any whole number from 1 to 999. Claude Code and Codex chats, routines and Bots all count. The setting applies to the next session you start. If you lower it, running sessions continue, and new sessions can start once enough have closed. Each running session uses memory for its own agent process.
 
-**Tasks at once per Bot**: how many tasks one Bot works on at the same time, 5 by default, from 1 to 10: runs of a routine set to **Only when a card is waiting**, one per card, and task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy.
+**Tasks at once per Bot**: how many tasks one Bot works on at the same time, 5 by default, from 1 to 10. These tasks are:
+
+- Runs of a routine set to **Only when a card is waiting**, one per card.
+- Task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy.
 
 The **Worker chats** setting under **Claude Code worker chats** lets ordinary Claude Code chats start up to 3 workers at once in worktrees they created. **Off** (the default) prevents new workers. With **Ask**, workers ask before edits and commands, like Manual. With **Auto**, workers act on what VIKI sends them without asking. Workers run without MCP servers and can edit files only inside their worktree. VIKI Agent blocks push and GitHub write commands it recognises. VIKI handles pushes and pull requests. The setting takes effect immediately.
 
@@ -83,7 +86,7 @@ started by automation.
 Before starting a chat, its model menu also offers saved connections for that chat alone.
 Inbox suggestions and chats started with **Try it in a chat** in Agents › Profiles use Claude Code's native models. In
 **Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), a Bot can pin a saved connection for its Claude Code chats, task threads and
-Bot-thread turns; its routine runs use the native default. The endpoint can receive the prompts, attachments, earlier
+Bot-thread turns. Its routine runs use the native default. The endpoint can receive the prompts, attachments, earlier
 replies, recalled Bot memory records, project instructions, skills, tool results and files a chat reads. Changing
 the default does not retarget saved chats or a Bot that pins a connection. When an existing terminal conversation has no saved VIKI model choice,
 select a model explicitly before sending it through a connection. A running chat keeps its
@@ -106,8 +109,8 @@ connection; provider or authentication settings conflicts must be repaired first
 
 By default, chats, routines and Bots that use Claude Code's own models run on the sign-in your
 Claude Code is set up with, such as your Claude plan, an API key, an Anthropic Console login or
-a cloud provider, and that account is billed. To start chats only on your Claude subscription
-sign-in, turn off **Let Claude Code use its other sign-in methods** on **Settings › Chat**; it
+a cloud provider. That account is billed. To start chats only on your Claude subscription
+sign-in, turn off **Let Claude Code use its other sign-in methods** on **Settings › Chat**. It
 takes effect on the next launch, and a chat that would bill another account then does not
 start. A chat on a model connection still does not start while Claude Code's
 settings would bill another account; remove that setting, and the change takes effect after

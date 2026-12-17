@@ -1,4 +1,4 @@
-/* Static manuals share the field guide's tokens, icons and masthead (guide.css). This sheet adds
+/* Static manuals share the guide's tokens, icons and masthead (guide.css). This sheet adds
    the manual layout: grouped navigation, a hero, an "On this page" rail on wide screens, and
    scannable lists, callouts, tables and code. */
 .manual-page { --text: #dcdce2; --rail: 15.5rem; }
@@ -11,8 +11,6 @@
 .manual-nav-group + .manual-nav-group { margin-top: 1.5rem; }
 .manual-nav a { display: flex; align-items: center; gap: .7rem; min-height: 40px; margin-left: -.7rem; padding: .4rem .7rem; border-radius: 8px; color: var(--muted); font-size: .9rem; line-height: 1.35; text-decoration: none; transition: background-color .15s, color .15s; }
 .manual-nav a:hover { background: var(--surface-alt); color: var(--ink); }
-.manual-nav a .icon { width: 1rem; height: 1rem; opacity: .65; }
-.manual-nav a:hover .icon, .manual-nav a[aria-current="page"] .icon { opacity: 1; }
 .manual-nav a[aria-current="page"] { background: var(--surface-alt); color: var(--ink); font-weight: 600; box-shadow: inset 3px 0 var(--ink); }
 
 /* Content column */
@@ -24,9 +22,7 @@
 .manual-content article > :first-child, .manual-content article > div > :first-child { margin-top: 0; }
 
 /* ---------- Hero ---------- */
-.manual-hero { position: relative; margin: 0 0 1.5rem; padding: clamp(1.4rem, 3vw, 2.25rem); overflow: hidden; border: 1px solid var(--card-line); border-radius: 18px; background: radial-gradient(ellipse 55% 90% at 100% 0, rgb(248 248 255 / 7%), transparent 70%), linear-gradient(160deg, var(--surface-alt), var(--paper) 70%); }
-.manual-icon { display: inline-grid; place-items: center; width: 3rem; height: 3rem; margin-bottom: 1rem; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
-.manual-icon .icon { width: 1.5rem; height: 1.5rem; }
+.manual-hero { position: relative; margin: 0 0 1.5rem; padding: clamp(1.4rem, 3vw, 2.25rem); overflow: hidden; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--surface); }
 .manual-content h1 { margin: 0 0 1rem; color: var(--ink); font-size: clamp(2.1rem, 3.6vw, 3.2rem); line-height: 1.08; letter-spacing: -.045em; text-wrap: balance; }
 .manual-content .manual-hero > p { max-width: 68ch; color: var(--muted); }
 .manual-content .manual-hero > p:first-of-type { color: var(--text); font-size: 1.12rem; line-height: 1.65; }
@@ -39,7 +35,6 @@
 .manual-toc li { margin: 0; }
 .manual-toc a { display: flex; align-items: baseline; gap: .6rem; height: 100%; min-height: 40px; padding: .5rem .6rem; border-radius: 8px; color: var(--muted); text-decoration: none; }
 .manual-toc a:hover { background: var(--surface-alt); color: var(--ink); }
-.toc-number { flex: 0 0 auto; color: var(--faint); font: .7rem var(--mono); }
 
 /* "On this page" becomes a sticky right-hand rail when there is room for it. */
 @media (min-width: 1280px) {
@@ -47,7 +42,7 @@
   .manual-content article > div:has(> .manual-toc) > * { grid-column: 1; }
   .manual-content article > div > .manual-toc { position: sticky; top: 1.5rem; grid-column: 2; grid-row: 1 / span 90; max-height: calc(100vh - 3rem); margin: 0; overflow-y: auto; }
   .manual-toc::details-content { content-visibility: visible; }
-  .manual-toc > summary { pointer-events: none; padding-bottom: .5rem; color: var(--faint); font: 600 .72rem/1.5 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+  .manual-toc > summary { pointer-events: none; padding-bottom: .5rem; color: var(--faint); font: 600 .85rem/1.5 var(--mono); }
   .manual-toc > summary::after { display: none; }
   .manual-content .manual-toc ol { grid-template-columns: 1fr; gap: .05rem; padding: 0 .6rem .8rem; }
   .manual-toc a { min-height: 0; padding: .4rem .55rem; font-size: .84rem; line-height: 1.4; }
@@ -59,7 +54,6 @@
 .manual-content :is(.manual-hero, .manual-toc) + .manual-section { margin-top: 2rem; padding-top: 0; border-top: 0; }
 .manual-content :is(h2, h3, h4) { scroll-margin-top: 1rem; color: var(--ink); text-wrap: balance; }
 .manual-content h2 { margin: 0 0 1.1rem; font-size: clamp(1.45rem, 2.2vw, 1.85rem); line-height: 1.25; letter-spacing: -.03em; }
-.section-number { display: inline-grid; place-items: center; min-width: 2.4rem; height: 1.75rem; margin-right: .75rem; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font: 700 .64rem var(--display); letter-spacing: .06em; vertical-align: .3em; }
 .manual-content h3 { margin: 2.25rem 0 .75rem; font-size: 1.2rem; letter-spacing: -.02em; }
 .manual-content h3::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .65rem; border-radius: 2px; background: var(--faint); vertical-align: .15em; }
 .manual-content :is(h4, h5, h6) { margin: 1.6rem 0 .6rem; font-size: 1rem; }
@@ -90,11 +84,8 @@
 /* Lists whose items open with a Bot icon and a bold label: Bot cards in their Bots' colors.
    A paragraph of only Bot icons: a row of faces. */
 .manual-content :is(.manual-hero, .manual-section) > ul.bot-roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: .75rem; max-width: 96ch; margin-block: 1.1rem 1.5rem; padding: 0; list-style: none; }
-.manual-content .bot-roster > li { position: relative; display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); align-content: start; column-gap: 1rem; margin: 0; padding: 1rem 1.1rem; border: 1px solid var(--card-line); border-radius: var(--radius); background: radial-gradient(circle at 2.7rem 2.7rem, color-mix(in srgb, var(--seat, var(--ink)) 15%, transparent), transparent 8rem), var(--surface); }
-/* The colored top edge is the top border of an overlay shaped like the card, so it bends with the
-   card's rounded corners; the mask fades it out to the right. */
-.manual-content .bot-roster > li::before { content: ""; position: absolute; inset: -1px; border-top: 2px solid var(--seat, var(--ink)); border-radius: inherit; pointer-events: none; -webkit-mask-image: linear-gradient(90deg, #000, transparent 72%); mask-image: linear-gradient(90deg, #000, transparent 72%); }
-.manual-content img.bot-roster-face { grid-row: 1 / 3; width: 3.4rem; height: 3.4rem; border-radius: 25%; background: var(--surface-alt); box-shadow: 0 0 0 1px color-mix(in srgb, var(--seat, var(--ink)) 45%, transparent), 0 10px 24px -12px color-mix(in srgb, var(--seat, var(--ink)) 70%, transparent); }
+.manual-content .bot-roster > li { position: relative; display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); align-content: start; column-gap: 1rem; margin: 0; padding: 1rem 1.1rem; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--surface); }
+.manual-content img.bot-roster-face { grid-row: 1 / 3; width: 3.4rem; height: 3.4rem; border-radius: 25%; background: var(--surface-alt); }
 .manual-content .bot-roster .label-term { align-self: end; color: var(--seat, var(--ink)); font-size: 1.05rem; }
 .manual-content .bot-roster .label-body { font-size: .95rem; line-height: 1.55; }
 .manual-content :is(.manual-hero, .manual-section) > p.bot-strip { display: flex; flex-wrap: wrap; gap: .6rem; max-width: none; margin-block: 1.25rem; }
@@ -104,7 +95,7 @@
 /* Numbered lists read as steps. */
 .manual-content :is(.manual-hero, .manual-section) ol:not(.context-review-loop) { padding-left: 0; list-style: none; }
 .manual-content :is(.manual-hero, .manual-section) ol:not(.context-review-loop) > li { position: relative; min-height: 1.8rem; margin-block: .6rem; padding-left: 2.6rem; }
-.manual-content :is(.manual-hero, .manual-section) ol:not(.context-review-loop) > li::before { content: counter(list-item); position: absolute; top: .1rem; left: 0; display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border: 1px solid var(--line); border-radius: 50%; background: var(--surface-alt); color: var(--ink); font: 700 .75rem/1 var(--mono); }
+.manual-content :is(.manual-hero, .manual-section) ol:not(.context-review-loop) > li::before { content: counter(list-item); position: absolute; top: .1rem; left: 0; display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border: 1px solid var(--line); border-radius: 50%; background: var(--surface-alt); color: var(--ink); font: 600 .75rem/1 var(--mono); }
 
 /* Callouts from GitHub alert syntax, and plain quotes. */
 .manual-alert { --c: var(--blue); margin-block: 1.25rem; padding: .85rem 1.1rem 1rem; border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); border-left: 3px solid var(--c); border-radius: 10px; background: color-mix(in srgb, var(--c) 7%, var(--surface)); }
@@ -113,14 +104,13 @@
 .alert-warning { --c: var(--orange); }
 .alert-caution { --c: var(--rose); }
 .manual-content .manual-alert > * { margin-block: .45rem 0; }
-.manual-content .manual-alert > .alert-title { display: flex; align-items: center; gap: .5rem; margin: 0; color: var(--c); font-size: .78rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.manual-content .manual-alert > .alert-title { display: flex; align-items: center; gap: .5rem; margin: 0; color: var(--c); font-size: .85rem; font-weight: 600; }
 .alert-title .icon { width: 1rem; height: 1rem; }
 .manual-content blockquote { margin-inline: 0; padding: .2rem 1.25rem; border: 1px solid var(--card-line); border-left: 3px solid var(--ink); border-radius: 10px; background: var(--surface-alt); color: var(--muted); }
 
 /* Code */
 .manual-content :is(p, li, td, th, dd, .label-body) code { padding: .1rem .35rem; border: 1px solid var(--hair); border-radius: 5px; background: var(--surface-alt); color: #f0f0f5; }
-.manual-content pre { position: relative; max-width: 100%; padding: 2.75rem 1.2rem 1.1rem; overflow-x: auto; border: 1px solid var(--card-line); border-radius: 12px; background: linear-gradient(var(--hair), var(--hair)) 0 2.1rem / 100% 1px no-repeat, linear-gradient(var(--surface), var(--surface)) 0 0 / 100% 2.1rem no-repeat, #070707; color: var(--ink); font-size: .86rem; line-height: 1.75; white-space: pre; }
-.manual-content pre::before { content: ""; position: absolute; top: .75rem; left: 1rem; width: .6rem; height: .6rem; border-radius: 50%; background: var(--rose); box-shadow: 1rem 0 var(--orange), 2rem 0 var(--emerald); }
+.manual-content pre { max-width: 100%; padding: 1.1rem 1.2rem; overflow-x: auto; border: 1px solid var(--card-line); border-radius: 12px; background: #070707; color: var(--ink); font-size: .86rem; line-height: 1.75; white-space: pre; }
 .manual-content pre code { padding: 0; border: 0; background: none; color: inherit; overflow-wrap: normal; }
 
 /* Tables */
@@ -128,11 +118,15 @@
 .manual-content table { background: var(--surface); font-size: .92rem; line-height: 1.6; }
 .manual-content th, .manual-content td { padding: .8rem 1rem; }
 .manual-content thead { background: var(--surface-alt); }
-.manual-content thead th { color: var(--ink); font-size: .76rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.manual-content thead th { color: var(--ink); font-size: .85rem; font-weight: 600; }
 .manual-content tbody th { width: auto; color: var(--ink); }
 .manual-content td { color: var(--text); }
 .manual-content tbody td:first-child { color: var(--ink); font-weight: 600; }
 .manual-content tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-alt) 60%, transparent); }
+/* A cell that only states a status (the generator's statusBadge). The word carries it; the frame
+   sets it apart from prose cells. */
+.manual-content td > .badge { display: inline-block; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); font-size: .85em; white-space: nowrap; }
+.manual-content td > .badge:is(.no, .refused) { color: var(--muted); }
 .manual-content td > .badge:only-child { margin-block: .1rem; }
 
 /* ---------- Review loop, directory and diagrams ---------- */
@@ -163,7 +157,7 @@
 .manual-pager a { display: grid; gap: .3rem; padding: 1rem 1.2rem; border: 1px solid var(--card-line); border-radius: 12px; background: var(--surface); color: var(--ink); text-decoration: none; transition: background-color .2s, border-color .2s; }
 .manual-pager a:hover { border-color: #555555; background: var(--surface-alt); }
 .manual-pager .pager-next { grid-column: 2; justify-items: end; text-align: right; }
-.pager-direction { color: var(--faint); font: 600 .72rem/1.5 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.pager-direction { color: var(--faint); font: 600 .85rem/1.5 var(--mono); }
 .pager-title { display: inline-flex; align-items: center; gap: .55rem; font-size: 1.05rem; font-weight: 600; }
 .manual-footer-links { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin: 1.25rem 0 0; color: var(--muted); font-size: .88rem; }
 
@@ -189,8 +183,7 @@
   .manual-page .masthead { flex-wrap: wrap; }
   .manual-page .header-link { white-space: normal; }
   .manual-content h2 { font-size: 1.4rem; }
-  .manual-content pre { padding: 2.6rem .9rem .9rem; font-size: .78rem; }
-  .section-number { margin-right: .55rem; }
+  .manual-content pre { padding: .9rem; font-size: .78rem; }
   .folder-card { padding: .8rem; }
   .manual-content .folder-cards .folder-cards { padding-left: .55rem; }
 }
@@ -199,7 +192,7 @@
 @media print {
   .manual-page { color-scheme: light; --paper: #ffffff; --surface: #ffffff; --surface-alt: #f2f2f2; --ink: #111111; --muted: #444444; --faint: #555555; --text: #111111; --line: #cccccc; --hair: #dddddd; --card-line: #cccccc; --green: #111111; --navy: #ffffff; background: white; color: black; }
   .manual-layout { display: block; }
-  .manual-nav, .manual-toc, .manual-footer, .manual-icon, .manual-facts { display: none; }
+  .manual-nav, .manual-toc, .manual-footer, .manual-facts { display: none; }
   .manual-content { padding: 1rem 0; border: 0; background: white; }
   .manual-content article > div { display: block; }
   .manual-hero, .manual-section { padding: 0; border: 0; box-shadow: none; background: white; }
@@ -214,7 +207,6 @@
   .manual-content h3 { font-size: 13pt; }
   .manual-content h1, .manual-content h2, .manual-content h3 { break-after: avoid; }
   .manual-content pre { padding: 1rem; color: black; background: white; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8pt; }
-  .manual-content pre::before { display: none; }
   .manual-content pre code { overflow-wrap: anywhere; }
   .diagram-canvas { overflow: visible; padding: 0; border: 0; background: white; }
   .manual-content .manual-diagram img { width: 100%; min-width: 0; max-width: 100%; max-height: none; break-inside: avoid; }
