@@ -43,8 +43,8 @@ implemented one.
   created for it. Store the binding before the first turn goes to Codex. Claude chats keep their
   original ids and preferences. Read Codex transcript pages and titles through its app-server,
   and keep message text out of the binding table.
-  Format 53 adds the per-chat protected-vault opt-in to that binding. Existing chats migrate
-  with it off.
+  Format 53 retains a legacy protected-vault opt-in column. Ignore it. Codex permissions
+  use the per-chat mode in `sessions`.
 - Vault bootstrap and writes, and any optional private Git synchronization, require the validated
   per-vault services and policy gates. On Windows, macOS and Linux the app bootstraps a new or
   empty vault folder, and in an admitted ordinary vault it saves single notes and renames, moves,
@@ -89,41 +89,20 @@ implemented one.
   credentials in Codex. This profile has its own sign-in. Bind only ordinary window chats to
   Codex. Each launch rechecks the original workspace or trusted project or ready worktree
   and any additional trusted roots selected for the chat.
-  Request read-only for vault and chat-only sessions by default. Request workspace-write for a
-  trusted code root or when the owner selects **Allow vault edits** for a Codex chat in the
-  registered protected vault. Store the vault's registration and physical identity and policy
-  revision as a grant fingerprint. Recheck it on start, resume and before dispatching a writable
-  turn. Require Codex to report the requested sandbox before using the thread. In Auto and
-  Accept edits the writable roots are the trusted project or opted-in protected vault and
-  the validated additional folders for that chat. Manual keeps commands read-only and reviews
-  individual file changes inside those roots. Approval receipts omit proposed file contents.
-  Temporary write roots are excluded, command network access is off
-  and escalation is denied by default. Revoking vault write closes that runtime before the next
-  turn starts read-only. **Ask for host access** is a separate, in-memory choice for a registered
-  ordinary vault or a single trusted project or ready worktree. It retains the base sandbox and
-  asks Codex for user-reviewed command approvals. VIKI checks the reported policy and reviewer,
-  the bound folder's identity and policy, and the command's working folder. The native card shows
-  the whole command and accepts only Allow once or Deny. A command that Codex runs outside the
-  sandbox uses the owner's account rights. VIKI supplies its vault MCP capability only in
-  restricted vault mode. Turning host approvals off closes the runtime and cancels its pending
-  requests. Reopening a closed chat starts restricted. Resume only the thread bound to the chat.
+  Use `chat.codex_mode` for new chats in every location, including protected and read-only
+  vaults and chat-only sessions. Full access (the default) requests danger-full-access with
+  approvals disabled. Ask for approval and Approve for me use workspace-write, no command
+  network access by default, on-request approvals and the user or Codex auto reviewer
+  respectively. Keep thread and turn permissions consistent. Check the policy returned
+  by Codex before using the thread. Old shared modes reopen as Ask for approval.
+  Save permission changes between turns and resume the bound thread on the next send.
+  Recheck the chat's folders before completing a pending command or file approval.
+  Codex writes directly with its selected permissions, outside VIKI's publication service.
   No automatic retries or
   respawns of a chat process, and no Claude launch settings or VIKI Agent CLI keys in Codex.
   Start and resume send fixed VIKI guidance asking Codex to check applicable `AGENTS.md`
   instructions. Keep local project configuration untrusted and file text out of developer
-  instructions. Only an admitted ordinary vault may expose the single `viki_vault` MCP tool.
-  The native per-tool `approve` setting routes `edit_note` to VIKI for a create-only Markdown
-  note or one exact text replacement. New Codex chats use the explicit app mode setting or
-  Manual when unset. A mode choice does not opt a protected chat into edits. Manual keeps
-  the existing Allow once review for every edit. Auto and Accept edits require it for hidden
-  paths, `SKILL.md`, `memory/` and `system/memory/`. A shared project edit from a chat
-  using the note tool needs review too. Plan grants no edit or host capability. Changing
-  mode between turns retires the current process, with the saved mode applied on the next send.
-  Only the journalled publication service writes, with the original vault identity,
-  policy revision and expected SHA-256 or absence. It applies the same folder, ref, filesystem
-  and protection checks as the note editor. An edit pending when its turn stops or closes loses
-  its approval authority. Approval receipts keep the target and choice. Edit text stays in the
-  live review and Codex's native history.
+  instructions.
   A Markdown block in a Codex reply can seed the existing New note editor in an admitted ordinary
   vault. The owner chooses the ref and saves through the journalled publication service.
   The create-only Save can create missing parent folders for `.agents/skills/<name>/SKILL.md`
@@ -268,13 +247,15 @@ route or control only once it is implemented and tested. The read and wire contr
    prompt or hook. A new save or operation step never targets a ref whose first segment is
    `bot-memory`, in any letter case: Claude Code alone writes Bot memory (hard rule 4's fifth
    exception), and recovery still completes or rolls back a step already journalled there. What a
-   Bot learns reaches the vault only as a memory record under `memory/`, written by
-   `MemoryService`'s journalled save when the owner applies a sealed learning proposal (ADR-088);
-   no Bot, run or hook writes one (the write fence and the push guard of hard rule 5 refuse a Bot's
+   Bot learns reaches an ordinary vault only as a memory record under `memory/`, written by
+   `MemoryService`'s journalled save when the owner applies a sealed learning proposal (ADR-088).
+   For a protected or read-only saved vault, the owner's approval writes new Bot records under
+   `<data>/bot-records/<workspace id>/memory/` with separate app reviews. Facts about the owner
+   require an ordinary vault. Existing records stay in their original store. No Bot, run or hook
+   writes one (the write fence and the push guard of hard rule 5 refuse a Bot's
    file-tool write and shell command naming those places, a guard rail a script can get around).
    Other vault changes through a VIKI chat happen inside the native agent. Claude Code uses the
-   user's hooks and log. Codex uses its native sandbox under the protected-vault opt-in or the
-   owner's reviewed host commands for eligible chats (Scope).
+   user's hooks and log. Codex uses the native permissions selected for that chat (Scope).
    Magpie-managed features and exports follow the separate bundled Magpie scope. Vault handles are held
    only for one save, operation step, recovery step or bounded vault read; every other vault or
    provider-home read is open-read-close, and a text read names its `encoding=`.
@@ -469,11 +450,7 @@ route or control only once it is implemented and tested. The read and wire contr
    requests carrying an Origin, and accepts no window token; only
    the static bundle is open. The `/api/agent/` surface likewise accepts only a chat process's own
    key, refuses any Origin and accepts no window token; a safety-list change instead waits for
-   Apply at `/api/v2/agent-changes`, which accepts only the window token. `/api/codex/vault-mcp`
-   accepts only the current Codex process's revocable capability, refuses Origin and has no
-   route to answer its own approvals. Codex reads the capability from its process environment
-   for the fixed loopback MCP server, and its shell environment excludes that variable. The
-   owner answers through the window's approval route with the full edit preview in the chat.
+   Apply at `/api/v2/agent-changes`, which accepts only the window token.
    TrustedHost
    `127.0.0.1:8765`/`localhost:8765`;
    Origin checked before `accept()`; strict CSP. Markdown renders without raw HTML; links only
@@ -514,7 +491,10 @@ route or control only once it is implemented and tested. The read and wire contr
   file, and neither are the Bot memory files Claude Code writes under `<data>/bot-memory/`
   (hard rule 4's fifth exception): VIKI Agent creates and writes none of them and reads them only
   through the Bot memory view's bounded, read-only route and the Learning card's import, which
-  turns each into a proposal (ADR-088). The Bot learning tables hold no prompt or reply text:
+  turns each into a proposal (ADR-088). App-side Bot records under `<data>/bot-records/` are
+  owner-approved Markdown in the vault record grammar. Only the app publishes them, with a
+  private file, exclusive creation and hash-checked replacement. The Bot learning tables hold
+  no prompt or reply text:
   an episode indexes a finished turn, and a reflect or dream run reads its excerpts from the
   transcript only to build that run's prompt; a proposal's body is sealed like other private
   rows.

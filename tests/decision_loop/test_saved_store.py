@@ -1,4 +1,4 @@
-"""The saved store on a real store at step 54: load as records `action_registry.install` takes,
+"""The saved store on a real store at step 55: load as records `action_registry.install` takes,
 insert inside the caller's write transaction, Turn on, By itself and Retire with their refusals,
 the revision each write moves, and the shadow tally read from episodes."""
 

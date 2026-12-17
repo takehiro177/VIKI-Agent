@@ -177,7 +177,7 @@ async function assertDeleteDialog(dialog: Locator, hasDraft: boolean): Promise<v
   const text = await body.textContent();
   expect(text).toMatch(/Remove “.+”\?/);
   expect(text).toContain("Only the thread is removed.");
-  expect(text).toContain("The Bots' chats and their Claude Code transcripts stay.");
+  expect(text).toContain("The Bots' chats and their transcripts stay.");
   expect(text?.includes("Unsent text and files in this thread are discarded.")).toBe(hasDraft);
   await assertFullyShown(
     dialog.getByRole("button", { name: "Remove thread", exact: true }),

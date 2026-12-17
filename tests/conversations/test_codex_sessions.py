@@ -4,20 +4,30 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import AsyncMock
 
 import pytest
 from starlette.testclient import TestClient, WebSocketTestSession
 
 from tests.conversations.test_session import watch
-from tests.profiles.test_profile_launch_api import HANG_GUARD_S, TOKEN, Rig, authed, ident, recv
+from tests.profiles.test_profile_launch_api import (
+    HANG_GUARD_S,
+    TOKEN,
+    WRITE,
+    Rig,
+    authed,
+    ident,
+    recv,
+)
 from tests.test_codex_driver import (
-    HOST_POLICY,
     TURN,
+    WORKSPACE,
     _call,
     _command_request,
     _hello,
@@ -37,21 +47,16 @@ from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
 from viki_agent.drivers.base import Answer
-from viki_agent.drivers.codex.vault_edits import VaultEditTools
 from viki_agent.events import Event, ModelOption, SessionStarted, TextDone, TurnDone, Usage
+from viki_agent.messaging.bot_usage import BotUsage
+from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.server import create_app
+from viki_agent.storage import StateError
 from viki_agent.turn_input import TurnInput
 
 from replay import expect
 
 NATIVE_ID = "018d1234-7777-7999-8aaa-123456789012"
-VAULT_WRITE = {
-    "type": "workspaceWrite",
-    "writableRoots": [],
-    "excludeTmpdirEnvVar": True,
-    "excludeSlashTmp": True,
-    "networkAccess": False,
-}
 
 
 async def test_codex_dispatch_reads_reviewed_excerpt_from_its_selected_vault(
@@ -139,7 +144,7 @@ class FakeCodex:
         self.alive = True
         return SessionStarted(
             model=self.model,
-            mode="read-only",
+            mode="full_access",
             effort="",
             commands=[],
             agents=[],
@@ -215,13 +220,13 @@ def _history(ws: WebSocketTestSession, synced: dict[str, Any]) -> dict[str, Any]
     return history["data"]
 
 
-@pytest.mark.parametrize("mode", ["default", "acceptEdits", "auto", "plan"])
+@pytest.mark.parametrize("mode", ["ask", "auto_review", "full_access"])
 @pytest.mark.parametrize("project", [True, False], ids=["project", "protected_vault"])
 def test_codex_uses_chat_default_and_keeps_the_choice_after_reopen(
     tmp_path: Path, mode: str, project: bool
 ) -> None:
     rig = Rig(tmp_path)
-    rig.settings.patch(ident(), 0, {"chat.default_mode": mode})
+    rig.settings.patch(ident(), 0, {"chat.codex_mode": mode})
     sid = ident()
     if project:
         checkout = tmp_path / "project"
@@ -244,9 +249,8 @@ def test_codex_uses_chat_default_and_keeps_the_choice_after_reopen(
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
         assert opened["data"]["mode"] == mode
-        if not project:
-            assert opened["data"]["vault_access"] == {"enabled": False, "active": False}
-        other = "plan" if mode != "plan" else "acceptEdits"
+        assert "vault_access" not in opened["data"] and "host_access" not in opened["data"]
+        other = "ask" if mode != "ask" else "auto_review"
         changed = _mutate(ws, opened, "session.set_mode", mode=other)
         assert changed[-1]["data"]["status"] == "applied"
     with _client(rig) as client, authed(client) as ws:
@@ -259,137 +263,76 @@ def test_codex_ignores_provider_defaults_and_reloads_the_app_setting(tmp_path: P
     rig.state.set_defaults(replace(rig.state.defaults, mode="auto"))
     with _client(rig) as client, authed(client) as ws:
         first = _open(ws, ident(), provider="codex")
-        assert first["data"]["mode"] == "default"
-        rig.settings.patch(ident(), 0, {"chat.default_mode": "plan"})
-        assert _open(ws, ident(), provider="codex")["data"]["mode"] == "plan"
-        rig.settings.patch(ident(), 1, {"chat.default_mode": None})
-        assert _open(ws, ident(), provider="codex")["data"]["mode"] == "default"
+        assert first["data"]["mode"] == "full_access"
+        rig.settings.patch(ident(), 0, {"chat.default_mode": "plan", "chat.codex_mode": "ask"})
+        assert _open(ws, ident(), provider="codex")["data"]["mode"] == "ask"
+        rig.settings.patch(ident(), 1, {"chat.codex_mode": None})
+        assert _open(ws, ident(), provider="codex")["data"]["mode"] == "full_access"
+        assert rig.settings.chat_defaults().mode == "plan"
 
 
-def test_existing_codex_vault_without_grant_requires_explicit_access(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy", ["default", "acceptEdits", "auto", "plan", "manual"])
+def test_previously_saved_modes_reopen_with_user_review(tmp_path: Path, legacy: str) -> None:
     rig = Rig(tmp_path)
-    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
     sid = ident()
     rig.state.store.create_codex_session(
-        sid, draft_scope(rig.vault), None, session.now_iso(), mode="acceptEdits"
+        sid, draft_scope(rig.vault), None, session.now_iso(), mode=legacy
     )
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, existing_only=True)
-        assert not opened["data"]["vault_access"]["enabled"]
-        assert opened["data"]["mode"] == "acceptEdits"
-        binding = rig.state.store.codex_session(sid)
-        assert binding is not None and binding["vault_write_identity"] is None
-        changed = _mutate(ws, opened, "session.set_vault_edits", allow=True)
-        assert changed[-1]["data"]["status"] == "applied"
-        assert any(f["type"] == "status" and f["data"]["mode"] == "acceptEdits" for f in changed)
+        assert opened["data"]["mode"] == "ask"
+        assert _mutate(ws, opened, "session.set_mode", mode=legacy)[-1]["data"] == {
+            "status": "rejected",
+            "reason": "invalid_mode",
+        }
+        assert (
+            _mutate(ws, opened, "session.set_mode", mode="full_access")[-1]["data"]["status"]
+            == "applied"
+        )
+    with _client(rig) as client, authed(client) as ws:
+        assert _open(ws, sid, existing_only=True)["data"]["mode"] == "full_access"
 
 
-def test_protected_codex_opt_in_resumes_and_revokes_an_active_turn(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("location", ["ordinary", "protected", "existing_readonly", "chat_only"])
+def test_full_access_launch_is_native_in_every_chat_location(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    location: Literal["ordinary", "protected", "existing_readonly", "chat_only"],
 ) -> None:
     rig = Rig(tmp_path)
-    assert rig.workspaces.resolve_active().workspace.policy == "existing_readonly"
-    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
+    if location == "chat_only":
+        rig.workspaces.select(ident(), None)
+        rig.vault = rig.workspaces.resolve_active().cwd
+        rig.config = replace(rig.config, vault=rig.vault)
+    elif location != "existing_readonly":
+        rig.workspaces.set_policy(ident(), rig.workspace_id, 1, location, [])
+    active = rig.workspaces.resolve_active()
+    assert active.chat_only if location == "chat_only" else active.workspace.policy == location
     monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    sid = ident()
+    started = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(rig.vault)),
+            _call(5, "turn/start"),
+            _notify("turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "completed"}),
+            _reply(5, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
     with _client(rig) as client, authed(client) as ws:
-        opened = _open(ws, sid, provider="codex")
-        assert opened["data"]["vault_access"] == {"enabled": False, "active": False}
-        assert opened["data"]["mode"] == "default"
-        assert opened["data"]["host_access"] == {"root": None}
-        assert _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"] == {
-            "status": "rejected",
-            "reason": "invalid_command",
-        }
-        changed = _mutate(ws, opened, "session.set_mode", mode="acceptEdits")
-        assert changed[-1]["data"]["status"] == "applied"
-        assert changed[0]["data"]["mode"] == "acceptEdits"
-        binding = rig.state.store.codex_session(sid)
-        assert binding is not None and binding["vault_write_identity"] is None
-        grant = _mutate(ws, opened, "session.set_vault_edits", allow=True)
-        assert grant[-1]["data"]["status"] == "applied"
-        assert grant[0]["data"] == {"enabled": True, "active": False}
-        started = _spawn(
-            monkeypatch,
-            [
-                *_setup(tmp_path),
-                _call(4, "thread/start"),
-                _reply(4, _start_result(rig.vault, VAULT_WRITE)),
-                _call(5, "turn/start"),
-                _notify(
-                    "turn/completed",
-                    threadId=NATIVE_ID,
-                    turn={"id": "first", "status": "completed"},
-                ),
-                _reply(5, {"turn": {"id": "first"}}),
-            ],
-            tmp_path,
-        )
-        frames = _mutate(ws, opened, "turn.send", text="Draft the note")
-        assert frames[-1]["data"]["status"] == "applied"
-        assert frames[0]["data"]["mode"] == "acceptEdits"
-
-    launch = started.children[0].process.replayer.seen[4]["params"]
-    assert launch["sandbox"] == "workspace-write"
-    assert launch["cwd"] == str(rig.vault)
-    assert launch["approvalPolicy"] == "never"
-    assert launch["config"]["sandbox_workspace_write"] == {
-        "writable_roots": [],
-        "exclude_tmpdir_env_var": True,
-        "exclude_slash_tmp": True,
-        "network_access": False,
-    }
-    assert "mcp_servers" not in launch["config"]
-    with _client(rig) as client, authed(client) as ws:
-        reopened = _open(ws, sid, existing_only=True)
-        assert reopened["data"]["vault_access"] == {"enabled": True, "active": False}
-        assert reopened["data"]["mode"] == "acceptEdits"
-        resumed = _spawn(
-            monkeypatch,
-            [
-                *_setup(tmp_path),
-                _call(4, "thread/read"),
-                _reply(4, {"thread": {"id": NATIVE_ID, "cwd": str(rig.vault)}}),
-                _call(5, "thread/resume"),
-                _reply(5, _start_result(rig.vault, VAULT_WRITE)),
-                _call(6, "turn/start"),
-                _reply(6, {"turn": {"id": "active"}}),
-            ],
-            tmp_path,
-        )
-        assert _mutate(ws, reopened, "turn.send", text="Edit")[-1]["data"]["status"] == "applied"
-        changed = _mutate(ws, reopened, "session.set_vault_edits", allow=False)
-        assert changed[-1]["data"]["status"] == "applied"
-        assert changed[-2]["data"] == {"enabled": False, "active": False}
-        assert any(f["type"] == "turn.done" and f["data"]["status"] == "cancelled" for f in changed)
-        assert resumed.children[0].released
-        resume_params = resumed.children[0].process.replayer.seen[5]["params"]
-        assert resume_params["threadId"] == NATIVE_ID
-        assert resume_params["sandbox"] == "workspace-write"
-        assert (
-            resumed.children[0].process.replayer.seen[6]["params"]["sandboxPolicy"] == VAULT_WRITE
-        )
-
-        readonly = _spawn(
-            monkeypatch,
-            [
-                *_setup(tmp_path),
-                _call(4, "thread/read"),
-                _reply(4, {"thread": {"id": NATIVE_ID, "cwd": str(rig.vault)}}),
-                _call(5, "thread/resume"),
-                _reply(5, _start_result(rig.vault)),
-                _call(6, "turn/start"),
-                _reply(6, {"turn": {"id": "readonly"}}),
-            ],
-            tmp_path,
-        )
-        frames = _mutate(ws, reopened, "turn.send", text="Read it")
-        assert frames[0]["data"]["mode"] == "read-only"
-        params = readonly.children[0].process.replayer.seen[6]["params"]
-        assert params["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
-        assert params["threadId"] == NATIVE_ID
-    row = rig.state.store.codex_session(sid)
-    assert row is not None and row["vault_write_identity"] is None
+        opened = _open(ws, ident(), provider="codex")
+        assert opened["data"]["mode"] == "full_access"
+        sent = _mutate(ws, opened, "turn.send", text="Check the folder")
+        assert sent[-1]["data"]["status"] == "applied", sent
+        assert sent[0]["data"]["mode"] == "full_access"
+        seen = started.children[0].process.replayer.seen
+        assert seen[4]["params"]["sandbox"] == "danger-full-access"
+        assert seen[4]["params"]["approvalPolicy"] == "never"
+        assert "mcp_servers" not in seen[4]["params"]["config"]
+        assert seen[5]["params"]["sandboxPolicy"] == {"type": "dangerFullAccess"}
+        assert seen[5]["params"]["approvalPolicy"] == "never"
 
 
 def test_protected_codex_refuses_a_replaced_vault(
@@ -401,8 +344,6 @@ def test_protected_codex_refuses_a_replaced_vault(
     sid = ident()
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
-        grant = _mutate(ws, opened, "session.set_vault_edits", allow=True)
-        assert grant[-1]["data"]["status"] == "applied"
         rig.state.store.bind_codex_thread(sid, NATIVE_ID)
         rig.vault.rename(tmp_path / "original")
         rig.vault.mkdir()
@@ -411,76 +352,12 @@ def test_protected_codex_refuses_a_replaced_vault(
         assert any(f["type"] == "error" and "folder" in f["data"]["message"] for f in refused)
 
 
-def test_codex_vault_opt_in_is_unavailable_in_a_read_only_vault(tmp_path: Path) -> None:
-    rig = Rig(tmp_path)
-    with _client(rig) as client, authed(client) as ws:
-        opened = _open(ws, ident(), provider="codex")
-        assert "vault_access" not in opened["data"]
-        assert _mutate(ws, opened, "session.set_vault_edits", allow=True)[-1]["data"] == {
-            "status": "rejected",
-            "reason": "invalid_command",
-        }
-
-
-@pytest.mark.parametrize("chat_only", [False, True])
-def test_codex_host_access_is_unavailable_in_read_only_and_chat_only(
-    tmp_path: Path, chat_only: bool
-) -> None:
-    rig = Rig(tmp_path)
-    if chat_only:
-        rig.workspaces.select(ident(), None)
-    with _client(rig) as client, authed(client) as ws:
-        opened = _open(ws, ident(), provider="codex")
-        assert "host_access" not in opened["data"]
-        assert _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"] == {
-            "status": "rejected",
-            "reason": "invalid_command",
-        }
-
-
-def test_plan_without_note_admission_cannot_enable_host_access(tmp_path: Path) -> None:
-    rig = Rig(tmp_path)
-    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "ordinary", [])
-    rig.settings.patch(ident(), 0, {"chat.default_mode": "plan"})
-    with _client(rig) as client, authed(client) as ws:
-        opened = _open(ws, ident(), provider="codex")
-        assert opened["data"]["mode"] == "plan"
-        change = _mutate(ws, opened, "session.set_host_access", allow=True)
-        assert change[-1]["data"] == {"status": "rejected", "reason": "invalid_command"}
-
-
-def test_ordinary_vault_host_grant_refuses_policy_changes_before_launch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    rig = Rig(tmp_path)
-    workspace = rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "ordinary", [])
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    with _client(rig) as client, authed(client) as ws:
-        opened = _open(ws, ident(), provider="codex")
-        assert opened["data"]["host_access"] == {"root": None}
-        assert (
-            _mutate(ws, opened, "session.set_mode", mode="acceptEdits")[-1]["data"]["status"]
-            == "applied"
-        )
-        changed = _mutate(ws, opened, "session.set_host_access", allow=True)
-        assert changed[-2]["data"] == {"root": str(rig.vault)}
-        assert changed[-1]["data"]["status"] == "applied"
-        rig.workspaces.set_policy(
-            ident(), rig.workspace_id, workspace.policy_revision, "protected", []
-        )
-        refused = _mutate(ws, opened, "turn.send", text="Check Docker")
-        assert refused[-1]["data"]["status"] == "rejected"
-        assert any(
-            f["type"] == "error" and "no longer trusted" in f["data"]["message"] for f in refused
-        )
-
-
 @pytest.mark.parametrize("worktree", [False, True])
-def test_codex_window_revokes_pending_command_and_resumes_restricted(
+def test_codex_stops_a_pending_request_before_changing_mode_and_resuming(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worktree: bool
 ) -> None:
     rig = Rig(tmp_path)
-    rig.settings.patch(ident(), 0, {"chat.default_mode": "acceptEdits"})
+    rig.settings.patch(ident(), 0, {"chat.codex_mode": "ask"})
     project = tmp_path / "project"
     project.mkdir()
     folder, _ = rig.workspaces.register_existing(ident(), str(project), kind="code")
@@ -502,10 +379,7 @@ def test_codex_window_revokes_pending_command_and_resumes_restricted(
     monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
-        assert opened["data"]["host_access"] == {"root": None}
-        changed = _mutate(ws, opened, "session.set_host_access", allow=True)
-        assert changed[-2]["data"] == {"root": str(project)}
-        assert changed[-1]["data"]["status"] == "applied"
+        assert opened["data"]["mode"] == "ask"
         started = _spawn(
             monkeypatch,
             [
@@ -514,8 +388,8 @@ def test_codex_window_revokes_pending_command_and_resumes_restricted(
                 _reply(
                     4,
                     {
-                        **_start_result(project, VAULT_WRITE),
-                        "approvalPolicy": HOST_POLICY,
+                        **_start_result(project, WORKSPACE),
+                        "approvalPolicy": "on-request",
                         "approvalsReviewer": "user",
                     },
                 ),
@@ -523,7 +397,11 @@ def test_codex_window_revokes_pending_command_and_resumes_restricted(
                 _notify("turn/started", threadId=NATIVE_ID, turn={"id": TURN}),
                 _reply(5, {"turn": {"id": TURN}}),
                 _command_request(project),
-                _call(6, "turn/interrupt"),  # keep the native session waiting until it closes
+                _call(6, "turn/interrupt"),
+                _reply(6, {}),
+                _notify(
+                    "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "interrupted"}
+                ),
             ],
             tmp_path,
         )
@@ -534,17 +412,17 @@ def test_codex_window_revokes_pending_command_and_resumes_restricted(
             card = recv(ws, HANG_GUARD_S)
         assert card["type"] == "permission.requested"
         assert card["data"]["host_command"] == "docker version"
-        changed = _mutate(ws, opened, "session.set_host_access", allow=False)
-        assert any(
-            f["type"] == "session.codex_host_access" and f["data"] == {"root": None}
-            for f in changed
-        )
+        denied = _mutate(ws, opened, "session.set_mode", mode="full_access")
+        assert denied[-1]["data"] == {"status": "rejected", "reason": "turn_running"}
+        stopped = _mutate(ws, opened, "turn.interrupt")
+        assert any(f["type"] == "request.cancelled" for f in stopped)
+        changed = _mutate(ws, opened, "session.set_mode", mode="full_access")
         assert changed[-1]["data"]["status"] == "applied"
-        assert any(f["type"] == "request.cancelled" for f in changed)
-        assert any(f["type"] == "turn.done" and f["data"]["status"] == "cancelled" for f in changed)
+        assert any(f["type"] == "status" and f["data"]["mode"] == "full_access" for f in changed)
         assert started.children[0].released
         assert not any(
-            frame.get("id") == "command" for frame in started.children[0].process.replayer.seen
+            frame.get("id") == "command" and frame.get("result") == {"decision": "accept"}
+            for frame in started.children[0].process.replayer.seen
         )
         stale = _mutate(
             ws,
@@ -563,7 +441,7 @@ def test_codex_window_revokes_pending_command_and_resumes_restricted(
                 _call(4, "thread/read"),
                 _reply(4, {"thread": {"id": NATIVE_ID, "cwd": str(project)}}),
                 _call(5, "thread/resume"),
-                _reply(5, _start_result(project, VAULT_WRITE)),
+                _reply(5, _start_result(project)),
                 _call(6, "turn/start"),
                 _notify(
                     "turn/completed",
@@ -581,15 +459,355 @@ def test_codex_window_revokes_pending_command_and_resumes_restricted(
         requests = resumed.children[0].process.replayer.seen
         assert requests[5]["params"]["threadId"] == NATIVE_ID
         assert requests[5]["params"]["approvalPolicy"] == "never"
-        assert requests[6]["params"]["sandboxPolicy"] == VAULT_WRITE
-        assert (
-            _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"]["status"]
-            == "applied"
-        )
+        assert requests[6]["params"]["sandboxPolicy"] == {"type": "dangerFullAccess"}
 
     with _client(rig) as client, authed(client) as ws:
         reopened = _open(ws, sid, existing_only=True)
-        assert reopened["data"]["host_access"] == {"root": None}
+        assert reopened["data"]["mode"] == "full_access"
+
+
+def _create_codex_bot(client: TestClient, rig: Rig, bot_id: str) -> tuple[str, dict[str, int]]:
+    response = client.post(
+        "/api/v2/bots",
+        headers=WRITE,
+        json={
+            "bot_id": bot_id,
+            "profile_id": rig.profile_id,
+            "workspace_id": rig.workspace_id,
+            "expected_profile_revision": 1,
+        },
+    )
+    assert response.status_code == 201, response.text
+    bot = response.json()["bot"]
+    rig.settings.patch(ident(), 0, {"bots.codex": json.dumps([bot_id]), "chat.codex_mode": "ask"})
+    return bot["chat_session_id"], {"expected_state_revision": bot["state_revision"]}
+
+
+@pytest.mark.parametrize("source", ["empty", "label", "transcript"])
+def test_bot_chat_id_is_reserved_until_preparation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    rig = Rig(tmp_path)
+    bot_id = ident()
+    manager = rig.manager()
+    monkeypatch.setattr(rig, "manager", lambda: manager)
+    store = rig.state.store
+    scope = draft_scope(rig.vault)
+    with _client(rig) as client, authed(client) as ws:
+        sid, request = _create_codex_bot(client, rig, bot_id)
+        if source == "label":
+            store.update_session_metadata(
+                scope,
+                sid,
+                lambda _: dict(
+                    session_id=sid,
+                    revision=1,
+                    title="Old",
+                    pinned=0,
+                    archived=0,
+                    unread=0,
+                    color=None,
+                ),
+            )
+        if source == "transcript":
+            rig.catalog.transcripts.add(sid)
+        for fields in ({}, {"provider": "claude"}, {"provider": "codex"}, {"existing_only": True}):
+            frame = _open(ws, sid, **fields)
+            assert (
+                frame["type"] == "session.open.refused" and frame["data"]["reason"] == "unavailable"
+            )
+        assert manager.get(sid) is None and store.get(sid) is None and not rig.drivers
+        assert store.codex_session(sid) is None
+        assert client.get("/api/v2/bots", headers=WRITE).status_code == 200
+        if source == "empty":
+            result = client.post(f"/api/v2/bots/{bot_id}/chat", headers=WRITE, json=request)
+            assert result.status_code == 200 and result.json()["preview"]["runtime"] == "codex"
+
+
+def test_a_fork_cannot_copy_its_project_root_to_a_reserved_bot_chat(tmp_path: Path) -> None:
+    rig, bot_id, source_id = Rig(tmp_path), ident(), ident()
+    store = rig.state.store
+    rig.catalog.transcripts.add(source_id)
+    store.put_session_root(
+        {
+            "session_id": source_id,
+            "workspace_id": ident(),
+            "worktree_id": None,
+            "display_root": str(tmp_path / "project"),
+            "created_at": session.now_iso(),
+        }
+    )
+    with _client(rig) as client, authed(client) as ws:
+        sid, request = _create_codex_bot(client, rig, bot_id)
+        source = _open(ws, source_id, existing_only=True)
+        fork = _mutate(ws, source, "session.fork", fork_id=sid)
+        assert fork[-1]["data"] == {"status": "rejected", "reason": "conflict"}
+        assert store.get_session_root(sid) is None
+        assert (
+            client.post(f"/api/v2/bots/{bot_id}/chat", headers=WRITE, json=request).status_code
+            == 200
+        )
+
+
+def test_window_registration_cannot_take_a_concurrently_prepared_claude_profile(
+    tmp_path: Path,
+) -> None:
+    rig, sid = Rig(tmp_path), ident()
+    stale_window = rig.manager()
+    with _client(rig) as client:
+        preview = rig.preview(client, sid, ident())
+        assert preview["runtime"] == "claude"
+        with pytest.raises(StateError) as refused:
+            stale_window.create(sid, agent_cli=True)
+        assert refused.value.code == "conflict"
+        assert stale_window.get(sid) is None and not rig.drivers
+
+
+@pytest.mark.parametrize("fields", [{}, {"provider": "claude"}, {"provider": "codex"}])
+def test_open_during_bot_preparation_respects_the_committed_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fields: dict[str, str]
+) -> None:
+    rig = Rig(tmp_path)
+    bot_id = ident()
+    reading, committed = threading.Event(), threading.Event()
+    metadata = rig.state.store.get_session_metadata
+    prepare = ProfileLaunchService.prepare
+
+    def read_label(scope: str, session_id: str) -> dict[str, Any] | None:
+        if session_id == sid:
+            reading.set()
+            assert committed.wait(HANG_GUARD_S)
+        return metadata(scope, session_id)
+
+    def before_attach(service: ProfileLaunchService, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = prepare(service, *args, **kwargs)
+        committed.set()
+        opened.result(timeout=HANG_GUARD_S)
+        return result
+
+    with _client(rig) as client, authed(client) as ws, ThreadPoolExecutor(1) as pool:
+        sid, request = _create_codex_bot(client, rig, bot_id)
+        monkeypatch.setattr(rig.state.store, "get_session_metadata", read_label)
+        monkeypatch.setattr(ProfileLaunchService, "prepare", before_attach)
+        opened = pool.submit(_open, ws, sid, **fields)
+        assert reading.wait(HANG_GUARD_S)
+        result = client.post(f"/api/v2/bots/{bot_id}/chat", headers=WRITE, json=request)
+        assert result.status_code == 200, result.text
+        frame = opened.result(timeout=HANG_GUARD_S)
+        if fields.get("provider") == "claude":
+            assert frame["type"] == "session.open.refused"
+            frame = _open(ws, sid, existing_only=True)
+        assert frame["generation"] == result.json()["preview"]["generation"]
+        assert frame["data"] == {"provider": "codex", "mode": "full_access", "model": None}
+        assert not rig.drivers
+
+
+def test_removed_bot_cannot_send_on_a_live_codex_thread_but_keeps_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    bot_id = ident()
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    path = f"/api/v2/bots/{bot_id}"
+    with _client(rig) as client, authed(client) as ws:
+        sid, request = _create_codex_bot(client, rig, bot_id)
+        assert client.post(path + "/chat", headers=WRITE, json=request).status_code == 200
+        opened = _open(ws, sid, existing_only=True)
+        spawner = _spawn(
+            monkeypatch,
+            [
+                *_setup(tmp_path),
+                _call(4, "thread/start"),
+                _reply(4, _start_result(rig.vault)),
+                _call(5, "mcpServerStatus/list"),
+                _reply(5, {"data": [], "nextCursor": None}),
+                _call(6, "turn/start"),
+                _notify(
+                    "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "completed"}
+                ),
+                _reply(6, {"turn": {"id": TURN}}),
+                _call(7, "turn/start"),
+                _reply(7, {"turn": {"id": ident()}}),
+            ],
+            tmp_path,
+        )
+        assert _mutate(ws, opened, "turn.send", text="First")[-1]["data"]["status"] == "applied"
+        assert client.request("DELETE", path, headers=WRITE, json=request).status_code == 200
+        refused = _mutate(ws, opened, "turn.send", text="After removal")
+        seen = spawner.children[0].process.replayer.seen
+        assert [f["id"] for f in seen if f.get("method") == "turn/start"] == [6]
+        assert refused[-1]["data"] == {"status": "rejected", "reason": "not_sent"}
+
+    read = AsyncMock(return_value={"data": [], "nextCursor": None})
+    monkeypatch.setattr(CodexConversations, "_read", read)
+    with _client(rig) as client, authed(client) as ws:
+        reopened = _open(ws, sid, existing_only=True)
+        assert reopened["data"]["provider"] == "codex"
+        _history(ws, reopened)
+        assert read.await_args_list[0].args[1]["threadId"] == NATIVE_ID
+        assert _mutate(ws, reopened, "turn.send", text="Retry")[-1]["data"]["status"] == "rejected"
+        assert len(spawner.children) == 1 and not rig.drivers
+
+
+def test_bot_codex_model_and_effort_reach_the_thread_and_turn_after_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, bot_id = Rig(tmp_path), ident()
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    path = f"/api/v2/bots/{bot_id}/chat"
+    with _client(rig) as client:
+        sid, request = _create_codex_bot(client, rig, bot_id)
+        pick = {"model": "gpt-y", "effort": "high"}
+        rig.settings.patch(ident(), 1, {"bots.codex_models": json.dumps({bot_id: pick})})
+        result = client.post(path, headers=WRITE, json=request)
+        assert result.status_code == 200, result.text
+        assert result.json()["preview"]["prefs"] == {"mode": "full_access", **pick}
+        rig.settings.patch(ident(), 2, {"bots.codex_models": None})
+
+    for resume in (False, True):
+        steps = _setup(tmp_path)[:-1]
+        menu = {
+            "model": "gpt-y",
+            "defaultReasoningEffort": "low",
+            "supportedReasoningEfforts": [{"reasoningEffort": level} for level in ("low", "high")],
+        }
+        steps.append(_reply(3, {"data": [{"model": "gpt-x"}, menu], "nextCursor": None}))
+        if resume:
+            steps.extend(
+                [
+                    _call(4, "thread/read"),
+                    _reply(4, {"thread": {"id": NATIVE_ID, "cwd": str(rig.vault)}}),
+                ]
+            )
+        index = 5 if resume else 4
+        start = {**_start_result(rig.vault), "model": "gpt-y"}
+        spawner = _spawn(
+            monkeypatch,
+            [
+                *steps,
+                _call(index, "thread/resume" if resume else "thread/start"),
+                _reply(index, start),
+                _call(index + 1, "mcpServerStatus/list"),
+                _reply(index + 1, {"data": [], "nextCursor": None}),
+                _call(index + 2, "turn/start"),
+                _notify(
+                    "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "completed"}
+                ),
+                _reply(index + 2, {"turn": {"id": TURN}}),
+            ],
+            tmp_path,
+        )
+        with _client(rig) as client, authed(client) as ws:
+            opened = _open(ws, sid, existing_only=True)
+            assert opened["data"] == {"provider": "codex", "mode": "full_access", **pick}
+            frames = _mutate(ws, opened, "turn.send", text="Review")
+            assert frames[-1]["data"]["status"] == "applied", frames
+        seen = spawner.children[0].process.replayer.seen
+        assert seen[index]["params"]["model"] == "gpt-y"
+        assert seen[index + 2]["params"]["model"] == "gpt-y"
+        assert seen[index + 2]["params"]["effort"] == "high"
+
+
+@pytest.mark.parametrize("resume_mode", ["full_access", "ask", "auto_review"])
+def test_bot_chat_keeps_codex_after_changing_agent_and_restarting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume_mode: str
+) -> None:
+    rig = Rig(tmp_path)
+    bot_id = ident()
+    launches = []
+
+    def factory(_exe: Path, cwd: Path, **params: Any) -> FakeCodex:
+        launches.append(params["thread_id"])
+        assert cwd == rig.vault
+        assert params["mode"] == ("full_access" if params["thread_id"] is None else resume_mode)
+        assert not params["additional_roots"]
+        assert params["effort"] is None and params["model"] is None
+        assert "Review the change and cite concrete evidence." in params["bot_prompt"]
+        return FakeCodex(None, params["thread_id"], params["save_thread"], params["emit"])
+
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(session, "CodexDriver", factory)
+    path = f"/api/v2/bots/{bot_id}/chat"
+    with _client(rig) as client, authed(client) as ws:
+        sid, request = _create_codex_bot(client, rig, bot_id)
+        result = client.post(path, headers=WRITE, json=request)
+        assert result.status_code == 200, result.text
+        assert result.json()["preview"]["runtime"] == "codex"
+        opened = _open(ws, sid, existing_only=True)
+        assert opened["data"] == {"provider": "codex", "mode": "full_access", "model": None}
+        for key, value in (("model", "other"), ("effort", "high")):
+            frames = _mutate(ws, opened, f"session.set_{key}", **{key: value})
+            assert frames[-1]["data"]["reason"] == "profile_locked"
+        frames = _mutate(ws, opened, "turn.send", text="Review")
+        assert frames[-1]["data"]["status"] == "applied", frames
+        assert launches == [None]
+        changed = _mutate(ws, opened, "session.set_mode", mode=resume_mode)
+        assert changed[-1]["data"]["status"] == "applied"
+    assert not BotUsage(rig.state.store, rig.catalog).sessions(rig.workspace_id)
+    stale_window = rig.manager()
+    with pytest.raises(StateError) as refused:
+        stale_window.create(sid)
+    assert refused.value.code == "conflict"
+    assert stale_window.get(sid) is None
+    rig.settings.patch(ident(), 1, {"bots.codex": "[]"})
+    with _client(rig) as client, authed(client) as ws:
+        result = client.post(path, headers=WRITE, json=request)
+        assert result.status_code == 200, result.text
+        assert result.json()["preview"]["started"] is True
+        opened = _open(ws, sid, existing_only=True)
+        assert opened["data"]["mode"] == resume_mode
+        frames = _mutate(ws, opened, "turn.send", text="Continue")
+        assert frames[-1]["data"]["status"] == "applied", frames
+        assert launches == [None, NATIVE_ID]
+        assert not rig.drivers
+
+
+@pytest.mark.parametrize("bot", [False, True], ids=["window", "bot"])
+def test_codex_resumes_after_permission_changes_during_a_store_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bot: bool
+) -> None:
+    rig = Rig(tmp_path)
+    launches = []
+
+    def factory(_exe: Path, _cwd: Path, **params: Any) -> FakeCodex:
+        launches.append((params["thread_id"], params["mode"]))
+        return FakeCodex(None, params["thread_id"], params["save_thread"], params["emit"])
+
+    def contended(read: Callable[[str], object]) -> Callable[[str], object]:
+        # A concurrent commit outlasts the loop's short timeout but fits the worker's wait.
+        def lookup(sid: str) -> object:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return read(sid)
+            raise StateError("busy")
+
+        return lookup
+
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(session, "CodexDriver", factory)
+    with _client(rig) as client, authed(client) as ws:
+        if bot:
+            bot_id = ident()
+            sid, request = _create_codex_bot(client, rig, bot_id)
+            path = f"/api/v2/bots/{bot_id}/chat"
+            assert client.post(path, headers=WRITE, json=request).status_code == 200
+            opened = _open(ws, sid, existing_only=True)
+        else:
+            opened = _open(ws, ident(), provider="codex")
+        assert _mutate(ws, opened, "turn.send", text="First")[-1]["data"]["status"] == "applied"
+        for mode in ("ask", "auto_review"):
+            changed = _mutate(ws, opened, "session.set_mode", mode=mode)
+            assert changed[-1]["data"]["status"] == "applied"
+            if mode == "auto_review":
+                store = rig.state.store
+                monkeypatch.setattr(store, "codex_session", contended(store.codex_session))
+                monkeypatch.setattr(store, "codex_preferences", contended(store.codex_preferences))
+            sent = _mutate(ws, opened, "turn.send", text=f"Continue in {mode}")
+            assert sent[-1]["data"]["status"] == "applied", sent
+            replies = [f["data"]["text"] for f in sent if f["type"] == "text.done"]
+            assert replies == [f"Codex received Continue in {mode}"]
+        assert launches == [(None, "full_access"), (NATIVE_ID, "ask"), (NATIVE_ID, "auto_review")]
 
 
 def test_window_selects_codex_and_reopens_the_same_thread(
@@ -607,25 +825,16 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         thread_id: str | None,
         save_thread: Callable[[str], None],
         emit: Callable[[Event], None],
-        writable: bool,
+        mode: str,
         effort: str | None,
-        vault_tools: VaultEditTools | None,
-        vault_mode: str | None,
-        check_vault: Callable[[], None] | None,
-        check_host: object,
-        host_grant_current: Callable[[], bool] | None,
-        excluded_host_roots: tuple[Path, ...],
         additional_roots: tuple[str, ...],
         check_roots: object,
     ) -> FakeCodex:
         assert exe == tmp_path / "codex.exe"
         assert cwd == rig.vault and home == rig.data / "codex"
-        assert not writable
+        assert mode == "full_access"
         assert effort is None
         assert not additional_roots and callable(check_roots)
-        assert vault_tools is None
-        assert vault_mode is None and check_vault is None
-        assert check_host is None and host_grant_current is None and not excluded_host_roots
         driver = FakeCodex(model, thread_id, save_thread, emit)
         actors.append(driver)
         return driver
@@ -657,7 +866,7 @@ def test_window_selects_codex_and_reopens_the_same_thread(
     sid = ident()
     with _client(rig) as client, authed(client) as ws:
         codex = _open(ws, sid, provider="codex", expected_model="gpt-example")
-        assert codex["data"] == {"provider": "codex", "model": "gpt-example"}
+        assert codex["data"] == {"provider": "codex", "model": "gpt-example", "mode": "full_access"}
         assert not actors  # A pending draft has no model usage or native thread.
         frames = _mutate(ws, codex, "turn.send", text="Original question")
         assert frames[0]["type"] == "session.started"
@@ -685,6 +894,68 @@ def test_window_selects_codex_and_reopens_the_same_thread(
             frames = _mutate(ws, reopened, "turn.send", text="Continue")
             assert frames[0]["data"]["resumed"] is True
     assert len(actors) == 2 and actors[-1].thread_id == NATIVE_ID
+
+
+async def test_codex_titles_use_bound_native_previews_and_keep_them_on_a_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = CodexConversations(tmp_path)
+    store = Rig(tmp_path).state.store
+    scope = draft_scope(tmp_path)
+    sid = ident()
+    store.create_codex_session(sid, scope, None, "2000-01-01")
+    store.bind_codex_thread(sid, NATIVE_ID)
+    bindings = store.codex_sessions(scope, 1)
+    thread = {
+        "id": NATIVE_ID,
+        "preview": "Review  the\n report\n\n[VIKI conversation context v1]\nQuoted content",
+    }
+    read = AsyncMock(
+        side_effect=[
+            {"data": [thread, {"id": ident(), "preview": "Outside this vault"}]},
+            None,
+            {"data": [{**thread, "name": "Quarterly review"}]},
+            {"data": []},
+        ]
+    )
+    monkeypatch.setattr(service, "_read", read)
+    for title in ("Review the report", "Review the report", "Quarterly review", "Quarterly review"):
+        rows = await service.listing(bindings)
+        assert [(row.session_id, row.title, row.first_prompt) for row in rows] == [
+            (sid, title, "Review the report")
+        ]
+    for call in read.await_args_list:
+        method, params = call.args
+        assert method == "thread/list"
+        assert set(params["sourceKinds"]) == {"appServer", "cli", "vscode"}
+        assert not params.get("useStateDbOnly")
+
+
+async def test_overlapping_codex_titles_share_one_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = CodexConversations(tmp_path)
+    store = Rig(tmp_path).state.store
+    scope = draft_scope(tmp_path)
+    sid = ident()
+    store.create_codex_session(sid, scope, None, "2000-01-01")
+    store.bind_codex_thread(sid, NATIVE_ID)
+    bindings = store.codex_sessions(scope, 1)
+    release = asyncio.Event()
+
+    async def pending(*_args: object) -> dict:
+        await release.wait()
+        return {"data": [{"id": NATIVE_ID, "preview": "Plan the workshop"}]}
+
+    read = AsyncMock(side_effect=pending)
+    monkeypatch.setattr(service, "_read", read)
+    async with asyncio.timeout(HANG_GUARD_S):
+        first = asyncio.create_task(service.listing(bindings))
+        second = asyncio.create_task(service.listing(bindings))
+        asyncio.get_running_loop().call_soon(release.set)
+        for rows in await asyncio.gather(first, second):
+            assert [row.title for row in rows] == ["Plan the workshop"]
+    read.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -744,7 +1015,7 @@ def test_a_bound_draft_reopens_without_a_native_thread(tmp_path: Path) -> None:
         )
         assert response.status_code == 409
         reopened = _open(ws, sid, existing_only=True)
-        assert reopened["data"] == {"provider": "codex", "model": "gpt-example"}
+        assert reopened["data"] == {"provider": "codex", "model": "gpt-example", "mode": "ask"}
         assert not rig.drivers
 
 
@@ -834,7 +1105,12 @@ def test_codex_effort_follows_the_model_and_reopens_with_the_saved_choice(
 
     with _client(rig) as client, authed(client) as ws:
         reopened = _open(ws, sid, existing_only=True)
-        assert reopened["data"] == {"provider": "codex", "model": "gpt-y", "effort": "high"}
+        assert reopened["data"] == {
+            "provider": "codex",
+            "model": "gpt-y",
+            "effort": "high",
+            "mode": "full_access",
+        }
         _spawn(monkeypatch, account, tmp_path)
         reset = _mutate(ws, reopened, "session.set_effort", effort="medium")
         assert reset[-1]["data"]["status"] == "applied"
@@ -881,7 +1157,7 @@ def _ready_tree(rig: Rig, workspace_id: str, path: Path) -> str:
     return tree_id
 
 
-@pytest.mark.parametrize("change", ["approve", "vault", "plan", "replace", "unshare", "policy"])
+@pytest.mark.parametrize("change", ["approve", "vault", "replace", "unshare", "policy"])
 def test_protected_chat_reviews_only_the_pinned_shared_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -918,28 +1194,16 @@ def test_protected_chat_reviews_only_the_pinned_shared_checkout(
     sid = ident()
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
-        assert opened["data"]["host_access"] == {"root": None}
-        assert _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"] == {
-            "status": "rejected",
-            "reason": "invalid_command",
-        }
-        edits = _mutate(ws, opened, "session.set_vault_edits", allow=True, mode="acceptEdits")
-        assert edits[-1]["data"]["status"] == "applied"
-        host = _mutate(ws, opened, "session.set_host_access", allow=True)
-        assert host[-1]["data"]["status"] == "applied"
-        assert host[-2]["data"] == {"root": str(rig.vault)}
-        command = "gh pr status"
-        sandbox = {**VAULT_WRITE, "writableRoots": [str(project), str(home)]}
-        finish = (
-            [
-                expect({"id": "command", "result": {"decision": "accept"}}),
-                _notify(
-                    "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "completed"}
-                ),
-            ]
-            if change == "approve"
-            else [_call(6, "turn/interrupt")]
+        assert (
+            _mutate(ws, opened, "session.set_mode", mode="ask")[-1]["data"]["status"] == "applied"
         )
+        command = "gh pr status"
+        sandbox = {**WORKSPACE, "writableRoots": [str(project), str(home)]}
+        decision = "accept" if change == "approve" else "decline"
+        finish = [
+            expect({"id": "command", "result": {"decision": decision}}),
+            _notify("turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "completed"}),
+        ]
         started = _spawn(
             monkeypatch,
             [
@@ -949,7 +1213,7 @@ def test_protected_chat_reviews_only_the_pinned_shared_checkout(
                     4,
                     {
                         **_start_result(rig.vault, sandbox),
-                        "approvalPolicy": HOST_POLICY,
+                        "approvalPolicy": "on-request",
                         "approvalsReviewer": "user",
                     },
                 ),
@@ -971,9 +1235,8 @@ def test_protected_chat_reviews_only_the_pinned_shared_checkout(
         seen = started.children[0].process.replayer.seen
         assert not any(frame.get("id") == "command" for frame in seen)
         if change == "vault":
-            result = _mutate(ws, opened, "session.set_vault_edits", allow=False)
-        elif change == "plan":
-            result = _mutate(ws, opened, "session.set_mode", mode="plan")
+            rig.vault.rename(tmp_path / "previous-vault")
+            rig.vault.mkdir()
         else:
             if change == "replace":
                 checkout.rename(home / "previous")
@@ -988,46 +1251,28 @@ def test_protected_chat_reviews_only_the_pinned_shared_checkout(
                 rig.workspaces.set_policy(
                     ident(), revoked.workspace_id, revoked.policy_revision, "ordinary", []
                 )
-            result = _mutate(
-                ws,
-                opened,
-                "permission.respond",
-                allow=True,
-                tool_use_id=card["data"]["tool_use_id"],
-                native_request=card["native_request"],
-            )
+        result = _mutate(
+            ws,
+            opened,
+            "permission.respond",
+            allow=True,
+            tool_use_id=card["data"]["tool_use_id"],
+            native_request=card["native_request"],
+        )
         assert result[-1]["data"]["status"] == "applied"
         while not any(event["type"] == "turn.done" for event in result):
             result.append(recv(ws, HANG_GUARD_S))
-        if change == "approve":
-            assert [frame.get("result") for frame in seen if frame.get("id") == "command"] == [
-                {"decision": "accept"}
-            ]
-        else:
-            assert any(
-                event["type"] == "session.codex_host_access" and event["data"] == {"root": None}
-                for event in result
-            )
+        assert [frame.get("result") for frame in seen if frame.get("id") == "command"] == [
+            {"decision": decision}
+        ]
+        if change != "approve":
             assert any(event["type"] == "request.cancelled" for event in result)
-            assert any(
-                event["type"] == "turn.done" and event["data"]["status"] == "cancelled"
-                for event in result
-            )
-            assert not any(frame.get("result") == {"decision": "accept"} for frame in seen)
-            assert started.children[0].released
     with _client(rig) as client, authed(client) as ws:
-        reopened = _open(ws, sid, existing_only=True)
-        assert reopened["data"]["host_access"] == {"root": None}
-        assert reopened["data"]["vault_access"]["enabled"] == (change != "vault")
-        if change in ("plan", "vault"):
-            assert (
-                _mutate(ws, reopened, "session.set_host_access", allow=True)[-1]["data"]["status"]
-                == "rejected"
-            )
+        assert _open(ws, sid, existing_only=True)["data"]["mode"] == "ask"
 
 
 @pytest.mark.parametrize("worktrees", [False, True])
-def test_multi_project_chat_offers_scoped_host_access_and_keeps_modes(
+def test_multi_project_chat_keeps_permissions_and_rechecks_roots(
     tmp_path: Path, worktrees: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig = Rig(tmp_path)
@@ -1064,84 +1309,14 @@ def test_multi_project_chat_offers_scoped_host_access_and_keeps_modes(
     )
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
-        assert opened["data"]["host_access"] == {"root": None}
-        assert opened["data"]["mode"] == "default"
-        host = _mutate(ws, opened, "session.set_host_access", allow=True)
-        assert host[-1]["data"]["status"] == "applied"
-        assert host[-2]["data"] == {"root": str(primary)}
-        mode = _mutate(ws, opened, "session.set_mode", mode="acceptEdits")
+        assert opened["data"]["mode"] == "full_access"
+        mode = _mutate(ws, opened, "session.set_mode", mode="auto_review")
         assert mode[-1]["data"]["status"] == "applied"
-        assert mode[0]["type"] == "session.codex_host_access"
-        assert mode[0]["data"] == {"root": None}
-        assert (
-            _mutate(ws, opened, "session.set_host_access", allow=True)[-1]["data"]["status"]
-            == "applied"
-        )
-        # A secondary registration or tree replaced at the same path invalidates
-        # the whole opt-in before Codex or any native command can start.
+        assert mode[0]["type"] == "status" and mode[0]["data"]["mode"] == "auto_review"
+        # A missing secondary registration or tree must block the whole launch.
         secondary.rename(tmp_path / "previous")
-        secondary.mkdir()
         launch = AsyncMock()
         monkeypatch.setattr(session, "CodexDriver", launch)
         refused = _mutate(ws, opened, "turn.send", text="Inspect both projects")
         assert refused[-1]["data"]["status"] == "rejected"
-        assert any(
-            frame["type"] == "session.codex_host_access" and frame["data"]["root"] is None
-            for frame in refused
-        )
         launch.assert_not_called()
-
-
-def test_host_opt_in_cannot_survive_close_or_a_replaced_vault(tmp_path: Path) -> None:
-    rig = Rig(tmp_path)
-    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
-    sid = ident()
-    with _client(rig) as client, authed(client) as ws:
-        opened = _open(ws, sid, provider="codex")
-        edits = _mutate(ws, opened, "session.set_vault_edits", allow=True, mode="default")
-        assert edits[-1]["data"]["status"] == "applied"
-        host = _mutate(ws, opened, "session.set_host_access", allow=True)
-        assert host[-1]["data"]["status"] == "applied"
-        other = _open(ws, ident(), provider="codex")
-        assert other["data"]["host_access"] == {"root": None}
-        assert not other["data"]["vault_access"]["enabled"]
-        closed = _mutate(ws, opened, "session.close")
-        assert closed[-1]["data"]["status"] == "applied"
-        reopened = _open(ws, sid, existing_only=True)
-        assert reopened["data"]["host_access"] == {"root": None}
-        assert reopened["data"]["vault_access"]["enabled"]
-        assert (
-            _mutate(ws, reopened, "session.set_host_access", allow=True)[-1]["data"]["status"]
-            == "applied"
-        )
-        rig.vault.rename(tmp_path / "previous-vault")
-        rig.vault.mkdir()
-        rejected = _mutate(ws, reopened, "session.set_host_access", allow=True)
-        assert rejected[-1]["data"] == {"status": "rejected", "reason": "root_unavailable"}
-        assert any(
-            frame["type"] == "session.codex_host_access" and frame["data"] == {"root": None}
-            for frame in rejected
-        )
-        # The duplicate enable retired the grant even though there was never a driver.
-        assert _open(ws, sid, existing_only=True)["data"]["host_access"] == {"root": None}
-
-
-def test_protected_mode_choice_and_grant_commit_together(tmp_path: Path) -> None:
-    rig = Rig(tmp_path)
-    rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
-    sid = ident()
-    with _client(rig) as client, authed(client) as ws:
-        opened = _open(ws, sid, provider="codex")
-        for mode in ("plan", "unsupported"):
-            denied = _mutate(ws, opened, "session.set_vault_edits", allow=True, mode=mode)
-            assert denied[-1]["data"]["status"] == "rejected"
-        saved = rig.state.store.codex_session(sid)
-        assert saved and saved["vault_write_identity"] is None
-        result = _mutate(ws, opened, "session.set_vault_edits", allow=True, mode="acceptEdits")
-        assert result[-1]["data"]["status"] == "applied"
-        assert result[0]["data"] == {"enabled": True, "active": False}
-        assert result[1]["data"]["mode"] == "acceptEdits"
-    with _client(rig) as client, authed(client) as ws:
-        opened = _open(ws, sid, existing_only=True)
-        assert opened["data"]["mode"] == "acceptEdits"
-        assert opened["data"]["vault_access"]["enabled"]

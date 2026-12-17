@@ -7,6 +7,7 @@ import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -14,7 +15,7 @@ from claude_agent_sdk import HookContext, HookInput
 
 from tests.messaging.test_bots import _bind_chat, _bot, _group_member, _owned_chat
 from tests.messaging.test_bots import service as service
-from tests.vaults.test_memory import CREATED, NOON, Harness, _harness
+from tests.vaults.test_memory import CREATED, NOON, Harness, _harness, tree
 from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.messaging import bot_episodes, bot_learning
@@ -378,6 +379,19 @@ def _proposal(claim: str = "The lab uses arXiv ids", op: str = "fact_add") -> Pr
     )
 
 
+def test_open_in_lists_one_vaults_open_proposals(service: BotService) -> None:
+    store = ProposalStore(service.store)
+    here, elsewhere, second = (str(uuid.uuid4()) for _ in range(3))
+    for wid, bot in [(here, BOT), (elsewhere, str(uuid.uuid4())), (here, second)]:
+        run = store.start_run(wid, bot, "reflect", "user", None, stamp(NOW))
+        assert store.add(run, [_proposal()], stamp(NOW)) == 1
+    first, last = store.open_in(here)
+    assert (first.bot_id, last.bot_id) == (BOT, second)
+    assert store.open_in(here, limit=1) == [first]
+    store.decide(first.proposal_id, expected="open", state="rejected", now=stamp(NOW))
+    assert store.open_in(here) == [last]
+
+
 def test_proposals_are_sealed_bound_to_their_row_and_decided_once(service: BotService) -> None:
     store = ProposalStore(service.store)
     workspace = str(uuid.uuid4())
@@ -570,6 +584,17 @@ def _learning(harness: Harness, tmp_path: Path) -> BotLearning:
     )
 
 
+def _with_app_records(harness: Harness, tmp_path: Path) -> BotLearning:
+    from viki_agent.messaging.bot_records import app_records
+
+    learning = _learning(harness, tmp_path)
+    learning.data_dir.mkdir(exist_ok=True)
+    learning.app_records = app_records(
+        learning.workspaces, harness.store, learning.data_dir, harness.proposals
+    )
+    return learning
+
+
 def _hook_input(tool: str) -> HookInput:
     return cast(HookInput, {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {}})
 
@@ -730,13 +755,313 @@ async def test_a_replacement_keeps_its_owner_and_names_the_old_record(tmp_path: 
     assert harness.parsed(target).fields.status == "retired"
 
 
-async def test_a_protected_vault_takes_no_approval(tmp_path: Path) -> None:
+async def test_a_protected_vault_needs_an_app_store_for_approval(tmp_path: Path) -> None:
     harness = _harness(tmp_path, "protected")
     learning = _learning(harness, tmp_path)
     proposal_id = _open(learning, harness, _proposal())
     with pytest.raises(LearningError, match="vault_not_ordinary"):
         await learning.apply(proposal_id)
     assert learning.proposals.get(proposal_id).state == "open"
+
+
+async def _apply_outside_vault(tmp_path: Path, policy: str) -> None:
+    harness = _harness(tmp_path, policy, memory=False)
+    learning = _with_app_records(harness, tmp_path)
+    before = tree(harness.root)
+    proposal_id = _open(learning, harness, _proposal(_lesson("Quoting a paper"), "lesson_add"))
+    assert await learning.apply(proposal_id) == "applied"
+    assert tree(harness.root) == before
+    assert learning.overview(BOT)["records_kept"] == "app"
+    assert "Quoting a paper" in learning.recall_text(harness.wid, BOT, SESSION)
+    (record,) = learning.records(harness.wid)
+    assert record.fields.id == result_id(proposal_id) and record.state == "active"
+    assert any(learning.data_dir.rglob(f"{record.fields.id}.md"))
+    await learning.undo(proposal_id)
+    assert learning.records(harness.wid)[0].state == "retired"
+    assert "Quoting a paper" not in learning.recall_text(harness.wid, BOT, SESSION)
+    assert tree(harness.root) == before
+
+
+async def test_a_protected_vault_keeps_an_applied_lesson_in_the_data_folder(tmp_path: Path) -> None:
+    await _apply_outside_vault(tmp_path, "protected")
+
+
+async def test_an_existing_readonly_vault_learns_the_same_way(tmp_path: Path) -> None:
+    await _apply_outside_vault(tmp_path, "existing_readonly")
+
+
+async def _cut_after_save(
+    learning: BotLearning, proposal_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupted(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("interrupted after saving")
+
+    with monkeypatch.context() as cut:
+        cut.setattr(learning.proposals, "decide", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted after saving"):
+            await learning.apply(proposal_id)
+    assert learning.proposals.get(proposal_id).state == "open"
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [("protected", "ordinary"), ("ordinary", "protected")]
+)
+async def test_retry_after_a_policy_change_finds_the_original_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, second: str
+) -> None:
+    harness = _harness(tmp_path, first)
+    learning = _with_app_records(harness, tmp_path)
+    proposal_id = _open(learning, harness, _proposal())
+    await _cut_after_save(learning, proposal_id, monkeypatch)
+    before = tree(harness.root), tree(learning.data_dir)
+    workspace = harness.spaces.get(harness.wid)
+    workspace.policy = second
+    workspace.policy_revision += 1
+    assert await learning.apply(proposal_id) == "applied"
+    assert (tree(harness.root), tree(learning.data_dir)) == before
+    (record,) = learning.records(harness.wid)
+    assert record.fields.id == result_id(proposal_id) and record.state == "active"
+    if second == "protected":
+        with pytest.raises(LearningError, match="vault_protected"):
+            await learning.undo(proposal_id)
+        assert tree(harness.root) == before[0]
+        workspace.policy = "ordinary"
+        workspace.policy_revision += 1
+    await learning.undo(proposal_id)
+    assert [item.state for item in learning.records(harness.wid)] == ["retired"]
+
+
+@pytest.mark.parametrize(
+    ("next_policy", "altered"),
+    [("protected", False), ("ordinary", False), ("ordinary", True)],
+)
+async def test_retry_after_app_publication_recovers_only_its_exact_unreviewed_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, next_policy: str, altered: bool
+) -> None:
+    harness = _harness(tmp_path, "protected", memory=False)
+    learning = _with_app_records(harness, tmp_path)
+    assert learning.app_records is not None
+    proposal_id = _open(learning, harness, _proposal())
+    before = tree(harness.root)
+
+    def interrupted(*args: Any) -> None:
+        raise RuntimeError("interrupted before review")
+
+    with monkeypatch.context() as cut:
+        cut.setattr(learning.app_records, "_review", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted before review"):
+            await learning.apply(proposal_id)
+    (item,) = learning.records(harness.wid)
+    assert item.state == "pending"
+    (path,) = learning.data_dir.rglob(f"{item.fields.id}.md")
+    if altered:
+        path.write_bytes(path.read_bytes().replace(b"arXiv", b"different"))
+    data = path.read_bytes()
+    harness.spaces.get(harness.wid).policy = next_policy
+    assert await learning.apply(proposal_id) == ("stale" if altered else "applied")
+    (item,) = learning.records(harness.wid)
+    assert item.state == ("pending" if altered else "active")
+    assert path.read_bytes() == data and tree(harness.root) == before
+
+
+async def test_pending_vault_record_waits_for_write_permission_before_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _with_app_records(harness, tmp_path)
+    proposal_id = _open(learning, harness, _proposal())
+    with monkeypatch.context() as cut:
+        cut.setattr(harness.service, "_review", lambda *args: None)
+        await _cut_after_save(learning, proposal_id, monkeypatch)
+    assert learning.records(harness.wid)[0].state == "pending"
+    before = tree(harness.root), tree(learning.data_dir)
+    harness.spaces.get(harness.wid).policy = "protected"
+    with pytest.raises(LearningError, match="vault_protected"):
+        await learning.apply(proposal_id)
+    assert (tree(harness.root), tree(learning.data_dir)) == before
+    harness.spaces.get(harness.wid).policy = "ordinary"
+    assert await learning.apply(proposal_id) == "applied"
+    (item,) = learning.records(harness.wid)
+    assert item.state == "active"
+
+
+@pytest.mark.parametrize("collision", ["pending", "different", "duplicate", "invalid"])
+async def test_a_mismatched_or_ambiguous_result_refuses_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collision: str
+) -> None:
+    harness = _harness(tmp_path, "protected")
+    learning = _with_app_records(harness, tmp_path)
+    proposal_id = _open(learning, harness, _proposal())
+    await _cut_after_save(learning, proposal_id, monkeypatch)
+    memory_id = result_id(proposal_id)
+    (path,) = learning.data_dir.rglob(f"{memory_id}.md")
+    if collision == "duplicate":
+        harness.write(f"memory/{memory_id}.md", path.read_bytes())
+    elif collision == "invalid":
+        path.write_bytes(b"unrelated note")
+    else:
+        data = path.read_bytes().replace(b"arXiv", b"different")
+        path.write_bytes(data)
+        if collision == "different":
+            assert learning.app_records is not None
+            (item,) = learning.app_records.list(harness.wid).items
+            learning.app_records._review(harness.wid, memory_id, item.sha256)
+    harness.spaces.get(harness.wid).policy = "ordinary"
+    before = tree(harness.root), tree(learning.data_dir)
+    assert await learning.apply(proposal_id) == "stale"
+    assert (tree(harness.root), tree(learning.data_dir)) == before
+
+
+async def test_undo_refuses_a_duplicate_result_in_a_partial_vault_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _harness(tmp_path, "protected")
+    learning = _with_app_records(harness, tmp_path)
+    proposal_id = _open(learning, harness, _proposal())
+    assert await learning.apply(proposal_id) == "applied"
+    memory_id = result_id(proposal_id)
+    (path,) = learning.data_dir.rglob(f"{memory_id}.md")
+    harness.write(f"memory/{memory_id}.md", path.read_bytes())
+    before = tree(harness.root), tree(learning.data_dir)
+    monkeypatch.setattr(vault_module, "MAX_ENTRIES", 0)
+    with pytest.raises(LearningError, match="conflict"):
+        await learning.undo(proposal_id)
+    assert learning.proposals.get(proposal_id).state == "applied"
+    assert (tree(harness.root), tree(learning.data_dir)) == before
+
+
+@pytest.mark.parametrize(
+    ("policy", "refusal"), [("protected", "vault_protected"), ("existing_readonly", "read_only")]
+)
+async def test_a_protected_vault_refuses_an_owner_fact(
+    tmp_path: Path, policy: str, refusal: str
+) -> None:
+    harness = _harness(tmp_path, policy)
+    learning = _with_app_records(harness, tmp_path)
+    before = tree(harness.root)
+    proposal_id = _open(learning, harness, _proposal("I prefer tea", "profile_add"))
+    with pytest.raises(LearningError, match=refusal):
+        await learning.apply(proposal_id)
+    assert learning.proposals.get(proposal_id).state == "open"
+    assert not learning.records(harness.wid) and tree(harness.root) == before
+
+
+def test_recall_takes_owner_records_from_the_vault_only(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "protected")
+    learning = _learning(harness, tmp_path)
+    target, revision = harness.record(claim="The owner speaks Spanish")
+    harness.service._review(harness.wid, target, revision)
+    app = (
+        _item("The owner speaks English", creator=None),
+        _item("The team uses a shared folder", creator=creator_for(BOT)),
+    )
+    learning.app_records = cast(Any, SimpleNamespace(list=lambda _: SimpleNamespace(items=app)))
+    text = learning.recall_text(harness.wid, BOT, SESSION)
+    assert "Spanish" in text and "shared folder" in text and "English" not in text
+
+
+async def test_a_supersede_is_written_where_its_target_lives(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "protected")
+    learning = _with_app_records(harness, tmp_path)
+    before = tree(harness.root)
+    added = _open(learning, harness, _proposal())
+    assert await learning.apply(added) == "applied"
+    (old,) = learning.records(harness.wid)
+    harness.spaces.get(harness.wid).policy = "ordinary"
+    assert learning.overview(BOT)["records_kept"] == "vault"
+    proposal_id = _open(
+        learning,
+        harness,
+        Proposal(
+            "record_supersede",
+            "The lab uses DOIs",
+            (Evidence("e", SESSION, "q"),),
+            "w",
+            old.fields.id,
+            old.sha256,
+            old.claim,
+        ),
+    )
+    assert await learning.apply(proposal_id) == "applied"
+    assert {i.claim: i.state for i in learning.records(harness.wid)} == {
+        old.claim: "retired",
+        "The lab uses DOIs": "active",
+    }
+    assert tree(harness.root) == before
+
+
+async def test_a_protected_vault_cannot_retire_a_record_kept_in_it(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _with_app_records(harness, tmp_path)
+    added = _open(learning, harness, _proposal())
+    assert await learning.apply(added) == "applied"
+    (old,) = learning.records(harness.wid)
+    harness.spaces.get(harness.wid).policy = "protected"
+    before = tree(harness.root)
+    retire = Proposal("record_retire", "", (), "w", old.fields.id, old.sha256, old.claim)
+    proposal_id = _open(learning, harness, retire)
+    with pytest.raises(LearningError, match="vault_protected"):
+        await learning.apply(proposal_id)
+    with pytest.raises(LearningError, match="vault_protected"):
+        await learning.undo(added)
+    assert tree(harness.root) == before
+
+
+def test_import_reads_earlier_files_from_the_data_folder(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "protected")
+    learning = _with_app_records(harness, tmp_path)
+    harness.write(f"bot-memory/{BOT}/vault.md", b"This file belongs to the vault")
+    folder = learning.data_dir / "bot-memory" / harness.wid / BOT
+    folder.mkdir(parents=True)
+    (folder / "tea.md").write_bytes(b"Earlier note about tea")
+    (folder / "MEMORY.md").write_bytes(b"Index")
+    assert learning.overview(BOT)["legacy_files"] == 1
+    learning.import_legacy(BOT)
+    (proposal,) = learning.proposals.listing(BOT)
+    assert proposal.body["claim"] == "Earlier note about tea"
+    assert proposal.body["notes"][0]["note"] == f"bot-memory/{BOT}/tea.md"
+
+
+def test_open_lists_every_bots_open_proposals(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    _open(learning, harness, _proposal())
+    other, elsewhere, unlinked = (str(uuid.uuid4()) for _ in range(3))
+    run = learning.proposals.start_run(harness.wid, other, "reflect", "user", None, stamp(NOW))
+    learning.proposals.add(
+        run, [Proposal("fact_add", "Second", (Evidence("e", unlinked, "other"),), "w")], stamp(NOW)
+    )
+    with harness.store._connection(write=True) as connection:
+        for wid, bot, session in [(harness.wid, BOT, SESSION), (elsewhere, other, unlinked)]:
+            connection.execute(
+                "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    str(uuid.uuid4()),
+                    wid,
+                    bot,
+                    session,
+                    None,
+                    "a" * 64,
+                    "kanban/card.md",
+                    "task",
+                    None,
+                    "live",
+                    stamp(NOW),
+                    None,
+                ),
+            )
+    opened = learning.open_proposals()
+    assert opened["workspace_id"] == harness.wid
+    first, second = opened["proposals"]
+    assert (first["bot_id"], second["bot_id"]) == (BOT, other)
+    assert first["evidence"] == [
+        {"session_id": SESSION, "quote": "copied quote", "card": "kanban/card.md"}
+    ]
+    assert second["evidence"] == [{"session_id": unlinked, "quote": "other", "card": None}]
+    harness.spaces.get(harness.wid).persistent = False
+    assert learning.overview(BOT)["records_kept"] is None
+    with pytest.raises(LearningError, match="vault_not_ordinary"):
+        learning.open_proposals()
 
 
 def test_earlier_memory_files_become_open_fact_proposals(tmp_path: Path) -> None:

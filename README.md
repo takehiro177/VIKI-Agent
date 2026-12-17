@@ -284,14 +284,15 @@ Each icon comes from the agent maker's own site: [where each one comes from](doc
 ## Bring your own model
 
 Claude Code uses the sign-in, instructions, skills, hooks and permissions it applies in that
-folder. **Settings › Providers › Chat models** also connects Claude Code to a tool-calling model
+folder. **Settings › Providers** also connects Claude Code to a tool-calling model
 through Magpie or directly through a Chat Completions, Responses API or Anthropic Messages
 endpoint. A local model server keeps inference on your computer.
 
 Codex uses the installed Codex CLI. Open **Settings › Providers › Codex** and select
-**Sign in with ChatGPT** to use its separate profile in VIKI Agent. Both agents use the
-chat's default mode in trusted folders. Choose **Manual** to review edits, **Accept edits**
-or **Auto** to allow routine changes, or **Plan** to keep files unchanged.
+**Sign in with ChatGPT** to use its separate profile in VIKI Agent. Set each agent’s permissions
+in **Settings › Chat**. New Codex chats start with **Full access**, even in protected
+and read-only vaults. Codex can use your account’s files and network without asking.
+Choose **Ask for approval** or **Approve for me** to start with a sandbox.
 See the [chat and permission guide](docs/using-the-app.md#chat-and-approve-work).
 
 ## Download

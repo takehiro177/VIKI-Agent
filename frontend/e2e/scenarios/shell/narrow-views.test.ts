@@ -329,6 +329,7 @@ test("every view fits the narrow window, every Settings tab fits, and Escape ret
       };
       return {
         width: innerWidth,
+        gridWidth: nav.closest(".settings-grid")?.clientWidth ?? 0,
         nav: bounds(nav),
         orientation: nav.getAttribute("aria-orientation"),
         direction: getComputedStyle(nav).flexDirection,
@@ -367,7 +368,7 @@ test("every view fits the narrow window, every Settings tab fits, and Escape ret
         }),
       };
     });
-    const horizontal = width / fontScale < 800;
+    const horizontal = width / fontScale < 800 || fit.gridWidth < 500;
     expect(fit.orientation).toBe(horizontal ? "horizontal" : "vertical");
     expect(fit.direction).toBe(horizontal ? "row" : "column");
     for (const region of fit.regions) {

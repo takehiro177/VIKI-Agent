@@ -9,118 +9,79 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 Frame = dict[str, Any]
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
-TOKEN = "CODEX_VIKI_VAULT_TOKEN"
 ROOT = Path.cwd().parent
-ROUTE = "/api/codex/vault-mcp"
 HISTORY = Path("synthetic-turns.jsonl")
-HOST_POLICY = {
-    "granular": {
-        "sandbox_approval": True,
-        "rules": True,
-        "skill_approval": False,
-        "request_permissions": False,
-        "mcp_elicitations": False,
-    }
-}
-EDITS = {
-    "Create the agenda": (None, "# Agenda\n\nMeet on Monday.\n"),
-    "Move to Tuesday": ("Monday", "Tuesday"),
-    "Move to Wednesday": ("Tuesday", "Wednesday"),
-    "Move to Thursday": ("Tuesday", "Thursday"),
-    "Move to Friday": ("Thursday", "Friday"),
-}
+PROJECT_CWD = Path("synthetic-project-cwd.txt")
 
 
 def send(**frame: object) -> None:
     print(json.dumps(frame), flush=True)
 
 
-def mcp(method: str, **params: object) -> Frame:
-    # The scratch server names its own folder after the port it bound. Send the capability
-    # only there, with no proxy or redirect handling.
-    response = httpx.post(
-        f"http://127.0.0.1:{ROOT.name}{ROUTE}",
-        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
-        headers={"Authorization": f"Bearer {os.environ[TOKEN]}"},
-        trust_env=False,
-        timeout=60,
-    )
-    return response.raise_for_status().json()["result"]
-
-
 def open_thread(params: Frame) -> Frame:
-    assert params["cwd"] == str(ROOT / "workspaces" / "vault")
-    # An ordinary vault with a shared project still has a read-only shell.
-    # Only the named scratch repository may get the reviewed patch path.
-    guidance = params["developerInstructions"]
-    shared = "Additional trusted folders" in guidance
-    if params["sandbox"] == "workspace-write":
-        # The protected-vault test explicitly enables edits and shares one
-        # scratch project. It must never get the ordinary note capability.
-        assert shared and TOKEN not in os.environ and "mcp_servers" not in params["config"]
-        assert "Plan mode" not in guidance
+    cwd = Path(params["cwd"])
+    if cwd.parent == ROOT / "home" / "viki-work" / "code":
+        assert cwd.name.startswith("chat-") and (cwd / ".git").is_file()
+        PROJECT_CWD.write_text(str(cwd), encoding="utf-8")
+    else:
+        assert cwd == ROOT / "workspaces" / "vault"
+    assert "CODEX_VIKI_VAULT_TOKEN" not in os.environ
+    if "project_doc_max_bytes" in params["config"]:
+        assert params["config"]["project_doc_max_bytes"] == 0
+        assert params["config"]["features"]["apps"] is False
+        assert params["config"]["mcp_servers"] == {}
+        assert "You are a Bot in VIKI Agent" in params["developerInstructions"]
+        assert "model" not in params or params["model"] == "gpt-x"
+    else:
+        assert "mcp_servers" not in params["config"]
+    reviewer = params["approvalsReviewer"]
+    sandbox: Frame
+    if params["sandbox"] == "danger-full-access":
+        assert params["approvalPolicy"] == "never" and reviewer == "user"
+        assert "sandbox_workspace_write" not in params["config"]
+        sandbox = {"type": "dangerFullAccess"}
+    else:
+        assert params["sandbox"] == "workspace-write"
+        assert params["approvalPolicy"] == "on-request" and reviewer in ("user", "auto_review")
+        shared = "Additional trusted folders" in params["developerInstructions"]
+        roots = [str(ROOT / "code")] if shared else []
         assert params["config"]["sandbox_workspace_write"] == {
-            "writable_roots": [str(ROOT / "code")],
+            "writable_roots": roots,
             "network_access": False,
             "exclude_tmpdir_env_var": True,
             "exclude_slash_tmp": True,
         }
-        assert params["approvalsReviewer"] == "user"
-        assert params["approvalPolicy"] in ("never", HOST_POLICY)
-        return {
-            "thread": {"id": THREAD, "cwd": params["cwd"]},
-            "cwd": params["cwd"],
-            "model": "gpt-x",
-            "sandbox": {
-                "type": "workspaceWrite",
-                "writableRoots": [str(ROOT / "code")],
-                "networkAccess": False,
-                "excludeTmpdirEnvVar": True,
-                "excludeSlashTmp": True,
-            },
-            "approvalPolicy": params["approvalPolicy"],
-            "approvalsReviewer": "user",
+        sandbox = {
+            "type": "workspaceWrite",
+            "writableRoots": roots,
+            "networkAccess": False,
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
         }
-    policy = "on-request" if shared and "Plan mode" not in guidance else "never"
-    if shared:
-        assert json.dumps([str(ROOT / "code")]) in guidance
-        assert params["config"]["sandbox_workspace_write"]["writable_roots"] == []
-    assert params["sandbox"] == "read-only" and params["approvalPolicy"] == policy
-    assert params["approvalsReviewer"] == "user"
-    servers = params["config"].get("mcp_servers", {})
-    if TOKEN in os.environ:
-        server = servers["viki_vault"]
-        assert server["url"] == f"http://127.0.0.1:{ROOT.name}{ROUTE}"
-        assert server["bearer_token_env_var"] == TOKEN
-        assert server["tools"]["edit_note"]["approval_mode"] == "approve"
-        assert [tool["name"] for tool in mcp("tools/list")["tools"]] == ["edit_note"]
-    else:
-        assert not servers and "Plan mode" in params["developerInstructions"]
     return {
         "thread": {"id": THREAD, "cwd": params["cwd"]},
         "cwd": params["cwd"],
         "model": "gpt-x",
-        "sandbox": {"type": "readOnly", "networkAccess": False},
-        "approvalPolicy": policy,
-        "approvalsReviewer": "user",
+        "sandbox": sandbox,
+        "approvalPolicy": params["approvalPolicy"],
+        "approvalsReviewer": reviewer,
     }
 
 
-def turn(request: Frame, params: Frame) -> None:
+def turn(request: Frame, params: Frame, launched: Frame) -> None:
     assert params["threadId"] == THREAD
+    assert params["cwd"] == launched["cwd"]
+    assert params["approvalPolicy"] == launched["approvalPolicy"]
+    assert params["approvalsReviewer"] == launched["approvalsReviewer"]
+    assert params["sandboxPolicy"] == launched["sandbox"]
     turn_id = str(uuid.uuid7())
     send(method="turn/started", params={"threadId": THREAD, "turn": {"id": turn_id}})
     send(id=request["id"], result={"turn": {"id": turn_id}})
     prompt = params["input"][0]["text"]
-    if prompt in ("Review publishing", "Try after revocation"):
-        assert params["approvalPolicy"] == (
-            HOST_POLICY if prompt == "Review publishing" else "never"
-        )
-        assert params["sandboxPolicy"]["networkAccess"] is False
+    if prompt == "Review publishing":
+        assert params["approvalPolicy"] == "on-request" and params["approvalsReviewer"] == "user"
         assert params["sandboxPolicy"]["writableRoots"] == [str(ROOT / "code")]
         req = str(uuid.uuid4())
         send(
@@ -176,16 +137,12 @@ def turn(request: Frame, params: Frame) -> None:
             context["provider"] == "claude" and context["messages"][0]["user"] == "First question"
         )
         text = "I have the earlier exchange."
-    elif TOKEN in os.environ:
-        old, new = EDITS[prompt]
-        result = mcp(
-            "tools/call",
-            name="edit_note",
-            arguments={"ref": "notes/agenda.md", "old_text": old, "new_text": new},
-        )
-        text = result["content"][0]["text"]
     else:
-        text = "No vault tool available."
+        if params["approvalPolicy"] == "never":
+            mode = "full_access"
+        else:
+            mode = "auto_review" if params["approvalsReviewer"] == "auto_review" else "ask"
+        text = f"Codex used {mode}."
     completed = {
         "id": turn_id,
         "status": "completed",
@@ -200,6 +157,7 @@ def turn(request: Frame, params: Frame) -> None:
 
 
 def main() -> None:
+    launched: Frame = {}
     assert ROOT.parent.name == "viki-e2e" and ROOT.name.isdecimal()
     assert Path(os.environ["CODEX_HOME"]) == Path.cwd() / "codex"
     for line in sys.stdin:
@@ -232,18 +190,32 @@ def main() -> None:
                 }
             case "thread/start" | "thread/resume":
                 assert params.get("threadId", THREAD) == THREAD
-                result = open_thread(params)
+                launched = open_thread(params)
+                result = launched
+            case "mcpServerStatus/list":
+                assert params["threadId"] == THREAD
+                result = {"data": [], "nextCursor": None}
             case "thread/read":
                 assert params["threadId"] == THREAD
-                result = {"thread": {"id": THREAD, "cwd": str(ROOT / "workspaces" / "vault")}}
+                cwd = (
+                    PROJECT_CWD.read_text(encoding="utf-8")
+                    if PROJECT_CWD.exists()
+                    else str(ROOT / "workspaces" / "vault")
+                )
+                result = {"thread": {"id": THREAD, "cwd": cwd}}
             case "thread/list":
-                result = {"data": [{"id": THREAD, "name": "Agenda edits"}]}
+                # No native title for project tasks. The UI can still label the live turn.
+                result = (
+                    {"data": []}
+                    if PROJECT_CWD.exists()
+                    else {"data": [{"id": THREAD, "name": "Agenda edits"}]}
+                )
             case "thread/turns/list":
                 assert params["threadId"] == THREAD
                 turns = HISTORY.read_text(encoding="utf-8").splitlines() if HISTORY.exists() else []
                 result = {"data": [json.loads(row) for row in reversed(turns)]}
             case "turn/start":
-                turn(request, params)
+                turn(request, params, launched)
                 continue
             case _:
                 send(id=request["id"], error={"code": -32601, "message": "Unknown method"})

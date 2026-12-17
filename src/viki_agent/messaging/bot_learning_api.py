@@ -4,6 +4,7 @@ Window token only; any other Origin is refused before work starts; a request bod
 of exactly its route's keys within MAX_BODY bytes, read within INTAKE_TIMEOUT_S. At most
 MAX_REQUESTS run at once; each runs in its own task, which a client that leaves does not cancel.
 
+    GET  /api/v2/bot-learning/open                         open proposals in the active vault
     GET  /api/v2/bot-learning/{bot_id}                     the Bot's overview
     POST /api/v2/bot-learning/{bot_id}/runs                {"mode": "reflect" | "dream"}
     POST /api/v2/bot-learning/{bot_id}/import              {} - earlier memory files as proposals
@@ -47,7 +48,7 @@ _REFUSALS: dict[str, tuple[int, str]] = {
     "intake_timeout": (408, "The request took too long to arrive. Try again."),
     "not_found": (404, "That Bot or proposal isn't there anymore."),
     "workspace_missing": (404, "This Bot's vault isn't registered anymore."),
-    "vault_not_ordinary": (409, "Bots learn only in an ordinary vault VIKI Agent may write."),
+    "vault_not_ordinary": (409, "Bots learn only in a saved vault."),
     "not_active": (409, "Open this Bot's vault first, then start the run."),
     "run_running": (409, "Another learning run is going. Try again when it ends."),
     "no_episodes": (409, "This Bot has no finished work to learn from yet."),
@@ -55,8 +56,16 @@ _REFUSALS: dict[str, tuple[int, str]] = {
     "nothing_to_import": (409, "This Bot has no earlier memory files to import."),
     "conflict": (409, "This proposal was decided already. Reload to see where it stands."),
     "not_undoable": (409, "Only an applied addition can be undone."),
-    "vault_protected": (409, "This vault is protected, so VIKI Agent can't write it."),
-    "read_only": (409, "This vault is read-only, so VIKI Agent can't write it."),
+    "vault_protected": (
+        409,
+        "This vault is protected, so VIKI Agent can't write a fact about you "
+        "or change a record kept in it.",
+    ),
+    "read_only": (
+        409,
+        "This vault is read-only, so VIKI Agent can't write a fact about you "
+        "or change a record kept in it.",
+    ),
     "overloaded": (429, "Busy with other Bot learning requests. Try again shortly."),
     "unavailable": (503, "Bot learning is unavailable right now. Try again."),
     "corrupt": (500, "This proposal can't be read."),
@@ -107,6 +116,9 @@ def bot_learning_routes(
     workers: set[asyncio.Task[Any]],
 ) -> list[Route]:
     capacity = anyio.CapacityLimiter(MAX_REQUESTS)
+
+    async def open_proposals(request: Request) -> Response:
+        return json_response(await run_sync(learning.open_proposals))
 
     async def overview(request: Request) -> Response:
         bot_id = _uuid(request.path_params["bot_id"])
@@ -199,6 +211,7 @@ def bot_learning_routes(
     return [
         Route(BASE + "/proposals/{proposal_id}", guarded(decide), methods=["POST"]),
         Route(BASE + "/sessions/{session_id}/untaint", guarded(untaint), methods=["POST"]),
+        Route(BASE + "/open", guarded(open_proposals), methods=["GET"]),
         Route(BASE + "/{bot_id}", guarded(overview), methods=["GET"]),
         Route(BASE + "/{bot_id}/runs", guarded(start), methods=["POST"]),
         Route(BASE + "/{bot_id}/import", guarded(import_legacy), methods=["POST"]),

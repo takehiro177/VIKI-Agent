@@ -5,6 +5,11 @@ import type { HealView } from "./cardHeals";
 import { cardRuns, kanbanLanes, needsYouSet } from "./kanbanCards";
 import { type UseKanbanReadOptions, useKanbanRead } from "./useKanbanRead";
 
+export interface CardTitles {
+  workspaceId: string;
+  titles: ReadonlyMap<string, string>;
+}
+
 export interface KanbanNeedsCountProps {
   api: Pick<VaultApi, "entries" | "metadata"> & Partial<Pick<VaultApi, "note">>;
   workspaceId: string;
@@ -18,6 +23,7 @@ export interface KanbanNeedsCountProps {
   heal?: HealView | null;
   /** `null` until the read is ready for this workspace and again on unmount. */
   onCount(count: number | null): void;
+  onTitles?(cards: CardTitles | null): void;
 }
 
 /** Renders nothing: counts what needs the owner in a workspace's Kanban (the same `needsYouSet`
@@ -33,6 +39,7 @@ export function KanbanNeedsCount({
   online,
   heal,
   onCount,
+  onTitles,
 }: KanbanNeedsCountProps): null {
   const { entries, metadata, note } = api;
   // `useKanbanRead` restarts its runner whenever the api identity changes, so this stays stable
@@ -46,6 +53,19 @@ export function KanbanNeedsCount({
     return wrapped;
   }, [entries, metadata, note]);
   const { state } = useKanbanRead({ api: readApi, workspaceId, changes, online });
+
+  // Reuse the badge's metadata pass for Bot task labels, without another vault read.
+  useEffect(() => {
+    if (!onTitles || state.phase !== "ready" || state.workspaceId !== workspaceId || state.stale)
+      return;
+    const titles = new Map<string, string>();
+    for (const [ref, item] of state.items) {
+      const title = item.display_metadata?.display_title;
+      if (title) titles.set(ref, title);
+    }
+    onTitles({ workspaceId, titles });
+    return () => onTitles(null);
+  }, [state, workspaceId, onTitles]);
 
   const count = useMemo(() => {
     if (state.phase !== "ready" || state.workspaceId !== workspaceId) return null;

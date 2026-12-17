@@ -200,6 +200,29 @@ test.each(BOT_KINDS)("a %s bot_copy keeps exactly its four fields", async (kind)
   expect("bot_copy" in (answer.worktrees[1] ?? {})).toBe(false);
 });
 
+test("a bound task copy carries only the vault and validated task session ids", async () => {
+  const read = (tasks: unknown) =>
+    createRootsApi(
+      "t",
+      reply({
+        worktrees: [
+          tree({
+            bot_copy: { kind: "task", bot_name: "Ada", title: null, released: false, tasks },
+          }),
+        ],
+        truncated: false,
+      }),
+    ).worktrees();
+  const tasks = { vault_id: W, session_ids: [S, U] };
+  expect((await read({ ...tasks, extra: "ignored" })).worktrees[0]?.bot_copy?.tasks).toEqual(tasks);
+  for (const invalid of [
+    { ...tasks, vault_id: "bad" },
+    { ...tasks, session_ids: [S, S] },
+    { ...tasks, session_ids: ["bad"] },
+  ])
+    expect(await code(read(invalid))).toBe("unavailable");
+});
+
 test("a bot_copy keeps null names as unknown, not as a label", async () => {
   const bot_copy = { kind: "session", bot_name: null, title: null, released: true };
   const rows = [tree({ bot_copy })];
@@ -374,10 +397,13 @@ test("remove parses the outcome", async () => {
 });
 
 test("archives sends a Bearer GET and parses enabled plus rows", async () => {
-  const fetchImpl = reply({ enabled: true, archives: [archive()] });
+  const fetchImpl = reply({
+    enabled: true,
+    archives: [archive({ branch: "viki/fix" }), archive()],
+  });
   expect(await createRootsApi("tok", fetchImpl).archives(W)).toEqual({
     enabled: true,
-    archives: [archive()],
+    archives: [archive({ branch: "viki/fix" }), archive()],
   });
   const [url, init] = call(fetchImpl);
   expect(url).toBe(`/api/v2/code/${W}/worktree-archives`);
@@ -395,6 +421,7 @@ test("archives rejects a non-boolean enabled, a non-array list and a bad row", a
     { enabled: true, archives: "x" },
     { enabled: true, archives: [archive({ oid: "z" })] },
     { enabled: true, archives: [archive({ archived_at: 1 })] },
+    { enabled: true, archives: [archive({ branch: 1 })] },
     { enabled: true, archives: [archive({ worktree_id: "nope" })] },
   ])
     expect(await code(createRootsApi("t", reply(body)).archives(W))).toBe("unavailable");

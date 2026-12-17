@@ -88,8 +88,9 @@ def _inherit_taint(
     `bot_session_taint` row of that vault and return with no write when there are none. Otherwise
     insert a fresh row for `session_id` holding every source found, or merge those sources into
     `session_id`'s own existing row (a replay, claimed again after the vault's taint grew since
-    the first claim). No try/except on purpose: a failure here must abort the whole claim with
-    it, never land a card_runs row whose session this call could not taint."""
+    the first claim). The inherited mark guards writes even if the run stays eligible for
+    learning (`bot_episodes`). A failure must abort the whole claim to avoid saving a card run
+    whose session this call could not taint."""
     rows = connection.execute(
         "SELECT sources FROM bot_session_taint WHERE workspace_id=?", (workspace_id,)
     ).fetchall()
@@ -101,10 +102,11 @@ def _inherit_taint(
     ).fetchone()
     if existing is None:
         connection.execute(
-            "INSERT INTO bot_session_taint VALUES (?,?,?,?,?)",
+            "INSERT INTO bot_session_taint VALUES (?,?,?,?,?,1)",
             (session_id, workspace_id, bot_id, join_sources(parts), now),
         )
     else:
+        # A replay adds sources but can never erase a direct web or MCP read.
         merged = join_sources({*str(existing[0]).split(","), *parts})
         connection.execute(
             "UPDATE bot_session_taint SET sources=? WHERE session_id=?",

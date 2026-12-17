@@ -74,9 +74,6 @@ import { DictationContext } from "./voice/dictationContext";
 import { createVoiceboxApi, VoiceboxContext } from "./voice/voiceboxApi";
 import { createVoicePackApi, VoicePackContext } from "./voice/voicePackApi";
 
-const root = document.getElementById("root");
-if (!root) throw new Error("missing #root");
-
 // The page's one connection and its REST client, built from the launch URL's token.
 const sessionHandoff = readSessionHandoff();
 const token = readToken(window.location, window.sessionStorage, window.history) ?? "";
@@ -158,76 +155,85 @@ const markdownParser = createWorkerParser({
   clearTimer: (handle) => window.clearTimeout(handle),
 });
 
-createRoot(root).render(
-  <StrictMode>
-    <ModelConnectionsContext.Provider value={modelConnectionsApi}>
-      <MediaContext.Provider value={assets}>
-        <MarkdownParserContext.Provider value={markdownParser}>
-          <DictationContext.Provider value={dictationApi}>
-            <VoiceboxContext.Provider value={voiceboxApi}>
-              <VoicePackContext.Provider
-                value={{ api: voicePackApi, openUrl: viki.actions.openUrl }}
-              >
-                <App
-                  viki={viki}
-                  rest={rest}
-                  durable={durable}
-                  shell={shell}
-                  assets={assets}
-                  avatars={avatars}
-                  organization={organization}
-                  sessionHandoff={sessionHandoff}
-                  sessionWindowsApi={sessionWindowsApi}
-                  archives={archives}
-                  conversationSearch={conversationSearch}
-                  vaultApi={vaultApi}
-                  appMemoryApi={appMemoryApi}
-                  vaultOpsApi={vaultOpsApi}
-                  vaultKnowledgeApi={vaultKnowledgeApi}
-                  capturesApi={capturesApi}
-                  profileApi={profileApi}
-                  profileLaunchApi={profileLaunchApi}
-                  sessionPrefsApi={sessionPrefsApi}
-                  nativeAssetsApi={nativeAssetsApi}
-                  inventoryApi={inventoryApi}
-                  mcpServersApi={mcpServersApi}
-                  contextApi={contextApi}
-                  limitsApi={limitsApi}
-                  subagentsApi={subagentsApi}
-                  runsApi={runsApi}
-                  decisions={decisions}
-                  skillProposals={skillProposals}
-                  excerpts={excerpts}
-                  routinesApi={routinesApi}
-                  terminals={terminals}
-                  terminalStreams={terminalStreams}
-                  codeApi={codeApi}
-                  rootsApi={rootsApi}
-                  outsideApi={outsideApi}
-                  reviewApi={reviewApi}
-                  syncApi={syncApi}
-                  checksApi={checksApi}
-                  issuesApi={issuesApi}
-                  pullsApi={pullsApi}
-                  prActionsApi={prActionsApi}
-                  cardLineApi={cardLineApi}
-                  previewsApi={previewsApi}
-                  storageApi={storageApi}
-                  providerLoginApi={providerLoginApi}
-                  codexProviderApi={codexProviderApi}
-                  agentChangesApi={agentChangesApi}
-                  decisionApi={decisionApi}
-                  messagingApi={messagingApi}
-                  botsApi={botsApi}
-                  botUsageApi={botUsageApi}
-                  botLearningApi={botLearningApi}
-                  betweenChatsApi={betweenChatsApi}
-                />
-              </VoicePackContext.Provider>
-            </VoiceboxContext.Provider>
-          </DictationContext.Provider>
-        </MarkdownParserContext.Provider>
-      </MediaContext.Provider>
-    </ModelConnectionsContext.Provider>
-  </StrictMode>,
-);
+export function mountApp(
+  root: HTMLElement,
+  onLaunchChange: (message: string | null) => void,
+  onLaunchAppearance: () => void,
+  onUncaughtError: (error: unknown) => void,
+) {
+  createRoot(root, { onUncaughtError }).render(
+    <StrictMode>
+      <ModelConnectionsContext.Provider value={modelConnectionsApi}>
+        <MediaContext.Provider value={assets}>
+          <MarkdownParserContext.Provider value={markdownParser}>
+            <DictationContext.Provider value={dictationApi}>
+              <VoiceboxContext.Provider value={voiceboxApi}>
+                <VoicePackContext.Provider
+                  value={{ api: voicePackApi, openUrl: viki.actions.openUrl }}
+                >
+                  <App
+                    onLaunchChange={onLaunchChange}
+                    onLaunchAppearance={onLaunchAppearance}
+                    viki={viki}
+                    rest={rest}
+                    durable={durable}
+                    shell={shell}
+                    assets={assets}
+                    avatars={avatars}
+                    organization={organization}
+                    sessionHandoff={sessionHandoff}
+                    sessionWindowsApi={sessionWindowsApi}
+                    archives={archives}
+                    conversationSearch={conversationSearch}
+                    vaultApi={vaultApi}
+                    appMemoryApi={appMemoryApi}
+                    vaultOpsApi={vaultOpsApi}
+                    vaultKnowledgeApi={vaultKnowledgeApi}
+                    capturesApi={capturesApi}
+                    profileApi={profileApi}
+                    profileLaunchApi={profileLaunchApi}
+                    sessionPrefsApi={sessionPrefsApi}
+                    nativeAssetsApi={nativeAssetsApi}
+                    inventoryApi={inventoryApi}
+                    mcpServersApi={mcpServersApi}
+                    contextApi={contextApi}
+                    limitsApi={limitsApi}
+                    subagentsApi={subagentsApi}
+                    runsApi={runsApi}
+                    decisions={decisions}
+                    skillProposals={skillProposals}
+                    excerpts={excerpts}
+                    routinesApi={routinesApi}
+                    terminals={terminals}
+                    terminalStreams={terminalStreams}
+                    codeApi={codeApi}
+                    rootsApi={rootsApi}
+                    outsideApi={outsideApi}
+                    reviewApi={reviewApi}
+                    syncApi={syncApi}
+                    checksApi={checksApi}
+                    issuesApi={issuesApi}
+                    pullsApi={pullsApi}
+                    prActionsApi={prActionsApi}
+                    cardLineApi={cardLineApi}
+                    previewsApi={previewsApi}
+                    storageApi={storageApi}
+                    providerLoginApi={providerLoginApi}
+                    codexProviderApi={codexProviderApi}
+                    agentChangesApi={agentChangesApi}
+                    decisionApi={decisionApi}
+                    messagingApi={messagingApi}
+                    botsApi={botsApi}
+                    botUsageApi={botUsageApi}
+                    botLearningApi={botLearningApi}
+                    betweenChatsApi={betweenChatsApi}
+                  />
+                </VoicePackContext.Provider>
+              </VoiceboxContext.Provider>
+            </DictationContext.Provider>
+          </MarkdownParserContext.Provider>
+        </MediaContext.Provider>
+      </ModelConnectionsContext.Provider>
+    </StrictMode>,
+  );
+}

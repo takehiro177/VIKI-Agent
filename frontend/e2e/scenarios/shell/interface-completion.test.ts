@@ -163,7 +163,7 @@ async function open(options: Options = {}) {
     socket.onMessage((raw) => {
       const message = JSON.parse(String(raw)) as Record<string, unknown>;
       frames.push(message);
-      if (message.type === "auth" && options.live) {
+      if (message.type === "auth") {
         socket.send(
           JSON.stringify({
             v: 2,
@@ -172,7 +172,7 @@ async function open(options: Options = {}) {
             generation: "",
             request_id: "",
             seq: 1,
-            data: { live: [ID], others: [] },
+            data: { live: options.live ? [ID] : [], others: [] },
           }),
         );
       }

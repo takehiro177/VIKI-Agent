@@ -1,5 +1,5 @@
 /**
- * The Work tab of a vault chat as App wires it: "Uncommitted changes" with a dot on the
+ * The Overview tab of a vault chat as App wires it: "Uncommitted changes" with a dot on the
  * notes this chat changed, the branch and last commit line, a note row opening the note in Vault, a
  * folder row opening the folder, Shared projects, and the one extra rails read a landed reply makes
  * only while this tab is shown (never on first render). The sections have their own suites in
@@ -304,12 +304,12 @@ async function editTurn(socket: { receive: (m: unknown) => void }, path: string)
 const destination = (name: string) =>
   within(screen.getByRole("navigation", { name: "Destinations" })).getByRole("button", { name });
 
-test("the vault Work tab lists the changed notes, marks the ones this chat changed and counts the rest", async () => {
+test("the vault Overview tab lists the changed notes, marks the ones this chat changed and counts the rest", async () => {
   const { socket, rest } = mount();
   await ready(rest);
   await openChat();
   await editTurn(socket, NOTE);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
 
   expect(within(work).getByText("Uncommitted changes")).toBeTruthy();
   expect(within(work).getByText("main · last commit 2h ago")).toBeTruthy();
@@ -330,7 +330,7 @@ test("a changed note opens in Vault, and a deleted note has nothing to open", as
   const { rest } = mount();
   await ready(rest);
   await openChat();
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   const deleted = within(work).getByText("Old claim.md").closest(".work-row");
   expect(deleted?.tagName).toBe("LI");
 
@@ -342,7 +342,7 @@ test("a changed folder opens the Vault folder", async () => {
   const { rest } = mount();
   await ready(rest);
   await openChat();
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   await click(within(work).getByTitle("Open the folder"));
   expect(destination("Vault").getAttribute("aria-current")).toBe("page");
 });
@@ -352,7 +352,7 @@ test("a vault whose changed list is missing keeps the uncommitted count", async 
   const { rest } = mount(without);
   await ready(rest);
   await openChat();
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   expect(within(work).queryByText("Uncommitted changes")).toBeNull();
   expect(within(work).getByText("5 uncommitted")).toBeTruthy();
 });
@@ -361,7 +361,7 @@ test("Shared projects lists each shared project with its worktrees and opens it 
   const { rest } = mount();
   await ready(rest);
   await openChat();
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   expect(within(work).getByText("Shared projects")).toBeTruthy();
   const row = within(work).getByTitle("Open in Projects");
   expect(row.textContent).toContain("app");
@@ -375,33 +375,33 @@ test("a setting that repeats a project id draws one row for it", async () => {
   const { rest } = mount(railsJson(), [CODE_ID, CODE_ID]);
   await ready(rest);
   await openChat();
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   expect(within(work).getAllByTitle("Open in Projects")).toHaveLength(1);
 });
 
-test("a landed reply reads the rails again only while the Work tab is shown", async () => {
+test("a landed reply reads the rails again only while the Overview tab is shown", async () => {
   const { socket, rest } = mount();
   await ready(rest);
   await openChat();
   await railTab("Home");
 
-  // The rest store reads the rails once when a turn ends, whatever tab is in front. The Work tab's
+  // The rest store reads the rails once when a turn ends, whatever tab is in front. The Overview tab's
   // own read is the one on top of that, so a reply costs one read with Home selected and two with
-  // Work shown.
+  // Overview shown.
   const before = railsReads(rest);
   await reply(socket, "t1");
   expect(railsReads(rest) - before).toBe(1);
 
-  // Selecting Work, and the render that follows, read nothing.
+  // Selecting Overview, and the render that follows, read nothing.
   const opening = railsReads(rest);
-  await railTab("Work");
+  await railTab("Overview");
   expect(railsReads(rest)).toBe(opening);
 
   await reply(socket, "t2");
   expect(railsReads(rest) - opening).toBe(2);
 });
 
-test("the Work tab reopens a note edited in this vault chat, even after a commit", async () => {
+test("the Overview tab reopens a note edited in this vault chat, even after a commit", async () => {
   const { socket, rest } = mount(
     railsJson({
       changes: { paths: [], truncated: false },
@@ -411,7 +411,7 @@ test("the Work tab reopens a note edited in this vault chat, even after a commit
   await ready(rest);
   await openChat();
   await editTurn(socket, NOTE);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   expect(within(work).getByText("No pending changes")).toBeTruthy();
   expect(within(work).getByText("Notes in this chat")).toBeTruthy();
   await click(within(work).getByRole("button", { name: /Deny rules hold.*Edited/ }));
@@ -422,7 +422,7 @@ test("missing vault counts stay distinct from zero, and the folders are still ac
   const { rest } = mount(railsJson({ counts_state: "error" }));
   await ready(rest);
   await openChat();
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   expect(work.querySelectorAll(".tile-hot")).toHaveLength(0);
   expect(within(work).getAllByText("Count unavailable")).toHaveLength(3);
   expect(within(work).queryByText("Open inbox")).toBeNull();

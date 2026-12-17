@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import time
 import unicodedata
 import uuid
@@ -23,6 +24,7 @@ from datetime import UTC, datetime
 from viki_agent.domain import SETTINGS_VERSION as SETTINGS_VERSION
 from viki_agent.domain import EffectiveSettings, SettingsDocument, SettingSource, SettingSpec
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
+from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.events import CHAT_AGENTS
 from viki_agent.profiles import service as profiles
 from viki_agent.state import Prefs
@@ -32,6 +34,7 @@ from viki_agent.voice.voicebox_http import DEFAULT_URL, MODEL_SIZES, loopback
 
 MAX_DOCUMENT_BYTES = 65536  # matches storage._SETTINGS_SCHEMA's `document` CHECK upper bound
 MAX_CHAT_WORKSPACES = 3  # chat.workspace_ids: ADR-050's cap on projects shared with vault chats
+MAX_CODEX_BOTS = 128
 MAX_AUTO_PROJECTS = 32  # bots.auto_projects: code folders whose Bots may work on their own
 MAX_MANUAL_VAULTS = 32  # bots.manual_vaults: vaults whose Bots don't work on their own
 MAX_CLAUDE_ACCOUNTS = 8  # chat.claude_accounts: the Claude homes the user adds besides the default
@@ -61,11 +64,17 @@ _NONEMPTY_STRING_KEYS = frozenset(
 )
 # Stored as a canonical lower-case UUID (an avatar id) or null; checked in `_validate_change`.
 _UUID_KEYS = frozenset({"identity.user_avatar_id", "identity.assistant_avatar_id"})
-# Opaque strings only the frontend parses: kept exactly as sent (no NFC normalisation) so the
+# Opaque strings kept exactly as sent (no NFC normalisation) so the
 # ids and refs inside them round-trip byte-for-byte; checked in `_validate_change`. The MCP
 # server names in `bots.mcp_off` are matched against Claude Code's own spelling, NFD included.
 _KEEP_AS_SENT = frozenset(
-    {"voice.read_aloud_voices", "layout.panes", "chat.claude_accounts", "bots.mcp_off"}
+    {
+        "voice.read_aloud_voices",
+        "layout.panes",
+        "chat.claude_accounts",
+        "bots.mcp_off",
+        "bots.codex_models",
+    }
 )
 _CHAT_FIELDS = {
     "chat.default_mode": "mode",
@@ -186,6 +195,9 @@ KEYS: Mapping[str, SettingSpec] = {
     ),
     "chat.default_mode": _spec(
         "chat.default_mode", "enum", tuple(sorted(PERMISSION_MODES)), None, "next_session", False
+    ),
+    "chat.codex_mode": _spec(
+        "chat.codex_mode", "enum", CODEX_MODES, DEFAULT_CODEX_MODE, "next_session", False
     ),
     "chat.codex_model": _spec(
         "chat.codex_model", "string", None, None, "next_session", False, max_len=128
@@ -449,6 +461,12 @@ KEYS: Mapping[str, SettingSpec] = {
     "layout.launcher_panel": _spec(
         "layout.launcher_panel", "string", None, "", "now", False, max_len=9
     ),
+    # Vault-specific Bot ids whose next interactive chat starts with Codex.
+    "bots.codex": _spec("bots.codex", "string", None, "[]", "next_session", True, max_len=5120),
+    # Bot id -> native Codex model and optional reasoning effort, kept on agent switches.
+    "bots.codex_models": _spec(
+        "bots.codex_models", "string", None, "{}", "next_session", True, max_len=16384
+    ),
     # Profile id -> Bot colour; personal, machine-local ids.
     "bots.hues": _spec("bots.hues", "string", None, "{}", "now", True, max_len=4096),
     # Profile id -> Bot emblem; personal, machine-local ids.
@@ -711,6 +729,55 @@ def _workspace_id_list(text: str, cap: int = MAX_CHAT_WORKSPACES) -> str:
     return json.dumps(sorted(parsed), separators=(",", ":"))
 
 
+def codex_bots(value: object) -> frozenset[str] | None:
+    """A damaged agent selection must not silently route the next chat to Claude."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return frozenset(json.loads(_workspace_id_list(value, MAX_CODEX_BOTS)))
+    except _FieldError:
+        return None
+
+
+def _codex_choice(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.isprintable()
+        or not value
+        or value != value.strip()
+        or value.startswith("viki-llm/")
+    ):
+        raise _FieldError("not_allowed")
+    if len(value) > 128:
+        raise _FieldError("too_long")
+    return value
+
+
+def codex_bot_models(value: object) -> dict[str, dict[str, str | None]] | None:
+    """Read model picks without silently substituting defaults for damaged settings."""
+    if not isinstance(value, str):
+        return None
+    try:
+        picks = json.loads(
+            value, parse_constant=_refuse_constant, object_pairs_hook=_no_repeated_key
+        )
+        if not isinstance(picks, dict) or len(picks) > MAX_CODEX_BOTS:
+            return None
+        for bot_id, pick in picks.items():
+            if (
+                str(uuid.UUID(bot_id)) != bot_id
+                or not isinstance(pick, dict)
+                or set(pick) != {"model", "effort"}
+            ):
+                return None
+            _codex_choice(pick["model"])
+            if pick["effort"] is not None:
+                _codex_choice(pick["effort"])
+        return picks
+    except ValueError, RecursionError, _FieldError:
+        return None
+
+
 def auto_project_ids(value: object) -> frozenset[str]:
     """The workspace ids in a `bots.auto_projects` value; anything unparsable reads as empty."""
     if not isinstance(value, str):
@@ -951,16 +1018,7 @@ def _validate_change(key: str, value: object) -> object | None:
         if not isinstance(value, str):
             raise _FieldError("invalid_type")
         if key in {"chat.codex_model", "chat.codex_effort"}:
-            if (
-                not value.isprintable()
-                or not value
-                or value != value.strip()
-                or value.startswith("viki-llm/")
-            ):
-                raise _FieldError("not_allowed")
-            if len(value) > 128:
-                raise _FieldError("too_long")
-            return value
+            return _codex_choice(value)
         # A voice URI or a layout.panes ref is an opaque id matched by exact equality.
         keep_as_sent = key in _KEEP_AS_SENT or (
             key == "chat.default_model" and value.startswith("viki-llm/")
@@ -1020,6 +1078,13 @@ def _validate_change(key: str, value: object) -> object | None:
             return json.dumps(parsed, sort_keys=True, separators=(",", ":"))
         if key == "chat.workspace_ids":
             return _workspace_id_list(normalized)
+        if key == "bots.codex":
+            return _workspace_id_list(normalized, MAX_CODEX_BOTS)
+        if key == "bots.codex_models":
+            picks = codex_bot_models(normalized)
+            if picks is None:
+                raise _FieldError("not_allowed")
+            return json.dumps(picks, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         if key == "bots.auto_projects":
             return _workspace_id_list(normalized, MAX_AUTO_PROJECTS)
         if key == "bots.manual_vaults":
@@ -1050,6 +1115,9 @@ def check_change(key: str, value: object) -> str | None:
 
 
 def _stored_value(key: str, raw: object) -> object | None:
+    if key == "bots.codex_models" and raw is None:
+        # A reset removes this key. A stored null is a damaged map.
+        return "!unreadable"
     try:
         return _validate_change(key, raw)
     except _FieldError:
@@ -1057,6 +1125,8 @@ def _stored_value(key: str, raw: object) -> object | None:
             return _NEVER_SEND_UNREADABLE
         if key == "bots.manual_vaults":
             return _MANUAL_VAULTS_UNREADABLE
+        if key in {"bots.codex", "bots.codex_models"}:
+            return "!unreadable"
         return None  # a value the current schema cannot use is treated as not set, never a crash
 
 
@@ -1064,6 +1134,46 @@ def _override(values: Mapping[str, object] | None, key: str) -> object | None:
     if values is None or key not in values:
         return None
     return _stored_value(key, values[key])
+
+
+def forget_codex_bots(connection: sqlite3.Connection, bot_ids: set[str], now: str) -> None:
+    """Clear stale Bot choices in the caller's transaction, keeping patch receipts."""
+    values, read_only, _reason = _parse_row(SessionStore._get_settings(connection))
+    if read_only or values is None:
+        raise SettingsError("read_only")
+    changed = False
+    if "bots.codex" in values:
+        selected = codex_bots(_override(values, "bots.codex"))
+        if selected is None:
+            raise SettingsError("invalid_settings")
+        if not selected.isdisjoint(bot_ids):
+            values["bots.codex"] = json.dumps(sorted(selected - bot_ids), separators=(",", ":"))
+            changed = True
+    if "bots.codex_models" in values:
+        picks = codex_bot_models(_override(values, "bots.codex_models"))
+        if picks is None:
+            raise SettingsError("invalid_settings")
+        if removed := picks.keys() & bot_ids:
+            for bot_id in removed:
+                del picks[bot_id]
+            values["bots.codex_models"] = json.dumps(
+                picks, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+            changed = True
+    if not changed:
+        return
+    connection.execute(
+        "UPDATE settings SET revision=revision+1,document=?,updated_at=? WHERE scope='app'",
+        (_serialize(values), now),
+    )
+
+
+def _codex_mode(values: Mapping[str, object] | None, *, read_only: bool) -> str:
+    # An absent setting uses the product default. An unreadable one must not grant full access.
+    if read_only or values is None:
+        return "ask"
+    mode = values.get("chat.codex_mode", DEFAULT_CODEX_MODE)
+    return mode if isinstance(mode, str) and mode in CODEX_MODES else "ask"
 
 
 def _command_id(value: object) -> str:
@@ -1149,7 +1259,11 @@ class SettingsService:
                 effective[key] = value
                 sources[key] = "provider" if value != getattr(baseline, chat_field) else "default"
                 continue
-            effective[key] = spec.default
+            effective[key] = (
+                _codex_mode(values, read_only=read_only)
+                if key == "chat.codex_mode"
+                else spec.default
+            )
             sources[key] = "default"
         return effective, sources
 
@@ -1468,13 +1582,12 @@ class SettingsService:
         )
 
     def codex_mode(self) -> str:
-        """Only VIKI's explicit chat setting applies outside Claude Code."""
+        """Only a healthy settings document can select unrestricted access."""
         try:
             document = self.import_snapshot()
         except SettingsError:
-            return "default"
-        mode = None if document.read_only else _override(document.values, "chat.default_mode")
-        return mode if isinstance(mode, str) else "default"
+            return "ask"
+        return _codex_mode(document.values, read_only=document.read_only)
 
     def native_chat_model(self, model: str | None) -> str | None:
         """Profiles inherit native defaults; endpoint defaults apply to ordinary chats."""

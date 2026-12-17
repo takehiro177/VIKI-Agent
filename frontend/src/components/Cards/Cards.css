@@ -106,17 +106,6 @@ html[data-motion="reduce"] .card-target {
   color: var(--or);
 }
 
-.card-vault-edit .card-edit-label {
-  color: var(--t2);
-  font-weight: 500;
-}
-
-.card-vault-edit div + .card-edit-label {
-  border-top: 1px solid var(--line);
-  margin-top: 8px;
-  padding-top: 8px;
-}
-
 .card-reason {
   margin-top: 8px;
   font-size: 13px;

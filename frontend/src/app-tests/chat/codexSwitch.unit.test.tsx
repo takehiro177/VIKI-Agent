@@ -223,7 +223,7 @@ test("a continuation waits for its project and keeps its worktree on a partial l
   );
   fireEvent.click(await screen.findByText("Project chat", { selector: "span" }));
   act(() => {
-    socket.receive({ ...syncedCodex(), data: { ...syncedCodex().data, mode: "acceptEdits" } });
+    socket.receive({ ...syncedCodex(), data: { ...syncedCodex().data, mode: "ask" } });
     socket.receive(frame(1, "user.message", { text: "Review", command: "", at: "" }));
     socket.receive(frame(2, "text.done", { block_id: "reply", text: "Ready" }));
     socket.receive(
@@ -394,7 +394,7 @@ test("a Codex draft uses the selected model's effort choices even when Claude is
   expect([...durable.commands.values()][0]?.text).toBe("Use GPT");
 });
 
-test("the status bar follows the chosen engine and clears both Codex windows when no longer reported", async () => {
+test("the status bar follows the chosen engine and shows only weekly usage for Codex", async () => {
   const reset = Math.floor(Date.now() / 1000) + 1200;
   const limits = vi
     .fn<CodexProviderApi["limits"]>()
@@ -402,7 +402,10 @@ test("the status bar follows the chosen engine and clears both Codex windows whe
       five_hour_limit: { used_percent: 37, resets_at: reset },
       weekly_limit: { used_percent: 0, resets_at: reset + 86400 },
     })
-    .mockResolvedValue({ five_hour_limit: null, weekly_limit: null });
+    .mockResolvedValue({
+      five_hour_limit: { used_percent: 37, resets_at: reset },
+      weekly_limit: null,
+    });
   const { container } = mount(
     {
       status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
@@ -430,12 +433,11 @@ test("the status bar follows the chosen engine and clears both Codex windows whe
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
 
   await screen.findByText("0% used");
-  expect(screen.getByText("37% used")).toBeTruthy();
-  expect(container.querySelectorAll(".statusbar-limit time")[1]?.getAttribute("datetime")).toBe(
-    new Date((reset + 86400) * 1000).toISOString(),
-  );
+  expect(screen.queryByText("37% used")).toBeNull();
+  expect(container.querySelector(".statusbar-limit")?.textContent).not.toContain("5h");
+  expect(container.querySelectorAll(".statusbar-limit time")).toHaveLength(1);
   expect(container.querySelector(".statusbar-limit time")?.getAttribute("datetime")).toBe(
-    new Date(reset * 1000).toISOString(),
+    new Date((reset + 86400) * 1000).toISOString(),
   );
   expect(screen.queryByText("29% used")).toBeNull();
 
@@ -603,7 +605,7 @@ test.each([
           provider,
           model: claude ? "sonnet" : "gpt-a",
           models: claude ? [{ value: "sonnet", label: "Sonnet", description: "" }] : MODELS,
-          mode: "default",
+          mode: claude ? "default" : "full_access",
           effort: "low",
           commands: claude
             ? [{ name: "review", description: "Review here", argument_hint: "", skill: true }]

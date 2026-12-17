@@ -46,6 +46,20 @@ export function tabHint(page: SettingsPage): string {
  * by its own page, which needs Apply/Cancel and a live preview. */
 export const DOCUMENT_PAGES: readonly SettingsPage[] = ["general", "chat", "privacy"];
 
+/** These rows share a layout on Chat. Account, worker and voice controls need the full panel. */
+export const CHAT_DEFAULTS = [
+  { agent: "claude", keys: ["chat.default_mode", "chat.default_model", "chat.default_effort"] },
+  { agent: "codex", keys: ["chat.codex_mode", "chat.codex_model", "chat.codex_effort"] },
+] as const;
+export const CLAUDE_SIGN_IN = ["chat.claude_accounts", "chat.other_sign_in"];
+export const CLAUDE_WORKERS = ["chat.worker_mode"];
+const CHAT_AGENT_KEYS = [
+  "chat.default_agent",
+  ...CHAT_DEFAULTS.flatMap(({ keys }) => [...keys]),
+  ...CLAUDE_SIGN_IN,
+  ...CLAUDE_WORKERS,
+];
+
 /** Declaration order is row order within a page. */
 const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
   "identity.display_name": "general",
@@ -61,17 +75,9 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
   "appearance.density": "appearance",
   "accessibility.font_scale": "appearance",
   "accessibility.reduce_motion": "appearance",
-  "chat.default_mode": "chat",
-  "chat.default_agent": "chat",
-  "chat.codex_model": "chat",
-  "chat.codex_effort": "chat",
-  "chat.default_effort": "chat",
-  "chat.default_model": "chat",
-  "chat.other_sign_in": "chat",
-  "chat.worker_mode": "chat",
+  ...Object.fromEntries(CHAT_AGENT_KEYS.map((key) => [key, "chat"])),
   "chat.max_live_sessions": "chat",
   "bots.max_tasks": "chat",
-  "chat.claude_accounts": "chat",
   "voice.read_aloud_rate": "chat",
   "voice.read_aloud_voices": "chat",
   "voice.speech_engine": "chat",
@@ -105,6 +111,8 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
  * preview privacy preferences remain effective without controls. */
 export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "chat.llm_connections",
+  "bots.codex",
+  "bots.codex_models",
   "bots.hues",
   "bots.icons",
   "bots.mcp_off",
@@ -203,22 +211,20 @@ export function keysOnPage(
 export const SECTION_STARTS: Readonly<Record<string, string>> = {
   "identity.display_name": "Names and avatars",
   "workbench.code_font_size": "Projects",
-  "chat.default_mode": "New chats",
-  "chat.worker_mode": "Worker chats",
   "chat.max_live_sessions": "Running sessions",
-  "chat.claude_accounts": "Claude accounts",
   "voice.read_aloud_rate": "Read aloud",
   "voice.voicebox_profile": "Voicebox",
   "voice.dictation_language": "Voice input",
 };
 
-/** Carves a page's `known` keys (already in `PAGE_OF_KEY` order) into the cards `DocumentPage`
- * renders: a new, titled run starts at each `SECTION_STARTS` key, and any keys before a page's
+/** After the agent cards, a new, titled run starts at each `SECTION_STARTS` key.
+ * Any keys before a page's
  * first start — the whole page, when it has none, as Privacy does — share one untitled run. */
 export function sectionsOf(known: readonly string[]): { title: string | null; keys: string[] }[] {
   const sections: { title: string | null; keys: string[] }[] = [];
   let current: { title: string | null; keys: string[] } | null = null;
   for (const key of known) {
+    if (CHAT_AGENT_KEYS.includes(key)) continue;
     const start = SECTION_STARTS[key];
     if (start !== undefined || current === null) {
       current = { title: start ?? null, keys: [] };

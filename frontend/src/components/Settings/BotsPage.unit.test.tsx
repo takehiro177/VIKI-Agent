@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { BotLaunch, BotRow } from "../../clients/messaging/botsApi";
 import { TEAM } from "../Bots/team";
-import { resetHelp, useHelpHost, useHelpTarget } from "../Help/helpStore";
+import { resetHelp, useHelpHost } from "../Help/helpStore";
 import { BotsPage } from "./BotsPage";
 import { searchSettings } from "./SettingsSearch";
 
@@ -27,13 +27,9 @@ function api(bots: BotRow[], withProjects = true) {
   };
 }
 
-function Host(props: { onHelp?: boolean }) {
-  return props.onHelp ? <HelpHost /> : null;
-}
 function HelpHost() {
   useHelpHost();
-  const target = useHelpTarget();
-  return <output data-testid="help">{target ? JSON.stringify(target) : ""}</output>;
+  return null;
 }
 
 function setup(over: Partial<Parameters<typeof BotsPage>[0]> = {}, help = false) {
@@ -47,7 +43,7 @@ function setup(over: Partial<Parameters<typeof BotsPage>[0]> = {}, help = false)
   };
   render(
     <>
-      <Host onHelp={help} />
+      {help && <HelpHost />}
       <BotsPage {...props} />
     </>,
   );
@@ -111,18 +107,22 @@ test("no vault, no api, loading and error states", async () => {
   expect(screen.getByText(/couldn't be read/)).toBeTruthy();
 });
 
-test("the guide button shows only with a help host and opens the agents topic", async () => {
-  setup();
-  expect(screen.queryByRole("button", { name: "How cards start by themselves" })).toBeNull();
-  cleanup();
+test("Bots settings omit the card guide even when Help is available", async () => {
   setup({}, true);
-  await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "How cards start by themselves" }));
-  expect(screen.getByTestId("help").textContent).toBe('{"kind":"topic","id":"agents"}');
+  await screen.findByText("project/alpha");
+  expect(screen.queryByRole("button", { name: "How cards start by themselves" })).toBeNull();
 });
 
 test("settings search for Bots and project routing finds the bots page", () => {
-  for (const query of ["Bots", "project routing"]) {
+  for (const query of [
+    "Bots",
+    "project routing",
+    "Codex",
+    "Claude Code",
+    "Bot agents",
+    "thinking level",
+    "Bot models",
+  ]) {
     expect(searchSettings({}, query).map((group) => group.page)).toContain("bots");
   }
 });
@@ -290,4 +290,274 @@ test("without routes, the active vault can edit its Bot profiles directly", asyn
   fireEvent.click(await screen.findByRole("button", { name: "Edit Engineer profile" }));
   expect(onOpenProfile).toHaveBeenCalledWith(PROFILE);
   expect(screen.queryByText("Project routing")).toBeNull();
+});
+
+test("selects agents only in this vault and drops stale Claude model warnings", async () => {
+  const choose = vi.fn();
+  const openProviders = vi.fn();
+  const bot = stuck({}, "active");
+  const elsewhere = { ...bot, workspace_id: "another", bot_id: "other" };
+  setup({
+    botsApi: api([bot, elsewhere]),
+    profileApi: profiles(),
+    agents: {
+      ids: ["active"],
+      writable: true,
+      pending: null,
+      failed: null,
+      account: {
+        status: { state: "signed_out", models: [], login_pending: false },
+        busy: false,
+        error: null,
+        check: vi.fn(),
+        signIn: vi.fn(),
+        cancel: vi.fn(),
+      },
+      openProviders,
+      choose,
+    },
+  });
+  const agent = (await screen.findByRole("combobox", {
+    name: "Agent for Engineer",
+  })) as HTMLSelectElement;
+  expect(agent.value).toBe("codex");
+  expect(screen.queryByRole("button", { name: "Switch to opus" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open Providers" }));
+  expect(openProviders).toHaveBeenCalledTimes(1);
+  fireEvent.change(agent, { target: { value: "claude" } });
+  expect(choose).toHaveBeenCalledWith("active", false);
+});
+
+test("an empty vault can open Manage Bots directly, even with project routes", async () => {
+  const onManageBots = vi.fn();
+  setup({ onManageBots });
+  fireEvent.click(await screen.findByRole("button", { name: "Manage Bots" }));
+  expect(onManageBots).toHaveBeenCalledTimes(1);
+});
+
+test("Codex choices follow this model and reset effort when switching models", async () => {
+  const save = vi.fn();
+  const option = (value: string, efforts: string[]) => ({
+    value,
+    label: value,
+    description: "",
+    reasoning_efforts: efforts,
+    default_reasoning_effort: efforts[0] ?? null,
+    is_default: value === "first",
+  });
+  setup({
+    botsApi: api([{ ...stuck(), launch: null }]),
+    agents: {
+      ids: ["b1"],
+      writable: true,
+      pending: null,
+      failed: null,
+      choose: vi.fn(),
+      openProviders: vi.fn(),
+      codexModels: new Map([["b1", { model: "second", effort: "high" }]]),
+      chooseModel: save,
+      account: {
+        status: {
+          state: "ready",
+          login_pending: false,
+          models: [option("first", ["low"]), option("second", ["medium", "high"])],
+        },
+        busy: false,
+        error: null,
+        check: vi.fn(),
+        signIn: vi.fn(),
+        cancel: vi.fn(),
+      },
+    },
+  });
+  const model = await screen.findByRole<HTMLSelectElement>("combobox", {
+    name: "Model for Engineer",
+  });
+  const effort = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Thinking level for Engineer",
+  });
+  expect(model.value).toBe("second");
+  expect(effort.value).toBe("high");
+  expect(Array.from(effort.options, (o) => o.value)).toEqual(["", "medium", "high"]);
+  fireEvent.change(effort, { target: { value: "medium" } });
+  expect(save).toHaveBeenCalledWith("b1", { model: "second", effort: "medium" });
+  fireEvent.change(model, { target: { value: "first" } });
+  expect(save).toHaveBeenCalledWith("b1", { model: "first", effort: null });
+});
+
+test("Claude model edits preserve the profile, use the current revision and refuse stale writes", async () => {
+  const saved = definition(3, "opus");
+  const profileApi = {
+    ...profiles(saved),
+    list: vi
+      .fn()
+      .mockResolvedValue([{ profile_id: PROFILE, revision: 3, runtime: saved.document.runtime }]),
+  };
+  const models = vi.fn().mockResolvedValue({
+    status: "supported",
+    models: [
+      { value: "opus", label: "Opus" },
+      { value: "sonnet", label: "Sonnet" },
+    ],
+  });
+  setup({
+    botsApi: api([{ ...stuck(), launch: null }]),
+    profileApi,
+    launchApi: { models },
+    onOpenProfile: vi.fn(),
+  });
+  const model = await screen.findByRole<HTMLSelectElement>("combobox", {
+    name: "Model for Engineer",
+  });
+  await screen.findByRole("option", { name: "Sonnet" });
+  expect(model.value).toBe("opus");
+  const effort = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Thinking level for Engineer",
+  });
+  expect(effort.value).toBe("high");
+  fireEvent.change(model, { target: { value: "sonnet" } });
+  await waitFor(() =>
+    expect(profileApi.revise).toHaveBeenCalledWith(PROFILE, expect.any(String), 3, {
+      ...saved.document,
+      runtime: { ...saved.document.runtime, model: "sonnet" },
+    }),
+  );
+  await waitFor(() => expect(model.value).toBe("sonnet"));
+  profileApi.get.mockResolvedValueOnce(definition(5, "other"));
+  fireEvent.change(effort, { target: { value: "medium" } });
+  await screen.findByText(/profile changed/i);
+  expect(profileApi.revise).toHaveBeenCalledTimes(1);
+});
+
+test("updating team text refreshes the revision before the next thinking level change", async () => {
+  const seat = TEAM.find((s) => s.starter && s.profileId);
+  if (!seat?.profileId || !seat.starter) throw new Error("Missing seat");
+  const id = seat.profileId;
+  const bot = { ...stuck(), profile_id: id, launch: null };
+  const saved = definition();
+  const current = {
+    ...saved,
+    profile_id: id,
+    document: { ...saved.document, identity: { name: "Engineer", purpose: "Old text" } },
+  };
+  const profileApi = {
+    get: vi.fn().mockImplementation(async () => ({ ...current })),
+    revise: vi.fn().mockImplementation(async (_id, _command, _revision, document) => {
+      current.document = document;
+      current.revision += 1;
+      return { profile_id: id, revision: current.revision, state_revision: 1 };
+    }),
+    list: vi
+      .fn()
+      .mockImplementation(async () => [
+        { profile_id: id, revision: current.revision, runtime: current.document.runtime },
+      ]),
+  };
+  setup({ botsApi: api([bot]), profileApi, onOpenProfile: vi.fn() });
+  await screen.findByRole("combobox", { name: "Thinking level for Engineer" });
+  fireEvent.click(await screen.findByRole("button", { name: "Update all" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Update all" })).toBeNull());
+  fireEvent.change(screen.getByRole("combobox", { name: "Thinking level for Engineer" }), {
+    target: { value: "low" },
+  });
+  await waitFor(() => expect(profileApi.revise).toHaveBeenCalledTimes(2));
+  expect(current.document.identity.purpose).toBe(seat.starter.purpose);
+  expect(current.document.runtime.effort).toBe("low");
+});
+
+test("a pending refresh keeps the other Bot's controls in place and explains an unverified catalog", async () => {
+  const first = { ...stuck(), launch: null };
+  if (!first.profile) throw new Error("Missing Bot profile");
+  const second = {
+    ...stuck({}, "b2"),
+    profile_id: "second",
+    profile: { ...first.profile, identity: { ...first.profile.identity, name: "Writer" } },
+    launch: null,
+  };
+  const saved = definition(3, null);
+  const profileApi = {
+    ...profiles(saved),
+    list: vi
+      .fn()
+      .mockResolvedValueOnce(
+        [PROFILE, "second"].map((profile_id) => ({
+          profile_id,
+          revision: 3,
+          runtime: saved.document.runtime,
+        })),
+      )
+      .mockImplementation(() => new Promise<never>(() => {})),
+  };
+  setup({
+    botsApi: api([first, second]),
+    profileApi,
+    launchApi: { models: vi.fn().mockResolvedValue({ status: "unverified", models: [] }) },
+    onOpenProfile: vi.fn(),
+  });
+  const untouched = await screen.findByRole("combobox", { name: "Thinking level for Writer" });
+  fireEvent.change(screen.getByRole("combobox", { name: "Thinking level for Engineer" }), {
+    target: { value: "low" },
+  });
+  await waitFor(() => expect(profileApi.list).toHaveBeenCalledTimes(2));
+  expect(untouched.isConnected).toBe(true);
+  expect(screen.getAllByText("Claude Code models are unverified.")).toHaveLength(2);
+});
+
+test("the agent stays on Claude until a pending save settles and errors stay on the row", async () => {
+  const saved = definition(3, "opus");
+  let reject!: (error: Error) => void;
+  const pending = new Promise<never>((_, fail) => {
+    reject = fail;
+  });
+  const profileApi = {
+    ...profiles(saved),
+    list: vi
+      .fn()
+      .mockResolvedValue([{ profile_id: PROFILE, revision: 3, runtime: saved.document.runtime }]),
+    revise: vi.fn().mockReturnValue(pending),
+  };
+  setup({
+    botsApi: api([{ ...stuck(), launch: null }]),
+    profileApi,
+    agents: {
+      ids: [],
+      writable: true,
+      pending: null,
+      failed: null,
+      choose: vi.fn(),
+      openProviders: vi.fn(),
+      account: {
+        status: null,
+        busy: false,
+        error: null,
+        check: vi.fn(),
+        signIn: vi.fn(),
+        cancel: vi.fn(),
+      },
+    },
+  });
+  const level = await screen.findByRole<HTMLSelectElement>("combobox", {
+    name: "Thinking level for Engineer",
+  });
+  const agent = screen.getByRole<HTMLSelectElement>("combobox", { name: "Agent for Engineer" });
+  fireEvent.change(level, { target: { value: "medium" } });
+  await waitFor(() => expect(profileApi.revise).toHaveBeenCalledOnce());
+  expect(agent.disabled).toBe(true);
+  reject(new Error("write failed"));
+  await screen.findByText(/Couldn't save this profile/);
+  expect(agent.disabled).toBe(false);
+  expect(level.value).toBe("high");
+});
+
+test("no catalog request when the saved profile is unavailable", async () => {
+  const models = vi.fn().mockResolvedValue({ status: "unverified", models: [] });
+  setup({
+    botsApi: api([{ ...stuck(), launch: null }]),
+    profileApi: { ...profiles(), list: vi.fn().mockResolvedValue([]) },
+    onOpenProfile: vi.fn(),
+    launchApi: { models },
+  });
+  await screen.findByText("Profile unavailable");
+  expect(models).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Edit Engineer profile" })).toBeTruthy();
 });

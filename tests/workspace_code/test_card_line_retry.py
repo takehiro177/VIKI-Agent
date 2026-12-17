@@ -208,10 +208,11 @@ async def test_retry_counts_against_the_cap_and_card_starts(
 
 
 @pytest.mark.parametrize("kind", KINDS)
-async def test_retry_is_held_while_starts_are_held(copies: Copies, line: Line, kind: str) -> None:
-    """Stop all or the plan pause holds a retry, before its claim and when it lands after: the
-    claim goes back as an automatic Start's does. A plain card's run is deleted, so its key is
-    free; a code card's link keeps the ended run, so its key is used."""
+@pytest.mark.parametrize("hold", ["stop_all", "pause"])
+async def test_retry_is_held_while_starts_are_held(
+    copies: Copies, line: Line, kind: str, hold: str
+) -> None:
+    """A hold before the retry launches keeps the previous run, copy and retry budget intact."""
     await ran_before(line, kind)
     stopped(line, kind)
     line.held = True
@@ -221,24 +222,23 @@ async def test_retry_is_held_while_starts_are_held(copies: Copies, line: Line, k
     line.held = False
     real = line.line._claim
 
-    def claim_then_stop_all(*args: Any, **kwargs: Any) -> Any:
+    def claim_then_hold(*args: Any, **kwargs: Any) -> Any:
         claimed = real(*args, **kwargs)
-        line.stops += 1  # Stop all lands once the claim holds
+        if hold == "stop_all":
+            line.stops += 1
+        else:
+            line.held = True
         return claimed
 
-    line.line._claim = claim_then_stop_all  # type: ignore[method-assign]
+    line.line._claim = claim_then_hold  # type: ignore[method-assign]
     assert await retried_refused(line) == "auto_held"
     line.line._claim = real  # type: ignore[method-assign]
     assert line.line.auto_cards() == frozenset()
-    assert not [run for run in line.runs() if run[3] == "live"]
-    ours = [run for run in sessions(line) if run[0] == own(line, RETRY)]
-    if kind == "plain":
-        assert ours == []
-        await retried(line)
-        return
-    assert ours == [(own(line, RETRY), "task", "ended")]
-    aged(line)
-    assert await retried_refused(line) == "retry_used"
+    assert line.state() == before
+    line.held = False
+    started = await retried(line)
+    assert not started["made"]
+    assert (own(line, RETRY), "task", "live") in sessions(line)
 
 
 @pytest.mark.parametrize("kind", KINDS)

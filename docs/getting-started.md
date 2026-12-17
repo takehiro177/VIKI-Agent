@@ -36,7 +36,9 @@ Check these requirements before you install.
   buttons read **Push, then open on GitHub**.
 
 Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins.
-Bots, routines and proactive work that VIKI starts use Claude Code.
+You can [choose Codex for a Bot](bots.md#choose-an-agent-for-a-bot) for new chats.
+Codex Bots start with **Full access** and can change files and use the network without asking.
+Routines and automatic card runs use Claude Code. A card sent to a Bot chat uses that chat's agent.
 
 ## Install the released app
 
@@ -79,12 +81,17 @@ uv run viki-agent
 
 ### First launch
 
+VIKI Agent shows **Loading** while it opens your folders and restores your chats.
+The app opens as soon as it's ready, even if the animation is still playing.
+If **Show app** appears after 10 seconds, select it to use the parts that are ready
+while the rest load. If VIKI Agent can't open, select **Reload window** to try again.
+
 The first launch opens the setup guide on **Welcome to VIKI**. Choose **Claude Code** or
 **Codex** in the guide. You can also manage either sign-in in **Settings › Providers**.
 
 - For **Claude Code**, select **Sign in** for your Claude plan if prompted. The app also uses
   an API key or cloud provider you configured in Claude Code. To use a model you connected
-  through VIKI, open **Chat models** and select **Use for new chats** on that connection. See
+  through VIKI, open **Magpie routing and providers** or **Direct connections** and select **Use for new chats** on that connection. See
   [Using your own model](using-the-app.md#using-your-own-model).
 - For **Codex**, follow **Install Codex CLI** and **Sign in to Codex**. Select **Sign in with
   ChatGPT** and finish in your browser. Select **Check Codex** to refresh the status. The

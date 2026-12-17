@@ -12,11 +12,13 @@ import { Loading } from "../Loading/Loading";
 import { problemText } from "../Profiles/profileCopy";
 import { BotLearningCard, type LearningAuto } from "./BotLearningCard";
 import { BotMemoryCard } from "./BotMemoryCard";
+import type { TaskLabelOf } from "./botTaskLabel";
 
 export function BotThreads({
   api,
   launch,
   bot,
+  taskLabelOf,
   vaultActive = false,
   disabled,
   onPrepared,
@@ -30,10 +32,13 @@ export function BotThreads({
   memoryPending = false,
   learningApi,
   learningAuto,
+  learningRefresh,
+  onLearningDecided,
 }: {
   api: BotsApi;
   launch: ProfileLaunchApi;
   bot: BotRow;
+  taskLabelOf?: TaskLabelOf;
   /** The Bot's vault is the active workspace, so a withheld memory API is not "open the vault". */
   vaultActive?: boolean;
   disabled: boolean;
@@ -55,9 +60,11 @@ export function BotThreads({
   runMemoryAction?(action: () => Promise<void>): Promise<void>;
   /** A memory request of this page is still running, possibly from a card since unmounted. */
   memoryPending?: boolean;
-  /** Reflect and dream runs and the proposals they leave; only an ordinary vault learns. */
+  /** Reflect and dream runs and the proposals they leave. */
   learningApi?: BotLearningApi;
   learningAuto?: LearningAuto;
+  learningRefresh?: number;
+  onLearningDecided?(): void;
 }) {
   const [listing, setListing] = useState<Threads | null>(null);
   const [readError, setReadError] = useState(false);
@@ -236,6 +243,11 @@ export function BotThreads({
         answer.workspace_id !== bot.workspace_id
       )
         throw new Error("invalid_response");
+      if (answer.runtime === "codex") {
+        request.current = null;
+        setError(t("bots.memory.claudeOnly"));
+        return false;
+      }
       if (!answer.bot_memory || answer.bot_memory.bot_id !== bot.bot_id) {
         setError(t("bots.memory.draftError"));
         return false;
@@ -321,11 +333,13 @@ export function BotThreads({
             }
           : {})}
       />
-      {learningApi && bot.workspace?.policy === "ordinary" ? (
+      {learningApi && bot.workspace ? (
         <BotLearningCard
           api={learningApi}
           bot={bot}
-          disabled={disabled || !bot.profile || bot.profile.archived}
+          disabled={disabled || !bot.workspace.active || !bot.profile || bot.profile.archived}
+          {...(learningRefresh !== undefined ? { refresh: learningRefresh } : {})}
+          {...(onLearningDecided ? { onDecided: onLearningDecided } : {})}
           {...(learningAuto ? { auto: learningAuto } : {})}
         />
       ) : null}
@@ -363,38 +377,43 @@ export function BotThreads({
                 <p>{t("bots.threads.empty")}</p>
               ) : (
                 <ul className="bot-thread-list">
-                  {shown.map((thread) => (
-                    <li key={thread.session_id}>
-                      <button
-                        type="button"
-                        className="bot-thread-row"
-                        disabled={disabled || busy || thread.archived}
-                        aria-label={tf("bots.threads.open", {
-                          title: thread.title || thread.session_id,
-                        })}
-                        onClick={() => onOpen(thread.session_id)}
-                      >
-                        <span>{thread.title || thread.session_id}</span>
-                        <span className="bots-note">
-                          <time dateTime={thread.created_at}>
-                            {new Date(thread.created_at).toLocaleDateString()}
-                          </time>
-                          {` · ${thread.session_id.slice(0, 8)}`}
-                          {thread.archived ? ` · ${t("bots.threads.archived")}` : ""}
-                        </span>
-                      </button>
-                      {thread.archived && onUnarchive ? (
+                  {shown.map((thread) => {
+                    const task = taskLabelOf?.(bot, thread.session_id, thread.title);
+                    const title = task?.title || thread.title || thread.session_id;
+                    const label = task?.pr ? `${title} · ${task.pr}` : title;
+                    return (
+                      <li key={thread.session_id}>
                         <button
                           type="button"
-                          className="btn txt sm"
-                          disabled={disabled || busy}
-                          onClick={() => void unarchive(thread.session_id)}
+                          className="bot-thread-row"
+                          disabled={disabled || busy || thread.archived}
+                          aria-label={tf("bots.threads.open", {
+                            title: label,
+                          })}
+                          onClick={() => onOpen(thread.session_id)}
                         >
-                          {t("bots.threads.unarchive")}
+                          <span>{label}</span>
+                          <span className="bots-note">
+                            <time dateTime={thread.created_at}>
+                              {new Date(thread.created_at).toLocaleDateString()}
+                            </time>
+                            {` · ${thread.session_id.slice(0, 8)}`}
+                            {thread.archived ? ` · ${t("bots.threads.archived")}` : ""}
+                          </span>
                         </button>
-                      ) : null}
-                    </li>
-                  ))}
+                        {thread.archived && onUnarchive ? (
+                          <button
+                            type="button"
+                            className="btn txt sm"
+                            disabled={disabled || busy}
+                            onClick={() => void unarchive(thread.session_id)}
+                          >
+                            {t("bots.threads.unarchive")}
+                          </button>
+                        ) : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               <p className="bots-note">{t("bots.threads.shared")}</p>

@@ -163,7 +163,7 @@ function selectRailTab(name: "Home" | "Work" | "Connectors" | "Files"): void {
   );
 }
 
-function railPanel(tab: "home" | "work" | "connectors" | "files"): HTMLElement {
+function railPanel(tab: "home" | "work" | "overview" | "connectors" | "files"): HTMLElement {
   const found = document.querySelector<HTMLElement>(`section[role="tabpanel"][data-tab="${tab}"]`);
   if (!found) throw new Error(`missing ${tab} rail panel`);
   return found;
@@ -760,18 +760,20 @@ test("closing Approvals reads the proposals again, and the rail follows the answ
   expect(needsCount()).toBe("1");
 });
 
-test("Work groups vault counts and uncommitted changes, and Connectors distinguishes missing MCP data from skills", async () => {
+test("Overview groups vault counts and uncommitted changes, and Connectors distinguishes missing MCP data from skills", async () => {
   await mount({
     shell: vaultShell(),
     decisions: proposalApi(),
     rest: vaultRest(),
   });
-  const work = railPanel("work");
-  const activity = within(work).getByLabelText("Vault activity");
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  const overview = railPanel("overview");
+  expect(overview.hidden).toBe(false);
+  const activity = within(overview).getByLabelText("Vault activity");
   expect(within(activity).getByText("knowledge")).toBeTruthy();
   expect(within(activity).getByText("sources")).toBeTruthy();
   expect(within(activity).getByText("inbox")).toBeTruthy();
-  expect(within(work).getByText("2 uncommitted").getAttribute("title")).toBe(
+  expect(within(overview).getByText("2 uncommitted").getAttribute("title")).toBe(
     "Vault changes not yet committed to git",
   );
   const connectors = railPanel("connectors");

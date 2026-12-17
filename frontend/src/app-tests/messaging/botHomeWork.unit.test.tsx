@@ -21,8 +21,9 @@ import type {
   PreparedProfilePreview,
   ProfileLaunchApi,
 } from "../../clients/profiles/profileLaunchApi";
+import { botTaskLabel, taskCopies } from "../../components/Bots/botTaskLabel";
 import { t } from "../../i18n/t";
-import { resetRoots } from "../../state/sessionRoots";
+import { refreshRoots, resetRoots } from "../../state/sessionRoots";
 import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
 import {
@@ -33,7 +34,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
-import { fakePullsApi } from "../projects/testProjects";
+import { fakePullsApi, pullJson } from "../projects/testProjects";
 
 const BOT = "00000000-0000-4000-8000-000000000001";
 const PROFILE = "00000000-0000-4000-8000-000000000002";
@@ -148,7 +149,13 @@ const cardCopy: WorktreeJson = {
   purpose: "",
   pinned: false,
   card: { vault_id: FAKE_WORKSPACE_ID, ref: LIVE_REF },
-  bot_copy: { kind: "task", bot_name: "Research", title: null, released: false },
+  bot_copy: {
+    kind: "task",
+    bot_name: "Research",
+    title: null,
+    released: false,
+    tasks: { vault_id: FAKE_WORKSPACE_ID, session_ids: [LIVE_RUN] },
+  },
 };
 
 function rootsApi() {
@@ -302,6 +309,7 @@ function learningApi() {
     bot_id: BOT,
     running: null,
     records_readable: true,
+    records_kept: "vault",
     runs: [],
     proposals: [proposal],
     records: [],
@@ -310,15 +318,16 @@ function learningApi() {
     legacy_files: 0,
   } satisfies LearningOverview;
   return {
+    openAll: vi.fn(async () => ({
+      workspace_id: FAKE_WORKSPACE_ID,
+      proposals: [{ ...proposal, bot_id: BOT }],
+    })),
     overview: vi.fn(async () => overview),
-    start: vi.fn(),
-    importLegacy: vi.fn(),
+    start: vi.fn<BotLearningApi["start"]>(),
+    importLegacy: vi.fn<BotLearningApi["importLegacy"]>(),
     decide: vi.fn(async () => "applied" as const),
-    untaint: vi.fn(),
-  } as unknown as BotLearningApi & {
-    overview: ReturnType<typeof vi.fn>;
-    decide: ReturnType<typeof vi.fn>;
-  };
+    untaint: vi.fn<BotLearningApi["untaint"]>(),
+  } satisfies BotLearningApi;
 }
 
 function shellApi() {
@@ -358,8 +367,8 @@ function shellApi() {
   });
 }
 
-function mount() {
-  const row: BotRow = { ...bot, card_runs: [liveRun] };
+function mount(withTask = false, otherRuns: BotCardRun[] = []) {
+  const row: BotRow = { ...bot, card_runs: [liveRun, ...otherRuns] };
   const bots = {
     groups: vi.fn(),
     removeGroup: vi.fn().mockResolvedValue(undefined),
@@ -395,6 +404,23 @@ function mount() {
     inspect: vi.fn().mockResolvedValue(prepared),
   };
   const vault = cardVault();
+  if (withTask) {
+    bots.threads.mockResolvedValue({
+      bot_id: BOT,
+      threads: [
+        {
+          session_id: LIVE_RUN,
+          title: "Research",
+          created_at: STAMP,
+          started: true,
+          archived: false,
+          profile_revision: 1,
+        },
+      ],
+      has_more: false,
+    });
+    vi.mocked(launch.inspect).mockResolvedValue({ ...prepared, session_id: LIVE_RUN });
+  }
   const roots = rootsApi();
   const sync = syncApi();
   const pulls = fakePullsApi(WORKTREE_ID, null);
@@ -404,7 +430,22 @@ function mount() {
   const { viki, socket } = fakeViki();
   const props: AppProps = {
     viki,
-    rest: fakeRest({ sessions: [sessionRow({ session_id: PLAIN, title: "Plain chat" })] }),
+    rest: fakeRest({
+      sessions: [
+        sessionRow({ session_id: PLAIN, title: "Plain chat" }),
+        ...(withTask
+          ? [
+              sessionRow({
+                session_id: LIVE_RUN,
+                title: "Research",
+                bot: true,
+                bot_id: BOT,
+                bot_role: "chat",
+              }),
+            ]
+          : []),
+      ],
+    }),
     durable: fakeDurable(),
     shell: shellApi(),
     codeApi,
@@ -466,6 +507,116 @@ const homeReads = (app: ReturnType<typeof mount>) => ({
   overview: app.learning.overview.mock.calls.length,
   pulls: vi.mocked(app.pulls.api.project).mock.calls.length,
   roots: app.roots.worktrees.mock.calls.length,
+});
+
+test("task labels refuse ambiguous, released and out-of-scope copies and do not repeat PR numbers", () => {
+  const folder = workspaceFixture({ workspace_id: CODE_ID, kind: "code" });
+  const copies = (trees: WorktreeJson[]) => taskCopies(FAKE_WORKSPACE_ID, trees, [folder]);
+  const botCopy = cardCopy.bot_copy;
+  if (!botCopy) throw new Error("Missing Bot copy");
+  const known = copies([cardCopy]);
+  expect(known.get(LIVE_RUN)).toBe(cardCopy);
+  expect(known.has(PLAIN)).toBe(false);
+  expect(copies([cardCopy, { ...cardCopy, worktree_id: "second" }]).get(LIVE_RUN)).toBeNull();
+  expect(copies([{ ...cardCopy, bot_copy: { ...botCopy, released: true } }]).size).toBe(0);
+  expect(taskCopies("elsewhere", [cardCopy], [folder]).size).toBe(0);
+  expect(taskCopies(FAKE_WORKSPACE_ID, [cardCopy], [{ ...folder, policy: "protected" }]).size).toBe(
+    0,
+  );
+  const row = { worktree_id: WORKTREE_ID, pull: pullJson(HEAD), head_matches: true, others: [] };
+  const pulls = new Map([
+    [CODE_ID, { status: "ok" as const, refusal: null, byWorktree: new Map([[WORKTREE_ID, row]]) }],
+  ]);
+  const label = (title: string) => botTaskLabel(bot, LIVE_RUN, title, null, known, pulls);
+  expect(label("Fix PR #41").pr).toBe("");
+  expect(label("Process issue #41").pr).toBe("PR #41");
+  expect(label("Check #410").pr).toBe("PR #41");
+  expect(botTaskLabel(bot, PLAIN, "Another task", null, known, pulls).pr).toBe("");
+});
+
+test("a task opened from Bots shows its Kanban title and the bound worktree PR once", async () => {
+  const app = mount(true);
+  app.pulls.state.pull = pullJson(HEAD, { head_ref_name: BRANCH });
+  await settled();
+  const rail = within(screen.getByRole("region", { name: "Bots and their chats" }));
+  await click(rail.getByRole("button", { name: "Research chats" }));
+  await click(rail.getByRole("button", { name: /Fix the login/ }));
+  const bar = screen.getByRole("navigation", { name: "Bot chat" });
+  expect(bar.textContent).toContain("Fix the login");
+  expect(bar.textContent?.match(/PR #41/g)).toHaveLength(1);
+  expect(rail.getByRole("button", { name: /Fix the login/ }).textContent).toContain("PR #41");
+  expect(app.pulls.api.project).toHaveBeenCalledTimes(1);
+  setVisibility("hidden");
+  await settled();
+  app.pulls.api.project.mockRejectedValueOnce(new Error("unavailable"));
+  setVisibility("visible");
+  await settled();
+  expect(app.pulls.api.project).toHaveBeenCalledTimes(2);
+  expect(bar.textContent).not.toContain("#41");
+  expect(bar.textContent).toContain("Fix the login");
+  expect(rail.getByRole("button", { name: /Fix the login/ }).textContent).not.toContain("#41");
+  await openPlainChat();
+  expect(screen.queryByRole("navigation", { name: "Bot chat" })).toBeNull();
+});
+
+test("Work and Home poll a visible sibling PR once per minute when the task has none", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const other = {
+      ...liveRun,
+      session_id: "sibling",
+      ref: DONE_REF,
+      state: "ended" as const,
+      ended_at: STAMP,
+    };
+    const app = mount(true, [other]);
+    const sibling = {
+      ...cardCopy,
+      name: "report",
+      worktree_id: "second",
+      branch: "report",
+      card: { vault_id: FAKE_WORKSPACE_ID, ref: DONE_REF },
+      bot_copy: {
+        ...cardCopy.bot_copy,
+        tasks: { vault_id: FAKE_WORKSPACE_ID, session_ids: ["sibling"] },
+      },
+    };
+    app.roots.worktrees.mockResolvedValue({ worktrees: [cardCopy, sibling], truncated: false });
+    app.pulls.api.project.mockImplementation(async (workspace_id) => ({
+      workspace_id,
+      worktrees: [
+        { worktree_id: WORKTREE_ID, pull: null, head_matches: false, others: [] },
+        {
+          worktree_id: "second",
+          pull: pullJson(HEAD, { head_ref_name: "report" }),
+          head_matches: true,
+          others: [],
+        },
+      ],
+    }));
+    await settled();
+    const rail = within(screen.getByRole("region", { name: "Bots and their chats" }));
+    await click(rail.getByRole("button", { name: "Research chats" }));
+    expect(app.pulls.api.project).not.toHaveBeenCalled();
+    await click(rail.getByRole("button", { name: /Fix the login/ }));
+    await click(screen.getByRole("tab", { name: "Work" }));
+    expect(screen.getByRole("region", { name: "Bot work" }).textContent).toContain("#41");
+    expect(screen.getByRole("navigation", { name: "Bot chat" }).textContent).not.toContain("#41");
+    expect(app.pulls.api.project).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(app.pulls.api.project).toHaveBeenCalledTimes(2);
+    await click(screen.getByRole("tab", { name: "Overview" }));
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(app.pulls.api.project).toHaveBeenCalledTimes(2);
+    await click(screen.getByRole("tab", { name: "Home" }));
+    await click(
+      home().getByRole("button", { name: new RegExp(`^${t("bots.home.group.closed")}`) }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(app.pulls.api.project).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a Bot's Home shows a chip with facts, the usage line, a lesson with Apply and a closed result", async () => {
@@ -543,6 +694,12 @@ test("Work refreshes worktree and PR data while leaving lessons on Home", async 
   expect(screen.getByRole("region", { name: "Bot work" })).toBeTruthy();
   expect(homeReads(app)).toEqual({ ...first, roots: first.roots + 1, pulls: first.pulls + 1 });
 
+  // Overview must not keep polling the hidden Bot work tab.
+  const afterWork = homeReads(app);
+  await click(screen.getByRole("tab", { name: "Overview" }));
+  expect(document.querySelector('[aria-label="Bot work"]')).toBeNull();
+  expect(homeReads(app)).toEqual(afterWork);
+
   // Back on Home it reads the lessons and the projects again.
   await click(screen.getByRole("tab", { name: "Home" }));
   const back = homeReads(app);
@@ -553,4 +710,25 @@ test("Work refreshes worktree and PR data while leaving lessons on Home", async 
   await openPlainChat();
   expect(homeOrNull()).toBeNull();
   expect(homeReads(app)).toEqual(back);
+});
+
+test("a failed worktree refresh withdraws a task PR until its binding is confirmed", async () => {
+  const app = mount(true);
+  app.pulls.state.pull = pullJson(HEAD, { head_ref_name: BRANCH });
+  await settled();
+  const rail = within(screen.getByRole("region", { name: "Bots and their chats" }));
+  await click(rail.getByRole("button", { name: "Research chats" }));
+  await click(rail.getByRole("button", { name: /Fix the login/ }));
+  const bar = screen.getByRole("navigation", { name: "Bot chat" });
+  expect(bar.textContent).toContain("PR #41");
+  const api = app.roots;
+  app.roots.worktrees.mockRejectedValueOnce(new Error("unavailable"));
+  await act(async () => {
+    await expect(refreshRoots(api)).rejects.toThrow("unavailable");
+  });
+  expect(bar.textContent).not.toContain("#41");
+  expect(bar.textContent).toContain("Fix the login");
+  vi.mocked(app.roots.roots).mockResolvedValueOnce({ roots: [], truncated: true });
+  await act(() => refreshRoots(api));
+  expect(bar.textContent).toContain("PR #41");
 });

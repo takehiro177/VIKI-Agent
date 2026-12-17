@@ -120,34 +120,6 @@ test("a Codex file change shows the entire diff as text and exposes hidden contr
   );
 });
 
-test("a vault edit card previews the exact note change before Allow once", async () => {
-  const respond = vi.fn(async () => "applied" as const);
-  const oldText = "First line\n# Old text";
-  const newText = "First line\n<script>new text</script>";
-  render(
-    <PermissionCard
-      data={permission({
-        tool: "Edit note",
-        summary: "folder/Example.md",
-        vault_edit: { old_text: oldText, new_text: newText },
-      })}
-      onRespond={respond}
-      onOpenUrl={vi.fn()}
-    />,
-  );
-  expect(screen.getByText("folder/Example.md")).toBeTruthy();
-  const preview = screen.getByRole("region", { name: "Note changes" });
-  expect(preview.textContent).toContain(oldText);
-  expect(preview.textContent).toContain(newText);
-  expect(preview.querySelector("script")).toBeNull();
-  expect(respond).not.toHaveBeenCalled();
-
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
-  });
-  expect(respond).toHaveBeenCalledExactlyOnceWith("toolu_1", true);
-});
-
 const asked = (over: Partial<QuestionAskedData["questions"][0]> = {}): QuestionAskedData => ({
   tool_use_id: "toolu_q",
   questions: [
@@ -878,27 +850,6 @@ test.each([
   );
   expect(container.textContent).toContain("it was not sent to Codex.");
   expect(container.textContent).not.toContain("Claude");
-});
-
-test("the vault service acknowledges its own edit decisions", () => {
-  const props = {
-    data: permission({ tool: "Edit note", vault_edit: { old_text: null, new_text: "Example" } }),
-    provider: "codex" as const,
-    onRespond: vi.fn(),
-    onOpenUrl: vi.fn(),
-  };
-  const { container, rerender } = render(<PermissionCard {...props} approval={view()} />);
-  expect(container.textContent).toContain(
-    "Decision received. Check the conversation for the save result.",
-  );
-  rerender(
-    <PermissionCard
-      {...props}
-      approval={view({ phase: "refused", refusal: "save", receipt: null, choice: null })}
-    />,
-  );
-  expect(container.textContent).toContain("The decision could not be saved.");
-  expect(container.textContent).not.toMatch(/Claude|Codex/);
 });
 
 test("a recorded Deny and a recorded plan choice use each card's own words", () => {

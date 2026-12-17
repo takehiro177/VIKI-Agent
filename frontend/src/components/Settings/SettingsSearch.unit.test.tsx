@@ -72,6 +72,8 @@ test("the key that has no control of its own is never a search hit", () => {
 test("page descriptions make settings without document keys discoverable", () => {
   for (const [query, page] of [
     ["connection", "providers"],
+    ["Magpie", "providers"],
+    ["Direct connections", "providers"],
     ["vault", "workspaces"],
     ["assistant responds", "persona"],
     ["AGENTS.md", "persona"],

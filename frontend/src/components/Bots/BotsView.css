@@ -1,3 +1,6 @@
+.page-back:has(~ .bots-view) {
+  padding-inline: clamp(16px, 3vw, 36px);
+}
 .bots-view {
   max-width: 1200px;
   padding: clamp(16px, 3vw, 36px);
@@ -119,6 +122,15 @@
   align-items: center;
   gap: 4px 8px;
   min-width: 0;
+}
+.bot-chat-task {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-chat-pr {
+  white-space: nowrap;
 }
 .bot-chat-meta {
   color: var(--t2);

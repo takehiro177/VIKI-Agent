@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
 from viki_agent import osfs, protection
+from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
 from viki_agent.messaging.bot_taint import join_sources
 from viki_agent.persistence.bot_schemas import (
     BOT_CARD_RUN_SCHEMA_STEP,
@@ -35,12 +36,14 @@ from viki_agent.persistence.bot_schemas import (
     BOT_LEARNING_INDEXES,
     BOT_LEARNING_SCHEMA_STEP,
     BOT_LEARNING_SCHEMAS,
+    BOT_LEARNING_SCHEMAS_V54,
     BOT_LESSON_SCORE_SCHEMA_STEP,
     BOT_LESSON_SCORE_SCHEMAS,
     BOT_MEMORY_SCHEMA_STEP,
     BOT_MEMORY_SCHEMAS,
     BOT_SCHEMA_STEP,
     BOT_SCHEMAS,
+    BOT_TAINT_ORIGIN_SCHEMA_STEP,
     BOT_THREAD_SCHEMA_STEP,
     BOT_THREAD_SCHEMAS,
     BOT_USAGE_INDEXES,
@@ -48,6 +51,7 @@ from viki_agent.persistence.bot_schemas import (
     BOT_USAGE_SCHEMAS,
     CARD_RUN_INDEXES,
     CARD_RUN_SCHEMAS,
+    INHERITED_ONLY_COLUMN,
     LEARNING_TABLES,
 )
 from viki_agent.persistence.decision_loop_schemas import (
@@ -778,6 +782,7 @@ _RECOGNISED_VERSIONS = (
     DECISION_ACTIONS_SCHEMA_STEP,
     CODEX_SESSIONS_SCHEMA_STEP,
     CODEX_VAULT_ACCESS_SCHEMA_STEP,
+    BOT_TAINT_ORIGIN_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -929,7 +934,6 @@ class CodexSessionRow(TypedDict):
     rooted: bool
     created_at: str
     thread_id: str | None
-    vault_write_identity: str | None
 
 
 DraftRecord = dict[str, Any]
@@ -1100,6 +1104,15 @@ _ASSET_FIELDS = (
 )
 
 
+def encode_codex_effort(effort: str | None) -> str:
+    return _CODEX_EFFORT_PREFIX + effort if effort else ""
+
+
+def decode_codex_effort(raw: str) -> str | None:
+    effort = raw.removeprefix(_CODEX_EFFORT_PREFIX)
+    return (effort or None) if effort != raw else None
+
+
 def _error(exc: OSError | sqlite3.Error) -> StateError:
     code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
     if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
@@ -1198,7 +1211,7 @@ def keep_peer_marks(connection: sqlite3.Connection, marks: PeerMarks) -> None:
         if own is not None:
             bot_id, workspace_id = own[0], own[1]
         connection.execute(
-            "INSERT INTO bot_session_taint VALUES (?,?,?,?,?)",
+            "INSERT INTO bot_session_taint VALUES (?,?,?,?,?,0)",
             (session_id, workspace_id, bot_id, join_sources(sources), now),
         )
 
@@ -1437,9 +1450,12 @@ class SessionStore:
             )
             expected.sort(key=lambda value: value[1])
         if version >= BOT_LEARNING_SCHEMA_STEP:
-            expected.extend(
-                ("table", name, name, sql) for name, sql in BOT_LEARNING_SCHEMAS.items()
+            learning = (
+                BOT_LEARNING_SCHEMAS_V54
+                if version >= BOT_TAINT_ORIGIN_SCHEMA_STEP
+                else BOT_LEARNING_SCHEMAS
             )
+            expected.extend(("table", name, name, sql) for name, sql in learning.items())
             expected.extend(
                 ("index", name, "bot_episodes", sql) for name, sql in BOT_LEARNING_INDEXES.items()
             )
@@ -1646,7 +1662,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in INBOX_SUGGESTION_SCHEMAS.values():
                 connection.execute(sql)
-            for sql in (*BOT_LEARNING_SCHEMAS.values(), *BOT_LEARNING_INDEXES.values()):
+            for sql in (*BOT_LEARNING_SCHEMAS_V54.values(), *BOT_LEARNING_INDEXES.values()):
                 connection.execute(sql)
             for sql in BOT_LESSON_SCORE_SCHEMAS.values():
                 connection.execute(sql)
@@ -1724,6 +1740,7 @@ class SessionStore:
                 ("session_roots", 15, None),
                 ("session_profile_bindings", 7, None),
                 ("session_bot_memory", 37, None),
+                ("bot_session_taint", BOT_LEARNING_SCHEMA_STEP, None),
                 ("codex_sessions", CODEX_SESSIONS_SCHEMA_STEP, None),
             )
             if since <= version and (until is None or version + 1 < until)
@@ -2190,9 +2207,12 @@ class SessionStore:
             )
             target, added = CODEX_VAULT_ACCESS_SCHEMA_STEP, ()
         elif version == CODEX_VAULT_ACCESS_SCHEMA_STEP:
-            # Step 54 adds decision_saved_actions, empty; no row moves. A build through 53 refuses
+            connection.execute("ALTER TABLE bot_session_taint ADD COLUMN " + INHERITED_ONLY_COLUMN)
+            target, added = BOT_TAINT_ORIGIN_SCHEMA_STEP, ()
+        elif version == BOT_TAINT_ORIGIN_SCHEMA_STEP:
+            # Step 55 adds decision_saved_actions, empty; no row moves. A build through 54 refuses
             # the store by its header: rollback means reverting to that build and restoring this
-            # step's verified backup (app.sqlite3.v53-backup-<id>.sqlite3), which loses every
+            # step's verified backup (app.sqlite3.v54-backup-<id>.sqlite3), which loses every
             # change made since the upgrade.
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
@@ -2272,6 +2292,24 @@ class SessionStore:
         with self._connection() as connection:
             return self._get(connection, session_id)
 
+    @staticmethod
+    def _reserved_session(connection: sqlite3.Connection, session_id: str) -> bool:
+        # A Bot reserves its chat id before preparation creates either binding.
+        return (
+            connection.execute(
+                "SELECT 1 FROM bots WHERE chat_session_id=? "
+                "UNION ALL SELECT 1 FROM session_profile_bindings WHERE session_id=? "
+                "UNION ALL SELECT 1 FROM codex_sessions WHERE session_id=? LIMIT 1",
+                (session_id, session_id, session_id),
+            ).fetchone()
+            is not None
+        )
+
+    def reserved_session(self, session_id: str) -> bool:
+        """Whether an unregistered Claude transcript or label must not claim this id."""
+        with self._connection() as connection:
+            return self._reserved_session(connection, session_id)
+
     def create_codex_session(
         self,
         session_id: str,
@@ -2280,11 +2318,13 @@ class SessionStore:
         created_at: str,
         *,
         effort: str | None = None,
-        mode: str = "default",
+        mode: str = DEFAULT_CODEX_MODE,
     ) -> CodexSessionRow:
         """Bind the VIKI session before a process can create its native thread."""
         with self._connection(write=True) as connection:
-            if self._get(connection, session_id) is not None:
+            if self._get(connection, session_id) is not None or self._reserved_session(
+                connection, session_id
+            ):
                 raise StateError("conflict")
             root = connection.execute(
                 "SELECT 1 FROM session_roots WHERE session_id=?", (session_id,)
@@ -2295,14 +2335,13 @@ class SessionStore:
                 rooted=root is not None,
                 created_at=created_at,
                 thread_id=None,
-                vault_write_identity=None,
             )
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
                 (
                     session_id,
                     mode,
-                    _CODEX_EFFORT_PREFIX + effort if effort else "",
+                    encode_codex_effort(effort),
                     model,
                 ),
             )
@@ -2322,8 +2361,7 @@ class SessionStore:
         if row is None:
             raise StateError("conflict")
         model, raw_effort = row
-        effort = raw_effort.removeprefix(_CODEX_EFFORT_PREFIX)
-        return model, (effort or None) if effort != raw_effort else None
+        return model, decode_codex_effort(raw_effort)
 
     def save_codex_preferences(
         self, session_id: str, model: str | None, effort: str | None
@@ -2332,12 +2370,12 @@ class SessionStore:
             written = connection.execute(
                 "UPDATE sessions SET model=?, effort=? WHERE session_id=? "
                 "AND EXISTS (SELECT 1 FROM codex_sessions WHERE session_id=?)",
-                (model, _CODEX_EFFORT_PREFIX + effort if effort else "", session_id, session_id),
+                (model, encode_codex_effort(effort), session_id, session_id),
             )
             if written.rowcount != 1:
                 raise StateError("conflict")
 
-    def save_codex_vault_mode(self, session_id: str, mode: str) -> None:
+    def save_codex_mode(self, session_id: str, mode: str) -> None:
         # Codex's prefixed effort must survive a mode change without Claude validation.
         with self._connection(write=True) as connection:
             updated = connection.execute(
@@ -2348,40 +2386,21 @@ class SessionStore:
             if updated.rowcount != 1:
                 raise StateError("conflict")
 
-    def save_codex_vault_access(
-        self, session_id: str, identity: str | None, *, mode: str | None = None
-    ) -> None:
-        with self._connection(write=True) as connection:
-            updated = connection.execute(
-                "UPDATE codex_sessions SET vault_write_identity=? WHERE session_id=? AND rooted=0",
-                (identity, session_id),
-            )
-            if updated.rowcount != 1:
-                raise StateError("conflict")
-            if mode is not None:
-                # The opt-in and the selected mode must survive a crash together.
-                updated = connection.execute(
-                    "UPDATE sessions SET mode=? WHERE session_id=?", (mode, session_id)
-                )
-                if updated.rowcount != 1:
-                    raise StateError("conflict")
-
     @staticmethod
-    def _codex_row(values: tuple[str, str, int, str, str | None, str | None]) -> CodexSessionRow:
-        session_id, scope, rooted, created_at, thread_id, vault_write_identity = values
+    def _codex_row(values: tuple[str, str, int, str, str | None]) -> CodexSessionRow:
+        session_id, scope, rooted, created_at, thread_id = values
         return CodexSessionRow(
             session_id=session_id,
             scope=scope,
             rooted=bool(rooted),
             created_at=created_at,
             thread_id=thread_id,
-            vault_write_identity=vault_write_identity,
         )
 
     def codex_session(self, session_id: str) -> CodexSessionRow | None:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT session_id,scope,rooted,created_at,thread_id,vault_write_identity "
+                "SELECT session_id,scope,rooted,created_at,thread_id "
                 "FROM codex_sessions "
                 "WHERE session_id=?",
                 (session_id,),
@@ -2391,7 +2410,7 @@ class SessionStore:
     def codex_sessions(self, scope: str, limit: int) -> list[CodexSessionRow]:
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT session_id,scope,rooted,created_at,thread_id,vault_write_identity "
+                "SELECT session_id,scope,rooted,created_at,thread_id "
                 "FROM codex_sessions "
                 "WHERE scope=? AND thread_id IS NOT NULL ORDER BY created_at DESC LIMIT ?",
                 (scope, limit),
@@ -2410,13 +2429,20 @@ class SessionStore:
                 != 1
             ):
                 raise StateError("conflict")
+            # A Codex Bot first has a resumable native source at this exact commit.
+            connection.execute(
+                "UPDATE session_profile_bindings SET native_started=1 "
+                "WHERE session_id=? AND runtime='codex'",
+                (session_id,),
+            )
 
     def session_origin(self, session_id: str) -> Literal["app", "profile"] | None:
         """Return the durable session kind, refusing a missing or stray profile binding."""
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT s.origin,b.session_id FROM sessions s "
+                "SELECT s.origin,b.session_id,b.runtime,c.session_id FROM sessions s "
                 "LEFT JOIN session_profile_bindings b ON b.session_id=s.session_id "
+                "LEFT JOIN codex_sessions c ON c.session_id=s.session_id "
                 "WHERE s.session_id=?",
                 (session_id,),
             ).fetchone()
@@ -2426,7 +2452,9 @@ class SessionStore:
                 ).fetchone():
                     raise StateError("corrupt")
                 return None
-        origin, binding = row
+        origin, binding, runtime, codex = row
+        if binding is not None and ((runtime == "codex") != (codex is not None)):
+            raise StateError("corrupt")
         if origin not in {"app", "profile"} or ((origin == "profile") != (binding is not None)):
             raise StateError("corrupt")
         return origin
@@ -2453,9 +2481,22 @@ class SessionStore:
         self,
         session_id: str,
         changed: Callable[[SessionRecord | None], SessionRecord],
+        *,
+        new_session: bool = False,
     ) -> SessionRecord:
         with self._connection(write=True) as connection:
-            record = changed(self._get(connection, session_id))
+            # A profile can commit after the window's last read. Check the id in the
+            # registration transaction, including when a fork or a draft gets there first.
+            existing = self._get(connection, session_id)
+            if new_session or existing is None:
+                if self._reserved_session(connection, session_id):
+                    raise StateError("conflict")
+            elif connection.execute(
+                "SELECT 1 FROM session_profile_bindings WHERE session_id=? AND runtime='codex'",
+                (session_id,),
+            ).fetchone():
+                raise StateError("conflict")
+            record = changed(existing)
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(session_id) DO UPDATE SET "

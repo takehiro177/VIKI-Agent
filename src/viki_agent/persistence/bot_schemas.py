@@ -207,6 +207,17 @@ BOT_LEARNING_SCHEMAS = {
     PRIMARY KEY (workspace_id, memory_id)
 ) STRICT""",
 }
+# Step 54 distinguishes the write restriction a card inherits from a direct tool call.
+# The old schema could not tell those apart. Existing marks stay excluded from learning.
+BOT_TAINT_ORIGIN_SCHEMA_STEP = 54
+INHERITED_ONLY_COLUMN = "inherited_only INTEGER NOT NULL DEFAULT 0 CHECK(inherited_only IN (0,1))"
+BOT_LEARNING_SCHEMAS_V54 = {
+    **BOT_LEARNING_SCHEMAS,
+    "bot_session_taint": BOT_LEARNING_SCHEMAS["bot_session_taint"].replace(
+        "\n) STRICT", f"\n, {INHERITED_ONLY_COLUMN}) STRICT"
+    ),
+}
+
 # Delete order for a removed Bot or workspace: proposals before the runs they name.
 LEARNING_TABLES = (
     "bot_proposals",

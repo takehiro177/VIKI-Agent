@@ -499,7 +499,93 @@ function treeRow(work: HTMLElement, name: string): HTMLElement {
   return row as HTMLElement;
 }
 
-test("a worktree chat's Work tab ends with the branch tree, its own row marked here and not a button", async () => {
+test.each(["claude", "codex"] as const)(
+  "%s Work follows the focused session without reading shared or sibling checkouts",
+  async (provider) => {
+    const { rest, review, pulls } = mount({
+      provider,
+      over: { shell: shellApi("ordinary", true) },
+      seeded: WIDE_ROOTS,
+      worktrees: [worktree, darkMode, docsCleanup],
+      sessions: [
+        sessionRow({ session_id: VAULT_SESSION, title: "Vault", provider }),
+        sessionRow({ session_id: DARK_SESSION, title: "Theme", provider }),
+      ],
+    });
+    await railsRead(rest);
+    await openChat(VAULT_SESSION);
+    const work = await railTab("Work");
+    expect(review).not.toHaveBeenCalled();
+    expect(pulls.api.status).not.toHaveBeenCalled();
+    expect(pulls.api.project).not.toHaveBeenCalled();
+    expect(within(work).queryByRole("combobox")).toBeNull();
+    expect(work.querySelector(".tile")).toBeNull();
+    expect(work.textContent).not.toContain("Shared projects");
+    await openChat(TREE_SESSION);
+    expect(within(work).getByRole("region", { name: "fix-login" })).toBeTruthy();
+    expect(work.textContent).not.toMatch(/dark-mode|docs-cleanup|Branches/);
+    await openChat(DARK_SESSION);
+    expect(work.textContent).not.toMatch(/fix-login|docs-cleanup|Branches|Fix login/);
+    expect(within(work).getByRole("region", { name: "dark-mode" })).toBeTruthy();
+    expect(review).toHaveBeenLastCalledWith(CODE_ID, DARK_ID, expect.any(AbortSignal), {
+      range: "base",
+    });
+    await openChat(VAULT_SESSION);
+    expect(work.textContent).not.toMatch(/dark-mode|auth.ts|Branches/);
+    expect(review).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("Also in lets Work inspect only the recorded project and worktree pairs", async () => {
+  const { rest, review } = mount({
+    over: { shell: shellApi("ordinary", true) },
+    seeded: [
+      {
+        session_id: TREE_SESSION,
+        workspace_id: CODE_ID,
+        worktree_id: WORKTREE_ID,
+        additional_workspace_ids: [SECOND_ID],
+        additional_worktree_ids: [DOCS_ID],
+      },
+    ],
+    worktrees: [worktree, darkMode, { ...docsCleanup, workspace_id: SECOND_ID }],
+  });
+  await railsRead(rest);
+  await openChat(TREE_SESSION);
+  const work = await railTab("Work");
+  const picker = within(work).getByRole<HTMLSelectElement>("combobox", {
+    name: "Project and checkout",
+  });
+  expect([...picker.options].map((item) => item.value)).toEqual([
+    `${CODE_ID}/${WORKTREE_ID}`,
+    `${SECOND_ID}/${DOCS_ID}`,
+  ]);
+  fireEvent.change(picker, { target: { value: `${SECOND_ID}/${DOCS_ID}` } });
+  await settled();
+  expect(review).toHaveBeenLastCalledWith(SECOND_ID, DOCS_ID, expect.any(AbortSignal), {
+    range: "base",
+  });
+  expect(work.textContent).not.toMatch(/dark-mode|main checkout|Shared projects|Open on GitHub/);
+});
+
+test.each(["removed", "creating", "removing", "kept"] as const)(
+  "a %s worktree cannot fall through to a different checkout",
+  async (state) => {
+    const { rest, review, pulls } = mount({
+      over: { shell: shellApi("ordinary", true) },
+      worktrees: [{ ...worktree, state }, darkMode],
+    });
+    await railsRead(rest);
+    await openChat(TREE_SESSION);
+    const work = await railTab("Work");
+    expect(work.textContent).not.toMatch(/dark-mode|main checkout|Shared projects/);
+    expect(review).not.toHaveBeenCalled();
+    expect(pulls.api.project).not.toHaveBeenCalled();
+    expect(pulls.api.status).not.toHaveBeenCalled();
+  },
+);
+
+test("a worktree chat's Overview tab ends with the branch tree, its own row marked here and not a button", async () => {
   const { rest } = mount({
     seeded: WIDE_ROOTS,
     worktrees: [worktree, darkMode],
@@ -507,7 +593,7 @@ test("a worktree chat's Work tab ends with the branch tree, its own row marked h
   });
   await railsRead(rest);
   await openChat(TREE_SESSION);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
 
   const head = treeHead(work);
   expect(head).not.toBeNull();
@@ -527,17 +613,17 @@ test("a worktree chat's Work tab ends with the branch tree, its own row marked h
   expect(within(treeRow(work, "dark-mode")).getByRole("img", { name: "Dark chat" })).toBeTruthy();
 });
 
-test("a main-checkout chat's Work tab shows the branch tree with no row marked here; a vault chat has none", async () => {
+test("a main-checkout chat's Overview tab shows the branch tree with no row marked here; a vault chat has none", async () => {
   const { rest } = mount({ sessions: [sessionRow({ session_id: VAULT_SESSION, title: "Vault" })] });
   await railsRead(rest);
   await openChat(MAIN_SESSION);
-  const main = await railTab("Work");
+  const main = await railTab("Overview");
   expect(treeHead(main)).not.toBeNull();
   expect(main.querySelector(".work-tree-row[aria-current]")).toBeNull();
   expect(treeRow(main, "fix-login").tagName).toBe("BUTTON");
 
   await openChat(VAULT_SESSION);
-  const vault = await railTab("Work");
+  const vault = await railTab("Overview");
   expect(treeHead(vault)).toBeNull();
   expect(vault.textContent).not.toContain("Branches");
 });
@@ -550,10 +636,10 @@ test("a tree row opens the chat working in that worktree; a row with no chat ope
   });
   await railsRead(rest);
   await openChat(TREE_SESSION);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   await click(treeRow(work, "dark-mode"));
   // Still the chat view, now in the dark-mode chat: its card names that worktree.
-  const again = await railTab("Work");
+  const again = await railTab("Overview");
   expect(within(again).getByRole("region", { name: "dark-mode" })).toBeTruthy();
   expect(
     within(screen.getByRole("navigation", { name: "Destinations" }))
@@ -576,22 +662,22 @@ test("the tree's fold survives a chat switch", async () => {
   const { rest } = mount();
   await railsRead(rest);
   await openChat(TREE_SESSION);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   expect(treeHead(work)?.getAttribute("aria-expanded")).toBe("true");
   await click(treeHead(work) as HTMLElement);
   expect(treeHead(work)?.getAttribute("aria-expanded")).toBe("false");
   expect(work.querySelector(".work-tree-row")).toBeNull();
 
   await openChat(MAIN_SESSION);
-  const main = await railTab("Work");
+  const main = await railTab("Overview");
   expect(treeHead(main)?.getAttribute("aria-expanded")).toBe("false");
 });
 
-test("the branch tree is built only while Work shows, and its fold is kept while Home is selected", async () => {
+test("the branch tree is built only while Overview shows, and its fold is kept while Home is selected", async () => {
   const { rest, socket } = mount();
   await railsRead(rest);
   await openChat(TREE_SESSION);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   await click(treeHead(work) as HTMLElement);
   expect(treeHead(work)?.getAttribute("aria-expanded")).toBe("false");
 
@@ -603,7 +689,7 @@ test("the branch tree is built only while Work shows, and its fold is kept while
   expect(treeHead(home)).toBeNull();
   expect(document.body.textContent).not.toContain("Branches ·");
 
-  const again = await railTab("Work");
+  const again = await railTab("Overview");
   expect(branchTree).toHaveBeenCalled();
   expect(treeHead(again)?.getAttribute("aria-expanded")).toBe("false");
 });
@@ -630,7 +716,7 @@ test("a worktree chat's Work tab shows the card, the pull request, Changes and C
   expect(card.textContent).toContain("Checks passed and the pull request is ready to merge.");
 
   expect(pulls.api.project).toHaveBeenCalledTimes(1);
-  // The tree's row for this worktree also carries "#41", so the card is found by its own class.
+  expect(work.querySelector(".branch-tree")).toBeNull();
   expect(work.querySelector(".work-pr-number")?.textContent).toBe("#41");
   expect(within(work).getByText("Fix login")).toBeTruthy();
   expect(within(work).getByRole("button", { name: "Open on GitHub" })).toBeTruthy();
@@ -648,11 +734,11 @@ test("a worktree chat's Work tab shows the card, the pull request, Changes and C
   );
 });
 
-test("a main-checkout chat's Work tab keeps its tiles and the status bar leaves the counts to them", async () => {
+test("a main-checkout chat's Overview tab keeps its tiles and the status bar leaves the counts to them", async () => {
   const { rest } = mount();
   await railsRead(rest);
   await openChat(MAIN_SESSION);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   expect(work.querySelector(".tile")).not.toBeNull();
   expect(document.querySelector('[data-region="statusbar"]')?.textContent).not.toContain(
     "41 knowledge",
@@ -680,14 +766,15 @@ test("the card adds the arrows ahead and behind the base once the project's git 
   expect(work.querySelector(".work-arrows")?.textContent).toBe("↑3 ↓1");
 });
 
-test("a worktree chat draws no vault 'uncommitted' line above its card; a main-checkout chat keeps it", async () => {
+test("a worktree chat draws no vault 'uncommitted' line above its card; a main-checkout chat keeps it in Overview", async () => {
   const { rest } = mount();
   await railsRead(rest);
   await openChat(TREE_SESSION);
   const tree = await railTab("Work");
   expect(tree.querySelector(".rail-uncommitted")).toBeNull();
   await openChat(MAIN_SESSION);
-  const main = await railTab("Work");
+  expect(tree.querySelector(".rail-uncommitted")).toBeNull();
+  const main = await railTab("Overview");
   expect(main.querySelector(".rail-uncommitted")?.textContent).toBe("3 uncommitted");
 });
 
@@ -858,9 +945,9 @@ test.each(["claude", "codex"] as const)(
     await settled();
     await openChat(MAIN_SESSION);
     const work = await railTab("Work");
-    expect(pulls.api.project).toHaveBeenCalledTimes(1);
+    expect(pulls.api.project).not.toHaveBeenCalled();
     await reply(socket, MAIN_SESSION, "t1");
-    expect(pulls.api.project).toHaveBeenCalledTimes(2);
+    expect(pulls.api.project).not.toHaveBeenCalled();
     expect(review).toHaveBeenCalledTimes(2);
     expect(review).toHaveBeenLastCalledWith(CODE_ID, null, expect.any(AbortSignal));
     expect(pulls.api.status).toHaveBeenCalledTimes(2);
@@ -874,7 +961,7 @@ test.each(["claude", "codex"] as const)(
       await vi.advanceTimersByTimeAsync(60_000);
     });
     await settled();
-    expect(pulls.api.project).toHaveBeenCalledTimes(2);
+    expect(pulls.api.project).not.toHaveBeenCalled();
     expect(pulls.api.status).toHaveBeenCalledTimes(3);
   },
 );
@@ -889,7 +976,7 @@ test.each(["claude", "codex"] as const)(
     });
     await railsRead(rest);
     await openChat(VAULT_SESSION);
-    const work = await railTab("Work");
+    const work = await railTab("Overview");
     const picker = within(work).getByRole("combobox", { name: "Project and checkout" });
     expect(pulls.api.status).toHaveBeenCalledTimes(1);
     expect(pulls.api.status).toHaveBeenLastCalledWith(CODE_ID, null, expect.any(AbortSignal));
@@ -909,9 +996,9 @@ test.each(["claude", "codex"] as const)(
     expect(within(work).getByRole("button", { name: "Commits" })).toBeTruthy();
     expect(work.textContent).toContain("Open on GitHub");
     expect(socket.sent.filter((m) => m.type === "session.open")).toHaveLength(1);
-    expect(socket.sent.some((m) => m.type === "session.set_vault_edits")).toBe(false);
+    expect(socket.sent.some((m) => m.type === "session.set_mode")).toBe(false);
     await openChat(MAIN_SESSION);
-    const main = await railTab("Work");
+    const main = await railTab("Overview");
     expect(within(main).queryByRole("combobox", { name: "Project and checkout" })).toBeNull();
     expect(review).toHaveBeenLastCalledWith(CODE_ID, null, expect.any(AbortSignal));
   },
@@ -947,7 +1034,7 @@ test.each(["ready", "creating"] as const)(
     });
     await railsRead(rest);
     await openChat(VAULT_SESSION);
-    const work = await railTab("Work");
+    const work = await railTab("Overview");
     const picker = () =>
       within(work).getByRole<HTMLSelectElement>("combobox", {
         name: "Project and checkout",
@@ -1011,7 +1098,7 @@ test.each(["claude", "codex"] as const)(
     ).toBeTruthy();
     expect(pulls.api.status).not.toHaveBeenCalled();
     expect(review).not.toHaveBeenCalled();
-    const work = await railTab("Work");
+    const work = await railTab("Overview");
     expect(within(work).getByRole("combobox", { name: "Project and checkout" })).toBeTruthy();
     expect(review).toHaveBeenCalledWith(CODE_ID, null, expect.any(AbortSignal));
     expect(pulls.api.status).toHaveBeenCalledWith(CODE_ID, null, expect.any(AbortSignal));
@@ -1028,7 +1115,7 @@ test.each([false, true])(
       shared ? "existing_readonly" : "ordinary",
     );
     await railsRead(rest);
-    const work = await railTab("Work");
+    const work = await railTab("Overview");
     expect(within(work).queryByRole("combobox")).toBeNull();
     expect(work.textContent).not.toContain("Shared projects");
     expect(review).not.toHaveBeenCalled();
@@ -1094,7 +1181,7 @@ test("a late pull result from the old shared project cannot replace the selected
   });
   await railsRead(rest);
   await openChat(VAULT_SESSION);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   fireEvent.change(within(work).getByRole("combobox", { name: "Project and checkout" }), {
     target: { value: SECOND_ID },
   });
@@ -1127,11 +1214,11 @@ test("a main-checkout chat's tree shows the worktree's pull request facts once t
   const { rest } = mount();
   await railsRead(rest);
   await openChat(MAIN_SESSION);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   expect(treeRow(work, "fix-login").textContent).toContain("#41");
 });
 
-test("the tree asks for the project's git when Work shows and after a reply, never inside the store's gap", async () => {
+test("the tree asks for the project's git when Overview shows and after a reply, never inside the store's gap", async () => {
   const clock = frozenClock();
   const sync = syncApi(healthRow());
   const health = vi.mocked(sync.health);
@@ -1140,7 +1227,7 @@ test("the tree asks for the project's git when Work shows and after a reply, nev
   await openChat(MAIN_SESSION);
   expect(health).not.toHaveBeenCalled();
 
-  await railTab("Work");
+  await railTab("Overview");
   expect(health).toHaveBeenCalledTimes(1);
   expect(health).toHaveBeenLastCalledWith(CODE_ID, null, expect.any(AbortSignal));
   expect(pulls.api.project).toHaveBeenCalledTimes(1);
@@ -1220,7 +1307,7 @@ test("a main-checkout chat in a project that is not trusted reads no pull reques
   const { pulls, review, socket } = mount({ over: { syncApi: sync }, policy: "existing_readonly" });
   await settled();
   await openChat(MAIN_SESSION);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   expect(health).not.toHaveBeenCalled();
   expect(pulls.api.project).not.toHaveBeenCalled();
   expect(within(work).getByText("Trust this project to work in it.")).toBeTruthy();
@@ -1240,7 +1327,7 @@ test("with the sidebar closed in a narrow window the tree reads nothing, and sho
   const { pulls, socket } = mount({ over: { syncApi: sync } });
   await settled();
   await openChat(MAIN_SESSION);
-  await railTab("Work");
+  await railTab("Overview");
   expect(health).toHaveBeenCalledTimes(1);
   expect(pulls.api.project).toHaveBeenCalledTimes(1);
 
@@ -1265,7 +1352,7 @@ test("with the document hidden the tree reads nothing, and showing it again read
   const { pulls, socket } = mount({ over: { syncApi: sync } });
   await settled();
   await openChat(MAIN_SESSION);
-  await railTab("Work");
+  await railTab("Overview");
   expect(health).toHaveBeenCalledTimes(1);
   expect(pulls.api.project).toHaveBeenCalledTimes(1);
 
@@ -1289,7 +1376,7 @@ test("with the docked sidebar collapsed by its separator the tree reads nothing,
   const { pulls, socket } = mount({ over: { syncApi: sync } });
   await settled();
   await openChat(MAIN_SESSION);
-  await railTab("Work");
+  await railTab("Overview");
   expect(health).toHaveBeenCalledTimes(1);
 
   const separator = screen.getByRole("separator", { name: "Resize right rail" });
@@ -1317,7 +1404,7 @@ test("Retry on the tree reads the project's git again after a failed read", asyn
   mount({ over: { syncApi: sync } });
   await settled();
   await openChat(MAIN_SESSION);
-  const work = await railTab("Work");
+  const work = await railTab("Overview");
   expect(health).toHaveBeenCalledTimes(1);
   expect(within(work).getByText(/Git status unknown\./)).toBeTruthy();
 

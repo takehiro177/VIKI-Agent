@@ -17,6 +17,7 @@ import {
   ModelConnectionsContext,
   type ModelConnectionsListing,
 } from "../../clients/app/modelConnectionsApi";
+import { ShellApiError } from "../../clients/app/shellApi";
 import { createShellStore } from "../../state/shell";
 import { AppStore } from "../../state/store";
 import { fakeShellApi, settingsFixture } from "../../testShell";
@@ -55,10 +56,10 @@ function fakeApi(): ModelConnectionsApi {
   };
 }
 
-function expandAdvanced() {
-  const summary = screen.getByText("Advanced — Direct connections", { exact: true });
+function expandAddConnection() {
+  const summary = screen.getByText("Add connection", { exact: true });
   const details = summary.closest("details");
-  if (!details) throw new Error("missing Advanced disclosure");
+  if (!details) throw new Error("missing Add connection disclosure");
   if (!details.open) fireEvent.click(summary);
 }
 
@@ -118,16 +119,142 @@ function chooseMagpie() {
   return within(screen.getByRole("group", { name: "Choose a model or group" }));
 }
 
-test("Claude and Magpie are the main choices while a direct default remains unchanged in collapsed Advanced", async () => {
+test("sign-in, Magpie and direct connections each have a separate settings card", async () => {
+  const api = { ...withMagpie(), list: vi.fn(async () => saved) };
+  const { container } = await showModels(api);
+  const native = screen.getByRole("region", { name: "Claude Code sign-in" });
+  const magpie = screen.getByRole("region", { name: "Magpie routing and providers" });
+  const direct = screen.getByRole("region", { name: "Direct connections" });
+  for (const card of [native, magpie, direct]) {
+    expect(card.parentElement).toBe(container);
+    expect(card.matches(".settings-card")).toBe(true);
+    expect(within(card).getByRole("heading", { level: 3 })).toBeTruthy();
+  }
+  expect(within(native).getByText("Default for new chats")).toBeTruthy();
+  expect(screen.getByText(/Codex uses its own/).closest(".settings-card")).toBeNull();
+  expect(screen.getByText("Current default").closest(".settings-card")).toBeNull();
+  expect(within(magpie).getByRole("button", { name: "Open Magpie" })).toBeTruthy();
+  expect(within(magpie).getByText(/provider keys/i)).toBeTruthy();
+  expect(within(direct).getByRole("button", { name: "Connect a local model" })).toBeTruthy();
+  expect(
+    within(direct).getByRole("button", { name: "Update API key: My local model" }),
+  ).toBeTruthy();
+  expect(within(direct).getByText(/Claude Code runs tools/)).toBeTruthy();
+  expect(api.magpie.open).not.toHaveBeenCalled();
+  expect(api.discover).not.toHaveBeenCalled();
+});
+
+test("an older list cannot overwrite a successful settings retry", async () => {
+  const shell = fakeShellApi();
+  shell.fail("settings", new ShellApiError(503, "unavailable"));
+  const store = createShellStore(shell, new AppStore());
+  await store.refreshSettings();
+  const pending = Promise.withResolvers<ModelConnectionsListing>();
+  const api = fakeApi();
+  vi.mocked(api.list).mockReturnValueOnce(pending.promise).mockResolvedValue(saved);
+  render(
+    <ModelConnectionsContext.Provider value={api}>
+      <ModelConnectionsPanel store={store} snapshot={store.getSnapshot()} />
+    </ModelConnectionsContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Reload connections" }));
+  await screen.findByText("My local model");
+  await act(async () => pending.resolve(empty));
+  expect(screen.getByText("My local model")).toBeTruthy();
+});
+
+test("failed settings leave the default unavailable until a reload succeeds", async () => {
+  const shell = fakeShellApi();
+  shell.fail("settings", new ShellApiError(503, "unavailable"));
+  const store = createShellStore(shell, new AppStore());
+  await store.refreshSettings();
+  const api = { ...withMagpie(), list: vi.fn(async () => saved) };
+  const panel = () => (
+    <ModelConnectionsContext.Provider value={api}>
+      <ModelConnectionsPanel store={store} snapshot={store.getSnapshot()} />
+    </ModelConnectionsContext.Provider>
+  );
+  const { rerender } = render(panel());
+  await screen.findByText("My local model");
+  const summary = within(screen.getByRole("region", { name: "Current default" }));
+  expect(summary.queryByText(/Loading model connections/)).toBeNull();
+  expect(summary.getByText("Settings unavailable")).toBeTruthy();
+  const use = screen.getByRole("button", { name: "Use for new chats" });
+  expect(use.matches(":disabled")).toBe(true);
+  fireEvent.click(summary.getByRole("button", { name: "Reload connections" }));
+  await waitFor(() => expect(store.getSnapshot().settingsStatus).toBe("ready"));
+  rerender(panel());
+  expect(summary.getByText("Claude Code sign-in")).toBeTruthy();
+  expect(use.matches(":disabled")).toBe(false);
+});
+
+test("failed direct discovery keeps the unsaved Magpie gateway key", async () => {
+  const api = {
+    ...withMagpie(),
+    discover: vi.fn(async () => {
+      throw new ModelConnectionError("endpoint_unreachable");
+    }),
+  };
+  await showModels(api);
+  const picker = chooseMagpie();
+  fireEvent.click(picker.getByText("Gateway access key", { selector: "summary" }));
+  const gateway = picker.getByLabelText("Gateway access key") as HTMLInputElement;
+  fireEvent.change(gateway, { target: { value: "synthetic-gateway-key" } });
+  const direct = within(screen.getByRole("region", { name: "Direct connections" }));
+  fireEvent.click(direct.getByRole("button", { name: "Connect a local model" }));
+  fireEvent.click(direct.getByRole("button", { name: "Local server" }));
+  fireEvent.click(direct.getByRole("button", { name: "List models" }));
+  await direct.findByRole("alert");
+  expect(gateway.value).toBe("synthetic-gateway-key");
+  expect(api.discover).toHaveBeenCalledWith(
+    expect.objectContaining({ api_key: "" }),
+    expect.any(AbortSignal),
+  );
+});
+
+test("a failed listing explains the unavailable default and can be reloaded there", async () => {
+  const api = { ...withMagpie(), list: vi.fn(async () => saved) };
+  api.list.mockRejectedValueOnce(new ModelConnectionError("unavailable"));
+  await showModels(api, settingsFixture({ "chat.default_model": saved.connections[0]?.model_ref }));
+  const summary = within(screen.getByRole("region", { name: "Current default" }));
+  expect(summary.getByRole("alert")).toBeTruthy();
+  expect(summary.getByText("Unavailable saved connection")).toBeTruthy();
+  fireEvent.click(summary.getByRole("button", { name: "Reload connections" }));
+  await summary.findByText("My local model");
+  expect(summary.queryByRole("alert")).toBeNull();
+  expect(api.save).not.toHaveBeenCalled();
+});
+
+test("a direct connection error stays visible in its card after the form closes", async () => {
+  const api = {
+    ...withMagpie(),
+    discover: vi.fn(async () => {
+      throw new ModelConnectionError("endpoint_unreachable");
+    }),
+  };
+  await showModels(api);
+  fireEvent.click(screen.getByRole("button", { name: "Connect a local model" }));
+  fireEvent.click(screen.getByRole("button", { name: "Local server" }));
+  fireEvent.click(screen.getByRole("button", { name: "List models" }));
+  const alert = await screen.findByRole("alert");
+  const direct = screen.getByRole("region", { name: "Direct connections" });
+  fireEvent.click(within(direct).getByText("Add connection"));
+  expect(alert.closest("details")).toBeNull();
+  expect(within(direct).getByRole("alert")).toBe(alert);
+  fireEvent.click(within(direct).getByRole("button", { name: "Reload connections" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+test("a saved direct default remains visible with Add connection collapsed", async () => {
   const api = { ...withMagpie(), list: vi.fn(async () => saved) };
   const result = await showModels(
     api,
     settingsFixture({ "chat.default_model": saved.connections[0]?.model_ref }),
   );
-  const heading = screen.getByRole("heading", { name: "Chat models" });
-  expect(heading.querySelector("img")).toBeNull();
+  const heading = screen.getByRole("heading", { name: "Claude Code sign-in" });
+  expect(heading.querySelector('img[src$="/claude.svg"]')).toBeTruthy();
   expect(result.container.querySelector('img[src*="/brand/mark.png"]')).toBeNull();
-  const advanced = screen.getByText("Advanced — Direct connections").closest("details");
+  const advanced = screen.getByText("Add connection").closest("details");
   expect(advanced?.open).toBe(false);
   const current = result.container.querySelector(".llm-current");
   expect(current?.textContent).toContain("My local model");
@@ -223,7 +350,7 @@ test.each(["native", "__proto__", "<group>/Model:V1", `group/${"🧪".repeat(180
 test("an optional gateway key belongs only to Magpie discovery/save and clears after saving", async () => {
   const api = { ...withMagpie(), save: vi.fn(async () => magpieListing("example/model", true)) };
   await showModels(api);
-  expandAdvanced();
+  expandAddConnection();
   fireEvent.change(screen.getByLabelText("API key (optional for local servers)"), {
     target: { value: "other-key" },
   });
@@ -257,8 +384,8 @@ test("an existing managed Responses route is kept as Magpie and duplicate select
   existing.api_mode = "responses";
   const api = { ...withMagpie(), list: vi.fn(async () => listing) };
   const result = await showModels(api);
-  const row = result.container.querySelector(".llm-connection");
-  expect(row?.closest(".llm-advanced")).toBeNull();
+  const magpie = screen.getByRole("region", { name: "Magpie routing and providers" });
+  expect(magpie.querySelector(".llm-connection")).toBeTruthy();
   expect(
     screen.getByRole("button", { name: "Update gateway key: Magpie · example/model" }),
   ).toBeTruthy();
@@ -303,6 +430,16 @@ test.each(["read-only", "capacity", "loading"])(
       screen.getByRole("button", { name: "Choose a model or group" }).matches(":disabled"),
     ).toBe(true);
     expect(screen.getByRole("button", { name: "Open Magpie" }).matches(":disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Connect a local model" }).matches(":disabled")).toBe(
+      true,
+    );
+    expandAddConnection();
+    expect(screen.getByRole("button", { name: "Save connection" }).matches(":disabled")).toBe(true);
+    if (kind === "capacity") {
+      for (const name of ["Magpie routing and providers", "Direct connections"]) {
+        expect(within(screen.getByRole("region", { name })).getByText(/up to 8/)).toBeTruthy();
+      }
+    }
     expect(api.discover).not.toHaveBeenCalled();
     expect(api.save).not.toHaveBeenCalled();
   },
@@ -336,7 +473,9 @@ test.each(["empty", "unavailable", "stale_revision"])(
         await picker.findByLabelText("Magpie model or routing group");
         fireEvent.click(picker.getByRole("button", { name: "Add model to VIKI" }));
       }
-      await screen.findByRole("alert");
+      const magpie = within(screen.getByRole("region", { name: "Magpie routing and providers" }));
+      await magpie.findByRole("alert");
+      expect(magpie.getByRole("button", { name: "Reload connections" })).toBeTruthy();
       expect((picker.getByLabelText("Gateway access key") as HTMLInputElement).value).toBe("");
       expect(screen.getByRole("alert").textContent).toContain(
         outcome === "stale_revision" ? "Settings changed" : "Couldn't complete",
@@ -371,7 +510,7 @@ test("Magpie opens on request and its model picker does not reuse the direct con
   const open = await screen.findByRole("button", { name: "Open Magpie" });
   await waitFor(() => expect(open.matches(":disabled")).toBe(false));
   expect(magpie.open).not.toHaveBeenCalled();
-  expandAdvanced();
+  expandAddConnection();
   fireEvent.change(screen.getByLabelText("API key (optional for local servers)"), {
     target: { value: "synthetic-other-provider-key" },
   });
@@ -455,7 +594,7 @@ test("Magpie cannot replace the draft while another endpoint's model discovery i
   );
   const connect = await screen.findByRole("button", { name: "Choose a model or group" });
   await waitFor(() => expect(connect.matches(":disabled")).toBe(false));
-  expandAdvanced();
+  expandAddConnection();
   fireEvent.click(screen.getByRole("button", { name: "Local server" }));
   fireEvent.click(screen.getByRole("button", { name: "List models" }));
   expect(connect.matches(":disabled")).toBe(true);
@@ -484,7 +623,7 @@ test("opening setup makes no provider test; saving clears the key and choosing a
     </ModelConnectionsContext.Provider>,
   );
   await screen.findByText("Add connection");
-  expandAdvanced();
+  expandAddConnection();
   await waitFor(() =>
     expect(screen.getByLabelText("Connection name").matches(":disabled")).toBe(false),
   );
@@ -605,7 +744,6 @@ test.each([null, "stale_revision", "authentication_failed"])(
       </ModelConnectionsContext.Provider>,
     );
     await screen.findByText("My local model");
-    expandAdvanced();
     fireEvent.click(screen.getByRole("button", { name: "Update API key: My local model" }));
     const input = screen.getByLabelText("New API key: My local model") as HTMLInputElement;
     expect(input.type).toBe("password");
@@ -660,7 +798,6 @@ test("leaving an unfinished key renewal aborts it and does not report a complete
   );
   const first = render(panel());
   await screen.findByText("My local model");
-  expandAdvanced();
   fireEvent.click(screen.getByRole("button", { name: "Update API key: My local model" }));
   fireEvent.change(screen.getByLabelText("New API key: My local model"), {
     target: { value: "synthetic-replacement-key" },
@@ -684,8 +821,10 @@ test("a direct connection activates its agent and model in the same save", async
     effective: { ...settings.effective, "chat.default_agent": "codex" },
   });
   expect(container.querySelector(".llm-current")?.textContent).toContain("Codex");
+  expect(container.querySelector(".llm-current")?.textContent).toContain(
+    "Choosing a default here switches new chats to Claude Code.",
+  );
   expect(container.querySelector(".llm-current")?.textContent).not.toContain("My local model");
-  expandAdvanced();
   fireEvent.click(screen.getByRole("button", { name: "Use for new chats" }));
   await waitFor(() =>
     expect(
@@ -734,7 +873,7 @@ test.each(["manual", "preset"])(
   async (method) => {
     const api = fakeApi();
     await showModels(api);
-    expandAdvanced();
+    expandAddConnection();
     fireEvent.click(screen.getByRole("button", { name: "Cloud or custom API" }));
     const key = screen.getByLabelText("API key (optional for local servers)") as HTMLInputElement;
     const model = screen.getByLabelText("Model ID") as HTMLInputElement;

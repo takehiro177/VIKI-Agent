@@ -1,20 +1,12 @@
 import { useEffect, useState } from "react";
-import type {
-  CodexLimits,
-  CodexProviderApi,
-  CodexWindow,
-} from "../../clients/app/codexProviderApi";
+import type { CodexProviderApi, CodexWindow } from "../../clients/app/codexProviderApi";
 import { UsageWindows } from "./PlanLimitMeter";
-
-function planWindow(value: CodexWindow | null) {
-  return value && { utilization: value.used_percent / 100, resets_at: value.resets_at };
-}
 
 const REFRESH_MS = 60_000;
 
 /** A visible Codex chat refreshes its account-wide reading after each reply and on focus. */
 export function CodexLimitMeter({ api }: { api: CodexProviderApi }) {
-  const [limit, setLimit] = useState<CodexLimits | null>(null);
+  const [weekly, setWeekly] = useState<CodexWindow | null>(null);
   useEffect(() => {
     let request: AbortController | null = null;
     function check() {
@@ -22,11 +14,11 @@ export function CodexLimitMeter({ api }: { api: CodexProviderApi }) {
       const controller = new AbortController();
       request = controller;
       // A different window may have started a new sign-in.
-      setLimit(null);
+      setWeekly(null);
       void api.limits(controller.signal).then(
         (value) => {
           request = null;
-          if (!controller.signal.aborted) setLimit(value);
+          if (!controller.signal.aborted) setWeekly(value.weekly_limit);
         },
         () => {
           request = null;
@@ -46,11 +38,10 @@ export function CodexLimitMeter({ api }: { api: CodexProviderApi }) {
   }, [api]);
 
   return (
-    limit && (
+    weekly && (
       <UsageWindows
         agent="codex"
-        five={planWindow(limit.five_hour_limit)}
-        week={planWindow(limit.weekly_limit)}
+        week={{ utilization: weekly.used_percent / 100, resets_at: weekly.resets_at }}
       />
     )
   );

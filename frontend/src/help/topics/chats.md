@@ -8,7 +8,9 @@ Select **New session** at the top of the left sidebar, or press `Alt`+`N` (also 
 
 Before sending your first message, choose **Claude Code** or **Codex** beside the message box. Open the model menu to choose a model and effort level. With more than one Claude account, use **Claude account for this chat** to pick one for a Claude Code chat.
 
-Use either agent in a vault, a trusted project or worktree, or without a folder. Both agents can use the folders you shared with the chat. Bots and routines use Claude Code.
+Use either agent in a vault, a trusted project or worktree, or without a folder. Both agents can use the folders you shared with the chat. For Bot chats, choose an agent in **Settings › Bots**. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
+
+If you have a trusted project, **Work in** lets you choose where the chat starts. Pick a project to create a new worktree on your first **Send**. From a chat in a single project, **New session** selects that project by default. Choose your vault instead to stay in the vault without creating a worktree.
 
 The controls move below the message box when space is tight. After closing the last tab, send a message to start a separate chat or reopen the original from the sidebar.
 
@@ -20,11 +22,11 @@ Select a conversation in the sidebar to resume it with its agent and history. To
 
 Choose the new agent's model and effort before sending the follow-up. A continuation keeps the same trusted folders and permission mode. If a folder has changed, VIKI checks the new selection before sending.
 
-If Codex takes more than five seconds to return chat titles, the sidebar lists those conversations as **Codex chat**. You can still select one to open it.
+The sidebar uses the thread name or preview from Codex. If neither is available, VIKI can show the last title it received or the start of your first message. You can still open a conversation listed as **Codex chat**.
 
 Select **MCP** on the chat bar or **MCP settings** in **Connectors** to open **MCP servers**. You can check setup before sending a message. After the agent starts, search by server or tool name and expand a connected server to inspect its tools. Claude Code offers switches for the current folder. Codex reads the active thread and uses VIKI Agent's separate Codex profile for setup.
 
-In **Work**, check **Branch**, **Changes** and **Pull request** for the current project. In a vault chat, **Project and checkout** lets you inspect available shared projects and worktrees when you have more than one choice. Selecting a checkout here leaves the chat's folder and permissions unchanged.
+Open **Work** to check the branch, changes and pull request for this chat's ready worktree or main checkout. If the chat has no linked checkout, **Work** says so. Open **Overview** to browse branches or vault changes. In a vault chat with several choices, use **Project and checkout** there to inspect a shared checkout without changing the chat's folder or permissions.
 
 ## Send, steer and stop
 
@@ -40,22 +42,22 @@ Choose the plus button, drop a file or paste it. Select **Insert into message** 
 
 ## Review changes and check usage
 
-Choose the chat's permission mode in the header, even before you send the first message. If you switch agents while drafting, the mode you chose stays with your draft. Both agents start from **Settings** › **Chat** › **Default mode** in a writable folder. Choose **Manual** to review edits, **Accept edits** to allow edits in approved folders, **Auto** to let the agent handle routine actions or **Plan** to keep files unchanged. VIKI remembers the mode for this chat. When a permission card appears, check the path and proposed text, then choose **Allow once** or **Deny**.
+Choose permissions in the header before your first message or between turns. Each agent keeps its own choice when you switch while drafting. VIKI remembers the setting for this chat. In **Settings** › **Chat**, set **Claude Code permissions** and **Codex permissions** separately.
+
+Claude Code offers **Manual**, **Accept edits**, **Auto** and **Plan**. Codex chats default to **Full access**, including in protected and read-only vaults. Codex can use your account's files and network without asking. Choose **Ask for approval** to review requests for extra access or **Approve for me** to let Codex review them. Both allow edits in the working folder and shared projects. New Codex Bot chats start with **Full access** even if you change the default for ordinary chats.
 
 Codex shows **Thinking** during a reasoning step and keeps an expandable **Thought** when Codex supplies a summary. Its tool rows identify reads, file listings, and searches when Codex recognizes the command. Expand a finished row to see the command and available output, the changed paths and diff, or the MCP result.
 
 If VIKI cannot confirm the first mode, choose it again in the header before sending.
-
-**Vault read-only** means Codex has no permission to change this protected vault. Choose **Manual**, **Accept edits** or **Auto** in the mode menu to authorize that mode for this vault and shared projects. A saved default alone leaves the vault read-only. **Stop vault edits** revokes access and stops a running turn. Changes to separately shared projects can still be reviewed individually. **Plan** disables all edits.
 
 To use an existing Claude Code skill in a Codex vault chat, open **Connectors** and expand
 **Vault skills by path**. Choose **Use by path** to add the file's path to your draft.
 Check the message before sending. This leaves the file and Codex's native skill list unchanged.
 Only skills in this vault appear here. Personal skills and project chats are excluded.
 
-To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, review the save, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
+To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 
-In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. In Codex, select the ring to open **Context**. Claude Code also reports a breakdown of token use. The status bar shows the five-hour and weekly percentages used and the local reset times that each agent reports.
+In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. In Codex, select the ring to open **Context**. Claude Code also reports a breakdown of token use. The status bar shows weekly usage for Codex and five-hour and weekly usage for Claude Code, with local reset times when available.
 
 ## Reply actions
 

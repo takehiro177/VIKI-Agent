@@ -1024,50 +1024,295 @@ test("AC-4: Also in makes the worktree in every ticked project and opens one cha
   );
 });
 
-test.each([
-  { provider: "codex", host: false },
-  { provider: "codex", host: true },
-  { provider: "claude", host: false },
-] as const)(
-  "Also in keeps the $provider default and sends once to the recorded projects (host review $host)",
-  async ({ provider, host }) => {
-    const { startTask, overrides, extra } = alsoInProjects();
-    const shell = shellApi({
-      extra,
-      effective: {
-        "chat.default_agent": provider,
-        "chat.codex_model": "gpt-project",
-        "chat.codex_effort": "high",
+function projectDraft(
+  provider: "codex" | "claude",
+  overrides: Partial<RootsApi>,
+  extra: WorkspaceJson[] = [],
+  appProps: Partial<AppProps> = {},
+) {
+  const shell = shellApi({
+    extra,
+    effective: {
+      "chat.default_agent": provider,
+      "chat.codex_model": "gpt-project",
+      "chat.codex_effort": "high",
+    },
+  });
+  shell.data.capabilities.features = { codex: true };
+  const durable = fakeDurable();
+  const app = mount(
+    {
+      shell,
+      durable,
+      ...appProps,
+      organization: organization(),
+      codexProviderApi: {
+        status: async () => ({
+          state: "ready",
+          login_pending: false,
+          models: [
+            {
+              value: "gpt-project",
+              label: "Project",
+              description: "",
+              reasoning_efforts: ["high"],
+              default_reasoning_effort: "high",
+              is_default: true,
+            },
+          ],
+        }),
+        limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+        startLogin: vi.fn(),
+        cancelLogin: vi.fn(),
       },
-    });
-    shell.data.capabilities.features = { codex: true };
-    const durable = fakeDurable();
-    const { socket, roots } = mount(
-      {
-        shell,
-        durable,
-        codexProviderApi: {
-          status: async () => ({
-            state: "ready",
-            login_pending: false,
-            models: [
-              {
-                value: "gpt-project",
-                label: "Project",
-                description: "",
-                reasoning_efforts: ["high"],
-                default_reasoning_effort: "high",
-                is_default: true,
-              },
-            ],
-          }),
-          limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
-          startLogin: vi.fn(),
-          cancelLogin: vi.fn(),
-        },
-      },
-      { overrides },
+    },
+    { overrides },
+  );
+  return { ...app, durable };
+}
+
+function singleProject() {
+  const startTask = vi.fn<NonNullable<RootsApi["startTask"]>>(async ({ session_id, name }) => ({
+    root: { session_id, workspace_id: CODE_ID, worktree_id: NEW_ID },
+    worktrees: [{ ...worktree, worktree_id: NEW_ID, name, branch: `viki/${name}`, card: null }],
+  }));
+  return startTask;
+}
+
+async function draftMessage(message: string) {
+  const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+  fireEvent.change(box, { target: { value: message } });
+  await settled();
+  return box;
+}
+
+test.each(["codex", "claude"] as const)(
+  "New session from a project starts %s in its own worktree on first send",
+  async (provider) => {
+    const startTask = singleProject();
+    const { socket, durable } = projectDraft(provider, { startTask });
+    await settled();
+    await openChat(TREE_SESSION);
+    await click(screen.getByText("New session"));
+    const place = screen.getByRole<HTMLSelectElement>("combobox", { name: "Work in" });
+    expect(place.value).toBe(CODE_ID);
+    expect(place.selectedOptions[0]?.text).toContain("New worktree");
+    await draftMessage("Fix sign-in without exposing this text");
+    expect(startTask).not.toHaveBeenCalled();
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submissions).toHaveLength(1));
+    expect(startTask).toHaveBeenCalledTimes(1);
+    const request = startTask.mock.calls[0]?.[0];
+    expect(request?.folders).toMatchObject([{ workspace_id: CODE_ID, root_physical_id: "12:34" }]);
+    expect(request?.name).toMatch(/^chat-[a-f0-9]+$/);
+    expect(request?.purpose).toBeUndefined();
+    const opens = socket.sent.filter(
+      (item) => item.type === "session.open" && item.session_id !== TREE_SESSION,
     );
+    expect(opens).toHaveLength(1);
+    expect(opens[0]?.provider ?? "claude").toBe(provider);
+    expect(opens[0]?.session_id).toBe(request?.session_id);
+    expect([...durable.commands.values()]).toMatchObject([{ session_id: request?.session_id }]);
+    expect(screen.queryByRole("combobox", { name: "Work in" })).toBeNull();
+  },
+);
+
+test("a project choice alone keeps the landing draft when opening another chat", async () => {
+  const startTask = singleProject();
+  projectDraft("codex", { startTask });
+  await settled();
+  fireEvent.change(screen.getByRole("combobox", { name: "Work in" }), {
+    target: { value: CODE_ID },
+  });
+  await settled();
+  await openChat(TREE_SESSION);
+  await click(screen.getByRole("tab", { name: /^Draft 1/ }));
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Work in" }).value).toBe(CODE_ID);
+  expect(startTask).not.toHaveBeenCalled();
+});
+
+test("a lost worktree response locks the location until the matching root is recovered", async () => {
+  const startTask = singleProject().mockRejectedValueOnce(new Error("connection lost"));
+  const { socket, durable, roots } = projectDraft("codex", { startTask });
+  await settled();
+  const place = screen.getByRole<HTMLSelectElement>("combobox", { name: "Work in" });
+  fireEvent.change(place, { target: { value: CODE_ID } });
+  await draftMessage("Recover the task");
+  await click(screen.getByRole("button", { name: "Send" }));
+  expect(place.disabled).toBe(true);
+  expect(socket.sent.some((item) => item.type === "session.open")).toBe(false);
+  const request = startTask.mock.calls[0]?.[0];
+  if (!request) throw new Error("Missing worktree request");
+  roots.rows.push({ session_id: request.session_id, workspace_id: CODE_ID, worktree_id: NEW_ID });
+  roots.worktrees = async () => ({
+    worktrees: [{ ...worktree, worktree_id: NEW_ID, name: request.name }],
+    truncated: false,
+  });
+  await click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(durable.submissions).toHaveLength(1));
+  expect(startTask).toHaveBeenCalledTimes(1);
+  expect([...durable.commands.values()]).toMatchObject([{ session_id: request.session_id }]);
+});
+
+function pendingProject() {
+  const startTask = singleProject();
+  const make = startTask.getMockImplementation();
+  if (!make) throw new Error("No worktree setup");
+  let finish = () => {};
+  startTask.mockImplementationOnce(async (request) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return make(request);
+  });
+  return { startTask, finish: () => finish() };
+}
+
+test("worktree creation that finishes after a tab switch cannot send or move focus", async () => {
+  const { startTask, finish } = pendingProject();
+  const { socket, durable } = projectDraft("codex", { startTask });
+  await settled();
+  await click(screen.getByText("New session"));
+  fireEvent.change(screen.getByRole("combobox", { name: "Work in" }), {
+    target: { value: CODE_ID },
+  });
+  await draftMessage("Keep this pending");
+  await click(screen.getByRole("button", { name: "Send" }));
+  await click(screen.getByText("New session"));
+  await act(async () => finish());
+  await settled();
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+  expect(durable.submissions).toHaveLength(0);
+  expect(socket.sent.some((item) => item.type === "session.open")).toBe(false);
+  await click(screen.getByRole("tab", { name: /^Draft 1 app › chat-/ }));
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("Keep this pending");
+  await click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(durable.submissions).toHaveLength(1));
+  expect(startTask).toHaveBeenCalledTimes(1);
+});
+
+test("Work ignores another chat's activity even when both use the same worktree", async () => {
+  const { socket } = mount(
+    {},
+    {
+      overrides: {
+        roots: async () => ({
+          roots: [
+            ...SEEDED,
+            { session_id: VAULT_SESSION, workspace_id: CODE_ID, worktree_id: WORKTREE_ID },
+          ],
+          truncated: false,
+        }),
+      },
+    },
+  );
+  await settled();
+  await openChat(VAULT_SESSION);
+  runLive(socket, VAULT_SESSION);
+  await settled();
+  await openChat(TREE_SESSION);
+  const work = await railTab("Work");
+  expect(within(work).getByText("Idle")).toBeTruthy();
+  await click(within(work).getByRole("button", { name: "Open chat" }));
+  expect(within(work).queryByText("Working")).toBeNull();
+  const overview = await railTab("Overview");
+  expect(within(overview).getAllByText("Working").length).toBeGreaterThan(0);
+});
+
+async function claudeProjectDraft(startTask: ReturnType<typeof singleProject>) {
+  const save = vi.fn(async () => ({ model: "sonnet", effort: "max" }));
+  const { socket, durable } = projectDraft("claude", { startTask }, [], {
+    profileLaunchApi: {
+      ...profileLaunchApi,
+      models: async () => ({
+        provider: "claude",
+        adapter_version: "viki-claude-1",
+        native_version: "2.1.281",
+        observed_at: null,
+        catalog_key: null,
+        status: "supported",
+        models: MODELS,
+      }),
+    },
+    sessionPrefsApi: { get: async () => ({ model: null, effort: "high" }), save },
+  });
+  await settled();
+  fireEvent.change(screen.getByRole("combobox", { name: "Work in" }), {
+    target: { value: CODE_ID },
+  });
+  return { socket, durable, save };
+}
+
+test("changing a Claude pick while creating a worktree requires an explicit resend", async () => {
+  const { startTask, finish } = pendingProject();
+  const { socket, durable, save } = await claudeProjectDraft(startTask);
+  const box = await draftMessage("Keep the selected account");
+  await click(screen.getByRole("button", { name: "Send" }));
+  expect(startTask).toHaveBeenCalledTimes(1);
+  await click(document.querySelector(".model-chip") as HTMLElement);
+  await click(within(screen.getByRole("menu")).getByText("max"));
+  await act(async () => finish());
+  await settled();
+  expect(save).not.toHaveBeenCalled();
+  expect(socket.sent.some((frame) => frame.type === "session.open")).toBe(false);
+  expect(durable.submissions).toHaveLength(0);
+  expect(box.value).toBe("Keep the selected account");
+  expect(screen.getByRole("alert").textContent).toContain("Claude Code settings changed");
+  await click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(durable.submissions).toHaveLength(1));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(startTask).toHaveBeenCalledTimes(1);
+});
+
+test("a refused worktree leaves Claude picks unsaved and the same draft can start with Codex", async () => {
+  const startTask = singleProject().mockRejectedValueOnce(new RootsApiError("worktree_limit"));
+  const { socket, durable, save } = await claudeProjectDraft(startTask);
+  await draftMessage("Keep the same project");
+  await click(document.querySelector(".model-chip") as HTMLElement);
+  await click(within(screen.getByRole("menu")).getByText("max"));
+  expect(document.querySelector(".model-chip")?.textContent).toContain("max");
+  await click(screen.getByRole("button", { name: "Send" }));
+  expect(startTask).toHaveBeenCalledTimes(1);
+  expect(save).not.toHaveBeenCalled();
+  expect(socket.sent.some((frame) => frame.type === "session.open")).toBe(false);
+
+  await click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  await click(screen.getByRole("menuitemradio", { name: "Codex" }));
+  await click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(durable.submissions).toHaveLength(1));
+  expect(startTask).toHaveBeenCalledTimes(2);
+  expect(startTask.mock.calls[1]?.[0]).toEqual(startTask.mock.calls[0]?.[0]);
+  expect(save).not.toHaveBeenCalled();
+  expect(socket.sent.filter((frame) => frame.type === "session.open")).toEqual([
+    expect.objectContaining({
+      provider: "codex",
+      session_id: startTask.mock.calls[0]?.[0].session_id,
+    }),
+  ]);
+});
+
+test("a refused project start keeps the draft and does not launch Codex in the vault", async () => {
+  const startTask = singleProject().mockRejectedValueOnce(new RootsApiError("worktree_limit"));
+  const { socket, durable } = projectDraft("codex", { startTask });
+  await settled();
+  const place = screen.getByRole<HTMLSelectElement>("combobox", { name: "Work in" });
+  expect(place.value).toBe("");
+  fireEvent.change(place, { target: { value: CODE_ID } });
+  const box = await draftMessage("Preserve this draft");
+  await click(screen.getByRole("button", { name: "Send" }));
+  expect(startTask).toHaveBeenCalledTimes(1);
+  expect(socket.sent.some((item) => item.type === "session.open")).toBe(false);
+  expect(durable.submissions).toHaveLength(0);
+  expect(box.value).toBe("Preserve this draft");
+  expect(place.value).toBe(CODE_ID);
+  expect(screen.getByRole("alert").textContent).toMatch(/worktree/i);
+});
+
+test.each(["codex", "claude"] as const)(
+  "Also in keeps the %s default and sends once to the recorded projects",
+  async (provider) => {
+    const { startTask, overrides, extra } = alsoInProjects();
+    const { socket, roots, durable } = projectDraft(provider, overrides, extra);
     await createAlsoIn();
     expect(startTask).toHaveBeenCalledTimes(1);
     const id = startTask.mock.calls[0]?.[0].session_id;
@@ -1082,44 +1327,17 @@ test.each([
     expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
       "Add search everywhere.",
     );
-    if (host) {
-      const sync = socket.synchronize.bind(socket);
-      vi.spyOn(socket, "synchronize").mockImplementation((sessionId) => {
-        sync(sessionId);
-        socket.receive({
-          v: 2,
-          type: "session.synced",
-          session_id: sessionId,
-          generation: GENERATION,
-          request_id: "",
-          seq: 0,
-          data: { provider: "codex", mode: "default", host_access: { root: null } },
-        });
-      });
-      await click(screen.getByRole("button", { name: /^Mode: Manual/ }));
-      const toggle = screen.getByRole("menuitemcheckbox", { name: "Ask for host access" });
-      expect(toggle.getAttribute("aria-disabled")).toBeNull();
-      await click(toggle);
-      expect(socket.sent.filter((item) => item.type === "session.set_host_access")).toMatchObject([
-        { session_id: id, generation: GENERATION, allow: true },
-      ]);
-      act(() =>
-        socket.receive(frame(String(id), 1, "session.codex_host_access", { root: worktree.path })),
-      );
-      expect(screen.getByRole("button", { name: /^Mode: Manual.*Host approval/ }).title).toBe(
-        worktree.path,
-      );
-      expect(durable.submissions).toHaveLength(0);
-    }
+    expect(
+      screen.getByRole("button", {
+        name: provider === "codex" ? /^Mode: Full access/ : /^Mode: Manual/,
+      }),
+    ).toBeTruthy();
     await click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(durable.submissions).toHaveLength(1));
     const opens = socket.sent.filter((frame) => frame.type === "session.open");
     expect(opens).toHaveLength(1);
     expect(opens[0]?.session_id).toBe(id);
     expect(opens[0]?.provider ?? "claude").toBe(provider);
-    expect(socket.sent.filter((item) => item.type === "session.set_host_access")).toHaveLength(
-      host ? 1 : 0,
-    );
     if (provider === "codex") {
       expect(opens[0]).toMatchObject({ expected_model: "gpt-project", expected_effort: "high" });
     }
@@ -1202,9 +1420,11 @@ test("a vault chat that made a worktree shows it in Work, holds its project in F
   const work = await railTab("Work");
   const slot = within(work).getByRole("region", { name: "fix-login" });
   expect(within(slot).getByText("viki/fix-login from aaaaaaaaaaaa")).toBeTruthy();
-  // The vault chat keeps its vault slots beside the worktree it made.
-  await waitFor(() => expect(work.querySelector('[data-tile="knowledge"]')).toBeTruthy());
-  expect(within(work).getByText("3 uncommitted")).toBeTruthy();
+  expect(work.querySelector(".tile")).toBeNull();
+  expect(within(work).queryByText("3 uncommitted")).toBeNull();
+  const overview = await railTab("Overview");
+  await waitFor(() => expect(overview.querySelector('[data-tile="knowledge"]')).toBeTruthy());
+  expect(within(overview).getByText("3 uncommitted")).toBeTruthy();
 
   const files = await railTab("Files");
   const project = within(files).getByRole("button", { name: "Project" });

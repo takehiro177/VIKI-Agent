@@ -73,6 +73,28 @@
   border-radius: 6px;
 }
 
+.wtable-history {
+  display: grid;
+  gap: 8px;
+}
+
+.wtable-history h3 {
+  margin: 0;
+  font-size: inherit;
+}
+
+.wtable-branch {
+  min-width: 0;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.wtable-archive .chip {
+  white-space: normal;
+  min-height: 20px;
+  height: auto;
+}
+
 .wtable-archives {
   list-style: none;
   margin: 0;

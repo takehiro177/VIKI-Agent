@@ -61,7 +61,7 @@ export interface SessionRootJson {
    * `additional_workspace_ids`. Present only beside a `worktree_id`. */
   readonly additional_worktree_ids?: readonly string[];
 }
-/** One project of an Also in start, with the admission its worktree is made under. */
+/** One project of a task, with the admission its worktree is made under. */
 export interface TaskFolderJson {
   workspace_id: string;
   policy_revision: number;
@@ -73,6 +73,8 @@ export interface BotCopyJson {
   bot_name: string | null;
   title: string | null;
   released: boolean;
+  /** Sessions that reach a bound task copy, scoped to its Bot's vault. */
+  tasks?: { vault_id: string; session_ids: string[] };
 }
 export interface WorktreeJson {
   worktree_id: string;
@@ -104,6 +106,7 @@ export interface RemovalJson {
   changes: number | null;
 }
 export interface ArchiveJson {
+  branch?: string;
   worktree_id: string;
   oid: string;
   archived_at: string;
@@ -117,7 +120,7 @@ export interface DecisionJson {
   bytes: number | null;
 }
 /** The server's typed code, or "unavailable" when the answer carries none. `workspaceId` is the
- * project a refused Also in start names, else null. */
+ * project a refused task start names, else null. */
 export class RootsApiError extends Error {
   constructor(
     readonly code: string,
@@ -130,7 +133,7 @@ export interface RootsApi {
   roots(signal?: AbortSignal): Promise<{ roots: SessionRootJson[]; truncated: boolean }>;
   record(root: SessionRootJson, signal?: AbortSignal): Promise<SessionRootJson>;
   copyForContinuation?(sessionId: string, sourceId: string): Promise<SessionRootJson>;
-  /** Also in: a worktree named `name` on `viki/<name>` in each of 2 to 8 projects, all or none,
+  /** A worktree named `name` on `viki/<name>` in each of 1 to 8 projects, all or none,
    * recorded as one session's root. The worktrees come back in folder order. Optional so older
    * fakes stay valid: without it New worktree offers no Also in. */
   startTask?(
@@ -292,11 +295,28 @@ function parseBotCopy(value: unknown): BotCopyJson {
     typeof row.released !== "boolean"
   )
     throw unavailable();
+  let tasks: BotCopyJson["tasks"];
+  if (row.tasks !== undefined) {
+    const link = record(row.tasks);
+    if (
+      row.kind !== "task" ||
+      row.released ||
+      !link ||
+      !uuid(link.vault_id) ||
+      !Array.isArray(link.session_ids) ||
+      link.session_ids.length > 4097 ||
+      !link.session_ids.every(uuid) ||
+      new Set(link.session_ids).size !== link.session_ids.length
+    )
+      throw unavailable();
+    tasks = { vault_id: link.vault_id, session_ids: link.session_ids };
+  }
   return {
     kind: row.kind,
     bot_name: row.bot_name as string | null,
     title: row.title as string | null,
     released: row.released,
+    ...(tasks ? { tasks } : {}),
   };
 }
 
@@ -307,10 +327,16 @@ function parseArchive(value: unknown): ArchiveJson {
     !uuid(row.worktree_id) ||
     !str(row.oid) ||
     !OID.test(row.oid) ||
-    !str(row.archived_at)
+    !str(row.archived_at) ||
+    (row.branch !== undefined && !str(row.branch))
   )
     throw unavailable();
-  return { worktree_id: row.worktree_id, oid: row.oid, archived_at: row.archived_at };
+  return {
+    worktree_id: row.worktree_id,
+    oid: row.oid,
+    archived_at: row.archived_at,
+    ...(row.branch === undefined ? {} : { branch: row.branch }),
+  };
 }
 
 export function parseDecision(value: unknown): DecisionJson {
@@ -456,7 +482,7 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
       }));
       if (
         !uuid(body.session_id) ||
-        folders.length < 2 ||
+        folders.length < 1 ||
         folders.length > 8 ||
         folders.some((folder) => !uuid(folder.workspace_id)) ||
         new Set(folders.map((folder) => folder.workspace_id)).size !== folders.length
@@ -475,16 +501,26 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
         signal,
       );
       const root = parseRoot(answer.root);
-      if (!Array.isArray(answer.worktrees)) throw unavailable();
+      if (
+        root.session_id !== body.session_id ||
+        root.worktree_id === null ||
+        !Array.isArray(answer.worktrees) ||
+        answer.worktrees.length !== folders.length
+      )
+        throw unavailable();
       const worktrees = answer.worktrees.map(parseWorktree);
       // The answer is the task asked for: the same session, folders and worktrees, in order.
       const trees = [root.worktree_id, ...(root.additional_worktree_ids ?? [])];
-      const asked = folders.map((folder) => folder.workspace_id);
+      const projects = [root.workspace_id, ...(root.additional_workspace_ids ?? [])];
       if (
-        root.session_id !== body.session_id ||
-        [root.workspace_id, ...(root.additional_workspace_ids ?? [])].join() !== asked.join() ||
-        worktrees.map((row) => row.worktree_id).join() !== trees.join() ||
-        worktrees.some((row, index) => row.workspace_id !== asked[index])
+        projects.length !== folders.length ||
+        worktrees.some(
+          (row, index) =>
+            row.state !== "ready" ||
+            row.worktree_id !== trees[index] ||
+            row.workspace_id !== projects[index] ||
+            row.workspace_id !== folders[index]?.workspace_id,
+        )
       )
         throw unavailable();
       return { root, worktrees };

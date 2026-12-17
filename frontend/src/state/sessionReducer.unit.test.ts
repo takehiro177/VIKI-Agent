@@ -1132,15 +1132,15 @@ test("Codex history keeps the same steer boundaries as the running chat", () => 
   ]);
 });
 
-test("unavailable Codex note tools do not overwrite a saved mode", () => {
-  const view = run([{ type: "session.started", data: { provider: "codex", mode: "read-only" } }], {
+test("a Codex mode change retires the previous process details", () => {
+  const view = run([{ type: "session.started", data: { provider: "codex", mode: "ask" } }], {
     ...emptyView(SID),
     provider: "codex",
-    mode: "auto",
+    mode: "auto_review",
   });
-  expect(view.mode).toBe("auto");
-  expect(view.info?.mode).toBe("read-only");
-  const manual = run([{ type: "status", data: { mode: "default" } }], view);
-  expect(manual.mode).toBe("default");
-  expect(manual.info).toBeNull();
+  expect(view.mode).toBe("ask");
+  expect(view.info?.mode).toBe("ask");
+  const changed = run([{ type: "status", data: { mode: "full_access" } }], view);
+  expect(changed.mode).toBe("full_access");
+  expect(changed.info).toBeNull();
 });

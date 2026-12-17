@@ -9,8 +9,10 @@ test("the tab row's parent is a size container, so the tabs follow the sidebar's
   expect(ruleIn(railCss, ".right-rail-workspace")).toMatch(/container-type:\s*inline-size/);
 });
 
-test("the icons stay visible when labels no longer fit", () => {
-  const block = tabsCss.slice(tabsCss.indexOf("@container (max-width: 345px)"));
+test("all five icons stay visible when the sidebar cannot fit their labels", () => {
+  const breakpoint = tabsCss.indexOf("@container (max-width: 445px)");
+  expect(breakpoint).toBeGreaterThanOrEqual(0);
+  const block = tabsCss.slice(breakpoint);
   expect(block).toMatch(/\.rail-tab-label\s*\{[^}]*display:\s*none/);
 });
 

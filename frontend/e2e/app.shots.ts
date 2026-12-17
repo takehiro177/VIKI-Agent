@@ -15,7 +15,7 @@
  */
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, test } from "vitest";
-import { appUrl, launchEdge, send } from "./harness";
+import { appUrl, launchEdge, send, servedAppBundle } from "./harness";
 import { type Server, startServer } from "./server";
 
 const OUT = "C:\\tmp\\viki-shots";
@@ -69,15 +69,12 @@ let bundleChecked = false;
  */
 async function assertServedBundleIsCurrent(): Promise<void> {
   if (!current) throw new Error("no server is running");
-  const origin = current.origin;
-  const index = await (await fetch(`${origin}/`)).text();
-  const src = /src="([^"]+\.js)"/.exec(index)?.[1];
-  const bundle = src ? await (await fetch(`${origin}${src}`)).text() : "";
+  const { src, bundle } = await servedAppBundle(current.origin);
   // A class name literal survives minification whole (plain CSS, no class renaming): the
   // narrow-layout drawer this file's 400px shots depend on.
   if (!bundle.includes("rail-drawer-backdrop"))
     throw new Error(
-      `the served bundle (${src ?? "missing"}) predates the narrow layout — ` +
+      `the served bundle (${src}) predates the narrow layout — ` +
         "run `npm --prefix frontend run build` before this file, or run the full check",
     );
 }

@@ -372,6 +372,20 @@ test("save, command acceptance, and clear stay serial; intervening typing surviv
   });
 });
 
+test("typing while a sent chat reloads keeps the follow-up over an empty tombstone", async () => {
+  const firstRead = deferred<Draft>();
+  const api = fakeApi({ getDraft: vi.fn(() => firstRead.promise) });
+  const store = createEditorStore(api, { storage: null });
+  const opening = store.ensure(A);
+  await vi.waitFor(() => expect(api.getDraft).toHaveBeenCalled(), WAIT);
+  store.edit(A, "Continue");
+  firstRead.resolve(draft(A, 2, ""));
+  await opening;
+  await store.flush(A);
+  expect(api.saveDraft).toHaveBeenCalledWith(A, 2, "Continue");
+  expect(store.getSnapshot().editors[A]).toMatchObject({ text: "Continue", status: "saved" });
+});
+
 test("unchanged accepted text clears with a tombstone after POST", async () => {
   const saves: string[] = [];
   const api = fakeApi({

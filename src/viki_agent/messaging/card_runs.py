@@ -22,7 +22,7 @@ from typing import Any
 
 from viki_agent.automation.kanban import KANBAN_FOLDER, card_key
 from viki_agent.automation.routines import card_nameable
-from viki_agent.messaging.bot_episodes import owner_stopped
+from viki_agent.messaging import bot_episodes
 from viki_agent.profiles.service import ProfileError
 from viki_agent.profiles.service import _id as profile_id
 
@@ -416,7 +416,7 @@ def rows_for_bot(
         if (row["workspace_id"], key) in published:
             entry["auto_published"] = True
         result.append(entry)
-    stopped = owner_stopped(
+    stopped = bot_episodes.owner_stopped(
         connection,
         bot_id,
         {

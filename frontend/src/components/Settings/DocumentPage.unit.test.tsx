@@ -673,8 +673,8 @@ test("every button the page renders carries a btn variant class, or is a setting
 test("sectionsOf starts a new titled run at each start key, leaving the rest in the run before it", () => {
   expect(
     sectionsOf([
-      "chat.default_mode",
-      "chat.default_model",
+      "chat.claude_accounts",
+      "chat.other_sign_in",
       "voice.read_aloud_rate",
       "voice.read_aloud_voices",
       "voice.voicebox_profile",
@@ -683,7 +683,6 @@ test("sectionsOf starts a new titled run at each start key, leaving the rest in 
       "voice.model",
     ]),
   ).toEqual([
-    { title: "New chats", keys: ["chat.default_mode", "chat.default_model"] },
     { title: "Read aloud", keys: ["voice.read_aloud_rate", "voice.read_aloud_voices"] },
     { title: "Voicebox", keys: ["voice.voicebox_profile", "voice.voicebox_url"] },
     { title: "Voice input", keys: ["voice.dictation_language", "voice.model"] },
@@ -694,6 +693,77 @@ test("sectionsOf with no start among its keys (Privacy) is one untitled run", ()
   expect(sectionsOf(["privacy.hide_previews", "privacy.diagnostics_include_paths"])).toEqual([
     { title: null, keys: ["privacy.hide_previews", "privacy.diagnostics_include_paths"] },
   ]);
+});
+
+test("Chat separates each agent's settings from the shared choice, accounts and voice", () => {
+  const settings = withVoiceKeys();
+  renderPage("chat", {
+    settings: {
+      ...settings,
+      keys: {
+        ...settings.keys,
+        "chat.claude_accounts": {
+          scope: "app",
+          applies: "next_launch",
+          kind: "string",
+          allowed: null,
+          default: "[]",
+          personal: true,
+        },
+        "chat.other_sign_in": {
+          scope: "app",
+          applies: "now",
+          kind: "bool",
+          allowed: null,
+          default: true,
+          personal: false,
+        },
+      },
+    },
+  });
+  const keys = (group: HTMLElement) =>
+    Array.from(group.querySelectorAll("[data-setting-key]"), (row) =>
+      row.getAttribute("data-setting-key"),
+    );
+  const claude = screen.getByRole("region", { name: "Claude Code" });
+  const codex = screen.getByRole("region", { name: "Codex" });
+  expect(claude.querySelector('h3 img[src$="/claude.svg"]')).toBeTruthy();
+  expect(codex.querySelector('h3 img[src$="/codex.svg"]')).toBeTruthy();
+  expect(keys(claude)).toEqual(["chat.default_mode", "chat.default_model", "chat.default_effort"]);
+  expect(keys(codex)).toEqual(["chat.codex_mode", "chat.codex_model", "chat.codex_effort"]);
+  expect(screen.getByLabelText("Default chat agent").closest(".provider-pair")).toBeNull();
+  const accounts = screen.getByRole("region", { name: "Claude accounts" });
+  expect(keys(accounts)).toEqual(["chat.claude_accounts", "chat.other_sign_in"]);
+  expect(accounts.querySelector('h3 img[src$="/claude.svg"]')).toBeTruthy();
+  expect(screen.getByLabelText("Dictation language").closest(".provider-pair")).toBeNull();
+});
+
+test("Worker chats has its own Claude Code card and saves only the worker mode", async () => {
+  const settings = settingsFixture();
+  const { patch } = renderPage("chat", {
+    settings: {
+      ...settings,
+      keys: {
+        ...settings.keys,
+        "chat.worker_mode": {
+          scope: "app",
+          applies: "now",
+          kind: "enum",
+          allowed: ["off", "ask", "auto"],
+          default: "off",
+          personal: false,
+        },
+      },
+      effective: { ...settings.effective, "chat.worker_mode": "off" },
+    },
+  });
+  const select = screen.getByRole("combobox", { name: "Worker chats" });
+  const card = select.closest(".settings-card");
+  expect(card?.querySelector('h3 img[src$="/claude.svg"]')).toBeTruthy();
+  expect(card).toBe(screen.getByRole("region", { name: "Claude Code worker chats" }));
+  expect(card?.closest(".provider-pair")).toBeNull();
+  await act(async () => fireEvent.change(select, { target: { value: "ask" } }));
+  expect(patch).toHaveBeenCalledExactlyOnceWith({ "chat.worker_mode": "ask" });
 });
 
 test("Chat saves the default agent and clears stale effort when switching Codex models", async () => {
@@ -732,6 +802,17 @@ test("Chat saves the default agent and clears stale effort when switching Codex 
     fireEvent.change(select("Default chat agent"), { target: { value: "codex" } });
   });
   expect(patch).toHaveBeenCalledWith({ "chat.default_agent": "codex" });
+  const permissions = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Codex permissions",
+  });
+  expect(permissions.value).toBe("full_access");
+  expect([...permissions.options].map((option) => option.text)).toEqual([
+    "Ask for approval",
+    "Approve for me",
+    "Full access",
+  ]);
+  await act(async () => fireEvent.change(permissions, { target: { value: "ask" } }));
+  expect(patch).toHaveBeenCalledWith({ "chat.codex_mode": "ask" });
   expect(within(select("Codex effort")).getByRole("option", { name: "high" })).toBeTruthy();
   await act(async () => {
     fireEvent.change(select("Codex model"), { target: { value: "b" } });

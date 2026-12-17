@@ -22,7 +22,7 @@ export const catalog = defineCatalog({
     "bots.memory.edit.label": "New text of this file",
     "bots.memory.edit.save": "Save",
     "bots.memory.edit.note":
-      "Save does not write the file. It prepares an unsent message to {name} that asks it to replace the file with this text. {name} changes the file only after you send the message, under Claude Code's own permission settings.",
+      "Editing memory requires Claude Code. Save does not write the file. It prepares an unsent message to {name} asking it to replace the file with this text. {name} changes the file only after you send the message, under Claude Code's own permission settings.",
     "bots.memory.edit.prepared":
       "An unsent draft for {name} is ready. The file is unchanged until you send it.",
     "bots.memory.edit.error": "The message could not be prepared. Nothing was changed.",
@@ -41,7 +41,7 @@ export const catalog = defineCatalog({
     "bots.memory.keptApp": "Kept on this computer in VIKI Agent's data folder, outside the vault.",
     "bots.memory.sourceApp": "Source {folder}",
     "bots.memory.removeKeptApp":
-      "Memory files stay on this computer in VIKI Agent's data folder. A Bot added again starts with a new, empty memory folder.",
+      "Memory files and approved records stay on this computer in VIKI Agent's data folder. A Bot added again starts with a new, empty memory folder.",
     "bots.memory.partial": "This list may be incomplete.",
     "bots.memory.error": "Could not read Bot memory.",
     "bots.memory.fileError": "Could not read this memory file.",
@@ -62,6 +62,8 @@ export const catalog = defineCatalog({
       "These requests open as drafts targeting the folder shown. Review and send them in chat. The forget request asks you to confirm the files before any deletion.",
     "bots.memory.openVault": "Open this Bot's vault to view its memory.",
     "bots.memory.unavailable": "Bot memory can't be shown right now.",
+    "bots.memory.claudeOnly":
+      "These memory requests require Claude Code. Choose Claude Code for this Bot and start a new chat.",
     "bots.memory.noBinding":
       "This conversation started before Bot memory, so the request can't be added. Start a new conversation for this Bot, then ask again.",
     "bots.memory.draftError":
@@ -100,7 +102,7 @@ export const catalog = defineCatalog({
       "Saved sends were reset. Reload saved threads to continue. Reloading clears unsent messages and attachments.",
     "bots.thread.remove": "Remove thread",
     "bots.thread.removeHelp":
-      "Only the thread is removed. The Bots' chats and their Claude Code transcripts stay.",
+      "Only the thread is removed. The Bots' chats and their transcripts stay.",
     "bots.thread.list": "Threads",
     "bots.thread.loading": "Loading saved threads…",
     "bots.thread.loadingBots": "Loading Bots…",
@@ -146,6 +148,8 @@ export const catalog = defineCatalog({
       "Paused after 24 Bot turns. Review the log and send a message to continue.",
     "bots.thread.failed":
       "The thread paused because a Bot or send could not be confirmed. Open its chat to review the result and any saved draft before continuing.",
+    "bots.thread.codexImages":
+      "Codex can't receive images in this thread. Remove the images or choose a Bot that uses Claude Code to go first.",
     "bots.thread.contextChanged":
       "Thread paused because the active vault or app availability changed.",
     "bots.thread.membersChanged": "Thread paused because a participant was turned off.",
@@ -167,7 +171,7 @@ export const catalog = defineCatalog({
     "bots.threads.new": "New task thread",
     "bots.threads.help": "Start a focused task with this Bot. Its main chat stays available.",
     "bots.threads.context":
-      "A new thread uses the current profile without copying other chats. Provider memory still follows Claude Code.",
+      "A new thread uses the current profile and agent without copying other chats.",
     "bots.threads.empty": "No other chats with this profile in this vault yet.",
     "bots.threads.shared":
       "Includes other interactive chats using this profile in this vault. Routine runs are separate.",
@@ -226,6 +230,11 @@ export const catalog = defineCatalog({
     "bots.home.lessons.age": "{age} ago",
     "bots.home.lessons.failed": "Couldn't read the lessons waiting for you.",
     "bots.home.lessons.open": "Open Learning",
+    "bots.lessons.count": "{count} lessons and facts wait for you",
+    "bots.lessons.one": "One lesson or fact waits for you",
+    "bots.lessons.applyAll": "Apply all",
+    "bots.lessons.eligible": "Only the rows with an Apply button will change ({count}).",
+    "bots.lessons.done": "Applied {applied}. Out of date {stale}. Not applied {failed}.",
     "bots.home.chip.open": "Open the worktree page",
     "bots.home.result.sentOnce": "Sent back once",
     "bots.home.result.sentTwice": "Sent back twice",
@@ -299,9 +308,9 @@ export const catalog = defineCatalog({
       "VIKI Agent couldn't read {name}'s approved records. Check that the vault is reachable, then open this page again.",
     "bots.learning.uses": "Used {uses} times · helpful {helpful} · harmful {harmful}",
     "bots.learning.runs": "Recent runs",
-    "bots.learning.tainted": "Sessions that read web or MCP content",
+    "bots.learning.tainted": "Sessions with writing restrictions",
     "bots.learning.taintedHelp":
-      "Their work is left out of learning, and they can't change instruction, skill or memory files. Clear one only if you checked what it read.",
+      "These sessions can't change instruction, skill or memory files. Bots can learn from card runs unless the session itself read web or MCP content. Clear a restriction only after checking what the session read.",
     "bots.learning.clear": "Clear",
     "bots.learning.unreflected": "{count} finished turns wait for a reflect run.",
     "bots.learning.op.lesson_add": "New lesson",

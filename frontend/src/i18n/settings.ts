@@ -22,7 +22,7 @@ export const catalog = defineCatalog({
     "settings.page.chat.hint": "Chat defaults and voice",
     "settings.page.providers.hint": "Claude Code, Codex and model connections",
     "settings.page.workspaces.hint": "Your vault and other vaults",
-    "settings.page.bots.hint": "Team instructions and project routing",
+    "settings.page.bots.hint": "Bot agents and project routing",
     "settings.page.persona.hint": "AGENTS.md, CLAUDE.md and Persona",
     "settings.page.privacy.hint": "Previews and paths in diagnostics",
     "settings.page.diagnostics.hint": "App details and troubleshooting",
@@ -31,10 +31,11 @@ export const catalog = defineCatalog({
     "settings.page.chat.desc":
       "Set defaults for new chats and choose how you speak to VIKI and hear replies.",
     "settings.page.providers.desc":
-      "Set up Claude Code or Codex for chats, or connect a local or hosted model for Claude Code.",
+      "Set up Claude Code or Codex. Use Magpie or direct connections for local and hosted models in Claude Code.",
     "settings.page.workspaces.desc":
       "Your vault holds your notes and is where chats start. Switch to another vault here.",
-    "settings.page.bots.desc": "Team instructions, assigned projects and Bots that need attention.",
+    "settings.page.bots.desc":
+      "Choose Claude Code or Codex, set Bot models and thinking levels, edit team instructions and check assigned projects.",
     "settings.page.persona.desc":
       "Read and edit your vault's AGENTS.md and CLAUDE.md, and choose how the assistant responds in its Persona section.",
     "settings.page.privacy.desc": "Choose whether diagnostics include folder paths.",
@@ -55,7 +56,6 @@ export const catalog = defineCatalog({
     "settings.bots.unavailable": "Bots aren't available in this window.",
     "settings.bots.read_failed": "The Bots couldn't be read. Open this page again to try again.",
     "settings.bots.loading": "Reading this vault's Bots…",
-    "settings.bots.guide": "How cards start by themselves",
     "settings.bots.stuck_title": "Bots that can't start a chat",
     "settings.bots.stuck.provider_unavailable":
       "Claude Code isn't ready to start chats. Check it in Settings › Providers.",
@@ -149,15 +149,21 @@ export const catalog = defineCatalog({
       "Start new vault and project chats with this agent. Open chats keep their agent.",
     "settings.value.chat_default_agent.claude": "Claude Code",
     "settings.value.chat_default_agent.codex": "Codex",
+    "settings.key.chat_codex_mode.label": "Codex permissions",
+    "settings.key.chat_codex_mode.desc":
+      "Applies to new Codex chats. Full access lets Codex use your files and network outside the working folder without asking.",
+    "settings.value.chat_codex_mode.ask": "Ask for approval",
+    "settings.value.chat_codex_mode.auto_review": "Approve for me",
+    "settings.value.chat_codex_mode.full_access": "Full access",
     "settings.key.chat_codex_model.label": "Codex model",
     "settings.key.chat_codex_model.desc":
       "Choose a model from your Codex account. Check your sign-in in Providers if the list is empty.",
     "settings.key.chat_codex_effort.label": "Codex effort",
     "settings.key.chat_codex_effort.desc":
       "Choose a thinking level supported by the selected Codex model.",
-    "settings.key.chat_default_mode.label": "Default mode",
+    "settings.key.chat_default_mode.label": "Claude Code permissions",
     "settings.key.chat_default_mode.desc":
-      "Choose a permission mode for new Claude Code and Codex chats. Without a choice, Claude Code uses its own setting and Codex starts in Manual.",
+      "Choose a permission mode for new Claude Code chats. Leave it unset to use Claude Code’s own setting.",
     "settings.key.chat_default_effort.label": "Default effort",
     "settings.key.chat_default_effort.desc":
       "The model's reasoning effort in new Claude Code chats: how much it thinks before answering.",
@@ -165,7 +171,7 @@ export const catalog = defineCatalog({
     "settings.key.chat_default_model.desc": "The model or connection a new Claude Code chat uses.",
     "settings.key.chat_other_sign_in.label": "Let Claude Code use its other sign-in methods",
     "settings.key.chat_other_sign_in.desc":
-      "On by default: chats, routines and Bots use the sign-in your Claude Code is set up with, such as your Claude plan, an API key, an Anthropic Console login or a cloud provider, and that account is billed. When off, chats start only on your Claude subscription sign-in, and a chat that would bill another account does not start. Set your sign-in in Claude Code's own settings: VIKI Agent does not pass ANTHROPIC_ or CLAUDE_CODE_ variables from your shell, such as ANTHROPIC_API_KEY, to Claude Code. Model connections are not affected.",
+      "By default, Claude Code bills chats, routines and Bots to your configured plan, API key, Anthropic Console account or cloud provider. Turn this off to allow only your Claude subscription. Chats that would bill another account won’t start. Configure sign-in in Claude Code. VIKI Agent leaves out shell variables starting with ANTHROPIC_ or CLAUDE_CODE_, including ANTHROPIC_API_KEY. Model connections are unaffected.",
     "settings.key.chat_worker_mode.label": "Worker chats",
     "settings.key.chat_worker_mode.desc":
       "Chats VIKI starts in worktrees it made, up to 3 at once. Off: VIKI can't start them. Ask: they ask before edits and commands, like Manual. Auto: they act on what VIKI sends them without asking. They run without MCP servers and their file edits stay inside their worktree, and VIKI Agent refuses their pushes and GitHub changes in the spellings it recognises; VIKI pushes and opens pull requests.",
@@ -174,7 +180,7 @@ export const catalog = defineCatalog({
     "settings.value.chat_worker_mode.auto": "Auto",
     "settings.key.chat_max_live_sessions.label": "Sessions running at once",
     "settings.key.chat_max_live_sessions.desc":
-      "How many sessions can run Claude Code at the same time, from 1 to 999. Each running session is its own Claude Code process and uses memory. Chats, routines and Bots all count. A lower number stops nothing that is running; new sessions can start once enough have closed.",
+      "Claude Code and Codex share this limit (1 to 999). Chats, routines and Bots all count. Lowering the limit keeps running sessions open. New ones can start once enough have closed.",
     "settings.key.bots_max_tasks.label": "Tasks at once per Bot",
     "settings.key.bots_max_tasks.desc":
       "How many tasks one Bot works on at the same time, from 1 to 10: runs of a routine set to Only when a card is waiting, one per card, and task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy. At most 10 routine runs go at once across the app.",

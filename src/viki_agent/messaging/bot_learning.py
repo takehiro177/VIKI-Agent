@@ -8,8 +8,8 @@
 - `recall_text(...)`, from `ProfileLaunchService.bot_system_prompt`: the approved memory the
   session starts with (`bot_recall`), remembering which lessons it recalled;
 - `observe(...)`, from the manager's observer: every session envelope, for the recorder;
-- `apply`, `reject` and `undo`: the owner's decision on one sealed proposal. Only an approval
-  writes the vault, through `MemoryService` (a journalled save), and only in an ordinary vault;
+- `apply`, `reject` and `undo`: the owner's decision on one sealed proposal. Protected and
+  read-only vaults keep Bot records in the app's data folder;
 - `import_legacy`: code-only proposals made from the Bot's earlier auto-memory files, one per
   file, which the owner approves like any other.
 """
@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import stat
@@ -26,17 +27,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from anyio.to_thread import run_sync
 
 from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import stamp
 from viki_agent.decision_loop.improve import match_tokens
-from viki_agent.domain import CanonicalRoot
+from viki_agent.domain import CanonicalRoot, PolicyKind
 from viki_agent.messaging import card_runs
 from viki_agent.messaging.bot_episodes import EpisodeRecorder, EpisodeStore, SessionInfo
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
+from viki_agent.messaging.bot_memory import app_memory_directory, memory_ref
 from viki_agent.messaging.bot_proposals import (
     ProposalStore,
     Run,
@@ -84,6 +86,15 @@ class Admission:
     policy_revision: int
     root_physical_id: str
     vault: Path
+    policy: PolicyKind
+
+    @property
+    def target(self) -> Literal["vault", "app"]:
+        return "vault" if self.policy == "ordinary" else "app"
+
+    def require_vault_write(self) -> None:
+        if self.target != "vault":
+            raise LearningError("vault_protected" if self.policy == "protected" else "read_only")
 
 
 def result_id(proposal_id: str) -> str:
@@ -103,6 +114,7 @@ class BotLearning:
         data_dir: Path,
         *,
         tasks: set[asyncio.Task[Any]],
+        app_records: MemoryService | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         claude_homes: tuple[Path, ...] = (),
     ) -> None:
@@ -113,6 +125,7 @@ class BotLearning:
         self.workspaces = workspaces
         self.bots = bots
         self.memories = memories
+        self.app_records = app_records
         self.vault = vault
         self.data_dir = data_dir
         self.now = now
@@ -177,15 +190,26 @@ class BotLearning:
     def observe(self, session_id: str, envelope: dict[str, Any]) -> None:
         self.recorder.observe(session_id, envelope)
 
+    def records(self, workspace_id: str) -> tuple[MemoryItem, ...]:
+        """Read both stores across policy changes. Only the vault supplies the owner's profile."""
+        items = self.memories.list(workspace_id).items
+        if self.app_records is None:
+            return items
+        return items + tuple(
+            item
+            for item in self.app_records.list(workspace_id).items
+            if (item.fields.creator or "").startswith("bot:")
+        )
+
     def recall_text(self, workspace_id: str, bot_id: str, session_id: str) -> str:
         """Blocks. The recall blocks for this spawn, "" when the vault's records can't be read."""
         try:
-            listing = self.memories.list(workspace_id)
+            items = self.records(workspace_id)
             stats = self.proposals.stats(workspace_id, bot_id)
         except (MemoryServiceError, StateError) as error:
             log.warning("Bot recall skipped: %s", type(error).__name__)
             return ""
-        recall = compose(listing.items, bot_id, stats, self.now())
+        recall = compose(items, bot_id, stats, self.now())
         with self._lock:
             self._recalled[session_id] = recall.lesson_ids
         return recall.text
@@ -202,19 +226,52 @@ class BotLearning:
             raise LearningError(error.code) from None
 
     def admission(self, workspace_id: str) -> Admission:
-        """The vault an approval writes to: registered, persistent and ordinary."""
+        """Where to put a new Bot record for this saved vault."""
         try:
             workspace = self.workspaces.get(workspace_id)
         except WorkspaceError:
             raise LearningError("workspace_missing") from None
-        if not workspace.persistent or workspace.policy != "ordinary":
+        if not workspace.persistent or (
+            workspace.policy != "ordinary" and self.app_records is None
+        ):
             raise LearningError("vault_not_ordinary")
         return Admission(
             workspace_id,
             workspace.policy_revision,
             workspace.root.physical_id,
             Path(workspace.root.display),
+            workspace.policy,
         )
+
+    def open_proposals(self) -> dict[str, Any]:
+        """Open proposals for the active saved vault, with card refs for its own sessions."""
+        try:
+            active = self.workspaces.resolve_active().workspace
+        except WorkspaceError:
+            raise LearningError("not_active") from None
+        if not active.persistent:
+            raise LearningError("vault_not_ordinary")
+        workspace_id = active.workspace_id
+        self.admission(workspace_id)
+        proposals = [
+            {**summary(stored), "bot_id": stored.bot_id}
+            for stored in self.proposals.open_in(workspace_id)
+        ]
+        sessions = {e["session_id"] for p in proposals for e in p["evidence"]}
+        if sessions:
+            marks = ",".join("?" for _ in sessions)
+            with self.store._connection() as connection:
+                cards = dict(
+                    connection.execute(
+                        "SELECT session_id,ref FROM card_runs WHERE workspace_id=? "
+                        f"AND session_id IN ({marks})",
+                        (workspace_id, *sessions),
+                    )
+                )
+            for proposal in proposals:
+                for evidence in proposal["evidence"]:
+                    evidence["card"] = cards.get(evidence["session_id"])
+        return {"workspace_id": workspace_id, "proposals": proposals}
 
     def overview(self, bot_id: str) -> dict[str, Any]:
         """Blocks. The Bot's runs, proposals, lessons and tainted sessions."""
@@ -224,7 +281,11 @@ class BotLearning:
         lessons: list[dict[str, Any]] = []
         records_readable = True
         try:
-            items = self.memories.list(workspace_id).items
+            records_kept = self.admission(workspace_id).target
+        except LearningError:
+            records_kept = None
+        try:
+            items = self.records(workspace_id)
         except MemoryServiceError:
             items, records_readable = (), False
         mine = creator_for(bot_id)
@@ -248,6 +309,7 @@ class BotLearning:
             "bot_id": bot_id,
             "workspace_id": workspace_id,
             "records_readable": records_readable,
+            "records_kept": records_kept,
             "runs": [run.__dict__ for run in self.proposals.runs(bot_id)],
             "proposals": [summary(stored) for stored in self.proposals.listing(bot_id)],
             "records": lessons,
@@ -256,7 +318,7 @@ class BotLearning:
                 "unreflected": self.episodes.count(bot_id, after=None, reflected=False),
                 "last_finished_at": self.episodes.last_finished(bot_id),
             },
-            "legacy_files": self._legacy_count(workspace_id, bot_id),
+            "legacy_files": self._legacy_count(workspace_id, bot_id) if records_kept else 0,
         }
 
     # --- decisions
@@ -320,14 +382,46 @@ class BotLearning:
         finally:
             self._release(proposal_id)
 
+    def _holder(
+        self, admission: Admission, memory_id: str, bot_id: str
+    ) -> tuple[MemoryService, MemoryItem | None]:
+        """Check the exact ref in both stores. A partial scan cannot establish absence."""
+        vault = self.memories.lookup(admission.workspace_id, memory_id)
+        if self.app_records is not None:
+            app = self.app_records.lookup(admission.workspace_id, memory_id)
+            if app is not None:
+                if vault is not None or app.fields.creator != creator_for(bot_id):
+                    raise MemoryServiceError("conflict")
+                return self.app_records, app
+        return self.memories, vault
+
     async def _write(self, stored: Stored, admission: Admission) -> str | None:
         body = stored.body
         args = (admission.workspace_id, admission.policy_revision, admission.root_physical_id)
         op = stored.op
         if op in ADD_OPS:
-            written = await self.memories.write_approved(
+            if op == "profile_add":
+                admission.require_vault_write()
+            memory_id = result_id(stored.proposal_id)
+            # A previous try may have saved the record before the decision committed. Its
+            # original store still owns it even if today's policy selects the other one.
+            holder, existing = await run_sync(self._holder, admission, memory_id, stored.bot_id)
+            if existing is None:
+                if admission.target == "app":
+                    if self.app_records is None:
+                        raise LearningError("vault_not_ordinary")
+                    holder = self.app_records
+            else:
+                _verify_add(stored, existing, allow_pending=True)
+                if existing.state == "active":
+                    return memory_id
+                # A cut between publication and review left these bytes pending. The original
+                # service rechecks its review and the exact bytes before recording approval.
+                if holder is self.memories:
+                    admission.require_vault_write()
+            written = await holder.write_approved(
                 *args,
-                memory_id=result_id(stored.proposal_id),
+                memory_id=memory_id,
                 kind="owner" if op == "profile_add" else "assistant",
                 claim=body["claim"],
                 sources=_sources(body),
@@ -336,8 +430,13 @@ class BotLearning:
             return written.memory_id
         if stored.target_id is None or stored.target_sha256 is None:
             raise LearningError("corrupt")
+        holder, item = await run_sync(self._holder, admission, stored.target_id, stored.bot_id)
+        if item is None:
+            raise MemoryServiceError("missing_note")
+        if holder is self.memories:
+            admission.require_vault_write()
         if op == "record_retire":
-            await self.memories.retire(
+            await holder.retire(
                 admission.workspace_id,
                 stored.target_id,
                 stored.target_sha256,
@@ -345,7 +444,7 @@ class BotLearning:
                 admission.root_physical_id,
             )
             return None
-        corrected = await self.memories.correct(
+        corrected = await holder.correct(
             admission.workspace_id,
             stored.target_id,
             stored.target_sha256,
@@ -363,19 +462,23 @@ class BotLearning:
             if stored.state != "applied" or stored.op not in ADD_OPS or not stored.result_id:
                 raise LearningError("not_undoable")
             admission = await run_sync(self.admission, stored.workspace_id)
-            listing = await run_sync(self.memories.list, admission.workspace_id)
-            item = next((i for i in listing.items if i.fields.id == stored.result_id), None)
-            if item is not None and item.state != "retired":
-                try:
-                    await self.memories.retire(
+            try:
+                holder, item = await run_sync(
+                    self._holder, admission, stored.result_id, stored.bot_id
+                )
+                if item is not None and item.state != "retired":
+                    _verify_add(stored, item)
+                    if holder is self.memories:
+                        admission.require_vault_write()
+                    await holder.retire(
                         admission.workspace_id,
                         item.fields.id,
                         item.sha256,
                         admission.policy_revision,
                         admission.root_physical_id,
                     )
-                except MemoryServiceError as error:
-                    raise LearningError(error.code) from None
+            except MemoryServiceError as error:
+                raise LearningError(error.code) from None
             await run_sync(
                 lambda: self.proposals.decide(
                     proposal_id, expected="applied", state="undone", now=self._stamp()
@@ -398,7 +501,7 @@ class BotLearning:
         stats = self.proposals.stats(workspace_id, bot_id)
         agreed = self.proposals.helpful_sessions(workspace_id, bot_id)
         try:
-            items = self.memories.list(workspace_id).items
+            items = self.records(workspace_id)
         except MemoryServiceError:
             return 0
         offered = 0
@@ -440,7 +543,7 @@ class BotLearning:
         """This Bot's earlier memory file refs, sorted, within its own `bot-memory/<bot_id>/`
         folder - never a whole-vault scan, which could stop (`VaultService.MAX_ENTRIES`,
         `MAX_VISITED_ITEMS`) before reaching it in a large vault."""
-        area = _LegacyArea(self.workspaces, bot_id)
+        area = _LegacyArea(self.workspaces, bot_id, self.data_dir)
         try:
             scan = area.scan(workspace_id)
         except VaultError:
@@ -460,10 +563,6 @@ class BotLearning:
         - never decodes a proposal's sealed body, only lists the folder `_legacy_refs` already
         lists cheaply. A later import that finds nothing new among them still finishes as
         `nothing_new`, so this is a plain file count, not a prediction of what a click offers."""
-        try:
-            self.admission(workspace_id)
-        except LearningError:
-            return 0
         return len(self._legacy_refs(workspace_id, bot_id))
 
     def import_legacy(self, bot_id: str, trigger: str = "user") -> Run:
@@ -478,12 +577,12 @@ class BotLearning:
         rejected."""
         bot = self.bot(bot_id)
         workspace_id = bot["workspace_id"]
-        self.admission(workspace_id)
+        admission = self.admission(workspace_id)
         refs = self._legacy_refs(workspace_id, bot_id)
         if not refs:
             raise LearningError("nothing_to_import")
         try:
-            items: tuple[MemoryItem, ...] = self.memories.list(workspace_id).items
+            items = self.records(workspace_id)
         except MemoryServiceError as error:
             raise LearningError(error.code) from None
         seen = [match_tokens(item.claim) for item in items if item.state != "retired"]
@@ -496,6 +595,11 @@ class BotLearning:
                 if isinstance(note, dict) and isinstance(note.get("note"), str):
                     noted.add(note["note"])
         proposals: list[Proposal] = []
+        area = self.vault
+        prefix = ""
+        if admission.target == "app":
+            area = _LegacyArea(self.workspaces, bot_id, self.data_dir)
+            prefix = f"{BOT_MEMORY_FOLDER}/{bot_id}/"
         read = 0
         for ref in refs:
             if len(proposals) >= MAX_IMPORT_FILES:
@@ -506,7 +610,7 @@ class BotLearning:
                 break
             read += 1
             try:
-                note = self.vault.read(workspace_id, ref)
+                note = area.read(workspace_id, ref.removeprefix(prefix))
             except VaultError:
                 continue
             claim = _body(note.source)
@@ -539,21 +643,26 @@ class BotLearning:
 
 
 class _LegacyArea(VaultService):
-    """`VaultService` rooted at one Bot's earlier memory folder inside the vault
-    (`bot-memory/<bot_id>/`), so listing it touches only that folder - never the whole vault.
-    The chain down to the vault root is the normal registered one (`VaultService._root`); these
-    last two levels get the reparse-point and directory checks `BotMemoryArea` applies to its
-    own (app-data) folder, then `canonical_root` re-derives the physical identity the scan's
-    budgets and checks (`VaultService.scan`) run against, exactly as for any other root."""
+    """Limit the scan and each read to this Bot's earlier vault or app memory directory."""
 
-    def __init__(self, workspaces: WorkspaceService, bot_id: str) -> None:
+    def __init__(self, workspaces: WorkspaceService, bot_id: str, data_dir: Path) -> None:
         super().__init__(workspaces)
         self._bot_id = bot_id
+        self._data_dir = data_dir
 
     def _root(self, workspace_id: str) -> CanonicalRoot:
-        root = super()._root(workspace_id)
-        area = Path(root.display, BOT_MEMORY_FOLDER, self._bot_id)
-        for level in (area.parent, area):
+        try:
+            workspace = self._workspaces.get(workspace_id)
+            if workspace.policy == "ordinary":
+                root = super()._root(workspace_id)
+                area = Path(root.display, memory_ref(self._bot_id))
+                levels = (area.parent, area)
+            else:
+                area = app_memory_directory(self._data_dir, workspace_id, self._bot_id)
+                levels = (self._data_dir, area.parent.parent, area.parent, area)
+        except (WorkspaceError, ValueError) as exc:
+            raise VaultError("unknown_workspace") from exc
+        for level in levels:
             try:
                 info = level.lstat()
             except FileNotFoundError:
@@ -607,6 +716,29 @@ def _body(source: str) -> str | None:
     if len(claim.encode("utf-8")) > memory_record.MAX_CLAIM_BYTES:
         return None
     return claim
+
+
+def _verify_add(stored: Stored, item: MemoryItem, *, allow_pending: bool = False) -> None:
+    """Check the exact addition, including its original attribution, before replay or undo."""
+    if item.state != "active" and not (allow_pending and item.state == "pending"):
+        raise MemoryServiceError("conflict")
+    owner = stored.op == "profile_add"
+    created = item.fields.created
+    expected = memory_record.Fields(
+        result_id(stored.proposal_id),
+        "owner" if owner else "assistant",
+        "vault",
+        "approved",
+        created,
+        reviewed=created,
+        creator=None if owner else creator_for(stored.bot_id),
+        sources=tuple(_sources(stored.body)),
+    )
+    if item.fields != expected or item.claim != stored.body["claim"]:
+        raise MemoryServiceError("conflict")
+    content = memory_record.compose(expected, item.claim).encode("utf-8")
+    if hashlib.sha256(content).hexdigest() != item.sha256:
+        raise MemoryServiceError("conflict")
 
 
 def _sources(body: dict[str, Any]) -> list[Source]:

@@ -3,6 +3,7 @@ import { type ReactElement, StrictMode, useState } from "react";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { RoutinesApi } from "../../clients/automation/routinesApi";
+import type { BotLearningApi } from "../../clients/messaging/botLearningApi";
 import {
   type BotDetail,
   type BotRow,
@@ -187,6 +188,65 @@ function setup(over: Partial<BotsViewProps> = {}) {
     },
   };
 }
+it("loads team proposals only for an active saved vault, opens the matching Bot and clears the list on switch", async () => {
+  const openAll = vi.fn().mockResolvedValue({
+    workspace_id: "w1",
+    proposals: [
+      {
+        bot_id: "b1",
+        proposal_id: "p1",
+        state: "open",
+        op: "record_retire",
+        claim: "",
+        target_claim: "Earlier fact",
+        why: "",
+        evidence: [],
+      },
+    ],
+  });
+  const learningApi = {
+    openAll,
+    overview: vi.fn(async () => ({
+      bot_id: "b1",
+      running: null,
+      records_readable: true,
+      runs: [],
+      proposals: [],
+      records: [],
+      tainted_sessions: [],
+      episodes: { unreflected: 0, last_finished_at: null },
+      legacy_files: 0,
+    })),
+    start: vi.fn<BotLearningApi["start"]>(),
+    importLegacy: vi.fn<BotLearningApi["importLegacy"]>(),
+    decide: vi.fn<BotLearningApi["decide"]>(),
+    untaint: vi.fn<BotLearningApi["untaint"]>(),
+  } satisfies BotLearningApi;
+  const view = setup({
+    selectedId: null,
+    launch: { prepare: vi.fn() } as unknown as ProfileLaunchApi,
+    onOpenThread: vi.fn(),
+    learningApi,
+    workspaces: workspaces.map((row) => ({ ...row, persistent: false })),
+  });
+  await act(async () => {});
+  expect(openAll).not.toHaveBeenCalled();
+  view.rerender({ workspaces });
+  await act(async () => {});
+  expect(screen.getByText("Earlier fact")).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open Learning" })));
+  expect(view.all.onSelect).toHaveBeenCalledWith("b1");
+  const panel = screen.getByRole("region", { name: "Learning" });
+  expect(document.activeElement === panel).toBe(true);
+  const open = screen.getByRole("button", { name: "Open Learning" });
+  open.focus();
+  await act(async () => fireEvent.click(open));
+  expect(document.activeElement === panel).toBe(true);
+  view.rerender({ activeWorkspaceId: "away" });
+  expect(screen.queryByText("Earlier fact")).toBeNull();
+  expect(openAll).toHaveBeenCalledTimes(1);
+});
+
 function routineProps(): Omit<BotRoutinesProps, "bot"> {
   return {
     api: { preview: vi.fn(), create: vi.fn() } as unknown as RoutinesApi,

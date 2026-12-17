@@ -28,7 +28,6 @@ NESTED = (
     events.Command,
     events.ModelOption,
     events.CodexModelOption,
-    events.VaultEditPreview,
     events.QuestionOption,
     events.Question,
     events.ToolRow,

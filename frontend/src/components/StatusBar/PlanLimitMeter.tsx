@@ -107,7 +107,7 @@ export function UsageWindows({
   nowMs = Date.now(),
 }: {
   agent: ChatAgent;
-  five: PlanWindow | null;
+  five?: PlanWindow | null;
   week: PlanWindow | null;
   reading?: PlanLimitReading;
   nowMs?: number;
@@ -158,7 +158,7 @@ export function UsageWindows({
         />
       ) : (
         <>
-          <UsageWindow label="5h" window={five} nowMs={nowMs} />
+          {five !== undefined && <UsageWindow label="5h" window={five} nowMs={nowMs} />}
           <UsageWindow label="Weekly" window={week} nowMs={nowMs} />
         </>
       )}

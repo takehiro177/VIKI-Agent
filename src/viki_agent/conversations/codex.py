@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from viki_agent import protection
-from viki_agent.catalog import HistoryPage
+from viki_agent.catalog import TITLE_LEN, HistoryPage
+from viki_agent.conversations.continuation import MARKER
 from viki_agent.drivers.codex.driver import history_events
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError, find_cli
 from viki_agent.events import SessionRow
@@ -24,6 +25,19 @@ _CURSOR_LIMIT = 256
 
 def _one_line(value: object) -> str:
     return " ".join(value[:512].split())[:160] if isinstance(value, str) else ""
+
+
+def _preview(value: object) -> str:
+    # Native previews may already be a single line, or cut midway through a quotation.
+    text = value[:512] if isinstance(value, str) else ""
+    for marker in (
+        MARKER.strip(),
+        "Selected projects for this conversation:",
+        "[vault excerpt]",
+        "[voice] Start your final reply",
+    ):
+        text = text.partition(marker)[0]
+    return _one_line(text)
 
 
 def _iso(value: object, fallback: str) -> str:
@@ -58,6 +72,7 @@ class CodexConversations:
     def __init__(self, cwd: Path) -> None:
         self._cwd = cwd
         self._listing = asyncio.Lock()
+        self._listed: dict[str, SessionRow] = {}
         self._history = asyncio.Lock()
         # The window's existing history API takes a canonical UUID. Opaque native cursors
         # stay in memory and belong to one actor generation and one thread.
@@ -85,15 +100,18 @@ class CodexConversations:
         if not bindings:
             return []
         native: dict[str, dict[str, Any]] = {}
-        if not self._listing.locked():
-            async with self._listing:
+        # Overlapping window refreshes share the in-flight lookup. The newest request
+        # wins in the UI, so returning placeholders to it would discard a good result.
+        refresh = not self._listing.locked()
+        async with self._listing:
+            if refresh:
+                # Only the saved bindings admit threads from these native client kinds.
                 result = await self._read(
                     "thread/list",
                     {
                         "limit": _LIST_LIMIT,
                         "sortKey": "updated_at",
-                        "sourceKinds": ["appServer"],
-                        "useStateDbOnly": True,
+                        "sourceKinds": ["appServer", "cli", "vscode"],
                     },
                 )
                 data = None if result is None else result.get("data")
@@ -108,12 +126,19 @@ class CodexConversations:
                             native[key] = item
         rows: list[SessionRow] = []
         for row in bindings:
-            thread = native.get(row["thread_id"] or "", {})
-            preview = _one_line(thread.get("preview"))
+            key = row["thread_id"] or ""
+            thread = native.get(key, {})
+            preview = _preview(thread.get("preview"))
+            name = _one_line(thread.get("name"))
+            previous = self._listed.get(key)
+            if not (name or preview) and previous and previous.session_id == row["session_id"]:
+                rows.append(previous)
+                continue
+            title = preview if len(preview) <= TITLE_LEN else preview[: TITLE_LEN - 1] + "…"
             rows.append(
                 SessionRow(
                     session_id=row["session_id"],
-                    title=_one_line(thread.get("name")) or preview or "Codex chat",
+                    title=name or title or "Codex chat",
                     first_prompt=preview,
                     entrypoint="viki-agent",
                     modified=_iso(thread.get("updatedAt"), row["created_at"]),
@@ -122,6 +147,12 @@ class CodexConversations:
                     provider="codex",
                 )
             )
+        # Keep only the last display rows for current bindings in this process.
+        self._listed = {
+            binding["thread_id"]: listed
+            for binding, listed in zip(bindings, rows, strict=True)
+            if binding["thread_id"] is not None
+        }
         return rows
 
     async def page(

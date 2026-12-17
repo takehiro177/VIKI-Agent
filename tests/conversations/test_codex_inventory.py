@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 
 from tests.conversations.test_codex_sessions import NATIVE_ID, _client, _mutate, _open
-from tests.conversations.test_codex_vault_edits import _Native, _ordinary
 from tests.profiles.test_profile_launch_api import AUTH, WRITE, Rig, authed, ident
 from tests.test_codex_driver import _call, _notify, _reply, _setup, _spawn, _start_result
 from viki_agent import session
@@ -197,7 +196,7 @@ async def test_tool_caps_and_discovery_failures_are_distinct_from_empty(tmp_path
 async def test_inventory_waits_for_resume_and_rechecks_access_before_scanning(
     tmp_path: Path,
 ) -> None:
-    async def removed() -> None:
+    async def removed() -> tuple[Path, ...]:
         raise StartError("bad_request", "Private folder no longer available.")
 
     driver = CodexDriver(
@@ -318,33 +317,3 @@ def test_live_codex_inventory_and_control_routes(
     ]
     assert calls[-2]["params"]["threadId"] == NATIVE_ID
     assert calls[-1]["params"] == {"cwds": [str(rig.vault)], "forceReload": True}
-
-
-def test_only_the_registered_vault_server_is_managed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    rig = _ordinary(tmp_path)
-    sid = ident()
-    with _client(rig) as client, authed(client) as ws:
-        _Native(client, rig, monkeypatch, tmp_path)
-        opened = _open(ws, sid, provider="codex")
-        frames = _mutate(ws, opened, "turn.send", text="Organize notes")
-        assert frames[0]["data"]["vault_edits"] is True
-        native_call = CodexRPC.call
-
-        async def reply(rpc: CodexRPC, method: str, params: dict | None = None) -> dict:
-            if method == "mcpServerStatus/list":
-                return {
-                    "data": [
-                        {"name": name, "runtimeStatus": "connected", "tools": {}, "source": "viki"}
-                        for name in ("viki_vault", "another")
-                    ]
-                }
-            if method == "skills/list":
-                return {"data": [{"cwd": str(rig.vault), "skills": []}]}
-            return await native_call(rpc, method, params)
-
-        monkeypatch.setattr(CodexRPC, "call", reply)
-        response = client.get(f"/api/v2/sessions/{sid}/inventory", headers=AUTH)
-        rows = response.json()["mcp_servers"]
-        assert [row["source"] for row in rows] == ["viki", None]

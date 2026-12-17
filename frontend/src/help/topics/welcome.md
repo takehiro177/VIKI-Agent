@@ -6,7 +6,8 @@ VIKI Agent runs Claude Code or Codex in a local window for your notes and code. 
 
 Start a chat in a vault of Markdown notes, a trusted project or worktree, or without a
 folder. Choose your agent beside the message box. VIKI Agent uses the installed CLI for that
-agent. Bots and routines use Claude Code with their own profile instructions.
+agent. Choose Claude Code or Codex for each Bot in **Settings › Bots**. Routines
+and automatic card runs use Claude Code.
 
 VIKI Agent opens in its own window or a Chromium app window. Change its assistant name with
 **Assistant name** in **Settings** › **General**.
@@ -31,6 +32,11 @@ Use Windows 11, macOS on Apple silicon, or desktop Linux. Saving notes needs an 
 drive on Windows, an APFS drive on macOS, or an ext4, XFS, Btrfs or tmpfs drive on Linux.
 
 ## Your first five minutes
+
+VIKI Agent shows **Loading** while it opens your folders and restores your chats.
+The app opens as soon as it's ready, even if the animation is still playing.
+If **Show app** appears after 10 seconds, select it to use the parts that are ready
+while the rest load. If VIKI Agent can't open, select **Reload window** to try again.
 
 1. On **Welcome to VIKI**, set up your agent. Open the guide again from **Help** › **Setup guide**.
 2. Choose **Create a vault**, **Open a folder**, or **Set up later**. Opening an existing
@@ -71,9 +77,10 @@ Choose **Set up later**. You can keep chatting and pick a vault another time.
 Bots need an active vault. **Start with VIKI (recommended)** adds the team when you create the vault. The Bots appear in the **Bots** section of the left sidebar when the vault opens.
 
 ### Is anything VIKI Agent does sandboxed?
-Choose **Manual**, **Accept edits**, **Auto** or **Plan** in the chat header for either agent.
-Codex uses a sandbox for trusted folders. In ordinary vaults with VIKI’s note editor, Codex
-can ask VIKI to save a note. Claude Code uses its own permissions and hooks.
+Claude Code uses its own permissions and hooks. Codex starts in **Full access** even in
+protected and read-only vaults. It can use files and the network with your account’s
+permissions. To use a sandbox, choose **Ask for approval** or **Approve for me** in the
+chat header or under **Settings** › **Chat** › **Codex permissions**.
 
 ### Where do my chats go?
 Each agent keeps its own chat history on this computer. Reopen the chat from the sidebar

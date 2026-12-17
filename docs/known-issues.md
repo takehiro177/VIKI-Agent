@@ -39,12 +39,12 @@ model connections.
 | Situation | What to expect |
 |---|---|
 | You have signed in to Codex in a terminal | The VIKI Agent profile signs in separately. Open **Settings › Providers › Codex** and select **Sign in with ChatGPT**. |
-| You want to review every Codex vault edit | Choose **Manual** in the chat header. **Accept edits** and **Auto** allow routine edits. **Plan** disables edits. |
-| You want Codex to run a command with your account's access | In a registered vault or trusted project, open the mode menu and choose **Ask for host access**. In a protected vault, first choose **Manual**, **Accept edits** or **Auto** in that chat. Review each command and its working folder. |
+| You want to review requests for extra access | Choose **Ask for approval** in the chat header. Codex can still edit files in the working folder and shared projects without asking. |
+| You want new Codex chats to use a sandbox | Change **Settings › Chat › Codex permissions** from **Full access** to **Ask for approval** or **Approve for me**. Existing chats keep their choice. |
 | You share several projects with a vault chat | Both agents can continue with the same trusted folders. Reopen the chat after changing folder access. |
 | You want to send an image or steer a running reply | Use **Steer** or Enter to add text to the running Codex reply. Image attachments still require a Claude Code chat. |
 | You want to find a past Codex conversation | Open it from the sidebar. **Search sessions** searches Claude Code transcripts. |
-| A usage percentage is missing | Plans differ. VIKI shows the five-hour and weekly figures that the selected agent reports. A dash means the figure is unavailable or its window has reset. |
+| A usage percentage is missing | The status bar shows weekly usage for Codex and five-hour and weekly usage for Claude Code, with local reset times when available. A dash means the figure is unavailable or its window has reset. |
 
 ## Vault notes and app data
 
@@ -174,7 +174,8 @@ like this:
 | A saved Bot thread reopens with no reply | Native history can show the same records after an empty reply or after reply records were removed. Open its Bot chat to inspect the available history before continuing. |
 | A Bot is removed or Bots are reset while the app window is open | The Bot's chats show in the ordinary chat list again after the window reloads. |
 | A Bot task thread beyond the newest 50 | It opens with its Bot's header when the chat's saved Bot identity names that Bot. In a vault whose policy is not **Ordinary** it still opens as a profile chat, and for a Bot with more than 50 threads a routine run's chat opens with the header reading **Task thread**. |
-| A Bot pins a model connection and the connection is removed or unreadable | The Bot's chats refuse to start; there is no fallback to your Claude Code sign-in. Routine runs use the native default. |
+| A Bot pins a model connection and the connection is removed or unreadable | Its Claude Code chats that use the connection refuse to start. Routine runs use the native default. Codex Bot chats use their own model settings. |
+| A Codex Bot reports that MCP servers must be off | Codex reported a server for the Bot's thread. Review VIKI's Codex profile settings or [choose Claude Code for a new Bot chat](bots.md#choose-an-agent-for-a-bot). |
 | Cards in a vault synced from another computer | VIKI tells your cards from a Bot's by the card file's change time, which a sync can move. So it may offer **Start** where it would have started a Bot, or start one for a card a Bot wrote. |
 | A `todo` card synced in after a Bot's run with an older file time | It gets no start or **Start** offer until it changes again. |
 | **Stop** on a Bot run VIKI just started | While Claude Code is still starting, **Stop** can miss the run. Press it again once the run's session shows. |

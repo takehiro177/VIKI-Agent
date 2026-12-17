@@ -170,6 +170,13 @@ test("settings-facts is a dl grid: wrapper divs vanish, dt and dd take the muted
   expect(dd).toMatch(/overflow-wrap:\s*anywhere/);
 });
 
+test("both pages stack agent cards on narrow panels and keep their controls inside the card", () => {
+  expect(ruleIn(css, ".provider-pair")).toContain("repeat(auto-fit, minmax(min(100%,");
+  expect(ruleIn(css, ".provider-pair .settings-row")).toContain(
+    "grid-template-columns: minmax(0, 1fr)",
+  );
+});
+
 test("a list inside settings-facts dd is unindented", () => {
   expect(css).toContain(".settings-facts dd ul,");
   const rule = ruleIn(css, ".settings-facts dd ol");

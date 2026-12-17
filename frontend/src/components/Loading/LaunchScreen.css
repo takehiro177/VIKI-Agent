@@ -1,0 +1,167 @@
+/* Keep the app and its portals measurable while the launch screen owns the window. */
+#launch ~ * {
+  visibility: hidden;
+}
+
+#launch {
+  position: fixed;
+  inset: 0;
+  z-index: 101;
+  display: flex;
+  container-type: size;
+  overflow: auto;
+  background: var(--g0, Canvas);
+  color: var(--t1, CanvasText);
+  font: 14px / 24px var(--font-sans, sans-serif);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* Hold the first showcase tile until the canvas takes over. Even a quick
+   launch gets a first frame, with no motion before preferences arrive. */
+#launch:not(:has(.launch-art[data-motion], .launch-action))::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: calc(50% - min(3.2cqh, 26px));
+  width: min(6.22cqh, 4.54cqw);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%) rotate(-0.26rad);
+  background: var(--or, currentColor);
+}
+
+.launch-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.launch-art:not([data-motion]) {
+  visibility: hidden;
+}
+
+.launch-stack {
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  width: 100%;
+  margin: auto;
+  padding: 0 20px;
+}
+
+/* Root zoom can resize the cover without a window resize, even while artwork loads. */
+.launch-stack:not(:has(.launch-action)),
+.launch-art[data-motion] + .launch-stack {
+  --anchor: calc(50cqh - min(3.2cqh, 24px) + max(min(34.2cqh, 24.96cqw), 72px));
+  margin-top: min(calc(var(--launch-y, var(--anchor)) - 12px), 100cqh - 36px);
+}
+
+.launch-label {
+  display: inline-flex;
+  align-items: baseline;
+  position: relative;
+}
+
+@media (min-width: 800px) {
+  .launch-label {
+    font-size: 16px;
+  }
+}
+
+.launch-art[data-motion="playing"] + .launch-stack .launch-label::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 50%;
+  width: 200px;
+  height: 76px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, var(--g0) 0%, var(--launch-mid) 48%, transparent);
+}
+
+.launch-dots {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 4px;
+}
+
+.launch-dots i {
+  width: 3px;
+  height: 3px;
+  background: var(--or, currentColor);
+}
+
+:where(.launch-art + .launch-stack) .launch-dots i {
+  animation: launch-pulse 1.25s var(--motion-ease) infinite;
+}
+
+.launch-dots i:nth-child(2) {
+  animation-delay: -1.01s;
+}
+
+.launch-dots i:nth-child(3) {
+  animation-delay: -0.77s;
+}
+
+@keyframes launch-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  32%,
+  68% {
+    opacity: 0.23;
+  }
+}
+
+.launch-action {
+  padding-bottom: 20px;
+}
+
+.launch-action p {
+  margin: 8px 0 0;
+}
+
+.launch-action .btn {
+  max-width: 100%;
+  margin-top: 20px;
+  white-space: normal;
+}
+
+.launch-help {
+  margin-top: 12px;
+  animation: launch-reveal 0s 10s both;
+}
+
+@keyframes launch-reveal {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
+
+html[data-motion="reduce"] .launch-dots i {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .launch-dots i {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .launch-art {
+    display: none;
+  }
+
+  .launch-stack:not(:has(.launch-action)),
+  .launch-art[data-motion] + .launch-stack {
+    margin-top: auto;
+  }
+}

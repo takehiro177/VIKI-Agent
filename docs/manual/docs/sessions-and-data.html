@@ -49,8 +49,8 @@ copying the files alone may not make those values readable under another account
 backup do not touch them. Archived worktrees are kept as Git refs under <code>refs/viki/archive/</code> for
 30 days. The app-data folder also holds <code>session-tmp/</code>, which VIKI clears at launch.</p>
 <h3 id="bot-usage-log">Bot usage log</h3>
-<p>The database also keeps a Bot usage log: each Bot chat&#x27;s calls as token counts and ids, never
-message text. A capture runs at the end of each chat turn and before each usage dashboard or CLI
+<p>The Bot usage log stores Claude Code calls as token counts and ids. It excludes message text
+and Codex calls. A capture runs at the end of each chat turn and before each usage dashboard or CLI
 read; closing VIKI Agent stops a running capture before its next write, and what it had not yet
 written is read again next time.</p>
 <ul class="label-list">
@@ -65,16 +65,19 @@ written is read again next time.</p>
 <ul class="label-list">
 <li><strong class="label-term">Episodes</strong><div class="label-body">each finished Bot turn&#x27;s time, outcome, kind of chat and tool names, the newest
 2,000 per Bot.</div></li>
-<li><strong class="label-term">Web and MCP marks</strong><div class="label-body">which chats read web or MCP content, until you clear one.</div></li>
+<li><strong class="label-term">Web and MCP marks.</strong><div class="label-body">VIKI Agent records which chats read external content and which card
+runs only inherited a write restriction. The mark remains until you clear it.</div></li>
 <li><strong class="label-term">Runs and proposals</strong><div class="label-body">the latest 200 runs per Bot and their proposals, each proposal&#x27;s text
 sealed like drafts; a run with a proposal still waiting is kept. At most 100 proposals wait per
 Bot.</div></li>
 <li><strong class="label-term">Use counts</strong><div class="label-body">how often each memory record was recalled and judged helpful or harmful, and
 for each score its turn and chat, kept while that turn&#x27;s episode is kept.</div></li>
 </ul>
-<p>The memory records themselves are notes in the vault&#x27;s <code>memory/</code> folder. Removing a Bot, or
-unregistering its vault, deletes these rows; <strong>Reset</strong> does not, and <strong>Export settings</strong> and
-<strong>Export diagnostics</strong> omit them.</p>
+<p>An ordinary vault keeps new records in <code>memory/</code>. For protected and read-only vaults, VIKI Agent
+stores new Bot records in <code>&lt;data&gt;/bot-records/&lt;workspace id&gt;/memory/</code>. To keep those records,
+back up the whole app data folder. Removing a Bot or unregistering its vault deletes the learning
+rows above and leaves the record files in place. <strong>Reset</strong> keeps the rows. <strong>Export settings</strong>
+and <strong>Export diagnostics</strong> omit them.</p>
 <h3 id="magpie-data">Magpie data</h3>
 <p>The bundled Magpie process keeps its configuration, provider keys, usage records, history and
 caches under the app-data folder&#x27;s <code>magpie/</code> directory. The installed app also extracts its

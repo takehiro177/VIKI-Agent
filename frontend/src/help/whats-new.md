@@ -2,10 +2,22 @@
 
 ## Unreleased
 
-- **Chat permissions.** Choose Manual, Accept edits, Auto or Plan for Claude Code and Codex. Set the default in Settings › Chat. Codex starts in Manual until you choose a default.
+- **Opening VIKI Agent.** White tiles move across the window while VIKI Agent loads. With reduced motion on, the logo stays still.
+- **Saved actions.** When you keep accepting the same kind of idea, VIKI offers in Approvals to save it as an action; it runs silently for a week, then you turn it on in Decision, where you can mute or retire it.
+- **Bot models.** Choose the agent, model and thinking level for new chats in Settings › Bots. Bot settings also shows more profiles on taller screens.
+- **Bot tasks.** See the task title and the pull request number for a linked worktree in the chat header and task list.
+
+- **Choose a chat model.** Settings › Providers separates Claude Code sign-in, Magpie routing and direct connections to local servers or cloud APIs.
+- **Chat and settings.** Work in lines up with the message box. The app menu follows the sidebar, and changing settings pages brings the new page into view.
+- **Usage.** Codex shows weekly usage. Claude Code shows five-hour and weekly usage.
+- **Navigation.** New icons distinguish the right sidebar tabs. The card guide is available in Help and has been removed from Bots settings.
+- **Archived worktrees.** Check the branch and date in Projects before restoring a worktree and its saved changes.
+
+- **Review Bot lessons together.** See proposed lessons and facts with their evidence on the Bots page. Apply one or use **Apply all** for the listed additions. Protected and read-only vaults keep new Bot records on this computer, outside the vault.
+
+- **Codex permissions.** New chats start with Full access, even in protected and read-only vaults. Choose Ask for approval or Approve for me to use a sandbox. Set each agent’s default separately in Settings › Chat.
 - **Switch agents.** Continue a conversation in the same trusted projects and worktrees. You can change agents while drafting your first message.
 - **Follow up while Codex works.** Use Steer to send another instruction. If Codex cannot take it, the text stays in the message box.
-- **Review file changes.** Check each proposed change in Manual. Choosing a mode leaves protected vault access off until you allow edits.
 - **Connectors.** Search Codex skills by name and description, see their source and check which servers have connected.
 
 ## VIKI Agent 0.2.0
@@ -22,7 +34,6 @@ Bots that learn only what you approve, a Vault and Kanban that are easier to rea
 - **Flatter surfaces.** The left sidebar is one solid surface, Bot faces in a thread, a running skill call and the small wordmark show without a glow, and Kanban lanes keep their colour on the state icon and count.
 - **One set of sizes.** Spacing, text sizes, weights and corners follow one set of steps, and check, close and bookmark marks are drawn as icons.
 - **Ideas.** When something flagged waits and nothing else covers it, VIKI runs a Claude chat with no tools on a short digest and offers its suggestions as idea cards; nothing starts until you press a button, and **Last idea run** shows the digest.
-- **Saved actions.** When you keep accepting the same kind of idea, VIKI offers in Approvals to save it as an action; it runs silently for a week, then you turn it on in Decision, where you can mute or retire it.
 - **No extra windows from a mistyped command.** A chat's `viki-agent` command with a word it doesn't know, such as `projects` for `project`, prints its usage instead of opening another VIKI Agent window.
 - **Chats that need a push.** Decision lists a chat left unopened for two hours, a turn with no activity for an hour, a failed chat you haven't opened for an hour, a nearly full chat left quiet for an hour, and a chat that keeps rerunning a command that fails, with a button that opens it or drafts the next message. A chat does not get a second card for a fact another card already shows.
 - **Fewer "busy" errors.** When several chats and Bots save at the same moment, VIKI Agent now waits for its store, usually well under a second, instead of answering "The app store is busy" at once.

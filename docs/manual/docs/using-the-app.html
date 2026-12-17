@@ -5,35 +5,36 @@
 ordinary chat in a vault, a trusted project or worktree, or without a folder. A chat uses the
 selected agent&#x27;s tools and permissions. See <a href="security.html">Security</a> before trusting a project.</p>
 </header><details class="manual-toc"><summary>On this page</summary><ol><li><a href="#using-your-own-model"><span class="toc-number" aria-hidden="true">01</span><span class="toc-label">Using your own model</span></a></li><li><a href="#chat-and-approve-work"><span class="toc-number" aria-hidden="true">02</span><span class="toc-label">Chat and approve work</span></a></li><li><a href="#read-and-organize-conversations"><span class="toc-number" aria-hidden="true">03</span><span class="toc-label">Read and organize conversations</span></a></li><li><a href="#vaults-notes-and-projects"><span class="toc-number" aria-hidden="true">04</span><span class="toc-label">Vaults, notes and projects</span></a></li><li><a href="#terminals"><span class="toc-number" aria-hidden="true">05</span><span class="toc-label">Terminals</span></a></li><li><a href="#bots"><span class="toc-number" aria-hidden="true">06</span><span class="toc-label">Bots</span></a></li><li><a href="#routines-skills-and-context"><span class="toc-number" aria-hidden="true">07</span><span class="toc-label">Routines, skills and context</span></a></li><li><a href="#decision"><span class="toc-number" aria-hidden="true">08</span><span class="toc-label">Decision</span></a></li><li><a href="#messaging"><span class="toc-number" aria-hidden="true">09</span><span class="toc-label">Messaging</span></a></li><li><a href="#save-and-recover-data"><span class="toc-number" aria-hidden="true">10</span><span class="toc-label">Save and recover data</span></a></li></ol></details><section class="manual-section" aria-labelledby="using-your-own-model"><h2 id="using-your-own-model"><span class="section-number" aria-hidden="true">01</span>Using your own model</h2>
-<p>For Claude Code chats, open <strong>Settings › Providers › Chat models</strong> to choose your Claude Code
-sign-in or add a model or routing group from Magpie. Magpie manages provider API keys and
-routing. VIKI chooses which model or group a chat uses. Claude Code handles its tools and
-permissions. Codex chats choose from the models Codex reports for its own sign-in.</p>
-<p><strong>Claude Code sign-in</strong> uses the sign-in your Claude Code is set up with: your Claude plan, an
-API key or a cloud provider. To use a cloud API or local
-model server, set it up in Magpie as described below. You can save up to eight models or direct
-connections in VIKI.
+<p>In <strong>Settings › Providers</strong>, check <strong>Current default</strong> and choose how Claude Code gets its model.</p>
+<ul>
+<li><strong>Claude Code sign-in</strong> uses the Claude plan, API key or cloud provider configured in Claude Code.</li>
+<li><strong>Magpie routing and providers</strong> lets you choose a model or routing group. Magpie manages provider keys and routing rules.</li>
+<li><strong>Direct connections</strong> connects to a local model server or cloud API without Magpie.</li>
+</ul>
+<p>Claude Code handles tools and permissions for all three options. Codex uses its own sign-in
+and model list. You can save up to eight Magpie models and direct connections in total.
 Choose a model with tool-calling support. Image input and reasoning controls depend on the model.</p>
-<p>Adding a model does not change your default. Select <strong>Use for new chats</strong> beside a saved model,
-or select it from a new chat&#x27;s model menu. Start a new chat to change providers.</p>
+<p>Adding a model leaves your default unchanged. Select <strong>Use for new chats</strong> beside a saved
+model to make it the default and switch new chats to Claude Code. To use it for just one
+chat, choose it from that chat&#x27;s model menu before sending.</p>
 <h3 id="use-qwen-or-another-model-in-a-chat">Use Qwen or another model in a chat</h3>
 <p>A custom model supplies the replies and tool requests. Claude Code remains installed and
 manages the conversation, tool execution and permission prompts. The model&#x27;s serving endpoint
 must support streaming replies and tool calling.</p>
 <p>For example, add a Qwen endpoint in Magpie, add its model to VIKI and select it for a new chat.
 Requests travel from Claude Code through VIKI&#x27;s local gateway, then Magpie, to Qwen.
-You can also add the Qwen endpoint under <strong>Advanced — Direct connections</strong>. That route uses
+You can also add the Qwen endpoint under <strong>Direct connections</strong>. That route uses
 Claude Code and VIKI&#x27;s gateway and skips Magpie; Magpie&#x27;s routing groups and failover do not apply.
 Use the model ID and API format exposed by your serving endpoint.</p>
 <h3 id="manage-routing-with-magpie">Manage routing with Magpie</h3>
 <p>Select <strong>Open Magpie</strong> in <strong>Settings › Providers</strong> to manage providers, routing
 groups and usage. In VIKI Agent&#x27;s own window, the dashboard opens in VIKI&#x27;s main content area and
 follows VIKI&#x27;s colors, typography and font size. VIKI&#x27;s navigation stays available; select
-<strong>Back to chat models</strong> to return to <strong>Chat models</strong>. In a browser window, Magpie opens
+<strong>Back to chat models</strong> to return to <strong>Magpie routing and providers</strong>. In a browser window, Magpie opens
 in your system browser.</p>
 <ol>
 <li>Add providers and, optionally, a routing group in Magpie. Enter provider API keys there.</li>
-<li>Return to <strong>Chat models</strong> and select <strong>Choose a model or group</strong>.</li>
+<li>Return to <strong>Magpie routing and providers</strong> and select <strong>Choose a model or group</strong>.</li>
 <li>Select <strong>List models</strong>, choose a <strong>Magpie model or routing group</strong>, and <strong>Add model to VIKI</strong>.</li>
 <li>Select <strong>Use for new chats</strong>, or choose that saved model for an individual new chat.</li>
 </ol>
@@ -63,8 +64,7 @@ configuration in Magpie and run <strong>Check Claude Code</strong> again if VIKI
 <strong>Providers</strong>. Choose <strong>Local server</strong> for Ollama or <strong>LM Studio</strong> for its local API.
 Claude Code 2.1.281 or later handles the chat tools and permissions. The selected endpoint
 runs inference. Changing the URL clears the unsaved key and model.</p>
-<p>Open <strong>Advanced — Direct connections</strong> in <strong>Chat models</strong> and fill in the <strong>Add connection</strong>
-form. Enter a name, API base URL, model ID and API key if the server requires one. Choose the
+<p>Under <strong>Direct connections</strong>, open <strong>Add connection</strong>. Enter a name, API base URL, model ID and API key if the server requires one. Choose the
 server&#x27;s API format: Chat Completions, Responses API or Anthropic Messages. Start your local
 model server before connecting it. Direct connection keys are encrypted on this computer.</p>
 <ul>
@@ -94,9 +94,15 @@ the Claude Code menu offers model aliases until a chat reports the available mod
 The Codex menu shows the reasoning levels and default for the selected model. Your choice
 applies to the next turn and follows the chat when you reopen it. If you switch to a model
 that lacks the saved reasoning level, Codex uses that model&#x27;s default.</p>
-<p>Open an existing chat from the sidebar to resume its history on the same agent. To change
-agents, open the agent menu and choose <strong>Continue with Codex</strong> or <strong>Continue with Claude
-Code</strong>. Your draft stays as you typed it. You can choose the new agent&#x27;s model and
+<p>When you have a trusted project, <strong>Work in</strong> lets you choose where to start. Choose a
+project to create a <a href="#new-worktree">new worktree</a> on your first <strong>Send</strong>. From a chat in
+a single project, <strong>New session</strong> selects that project by default. Choose your vault to start
+there without creating a worktree.</p>
+<p>Open an existing chat from the sidebar to resume it. For a Codex chat, the sidebar uses the
+thread name or preview from Codex. If neither is available, VIKI can show the last title it
+received or the start of your first message. You can still open a chat listed as <strong>Codex chat</strong>.</p>
+<p>To change agents, open the agent menu and choose <strong>Continue with Codex</strong> or <strong>Continue with
+Claude Code</strong>. Your draft stays as you typed it. You can choose the new agent&#x27;s model and
 effort before you send. These choices leave the original chat&#x27;s settings intact.
 On the next <strong>Send</strong>, VIKI passes up to six recent completed exchanges as background
 to the selected agent in the same tab. Long messages are shortened to 1,600 characters each.
@@ -104,7 +110,8 @@ VIKI leaves out attached vault excerpts and drops the oldest exchanges first if 
 short. If even the most recent exchange will not fit, shorten your new message.
 Switching agents keeps the permission mode and the same trusted folders. Finish the active
 turn and handle pending approvals first. Use plain text for the first message after a switch.
-Each agent keeps its own native history. Bots, profiles and routine runs use Claude Code.</p>
+Each agent keeps its own native history. <a href="bots.html#choose-an-agent-for-a-bot">Bot chats</a>
+keep their original agent. Profile previews and routine runs use Claude Code.</p>
 <h3 id="send-a-message">Send a message</h3>
 <ul>
 <li>Type a message and press <code>Enter</code>. Use <code>Shift</code>+<code>Enter</code> for a new line.</li>
@@ -119,57 +126,43 @@ attach it.</li>
 commands have a truncation marker. The result appears after completion. For all keyboard shortcuts, press <code>?</code> outside a text field.</p>
 <h3 id="permission-mode-and-running-agents">Permission mode and running agents</h3>
 <p>Choose <strong>Default chat agent</strong> in <strong>Settings</strong> › <strong>Chat</strong> or <strong>Providers</strong>. The choice applies
-to new vault and project chats. Existing chats keep their agent. In <strong>Chat</strong>, set <strong>Codex model</strong>
-and <strong>Codex effort</strong> separately from the Claude Code model, connection and effort. The
-composer lets you override these choices before sending.</p>
+to new vault and project chats. Existing chats keep their agent. On both pages, look for
+each agent&#x27;s logo on its card. Use <strong>Providers</strong> to check installation and sign-in status.
+In <strong>Chat</strong>, set each agent&#x27;s permissions, model and effort separately. You can override the
+defaults in a chat before sending.</p>
+<p>Use the header to choose permissions before your first message or between turns. If you
+switch agents while drafting, each keeps its own choice. VIKI remembers the permission
+when you reopen a chat. If VIKI cannot confirm your choice, select it again before sending.</p>
+<p>For Claude Code, choose <strong>Manual</strong>, <strong>Accept edits</strong>, <strong>Auto</strong> or <strong>Plan</strong>. Set the
+default in <strong>Settings › Chat › Claude Code permissions</strong> or leave it to Claude Code.
+A profile chat keeps its profile&#x27;s mode. When Claude Code runs agents, select their
+count in the header to see their runs in the VIKI panel.</p>
+<h3 id="choose-codex-permissions">Choose Codex permissions</h3>
+<p>Set the default for new ordinary chats in <strong>Settings › Chat › Codex permissions</strong>. This applies
+in every location, including protected and read-only vaults and chats without a folder.
+New Codex Bot chats start with <strong>Full access</strong> regardless of this default. You can change
+permissions for each chat in its header before sending or between turns.</p>
 <ul>
-<li>Choose <strong>Manual</strong>, <strong>Accept edits</strong>, <strong>Auto</strong> or <strong>Plan</strong> in the header. Both agents
-use the mode you choose in <strong>Settings</strong> › <strong>Chat</strong> › <strong>Default mode</strong>. Without a saved
-choice, Codex starts in <strong>Manual</strong> and Claude Code uses its own settings.</li>
-<li><strong>Profile chats:</strong> a profile chat keeps the mode its profile sets.</li>
-<li><strong>Running agents:</strong> while a Claude Code chat&#x27;s agents run, its header shows how many. Select
-that to see their runs in the VIKI panel.</li>
-<li>If VIKI cannot confirm the first mode, select the intended mode again in the header before
-you send. Check the permission shown for a protected vault.</li>
-<li>Change Codex modes between turns. <strong>Manual</strong> asks for approval. In trusted projects and
-protected vaults you explicitly enable, <strong>Accept edits</strong> and <strong>Auto</strong> allow sandboxed writes in the
-selected folders. <strong>Plan</strong> disables writes. The chat remembers your choice when you reopen it.</li>
-<li><strong>Host approval</strong> appears when Codex can ask to run a command with your account’s access.</li>
+<li><strong>Full access</strong> is the initial default. Codex can run commands, use the network and
+change files anywhere your account can, without asking you first.</li>
+<li><strong>Ask for approval</strong> lets Codex edit files in the working folder and shared projects.
+Commands start without network access. Review requests for extra access in the chat.
+Check the command and working folder or the proposed file changes before choosing
+<strong>Allow once</strong> or <strong>Deny</strong>.</li>
+<li><strong>Approve for me</strong> starts with the same sandbox. Codex reviews eligible requests for
+extra access and decides whether to allow them.</li>
 </ul>
-<h3 id="review-a-codex-vault-edit">Review a Codex vault edit</h3>
-<p>In an ordinary vault with the note editor, ask Codex to create or edit a Markdown note. <strong>Auto</strong> and <strong>Accept edits</strong> save
-ordinary notes directly through VIKI. It still asks you to review skills, hidden paths and
-memory files. <strong>Manual</strong> shows a card with the exact path and text for every note change.
-Choose <strong>Allow once</strong> to save that change or <strong>Deny</strong> to decline it. In each mode VIKI
-checks that the file has not changed on disk since the edit was prepared. Codex&#x27;s shell
-commands stay read-only.</p>
-<p>To install a Markdown project skill, ask Codex to save <code>.agents/skills/&lt;name&gt;/SKILL.md</code> and
-review the save. Mention <code>$&lt;name&gt;</code> in a Codex message to use the skill. A skill with scripts
-or other non-Markdown files needs a separate installation step. For a manual save, select
-<strong>Draft in vault</strong> on a Markdown code block and review it in the New note editor.</p>
+<p>Older Codex chats saved with Manual, Accept edits, Auto or Plan reopen with <strong>Ask for
+approval</strong>. All three choices allow some edits. Codex changes files directly. VIKI&#x27;s
+own note editor still follows the vault&#x27;s write policy.</p>
+<h3 id="use-skills-in-a-codex-chat">Use skills in a Codex chat</h3>
+<p>To install a Markdown project skill, ask Codex to save <code>.agents/skills/&lt;name&gt;/SKILL.md</code>.
+Mention <code>$&lt;name&gt;</code> in a Codex message to use the skill. For a manual save in a writable
+vault, select <strong>Draft in vault</strong> on a Markdown code block and review it in the New note editor.</p>
 <p>To use an existing Claude Code skill in a Codex vault chat, open <strong>Connectors</strong> and expand
 <strong>Vault skills by path</strong>. Choose <strong>Use by path</strong> to add the file&#x27;s path to your draft.
 Check the message before sending. This leaves the file and Codex&#x27;s native skill list unchanged.
 Only skills in this vault appear here. Personal skills and project chats are excluded.</p>
-<h3 id="let-codex-edit-a-protected-vault">Let Codex edit a protected vault</h3>
-<p><strong>Vault read-only</strong> means this chat has no permission to edit the protected vault, even
-when you have a default editing mode. Select <strong>Manual</strong>, <strong>Accept edits</strong> or <strong>Auto</strong> in
-the chat&#x27;s mode menu to authorize that mode for the vault. On a draft this takes effect
-when you send. Select <strong>Stop vault edits</strong> to stop the turn and revoke permission.
-You can still review individual file changes in separately shared projects while the
-vault is read-only. <strong>Plan</strong> disables both kinds of edits. A new handoff to Codex starts
-without vault permission. A handoff from a read-only protected chat to Claude Code uses Plan.</p>
-<h3 id="approve-a-codex-host-command">Approve a Codex host command</h3>
-<p>Open the Codex mode menu and choose <strong>Ask for host access</strong>. In a protected vault,
-first select <strong>Manual</strong>, <strong>Accept edits</strong> or <strong>Auto</strong> for this chat. You can do this
-before the first send. <strong>Plan</strong> disables host approval.</p>
-<p>Ask Codex to perform the task, such as pushing a branch from a shared project.
-Check the entire command and its working folder in the chat. Choose <strong>Allow once</strong> or
-<strong>Deny</strong> for that command. An approved command can use your account&#x27;s files, GitHub
-sign-in, network and local services, including outside the starting folder.</p>
-<p>Clear <strong>Ask for host access</strong> to stop the running turn and cancel outstanding requests.
-Changing mode, switching agents or reopening a closed chat requires a fresh opt-in.
-In an ordinary vault, the note editor&#x27;s permission mode resumes when host approval is off.</p>
 <h3 id="send-while-a-reply-runs">Send while a reply runs</h3>
 <p>Use <strong>Steer</strong> or Enter to add a message to a running reply. Codex accepts a text follow-up
 for the active turn. If it arrives too late, check the draft and send history before retrying.
@@ -420,22 +413,21 @@ it and send it yourself.</p>
 <li>the note and skill changes VIKI proposes</li>
 </ul>
 <p>From that list:</p>
-<ul class="label-list">
-<li><strong class="label-term">Open Approvals</strong><div class="label-body">in the list&#x27;s heading, opens <strong>Approvals</strong>, the review screen. It lets
-you answer eligible tool requests and open any request in its chat.</div></li>
-<li><strong class="label-term">A waiting proposal</strong><div class="label-body">selecting it opens Approvals on it.</div></li>
-<li><strong class="label-term">Plans, questions and Codex vault edits</strong><div class="label-body">open their conversation for an answer.</div></li>
+<ul>
+<li><strong>Open Approvals:</strong> in the list&#x27;s heading, opens <strong>Approvals</strong>, the review screen. It lets
+you answer eligible tool requests and open any request in its chat.</li>
+<li><strong>A waiting proposal:</strong> selecting it opens Approvals on it.</li>
+<li>Open the conversation to answer plans, questions and Codex approval requests.</li>
 </ul>
 <p><strong>Conversation requests</strong> lists waiting tool permissions, plans and questions. Read the action
-and target before choosing <strong>Allow once</strong> or <strong>Deny</strong>. Open a Codex vault edit in its chat to
-review the full change. Check the conversation for the result.</p>
+and target before choosing <strong>Allow once</strong> or <strong>Deny</strong>. Check the conversation for the result.</p>
 <p>A request&#x27;s text is shown on the lines it was written on. A character that hides or reorders text,
 such as a text-direction control or a zero-width space, is shown as its code, such as <code>&lt;U+202E&gt;</code>,
 and the card says so; a card whose text runs past its box says that part of it is out of view. For
 a tool VIKI Agent has no summary for, such as an MCP tool, the card lists every argument, and says so
 first when they were shortened to fit.</p>
-<p>Claude Code&#x27;s mode, rules and hooks can settle tool calls without an app card. Codex&#x27;s
-<strong>Auto</strong> mode can save ordinary notes without a card.</p>
+<p>Claude Code&#x27;s mode, rules and hooks can settle tool calls without an app card. Codex can change
+files inside the working folder without a card in all three permission settings.</p>
 <h4 id="proposal-cards">Proposal cards</h4>
 <p>Proposal cards show their kind, status, source and what each choice does.</p>
 <ul>
@@ -739,7 +731,7 @@ together <strong>Featured</strong>, <strong>Latest</strong>, <strong>Topics</str
 <strong>Latest</strong> groups recently added or updated notes by day. <strong>Rediscover</strong> lists Knowledge files whose
 modification time is at least 30 days old. A newer note in another folder does not appear in <strong>Latest</strong>.</p>
 <p><strong>Featured</strong>, <strong>Latest</strong>, <strong>Topics</strong> and <strong>This week</strong> cover notes read from Knowledge, Sources and
-Maps; when that read is partial, their counts are lower bounds. The <strong>Work</strong> tab&#x27;s Knowledge, Sources and
+Maps; when that read is partial, their counts are lower bounds. The <strong>Overview</strong> tab&#x27;s Knowledge, Sources and
 Inbox tiles count listed files, so their counts can differ from front-page note counts. <strong>Topics</strong>
 lists maps and their linked-note counts, plus tags found in the covered notes; tag counts do not
 cover the whole vault. <strong>Rediscover</strong> uses Knowledge file modification times. <strong>Bookmarks</strong> use
@@ -834,8 +826,8 @@ Checks and previews are not sandboxes.</p>
 <ul>
 <li><strong>A chat in a project&#x27;s folder or worktree</strong>, and a <strong>Look on my behalf</strong> chat, starts in that
 folder or worktree. It reads that folder&#x27;s instructions, not your vault&#x27;s.</li>
-<li><strong>A chat from New session</strong>, or from the <strong>Message VIKI</strong> box in VIKI&#x27;s launcher, starts in
-your vault and reads the vault&#x27;s instructions. The projects shared with vault chats join it, but Claude Code
+<li><strong>A vault chat</strong> started by choosing your vault under <strong>Work in</strong> or using <strong>Message VIKI</strong>
+in VIKI&#x27;s launcher reads the vault&#x27;s instructions. Shared projects join it, but Claude Code
 loads no <code>AGENTS.md</code> from an added folder, and its <code>CLAUDE.md</code> only when your own Claude Code
 setting turns that on. With no vault set, chats start in VIKI Agent&#x27;s own folder instead.</li>
 <li><strong>A Bot</strong>, in its chats, task threads, Bot-thread turns and routine runs, starts in your vault
@@ -904,7 +896,7 @@ never run <code>--admin</code>, <code>--auto</code>, close, comment or review
 (<a href="security.html#pull-request-writes-from-the-window">Pull request writes from the window</a>).</p>
 <p>A chat can read every worktree&#x27;s pull request in one project with <code>viki-agent project pulls &lt;project-id&gt;</code>.</p>
 <p>A project&#x27;s page has the tabs <strong>Worktrees</strong> (a table with stage, worktree, branch and base, Git state,
-pull request, size and the main button, plus archived changes with <strong>Restore</strong>, and
+pull request, size and the main button, plus <strong>Archived worktrees</strong> with <strong>Restore</strong>, and
 <a href="#worktrees-made-outside-viki-agent">worktrees made outside VIKI Agent</a>), <strong>Files</strong> (the folder&#x27;s
 tree and quick open; a file opens read-only), <strong>Issues</strong> and <strong>Settings</strong> (see
 <a href="#a-projects-settings-tab">A project&#x27;s Settings tab</a>).</p>
@@ -978,6 +970,14 @@ Windows. Checks use cmd.exe on Windows and /bin/sh on macOS and Linux; write com
 computer where they run. Review the branch, changed files and command before using these controls.
 The app does not require checks to pass before integration or push.</p>
 <h4 id="new-worktree">New worktree</h4>
+<p>For a separate worktree in one project, choose the trusted project under <strong>Work in</strong> in a
+new Claude Code or Codex draft. You can change your mind while drafting. The first <strong>Send</strong>
+creates a worktree named <code>chat-…</code> on a new <code>viki/chat-…</code> branch from the last commit in the
+project&#x27;s local checkout. VIKI generates the name without using your message. If VIKI
+cannot confirm the worktree, <strong>Send</strong> again to check for it or start a new session.</p>
+<p>To use an existing checkout, open the chat&#x27;s menu and choose <strong>New chat in this worktree</strong>
+or <strong>New chat in main checkout</strong>. To choose a name, starting point or additional projects,
+use <strong>Projects</strong>.</p>
 <p><strong>New worktree</strong>, on <strong>Projects</strong> or on a project&#x27;s page, asks for the <strong>Project</strong>, a <strong>Name</strong>
 (lowercase letters, digits, <code>.</code>, <code>_</code> and <code>-</code>, up to 64), <strong>Start from</strong> (<strong>Current checkout</strong> or a
 <strong>Branch</strong>), <strong>Also in</strong> (below), a <strong>Purpose</strong> and a <strong>First message (not sent)</strong>. <strong>Create worktree</strong> closes the
@@ -1012,15 +1012,17 @@ folder, including ignored files such as build output, and keeps the branch and i
 refuses when files are changed or new, when a chat runs there, or while a closing chat or another
 program has the folder open.</p>
 <h4 id="in-a-chat-and-on-kanban">In a chat and on Kanban</h4>
-<p>In a Claude Code or Codex chat, open <strong>Work</strong> in the right panel. A project draft shows
-its checkout before the first message. In the main checkout, <strong>Branch</strong> names the checked-out
-branch, <strong>Changes</strong> lists local changes, and <strong>Pull request</strong> shows the result for that branch.
-Select a changed file to see its diff. A worktree also shows its stage, base and main action.
-Select its name to open its project page.</p>
-<p>In a vault chat, <strong>Work</strong> can show a trusted project shared with vault chats. With more than
-one choice, use <strong>Project and checkout</strong> to inspect a different shared project or worktree.
-This selection only changes the Git details in <strong>Work</strong>. Your chat, permissions, files and
-terminal keep their original folders.</p>
+<p>In a Claude Code or Codex chat, <strong>Work</strong> shows only the ready worktree linked to the chat
+or the main checkout you started it in. A draft opened in an existing checkout shows it
+before the first message. If the chat has no linked checkout or VIKI cannot confirm it,
+<strong>Work</strong> says so. In the main checkout, <strong>Branch</strong> names the checked-out branch, <strong>Changes</strong>
+lists local changes, and <strong>Pull request</strong> shows the result for that branch. Select a changed
+file to see its diff. A worktree also shows its stage, base and main action. Select its name
+to open its project page.</p>
+<p>Open <strong>Overview</strong> between <strong>Work</strong> and <strong>Connectors</strong> to browse project branches. In a vault
+chat, you can inspect shared projects and worktrees here. When several are available,
+use <strong>Project and checkout</strong> to switch between them. This changes only the details in
+<strong>Overview</strong>. Your chat, permissions, files and terminal keep their original folders.</p>
 <p><strong>Branches · {project}</strong> shows the base branch and the main checkout&#x27;s state, then one row per worktree
 with its stage, commits ahead and behind, pull request number and checks, and who works there (a
 Bot&#x27;s face or the chat). In a worktree chat, the chat&#x27;s own worktree comes first, marked <strong>here</strong>
@@ -1029,16 +1031,17 @@ worktree&#x27;s branch sits indented under it. A long tree folds to about five r
 with the ones stacked on it; the rest wait behind <strong>Show N more</strong>, and a worktree that needs you
 stays in view. Each row takes one line on a sidebar 300 px or wider and two below; selecting it
 opens the chat working there, or the worktree&#x27;s page when none is.</p>
-<p>For a chat in a worktree, the <strong>Work</strong> tab then shows the pull request (number, title, state,
+<p>For a chat in a worktree, <strong>Work</strong> shows the pull request (number, title, state,
 review decision, checks passed, failed and running with up to five failed checks named, and how long
 ago it was read), <strong>Open on GitHub</strong>, the <strong>Changes</strong> against the base (a letter per file, line
 counts, five rows then <strong>Show all</strong>) and the <strong>Commits</strong> ahead of the base. The worktree&#x27;s card also
 shows how far it is ahead of and behind the base and why its stage is what it is. An open pull
-request is read again about every 60 seconds and after each reply, only while the <strong>Work</strong> tab is
-on screen and the window is visible; after a failed read the app waits longer, and <strong>Retry</strong> reads
-at once. Reads use your own <code>gh</code>, and the card says so when <code>gh</code> is missing or signed out. Nothing
-is written to GitHub from here. The tab&#x27;s name carries a mark while the stage is <strong>Needs you</strong>. The app reads the project&#x27;s Git status when the tab opens and after a reply. It also reads the current branch&#x27;s pull request and any worktree pull requests.</p>
-<p>In a vault chat, <strong>Work</strong> opens the active vault or its inbox and shows three folder counts.
+request refreshes about every 60 seconds and after each reply while the worktree is visible
+in <strong>Work</strong> or <strong>Overview</strong>. After a failed read the app waits longer. <strong>Retry</strong> reads at once.
+Reads use your own <code>gh</code>, and the card says so when <code>gh</code> is missing or signed out. Nothing
+is written to GitHub from here. <strong>Work</strong> carries a mark while the stage is <strong>Needs you</strong>.
+VIKI reads the project&#x27;s Git status when you open the tab and after a reply.</p>
+<p>In a vault chat, <strong>Overview</strong> opens the active vault or its inbox and shows three folder counts.
 A dash means the count is unavailable. <strong>Notes in this chat</strong> links to up to three notes,
 starting with recent edits and then recent reads. The <strong>Files</strong> tab has the full list.</p>
 <p><strong>Uncommitted changes</strong> lists notes and files changed since the last commit, with this chat&#x27;s
@@ -1066,11 +1069,11 @@ dimmed), <strong>Find a file</strong> and <strong>Changed only</strong>. With Pr
 in Projects</strong>. For a chat in a worktree, <strong>This chat</strong> shows the project&#x27;s main checkout, and a
 worktree row opens the worktree&#x27;s page, where its own changes are. A vault chat that made a
 worktree with <code>viki-agent worktree new</code> counts as working in the newest one that is not removed or
-being removed:
-its <strong>Work</strong> tab shows that worktree after the vault&#x27;s own sections, <strong>This chat</strong> shows its
-project and names the worktree, and <strong>Project</strong> marks the worktree <strong>here</strong>. In Projects and in
-<strong>Work</strong>, the worktree counts that chat as its own: its stage follows the chat, and <strong>Open chat</strong>
-opens it. The chat itself still runs in the vault. A Kanban card shows a chip &quot;name · stage&quot;
+being removed. <strong>Work</strong> shows it when it is ready. If you switch agents, <strong>Work</strong> can still
+show a ready worktree from the earlier conversation when its project remains shared with
+this chat. <strong>This chat</strong> shows its project and names the worktree, and <strong>Project</strong> marks
+the worktree <strong>here</strong>. In Projects and in <strong>Work</strong>, the worktree&#x27;s stage follows the chat,
+and <strong>Open chat</strong> opens it. The chat itself still runs in the vault. A Kanban card shows a chip &quot;name · stage&quot;
 for each worktree made for it; the chip opens the worktree&#x27;s page. In <strong>Live now</strong>, a chat that
 works in a worktree reads &quot;name · stage&quot; under its title.</p>
 <h4 id="review-the-pull-request">Review: the pull request</h4>
@@ -1200,7 +1203,9 @@ github.com repositories. A sweep waits up to 20 seconds for <code>gh</code> if a
 Without <code>gh</code> (not installed, signed out, busy or too slow), the pull request check proves nothing
 and cannot see an open pull request. A worktree only that check could prove is then archived,
 never removed. The two Git checks still work.</p>
-<p><strong>Restore</strong> an archived worktree from its project&#x27;s <strong>Worktrees</strong> tab for 30 days.</p>
+<p>In <strong>Projects › Worktrees › Archived worktrees</strong>, find the branch and archive date and select
+<strong>Restore</strong> within 30 days. VIKI recreates the worktree on its original branch with saved
+uncommitted changes and untracked files. Git-ignored files are excluded.</p>
 <p>A chat whose worktree was archived says so when you send to it, and points to the <strong>Worktrees</strong>
 tab. <strong>Settings › General › Clean up idle worktrees</strong> turns this off, and the Storage panel has
 the same switch. A worktree folder VIKI Agent
@@ -1242,10 +1247,10 @@ removed. A purpose is a line of text up to 200 characters.</p>
 </div></li>
 <li><strong class="label-term">Where the window shows it</strong><div class="label-body">
 <p>a vault chat counts as working in the newest worktree it made
-that is not removed or being removed. Its <strong>Work</strong> tab shows that worktree after the vault&#x27;s own sections, its
-<strong>Files</strong> tab&#x27;s <strong>This chat</strong> and <strong>Project</strong> views show the worktree&#x27;s project, and its header
-shows the worktree&#x27;s chip. The worktree counts the chat as its own in Projects and in <strong>Work</strong>.
-The chat keeps running in its own folder.</p>
+that is not removed or being removed. <strong>Work</strong> shows it when ready. <strong>Overview</strong> keeps the
+vault counts and changes. The <strong>Files</strong> tab&#x27;s <strong>This chat</strong> and <strong>Project</strong> views show the
+worktree&#x27;s project, and the chat&#x27;s header shows the worktree&#x27;s chip. The worktree counts
+the chat as its own in Projects and in <strong>Work</strong>. The chat keeps running in its own folder.</p>
 </div></li>
 <li><strong class="label-term">Hooks are off</strong><div class="label-body">
 <p>a worktree a chat makes is added with the repository&#x27;s hooks switched off,
@@ -1362,14 +1367,14 @@ leaves a backup beside it, <code>app.sqlite3.v50-backup-&lt;id&gt;.sqlite3</code
 upgraded database; going back means restoring the backup, which loses what changed since.</p>
 </div></li>
 <li><strong class="label-term">Upgrade, saved actions</strong><div class="label-body">
-<p>the first start with this version moves the database to schema 54
-and leaves a backup beside it, <code>app.sqlite3.v53-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses
+<p>the first start with this version moves the database to schema 55
+and leaves a backup beside it, <code>app.sqlite3.v54-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses
 the upgraded database; going back means restoring the backup, which loses what changed since.</p>
 </div></li>
 </ul>
 <h3 id="bot-worktrees-in-the-worktrees-tab">Bot worktrees in the Worktrees tab</h3>
-<p>Archived changes of a Bot worktree list under <strong>Archived changes</strong> with <strong>Restore</strong>, and a restored
-copy is no longer labeled as a Bot&#x27;s.</p>
+<p>When VIKI archives a Bot worktree, it appears under <strong>Archived worktrees</strong>. After you select <strong>Restore</strong>, the restored
+copy loses its Bot label.</p>
 <p>Cleanup leaves such a released copy in place, marked <strong>Released</strong>, when it cannot handle it safely:
 the repository has a submodule, the copy&#x27;s branch was switched or its HEAD detached, a merge,
 rebase, cherry-pick or revert is in progress, a bisect is in progress or it holds per-worktree or
@@ -1683,10 +1688,16 @@ makes every missing seat&#x27;s profile and Bot in one step and sends nothing.</
 <li><strong class="label-term">Any other profile</strong><div class="label-body">create it in <strong>Bot settings</strong> on the Bots page, then choose <strong>Team → New
 Bot</strong>. This gives it a dedicated conversation and access to its routines.</div></li>
 </ul>
-<p><strong>Open conversation</strong> returns to that Bot&#x27;s chat; routine runs have separate chats.</p>
+<p>Under <strong>Settings › Bots › Agent for new chats</strong>, choose Claude Code or Codex for
+each Bot, then set its <strong>Model</strong> and <strong>Thinking level</strong>. Choose <strong>New task thread</strong> to try
+the new settings. <strong>Open conversation</strong> returns to
+the existing chat with its original agent. <a href="bots.html#choose-an-agent-for-a-bot">Bot setup</a>
+explains how to start a new main conversation. Routines and automatic card runs use Claude Code.
+A Bot chat keeps its agent when it receives a card.</p>
 <p>A new Bot chat or task thread opens with the Bot&#x27;s icon above the wordmark. Its header shows the
 Bot&#x27;s name, its seat&#x27;s role, <strong>Main Bot chat</strong> or <strong>Task thread</strong> with the revision the chat was
-prepared with. The right panel shows <strong>Needs you</strong> first; its <strong>Home</strong> tab starts with the Bot&#x27;s
+prepared with. Task threads also show the task title and, when available, the pull request
+number for the task&#x27;s active worktree. The right panel shows <strong>Needs you</strong> first; its <strong>Home</strong> tab starts with the Bot&#x27;s
 header (<strong>Memory</strong>, <strong>Settings</strong> and a <strong>⋯</strong> menu), then <strong>Usage</strong> and <strong>Lessons waiting for
 you</strong>, then the Bot&#x27;s Kanban cards by state, answered in place (a working card shows its worktree
 and a closed card how it ended), then <strong>Automations</strong>: the Bot&#x27;s routines with <strong>Run now</strong>, and the latest run with
@@ -1702,7 +1713,7 @@ need you&quot;. See <a href="bots.html#task-threads">Bots</a> for the groups and
 Kanban pack, Chief creates a card with an owner and a Done when checklist. Without it, a new seat
 profile prepares a task brief in chat.</div></li>
 </ul>
-<p>Opening Chief sends nothing, and its message box starts empty: Chief&#x27;s instructions go to Claude Code as part of its system prompt. Type your request and send. See
+<p>Opening Chief sends nothing. Use Claude Code when you want Chief to write a card. See
 <a href="bots.html#choose-chat-chief-or-a-specialist">Choose Chat, Chief or a specialist</a>.</p>
 <h3 id="bot-threads">Bot threads</h3>
 <p>Open a shared thread from the left sidebar&#x27;s <strong>Bots</strong> section, or start one with its <strong>+</strong> menu&#x27;s
@@ -1801,8 +1812,8 @@ or Pause and quiet hours don&#x27;t hold these starts; the project switch does. 
 itself shows &quot;Started by itself&quot; until the app restarts. A card that can&#x27;t start because of its tag
 or its Bot says why on the card, with a button when the fix is in a Bot&#x27;s settings or in Bots. The
 note comes from the server&#x27;s own check, the same rules <strong>Start</strong> uses, and covers the Bot&#x27;s profile
-too. <strong>Settings › Bots</strong> lists the three conditions and, under &quot;Bots that can&#x27;t start a chat&quot;, the
-Bots that can&#x27;t start. A Bot whose profile pins a model Claude Code doesn&#x27;t list now reads &quot;Can&#x27;t
+too. <strong>Settings › Bots</strong> lists Bots with chat launch problems under &quot;Bots that can&#x27;t start a chat&quot;.
+A Claude Code Bot whose profile pins a model Claude Code doesn&#x27;t list now reads &quot;Can&#x27;t
 start chats: see Settings › Bots&quot; in the Bots list, and <strong>Switch to </strong> there changes the
 profile to the closest listed model when you click it, for every Bot on that profile. The app
 reads Claude Code&#x27;s version when it starts, so after a Claude Code update the flag shows once the
@@ -1892,12 +1903,11 @@ produce a recorded Skill tool call. These call rows do not identify a native sou
 <ul>
 <li><strong>Clicking the chip:</strong> shows the repository, branch, HEAD and last commit. A project&#x27;s changes
 are on the chat&#x27;s <strong>Work</strong> tab and on its worktree page in <strong>Projects</strong>.</li>
-<li>Claude Code and Codex can each report the percentage used in a five-hour window and a weekly
-window. The status bar shows the selected agent&#x27;s readings and each available reset time in
-local time. A dash means the percentage is unavailable. The bar also shows notices such as
+<li>Codex shows weekly usage. Claude Code shows five-hour and weekly usage.
+The status bar shows available reset times in local time. A dash means the percentage is unavailable. The bar also shows notices such as
 missing Git.</li>
 </ul>
-<p>Open <strong>Work</strong> in the right panel for note counts.</p>
+<p>Open <strong>Overview</strong> in the right panel for note counts.</p>
 <p>App readiness and the Claude Code version are in <strong>Settings › Diagnostics</strong>.</p>
 <h3 id="context-window-and-loadout">Context window and loadout</h3>
 <p>A ring beside the model in the message box shows how full the context window is, labelled

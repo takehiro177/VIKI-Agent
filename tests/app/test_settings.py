@@ -455,6 +455,7 @@ def test_newer_or_corrupt_document_refuses_patch_reset_and_delete(tmp_path: Path
     read_back = service.read()
     assert read_back.document.read_only is True
     assert read_back.document.reason == "newer_version"
+    assert read_back.effective["chat.codex_mode"] == service.codex_mode() == "ask"
     # The raw value is still shown verbatim under "values", but a newer document must never
     # leak into "effective"/"sources" as if it had been applied: sessions (chat_defaults) and
     # the shell (read) must agree on what actually took effect.
@@ -478,6 +479,7 @@ def test_newer_or_corrupt_document_refuses_patch_reset_and_delete(tmp_path: Path
     assert corrupt.document.read_only is True
     assert corrupt.document.reason == "corrupt"
     assert corrupt.document.values is None
+    assert corrupt.effective["chat.codex_mode"] == service.codex_mode() == "ask"
     # A corrupt document never reports a "setting" source: only provider/default.
     assert set(corrupt.sources.values()) <= {"provider", "default"}
 
@@ -2073,10 +2075,12 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
     keys = list(KEYS)
     start = keys.index("voice.speak_while_writing") + 1
     assert keys[start] == "decision.enabled"
-    assert keys[-11:] == [
+    assert keys[-13:] == [
         "decision.launcher_session",
         "layout.launcher",
         "layout.launcher_panel",
+        "bots.codex",
+        "bots.codex_models",
         "bots.hues",
         "bots.icons",
         "bots.mcp_off",
@@ -2522,6 +2526,63 @@ def test_bots_max_tasks_key_sits_after_auto_dream_with_its_bounds() -> None:
     assert (spec.applies, spec.personal, spec.bounds) == ("now", False, (1, 10))
 
 
+def test_codex_bot_selection(tmp_path: Path) -> None:
+    from viki_agent.app.settings import codex_bots
+
+    service = _service(_store(tmp_path))
+    key = "bots.codex"
+    assert service.read().effective[key] == "[]"
+    assert KEYS[key].personal and KEYS[key].applies == "next_session"
+    ids = [ident(), ident()]
+    saved, _ = service.patch(ident(), 0, {key: json.dumps(ids)})
+    assert codex_bots(saved.effective[key]) == frozenset(ids)
+    assert json.loads(str(service.read().effective[key])) == sorted(ids)
+    for value in ["!", "{}", json.dumps(ids + ids), '["unknown"]']:
+        assert codex_bots(value) is None
+        with pytest.raises(SettingsError):
+            service.patch(ident(), 1, {key: value})
+
+
+def test_codex_bot_models_are_local_and_keep_exact_model_and_effort_ids(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    key = "bots.codex_models"
+    assert service.read().effective[key] == "{}"
+    assert KEYS[key].personal and KEYS[key].applies == "next_session"
+    picks = {
+        CID_B: {"model": "gpt-test-e\u0301", "effort": None},
+        CID_A: {"model": "gpt-x", "effort": "x" * 128},
+    }
+    saved, _ = service.patch(ident(), 0, {key: json.dumps(picks, ensure_ascii=False)})
+    assert json.loads(str(saved.effective[key])) == picks
+    assert service.read().effective[key] == saved.effective[key]
+    reset, _ = service.patch(ident(), 1, {key: None})
+    assert reset.effective[key] == "{}"
+
+
+def test_codex_bot_models_require_a_native_model_and_an_optional_effort(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    key = "bots.codex_models"
+    pick = {"model": "gpt-x", "effort": "high"}
+    invalid = [
+        "!",
+        "[]",
+        json.dumps({"unknown": pick}),
+        json.dumps({ident(): pick for _ in range(129)}),
+        f'{{"{CID_A}":{{"model":"x","model":"y","effort":null}}}}',
+        json.dumps({CID_A: {"model": "gpt-x"}}),
+        json.dumps({CID_A: {**pick, "mode": "ask"}}),
+    ]
+    for value in (False, "", " trim", "bad\nid", "viki-llm/x", "x" * 129):
+        for field in pick:
+            invalid.append(json.dumps({CID_A: {**pick, field: value}}))
+    invalid.append(json.dumps({CID_A: {"model": None, "effort": "high"}}))
+    for raw in invalid:
+        with pytest.raises(SettingsError) as failure:
+            service.patch(ident(), 0, {key: raw})
+        assert failure.value.fields == {key: "not_allowed"}
+    assert service.read().document.revision == 0
+
+
 def test_bots_auto_projects_key_sits_after_max_tasks() -> None:
     keys = list(KEYS)
     assert keys[-2] == "bots.auto_projects"
@@ -2772,7 +2833,9 @@ def test_chat_agent_defaults_are_separate_from_claude_preferences(tmp_path: Path
     store = _store(tmp_path)
     settings = _service(store)
     assert settings.read().effective["chat.default_agent"] == "claude"
+    assert settings.read().effective["chat.codex_mode"] == settings.codex_mode() == "full_access"
     values = {
+        "chat.codex_mode": "auto_review",
         "chat.default_agent": "codex",
         "chat.codex_model": "gpt-b",
         "chat.codex_effort": "high",
@@ -2781,6 +2844,9 @@ def test_chat_agent_defaults_are_separate_from_claude_preferences(tmp_path: Path
     settings.patch(CID_A, 0, values)
     reopened = _service(store)
     assert reopened.chat_defaults().model == "sonnet"
+    assert reopened.codex_mode() == "auto_review"
+    with pytest.raises(SettingsError):
+        reopened.patch(CID_B, 1, {"chat.codex_mode": "acceptEdits"})
     assert values.items() <= reopened.read().effective.items()
     with pytest.raises(SettingsError):
         reopened.patch(

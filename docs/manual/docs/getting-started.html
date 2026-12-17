@@ -35,7 +35,9 @@ Linux: <code>curl -fsSL https://claude.ai/install.sh | bash</code>. See
 buttons read <strong>Push, then open on GitHub</strong>.</div></li>
 </ul>
 <p>Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins.
-Bots, routines and proactive work that VIKI starts use Claude Code.</p>
+You can <a href="bots.html#choose-an-agent-for-a-bot">choose Codex for a Bot</a> for new chats.
+Codex Bots start with <strong>Full access</strong> and can change files and use the network without asking.
+Routines and automatic card runs use Claude Code. A card sent to a Bot chat uses that chat&#x27;s agent.</p>
 </section><section class="manual-section" aria-labelledby="install-the-released-app"><h2 id="install-the-released-app"><span class="section-number" aria-hidden="true">02</span>Install the released app</h2>
 <p>Skip the source build below and install a prebuilt release instead. The repository&#x27;s README
 links each installer under <strong>Download</strong>:</p>
@@ -67,12 +69,16 @@ npm --prefix frontend run build
 uv run viki-agent
 </code></pre>
 <h3 id="first-launch">First launch</h3>
+<p>VIKI Agent shows <strong>Loading</strong> while it opens your folders and restores your chats.
+The app opens as soon as it&#x27;s ready, even if the animation is still playing.
+If <strong>Show app</strong> appears after 10 seconds, select it to use the parts that are ready
+while the rest load. If VIKI Agent can&#x27;t open, select <strong>Reload window</strong> to try again.</p>
 <p>The first launch opens the setup guide on <strong>Welcome to VIKI</strong>. Choose <strong>Claude Code</strong> or
 <strong>Codex</strong> in the guide. You can also manage either sign-in in <strong>Settings › Providers</strong>.</p>
 <ul>
 <li>For <strong>Claude Code</strong>, select <strong>Sign in</strong> for your Claude plan if prompted. The app also uses
 an API key or cloud provider you configured in Claude Code. To use a model you connected
-through VIKI, open <strong>Chat models</strong> and select <strong>Use for new chats</strong> on that connection. See
+through VIKI, open <strong>Magpie routing and providers</strong> or <strong>Direct connections</strong> and select <strong>Use for new chats</strong> on that connection. See
 <a href="using-the-app.html#using-your-own-model">Using your own model</a>.</li>
 <li>For <strong>Codex</strong>, follow <strong>Install Codex CLI</strong> and <strong>Sign in to Codex</strong>. Select <strong>Sign in with
 ChatGPT</strong> and finish in your browser. Select <strong>Check Codex</strong> to refresh the status. The

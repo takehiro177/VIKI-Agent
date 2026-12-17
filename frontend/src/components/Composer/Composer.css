@@ -45,8 +45,8 @@
   width: 100%;
   max-width: 760px;
   margin: 0 auto;
-  /* McpServers.css anchors its dialog here. Assumes one composer renders per
-     window; add anchor-scope if a second one ever does. */
+  /* Each split pane's MCP dialog resolves only its own composer's anchor. */
+  anchor-scope: --composer;
   anchor-name: --composer;
 }
 

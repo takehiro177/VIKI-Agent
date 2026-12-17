@@ -36,6 +36,10 @@ class Prefs:
     model: str | None = None
 
 
+# A new Codex Bot chat starts independently of Claude and ordinary chat defaults.
+CODEX_BOT_PREFS = Prefs(mode="full_access", effort="default")
+
+
 def _valid(raw: Mapping[str, Any], base: Prefs) -> Prefs:
     """`base` with each value from `raw` that is allowed; anything else keeps base's value
     (an unsafe or unknown mode never gets through)."""
@@ -206,7 +210,7 @@ class AppState:
                 raise StateError("model_preview_changed")
             return record
 
-        return Prefs(**self._store.update(session_id, changed))
+        return Prefs(**self._store.update(session_id, changed, new_session=new_session))
 
     def _legacy_sessions(self) -> dict[str, SessionRecord]:
         """A missing legacy file is first run. Existing unfamiliar data is never reset."""

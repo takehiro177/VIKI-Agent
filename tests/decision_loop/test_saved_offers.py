@@ -1,4 +1,4 @@
-"""Offers to save an idea on a real store at step 54: the tally over idea episodes (D-2's accept,
+"""Offers to save an idea on a real store at step 55: the tally over idea episodes (D-2's accept,
 the day of an item's earliest accept in the engine's zone, 3 items on 2 days in 30), D-4's
 never-again, the cap with open offers, the sealed row, the Approvals item's exact JSON, and
 approve and reject with their refusals, an approval writing one shadow row or nothing."""

@@ -32,6 +32,7 @@ import {
   launchEdge,
   recordControlResponses,
   send,
+  servedAppBundle,
   TEST_TOKEN,
   waitForCount,
   waitForText,
@@ -74,15 +75,12 @@ function postedApproval(page: Page) {
  * the full check is safe; running this file alone is not. One line beats an hour.
  */
 async function assertServedBundleIsCurrent(server: Server): Promise<void> {
-  const origin = server.origin;
-  const index = await (await fetch(`${origin}/`)).text();
-  const src = /src="([^"]+\.js)"/.exec(index)?.[1];
-  const bundle = src ? await (await fetch(`${origin}${src}`)).text() : "";
+  const { src, bundle } = await servedAppBundle(server.origin);
   // A route literal survives minification whole, as "api/v2/commands" does in a bundle that
   // sends durable commands.
   if (!bundle.includes("/api/v2/approvals"))
     throw new Error(
-      `the served bundle (${src ?? "missing"}) predates durable approvals — ` +
+      `the served bundle (${src}) predates durable approvals — ` +
         "run `npm --prefix frontend run build` before this file, or run the full check",
     );
 }

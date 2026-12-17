@@ -299,7 +299,6 @@ class SessionStarted(Event):
     additional_folders: list[str] = field(default_factory=list)  # this spawn's --add-dir folders
     code_copy: CodeCopy | None = None
     provider: AgentProvider = "claude"
-    vault_edits: bool = False
 
     def data(self) -> dict[str, Any]:
         data = super().data()
@@ -307,8 +306,6 @@ class SessionStarted(Event):
             del data["code_copy"]
         if self.provider == "claude":
             del data["provider"]
-        if not self.vault_edits:
-            del data["vault_edits"]
         return data
 
 
@@ -506,12 +503,6 @@ class QuestionAsked(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VaultEditPreview:
-    old_text: str | None  # None means a create-only save
-    new_text: str
-
-
-@dataclass(frozen=True, kw_only=True)
 class PermissionRequested(Event):
     TYPE: ClassVar[str] = "permission.requested"
     tool_use_id: str
@@ -527,14 +518,11 @@ class PermissionRequested(Event):
     reason: str = ""
     agent: str = ""  # set when a subagent asks
     plan: str = ""  # markdown, for kind == "plan"
-    vault_edit: VaultEditPreview | None = None
     host_command: str | None = None
     file_change: str | None = None
 
     def data(self) -> dict[str, Any]:
         data = super().data()
-        if self.vault_edit is None:
-            del data["vault_edit"]
         if self.host_command is None:
             del data["host_command"]
         if self.file_change is None:
@@ -607,19 +595,6 @@ class Status(Event):
         if self.effort is None:
             del data["effort"]
         return data
-
-
-@dataclass(frozen=True, kw_only=True)
-class CodexVaultAccess(Event):
-    TYPE: ClassVar[str] = "session.codex_vault_access"
-    enabled: bool
-    active: bool
-
-
-@dataclass(frozen=True, kw_only=True)
-class CodexHostAccess(Event):
-    TYPE: ClassVar[str] = "session.codex_host_access"
-    root: str | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -770,8 +745,6 @@ CLIENT_MESSAGES: dict[str, tuple[str, ...]] = {
     ),
     "session.set_model": ("session_id", "generation", "command_id", "model"),
     "session.set_effort": ("session_id", "generation", "command_id", "effort"),
-    "session.set_vault_edits": ("session_id", "generation", "command_id", "allow", "?mode"),
-    "session.set_host_access": ("session_id", "generation", "command_id", "allow"),
     "session.set_mode": ("session_id", "generation", "command_id", "mode"),
     "session.close": ("session_id", "generation", "command_id", "?turn_id"),
     "open.url": ("url",),

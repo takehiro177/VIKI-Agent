@@ -19,7 +19,7 @@ completes in Claude Code's flow. VIKI does not open Claude Code's credential fil
 copy of your sign-in. Its billing check reads Claude Code's settings files and keeps only the
 names of settings that would bill another account.
 
-Chats VIKI starts on its own, routines and Bot threads run Claude Code. They count against your
+Routines and automatic card runs use Claude Code. They count against your
 plan or bill the account your Claude Code uses. Anthropic's
 [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says the
 advertised usage limits for Pro, Max and Ultra plans "assume ordinary, individual usage of
@@ -38,54 +38,26 @@ in your browser. Codex manages that sign-in and its chat history in a private pr
 VIKI Agent's data folder. Reopening a Codex chat uses its existing thread.
 
 Codex sends the conversation and the results of its tools to the provider it signs in to.
-By default, VIKI asks Codex to run commands with network access off and declines requests for elevated
-permissions. On start and resume, VIKI asks Codex to check the working folder's applicable
-`AGENTS.md` instructions. VIKI keeps the local Codex project configuration untrusted.
+In ordinary chats, VIKI asks Codex to check the working folder's applicable `AGENTS.md`
+instructions and keeps local Codex project configuration untrusted.
 If signing in again fails, VIKI shows a sign-in error. **Ready** can still refer to the previous account.
 
-Codex uses the mode chosen in **Settings › Chat › Default mode**. Without an explicit app
-setting it starts in **Manual**. Claude Code's local permission settings do not select a
-Codex mode. VIKI saves the choice with the chat. A mode change ends the current process
-between turns and clears any host access approval.
+**Full access** is the default for new Codex chats, including Bot chats. This includes protected and read-only
+vaults, chats without a folder, projects and worktrees. Commands can access the network,
+local services and files outside the selected folders with your account's permissions.
+Codex can make changes without an approval prompt. VIKI's vault policy and recovery journal
+apply to saves made by VIKI itself. They do not restrict or record Codex's own file writes.
 
-In an ordinary vault with note editing enabled, **Accept edits** and **Auto** allow Markdown
-note creation and exact text replacements through VIKI. Hidden paths, `SKILL.md`, `memory/`
-and `system/memory/` require review. **Manual** requires **Allow once** for every edit.
-VIKI checks the registration, write policy and expected file hash or absence before saving.
-The shell stays read-only. Edits to shared projects from these chats need separate review.
-A skill save can create missing folders for `.agents/skills/<name>/SKILL.md`. Use
-**Draft in vault** on a Markdown block to review and save it in the note editor yourself.
+Under **Settings › Chat › Codex permissions**, choose **Ask for approval** or **Approve
+for me** to run commands in a sandbox with network access off. Both choices
+allow writes in the working folder and shared projects. For extra access, **Ask for approval**
+sends requests to you and **Approve for me** uses Codex's own reviewer. An approved command
+can act outside the sandbox. Review the full command and working folder or the file changes
+before approving a request. [How Codex handles approvals](https://learn.chatgpt.com/docs/app-server#approvals)
 
-A new Codex chat in a registered protected vault starts with the vault read-only.
-Explicitly selecting **Manual**, **Accept edits** or **Auto** from that chat's mode menu
-authorizes edits in the vault. A saved default alone does not. VIKI checks the registration,
-physical identity and policy revision. **Stop vault edits** revokes access and stops a running
-turn. With the vault read-only, Codex can still propose changes in separately shared projects
-for individual review outside Plan mode. The note editor and publication services continue
-to refuse writes to protected vaults.
-
-In a trusted project, a ready worktree or an opted-in protected vault, **Manual** keeps
-the shell read-only. Review the file paths and full proposal in the chat before choosing
-**Allow once** or **Deny**. The approval receipt keeps the target and decision. Codex
-maintains its own history. **Accept edits** and **Auto** both use the same Codex sandbox.
-The approved folder and the trusted folders selected for the chat can receive changes.
-VIKI rechecks the selection before dispatch. Temporary write roots are excluded and network
-access for commands is off. Codex makes these changes directly outside VIKI's note journal.
-**Plan** disables edits, the note tool and host approval.
-
-**Ask for host access** enables per-command review in registered vaults, trusted projects
-and ready worktrees. Protected vaults require explicit vault edit permission first. VIKI
-checks the selected folders, including shared projects and additional worktrees, when
-enabling the option and again before accepting a command. A change to the trust, identity
-or selection of these folders invalidates the approval. The chat shows the full command
-and its working folder. **Allow once** permits that command to run outside the sandbox
-with your OS account's file, network and local service access. This can reach beyond the
-starting folder, even in **Manual**. Codex's managed restrictions still apply.
-
-The ordinary vault's note editing tool is unavailable while host approval is enabled.
-Clear **Ask for host access** to stop the runtime and cancel pending approvals. Completed
-actions keep their effects. A mode change, a handoff or reopening a closed chat requires
-a fresh opt-in. [Codex app-server approvals](https://learn.chatgpt.com/docs/app-server#approvals)
+VIKI saves the choice with each chat. Changing it between turns ends the current process.
+The next send resumes the same thread with the new permissions. Changes already made remain
+in place. Chats saved under the old shared modes reopen with **Ask for approval**.
 
 Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
 Your next **Send** shares up to six completed exchanges with the other provider. Each message
@@ -97,8 +69,8 @@ exchanges.
 
 ## Custom model connections
 
-Under **Settings › Providers › Chat models**, add a Magpie model or routing group, or configure
-an endpoint under **Advanced — Direct connections**. Magpie holds its providers' API keys.
+Under **Settings › Providers**, add a Magpie model or routing group, or configure
+an endpoint under **Direct connections**. Magpie holds its providers' API keys.
 For a Magpie model, VIKI saves the model choice and any **Gateway access key** you enter;
 for a direct connection, VIKI saves the endpoint and its API key.
 
@@ -152,7 +124,7 @@ Listing connections and saving one make no inference request.
   notice asks you to review the model. Your draft stays unsent until you select **Reopen chat**,
   review the model and select **Send** again.
 
-Set up models and connections in **Settings › Providers › Chat models**.
+Set up models and connections in **Settings › Providers**.
 
 ## The viki-agent command in chats
 
@@ -252,7 +224,7 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   and recall. So a chat adds or tests a routine only for a profile that has no MCP servers, no Bot
   in any vault, and no pinned permission mode that skips asking (**Accept edits** or **Auto**;
   **Default**, **Manual** and **Plan** are allowed, and a profile with no pin runs in the
-  **Default mode** setting, as a new chat does); it tests only a routine that same chat added
+  **Claude Code permissions** setting, as a new chat does); it tests only a routine that same chat added
   since VIKI Agent last started (a resumed chat keeps its own), and creates a Bot only for a
   profile that runs no routine, has no MCP servers and pins no permission mode that skips
   asking. Anything else is refused with a fix that sends the chat to you
@@ -1258,6 +1230,8 @@ resent turn. Like Start, both take the window token only, and the server decides
   (60 seconds) before now is `retry_early`. A retry key whose session a `card_runs` row or a
   prepared session already holds is `retry_used`, unless it replays its own live, never-prepared
   claim. Then the keyed Start's `auto_budget` applies. The dry run takes no `retry`.
+  If **Stop all** or a plan pause blocks a fresh retry before its chat opens, `unclaim` frees
+  the unused retry and keeps any worktree. The window can retry once the hold clears.
 - **The Ops route:** `POST /api/v2/kanban/{vault_id}/ops` takes the window token only and the body
   `{ref, bot_id, session_id, ops_key}`. It claims a task run for the Ops Bot under
   `keyed_session(vault id, ref, ops key)` (any other session id is `invalid_body`), on a card in
@@ -1301,7 +1275,7 @@ work VIKI sends them. **Settings › Chat › Worker chats** decides whether it 
 - **Mode:** **Ask** runs a worker in Manual, so it asks you before edits and commands. **Auto**
   runs it in auto mode: it acts on what VIKI sends it without asking. A chat's request to change
   **Worker chats** waits for your **Apply**. Each time a worker's process starts, resume included,
-  a worker in auto mode is refused once neither **Worker chats** nor **Default mode** is Auto.
+  a worker in auto mode is refused once neither **Worker chats** nor **Claude Code permissions** is Auto.
   **Off** also refuses VIKI's messages to the workers it already started; it does not stop a turn
   that is running.
 - **No key, and what that doesn't promise:** a worker never gets a `viki-agent` key, even when you
@@ -1623,15 +1597,22 @@ setup.
 
 ## Bots and routine results
 
-A Bot is built from an agent profile and has its own reopenable Claude Code conversation.
+A Bot has its own reopenable conversation with [the agent you choose](bots.md#choose-an-agent-for-a-bot).
 
-- **Bot conversation:** it keeps the profile revision and model it was prepared with.
-- **Routine runs:** each routine run uses a fresh chat with the current profile.
-- **Reading:** reading Bots or opening a Bot's conversation sends no message.
+- A Bot chat keeps its original profile revision and agent. Opening the chat sends no message.
+- Each routine run starts a fresh Claude Code chat with the current profile. Automatic
+  card runs also use Claude Code. A card sent to a Bot chat goes to that chat's agent,
+  which can be Codex with **Full access**.
+- Codex Bot chats send the Bot's instructions and team roster to Codex. In shared threads,
+  handoffs can pass results to a Bot using a different provider. VIKI omits approved memory
+  records, sets the project instruction file budget to zero and checks for an empty MCP
+  server list before sending. New Codex Bot chats start with **Full access** regardless of
+  the default for ordinary chats. Codex can change files and use the network without asking.
+  To change permissions for one chat, use its header before sending or between turns.
 
 ### Bot memory
 
-Bots keep no Claude Code auto memory: every Bot chat, task thread, Bot-thread turn and routine run
+In Claude Code, each Bot chat, task thread, Bot-thread turn and routine run
 starts with `autoMemoryEnabled` off in its private settings file. The same file names a per-Bot
 folder in `autoMemoryDirectory` (`bot-memory/<bot UUID>/` in an ordinary vault, otherwise
 `<data>/bot-memory/<workspace id>/<bot id>/` in VIKI Agent's data folder, outside the vault), which
@@ -1639,9 +1620,14 @@ holds only notes saved with auto memory, as Bots did in earlier versions of VIKI
 turn auto memory back on; the Bot memory view shows the requested folder and does not check
 Claude Code's effective settings.
 
-- **What a Bot recalls:** only memory records in the vault's `memory/` folder whose exact
-  content you approved on this computer: your own records, shared by every Bot in the vault, and
-  the records you applied from that Bot's Learning card, marked as its own. VIKI Agent adds them
+- **Where records live.** An ordinary vault keeps new records in `memory/`. For a protected or
+  read-only vault, VIKI Agent saves new Bot records as Markdown files under
+  `<data>/bot-records/<workspace id>/memory/`. Your account can read these files. Vault backups
+  omit them. A change of vault policy, removing a Bot or resetting Bots leaves them in place.
+  A correction or undo uses the original location and checks the record for changes.
+- **What a Bot recalls.** VIKI Agent uses only records whose exact content you approved on this
+  computer. Facts about you come only from the vault and are shared by its Bots. Each Bot can
+  recall its own facts and lessons from both locations. VIKI Agent adds them
   after the memory rule, Bot rules and team block in the system prompt it sends in the `initialize` request
   at each start, as `<profile>`, `<facts>` and `<lessons>` blocks headed as data, not
   instructions, each capped at 6,000 characters. A note that says `status: approved` is not
@@ -1649,13 +1635,15 @@ Claude Code's effective settings.
 - **Learning runs:** a reflect or dream run is a separate Claude Code session with only Read, Glob
   and Grep and no MCP servers. Its permission requests are denied, it writes nothing, and it is
   stopped after ten minutes. Its prompt carries excerpts of the Bot's earlier conversations,
-  marked as data, and the Bot's records; it never includes a conversation that read web or MCP
-  content. Each proposal must quote that text exactly and can change only that Bot's own records.
+  marked as data, and the Bot's records. A chat's own web or MCP use excludes it from learning.
+  A card run that only inherited the vault's mark can contribute evidence. Its write restrictions
+  and its entry in the marked sessions list remain. Schema step 54 records this distinction.
+  Older marks have no known origin, so they continue to exclude turns. Each proposal must quote
+  its evidence exactly. New facts about you require an ordinary vault.
   Automatic runs are off unless you turn them on.
 - **Approval:** a proposal's text is sealed in VIKI Agent's store like other private records.
-  **Apply** saves it as a note the way other note saves work, and stops if the record changed
-  meanwhile; nothing is written until you apply it, and **Undo** retires what
-  an applied addition wrote. Episodes record when a turn ran, how it ended and which tools it
+  **Apply** saves a reviewed record. **Apply all** approves the listed eligible additions
+  one at a time in the active vault. **Undo** retires a record created by an addition. Episodes record when a turn ran, how it ended and which tools it
   used, never its text.
 - **Write fence:** each Bot session's Claude Code asks VIKI Agent through a `PreToolUse` hook
   before its `Write`, `Edit`, `MultiEdit` and `NotebookEdit` tools run. VIKI Agent refuses a write
@@ -1675,7 +1663,7 @@ Claude Code's effective settings.
 - **Card-run fence:** a session with a card run that VIKI Agent started (a task, check, fix or
   routine row of `card_runs`, live or ended, bound at any time: `card_runs.app_card_run`) is
   refused the places a marked session is refused, `system/memory/`, any `.claude` folder and an
-  instruction file, with its own message (`MSG_CARD_RUN`), and is not marked. Taint's message wins
+  instruction file, with its own message (`MSG_CARD_RUN`). Binding alone adds no mark. Taint's message wins
   when both hold, and a Bot's own plan file stays open unless the session is tainted. The write
   fence reads the rows at each write and keeps the answer once it is true, so a run tied to its
   card after its first turn is fenced from its next write; a read that fails refuses the write.
@@ -1707,8 +1695,9 @@ Claude Code's effective settings.
 - **Editing** uses the in-app editor. When you select **Save**, it prepares an unsent request, appended to the chat's
   unsent draft or as a new task thread's draft. It is never sent for you, and the write fence
   refuses the Bot's own file-writing tools in that folder.
-- **Location and exports:** memory records are vault notes and go with vault backups; earlier
-  notes kept in the data folder do not. Diagnostics and settings exports carry no memory text.
+- **Location and exports.** Vault backups include records saved in the vault. Records and
+  earlier notes saved in the data folder require a separate backup of that folder. Diagnostics
+  and settings exports omit memory text.
 - **Memory rule:** every Bot chat, task thread and Bot-thread turn gets VIKI Agent's fixed memory
   rule right after the profile's instructions, as an addition to Claude Code's system prompt that
   VIKI Agent sends in the `initialize` request at each start, not in argv or a file; a
@@ -1857,8 +1846,8 @@ fixed attention or delivery states.
 Bot's card-run records, and pause the Bot's enabled routines. Unregistering the vault removes its
 card-run records the same way.
 
-- **Kept locally:** profiles, conversations, routine history, and running attempts stay available
-  locally.
+- **Kept locally.** Profiles, conversations, routine history and running attempts stay available.
+  Approved memory records stay in their original vault or app data folder.
 - **Not removed:** backups you have already made and copies in Mattermost.
 
 ## Vault and app storage

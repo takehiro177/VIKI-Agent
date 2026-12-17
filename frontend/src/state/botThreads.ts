@@ -405,6 +405,7 @@ export function createBotThreadStore({
   launch,
   onPrepared,
   canRun,
+  usesCodex,
   startTimeoutMs = 30_000,
 }: {
   viki: Viki;
@@ -415,6 +416,7 @@ export function createBotThreadStore({
   launch: ProfileLaunchApi | undefined;
   onPrepared(preview: PreparedProfilePreview): void;
   canRun(workspaceId: string): boolean;
+  usesCodex?(botId: string): boolean;
   startTimeoutMs?: number;
 }) {
   let snapshot: ThreadSnapshot = { threads: [], selectedId: null, busy: false, loadedFor: null };
@@ -837,7 +839,12 @@ export function createBotThreadStore({
   function admitted(id: string, signal: AbortSignal) {
     if (!isAdmitted(id, signal)) throw new Error("cancelled");
   }
-  async function prepare(id: string, key: string, signal: AbortSignal): Promise<ThreadMember> {
+  async function prepare(
+    id: string,
+    key: string,
+    signal: AbortSignal,
+    hasImages: boolean,
+  ): Promise<ThreadMember> {
     admitted(id, signal);
     let member = find(id)?.members.find((row) => row.key === key && row.enabled);
     if (!member || !api || !profiles || !launch) throw new Error("unavailable");
@@ -866,6 +873,9 @@ export function createBotThreadStore({
       identity: member.sessionId ? member.identity : bot.profile.identity,
       name: member.sessionId ? member.name : botName(bot),
     };
+    // Avoid allocating an empty task for a known text-only recipient. Recheck the
+    // returned runtime below in case another window changed the choice meanwhile.
+    if (hasImages && usesCodex?.(bot.bot_id)) throw new Error("codex_images");
     const sessionId = crypto.randomUUID();
     const preview = await launch.prepare(
       bot.profile_id,
@@ -887,6 +897,7 @@ export function createBotThreadStore({
       (preview.bot_memory !== undefined && preview.bot_memory.bot_id !== bot.bot_id)
     )
       throw new Error("unavailable");
+    if (hasImages && preview.runtime === "codex") throw new Error("codex_images");
     member = {
       ...member,
       sessionId,
@@ -1467,7 +1478,8 @@ export function createBotThreadStore({
         const current = find(id);
         if (!current || current.messages.length >= MAX_MESSAGES) throw new Error("capacity");
         patch(id, (value) => ({ ...value, activeMember: next }));
-        const member = await prepare(id, next, signal);
+        const turnAttachments = count === 0 ? attachments : [];
+        const member = await prepare(id, next, signal, turnAttachments.length > 0);
         admitted(id, signal);
         if (!member.sessionId) throw new Error("unavailable");
         run.sessionId = member.sessionId;
@@ -1511,12 +1523,12 @@ export function createBotThreadStore({
         };
         patch(id, (value) => ({ ...value, messages: [...value.messages, message] }));
         editors.edit(member.sessionId, prompt);
-        if (count === 0) editors.attach(member.sessionId, attachments);
+        if (count === 0) editors.attach(member.sessionId, turnAttachments);
         const receipt = await editors.submit(
           member.sessionId,
           target.generation,
           prompt,
-          count === 0 ? attachments : [],
+          turnAttachments,
           [],
           () => {
             const allowed =
@@ -1708,14 +1720,19 @@ export function createBotThreadStore({
         activeMember: null,
       }));
     } catch (error) {
-      const unread = error instanceof Error && error.message === "steer_unread";
+      const reason = error instanceof Error ? error.message : "";
       // The owner checks the Bot's chat for the unread message, so it stays open.
-      if (unread) source = null;
+      if (reason === "steer_unread") source = null;
       if (!signal.aborted)
         patch(id, (value) => ({
           ...value,
           phase: "paused",
-          note: unread ? "bots.thread.steerUnread" : "bots.thread.failed",
+          note:
+            reason === "steer_unread"
+              ? "bots.thread.steerUnread"
+              : reason === "codex_images"
+                ? "bots.thread.codexImages"
+                : "bots.thread.failed",
           activeMember: null,
         }));
     } finally {

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { BotLearningApi } from "../../clients/messaging/botLearningApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import type {
   PreparedProfilePreview,
@@ -71,6 +72,26 @@ function setup() {
   return { ...props, view };
 }
 
+it("keeps the original thread label when there is no separate task title", async () => {
+  const props = setup();
+  props.view.rerender(<BotThreads {...props} taskLabelOf={() => ({ title: "", pr: "" })} />);
+  const link = await screen.findByRole("button", { name: `Open thread ${thread.title}` });
+  fireEvent.click(link);
+  expect(props.onOpen).toHaveBeenCalledWith(thread.session_id);
+});
+
+it("labels a task with its card and PR while opening the original session", async () => {
+  const props = setup();
+  const taskLabelOf = vi.fn(() => ({ title: "Fix search", pr: "PR #17" }));
+  props.view.rerender(<BotThreads {...props} taskLabelOf={taskLabelOf} />);
+  await act(async () => {});
+  const link = screen.getByRole("button", { name: "Open thread Fix search · PR #17" });
+  expect(link.textContent).toContain("Fix search · PR #17");
+  expect(taskLabelOf).toHaveBeenCalledWith(bot, thread.session_id, thread.title);
+  fireEvent.click(link);
+  expect(props.onOpen).toHaveBeenCalledWith(thread.session_id);
+});
+
 it("opens saved threads as text and prepares a fresh current-revision chat without replacing main", async () => {
   const props = setup();
   await act(async () => {});
@@ -92,6 +113,40 @@ it("opens saved threads as text and prepares a fresh current-revision chat witho
   expect(answer.session_id).not.toBe("main");
   expect(props.api.newChat).not.toHaveBeenCalled();
 });
+
+it.each(["protected", "existing_readonly"] as const)(
+  "shows Learning for a %s Bot and disables it when inactive",
+  async (policy) => {
+    const props = setup();
+    const learningApi = {
+      overview: vi.fn().mockResolvedValue({
+        bot_id: bot.bot_id,
+        records_readable: true,
+        records_kept: "app",
+        running: null,
+        runs: [],
+        proposals: [],
+        records: [],
+        tainted_sessions: [],
+        episodes: { unreflected: 0 },
+        legacy_files: 0,
+      }),
+    } as unknown as BotLearningApi;
+    for (const active of [true, false]) {
+      props.view.rerender(
+        <BotThreads
+          {...props}
+          bot={{ ...bot, workspace: { name: "Vault", policy, active } }}
+          learningApi={learningApi}
+        />,
+      );
+      await act(async () => {});
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Reflect now" }).disabled).toBe(
+        !active,
+      );
+    }
+  },
+);
 
 it("prepares scoped memory requests without sending or deleting anything", async () => {
   const props = setup();
@@ -207,7 +262,7 @@ const WORKSPACE = "11111111-1111-4111-8111-111111111111";
 const BOT = "22222222-2222-4222-8222-222222222222";
 const MEMORY_REF = `bot-memory/${BOT}/MEMORY.md`;
 
-function editable() {
+function editable(runtime = "claude") {
   const props = setup();
   const uuidBot = {
     ...bot,
@@ -238,6 +293,7 @@ function editable() {
   };
   vi.mocked(props.launch.prepare).mockImplementation(async (_profile, _command, sessionId) => ({
     ...preview(sessionId),
+    runtime,
     workspace_id: WORKSPACE,
     bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
   }));
@@ -277,6 +333,27 @@ async function saveEdit(props: ReturnType<typeof editable>["props"], text: strin
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
   return props;
 }
+
+it("keeps a memory edit in the viewer when the prepared thread uses Codex", async () => {
+  const { props } = editable("codex");
+  await saveEdit(props, "- coffee");
+  expect(props.onPrepared).not.toHaveBeenCalled();
+  expect(screen.getByRole("textbox", { name: "New text of this file" })).toHaveProperty(
+    "value",
+    "- coffee",
+  );
+  expect(screen.getByText(/These memory requests require Claude Code/)).toBeTruthy();
+});
+
+it("does not draft a request to forget memory in a Codex thread", async () => {
+  const { props } = editable("codex");
+  await act(async () => {});
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: "Ask to forget all…" })),
+  );
+  expect(props.onPrepared).not.toHaveBeenCalled();
+  expect(screen.getByText(/These memory requests require Claude Code/)).toBeTruthy();
+});
 
 it("claims a prepared draft only when the page placed it", async () => {
   const { props } = editable();

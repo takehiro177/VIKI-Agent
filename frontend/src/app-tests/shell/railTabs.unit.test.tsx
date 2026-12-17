@@ -1,5 +1,5 @@
 /**
- * The right sidebar's tabs as App wires them: four tabs always drawn, Home selected at start, and
+ * The right sidebar's tabs as App wires them: five tabs always drawn, Home selected at start, and
  * the Connectors tab reading the chat's MCP inventory only while it is selected (once per
  * selection, once per chat opened while it stays selected, and once more when that chat starts and
  * when it finishes a turn). The tabs and the panels have their
@@ -90,13 +90,13 @@ async function newSession(socket: {
 const tablist = () => screen.getByRole("tablist", { name: "Right sidebar" });
 const tab = (name: string) => within(tablist()).getByRole("tab", { name });
 
-test("the right sidebar always shows four tabs, with Home selected, even without a code client", async () => {
+test("the right sidebar always shows five tabs, with Home selected, even without a code client", async () => {
   await mount();
   expect(
     within(tablist())
       .getAllByRole("tab")
       .map((item) => item.textContent),
-  ).toEqual(["Home", "Work", "Connectors", "Files"]);
+  ).toEqual(["Home", "Work", "Overview", "Connectors", "Files"]);
   expect(tab("Home").getAttribute("aria-selected")).toBe("true");
   expect(tab("Work").getAttribute("aria-selected")).toBe("false");
 });
@@ -280,14 +280,17 @@ test("changing Codex edit mode retires the displayed tools before the new invent
   await waitFor(() => expect(container.querySelector('[data-session-id="s1"]')).toBeTruthy());
   fireEvent.click(container.querySelector('[data-session-id="s1"]') as HTMLElement);
   const start = started("s1");
-  act(() =>
-    socket.receive({ ...start, data: { ...start.data, provider: "codex", vault_edits: true } }),
-  );
+  act(() => socket.receive({ ...start, data: { ...start.data, provider: "codex", mode: "ask" } }));
   fireEvent.click(tab("Connectors"));
   expect(await screen.findByText("daily")).toBeTruthy();
   expect(get).toHaveBeenCalledTimes(1);
   act(() =>
-    socket.receive({ ...start, seq: 2, type: "status", data: { state: "idle", mode: "plan" } }),
+    socket.receive({
+      ...start,
+      seq: 2,
+      type: "status",
+      data: { state: "idle", mode: "auto_review" },
+    }),
   );
   await settled();
   expect(get).toHaveBeenCalledTimes(2);

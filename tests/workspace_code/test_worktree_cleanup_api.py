@@ -261,7 +261,8 @@ async def test_archives_lists_a_swept_worktree_and_restore_brings_it_back(
         assert body["enabled"] is True
         assert len(body["archives"]) == 1
         archive = body["archives"][0]
-        assert set(archive) == {"worktree_id", "oid", "archived_at"}
+        assert set(archive) == {"worktree_id", "oid", "archived_at", "branch"}
+        assert archive["branch"] == worktree["branch"]
         assert archive["worktree_id"] == worktree["worktree_id"]
 
         restored = post(

@@ -92,11 +92,11 @@ VIKI Agent uses the normal Claude Code configuration.
   chats until you fix or unset it.
 - **Claude Code sign-in or your own model:** sign in through Claude Code the same way you do in
   the terminal, with your Claude plan, an API key or a cloud provider, or add a Magpie model or
-  routing group under **Chat models** in **Settings › Providers**. Manage provider API keys in
+  routing group under **Magpie routing and providers** in **Settings › Providers**. Manage provider API keys in
   Magpie.
 - **Custom connections:** require Claude Code 2.1.281 or later, and support
   Chat Completions, Responses API and Anthropic Messages. To configure an endpoint without Magpie,
-  open **Advanced — Direct connections** in **Chat models**.
+  open **Settings › Providers › Direct connections**.
 - **Conflicts:** resolve any provider or authentication conflict reported in Providers before
   starting a chat.
 - **Other sign-in methods:** **Let Claude Code use its other sign-in methods** in **Settings ›
