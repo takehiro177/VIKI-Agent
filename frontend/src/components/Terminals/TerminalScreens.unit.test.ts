@@ -56,6 +56,7 @@ function flushFrames(frames: Map<number, FrameRequestCallback>): void {
  * is. Cast at the one boundary (`term`); every other field is read directly off the fake. */
 function fakeTerminal() {
   const size = { cols: 80, rows: 24 };
+  const onKey = vi.fn<(callback: (event: { key: string }) => void) => void>();
   const onData = vi.fn<(callback: (data: string) => void) => void>();
   const onBinary = vi.fn<(callback: (data: string) => void) => void>();
   const loadAddon = vi.fn<(addon: unknown) => void>();
@@ -87,6 +88,7 @@ function fakeTerminal() {
     loadAddon,
     unicode,
     parser: { registerOscHandler },
+    onKey,
     onData,
     onBinary,
     attachCustomKeyEventHandler,
@@ -101,6 +103,11 @@ function fakeTerminal() {
   };
   return {
     term: term as unknown as Terminal,
+    typeKey(key: string) {
+      // xterm fires onKey and then onData for a key, only onData for a parser reply.
+      for (const [handler] of onKey.mock.calls) handler({ key });
+      input(key);
+    },
     options,
     unicode,
     onData,
@@ -230,6 +237,27 @@ test.each([["http://example.com"], ["https://example.com/path"]])(
     expect(openUrl).toHaveBeenCalledWith(uri);
   },
 );
+
+test("keystrokes reach the focused shell exactly once even as its history loads", () => {
+  const host = document.createElement("div");
+  stubComputedStyle("mono", {});
+  const { mountFake, sinkCalls, input, screens } = setup();
+  const fake = mountFake("t1", host);
+  screens.focus("t1");
+  const sink = defined(sinkCalls[0], "an attached sink").sink;
+
+  sink.reset();
+  sink.write(new TextEncoder().encode("$ "), true, vi.fn());
+  for (const key of "cat ") fake.typeKey(key);
+  fake.input("replayed response");
+  keyHandlerOf(fake)(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true }));
+  defined(fake.write.mock.calls[0], "a replay write")[1]?.();
+  for (const key of "location.txt\r") fake.typeKey(key);
+
+  expect(input.mock.calls.map(([id, data]) => [id, new TextDecoder().decode(data)])).toEqual(
+    [..."cat ", "\x1b\r", ..."location.txt\r"].map((key) => ["t1", key]),
+  );
+});
 
 test("the sink drops onData while replaying, forwarding again once the reset write finishes", () => {
   const host = document.createElement("div");

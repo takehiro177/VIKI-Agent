@@ -18,8 +18,8 @@ export interface NewTerminalMenuProps {
   vaultId?: string | null;
   folders: readonly WorkspaceJson[];
   worktrees: readonly WorktreeJson[];
-  /** The place and program the menu offers first; an invalid place falls back to a folder. */
-  initial: { place: RunInPlace | null; program: string | null };
+  /** Undefined waits for the focused terminal's location. Null allows the default folder. */
+  initial: { place: RunInPlace | null | undefined; program: string | null };
   /** Both given: the caller holds the open state. Neither: the menu holds its own. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -73,11 +73,12 @@ export function NewTerminalMenu({
   // A choice made in Run in lasts until the menu closes; the next open starts from `initial`.
   const [chosen, setChosen] = useState<RunInPlace | null>(null);
   useEffect(() => {
+    const place = initial.place;
     if (!isOpen) setChosen(null);
-    else if (initial.place) setChosen((current) => current ?? initial.place);
+    else if (place) setChosen((current) => current ?? place);
   }, [isOpen, initial.place]);
   const target = chosen ?? initial.place;
-  const place = runInDefault(null, target, folders, worktrees, vaultId);
+  const place = runInDefault(null, target ?? null, folders, worktrees, vaultId);
   const changed =
     target && (target.workspaceId !== place?.workspaceId || target.worktreeId !== place.worktreeId);
 
@@ -87,12 +88,13 @@ export function NewTerminalMenu({
     else items.current.delete(program);
   };
 
-  // Radix's DropdownMenu.Content has no open-focus hook, so move focus once the items exist: on
-  // open, and again when the agent list arrives, so an agent chosen last time is found. Focus
+  // The terminal location and agent list can arrive in either order. Move focus once
+  // the program items exist, and again when the last program becomes available. Focus
   // that is still on the menu itself or on Shell has not been placed by the owner yet.
   const loaded = agents !== null;
+  const programsShown = isOpen && target !== undefined && place !== null && !changed;
   useEffect(() => {
-    if (!isOpen) return;
+    if (!programsShown) return;
     const target = loaded ? (initial.program ?? SHELL) : SHELL;
     const wanted = items.current.get(target) ?? items.current.get(SHELL);
     const active = document.activeElement;
@@ -103,7 +105,7 @@ export function NewTerminalMenu({
       active === items.current.get(SHELL) ||
       active === trigger;
     if (wanted && unplaced) wanted.focus();
-  }, [isOpen, loaded, initial.program, trigger]);
+  }, [programsShown, loaded, initial.program, trigger]);
 
   const shortcut = isMac() ? "⌥⇧N" : "Alt+Shift+N";
 
@@ -128,9 +130,9 @@ export function NewTerminalMenu({
           sideOffset={6}
           collisionPadding={8}
         >
-          {changed ? (
-            <p className="new-terminal-note" role="alert">
-              {t("terminals.changed")}
+          {target === undefined ? (
+            <p className="new-terminal-note" role="status">
+              {t("terminals.starting")}
             </p>
           ) : place === null ? (
             <>
@@ -143,6 +145,10 @@ export function NewTerminalMenu({
                 {t("terminals.open_workspaces")}
               </Dropdown.Item>
             </>
+          ) : changed ? (
+            <p className="new-terminal-note" role="alert">
+              {t("terminals.changed")}
+            </p>
           ) : (
             <>
               {place.workspaceId === vaultId && (
@@ -205,14 +211,16 @@ export function NewTerminalMenu({
                 </Dropdown.Sub>
               )}
               <Dropdown.Separator className="new-terminal-sep" />
-              <RunInMenu
-                folders={folders}
-                worktrees={worktrees}
-                place={place}
-                onChange={setChosen}
-                portalContainer={drawer ?? null}
-              />
             </>
+          )}
+          {target !== undefined && place && (
+            <RunInMenu
+              folders={folders}
+              worktrees={worktrees}
+              place={changed ? null : place}
+              onChange={setChosen}
+              portalContainer={drawer ?? null}
+            />
           )}
         </Dropdown.Content>
       </Dropdown.Portal>

@@ -309,6 +309,62 @@ async function closeRunningWork(page: Page, before: number, newest = false): Pro
   await navigateSidebar(page, "Chat");
 }
 
+test("Work follows a Shell launched in a different worktree and returns to the chat", async () => {
+  server = await startServer({ git: true, fixture: FIXTURE });
+  pathsOf(server.scratch);
+  makeSharedRepository();
+  const page = await openApp(1440);
+  await addProject(page, running().origin, CODE);
+  await newWorktree(page, "shell-tree");
+  await oneTurn(page);
+  await newWorktree(page, "chat-tree");
+  await oneTurn(page);
+  writeFileSync(join(WORK, "shell-tree", "only-in-shell.txt"), "terminal\n", "utf-8");
+  const rail = page.locator(".right-rail");
+  const work = rail.locator("[role=tabpanel][data-tab=work]");
+  await rail.getByRole("tab", { name: "Work" }).click();
+  await work.getByRole("button", { name: "chat-tree", exact: true }).waitFor();
+
+  await page.keyboard.press("Alt+Shift+N");
+  await page.getByRole("menuitem", { name: /^Run in:/ }).press("ArrowRight");
+  await page.getByRole("menuitemradio", { name: "shell-tree" }).press("Enter");
+  await page.keyboard.press("ArrowLeft");
+  await page.getByRole("menuitem", { name: "Shell", exact: true }).click();
+  await page
+    .locator(".terminal-pane-host .xterm-helper-textarea:focus")
+    .waitFor({ state: "attached" });
+  await page.keyboard.type("git branch --show-current");
+  await page.keyboard.press("Enter");
+  await waitForText(page, ".xterm-rows", "viki/shell-tree", 30_000);
+  expect(await work.locator(".rail-worktree-head button").innerText()).toBe("shell-tree");
+  const changed = work.getByRole("button", { name: /only-in-shell.txt/ });
+  await changed.waitFor();
+  await page.getByRole("separator", { name: "Resize right rail" }).press("Home");
+  expect(await rail.locator(".file-tab-about-title").innerText()).toContain("viki/shell-tree");
+  await rail.getByRole("tab", { name: "Overview" }).click();
+  const here = rail.locator('.work-tree-row[aria-current="true"]');
+  expect(await here.locator(".work-tree-name").innerText()).toBe("shell-tree");
+  expect(await here.getAttribute("title")).toBe("This terminal started here");
+  await rail.getByRole("tab", { name: "Work" }).click();
+  await page.locator(".session-tabs [role=tab]", { hasText: "chat-tree" }).click();
+  await work.getByRole("button", { name: "chat-tree", exact: true }).waitFor();
+  await work.getByRole("button", { name: /shared.txt/ }).waitFor();
+  expect(await changed.count()).toBe(0);
+  await page.locator("#session-tab-t1").click();
+  await changed.waitFor();
+
+  // On restore the terminal can precede both its list row and the worktree listing.
+  await page.reload();
+  await page.locator(".terminal-pane-host .xterm").waitFor();
+  await page.setViewportSize({ width: 1040, height: 900 });
+  await page.evaluate(() => document.documentElement.style.setProperty("--font-scale", "1.3"));
+  await page.getByRole("button", { name: "VIKI panel" }).click();
+  await rail.getByRole("tab", { name: "Work" }).click();
+  await changed.click();
+  await page.locator('section.worktree-page[aria-label="shell-tree"]').waitFor();
+  await page.close();
+});
+
 test("two chats in two worktrees change one file name, the checkout stays clean, and Remove keeps what holds work", async () => {
   server = await startServer({ git: true, fixture: FIXTURE });
   pathsOf(server.scratch);

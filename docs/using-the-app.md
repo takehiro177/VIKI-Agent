@@ -666,8 +666,9 @@ double click on the row, **Keep open** on the preview, or your first edit in it 
 Files opened from quick open, a project's page or `Ctrl`+`P` open as kept tabs.
 `Ctrl`+`P` finds a file by name in the chat's project; it works in the chat while it has a project,
 no terminal has the keyboard and no thread tab is in front. A preview tab is not saved with the
-layout. With a file or terminal tab in front, the right sidebar keeps following the chat, and its
-**About** line names that chat. Closing a file tab shows the tab beside it, and the chat when the
+layout. With a file tab in front, the right sidebar keeps following the chat. When a terminal has
+focus, **Work** and **Overview** follow its launch folder. **About** names the terminal or chat
+shown in the panel. Closing a file tab shows the tab beside it, and the chat when the
 chat is beside it.
 
 A chat tab's menu (⋯) also offers **New window**, which opens that chat in its own window. If the
@@ -1790,8 +1791,17 @@ will not find it there.
 
 A terminal tab shows the terminal icon, its title and, after the title, a state mark: the same
 marks the rows in **Live now** use. It has no pin, and it splits, moves and reorders like a chat
-tab. Its pane has no message box. The right panel and the status bar keep following the last chat
-you chose.
+tab. Its pane has no message box.
+
+With a **Shell** or coding agent tab focused, **Work** shows the project checkout you chose in
+**Run in**, including its changes and pull request. **Overview** marks the launch worktree
+**here**. For a terminal started in the vault, **Overview** shows the vault. The next terminal
+menu starts with the focused terminal's launch folder selected. Changing directories with
+`cd` leaves that selection and the sidebar unchanged.
+
+To give an agent a separate checkout, create a worktree in **Projects** and select it under
+**Run in** before choosing the agent. Opening a terminal by itself creates no worktree.
+**Home**, **Files** and **Connectors** still describe the selected chat.
 
 - **Working:** the program is doing something. The mark is a breathing dot.
 - **Needs input:** the program is waiting on you. The mark is a question mark.

@@ -30,7 +30,9 @@ export function folderCaption(
   const name =
     folders.find((folder) => folder.workspace_id === row.workspace_id)?.name ?? "Unknown folder";
   if (row.worktree_id === null) return name;
-  const worktree = worktrees.find((item) => item.worktree_id === row.worktree_id);
+  const worktree = worktrees.find(
+    (item) => item.workspace_id === row.workspace_id && item.worktree_id === row.worktree_id,
+  );
   return worktree ? `${name} · ${worktree.branch}` : name;
 }
 

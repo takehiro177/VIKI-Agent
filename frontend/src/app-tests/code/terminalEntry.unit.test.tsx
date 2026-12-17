@@ -43,6 +43,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
+import { fakePullsApi } from "../projects/testProjects";
 
 const focused = vi.hoisted(() => [] as string[]);
 
@@ -184,15 +185,15 @@ function organization(): SessionMetadataApi {
 }
 
 /** "Code lab", a trusted code folder, unless `folders` says otherwise. */
-function shellWith(folders: WorkspaceJson[]) {
+function shellWith(folders: WorkspaceJson[], active = codeLab()) {
   return fakeShellApi({
     capabilities: capabilitiesFixture({
       workspace: {
         active: {
-          id: CODE,
-          kind: "code",
-          name: "Code lab",
-          policy: "ordinary",
+          id: active.workspace_id,
+          kind: active.kind,
+          name: active.name,
+          policy: active.policy,
           layout: "unknown",
           source: "created",
           aliased: false,
@@ -203,7 +204,7 @@ function shellWith(folders: WorkspaceJson[]) {
       },
     }),
     settings: settingsFixture({ "onboarding.completed": true }),
-    workspaces: { ...listingFixture(folders), active_id: CODE, chat_only: false },
+    workspaces: { ...listingFixture(folders), active_id: active.workspace_id, chat_only: false },
   });
 }
 
@@ -385,26 +386,7 @@ test("the active protected vault launches Copilot without any project and captio
     agents: [{ ...CODEX, id: "copilot", label: "GitHub Copilot CLI" }],
   });
   const vault = workspaceFixture({ name: "VIKI", policy: "protected" });
-  const shell = fakeShellApi({
-    settings: settingsFixture({ "onboarding.completed": true }),
-    capabilities: capabilitiesFixture({
-      workspace: {
-        active: {
-          id: vault.workspace_id,
-          kind: "vault",
-          name: vault.name,
-          policy: vault.policy,
-          layout: "unknown",
-          source: "created",
-          aliased: false,
-          root_available: true,
-        },
-        chat_only: false,
-        shared_scratch: false,
-      },
-    }),
-    workspaces: { ...listingFixture([vault]), active_id: vault.workspace_id, chat_only: false },
-  });
+  const shell = shellWith([vault], vault);
   await mount(fake.terminals, {
     props: {
       shell,
@@ -429,10 +411,9 @@ test("the active protected vault launches Copilot without any project and captio
   expect(document.body.textContent).not.toContain("Unknown folder");
 });
 
-test("AC2: with no trusted project the menu shows the note and Open Projects, and nothing starts", async () => {
-  const fake = fakeTerminals();
+function pendingCode(): CodeApi {
   const pending = () => new Promise<never>(() => {});
-  const codeApi: CodeApi = {
+  return {
     tree: vi.fn(pending),
     file: vi.fn(pending),
     search: vi.fn(pending),
@@ -440,6 +421,116 @@ test("AC2: with no trusted project the menu shows the note and Open Projects, an
     diff: vi.fn(pending),
     save: vi.fn(pending),
   };
+}
+
+const OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const FEATURE = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const other = workspaceFixture({ workspace_id: OTHER, kind: "code", name: "Other" });
+const vault = workspaceFixture({ name: "VIKI", policy: "protected" });
+
+async function workWindow(folder = other) {
+  const fake = fakeTerminals({ agents: [CODEX] });
+  const pending = () => new Promise<never>(() => {});
+  const review = vi.fn(pending);
+  const { api: pullsApi } = fakePullsApi(FEATURE, null);
+  const rootsApi = roots();
+  const { worktrees } = await rootsApi.worktrees();
+  if (!worktrees[0]) throw new Error("missing Alpha worktree");
+  const feature = { ...worktrees[0], workspace_id: OTHER, worktree_id: FEATURE, branch: "feature" };
+  await mount(fake.terminals, {
+    props: {
+      shell: shellWith([codeLab(), folder], folder.kind === "vault" ? folder : codeLab()),
+      codeApi: pendingCode(),
+      rootsApi: {
+        ...rootsApi,
+        worktrees: async () => ({ worktrees: [...worktrees, feature], truncated: false }),
+      },
+      reviewApi: {
+        review,
+        view: pending,
+        commit: pending,
+        integrate: pending,
+        push: pending,
+        check: pending,
+      },
+      pullsApi,
+    },
+  });
+  fake.list([]);
+  await settled();
+  return { fake, review, ...pullsApi };
+}
+
+async function showWork() {
+  if (!screen.queryByRole("tablist", { name: "Right sidebar" })) {
+    await goTo(/^VIKI panel$/);
+  }
+  fireEvent.click(screen.getByRole("tab", { name: /^Work/ }));
+  await settled();
+}
+
+test("Work and Run in follow the focused Codex worktree over Alpha", async () => {
+  const { fake, review, project, status } = await workWindow();
+  fake.list([
+    row(X, { workspace_id: OTHER, worktree_id: FEATURE, agent: "codex", label: "Codex" }),
+  ]);
+  await openLiveRow(`terminal:${X}`);
+  expect(items(await openMenu())).toContain("Run in: Other \u00b7 feature");
+  await key(document.activeElement as Element, { key: "Escape", code: "Escape" });
+  await showWork();
+  expect(review).toHaveBeenCalledExactlyOnceWith(OTHER, FEATURE, expect.any(AbortSignal), {
+    range: "base",
+  });
+  expect(project).toHaveBeenCalledExactlyOnceWith(OTHER, expect.any(AbortSignal));
+  expect(status).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("tab", { name: "Home" }));
+  await settled();
+  expect(document.querySelector(".file-tab-about-title")?.textContent).toBe("Alpha");
+});
+
+test("Work waits for the start reply's terminal row, then reads its main checkout", async () => {
+  const { fake, review, project, status } = await workWindow();
+  await choose(await openMenu(), "Codex");
+  await fake.reply({ terminalId: X });
+  await showWork();
+  expect(review).not.toHaveBeenCalled();
+  expect(project).not.toHaveBeenCalled();
+  expect(status).not.toHaveBeenCalled();
+  const menu = within(await openMenu());
+  expect(menu.getByRole("status").textContent).toBe(t("terminals.starting"));
+  expect(menu.queryByRole("menuitem")).toBeNull();
+  fake.list([row(X, { workspace_id: OTHER, agent: "codex", label: "Codex" })]);
+  await settled();
+  expect(menu.getByRole("menuitem", { name: "Run in: Other" })).toBeTruthy();
+  expect(document.activeElement).toBe(menu.getByRole("menuitem", { name: "Codex" }));
+  expect(review).toHaveBeenCalledExactlyOnceWith(OTHER, null, expect.any(AbortSignal));
+  expect(status).toHaveBeenCalledExactlyOnceWith(OTHER, null, expect.any(AbortSignal));
+  expect(project).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["another project's worktree", other, WORKTREE],
+  ["a missing worktree", other, Y],
+  ["an untrusted project", { ...other, policy: "existing_readonly" }, null],
+  ["the active vault", vault, null],
+] as const)(
+  "Work does not fall back to Alpha or main for a terminal in %s",
+  async (_, folder, worktree_id) => {
+    const { fake, review, project, status } = await workWindow(folder);
+    fake.list([
+      row(X, { workspace_id: folder.workspace_id, worktree_id, agent: "codex", label: "Codex" }),
+    ]);
+    await openLiveRow(`terminal:${X}`);
+    await showWork();
+    expect(review).not.toHaveBeenCalled();
+    expect(project).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
+  },
+);
+
+test("AC2: with no trusted project the menu shows the note and Open Projects, and nothing starts", async () => {
+  const fake = fakeTerminals();
+  const codeApi = pendingCode();
   await mount(fake.terminals, { folders: [], props: { codeApi } });
   fake.list([]);
   await settled();

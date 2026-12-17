@@ -218,6 +218,14 @@ describe("NewTerminalMenu", () => {
     expect(screen.getByRole("alert").textContent).toContain("location changed");
     expect(screen.queryByRole("menuitem", { name: "Shell" })).toBeNull();
     expect(props.onStart).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Choose a folder" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Main checkout" }));
+    await settle();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Shell" }));
+    expect(props.onStart).toHaveBeenCalledExactlyOnceWith("shell", {
+      workspaceId: A,
+      worktreeId: null,
+    });
   });
 
   test("changing Run in keeps the menu open and the next start uses it", async () => {

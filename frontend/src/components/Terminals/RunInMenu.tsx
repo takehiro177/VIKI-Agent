@@ -10,7 +10,7 @@ export type RunInMenuProps = {
   folders: readonly WorkspaceJson[];
   /** Any worktrees; only the ready ones of a listed folder are offered. */
   worktrees: readonly WorktreeJson[];
-  place: RunInPlace;
+  place: RunInPlace | null;
   onChange: (place: RunInPlace) => void;
   /** Where the submenu mounts; a modal drawer passes itself so its focus trap does not hide it. */
   portalContainer?: HTMLElement | null;
@@ -59,14 +59,15 @@ export function RunInMenu({
     return { folder, ready };
   });
 
-  const folder = folders.find((row) => row.workspace_id === place.workspaceId);
-  const branch = worktrees.find((row) => row.worktree_id === place.worktreeId)?.branch;
-  const where = folder ? (branch ? `${folder.name} · ${branch}` : folder.name) : "";
+  const selected = groups.find(({ folder }) => folder.workspace_id === place?.workspaceId);
+  const branch = selected?.ready.find((row) => row.worktree_id === place?.worktreeId)?.branch;
+  const name = selected?.folder.name ?? "";
+  const where = branch ? `${name} · ${branch}` : name;
 
   return (
     <Dropdown.Sub>
       <Dropdown.SubTrigger className="mi">
-        {tf("terminals.run_in", { place: where })}
+        {place ? tf("terminals.run_in", { place: where }) : t("terminals.choose_folder")}
       </Dropdown.SubTrigger>
       <Dropdown.Portal container={portalContainer}>
         <Dropdown.SubContent
@@ -75,7 +76,7 @@ export function RunInMenu({
           collisionPadding={8}
         >
           <Dropdown.RadioGroup
-            value={keyOf(place)}
+            value={place ? keyOf(place) : ""}
             onValueChange={(value) => {
               const next = places.get(value);
               if (next) onChange(next);

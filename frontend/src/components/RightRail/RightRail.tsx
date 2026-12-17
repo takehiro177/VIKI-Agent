@@ -4,8 +4,7 @@ import "./RightRail.css";
 export interface RightRailProps {
   /** Content pinned above the scrolling details; the frame holds Needs you above the tabs. */
   pinned?: ReactNode;
-  /** The chat this sidebar still shows, named below the details (so its arrival moves no row
-   * above it) while a file or terminal tab is in front. Absent when empty, so the rail renders as it did before. */
+  /** The selected panel's chat or terminal, named below the details when another tab is in front. */
   about?: string | null;
   children?: ReactNode;
 }

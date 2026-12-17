@@ -576,8 +576,9 @@ double click on the row, <strong>Keep open</strong> on the preview, or your firs
 Files opened from quick open, a project&#x27;s page or <code>Ctrl</code>+<code>P</code> open as kept tabs.
 <code>Ctrl</code>+<code>P</code> finds a file by name in the chat&#x27;s project; it works in the chat while it has a project,
 no terminal has the keyboard and no thread tab is in front. A preview tab is not saved with the
-layout. With a file or terminal tab in front, the right sidebar keeps following the chat, and its
-<strong>About</strong> line names that chat. Closing a file tab shows the tab beside it, and the chat when the
+layout. With a file tab in front, the right sidebar keeps following the chat. When a terminal has
+focus, <strong>Work</strong> and <strong>Overview</strong> follow its launch folder. <strong>About</strong> names the terminal or chat
+shown in the panel. Closing a file tab shows the tab beside it, and the chat when the
 chat is beside it.</p>
 <p>A chat tab&#x27;s menu (⋯) also offers <strong>New window</strong>, which opens that chat in its own window. If the
 new window cannot open, a message above the chat explains why; dismiss it or retry.</p>
@@ -1644,8 +1645,15 @@ will not find it there.</p>
 <h3 id="terminal-tabs">Terminal tabs</h3>
 <p>A terminal tab shows the terminal icon, its title and, after the title, a state mark: the same
 marks the rows in <strong>Live now</strong> use. It has no pin, and it splits, moves and reorders like a chat
-tab. Its pane has no message box. The right panel and the status bar keep following the last chat
-you chose.</p>
+tab. Its pane has no message box.</p>
+<p>With a <strong>Shell</strong> or coding agent tab focused, <strong>Work</strong> shows the project checkout you chose in
+<strong>Run in</strong>, including its changes and pull request. <strong>Overview</strong> marks the launch worktree
+<strong>here</strong>. For a terminal started in the vault, <strong>Overview</strong> shows the vault. The next terminal
+menu starts with the focused terminal&#x27;s launch folder selected. Changing directories with
+<code>cd</code> leaves that selection and the sidebar unchanged.</p>
+<p>To give an agent a separate checkout, create a worktree in <strong>Projects</strong> and select it under
+<strong>Run in</strong> before choosing the agent. Opening a terminal by itself creates no worktree.
+<strong>Home</strong>, <strong>Files</strong> and <strong>Connectors</strong> still describe the selected chat.</p>
 <ul class="label-list">
 <li><strong class="label-term">Working</strong><div class="label-body">the program is doing something. The mark is a breathing dot.</div></li>
 <li><strong class="label-term">Needs input</strong><div class="label-body">the program is waiting on you. The mark is a question mark.</div></li>
