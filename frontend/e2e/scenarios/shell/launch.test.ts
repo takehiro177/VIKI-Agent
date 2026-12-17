@@ -98,13 +98,20 @@ test.each(["normal", "slow"])("launch protects the workspace during %s startup",
     expect(mark.letters).toBeGreaterThan(20);
     if (slow) {
       expect(mark).toEqual(wave);
-      await page.clock.fastForward(100);
-      await launch.getByRole("button", { name: "Show app", exact: true }).click();
-      await page.locator(shell).waitFor();
     } else {
       expect(await art.getAttribute("data-motion")).toBe("settled");
       expect(wave.left).toBeGreaterThan(mark.left + 100);
       expect(wave.right).toBeGreaterThan(mark.right + 100);
+    }
+    // The recovery action must keep the already decoded portrait in place.
+    await page.clock.fastForward(100);
+    const show = launch.getByRole("button", { name: "Show app", exact: true });
+    await show.waitFor();
+    await launch.locator('canvas.launch-art[data-motion="still"]').waitFor();
+    expect(await sample()).toEqual(mark);
+    if (slow) {
+      await show.click();
+      await page.locator(shell).waitFor();
     }
   } finally {
     gate.resolve();
@@ -177,6 +184,72 @@ test.each(["allow", "reduce"])(
     await page.locator(shell).waitFor();
   },
 );
+
+test("the first tile keeps moving and the workspace opens while the portrait is pending", async () => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 60_000);
+  const portrait = "**/assets/sphere-*.webp";
+  const image = Promise.withResolvers<void>();
+  const folders = Promise.withResolvers<void>();
+  await page.route(portrait, async (route) => {
+    await image.promise;
+    await route.continue();
+  });
+  await page.route("**/api/v2/workspaces", async (route) => {
+    await folders.promise;
+    await route.continue();
+  });
+  try {
+    const requested = page.waitForRequest(portrait);
+    await page.goto(appUrl(server.port), { waitUntil: "domcontentloaded" });
+    await requested;
+    const art = page.locator("#launch canvas.launch-art");
+    await art.waitFor({ state: "attached" });
+    // Compare the silhouette, so a change in glow alone cannot count as movement.
+    const tile = () =>
+      art.evaluate((canvas: HTMLCanvasElement) => {
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Missing launch artwork");
+        const x = canvas.width / 2;
+        const y = canvas.height * 0.468;
+        const pixels = ctx.getImageData(x - 48, y - 48, 96, 96).data;
+        const bright = [];
+        for (let i = 0; i < pixels.length; i += 4) {
+          if ((pixels[i] ?? 0) > 128) bright.push(i);
+        }
+        return bright;
+      });
+    await page.clock.fastForward(125);
+    expect(await art.isVisible()).toBe(true);
+    const first = await tile();
+    expect(first.length).toBeGreaterThan(100);
+    await page.clock.fastForward(375);
+    const middle = await tile();
+    expect(middle.length).toBeGreaterThan(100);
+    expect(middle).not.toEqual(first);
+    await page.clock.fastForward(250);
+    const last = await tile();
+    expect(last.length).toBeGreaterThan(100);
+    expect(last).not.toEqual(middle);
+
+    folders.resolve();
+    await page.locator('[data-app-ready="true"]').waitFor();
+    await page.locator(shell).waitFor();
+    expect(await page.locator("#launch").count()).toBe(0);
+    const delivered = page.waitForResponse(portrait);
+    image.resolve();
+    await (await delivered).finished();
+    await page.clock.fastForward(1_000);
+    expect(await page.locator("#launch").count()).toBe(0);
+    expect(await page.locator("#root").evaluate((root) => root.hasAttribute("inert"))).toBe(false);
+  } finally {
+    folders.resolve();
+    image.resolve();
+    await page.clock.resume();
+  }
+});
 
 test("a pending animation download does not hold up the workspace", async () => {
   const renderer = "**/assets/renderer-*.js";
