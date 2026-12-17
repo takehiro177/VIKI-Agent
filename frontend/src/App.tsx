@@ -827,6 +827,10 @@ function storedBot(): string | null {
 }
 
 export interface AppProps {
+  /** Startup progress until the first usable screen or an actionable error. */
+  onLaunchChange?: (message: string | null) => void;
+  /** The first settings read has applied the user's motion preference and zoom. */
+  onLaunchAppearance?: () => void;
   sessionHandoff?: SessionHandoff;
   sessionWindowsApi?: SessionWindowsApi;
   profileLaunchApi?: ProfileLaunchApi;
@@ -1862,6 +1866,8 @@ function focusedMessageBox(): HTMLElement | null {
 }
 
 export function App({
+  onLaunchChange,
+  onLaunchAppearance,
   viki,
   rest,
   durable,
@@ -2463,6 +2469,9 @@ export function App({
   // `loading` first), so a root recorded by another window reaches the labels. A failed read keeps
   // the last snapshot, so its rejection has nothing to report.
   const roots = useRoots();
+  const lastLaunchMessage = useRef<string | null | undefined>(undefined);
+  const [rootsFailed, setRootsFailed] = useState(false);
+  const trackingLaunch = Boolean(onLaunchChange);
   const sessionsSettled = restSnapshot.sessionsStatus !== "loading";
   useEffect(() => {
     if (!rootsApi || !normalMode) return;
@@ -2473,13 +2482,15 @@ export function App({
   useEffect(() => {
     if (!rootsApi || !normalMode || !sessionsSettled) return;
     const controller = new AbortController();
-    refreshRoots(rootsApi, controller.signal).catch(() => {});
+    refreshRoots(rootsApi, controller.signal).catch(() => {
+      if (trackingLaunch && lastLaunchMessage.current !== null && !controller.signal.aborted)
+        setRootsFailed(true);
+    });
     return () => controller.abort();
-  }, [rootsApi, sessionsSettled, normalMode]);
-  // e2e `openApp` waits on `data-app-ready`: a failed read and recovery count as settled, and
-  // the flag latches for the page load.
+  }, [rootsApi, sessionsSettled, normalMode, trackingLaunch]);
+  // A bare App has no launch screen. Keep its original readiness signal for embedded callers.
   useEffect(() => {
-    if (document.documentElement.dataset.appReady) return;
+    if (trackingLaunch || document.documentElement.dataset.appReady) return;
     const done = (status: ReadStatus) => status === "ready" || status === "error";
     const shellSettled =
       shell === undefined ||
@@ -2495,7 +2506,7 @@ export function App({
           appSnapshot.status !== "connecting" &&
           appSnapshot.status !== "reconnecting"));
     if (settled) document.documentElement.dataset.appReady = "true";
-  }, [shell, shellSnapshot, sessionsSettled, appSnapshot.status]);
+  }, [trackingLaunch, shell, shellSnapshot, sessionsSettled, appSnapshot.status]);
   // `startSessionIn` reads this render's `liveIds`, `sessionsBlocked` and `view`, so the Projects
   // pages reach it through a ref assigned every render, as `newSessionRef` does.
   const startSessionInRef = useRef<
@@ -2999,11 +3010,16 @@ export function App({
   // The committed appearance, or the Appearance page's preview while that page is open: leaving
   // the page hands back null and this effect re-runs with the document's own values.
   const prefersLight = usePrefersLight();
+  const launchAppearance = useRef(onLaunchAppearance);
   useEffect(() => {
     applyAppearance(
       appearancePreview ?? appearanceFromSettings(shellSnapshot.settings),
       prefersLight,
     );
+    if (shellSnapshot.settings && launchAppearance.current) {
+      launchAppearance.current();
+      launchAppearance.current = undefined;
+    }
   }, [appearancePreview, shellSnapshot.settings, prefersLight]);
 
   useEffect(() => {
@@ -3249,7 +3265,8 @@ export function App({
   // nothing to restore, which is also what it becomes the moment the restore succeeds or the
   // user selects something on their own.
   const restoreRef = useRef<string | null | undefined>(undefined);
-  const botRestoreAttempted = useRef(false);
+  const botRestoreAttempted = useRef<AbortSignal | null>(null);
+  const [botRestoreDone, setBotRestoreDone] = useState(false);
   if (restoreRef.current === undefined)
     restoreRef.current = launchHandoff.kind === "none" ? storedSelection() : null;
 
@@ -4867,6 +4884,12 @@ export function App({
   // Unstarted profile chats have no native/live listing for the ordinary reload sweep.
   // Restore the remembered, already-bound Bot chat or task thread through source admission.
   const rememberedArchived = Boolean(restoreRef.current && archivedIds.has(restoreRef.current));
+  // The selection effect clears the ref before its selected editor has rendered.
+  const rememberedRestorePending =
+    selectedIdState === null &&
+    !rememberedArchived &&
+    restoreRef.current &&
+    appSnapshot.sessions[restoreRef.current];
   // biome-ignore lint/correctness/useExhaustiveDependencies: one attempt; live refs guard the user's navigation and selection
   useEffect(() => {
     const wanted = restoreRef.current;
@@ -4885,8 +4908,8 @@ export function App({
       !UUID.test(wanted)
     )
       return;
-    botRestoreAttempted.current = true;
     const controller = new AbortController();
+    botRestoreAttempted.current = controller.signal;
     const admitted = () =>
       !controller.signal.aborted &&
       restoreRef.current === wanted &&
@@ -4952,6 +4975,8 @@ export function App({
         openSession(wanted, true);
       } catch {
         // Missing/blocked sources stay explicit; this page load does not retry or replace them.
+      } finally {
+        if (trackingLaunch && !controller.signal.aborted) setBotRestoreDone(true);
       }
     })();
     return () => controller.abort();
@@ -13283,6 +13308,116 @@ export function App({
       />
     ) : null;
 
+  // The tab strip takes the header's title row while the selected chat is one of its tabs, and
+  // whenever panes sit side by side (one pane shows only when the layout does not fit); the
+  // selected tab's label then carries the title, or a terminal, thread or file tab active in the
+  // one chat pane shown, which is then the strip's selected tab. Otherwise it stays in the banner.
+  const shownGroup = focusedGroup(panes.layout);
+  const shownActive = shownGroup.active;
+  const shownSideTab =
+    shownActive !== null &&
+    (isThreadTab(shownActive) ||
+      (isTerminalTab(shownActive) && tabDrawn(shownActive)) ||
+      (fileOf(panes.layout.files, shownActive) && kindOf(shownGroup) === "chat"))
+      ? shownActive
+      : null;
+
+  const [launchLayout, setLaunchLayout] = useState<number>();
+  useEffect(() => {
+    if (!onLaunchChange || lastLaunchMessage.current === null) return;
+    function publish(message: string | null) {
+      if (message === lastLaunchMessage.current) return;
+      lastLaunchMessage.current = message;
+      onLaunchChange?.(message);
+      if (message === null) document.documentElement.dataset.appReady = "true";
+    }
+
+    const { status } = appSnapshot;
+    if (
+      recovery ||
+      status === "unauthorized" ||
+      status === "incompatible" ||
+      status === "closed" ||
+      shellSnapshot.capabilitiesStatus === "error" ||
+      shellSnapshot.settingsStatus === "error" ||
+      shellSnapshot.workspacesStatus === "error"
+    )
+      return publish(null);
+    if (shell && shellSnapshot.capabilitiesStatus !== "ready")
+      return publish("Opening VIKI Agent…");
+    if (
+      view === "onboarding" ||
+      launchHandoff.kind === "invalid" ||
+      restSnapshot.sessionsStatus === "error" ||
+      restSnapshot.railsStatus === "error" ||
+      metadata.error ||
+      selectedView?.openRefused
+    )
+      return publish(null);
+    if (shell && !panesSettings) return publish("Loading settings…");
+    if (shell && shellSnapshot.workspacesStatus !== "ready") return publish("Opening folders…");
+    if (status !== "open" || !appSnapshot.live) return publish("Connecting…");
+    if (!sessionsSettled || !archiveMetadataReady || restSnapshot.railsStatus === "loading")
+      return publish("Loading chats…");
+
+    // Settings can adopt a layout in one effect, then metadata admits its chats in
+    // another. Inspect the commit after those effects, even when either read was last.
+    if (launchLayout !== panes.restored) {
+      setLaunchLayout(panes.restored);
+      return;
+    }
+    if (
+      chatViewShown &&
+      selectedIdState === null &&
+      (rememberedRestorePending ||
+        (!botRestoreDone && botRestoreAttempted.current?.aborted === false))
+    )
+      return publish("Restoring your chat…");
+    const keys = visibleMultiPanes ? visibleEditorKeys.split(",").filter(Boolean) : [editorKey];
+    if (
+      chatViewShown &&
+      (keys.some((key) => {
+        const chat = appSnapshot.sessions[key];
+        return (
+          chat?.openRefused ||
+          chat?.closed ||
+          chat?.historyError ||
+          editorSnapshot.editors[key]?.status === "unavailable"
+        );
+      }) ||
+        (selectedCodex &&
+          (codexAccount.error || (codexAccount.status && codexAccount.status.state !== "ready"))))
+    )
+      return publish(null);
+    if (
+      (railBotsOn && typeof teamVaultId === "string" && railBots.read === "loading") ||
+      (routinesStore &&
+        (routinesSnapshot.status === "idle" || routinesSnapshot.status === "loading")) ||
+      (rootsApi && !roots.loaded && !rootsFailed)
+    )
+      return publish("Loading sidebar…");
+    if (!chatViewShown) return publish(null);
+    if (
+      terminals &&
+      !terminalsListed &&
+      drawnGroups.some((group) => group.active && isTerminalTab(group.active))
+    )
+      return publish("Restoring terminals…");
+    if (!visibleMultiPanes && shownSideTab !== null) return publish(null);
+
+    for (const key of keys) {
+      const chat = appSnapshot.sessions[key];
+      if (chat && (!chat.synced || chat.historyCursor === undefined))
+        return publish("Restoring your chat…");
+      const draft = editorSnapshot.editors[key];
+      if (editors.capacityAvailable(key) && (!draft || draft.status === "loading"))
+        return publish("Restoring your chat…");
+    }
+    if (codexEnabled && selectedCodex && !codexAccount.status && !codexAccount.error)
+      return publish("Checking Codex…");
+    publish(null);
+  });
+
   if (view !== "chat")
     return withFolderPicker(
       <IdentityContext.Provider value={identity}>
@@ -13347,19 +13482,6 @@ export function App({
     const row = terminalRowOf(id);
     return row ? terminalWhere(row) : null;
   }
-  // The tab strip takes the header's title row while the selected chat is one of its tabs, and
-  // whenever panes sit side by side (one pane shows only when the layout does not fit); the
-  // selected tab's label then carries the title, or a terminal, thread or file tab active in the
-  // one chat pane shown, which is then the strip's selected tab. Otherwise it stays in the banner.
-  const shownGroup = focusedGroup(panes.layout);
-  const shownActive = shownGroup.active;
-  const shownSideTab =
-    shownActive !== null &&
-    (isThreadTab(shownActive) ||
-      (isTerminalTab(shownActive) && tabDrawn(shownActive)) ||
-      (fileOf(panes.layout.files, shownActive) && kindOf(shownGroup) === "chat"))
-      ? shownActive
-      : null;
   // A split the frame cannot fit is drawn as one plain chat, from Shell's own `messages` and
   // `composer` rather than a pane's slots: a file tab in front of the chat there takes those two.
   const shownFileTab =

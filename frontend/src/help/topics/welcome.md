@@ -33,6 +33,11 @@ drive on Windows, an APFS drive on macOS, or an ext4, XFS, Btrfs or tmpfs drive 
 
 ## Your first five minutes
 
+VIKI Agent shows **Loading** while it opens your folders and restores your chats.
+The app opens as soon as it's ready, even if the animation is still playing.
+If **Show app** appears after 10 seconds, select it to use the parts that are ready
+while the rest load. If VIKI Agent can't open, select **Reload window** to try again.
+
 1. On **Welcome to VIKI**, set up your agent. Open the guide again from **Help** › **Setup guide**.
 2. Choose **Create a vault**, **Open a folder**, or **Set up later**. Opening an existing
    folder registers it read-only for VIKI saves.

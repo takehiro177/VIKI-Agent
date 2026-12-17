@@ -7,9 +7,16 @@
     <!-- WORD JOINER keeps the caption blank without Chromium's empty-title fallback. -->
     <title>&#x2060;</title>
     <link rel="icon" href="/favicon.ico?v=b1c191db" sizes="any" />
+    <link rel="stylesheet" href="/src/components/Loading/LaunchScreen.css" />
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div id="launch" data-theme="dark">
+      <div class="launch-stack launch-fallback">
+        <div role="status">Loading…</div>
+        <div class="launch-help">If the app hasn't opened, reload the window.</div>
+      </div>
+    </div>
+    <div id="root" inert></div>
+    <script type="module" src="/src/launch.tsx"></script>
   </body>
 </html>

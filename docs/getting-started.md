@@ -81,6 +81,11 @@ uv run viki-agent
 
 ### First launch
 
+VIKI Agent shows **Loading** while it opens your folders and restores your chats.
+The app opens as soon as it's ready, even if the animation is still playing.
+If **Show app** appears after 10 seconds, select it to use the parts that are ready
+while the rest load. If VIKI Agent can't open, select **Reload window** to try again.
+
 The first launch opens the setup guide on **Welcome to VIKI**. Choose **Claude Code** or
 **Codex** in the guide. You can also manage either sign-in in **Settings › Providers**.
 
