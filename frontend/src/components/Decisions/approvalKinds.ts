@@ -9,6 +9,7 @@
  */
 import type { NativeDecision } from "../../state/decisions";
 import type {
+  ActionProposalItem,
   ChangeProposalItem,
   ChangeProposalState,
   QuestionProposalItem,
@@ -199,6 +200,28 @@ function changeActions(item: ChangeProposalItem, active: boolean): readonly Appr
   ];
 }
 
+// Row 9: an offer to save an action. Approve and Reject fit only the open offer, with no reason
+// note (the server refuses one); an approved or rejected offer offers nothing.
+function actionActions(item: ActionProposalItem, active: boolean): readonly ApprovalActionSpec[] {
+  if (item.state !== "open") return [];
+  return [
+    {
+      action: "approve",
+      label: "Approve",
+      hint: active ? "Saves this as your own action." : disabledHint(active),
+      note: null,
+      enabled: active,
+    },
+    {
+      action: "reject",
+      label: "Reject",
+      hint: active ? "Rejects this offer; VIKI won't offer it again." : disabledHint(active),
+      note: null,
+      enabled: active,
+    },
+  ];
+}
+
 /** Order is approve, edit, reject. Active means `origin.workspace_id ===
  * ctx.activeWorkspaceId`. */
 export function approvalActions(
@@ -207,7 +230,8 @@ export function approvalActions(
     | VaultProposalItem
     | SkillProposalItem
     | QuestionProposalItem
-    | ChangeProposalItem,
+    | ChangeProposalItem
+    | ActionProposalItem,
   ctx: { activeWorkspaceId: string | null },
 ): readonly ApprovalActionSpec[] {
   if (item.kind === "vault_proposal") {
@@ -221,6 +245,9 @@ export function approvalActions(
   }
   if (item.kind === "change_proposal") {
     return changeActions(item, item.origin.workspace_id === ctx.activeWorkspaceId);
+  }
+  if (item.kind === "action_proposal") {
+    return actionActions(item, item.origin.workspace_id === ctx.activeWorkspaceId);
   }
   return nativeActions(item);
 }

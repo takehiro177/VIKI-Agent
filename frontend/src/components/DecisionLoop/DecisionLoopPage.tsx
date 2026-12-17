@@ -34,6 +34,7 @@ import { DoRow, HowRow } from "./rows/DoingRows";
 import { LearningRow } from "./rows/LearningRows";
 import { ProactiveCard } from "./rows/ProactiveCard";
 import { ReachRow, WatchRow } from "./rows/ReachRows";
+import { SavedRow } from "./rows/SavedRows";
 import { SeesRow } from "./rows/SeesRow";
 import { ModelRow, PrivacyRow } from "./rows/SetupRows";
 
@@ -62,6 +63,7 @@ const ROW_IDS = [
   "privacy",
   "reach",
   "do",
+  "saved",
   "how",
   "learning",
   "data",
@@ -81,6 +83,7 @@ function defaultOpen(): Record<RowId, boolean> {
     privacy: false,
     reach: false,
     do: false,
+    saved: false,
     how: false,
     learning: false,
     data: false,
@@ -150,6 +153,13 @@ export function DecisionLoopPage({
       },
     );
   }, [api]);
+
+  /** Shows the page a row's own call answered; a load still in flight is dropped as older. */
+  const showPage = useCallback((next: PageView) => {
+    controllerRef.current?.abort();
+    setPage(next);
+    setFailed(false);
+  }, []);
 
   useEffect(() => {
     load();
@@ -264,6 +274,12 @@ export function DecisionLoopPage({
           onOpenChat={onOpenChat}
           open={open.do}
           onToggle={() => toggleRow("do")}
+        />
+        <SavedRow
+          {...rowProps}
+          onPage={showPage}
+          open={open.saved}
+          onToggle={() => toggleRow("saved")}
         />
       </section>
       <section className="dloop-group" aria-labelledby="decision-history">

@@ -18,7 +18,7 @@ from tests.persistence.test_storage import (
     _after_step_47,
     _after_step_48,
     _after_step_49,
-    _after_steps_50_to_52,
+    _after_steps_50_to_55,
     _downgrade_decision_loop,
     _downgrade_jev_tables,
     _workspace,
@@ -33,8 +33,12 @@ _EPISODE = "00000000-0000-4000-8000-000000000051"
 _LATER = "2026-10-02T12:00:00.000Z"
 # The tables step 24 adds beside the two it fills; each starts empty.
 _ADDED = ("decision_items", "decision_calls", "decision_missions", "decision_key")
-# Every decision_* table of a current store: step 24's and step 25's proposal table.
-_CURRENT_DECISION_TABLES = {**storage.DECISION_LOOP_SCHEMAS, **storage.DECISION_PROPOSAL_SCHEMAS}
+# The current Decision tables from steps 24, 25 and 55.
+_CURRENT_DECISION_TABLES = {
+    **storage.DECISION_LOOP_SCHEMAS,
+    **storage.DECISION_PROPOSAL_SCHEMAS,
+    **storage.DECISION_SAVED_SCHEMAS,
+}
 
 
 def _tables(connection: sqlite3.Connection, pattern: str) -> dict[str, str]:
@@ -81,8 +85,10 @@ def _other_tables(connection: sqlite3.Connection) -> dict[str, list[Any]]:
         name
         for (name,) in connection.execute(
             "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' "
-            "AND name NOT GLOB 'jev_*' AND name NOT GLOB 'decision_*'"
+            "AND name NOT GLOB 'jev_*'"
         )
+        if name not in storage.DECISION_LOOP_SCHEMAS
+        and name not in storage.DECISION_PROPOSAL_SCHEMAS
     ]
     rows = {
         name: connection.execute(f"SELECT * FROM {name} ORDER BY 1").fetchall() for name in names
@@ -395,12 +401,12 @@ def _step_19_rows(connection: sqlite3.Connection) -> dict[str, list[Any]]:
 
 
 def test_fresh_store_has_the_decision_tables(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 54
+    assert storage.SCHEMA_VERSION == 55
     assert storage.DECISION_LOOP_SCHEMA_STEP == 24
     assert storage.JEV_SCHEMA_STEP == 19  # kept to validate and migrate stores 19 to 23
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (54,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (55,)
         assert _tables(connection, "decision_*") == _CURRENT_DECISION_TABLES
         assert _tables(connection, "jev_*") == {}
         indexes = {table: _indexes(connection, table) for table in storage.DECISION_LOOP_SCHEMAS}
@@ -435,7 +441,7 @@ def test_a_v23_store_moves_every_episode(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v23-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (54,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (55,)
         assert _tables(connection, "jev_*") == {}
         assert _tables(connection, "decision_*") == _CURRENT_DECISION_TABLES
         assert _rows(connection, "SELECT * FROM decision_episodes ORDER BY episode_id") == [
@@ -447,7 +453,7 @@ def test_a_v23_store_moves_every_episode(tmp_path: Path) -> None:
         ).fetchall() == [_OLD_PREFERENCES[0], _OLD_PREFERENCES[1], _OLD_PREFERENCES[3]]
         for table in _ADDED:
             assert connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
-        assert _other_tables(connection) == _after_steps_50_to_52(
+        assert _other_tables(connection) == _after_steps_50_to_55(
             _after_step_49(_after_step_48(_after_step_46(kept)))
         )
     (backup,) = tmp_path.glob("app.sqlite3.v23-backup-*.sqlite3")
@@ -487,7 +493,7 @@ def test_a_copy_mismatch_leaves_v23(
                 len(_OLD_PREFERENCES),
             ]
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (54,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (55,)
         assert connection.execute("SELECT count(*) FROM decision_episodes").fetchone() == (
             len(_MOVES),
         )
@@ -556,7 +562,7 @@ def test_a_v18_store_upgrades_through_24(tmp_path: Path) -> None:
             state.store._validate(saved, (version,))
             assert _kept_rows(saved) == rows
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (54,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (55,)
         assert _tables(connection, "jev_*") == {}
         assert _tables(connection, "decision_*") == _CURRENT_DECISION_TABLES
         indexes = {table: _indexes(connection, table) for table in storage.DECISION_LOOP_SCHEMAS}

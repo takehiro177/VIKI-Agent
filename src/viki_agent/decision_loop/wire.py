@@ -30,7 +30,7 @@ import json
 import re
 import unicodedata
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, NoReturn, Protocol, cast
@@ -102,6 +102,7 @@ from viki_agent.decision_loop.contracts import (
 from viki_agent.decision_loop.picture import COUNTS as PICTURE_COUNTS
 from viki_agent.decision_loop.picture import Picture, PictureLine
 from viki_agent.decision_loop.plan_brake import Hold
+from viki_agent.decision_loop.saved_actions import SavedRow, Shape, record_of, shape_hash
 from viki_agent.profiles.native_assets import SKILL_NAME
 
 # ---- vocabularies and limits -------------------------------------------------------------------
@@ -843,6 +844,65 @@ def picture_view(picture: Picture | None, settings: DecisionSettings, scope: str
     }
 
 
+MAX_SHADOW_COUNT = 10_000  # a saved action's shadow-week count, parse.ts's own cap
+MAX_SHADOW_EXAMPLES = 5
+SAVED_ACTION_STATES = ("shadow", "ready", "on", "retired")  # a page's saved action, types.ts's
+# The order the page lists saved actions in: the one to turn on first, the retired last.
+_SAVED_ORDER = {"ready": 0, "shadow": 1, "on": 2, "retired": 3}
+
+
+def saved_actions_view(
+    rows: Sequence[SavedRow],
+    *,
+    now: datetime,
+    muted: Collection[str],
+    paused: Collection[str],
+    shadow: Mapping[str, tuple[int, Sequence[tuple[str, str]]]],
+) -> list[dict[str, Any]]:
+    """The page's saved actions at `now`: one view per row of `rows` that reads back
+    (`saved_actions.record_of`, with a `shadow_until` stamp), ordered ready, shadow, on, retired,
+    then by creation and name, the first `action_registry.MAX_SAVED` of them.
+
+    `state` is the row's, but a shadow row is "ready" from its `shadow_until` on (the moment its
+    Turn on is taken). `title` is its record's. `by_itself` is null for a row without a plan step,
+    else the row's own. `muted` and `paused` say whether its name is in `muted` or `paused`.
+    `shadow` is null unless shadow or ready, else `shadow[name]` (count, (what, at) of the newest
+    items first), absent as (0, ()): the count capped at `MAX_SHADOW_COUNT`, each `what` cut to
+    `MAX_WHAT` (`_client_safe`), one with nothing left skipped, at most `MAX_SHADOW_EXAMPLES`."""
+    at = stamp(now)
+    found: list[tuple[tuple[int, str, str], dict[str, Any]]] = []
+    for row in rows:
+        record = record_of(row)
+        if record is None:
+            continue
+        try:
+            until = stamp(parse_stamp(row.shadow_until))
+        except ValueError:
+            continue
+        state = "ready" if row.state == "shadow" and at >= until else row.state
+        view: dict[str, Any] = {
+            "name": row.name,
+            "title": record.title,
+            "state": state,
+            "shadow_until": until,
+            "by_itself": bool(row.by_itself) if "plan" in row.steps.split(" ") else None,
+            "muted": row.name in muted,
+            "paused": row.name in paused,
+            "shadow": None,
+        }
+        if state in ("shadow", "ready"):
+            count, items = shadow.get(row.name, (0, ()))
+            whats = ((_client_safe(what, MAX_WHAT), when) for what, when in items)
+            examples = [{"what": what, "at": when} for what, when in whats if what]
+            view["shadow"] = {
+                "count": min(count, MAX_SHADOW_COUNT),
+                "examples": examples[:MAX_SHADOW_EXAMPLES],
+            }
+        found.append(((_SAVED_ORDER[state], row.created_at, row.name), view))
+    found.sort(key=lambda pair: pair[0])
+    return [view for _key, view in found[: action_registry.MAX_SAVED]]
+
+
 def page_view(
     settings: DecisionSettings,
     *,
@@ -883,6 +943,7 @@ def page_view(
     workers: Sequence[WorkerChat] = (),
     picture: Picture | None = None,
     picture_scope: str = "",
+    saved_actions: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """The Decision page at `now`.
 
@@ -904,6 +965,7 @@ def page_view(
     `missions.checks` is `check_today` and `check_running`, as `missions_view` shows them:
     null without a `check_today`. `missions.workers` is `workers`, as `missions_view` shows
     them. `picture` is `picture_view`'s `picture` for the scope `picture_scope`.
+    `saved_actions` is `saved_actions_view`'s own output, embedded as given.
     """
     return {
         "enabled": settings.enabled,
@@ -969,6 +1031,7 @@ def page_view(
             "retention_days": RETENTION_DAYS,
         },
         "learning": dict(learning),
+        "saved_actions": [dict(view) for view in saved_actions],
         "picture": picture_view(picture, settings, picture_scope),
     }
 
@@ -1537,24 +1600,36 @@ def parse_report(raw: object) -> tuple[str, str]:
 
 
 _NAME_ONLY_PREFERENCES = ("review_seen", "reset_learning")
+# The owner's acts on one saved action, each `{name, candidate}` with a saved name.
+SAVED_PREFERENCES = ("turn_on", "by_itself_on", "by_itself_off", "mute", "retire")
+
+
+def _saved_or(value: object, choose: Callable[[object], str]) -> str:
+    """`value` when it is a saved action name (`action_registry.is_saved_name`), else `choose`'s
+    answer."""
+    if action_registry.is_saved_name(value):
+        return cast(str, value)
+    return choose(value)
 
 
 def parse_preference(raw: object) -> tuple[str, str | None]:
     """A preference body: ("unmute", candidate) from `{name: "unmute", candidate}` with one of
-    `CANDIDATES` or a registered action name; ("try_again", candidate) from
+    `CANDIDATES`, a registered action name or a saved name; ("try_again", candidate) from
     `{name: "try_again", candidate}` with one of `SECOND_LOOKS`, `PROJECT_PLANS`,
-    `MESSAGE_DRAFTS`, `SAVED_CHECKS` or `INBOX_TRIAGE`;
-    ("raise_again", kind) from `{name: "raise_again", kind}` with one of `FINDING_KINDS`;
+    `MESSAGE_DRAFTS`, `SAVED_CHECKS`, `INBOX_TRIAGE` or a saved name;
+    (name, candidate) from `{name, candidate}` with a name of `SAVED_PREFERENCES` and a saved
+    name; ("raise_again", kind) from `{name: "raise_again", kind}` with one of `FINDING_KINDS`;
     or (name, None) from `{name}` alone, name being "review_seen" or "reset_learning"."""
     if isinstance(raw, dict) and raw.get("name") == "unmute":
         body = _object(raw, _UNMUTE_KEYS)
-        return "unmute", _known_choice(body["candidate"], CANDIDATES)
+        return "unmute", _saved_or(body["candidate"], lambda v: _known_choice(v, CANDIDATES))
     if isinstance(raw, dict) and raw.get("name") == "try_again":
         body = _object(raw, _UNMUTE_KEYS)
-        return "try_again", _choice(
-            body["candidate"],
-            SECOND_LOOKS + PROJECT_PLANS + MESSAGE_DRAFTS + SAVED_CHECKS + INBOX_TRIAGE,
-        )
+        families = SECOND_LOOKS + PROJECT_PLANS + MESSAGE_DRAFTS + SAVED_CHECKS + INBOX_TRIAGE
+        return "try_again", _saved_or(body["candidate"], lambda v: _choice(v, families))
+    if isinstance(raw, dict) and raw.get("name") in SAVED_PREFERENCES:
+        body = _object(raw, _UNMUTE_KEYS)
+        return body["name"], _saved_or(body["candidate"], lambda _v: _refuse())
     if isinstance(raw, dict) and raw.get("name") == "raise_again":
         body = _object(raw, _RAISE_KEYS)
         return "raise_again", _choice(body["kind"], FINDING_KINDS)
@@ -2949,6 +3024,27 @@ def example_views() -> dict[str, dict[str, Any]]:
             ),
         ),
     )
+    saved = SavedRow(
+        name="act_my_chat_failed",
+        scope=_EXAMPLE_SCOPE,
+        proposal_id="5b7c1e2d-3f4a-4b6c-8d9e-0a1b2c3d4e5f",
+        shape=shape_hash(Shape("chat", "failed", ("open", "plan"), None)),
+        line_kind="chat",
+        flag="failed",
+        steps="open plan",
+        draft=None,
+        state="shadow",
+        by_itself=1,
+        created_at="2026-10-13T09:00:00.000Z",
+        shadow_until="2026-10-20T09:00:00.000Z",
+        updated_at="2026-10-13T09:00:00.000Z",
+        turned_on_at=None,
+        retired_at=None,
+        revision=1,
+    )
+    saved_examples = [
+        ("Chat failed and not opened, for about an hour.", "2026-10-19T16:00:00.000Z")
+    ]
     return {
         "launcher": launcher_view(
             settings,
@@ -3011,6 +3107,13 @@ def example_views() -> dict[str, dict[str, Any]]:
             check_running=0,
             picture=picture,
             picture_scope=_EXAMPLE_SCOPE,
+            saved_actions=saved_actions_view(
+                (saved,),
+                now=now,
+                muted=(),
+                paused=(),
+                shadow={saved.name: (2, saved_examples)},
+            ),
         ),
         "calls": calls_view(settings, calls, latest="model"),
         "call_detail": call_detail_view(calls[0], questions=questions, largest_question=2870),

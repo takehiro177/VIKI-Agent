@@ -56,6 +56,7 @@ const ROW_NAMES = [
   "What leaves this computer",
   "How VIKI may reach you",
   "What VIKI may do",
+  "Saved actions",
   "How VIKI is doing",
   "Learning",
   "Data",
@@ -68,6 +69,7 @@ const ROW_BODY_IDS = [
   "privacy",
   "reach",
   "do",
+  "saved",
   "how",
   "learning",
   "data",
@@ -113,7 +115,7 @@ test("restarting the page effect aborts only the old request", async () => {
   expect(screen.getByRole("region", { name: "Proactive VIKI" })).toBeTruthy();
 });
 
-test("renders the nine rows in order, Learning between How VIKI is doing and Data", async () => {
+test("renders the rows in order, Learning between How VIKI is doing and Data", async () => {
   const { container } = render(<DecisionLoopPage {...baseProps()} />);
   await waitFor(() => expect(screen.queryByText("Loading Decision…")).toBeNull());
   // Scoped to each row's own disclosure (`DecisionRow.tsx`'s `.dloop-disclosure`), not a bare
@@ -201,7 +203,7 @@ test("the page head, the card and the strip come first, then five groups in orde
     ["What VIKI watches", "What VIKI sees"],
     ["Decision model", "What leaves this computer"],
     ["How VIKI may reach you"],
-    ["What VIKI may do"],
+    ["What VIKI may do", "Saved actions"],
     ["How VIKI is doing", "Learning", "Data"],
   ]);
   const strip = container.querySelector<HTMLElement>(".dloop-how");
@@ -418,4 +420,30 @@ test("the disclosure chevron and the switch stop animating under data-motion=red
   expect(css).toMatch(
     /html\[data-motion="reduce"\] \.dloop-disclosure \.ico,\s*html\[data-motion="reduce"\] \.dloop-switch-track,\s*html\[data-motion="reduce"\] \.dloop-switch-track::after\s*\{\s*transition: none;/,
   );
+});
+
+test("a Saved actions control shows the page its call answers without a second load", async () => {
+  const api = createFakeDecisionLoopApi();
+  render(<DecisionLoopPage {...baseProps({ api })} />);
+  await waitFor(() => expect(screen.queryByText("Loading Decision…")).toBeNull());
+  await click(screen.getByRole("button", { name: "Saved actions" }));
+  expect(screen.getByRole("button", { name: "Turn on" })).toBeTruthy();
+  const loads = api.requests.filter((request) => request.method === "page").length;
+  await click(screen.getByRole("button", { name: "Turn on" }));
+  expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+  expect(api.requests.filter((request) => request.method === "page")).toHaveLength(loads);
+});
+
+test("a late refresh cannot undo a saved action on the page", async () => {
+  const api = createFakeDecisionLoopApi();
+  render(<DecisionLoopPage {...baseProps({ api })} />);
+  await screen.findByRole("button", { name: "Saved actions" });
+  const stale = Promise.withResolvers<PageView>();
+  const refresh = vi.spyOn(api, "page").mockReturnValueOnce(stale.promise);
+  await click(screen.getByRole("switch", { name: "Proactive VIKI" }));
+  await click(screen.getByRole("button", { name: "Saved actions" }));
+  await click(screen.getByRole("button", { name: "Turn on" }));
+  expect(refresh.mock.calls[0]?.[0]?.aborted).toBe(true);
+  await act(async () => stale.resolve(decisionLoopExamples().page));
+  expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
 });

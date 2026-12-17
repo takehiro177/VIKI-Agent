@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDecisionsApi, DecisionsApiError } from "./decisionsApi";
+import {
+  ACTION_STATUS_LABELS,
+  createDecisionsApi,
+  DecisionsApiError,
+  isActionProposalItem,
+} from "./decisionsApi";
 
 const HASH = "a".repeat(64);
 const ID = "b".repeat(32);
@@ -93,6 +98,54 @@ const changeProposal = (over: Record<string, unknown> = {}) => ({
   approved_at: null,
   rejected_at: null,
   reason: null,
+  ...over,
+});
+const actionRecord = (over: Record<string, unknown> = {}) => ({
+  title: "My chat failed and not opened",
+  when: "A chat failed, after about half an hour or longer.",
+  what: "Chat failed and not opened, for about an hour.",
+  why: "You accepted this kind of idea three times.",
+  buttons: [
+    { type: "open_line", label: "Open chat", text: null },
+    { type: "draft_chat", label: "Ask in chat", text: "Please look at this chat." },
+    { type: "start_prepare", label: "Plan it", text: null },
+  ],
+  cap: "badge",
+  cooldown: "One item a day for each thing it matches.",
+  shadow: "It runs silently for a week first. Then you see what it would have raised.",
+  by_itself: true,
+  ...over,
+});
+const actionProposal = (over: Record<string, unknown> = {}) => ({
+  kind: "action_proposal",
+  id: "99999999-9999-4999-8999-999999999999",
+  origin: { workspace_id: WS, session_id: null },
+  revision: HASH,
+  state: "open",
+  attention: true,
+  title: "Save as an action: My chat failed and not opened",
+  record: actionRecord(),
+  accepts: [
+    { day: "2026-10-01", count: 1 },
+    { day: "2026-10-02", count: 2 },
+  ],
+  created_at: AT,
+  updated_at: AT,
+  approved_at: null,
+  rejected_at: null,
+  ...over,
+});
+const withRecord = (over: Record<string, unknown>) =>
+  actionProposal({ record: actionRecord(over) });
+const acceptDays = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    day: `2026-10-${String(i + 1).padStart(2, "0")}`,
+    count: 1,
+  }));
+const draftButton = (over: Record<string, unknown> = {}) => ({
+  type: "open_line",
+  label: "Open chat",
+  text: null,
   ...over,
 });
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -291,6 +344,98 @@ describe("decisions API reply validation", () => {
     const missing = changeProposal() as Record<string, unknown>;
     delete missing.reason;
     await invalid(setup(reply({ items: [missing] })).api.decisions());
+  });
+
+  it("accepts an action item and names its three states", async () => {
+    const inbox = await setup(reply({ items: [actionProposal()] })).api.decisions();
+    expect(inbox.items).toEqual([actionProposal()]);
+    expect(ACTION_STATUS_LABELS).toEqual({
+      open: "Proposed",
+      approved: "Saved",
+      rejected: "Rejected",
+    });
+    for (const state of ["approved", "rejected"])
+      expect(isActionProposalItem(actionProposal({ state, attention: false }))).toBe(true);
+  });
+
+  it("accepts every field of an action item at its bound", () => {
+    const at = (value: unknown) => isActionProposalItem(value);
+    expect(at(actionProposal({ title: "t".repeat(120) }))).toBe(true);
+    expect(at(withRecord({ title: "t".repeat(300) }))).toBe(true);
+    expect(at(withRecord({ what: "w".repeat(300) }))).toBe(true);
+    expect(at(withRecord({ why: "y".repeat(400) }))).toBe(true);
+    expect(at(withRecord({ buttons: [draftButton({ label: "l".repeat(120) })] }))).toBe(true);
+    expect(
+      at(withRecord({ buttons: [draftButton({ type: "draft_chat", text: "x".repeat(4000) })] })),
+    ).toBe(true);
+    expect(at(withRecord({ by_itself: null }))).toBe(true);
+    expect(at(actionProposal({ accepts: acceptDays(2) }))).toBe(true);
+    expect(at(actionProposal({ accepts: acceptDays(31) }))).toBe(true);
+    expect(
+      at(actionProposal({ accepts: [{ day: "2026-10-01", count: 2000 }, ...acceptDays(1)] })),
+    ).toBe(true);
+    for (const state of ["open", "approved", "rejected"])
+      expect(at(actionProposal({ state, approved_at: null }))).toBe(true);
+    expect(at(actionProposal({ approved_at: AT, rejected_at: AT }))).toBe(true);
+  });
+
+  it("refuses every field of an action item one past its bound", () => {
+    const bad: [string, unknown][] = [
+      ["title empty", actionProposal({ title: "" })],
+      ["title 121", actionProposal({ title: "t".repeat(121) })],
+      ["record.title empty", withRecord({ title: "" })],
+      ["record.title 301", withRecord({ title: "t".repeat(301) })],
+      ["what empty", withRecord({ what: "" })],
+      ["what 301", withRecord({ what: "w".repeat(301) })],
+      ["why empty", withRecord({ why: "" })],
+      ["why 401", withRecord({ why: "y".repeat(401) })],
+      ["no buttons", withRecord({ buttons: [] })],
+      ["4 buttons", withRecord({ buttons: Array.from({ length: 4 }, () => draftButton()) })],
+      ["button label empty", withRecord({ buttons: [draftButton({ label: "" })] })],
+      ["button label 121", withRecord({ buttons: [draftButton({ label: "l".repeat(121) })] })],
+      ["button text empty", withRecord({ buttons: [draftButton({ text: "" })] })],
+      ["button text 4001", withRecord({ buttons: [draftButton({ text: "x".repeat(4001) })] })],
+      ["button type", withRecord({ buttons: [draftButton({ type: "open_context" })] })],
+      ["button extra key", withRecord({ buttons: [{ ...draftButton(), extra: 1 }] })],
+      ["button no text key", withRecord({ buttons: [{ type: "open_line", label: "Open" }] })],
+      ["cap", withRecord({ cap: "nudge" })],
+      ["by_itself false", withRecord({ by_itself: false })],
+      ["record extra key", actionProposal({ record: { ...actionRecord(), extra: 1 } })],
+      ["record no cooldown", withRecord({ cooldown: undefined })],
+      ["1 accept", actionProposal({ accepts: acceptDays(1) })],
+      ["32 accepts", actionProposal({ accepts: acceptDays(32) })],
+      ["count 0", actionProposal({ accepts: [{ day: "2026-10-01", count: 0 }, ...acceptDays(1)] })],
+      [
+        "count 2001",
+        actionProposal({ accepts: [{ day: "2026-10-01", count: 2001 }, ...acceptDays(1)] }),
+      ],
+      [
+        "count fraction",
+        actionProposal({ accepts: [{ day: "2026-10-01", count: 1.5 }, ...acceptDays(1)] }),
+      ],
+      ["day shape", actionProposal({ accepts: [{ day: "2026-1-1", count: 1 }, ...acceptDays(1)] })],
+      [
+        "accept extra key",
+        actionProposal({ accepts: [{ day: "2026-10-01", count: 1, x: 1 }, ...acceptDays(1)] }),
+      ],
+      ["state", actionProposal({ state: "handed" })],
+      ["id", actionProposal({ id: "not-a-uuid" })],
+      ["revision", actionProposal({ revision: "short" })],
+      ["origin session", actionProposal({ origin: { workspace_id: WS, session_id: "s" } })],
+      ["attention", actionProposal({ attention: "true" })],
+      ["created_at", actionProposal({ created_at: 1 })],
+      ["rejected_at", actionProposal({ rejected_at: "yesterday" })],
+      ["extra key", { ...actionProposal(), reason: null }],
+      ["no updated_at", { ...actionProposal(), updated_at: undefined }],
+      ["kind", actionProposal({ kind: "change_proposal" })],
+    ];
+    for (const [label, value] of bad)
+      expect([label, isActionProposalItem(value)]).toEqual([label, false]);
+  });
+
+  it("refuses a malformed action item in the inbox and in the detail routes", async () => {
+    await invalid(setup(reply({ items: [actionProposal({ state: "handed" })] })).api.decisions());
+    await invalid(setup(reply({ items: [{ ...actionProposal(), extra: 1 }] })).api.decisions());
   });
 
   it("ignores an unknown key such as retro in the inbox reply", async () => {

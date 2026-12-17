@@ -1524,6 +1524,9 @@ project list` shows them.
 - **Upgrade, actions:** the first start with this version moves the database to schema 51 and
   leaves a backup beside it, `app.sqlite3.v50-backup-<id>.sqlite3`. An older VIKI Agent refuses the
   upgraded database; going back means restoring the backup, which loses what changed since.
+- **Upgrade, saved actions:** the first start with this version moves the database to schema 55
+  and leaves a backup beside it, `app.sqlite3.v54-backup-<id>.sqlite3`. An older VIKI Agent refuses
+  the upgraded database; going back means restoring the backup, which loses what changed since.
 ### Bot worktrees in the Worktrees tab
 
 When VIKI archives a Bot worktree, it appears under **Archived worktrees**. After you select **Restore**, the restored

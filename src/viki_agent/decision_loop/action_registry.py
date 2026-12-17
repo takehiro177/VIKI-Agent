@@ -451,7 +451,8 @@ def install(saved: Iterable[ActionRecord]) -> None:
 
     Raises `ValueError` before rebinding when there are more than `MAX_SAVED` records, one is not
     origin "saved", or `registry` refuses one. The old mapping is never changed, so a reader that
-    took it keeps a whole one. Call it on the event loop only; nothing in the app calls it yet.
+    took it keeps a whole one. Call it on the event loop only: the engine installs the saved
+    records `saved_store.SavedActions.load` reads, between cycles.
     """
     global REGISTRY
     listed = tuple(saved)

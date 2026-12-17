@@ -10,6 +10,7 @@ import type { DecisionLoopApi } from "../../clients/decisionLoop/types";
 import type { ChatAgent } from "../../state/chatAgents";
 import {
   type DecisionsApi,
+  isActionProposalItem,
   isChangeProposalItem,
   isQuestionProposalItem,
 } from "../../state/decisionsApi";
@@ -87,6 +88,14 @@ export function createApprovalExecutor(d: {
         // Approve and reject (shown as Undo once the wording is in use) both apply right away,
         // server-side compare-and-set on the row's own revision: no draft either way.
         await d.questions.actProposal(row.id, action, row.revision, note || undefined);
+        return;
+      }
+      if (isActionProposalItem(row)) {
+        if (!d.questions || (action !== "approve" && action !== "reject")) {
+          throw new ApprovalActionError("not_supported", "This action isn't available from here.");
+        }
+        // An offer refuses a reason (codes only), so the typed note is never sent; no draft.
+        await d.questions.actProposal(row.id, action, row.revision, undefined);
         return;
       }
       if (isChangeProposalItem(row)) {

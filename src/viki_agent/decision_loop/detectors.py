@@ -445,7 +445,8 @@ def _approvals(obs: Observation) -> contracts.Candidate | None:
     """`rules_evidence` counts every workspace's pending proposals, as the inbox lists them;
     `evidence` holds only those whose `origin.workspace_id` is `obs.scope`, since each label
     opens its ref in that workspace: each one's ref, and its title as the excerpt, but none for
-    a vault-change proposal (kind "change_proposal"). `facts`: "workspace_id" only;
+    a vault-change proposal (kind "change_proposal") or an offer to save an action (kind
+    "action_proposal"). `facts`: "workspace_id" only;
     `templates._what` always uses one fixed sentence."""
     native = obs.page.native_waiting if obs.page is not None else 0
     pending = [item for item in obs.approvals if item.get("attention") is True]
@@ -456,9 +457,10 @@ def _approvals(obs: Observation) -> contracts.Candidate | None:
         contracts.Evidence(
             ref=_str_or_none(item.get("ref")),
             # A change row's title names a second note its ref does not cover, out of reach of
-            # a never-send folder: its ref alone goes.
+            # a never-send folder: its ref alone goes. An offer's title words a saved action of
+            # the owner's: nothing of it goes.
             excerpt=""
-            if item.get("kind") == "change_proposal"
+            if item.get("kind") in ("change_proposal", "action_proposal")
             else _str_or_none(item.get("title")) or "",
             outside=False,
             tags=None,

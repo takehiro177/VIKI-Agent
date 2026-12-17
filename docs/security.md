@@ -1074,6 +1074,21 @@ suggest next steps for a flagged item nothing else covers. It starts no work and
 - **When none starts:** **Never send** can hold back a card's or task's note, and then VIKI leaves
   that item out; while **Never send** cannot be read, VIKI starts no idea run.
 
+#### Saved actions
+
+A saved action is built from codes VIKI chose, never from text a person or a model wrote.
+
+- **What is stored:** in VIKI Agent's own database, one row for each saved action: its name, the
+  vault and offer it came from, its kind of line, flag, buttons and fixed message id, its state
+  (in shadow, on or retired), whether it starts by itself, and its times. An offer waiting in
+  **Approvals** is sealed there as the same codes plus how many accepted items fell on each day.
+  Each idea VIKI raises also keeps its shape in its decision record. An idea's note, an item's
+  title, chat text and paths are not stored for this.
+- **What leaves this computer:** nothing new. An item a saved action matches while it is in shadow
+  skips the Decision model. The plan chat a saved action starts by itself is built from fixed
+  sentences; the daily limit, **Stop all**, the plan-usage pause, **Never send** and your quiet
+  hours hold it.
+
 #### Bot learning runs
 
 On a Bot's Learning card, **Reflect on its own after finished work** and **Dream on its own once

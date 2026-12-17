@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isQuestionProposalItem } from "../../state/decisionsApi";
 import { decisionLoopExamples } from "./fake";
 import {
+  parseActProposalResult,
   parseCallDetail,
   parseCalls,
   parseChangeActResult,
@@ -19,7 +20,7 @@ import {
   parseQuestionProposal,
   parseTestResult,
 } from "./parse";
-import { CANDIDATES, MAX_ACTION_NAMES, PICTURE_COUNTS, TOPICS } from "./types";
+import { CANDIDATES, MAX_ACTION_NAMES, MAX_SAVED_ACTIONS, PICTURE_COUNTS, TOPICS } from "./types";
 
 const EXAMPLES = decisionLoopExamples();
 function some<T>(found: T | undefined): T {
@@ -38,6 +39,7 @@ const ALL_PARSERS: ((value: unknown) => unknown)[] = [
   parseDeleted,
   parseQuestionProposal,
   parseChangeActResult,
+  parseActProposalResult,
   parseDataDeleted,
   parseDataRecord,
   parseDataRecords,
@@ -1179,5 +1181,133 @@ describe("calls: last_idea_run", () => {
       expect(view?.last_idea_run).toBeNull();
       expect(view?.calls).toEqual(EXAMPLES.calls.calls);
     }
+  });
+});
+
+describe("page.saved_actions", () => {
+  const row = some(EXAMPLES.page.saved_actions[0]);
+  const withRows = (rows: unknown) => parsePage({ ...EXAMPLES.page, saved_actions: rows });
+  const rowWith = (over: Record<string, unknown>) => withRows([{ ...row, ...over }]);
+  const shadowWith = (over: Record<string, unknown>) =>
+    rowWith({ shadow: { ...row.shadow, ...over } });
+  const example = { what: "Chat failed and not opened.", at: "2026-10-19T16:00:00.000Z" };
+
+  it("reads the example row, an empty list and every state", () => {
+    expect(withRows([row])?.saved_actions).toEqual([row]);
+    expect(withRows([])?.saved_actions).toEqual([]);
+    for (const state of ["shadow", "ready", "on", "retired"])
+      expect(rowWith({ state })).not.toBeNull();
+  });
+  it("reads a planless row, an on row without a tally and every example bound", () => {
+    expect(rowWith({ by_itself: null })).not.toBeNull();
+    expect(rowWith({ by_itself: false })).not.toBeNull();
+    expect(rowWith({ state: "on", shadow: null })).not.toBeNull();
+    expect(shadowWith({ count: 0, examples: [] })).not.toBeNull();
+    expect(shadowWith({ count: 10_000 })).not.toBeNull();
+    expect(shadowWith({ examples: Array.from({ length: 5 }, () => example) })).not.toBeNull();
+    expect(rowWith({ title: "t".repeat(300) })).not.toBeNull();
+    expect(shadowWith({ examples: [{ ...example, what: "w".repeat(300) }] })).not.toBeNull();
+  });
+  it("refuses each field one past its bound", () => {
+    const bad: [string, unknown][] = [
+      ["24 rows + 1", Array.from({ length: MAX_SAVED_ACTIONS + 1 }, () => row)],
+      ["title empty", [{ ...row, title: "" }]],
+      ["title 301", [{ ...row, title: "t".repeat(301) }]],
+      ["state", [{ ...row, state: "paused" }]],
+      ["name not saved", [{ ...row, name: "act_chat_left_unopened" }]],
+      ["name bad shape", [{ ...row, name: "act_my_Chat" }]],
+      ["shadow_until", [{ ...row, shadow_until: "soon" }]],
+      ["by_itself", [{ ...row, by_itself: "yes" }]],
+      ["muted", [{ ...row, muted: null }]],
+      ["paused", [{ ...row, paused: 1 }]],
+      ["extra key", [{ ...row, extra: 1 }]],
+      ["count -1", [{ ...row, shadow: { ...row.shadow, count: -1 } }]],
+      ["count 10001", [{ ...row, shadow: { ...row.shadow, count: 10_001 } }]],
+      [
+        "6 examples",
+        [{ ...row, shadow: { ...row.shadow, examples: Array.from({ length: 6 }, () => example) } }],
+      ],
+      [
+        "example empty",
+        [{ ...row, shadow: { ...row.shadow, examples: [{ ...example, what: "" }] } }],
+      ],
+      [
+        "example 301",
+        [{ ...row, shadow: { ...row.shadow, examples: [{ ...example, what: "w".repeat(301) }] } }],
+      ],
+      ["example at", [{ ...row, shadow: { ...row.shadow, examples: [{ ...example, at: "x" }] } }]],
+      ["shadow extra", [{ ...row, shadow: { ...row.shadow, extra: 1 } }]],
+    ];
+    for (const [label, rows] of bad) expect([label, withRows(rows)]).toEqual([label, null]);
+  });
+});
+
+describe("parseActProposalResult", () => {
+  const WS = "315d31aa-25ed-45a7-a4b8-5c582ce841fb";
+  const action = (over: Record<string, unknown> = {}) => ({
+    kind: "action_proposal",
+    id: "99999999-9999-4999-8999-999999999999",
+    origin: { workspace_id: WS, session_id: null },
+    revision: "1f44767c51ab81c0e6531908fa99c5d713dbba08c2670dfaa6b84782902e60eb",
+    state: "approved",
+    attention: false,
+    title: "Save as an action: My chat failed and not opened",
+    record: {
+      title: "My chat failed and not opened",
+      when: "A chat failed, after about half an hour or longer.",
+      what: "Chat failed and not opened, for about an hour.",
+      why: "You accepted this kind of idea three times.",
+      buttons: [
+        { type: "open_line", label: "Open chat", text: null },
+        { type: "draft_chat", label: "Ask in chat", text: "Look at this chat.\nThen report." },
+      ],
+      cap: "badge",
+      cooldown: "One item a day for each thing it matches.",
+      shadow: "It runs silently for a week first.",
+      by_itself: null,
+    },
+    accepts: [
+      { day: "2026-10-01", count: 1 },
+      { day: "2026-10-02", count: 2 },
+    ],
+    created_at: "2026-10-21T07:50:00.000Z",
+    updated_at: "2026-10-21T07:55:00.000Z",
+    approved_at: "2026-10-21T07:55:00.000Z",
+    rejected_at: null,
+    ...over,
+  });
+  const question = EXAMPLES.question_proposal.proposal;
+
+  it("answers a question item and an action item, each as sent", () => {
+    expect(parseActProposalResult({ proposal: question })).toEqual(question);
+    expect(parseActProposalResult({ proposal: action() })).toEqual(action());
+  });
+  it("refuses a result that is neither, or carries more", () => {
+    const change = some(EXAMPLES.change_act.change);
+    for (const bad of [
+      { proposal: change },
+      { proposal: null },
+      { proposal: { ...action(), extra: 1 } },
+      { proposal: action({ state: "handed" }) },
+      { proposal: action({ origin: { workspace_id: "w", session_id: null } }) },
+      { proposal: action({ title: "a\u0000b" }) },
+      { proposal: { ...action(), record: { ...action().record, why: "a\nb" } } },
+      {
+        proposal: {
+          ...action(),
+          record: {
+            ...action().record,
+            buttons: [{ type: "draft_chat", label: "x", text: "a\u0000b" }],
+          },
+        },
+      },
+      { proposal: action(), extra: 1 },
+      { item: action() },
+    ])
+      expect(parseActProposalResult(bad)).toBeNull();
+  });
+  it("leaves parseProposalResult question-only", () => {
+    expect(parseProposalResult({ proposal: action() })).toBeNull();
+    expect(parseProposalResult({ proposal: question })).toEqual(question);
   });
 });

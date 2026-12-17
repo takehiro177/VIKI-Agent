@@ -24,6 +24,8 @@
     "page.learning.questions[].no_rate",
     "page.learning.shadow.brier",
     "page.learning.shadow.live_brier",
+    "page.saved_actions[].by_itself",
+    "page.saved_actions[].shadow",
     "page.picture.lines[].state",
     "page.picture.lines[].percent",
     "page.picture.lines[].count",
@@ -1280,6 +1282,26 @@
         }
       ]
     },
+    "saved_actions": [
+      {
+        "name": "act_my_chat_failed",
+        "title": "My chat failed and not opened",
+        "state": "ready",
+        "shadow_until": "2026-10-20T09:00:00.000Z",
+        "by_itself": true,
+        "muted": false,
+        "paused": false,
+        "shadow": {
+          "count": 2,
+          "examples": [
+            {
+              "what": "Chat failed and not opened, for about an hour.",
+              "at": "2026-10-19T16:00:00.000Z"
+            }
+          ]
+        }
+      }
+    ],
     "picture": {
       "state": "seen",
       "at": "2026-12-09T12:00:00.000Z",

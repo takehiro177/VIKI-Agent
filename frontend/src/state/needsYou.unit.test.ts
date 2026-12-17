@@ -4,7 +4,12 @@
  */
 import { expect, test } from "vitest";
 import type { TeamThread, ThreadMember } from "./botThreads";
-import type { ChangeProposalItem, QuestionProposalItem, VaultProposalItem } from "./decisionsApi";
+import type {
+  ActionProposalItem,
+  ChangeProposalItem,
+  QuestionProposalItem,
+  VaultProposalItem,
+} from "./decisionsApi";
 import { type NeedRow, needsYou, threadNeedsAnswer } from "./needsYou";
 import type { SkillProposalItem } from "./skillProposalsApi";
 import type { Card, RoutingBlock, SessionView, Turn } from "./view";
@@ -460,6 +465,58 @@ test("a change proposal item with attention becomes a proposal row", () => {
     { kind: "proposal", key: `proposal:change_proposal:${item.id}`, item },
   ]);
   expect(result.count).toBe(1);
+});
+
+function actionProposal(overrides: Partial<ActionProposalItem> = {}): ActionProposalItem {
+  return {
+    kind: "action_proposal",
+    id: "11111111-1111-4111-8111-111111111111",
+    origin: { workspace_id: "ws-1", session_id: null },
+    revision: RETRO_HASH,
+    state: "open",
+    attention: true,
+    title: "Save: open the weekly line",
+    record: {
+      title: "Open the weekly line",
+      when: "Every Monday",
+      what: "Opens the weekly line",
+      why: "You accepted this kind of idea twice",
+      buttons: [{ type: "open_line", label: "Open line", text: null }],
+      cap: "badge",
+      cooldown: "At most once a day",
+      shadow: "Runs silently for a week",
+      by_itself: null,
+    },
+    accepts: [
+      { day: "2026-12-01", count: 2 },
+      { day: "2026-12-03", count: 1 },
+    ],
+    created_at: "2026-12-04T03:04:05.678Z",
+    updated_at: "2026-12-04T03:04:05.678Z",
+    approved_at: null,
+    rejected_at: null,
+    ...overrides,
+  };
+}
+
+test("an open action offer needs the owner like an open change proposal; a closed one does not", () => {
+  const shown = actionProposal();
+  const hidden = actionProposal({
+    id: "22222222-2222-4222-8222-222222222222",
+    state: "approved",
+    attention: false,
+  });
+  const result = needsYou(baseInput({ workspaceId: "ws-1", proposals: [shown, hidden] }));
+  expect(result.rows).toEqual([
+    { kind: "proposal", key: `proposal:action_proposal:${shown.id}`, item: shown },
+  ]);
+  expect(result.count).toBe(1);
+});
+
+test("an action offer of another vault neither counts nor shows in Needs you", () => {
+  const other = actionProposal({ origin: { workspace_id: "ws-2", session_id: null } });
+  const result = needsYou(baseInput({ workspaceId: "ws-1", proposals: [other] }));
+  expect(result.count).toBe(0);
 });
 
 test("a change proposal of another vault neither counts nor shows in Needs you; the active vault's still does", () => {

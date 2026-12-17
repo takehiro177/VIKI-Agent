@@ -3549,16 +3549,18 @@ def create_app(
             items = list(proposals.inbox_items())
             if skill_proposals is not None:
                 items.extend(skill_proposals.inbox_items())
-            # Then the active workspace's question wording proposals and its vault-change
-            # proposals, kept by the Decision engine built below, before any request can read
-            # this inbox. While either cannot be read (a `DecisionLoopError`) the rest is still
-            # listed.
+            # Then the active workspace's question wording proposals, its vault-change proposals
+            # and its offers to save an action, kept by the Decision engine built below, before
+            # any request can read this inbox. While one family cannot be read (a
+            # `DecisionLoopError`) the rest is still listed.
             if decision_engine is not None:
                 scope = workspaces.resolve_active().workspace.workspace_id
                 with contextlib.suppress(DecisionLoopError):
                     items.extend(decision_engine.proposals.inbox_items(scope))
                 with contextlib.suppress(DecisionLoopError):
                     items.extend(decision_engine.changes.inbox_items(scope))
+                with contextlib.suppress(DecisionLoopError):
+                    items.extend(decision_engine.saved_offers.inbox_items(scope))
             return items
 
         decisions = DecisionService(workspaces, proposal_items=proposal_items)

@@ -16,7 +16,9 @@
  */
 
 import {
+  type ActionProposalItem,
   type ChangeProposalItem,
+  isActionProposalItem,
   isChangeProposalItem,
   isQuestionProposalItem,
   type QuestionProposalItem,
@@ -72,6 +74,7 @@ import {
   type LearningView,
   type LearningWeight,
   MAX_ACTION_NAMES,
+  MAX_SAVED_ACTIONS,
   MISSION_STATES,
   MISSION_WORK,
   type MissionView,
@@ -91,6 +94,8 @@ import {
   POLICIES,
   type QuestionProposalView,
   type RecentRow,
+  SAVED_ACTION_STATES,
+  type SavedActionView,
   type ShadowSetting,
   type TestResultView,
   TOPICS,
@@ -962,6 +967,50 @@ function parsePicture(value: unknown): PictureView | null {
   };
 }
 
+const MAX_SHADOW_EXAMPLES = 5;
+const MAX_SHADOW_COUNT = 10_000;
+function savedShadow(value: unknown): boolean {
+  return (
+    exact(value, ["count", "examples"]) &&
+    count(value.count) &&
+    value.count <= MAX_SHADOW_COUNT &&
+    boundedArray(value.examples, MAX_SHADOW_EXAMPLES) &&
+    value.examples.every(
+      (row) => exact(row, ["what", "at"]) && nonEmptyText(row.what, MAX_WHAT) && stamp(row.at),
+    )
+  );
+}
+function savedActionView(value: unknown): value is SavedActionView {
+  return (
+    exact(value, [
+      "name",
+      "title",
+      "state",
+      "shadow_until",
+      "by_itself",
+      "muted",
+      "paused",
+      "shadow",
+    ]) &&
+    isSavedName(value.name) &&
+    nonEmptyText(value.title, MAX_WHAT) &&
+    oneOf(value.state, SAVED_ACTION_STATES) &&
+    stamp(value.shadow_until) &&
+    (value.by_itself === null || flag(value.by_itself)) &&
+    flag(value.muted) &&
+    flag(value.paused) &&
+    (value.shadow === null || savedShadow(value.shadow))
+  );
+}
+/** A saved action's name: an action name made by the owner (`act_my_`), never a built-in one. */
+function isSavedName(value: unknown): boolean {
+  return isActionName(value) && value.startsWith("act_my_");
+}
+/** `text`, but at least one character. */
+function nonEmptyText(value: unknown, max: number): value is string {
+  return text(value, max) && value.length >= 1;
+}
+
 /** A page as sent: `picture` is absent from an older server's. */
 type PageWire = Omit<PageView, "picture"> & { picture?: unknown };
 
@@ -986,6 +1035,7 @@ function pageView(value: unknown): value is PageWire {
         "message_drafts",
         "data",
         "learning",
+        "saved_actions",
       ],
       ["picture"],
     ) &&
@@ -1007,7 +1057,9 @@ function pageView(value: unknown): value is PageWire {
     pageChanges(value.changes) &&
     countMap(value.message_drafts, ["today", "limit"]) &&
     pageData(value.data) &&
-    learningView(value.learning)
+    learningView(value.learning) &&
+    boundedArray(value.saved_actions, MAX_SAVED_ACTIONS) &&
+    value.saved_actions.every(savedActionView)
   );
 }
 /** POST `report`, POST `preferences`, POST `key`, DELETE `key`. */
@@ -1214,6 +1266,36 @@ function proposalResult(value: unknown): value is { proposal: QuestionProposalIt
  * `isQuestionProposalItem` the Approvals inbox uses. */
 export function parseProposalResult(value: unknown): QuestionProposalItem | null {
   return proposalResult(value) ? value.proposal : null;
+}
+
+/** An action item as `isActionProposalItem` takes it (state/decisionsApi.ts), held to this
+ * file's own rule as well: a canonical workspace id and no control character in any word (a
+ * draft's own text keeps its line breaks). */
+function actionProposalItem(value: unknown): value is ActionProposalItem {
+  return (
+    isActionProposalItem(value) &&
+    exact(value.origin, ["workspace_id", "session_id"]) &&
+    uuid(value.origin.workspace_id) &&
+    text(value.title, MAX_WHAT) &&
+    [value.record.title, value.record.when, value.record.what, value.record.why].every((word) =>
+      text(word, MAX_WHY),
+    ) &&
+    text(value.record.cooldown, MAX_WHY) &&
+    text(value.record.shadow, MAX_WHY) &&
+    value.record.buttons.every(
+      (button) => text(button.label, MAX_LABEL) && (button.text === null || draftText(button.text)),
+    )
+  );
+}
+/** POST `proposals/{id}`: `{proposal}`, a question item or an action item (`parseProposalResult`
+ * stays question-only, for the create route). */
+export function parseActProposalResult(
+  value: unknown,
+): QuestionProposalItem | ActionProposalItem | null {
+  if (!exact(value, ["proposal"])) return null;
+  const found = value.proposal;
+  if (questionProposalItem(found)) return found;
+  return actionProposalItem(found) ? found : null;
 }
 
 /** `ChangeActResult.change`: held to this file's own rule as well, past what the Approvals

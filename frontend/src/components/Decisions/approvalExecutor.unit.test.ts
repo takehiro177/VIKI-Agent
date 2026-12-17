@@ -7,6 +7,7 @@
 import { expect, test, vi } from "vitest";
 import type { ChangeActResult, DecisionLoopApi } from "../../clients/decisionLoop/types";
 import type {
+  ActionProposalItem,
   ChangeProposalItem,
   DecisionsApi,
   ProposalDetail,
@@ -632,4 +633,71 @@ test("ApprovalActionError carries its code and owner text", () => {
   expect(error).toBeInstanceOf(Error);
   expect(error.code).toBe("other_vault");
   expect(error.ownerText).toBe("This proposal is for another vault.");
+});
+
+// ---- Action offer ----
+
+function actionRow(over: Partial<ActionProposalItem> = {}): ActionProposalItem {
+  return {
+    kind: "action_proposal",
+    id: "44444444-4444-4444-8444-444444444444",
+    origin: { workspace_id: "ws-1", session_id: null },
+    revision: HASH_A,
+    state: "open",
+    attention: true,
+    title: "Save: open the weekly line",
+    record: {
+      title: "Open the weekly line",
+      when: "Every Monday",
+      what: "Opens the weekly line",
+      why: "You accepted this kind of idea twice",
+      buttons: [{ type: "open_line", label: "Open line", text: null }],
+      cap: "badge",
+      cooldown: "At most once a day",
+      shadow: "Runs silently for a week",
+      by_itself: null,
+    },
+    accepts: [
+      { day: "2026-12-01", count: 2 },
+      { day: "2026-12-03", count: 1 },
+    ],
+    created_at: "2026-12-04T03:04:05.678Z",
+    updated_at: "2026-12-04T03:04:05.678Z",
+    approved_at: null,
+    rejected_at: null,
+    ...over,
+  };
+}
+
+test.each(["approve", "reject"] as const)(
+  "action %s calls actProposal on the row's revision with no reason, opens no draft",
+  async (action) => {
+    const row = actionRow();
+    const h = harness();
+    await h.run(row, action, "a typed note");
+    expect(h.actProposal).toHaveBeenCalledWith(row.id, action, row.revision, undefined);
+    expect(h.actChange).not.toHaveBeenCalled();
+    expect(h.openDraft).not.toHaveBeenCalled();
+    expect(h.order).toEqual(["actProposal", "changed"]);
+  },
+);
+
+test("action edit and later are not supported, with no call", async () => {
+  const h = harness();
+  await expect(h.run(actionRow(), "edit", "")).rejects.toMatchObject({ code: "not_supported" });
+  expect(h.actProposal).not.toHaveBeenCalled();
+});
+
+test("an action offer of another vault throws other_vault before any call", async () => {
+  const h = harness();
+  const row = actionRow({ origin: { workspace_id: "ws-2", session_id: null } });
+  await expect(h.run(row, "approve", "")).rejects.toMatchObject({ code: "other_vault" });
+  expect(h.actProposal).not.toHaveBeenCalled();
+});
+
+test("an action offer without the questions api throws not_supported", async () => {
+  const h = harness({ noQuestions: true });
+  await expect(h.run(actionRow(), "approve", "")).rejects.toMatchObject({
+    code: "not_supported",
+  });
 });

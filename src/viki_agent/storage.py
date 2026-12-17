@@ -59,6 +59,8 @@ from viki_agent.persistence.decision_loop_schemas import (
     DECISION_LOOP_SCHEMAS,
     DECISION_PROPOSAL_SCHEMAS,
     DECISION_PROPOSALS_SCHEMA_STEP,
+    DECISION_SAVED_SCHEMA_STEP,
+    DECISION_SAVED_SCHEMAS,
 )
 from viki_agent.persistence.feature_schemas import (
     BOOKMARK_SCHEMAS,
@@ -687,7 +689,7 @@ WORKER_INDEXES = {
 DECISION_ACTIONS_SCHEMA_STEP = 51
 CODEX_SESSIONS_SCHEMA_STEP = 52
 CODEX_VAULT_ACCESS_SCHEMA_STEP = 53
-SCHEMA_VERSION = BOT_TAINT_ORIGIN_SCHEMA_STEP
+SCHEMA_VERSION = DECISION_SAVED_SCHEMA_STEP
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
     scope TEXT NOT NULL,
@@ -780,6 +782,7 @@ _RECOGNISED_VERSIONS = (
     DECISION_ACTIONS_SCHEMA_STEP,
     CODEX_SESSIONS_SCHEMA_STEP,
     CODEX_VAULT_ACCESS_SCHEMA_STEP,
+    BOT_TAINT_ORIGIN_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1484,6 +1487,11 @@ class SessionStore:
             )
             expected.append(("table", "codex_sessions", "codex_sessions", sql))
             expected.sort(key=lambda value: value[1])
+        if version >= DECISION_SAVED_SCHEMA_STEP:
+            expected.extend(
+                ("table", name, name, sql) for name, sql in DECISION_SAVED_SCHEMAS.items()
+            )
+            expected.sort(key=lambda value: value[1])
         if (
             identity != APPLICATION_ID
             or version not in versions
@@ -1667,6 +1675,8 @@ class SessionStore:
             for sql in DECISION_PROPOSAL_SCHEMAS.values():
                 connection.execute(sql)
             connection.execute(_CODEX_SESSION_SCHEMA_V53)
+            for sql in DECISION_SAVED_SCHEMAS.values():
+                connection.execute(sql)
             connection.executemany(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
                 [(sid, row["mode"], row["effort"], row["model"]) for sid, row in records.items()],
@@ -2199,6 +2209,14 @@ class SessionStore:
         elif version == CODEX_VAULT_ACCESS_SCHEMA_STEP:
             connection.execute("ALTER TABLE bot_session_taint ADD COLUMN " + INHERITED_ONLY_COLUMN)
             target, added = BOT_TAINT_ORIGIN_SCHEMA_STEP, ()
+        elif version == BOT_TAINT_ORIGIN_SCHEMA_STEP:
+            # Step 55 adds decision_saved_actions, empty; no row moves. A build through 54 refuses
+            # the store by its header: rollback means reverting to that build and restoring this
+            # step's verified backup (app.sqlite3.v54-backup-<id>.sqlite3), which loses every
+            # change made since the upgrade.
+            for sql in DECISION_SAVED_SCHEMAS.values():
+                connection.execute(sql)
+            target, added = DECISION_SAVED_SCHEMA_STEP, tuple(DECISION_SAVED_SCHEMAS)
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN

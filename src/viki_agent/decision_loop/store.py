@@ -741,6 +741,16 @@ class DecisionLoopStore:
             _upsert_preference(connection, scope, f"mute:{candidate}", "0", stamped)
             return _prefs(connection, scope, now)
 
+    def mute(self, scope: str, candidate: str, now: datetime) -> Prefs:
+        """Mute `candidate` as Stop these does, without an episode: the owner's Mute of a saved
+        action on the page."""
+        _require_scope(scope)
+        _require(action_registry.known(candidate))
+        stamped = stamp(now)
+        with self._transaction() as connection:
+            _upsert_preference(connection, scope, f"mute:{candidate}", "1", stamped)
+            return _prefs(connection, scope, now)
+
     def mark_review_seen(self, scope: str, now: datetime) -> Prefs:
         _require_scope(scope)
         stamped = stamp(now)

@@ -1,6 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import type { DecisionInbox, DecisionsApi, VaultProposalItem } from "../../state/decisionsApi";
+import type {
+  ActionProposalItem,
+  DecisionInbox,
+  DecisionsApi,
+  VaultProposalItem,
+} from "../../state/decisionsApi";
 import { useProposalAttention } from "./proposalAttention";
 
 interface Call {
@@ -213,4 +218,40 @@ test("readAt comes from a mocked Date.now", async () => {
 
   await act(async () => pending[0]?.resolve(inbox([])));
   expect(result.current.readAt).toBe(stamp);
+});
+
+test("an action offer in the inbox is held with the other items", async () => {
+  const offer: ActionProposalItem = {
+    kind: "action_proposal",
+    id: "11111111-1111-4111-8111-111111111111",
+    origin: { workspace_id: "ws-1", session_id: null },
+    revision: "a".repeat(64),
+    state: "open",
+    attention: true,
+    title: "Save: open the weekly line",
+    record: {
+      title: "Open the weekly line",
+      when: "Every Monday",
+      what: "Opens the weekly line",
+      why: "You accepted this kind of idea twice",
+      buttons: [{ type: "open_line", label: "Open line", text: null }],
+      cap: "badge",
+      cooldown: "At most once a day",
+      shadow: "Runs silently for a week",
+      by_itself: null,
+    },
+    accepts: [
+      { day: "2026-12-01", count: 2 },
+      { day: "2026-12-03", count: 1 },
+    ],
+    created_at: "2026-12-04T03:04:05.678Z",
+    updated_at: "2026-12-04T03:04:05.678Z",
+    approved_at: null,
+    rejected_at: null,
+  };
+  const { api, pending } = fakeApi();
+  const { result } = renderAttention({ api, workspaceId: WS_A, enabled: true, trigger: "t1" });
+  await settle();
+  await act(async () => pending[0]?.resolve({ items: [proposal("1"), offer] }));
+  expect(result.current.items).toEqual([proposal("1"), offer]);
 });

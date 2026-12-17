@@ -51,6 +51,7 @@ from viki_agent.decision_loop.contracts import (
 )
 from viki_agent.decision_loop.missions import _day
 from viki_agent.decision_loop.proposals import MAX_PROPOSALS
+from viki_agent.decision_loop.saved_offers import OFFER
 from viki_agent.decision_loop.state import MUTED_OR_WRONG, RECENT, RECENT_FEEDBACK
 from viki_agent.decision_loop.store import _SHOWN
 from viki_agent.protection import ProtectionError
@@ -279,11 +280,13 @@ class DecisionLoopStats:
                 "min(created_at),max(created_at) FROM decision_missions WHERE scope=?",
                 (scope,),
             ).fetchone()
+            # An offer to save an action (`saved_offers.OFFER`) is neither a wording nor a change.
             proposals = connection.execute(
-                "SELECT count(*) FILTER (WHERE name NOT IN (SELECT value FROM json_each(?))),"
+                "SELECT count(*) FILTER (WHERE name NOT IN (SELECT value FROM json_each(?)) "
+                "AND name<>?),"
                 "count(*) FILTER (WHERE name IN (SELECT value FROM json_each(?))),"
                 "min(created_at),max(created_at) FROM decision_proposals WHERE scope=?",
-                (change_names, change_names, scope),
+                (change_names, OFFER, change_names, scope),
             ).fetchone()
             preferences = connection.execute(
                 "SELECT count(*) FILTER (WHERE name GLOB 'mute:*' AND value='1'),"
