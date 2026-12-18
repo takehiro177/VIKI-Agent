@@ -607,13 +607,26 @@ class SessionActor:
         """A process is starting or running for this session."""
         return self._driver is not None
 
-    async def inventory(self) -> dict[str, object] | None:
+    async def claude_config_dir(self) -> str | None:
+        """Resolve the same account for the skill menu and the next spawn."""
+        if self._account_resolver is None:
+            return None
+        return await self._account_resolver(self.session_id, self._launch, self._account)
+
+    async def inventory(self, *, skills_only: bool = False) -> dict[str, object] | None:
         """The live driver's inventory document, or None with no live driver that reports one.
         Takes no lock: a running turn never blocks it."""
         driver, token = self._driver, self._token
-        if self._closed or driver is None or not isinstance(driver, InventoryDriver):
+        if self._closed or driver is None:
             return None
-        document = await driver.inventory()
+        if skills_only:
+            if not isinstance(driver, CodexDriver):
+                return None
+            document = await driver.inventory(skills_only=True)
+        elif isinstance(driver, InventoryDriver):
+            document = await driver.inventory()
+        else:
+            return None
         # A close or permission change can retire this runtime while the provider replies.
         if self._closed or self._driver is not driver or self._token is not token:
             return None
@@ -922,9 +935,7 @@ class SessionActor:
             # Asked again for every spawn, like the cwd: a pick naming a removed account refuses
             # here, before anything is spawned, and never falls back to another account.
             try:
-                config_dir = await self._account_resolver(
-                    self.session_id, self._launch, self._account
-                )
+                config_dir = await self.claude_config_dir()
             except StateError as exc:
                 self.report_state_error(exc)
                 return False

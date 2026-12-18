@@ -1,4 +1,4 @@
-"""List and page VIKI's bound Codex threads through native app-server reads."""
+"""Read VIKI's bound Codex threads and preview folder skills through the app-server."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from viki_agent import protection
 from viki_agent.catalog import TITLE_LEN, HistoryPage
 from viki_agent.conversations.continuation import MARKER
 from viki_agent.drivers.codex.driver import history_events
+from viki_agent.drivers.codex.inventory import skill_inventory, skill_list_params
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError, find_cli
 from viki_agent.events import SessionRow
 from viki_agent.storage import CodexSessionRow
@@ -85,15 +86,26 @@ class CodexConversations:
         rpc = CodexRPC(exe, self._cwd, home=self._cwd / "codex")
         try:
             await asyncio.to_thread(protection.require_private_directory, self._cwd)
-            # Optional titles share the window's 30 s deadline with the whole chat list.
-            # Bound startup and lookup together, leaving shutdown outside the timer.
-            async with asyncio.timeout(_LIST_DEADLINE_S if method == "thread/list" else None):
+            # Bound startup and lookup together for optional titles and skill previews.
+            # Leave shutdown outside the timer.
+            deadline = _LIST_DEADLINE_S if method in ("thread/list", "skills/list") else None
+            async with asyncio.timeout(deadline):
                 await rpc.open()
                 return await rpc.call(method, params)
         except CodexRPCError, OSError, ValueError, protection.ProtectionError:
             return None
         finally:
             await rpc.close()
+
+    async def preview_skills(self, cwd: Path) -> dict[str, object] | None:
+        """Ask about the selected folder without opening or resuming a thread."""
+        result = await self._read("skills/list", skill_list_params(cwd))
+        if result is None:
+            return None
+        try:
+            return skill_inventory(result, cwd)
+        except TypeError, ValueError:
+            return None
 
     async def listing(self, bindings: list[CodexSessionRow]) -> list[SessionRow]:
         """The durable bindings keep chats reachable even when native metadata is unavailable."""

@@ -663,18 +663,25 @@ class CodexDriver:
             "networkAccess": False,
         }
 
-    async def inventory(self) -> dict[str, object]:
+    async def inventory(self, *, skills_only: bool = False) -> dict[str, object]:
         # A resumed thread already has an ID during initialization. Wait for the
         # native folder and permission checks before reading any of its tools.
         if not self._started or not self.alive or self._thread_id is None or self._closing:
             return {"reasons": {"mcp_servers": "not_observed", "skills": "not_observed"}}
         try:
             await self._check_access()
+            if self._closing or not self.alive:
+                return {"reasons": {"mcp_servers": "unavailable", "skills": "unavailable"}}
+            result = await read_inventory(
+                self._rpc, self._thread_id, self._cwd, skills_only=skills_only
+            )
+            if skills_only:
+                await self._check_access()
         except SendError:
             return {"reasons": {"mcp_servers": "unavailable", "skills": "unavailable"}}
         if self._closing or not self.alive:
             return {"reasons": {"mcp_servers": "unavailable", "skills": "unavailable"}}
-        return await read_inventory(self._rpc, self._thread_id, self._cwd)
+        return result
 
     async def send(self, text: str, /) -> None:
         if not self.alive or self._thread_id is None or self._closing:

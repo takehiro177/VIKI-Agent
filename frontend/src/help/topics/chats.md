@@ -30,7 +30,9 @@ Open **Work** to check the branch, changes and pull request for this chat's read
 
 ## Send, steer and stop
 
-Type a message and press `Enter`. Press `Shift`+`Enter` for a new line or `↑` in an empty box to recall your last message. Both agents accept text and reviewed vault excerpts. In a Claude Code chat, type `/` to choose a command or skill, or paste or drop an image onto the chat bar.
+Type a message and press `Enter`. Press `Shift`+`Enter` for a new line or `↑` in an empty box to recall your last message. Both agents accept text and reviewed vault excerpts. In a Claude Code chat, you can also paste or drop an image onto the chat bar.
+
+Start a message with `/` to list skills, even in a new chat. Type part of a name and press `Enter` to insert the highlighted skill in your draft. Claude Code and local LLM connections use `/<name>`. Codex uses `$<name>`. Once Claude Code starts, the menu also shows its commands.
 
 Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, press **Steer** or Enter to send text to the running reply. In **Connectors**, use **Browse Skills** to search enabled skills by name, description or source. **Insert into draft** adds a Codex skill mention without sending the message. After an error, a stop or a restart, check **Send history** before sending again.
 

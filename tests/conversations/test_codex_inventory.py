@@ -1,4 +1,6 @@
-"""Synthetic inventories from an active Codex thread, with no live provider."""
+"""Synthetic Codex inventories before and during a thread, with no live provider."""
+
+from __future__ import annotations
 
 import asyncio
 from pathlib import Path
@@ -7,15 +9,84 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 
 from tests.conversations.test_codex_sessions import NATIVE_ID, _client, _mutate, _open
-from tests.profiles.test_profile_launch_api import AUTH, WRITE, Rig, authed, ident
-from tests.test_codex_driver import _call, _notify, _reply, _setup, _spawn, _start_result
+from tests.profiles.test_profile_launch_api import AUTH, HANG_GUARD_S, WRITE, Rig, authed, ident
+from tests.test_codex_driver import _call, _hello, _notify, _reply, _setup, _spawn, _start_result
 from viki_agent import session
+from viki_agent.conversations import codex
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.inventory_api import sanitize
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.codex.inventory import read_inventory
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError
+
+
+@pytest.mark.parametrize("folder", ["project", "other"])
+async def test_preview_skills_only_queries_the_selected_folder_without_a_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    cwd = tmp_path / "project"
+    cwd.mkdir()
+    (tmp_path / "other").mkdir()
+    group = {
+        "cwd": str(tmp_path / folder),
+        "skills": [
+            {"name": "hidden", "enabled": False},
+            {"name": "daily", "enabled": True, "scope": "repo", "path": "private"},
+        ],
+        "errors": [{"message": "private"}],
+    }
+    monkeypatch.setattr(codex, "find_cli", lambda: tmp_path / "codex.exe")
+    spawner = _spawn(
+        monkeypatch,
+        [*_hello(tmp_path), _call(2, "skills/list"), _reply(2, {"data": [group]})],
+        tmp_path,
+    )
+    result = await codex.CodexConversations(tmp_path / "data").preview_skills(cwd)
+    (child,) = spawner.children
+    assert child.released
+    calls = child.process.replayer.seen
+    assert [frame["method"] for frame in calls] == ["initialize", "initialized", "skills/list"]
+    assert calls[-1]["params"] == {"cwds": [str(cwd)], "forceReload": True}
+    if folder == "other":
+        assert result is None
+    else:
+        assert result == {
+            "skills": ["daily"],
+            "skill_details": {
+                "rows": [{"name": "daily", "description": None, "scope": "repo"}],
+                "partial": True,
+            },
+        }
+
+
+@pytest.mark.parametrize("failure", ["timeout", "refused", "cancelled"])
+async def test_preview_skills_closes_the_reader_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    async def pending() -> None:
+        await asyncio.Event().wait()
+
+    rpc = Mock(spec=CodexRPC)
+    monkeypatch.setattr(codex, "find_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(codex, "CodexRPC", Mock(return_value=rpc))
+    if failure == "timeout":
+        monkeypatch.setattr(codex, "_LIST_DEADLINE_S", 0)
+        rpc.open.side_effect = pending
+    elif failure == "refused":
+        rpc.call.side_effect = CodexRPCError("refused")
+    else:
+        rpc.call.side_effect = asyncio.CancelledError()
+    service = codex.CodexConversations(tmp_path)
+    async with asyncio.timeout(HANG_GUARD_S):
+        if failure == "cancelled":
+            with pytest.raises(asyncio.CancelledError):
+                await service.preview_skills(tmp_path)
+        else:
+            assert await service.preview_skills(tmp_path) is None
+    rpc.open.assert_awaited_once()
+    assert rpc.call.await_count == (0 if failure == "timeout" else 1)
+    rpc.close.assert_awaited_once()
 
 
 def test_skill_metadata_is_scoped_to_admitted_names_and_filtered() -> None:
@@ -219,6 +290,14 @@ async def test_inventory_waits_for_resume_and_rechecks_access_before_scanning(
     }
     rpc.call.assert_not_called()
 
+    # Access can also change while the menu waits for skills/list.
+    driver._check_roots = AsyncMock(side_effect=[(), StartError("bad_request", "Removed")])
+    rpc.call.return_value = {
+        "data": [{"cwd": str(tmp_path), "skills": [{"name": "stale", "enabled": True}]}]
+    }
+    assert "skills" not in await driver.inventory(skills_only=True)
+    rpc.call.assert_awaited_once_with("skills/list", {"cwds": [str(tmp_path)], "forceReload": True})
+
 
 @pytest.mark.parametrize("resume", [False, True], ids=["new", "resumed"])
 def test_live_codex_inventory_and_control_routes(
@@ -276,6 +355,8 @@ def test_live_codex_inventory_and_control_routes(
             _call(start + 5, "skills/list"),
             _reply(start + 4, {"data": []}),
             _reply(start + 5, {"data": [{"cwd": str(rig.vault), "skills": []}]}),
+            _call(start + 6, "skills/list"),
+            _reply(start + 6, {"data": [{"cwd": str(rig.vault), "skills": [skill]}]}),
         ],
         tmp_path,
     )
@@ -307,13 +388,18 @@ def test_live_codex_inventory_and_control_routes(
             assert denied.status_code == 409
         refreshed = client.get(f"{base}/inventory", headers=AUTH).json()
         assert refreshed["mcp_servers"] == refreshed["skills"] == []
+        menu = client.get(f"{base}/inventory?skills=codex", headers=AUTH)
+        assert menu.json()["skills"] == ["organize"] and "private" not in menu.text
+        assert menu.json()["mcp_servers"] is None
     assert len(spawner.children) == 1
     calls = spawner.children[0].process.replayer.seen
-    assert [frame["method"] for frame in calls[-4:]] == [
+    assert [frame["method"] for frame in calls[-5:]] == [
         "mcpServerStatus/list",
         "skills/list",
         "mcpServerStatus/list",
+        "skills/list",
         "skills/list",
     ]
-    assert calls[-2]["params"]["threadId"] == NATIVE_ID
+    assert calls[-3]["params"]["threadId"] == NATIVE_ID
+    assert calls[-2]["params"] == {"cwds": [str(rig.vault)], "forceReload": True}
     assert calls[-1]["params"] == {"cwds": [str(rig.vault)], "forceReload": True}

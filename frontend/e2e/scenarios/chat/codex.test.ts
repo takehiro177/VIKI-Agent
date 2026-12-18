@@ -154,6 +154,51 @@ test("New session keeps unsent tabs and sends the first turn with the chosen mod
   }
 });
 
+test("slash lists the selected agent's skills before sending and in an active chat", async () => {
+  const skill = join(server.scratch, "workspaces", "vault", ".claude", "skills", "scope-review");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, "SKILL.md"), "---\nname: scope-review\n---\n", "utf-8");
+  const page = await openApp(browser, { url: appUrl(server.port) });
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const items = page.locator(".composer-wrap .menu .mi-name");
+  try {
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await message.fill("/");
+    await items.filter({ hasText: "/scope-review" }).click();
+    expect(await message.inputValue()).toBe("/scope-review ");
+    await page.getByRole("button", { name: "Agent: Claude Code" }).click();
+    await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
+    await message.fill("/");
+    await items.filter({ hasText: "$plan-review" }).waitFor();
+    expect(await items.count()).toBe(33);
+    await message.press("ArrowUp");
+    const last = page.locator(".composer-wrap .menu .mi.on").filter({ hasText: "$plan-review" });
+    await last.waitFor();
+    expect(
+      await last.evaluate((row) => {
+        const menu = row.closest(".menu")?.getBoundingClientRect();
+        const item = row.getBoundingClientRect();
+        return menu && item.top >= menu.top && item.bottom <= menu.bottom;
+      }),
+    ).toBe(true);
+    await message.press("Enter");
+    expect(await message.inputValue()).toBe("$plan-review ");
+    expect(await page.locator(".user-turn").count()).toBe(0);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await page
+      .locator(".reply .md")
+      .filter({ hasText: "Received the plan review mention." })
+      .waitFor();
+    await expect.poll(() => message.inputValue()).toBe("");
+    await message.fill("/plan");
+    await items.filter({ hasText: "$plan-review" }).click();
+    expect(await message.inputValue()).toBe("$plan-review ");
+    expect(await page.locator(".user-turn").count()).toBe(1);
+  } finally {
+    await page.close();
+  }
+});
+
 test("Codex adds a skill from the current vault by path without sending it", async () => {
   const skill = join(server.scratch, "workspaces", "vault", ".claude", "skills", "scope-review");
   mkdirSync(skill, { recursive: true });

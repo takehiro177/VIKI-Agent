@@ -259,7 +259,11 @@ import { ProfilesView } from "./components/Profiles/ProfilesView";
 import { type RunningRow, RunningWork } from "./components/Profiles/RunningWork";
 import { ToolsInventory } from "./components/Profiles/ToolsInventory";
 import { AddProjectDialog } from "./components/Projects/AddProjectDialog";
-import { DraftProject, useDraftProjects } from "./components/Projects/DraftProject";
+import {
+  DraftProject,
+  draftProjectMatches,
+  useDraftProjects,
+} from "./components/Projects/DraftProject";
 import { ProjectPage } from "./components/Projects/ProjectPage";
 import { ProjectSettings } from "./components/Projects/ProjectSettings";
 import {
@@ -1805,6 +1809,11 @@ function SessionMediaComposer({
   return (
     <MediaComposer
       {...props}
+      skillSource={
+        choosesAccount && props.skillSource && prestart.account
+          ? { ...props.skillSource, account: prestart.account }
+          : props.skillSource
+      }
       {...(choosesAccount
         ? {
             accountControl: (
@@ -14043,7 +14052,21 @@ export function App({
     const lastPrompt = selectedView ? lastUserText(selectedView) : "";
     // Until Send opens the destination, the selected session still belongs to the source.
     const commands =
-      !switchingTo && selectedView?.info ? menuCommands(selectedView.info.commands) : [];
+      !switchingTo && !codex && selectedView?.info ? menuCommands(selectedView.info.commands) : [];
+    const project = !id && !roots.roots.has(key) ? draftProjects.choices.get(key) : undefined;
+    const skillSource =
+      !switchingTo &&
+      inventoryApi?.skills &&
+      (codex || !selectedView?.info?.commands.length) &&
+      (!project ||
+        (project.status === "chosen" && draftProjectMatches(codeFolders, project.folder)))
+        ? {
+            load: inventoryApi.skills,
+            sessionId: id ?? key,
+            agent,
+            projectId: project?.folder.workspace_id,
+          }
+        : undefined;
     const hasHistoryTurn = selectedView?.turns.some((turn) => turn.history) ?? false;
     const resumedHere = selectedView?.turns.some((turn) => !turn.history) ?? false;
     const excerptParts = excerptsByEditor[key] ?? [];
@@ -14405,6 +14428,7 @@ export function App({
           }}
           lastPrompt={lastPrompt}
           commands={commands}
+          skillSource={skillSource}
           {...(excerpts && activeWorkspaceId
             ? {
                 excerpts: excerptParts,

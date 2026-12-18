@@ -123,3 +123,30 @@ test("a 409 not_running answer throws with the server's code", async () => {
   expect((error as InventoryApiError).status).toBe(409);
   expect((error as InventoryApiError).code).toBe("not_running");
 });
+
+test("skills scopes inventory to the chosen provider and optional draft project", async () => {
+  const project = "11111111-1111-4111-8111-111111111111";
+  const paths: string[] = [];
+  const api = createInventoryApi("test", async (url) => {
+    paths.push(String(url));
+    return Response.json(validDocument);
+  });
+  expect(await api.skills?.({ sessionId, agent: "claude" })).toEqual(validDocument);
+  expect(await api.skills?.({ sessionId, agent: "codex", projectId: project })).toEqual(
+    validDocument,
+  );
+  await api.skills?.({ sessionId, agent: "claude", projectId: project, account: "default" });
+  await expect(
+    api.skills?.({ sessionId, agent: "codex", account: "default" }),
+  ).rejects.toMatchObject({ code: "invalid_input" });
+  await expect(api.skills?.({ sessionId, agent: "codex", projectId: "bad" })).rejects.toMatchObject(
+    {
+      code: "invalid_input",
+    },
+  );
+  expect(paths).toEqual([
+    `/api/v2/sessions/${sessionId}/inventory?skills=claude`,
+    `/api/v2/sessions/${sessionId}/inventory?skills=codex&project_id=${project}`,
+    `/api/v2/sessions/${sessionId}/inventory?skills=claude&project_id=${project}&account=default`,
+  ]);
+});

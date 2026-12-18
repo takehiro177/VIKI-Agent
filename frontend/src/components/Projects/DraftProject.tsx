@@ -7,7 +7,7 @@ import "./DraftProject.css";
 
 type Choice = { folder: WorkspaceJson; status: "chosen" | "pending" | "unknown" };
 
-function matches(projects: readonly WorkspaceJson[], selected: WorkspaceJson) {
+export function draftProjectMatches(projects: readonly WorkspaceJson[], selected: WorkspaceJson) {
   return projects.some(
     (item) =>
       shareable(item) &&
@@ -38,7 +38,7 @@ export function useDraftProjects() {
     if (!choice) return;
     const { folder } = choice;
     if (!api?.startTask || !folder.root_physical_id) throw new RootsApiError("unavailable");
-    if (!matches(projects, folder)) throw new RootsApiError("untrusted");
+    if (!draftProjectMatches(projects, folder)) throw new RootsApiError("untrusted");
     choose(key, folder, "pending");
     // Branch names appear in Git and can be published. Keep the prompt private.
     const name = `chat-${key.replaceAll("-", "").slice(0, 12)}`;
@@ -109,7 +109,7 @@ export function DraftProject({
   const options = projects.filter((folder) => shareable(folder) && folder.root_physical_id);
   if (!choice && !options.length) return null;
   const selected = choice?.folder;
-  const changed = selected && !matches(options, selected);
+  const changed = selected && !draftProjectMatches(options, selected);
   return (
     <label className="draft-project">
       <span>Work in</span>

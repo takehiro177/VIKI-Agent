@@ -10,7 +10,7 @@ export const catalog = defineCatalog({
     "codex.access.change_pending": "VIKI is changing this chat’s permissions.",
     "codex.vault.draft": "Draft in vault",
     "codex.model.default": "CLI default",
-    "codex.message.placeholder": "Talk to {assistant}… $skill-name",
+    "codex.message.placeholder": "Talk to {assistant}… / for skills",
     "codex.account.sign_in": "Sign in with ChatGPT",
     "codex.account.sign_in_again": "Sign in again",
     "codex.account.cancel": "Cancel sign-in",

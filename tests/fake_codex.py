@@ -105,6 +105,8 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
                 send(id=response["id"], error={"code": -32601, "message": "Unknown method"})
         else:
             return
+    elif prompt.strip() == "$plan-review":
+        text = "Received the plan review mention."
     elif prompt == "Check my first message":
         text = f"First turn used {params.get('model')} at {params.get('effort')} effort."
     elif prompt == "Wait for a follow-up":
@@ -195,6 +197,12 @@ def main() -> None:
             case "mcpServerStatus/list":
                 assert params["threadId"] == THREAD
                 result = {"data": [], "nextCursor": None}
+            case "skills/list":
+                (cwd,) = params["cwds"]
+                assert cwd == launched.get("cwd", str(ROOT / "workspaces" / "vault"))
+                names = [*(f"draft-{i}" for i in range(32)), "plan-review"]
+                skills = [{"name": name, "enabled": True, "scope": "repo"} for name in names]
+                result = {"data": [{"cwd": cwd, "skills": skills}]}
             case "thread/read":
                 assert params["threadId"] == THREAD
                 cwd = (
