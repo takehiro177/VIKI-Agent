@@ -351,7 +351,7 @@ test("a Codex draft uses the selected model's effort choices even when Claude is
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
 
   expect(screen.getByRole("textbox", { name: "Message" }).getAttribute("placeholder")).toBe(
-    "Talk to VIKI… $skill-name",
+    "Talk to VIKI… / for skills",
   );
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
     target: { value: "Use GPT" },
@@ -573,6 +573,7 @@ test.each([
       agents: null,
       reasons: {},
     }));
+    const skills = vi.fn(async () => skillList("codex-review"));
     const { socket, durable, viki } = mount(
       {
         status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
@@ -585,7 +586,7 @@ test.each([
       undefined,
       {
         assets: { upload: vi.fn(), read: vi.fn() },
-        inventoryApi: { get },
+        inventoryApi: { get, skills },
         mcpServersApi: { setEnabled: vi.fn(), reconnect: vi.fn() },
         profileLaunchApi: {
           capabilities: vi.fn(),
@@ -649,7 +650,18 @@ test.each([
     get.mockClear();
     const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
     fireEvent.change(box, { target: { value: "/review" } });
-    if (claude) expect(screen.getByText("Review here")).toBeTruthy();
+    if (claude) {
+      expect(screen.getByText("Review here")).toBeTruthy();
+      expect(skills).not.toHaveBeenCalled();
+    } else {
+      await waitFor(
+        () =>
+          expect(box.closest(".composer-wrap")?.querySelector(".mi-name")?.textContent).toBe(
+            "$codex-review",
+          ),
+        wait,
+      );
+    }
     fireEvent.click(sourceChip);
     fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`Continue with ${target}`) }));
     const targetChip = await screen.findByRole("button", { name: `Agent: ${target}` }, wait);
@@ -663,6 +675,8 @@ test.each([
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByLabelText(context)).toBeNull();
     expect(screen.queryByText("Review here")).toBeNull();
+    expect(box.closest(".composer-wrap")?.querySelector(".mi-name")).toBeNull();
+    expect(skills).toHaveBeenCalledTimes(claude ? 0 : 1);
     expect(screen.getByText(/Switch with a text message/)).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
     expect(get).not.toHaveBeenCalled();
@@ -882,3 +896,192 @@ test(
   },
   TEST_HANG_GUARD_MS,
 );
+
+const LOCAL_MODEL = "viki-llm/11111111-1111-4111-8111-111111111111/local-model";
+
+function skillList(...skills: string[]) {
+  return {
+    observed_at: null,
+    mcp_servers: null,
+    mcp_tools: null,
+    skills,
+    memory_files: null,
+    system_tools: null,
+    agents: null,
+    reasons: {},
+  };
+}
+
+test.each(["claude", "codex", "local"])(
+  "a new %s draft offers skills on slash before the first send",
+  async (kind) => {
+    const agent = kind === "codex" ? "codex" : "claude";
+    const skills = vi.fn(async () => skillList("review-notes", "bad name", "clear"));
+    const { socket, durable, container } = mount(readyProvider(), [], true, undefined, {
+      inventoryApi: { get: vi.fn(), skills },
+      ...(kind === "local"
+        ? {
+            profileLaunchApi: {
+              capabilities: vi.fn(),
+              models: vi.fn().mockResolvedValue({ models: [] }),
+              prepare: vi.fn(),
+              inspect: async () => {
+                throw new ProfileLaunchApiError(404, "not_found");
+              },
+            },
+            sessionPrefsApi: {
+              get: async () => ({ model: LOCAL_MODEL, effort: "high" }),
+              save: vi.fn(),
+            },
+          }
+        : {}),
+    });
+    if (kind === "local") {
+      await waitFor(() =>
+        expect(container.querySelector(".composer-wrap")?.textContent).toContain("local-model"),
+      );
+    }
+    const selector = await screen.findByRole("button", { name: "Agent: Claude Code" });
+    if (agent === "codex") {
+      fireEvent.click(selector);
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+      await waitFor(() => expect(document.activeElement).toBe(selector));
+    }
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    act(() => box.focus());
+    expect(skills).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: "/" } });
+    expect(skills).toHaveBeenCalledExactlyOnceWith(
+      { sessionId: expect.any(String), agent },
+      expect.any(AbortSignal),
+    );
+    const mention = agent === "codex" ? "$review-notes" : "/review-notes";
+    await screen.findByText(mention);
+    expect(
+      [...document.querySelectorAll(".menu-panel .mi-name")].map((row) => row.textContent),
+    ).toEqual(agent === "codex" ? ["$clear", mention] : [mention]);
+    expect(screen.queryByText("Vault skills")).toBeNull();
+    fireEvent.change(box, { target: { value: "/notes" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(box.value).toBe(`${mention} `);
+    expect(document.activeElement).toBe(box);
+    expect(skills).toHaveBeenCalledOnce();
+    expect(socket.sent.some((message) => message.type === "session.open")).toBe(false);
+    expect(durable.submissions).toHaveLength(0);
+  },
+);
+
+test.each(["claude", "codex", "local"])(
+  "an existing %s chat without commands inserts a skill by click",
+  async (kind) => {
+    const provider = kind === "codex" ? "codex" : "claude";
+    const skills = vi.fn(async () => ({
+      ...skillList("audit"),
+      skill_details: {
+        partial: true,
+        rows: [{ name: "audit", description: "Check the files", scope: "project" }],
+      },
+    }));
+    const { socket, durable } = mount(
+      readyProvider(),
+      [sessionRow({ session_id: ID, title: "Reopen", provider })],
+      true,
+      undefined,
+      {
+        inventoryApi: { get: vi.fn(), skills },
+      },
+    );
+    fireEvent.click(await screen.findByText("Reopen", { selector: "span" }));
+    if (kind === "local") {
+      act(() =>
+        socket.receive(
+          frame(1, "session.started", {
+            provider,
+            model: LOCAL_MODEL,
+            models: [],
+            mode: "default",
+            effort: "high",
+            commands: [],
+            agents: [],
+            cli_version: "2.1.332",
+            resumed: true,
+          }),
+        ),
+      );
+    }
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    act(() => box.focus());
+    fireEvent.change(box, { target: { value: "/" } });
+    await screen.findByText("1 skill · partial list");
+    fireEvent.click(screen.getByText("Check the files"));
+    expect(skills).toHaveBeenCalledExactlyOnceWith(
+      { sessionId: ID, agent: provider },
+      expect.any(AbortSignal),
+    );
+    expect(box.value).toBe(provider === "codex" ? "$audit " : "/audit ");
+    expect(document.activeElement).toBe(box);
+    expect(durable.submissions).toHaveLength(0);
+  },
+);
+
+test("a late Claude lookup cannot replace Codex skills in the same draft", async () => {
+  const pending = Promise.withResolvers<ReturnType<typeof skillList>>();
+  const skills = vi.fn(async () => skillList("new-skill")).mockReturnValueOnce(pending.promise);
+  const { durable } = mount(readyProvider(), [], true, undefined, {
+    inventoryApi: { get: vi.fn(), skills },
+  });
+  const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  act(() => box.focus());
+  fireEvent.change(box, { target: { value: "/" } });
+  expect(screen.getByText("Reading skills…")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
+  expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+  await screen.findByText("$new-skill");
+  await act(async () => pending.resolve(skillList("old-skill")));
+  expect(screen.queryByText("/old-skill")).toBeNull();
+  fireEvent.click(screen.getByText("$new-skill"));
+  expect(box.value).toBe("$new-skill ");
+  expect(skills).toHaveBeenCalledTimes(2);
+  expect(durable.submissions).toHaveLength(0);
+});
+
+test("changing a draft's Claude account replaces the pending skill lookup without saving", async () => {
+  const work = "11111111-1111-4111-8111-111111111111";
+  const pending = Promise.withResolvers<ReturnType<typeof skillList>>();
+  const skills = vi.fn(async () => skillList("personal")).mockReturnValueOnce(pending.promise);
+  const save = vi.fn();
+  mount(readyProvider(), [], true, undefined, {
+    inventoryApi: { get: vi.fn(), skills },
+    sessionPrefsApi: { get: async () => ({ model: null, effort: "high" }), save },
+    shell: fakeShellApi({
+      settings: settingsFixture({ "onboarding.completed": true }),
+      capabilities: capabilitiesFixture({
+        provider: {
+          accounts: [
+            { id: "default", label: null, folder_exists: true },
+            { id: work, label: "Work", folder_exists: true },
+          ],
+        },
+      }),
+    }),
+  });
+  const select = await screen.findByRole("combobox", { name: "Claude account for this chat" });
+  fireEvent.change(select, { target: { value: work } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "/" } });
+  fireEvent.change(select, { target: { value: "default" } });
+  expect(skills).toHaveBeenNthCalledWith(
+    1,
+    { sessionId: expect.any(String), agent: "claude", account: work },
+    expect.any(AbortSignal),
+  );
+  expect(skills).toHaveBeenNthCalledWith(
+    2,
+    { sessionId: expect.any(String), agent: "claude", account: "default" },
+    expect.any(AbortSignal),
+  );
+  await act(async () => pending.resolve(skillList("work")));
+  expect(screen.getByText("/personal")).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});

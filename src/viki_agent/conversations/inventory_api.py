@@ -1,11 +1,12 @@
-"""The live tool inventory's route and its last filter before the browser.
+"""The chat inventory route and its last filter before the browser.
 
 `sanitize` trusts nothing in the driver's document: it keeps only the known keys, drops every
 string that looks like a secret or runs past 256 UTF-16 units (the browser's measure), and caps
 every list; the caps bound the answer. Past a 256 KiB budget it drops the servers' tool names
 first.
 
-`inventory_routes` serves one running chat's inventory behind the Bearer token and the Origin
+`inventory_routes` serves a running chat's inventory or the composer's skill list, including
+before a chat exists. Both use the Bearer token and the Origin
 check, two requests at a time; an answer past the browser's 1 MiB reads `too_large`. It logs
 nothing: never the token, a session id or inventory text.
 """
@@ -15,7 +16,8 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from functools import partial
 from itertools import islice
 from typing import Any, Protocol, cast
@@ -178,34 +180,47 @@ def _canonical_uuid(value: str) -> bool:
         return False
 
 
+@dataclass(frozen=True)
+class SkillQuery:
+    agent: str
+    project_id: str | None
+    account: str | None
+
+
 def inventory_routes(
     sessions: InventorySessions,
     *,
     authorized: Callable[[Request], bool],
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
+    skills: Callable[[str, SkillQuery], Awaitable[dict[str, object] | None]] | None = None,
 ) -> list[Route]:
     slots = anyio.CapacityLimiter(MAX_INVENTORY_REQUESTS)
 
-    async def perform(session_id: str) -> Response:
-        actor = sessions.get(session_id)
-        if actor is None:
-            return failure("not_found", "This chat is not open.", 404)
-        document = await actor.inventory()
-        if document is None:
-            return failure("not_running", "This chat is not running.", 409)
+    async def perform(session_id: str, query: SkillQuery | None) -> Response:
+        if query is not None and skills is not None:
+            document = await skills(session_id, query)
+            if document is None:
+                return failure("unavailable", "Skills are unavailable for this chat.", 409)
+        else:
+            actor = sessions.get(session_id)
+            if actor is None:
+                return failure("not_found", "This chat is not open.", 404)
+            document = await actor.inventory()
+            if document is None:
+                return failure("not_running", "This chat is not running.", 409)
         response = json_response(sanitize(document))
         if len(response.body) > MAX_ANSWER_BYTES:
             return failure("too_large", "The tool inventory is too large.", 413)
         return response
 
-    async def admitted(session_id: str) -> Response:
+    async def admitted(session_id: str, query: SkillQuery | None = None) -> Response:
         permit = object()
         try:
             slots.acquire_on_behalf_of_nowait(permit)
         except anyio.WouldBlock:
             return failure("overloaded", "The tool inventory is busy.", 429)
-        task = asyncio.create_task(perform(session_id))
+        task = asyncio.create_task(perform(session_id, query))
         workers.add(task)
 
         def done(future: asyncio.Task[Response]) -> None:
@@ -224,8 +239,25 @@ def inventory_routes(
             response = failure("unauthorized", "Authentication is required.", 401)
         elif request.headers.get("origin") not in {None, *origins}:
             response = failure("forbidden_origin", "This origin is not allowed.", 403)
-        elif request.scope.get("query_string") or not _canonical_uuid(session_id):
+        elif not _canonical_uuid(session_id):
             response = failure("invalid_input", "The inventory request is invalid.", 400)
+        elif request.scope.get("query_string"):
+            query = request.query_params
+            agent = query.get("skills")
+            project = query.get("project_id")
+            account = query.get("account")
+            if (
+                skills is None
+                or agent not in ("claude", "codex")
+                or len(query.multi_items()) != len(query)
+                or set(query) - {"skills", "project_id", "account"}
+                or (project is not None and not _canonical_uuid(project))
+                or (account is not None and agent != "claude")
+                or (account is not None and account != "default" and not _canonical_uuid(account))
+            ):
+                response = failure("invalid_input", "The inventory request is invalid.", 400)
+            else:
+                response = await admitted(session_id, SkillQuery(agent, project, account))
         else:
             response = await admitted(session_id)
         response.headers["Cache-Control"] = "no-store"

@@ -93,7 +93,7 @@ from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.checks_api import check_routes
 from viki_agent.code.code_api import code_routes, code_save_routes
 from viki_agent.code.code_checkout import GitSettings
-from viki_agent.code.code_checks import CheckService
+from viki_agent.code.code_checks import CheckService, CodeRunError, trusted_root
 from viki_agent.code.code_commit import CodeCommitter
 from viki_agent.code.code_files import CodeFiles
 from viki_agent.code.code_git import CodeGit
@@ -149,7 +149,7 @@ from viki_agent.conversations.conversation_search import ConversationSearch
 from viki_agent.conversations.conversation_search_api import routes as conversation_search_routes
 from viki_agent.conversations.draft_api import draft_routes
 from viki_agent.conversations.drafts import DraftService, draft_scope, require_private_store
-from viki_agent.conversations.inventory_api import inventory_routes
+from viki_agent.conversations.inventory_api import SkillQuery, inventory_routes
 from viki_agent.conversations.limits_api import PlanLimits, limits_routes
 from viki_agent.conversations.mcp_api import mcp_routes
 from viki_agent.conversations.runs_api import run_routes
@@ -187,7 +187,7 @@ from viki_agent.decision_loop.sight import Sight
 from viki_agent.decision_loop.stats import DecisionLoopStats
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.decision_loop.vault_look import VaultLookReader
-from viki_agent.domain import Capabilities, StorageReadiness, Workspace
+from viki_agent.domain import CanonicalRoot, Capabilities, StorageReadiness, Workspace
 from viki_agent.drivers.base import StartError, StartFacts
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
@@ -231,7 +231,11 @@ from viki_agent.messaging.messaging_store import Config as MessagingConfig
 from viki_agent.messaging.messaging_store import MessagingConfigStore, MessagingStoreError, Saved
 from viki_agent.messaging.slack_channel import SlackChannel
 from viki_agent.profiles.mcp_config import sweep_mcp_directory
-from viki_agent.profiles.native_assets import NativeAssetInspector, claude_user_root
+from viki_agent.profiles.native_assets import (
+    NativeAssetError,
+    NativeAssetInspector,
+    claude_user_root,
+)
 from viki_agent.profiles.native_assets_api import native_asset_routes
 from viki_agent.profiles.profile_capabilities import (
     ADAPTER_VERSION,
@@ -1964,6 +1968,29 @@ def create_app(
         body = _dumps(payload)
         return Response(body, status_code=200, media_type="application/json")
 
+    def launch_root(workspace_service: WorkspaceService) -> Path:
+        active = workspace_service.resolve_active()
+        workspace = active.workspace
+        if active.cwd != vault:
+            raise StartError("bad_request", "This Codex chat's folder has changed.")
+        try:
+            if active.chat_only:
+                protection.require_private_directory(active.cwd)
+                info = active.cwd.stat()
+                if f"{info.st_dev}:{info.st_ino}" == workspace.root.physical_id:
+                    return active.cwd
+            else:
+                current = (
+                    workspace_service.get(workspace.workspace_id)
+                    if workspace.persistent
+                    else workspace
+                )
+                if workspace_service.current_root(current) == workspace.root:
+                    return active.cwd
+        except OSError, ProtectionError, WorkspaceError:
+            pass
+        raise StartError("bad_request", "This Codex chat's folder is unavailable.")
+
     def _attach_codex(binding: CodexSessionRow) -> SessionActor:
         if not codex_enabled or workspaces is None or binding["scope"] != scope:
             raise SessionTargetUnavailable
@@ -1987,32 +2014,9 @@ def create_app(
                 return ()
             return await session_roots.codex_folders(session_id)
 
-        def launch_root() -> Path:
-            active = workspace_service.resolve_active()
-            workspace = active.workspace
-            if active.cwd != vault:
-                raise StartError("bad_request", "This Codex chat's folder has changed.")
-            try:
-                if active.chat_only:
-                    protection.require_private_directory(active.cwd)
-                    info = active.cwd.stat()
-                    if f"{info.st_dev}:{info.st_ino}" == workspace.root.physical_id:
-                        return active.cwd
-                else:
-                    current = (
-                        workspace_service.get(workspace.workspace_id)
-                        if workspace.persistent
-                        else workspace
-                    )
-                    if workspace_service.current_root(current) == workspace.root:
-                        return active.cwd
-            except OSError, ProtectionError, WorkspaceError:
-                pass
-            raise StartError("bad_request", "This Codex chat's folder is unavailable.")
-
         async def resolve(session_id: str) -> Path:
             if not binding["rooted"]:
-                return await asyncio.to_thread(launch_root)
+                return await asyncio.to_thread(launch_root, workspace_service)
             if session_roots is not None:
                 row = await run_sync(manager.app_state.store.get_session_root, session_id)
                 if row is not None:
@@ -3305,9 +3309,104 @@ def create_app(
             workers=archive_workers,
         )
     )
-    # Always registers: a running chat's live tool inventory.
+
+    async def menu_folder(session_id: str, project_id: str | None) -> CanonicalRoot:
+        """Resolve a draft without preparing a session, creating a worktree or accepting paths."""
+        assert session_roots is not None and workspaces is not None
+        store = manager.app_state.store
+        path = await session_roots.resolve(session_id)
+        if project_id is not None:
+            if path is not None or manager.get(session_id) is not None:
+                raise WorkspaceError("root_unavailable")
+            # A draft's Work in choice has no worktree until the first Send.
+            path = await run_sync(trusted_root, store, workspaces, project_id, None)
+        if path is None:
+            await run_sync(launch_root, workspaces)
+            return workspaces.resolve_active().workspace.root
+        folder = await run_sync(workspaces.canonicalise, str(path))
+        if folder.aliased or Path(folder.display) != path:
+            raise WorkspaceError("root_unavailable")
+        return folder
+
+    async def menu_home(session_id: str, query: SkillQuery, actor: SessionActor | None) -> Path:
+        """An open chat owns its account. A draft can still choose one before Send."""
+        assert workspaces is not None
+        if accounts is None:
+            if query.account not in (None, "default"):
+                raise NativeAssetError("source_unavailable")
+            return config.claude_home
+        if actor is not None:
+            directory = await actor.claude_config_dir()
+            return Path(directory) if directory else accounts.default_home
+        if accounts.extra:
+            existing = await run_sync(catalog.transcript_home, session_id)
+            if existing is not None:
+                return existing
+        root = await run_sync(manager.app_state.store.get_session_root, session_id)
+        workspace_id = (
+            root["workspace_id"]
+            if root
+            else query.project_id or workspaces.resolve_active().workspace.workspace_id
+        )
+        return await run_sync(accounts.for_new, query.account, None, workspace_id)
+
+    async def menu_skills(session_id: str, query: SkillQuery) -> dict[str, object] | None:
+        if workspaces is None or session_roots is None or native_inspector is None:
+            return None
+        agent, project_id = query.agent, query.project_id
+        actor = manager.get(session_id)
+        if actor is not None and (
+            actor.provider != agent or project_id is not None or query.account is not None
+        ):
+            return None
+        if agent == "codex" and actor is not None and actor.live:
+            # A live thread owns its permission and folder checks. A failed check must
+            # not fall through to a separate Codex process.
+            document = await actor.inventory(skills_only=True)
+            return document if manager.get(session_id) is actor else None
+        try:
+            binding = await run_sync(manager.app_state.store.codex_session, session_id)
+            if binding is not None and (
+                agent != "codex" or binding["scope"] != scope or project_id is not None
+            ):
+                return None
+            folder = await menu_folder(session_id, project_id)
+            active = workspaces.resolve_active()
+            rooted = folder != active.workspace.root
+            if binding is not None and binding["rooted"] != rooted:
+                return None
+            if agent == "codex":
+                if not codex_enabled:
+                    return None
+                result = await codex_history.preview_skills(Path(folder.display))
+            else:
+                inspector = native_inspector
+                home = await menu_home(session_id, query, actor)
+                if home != config.claude_home or native_home is None:
+                    personal = await asyncio.to_thread(
+                        claude_user_root, home, config_dir_invalid=config.claude_config_dir_invalid
+                    )
+                    inspector = NativeAssetInspector(workspaces, claude_home=personal)
+                # Chat-only scratch and transient vaults aren't native catalog sources.
+                scan = rooted or active.workspace.persistent
+                result = await run_sync(inspector.menu_skills, folder if scan else None)
+            if (
+                folder == await menu_folder(session_id, project_id)
+                and manager.get(session_id) is actor
+            ):
+                return result
+        except CodeRunError, NativeAssetError, StartError, StateError, WorkspaceError, OSError:
+            pass
+        return None
+
     routes.extend(
-        inventory_routes(manager, authorized=authorized, origins=origins, workers=profile_workers)
+        inventory_routes(
+            manager,
+            authorized=authorized,
+            origins=origins,
+            workers=profile_workers,
+            skills=menu_skills,
+        )
     )
     routes.extend(
         mcp_routes(manager, authorized=authorized, origins=origins, workers=profile_workers)

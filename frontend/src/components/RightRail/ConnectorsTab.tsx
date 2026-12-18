@@ -13,6 +13,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import {
   type InventoryApi,
   InventoryApiError,
+  isSkillName,
   type McpServerRow,
   type McpServerStatus,
   type SkillDetails,
@@ -226,8 +227,7 @@ function CodexSkills({
         setQuery={setQuery}
         openHere
         action={(name) => {
-          // Inventory text is for display. Only offer a single, literal skill mention.
-          if (!insert || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name)) return null;
+          if (!insert || !isSkillName(name)) return null;
           const mention = `$${name}`;
           return (
             <button

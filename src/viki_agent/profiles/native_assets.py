@@ -474,6 +474,52 @@ class NativeAssetInspector:
             budget.omitted,
         )
 
+    def menu_skills(self, folder: CanonicalRoot | None) -> dict[str, object]:
+        """Preview the chat folder and personal skills within one native scan budget.
+
+        The caller admits and rechecks the chat folder. No file paths, tools or instructions
+        belong in this list. The CLI's own command list takes over when it starts.
+        """
+        budget = _Budget(time.monotonic() + MAX_DEADLINE_SECONDS)
+        assets: list[NativeAsset] = []
+        observed = _stamp()
+        if folder is not None:
+            self._scan_skills(
+                folder,
+                (".claude",),
+                "claude:chat",
+                "workspace",
+                observed,
+                budget,
+                assets,
+                menu=True,
+            )
+            self._confirm_source_unchanged(folder, None)
+        if self._claude_home is not None and budget.before_work():
+            self._scan_skills(
+                self._claude_home, (), "claude:user", "user", observed, budget, assets, menu=True
+            )
+            self._confirm_source_unchanged(self._claude_home, None)
+        rows = {}
+        for asset in assets:
+            if (
+                not _valid_skill_name(asset.name)
+                or asset.relative_id != f"skills/{asset.name}/SKILL.md"
+            ):
+                continue
+            rows.setdefault(
+                asset.name,
+                {
+                    "name": asset.name,
+                    "scope": "user" if asset.source_scope == "user" else "repo",
+                    "description": asset.description,
+                },
+            )
+        return {
+            "skills": list(rows),
+            "skill_details": {"rows": list(rows.values()), "partial": bool(budget.reasons)},
+        }
+
     def read_skill(self, source_id: str, name: str) -> tuple[str, str] | None:
         """A present skill's raw `SKILL.md` text and its sha256 digest, or None if absent.
 
@@ -595,6 +641,8 @@ class NativeAssetInspector:
         observed: str,
         budget: _Budget,
         assets: list[NativeAsset],
+        *,
+        menu: bool = False,
     ) -> None:
         parts = (*prefix, "skills")
         relative_parts = ("skills",)
@@ -626,6 +674,7 @@ class NativeAssetInspector:
                                 observed,
                                 budget,
                                 assets,
+                                menu=menu,
                             )
                     except FileNotFoundError:
                         continue
@@ -702,6 +751,8 @@ class NativeAssetInspector:
         observed: str,
         budget: _Budget,
         assets: list[NativeAsset],
+        *,
+        menu: bool = False,
     ) -> None:
         if not budget.before_work():
             return
@@ -726,6 +777,8 @@ class NativeAssetInspector:
             data = _read_exact(folder, file_name, info)
             text = data.decode("utf-8-sig")
             values, unsupported = _frontmatter(text)
+            if menu and values.get("user-invocable", "").strip().lower() == "false":
+                return
             if kind == "agent":
                 # the CLI reads the raw value: a quoted `"42"` is text, an unquoted 42 is a number
                 if any(

@@ -1,5 +1,6 @@
-/** Bounded, read-only client for a live chat's tool inventory (server: src/viki_agent/conversations/inventory_api.py). */
+/** Bounded, read-only client for chat skills and live tool inventory (server: src/viki_agent/conversations/inventory_api.py). */
 
+import type { AgentProvider } from "../../protocol";
 import { boundedJson } from "../boundedResponse";
 
 type InventoryPart =
@@ -74,8 +75,21 @@ export class InventoryApiError extends Error {
   }
 }
 
+export interface SkillScope {
+  sessionId: string;
+  agent: AgentProvider;
+  projectId?: string | undefined;
+  account?: string | undefined;
+}
+
 export interface InventoryApi {
   get(sessionId: string, signal?: AbortSignal): Promise<ToolInventory>;
+  skills?(scope: SkillScope, signal?: AbortSignal): Promise<ToolInventory>;
+}
+
+/** Inventory names are display text. Only offer a single, literal mention. */
+export function isSkillName(name: string): boolean {
+  return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name);
 }
 
 const MAX_RESPONSE = 1 << 20;
@@ -240,7 +254,13 @@ function serverError(status_: number, body: unknown): InventoryApiError {
 }
 
 export function createInventoryApi(token: string, fetchImpl: typeof fetch = fetch): InventoryApi {
-  async function request(path: string, signal?: AbortSignal): Promise<unknown> {
+  async function request(
+    sessionId: string,
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<ToolInventory> {
+    if (!UUID.test(sessionId)) throw new InventoryApiError(0, "invalid_input");
+    const path = `/api/v2/sessions/${sessionId}/inventory${query}`;
     if (signal?.aborted) throw new InventoryApiError(0, "cancelled");
     const controller = new AbortController();
     const relay = (): void => controller.abort();
@@ -265,7 +285,9 @@ export function createInventoryApi(token: string, fetchImpl: typeof fetch = fetc
         throw new InventoryApiError(0, "invalid_response");
       }
       if (!response.ok) throw serverError(response.status, parsed);
-      return parsed;
+      const inventory = parseInventory(parsed);
+      if (!inventory) throw new InventoryApiError(0, "invalid_response");
+      return inventory;
     } catch (error) {
       if (error instanceof InventoryApiError) throw error;
       if (signal?.aborted) throw new InventoryApiError(0, "cancelled");
@@ -277,12 +299,18 @@ export function createInventoryApi(token: string, fetchImpl: typeof fetch = fetc
     }
   }
   return {
-    async get(sessionId, signal) {
-      if (!UUID.test(sessionId)) throw new InventoryApiError(0, "invalid_input");
-      const raw = await request(`/api/v2/sessions/${sessionId}/inventory`, signal);
-      const parsed = parseInventory(raw);
-      if (!parsed) throw new InventoryApiError(0, "invalid_response");
-      return parsed;
+    get: (sessionId, signal) => request(sessionId, "", signal),
+    async skills({ sessionId, agent, projectId, account }, signal) {
+      if (
+        (agent !== "claude" && agent !== "codex") ||
+        (projectId !== undefined && !UUID.test(projectId)) ||
+        (account !== undefined &&
+          (agent !== "claude" || (account !== "default" && !UUID.test(account))))
+      )
+        throw new InventoryApiError(0, "invalid_input");
+      const project = projectId ? `&project_id=${projectId}` : "";
+      const choice = account ? `&account=${account}` : "";
+      return request(sessionId, `?skills=${agent}${project}${choice}`, signal);
     },
   };
 }

@@ -139,10 +139,12 @@ keep their original agent. Profile previews and routine runs use Claude Code.
 ### Send a message
 
 - Type a message and press `Enter`. Use `Shift`+`Enter` for a new line.
-- In a Claude Code chat, type `/` to choose a command or skill. Paste or drop an image to
-  attach it.
-- In a Codex chat, send text or attach a reviewed vault excerpt. Mention a Codex skill as
-  `$<name>`.
+- Type `/` at the start of a message to list skills, even before your first send. Type part
+  of a name to filter the list. Click a skill or press `Enter` to add it to your draft.
+  Claude Code and local LLM connections use `/<name>`. Codex uses `$<name>`.
+- Once Claude Code starts, the menu also shows its commands. Paste or drop an image to
+  attach it in a Claude Code chat.
+- In a Codex chat, send text or attach a reviewed vault excerpt.
 - Press `↑` in an empty message box to recall your last message in that chat.
 - Select **Stop** or press `Esc` to interrupt a running reply.
 

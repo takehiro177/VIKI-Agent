@@ -32,5 +32,6 @@ While a terminal has the keyboard, only these reach VIKI Agent: `Ctrl`+`K`, `Alt
 | `Enter` | Send your message |
 | `Shift`+`Enter` | Add a line without sending |
 | `↑` | Recall your last message, in an empty message box |
+| `/` | List skills at the start of a message |
 | `↑` `↓` `Enter` `Esc` | Move, pick or close, in the slash menu and the search palette |
 | `Ctrl`+`Shift`+`Left`/`Right` | Reorder the focused tab (the same on every platform) |

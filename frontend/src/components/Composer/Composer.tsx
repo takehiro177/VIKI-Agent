@@ -36,6 +36,7 @@ import { isComposingKeydown } from "./ime";
 import { ModelChip } from "./ModelChip";
 import type { ChipNote } from "./modelChoice";
 import { SlashMenu } from "./SlashMenu";
+import { type SkillSource, useSlashSkills } from "./useSlashSkills";
 import "./Composer.css";
 
 /** The characters a Japanese keyboard can produce where the user meant to start a command. */
@@ -105,9 +106,9 @@ export interface ComposerProps {
   refused?: string;
   /** The previous prompt, for ArrowUp recall; "" when there is none. */
   lastPrompt?: string;
-  /** The `/` menu's own list (already filtered of terminal-only commands and /clear by App).
-   * Omit, or pass an empty array, and the menu never opens — tests that skip the menu do that. */
+  /** Filtered CLI commands or a provider-specific skill lookup for the slash menu. */
   commands?: readonly Command[];
+  skillSource?: SkillSource | undefined;
   /** Rendered first inside `.composer-actions`, ahead of `mcpControl`. Omitted, nothing renders
    * here. */
   recipient?: ReactNode;
@@ -254,6 +255,7 @@ export function Composer({
   refused,
   lastPrompt,
   commands,
+  skillSource,
   recipient,
   suggestions,
   agentControl,
@@ -473,9 +475,14 @@ export function Composer({
   // Escape dismisses the slash menu for this exact text only (see isComposingSlashToken above);
   // typing anything — even one more character of the same command name — re-evaluates it fresh.
   const [closedSlashText, setClosedSlashText] = useState<string | null>(null);
-  const hasCommands = Boolean(commands && commands.length > 0);
   const slashMenuOpen =
-    focused && hasCommands && isComposingSlashToken(text) && text !== closedSlashText;
+    focused &&
+    Boolean(commands?.length || skillSource) &&
+    isComposingSlashToken(text) &&
+    text !== closedSlashText;
+  const skills = useSlashSkills(skillSource, slashMenuOpen);
+  const loadingSkills = slashMenuOpen && Boolean(skillSource) && skills === undefined;
+  const prefix = skillSource?.agent === "codex" ? "$" : "/";
   const hasModels = Boolean(models && models.length > 0);
 
   // Send waits for every chip to be `fresh`, and a command cannot carry an excerpt.
@@ -485,9 +492,10 @@ export function Composer({
     excerpts && excerpts.length > 0 && onExcerptsChange && excerptApi && excerptWorkspaceId,
   );
   const chipsPending = showChips && !chipsFresh;
-  const isCommand = startsWithCommand(text, commands);
+  const isCommand = prefix === "/" && startsWithCommand(text, skills?.commands ?? commands);
   const commandWithExcerpt = hasExcerpts && isCommand;
-  const sendDisabled = submitDisabled || chipsPending || commandWithExcerpt || dictating;
+  const sendDisabled =
+    submitDisabled || chipsPending || commandWithExcerpt || dictating || loadingSkills;
   // Steer (running && steer) sends right away instead of waiting; a command text still has to
   // wait for the reply to end, so it is never steered — Enter then shows the plain running notice.
   const steering = running && Boolean(steer) && !isCommand;
@@ -864,15 +872,16 @@ export function Composer({
 
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>): void {
     editSerial.current += 1;
+    setClosedSlashText(null);
     setText(event.target.value, event.target.selectionStart, event.target.selectionEnd);
   }
 
   // The only rewrite of the user's own words: the prefix and the token they were filtering on
-  // become "/<name> ". The trailing space is what makes isComposingSlashToken close the menu.
+  // become the native mention. The trailing space closes the menu.
   function handleSlashPick(command: Command): void {
     caretToEndRef.current = true;
     editSerial.current += 1;
-    setText(`/${command.name} `);
+    setText(`${prefix}${command.name} `);
   }
 
   function handleSlashClose(): void {
@@ -974,9 +983,11 @@ export function Composer({
         </div>
       ) : null}
       {suggestions?.menu}
-      {slashMenuOpen && commands && (
+      {slashMenuOpen && (
         <SlashMenu
-          commands={commands}
+          commands={skills?.commands ?? commands ?? []}
+          skillPrefix={skillSource ? prefix : undefined}
+          skillStatus={loadingSkills ? "loading" : skills?.status}
           query={text.slice(1)}
           onPick={handleSlashPick}
           onClose={handleSlashClose}

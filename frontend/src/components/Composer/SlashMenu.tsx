@@ -1,7 +1,7 @@
 /**
  * The `/` command menu (src/accept/m2c2/slashMenu.accept.test.tsx pins the contract).
  * One list: the vault's skills first under a "Vault skills" label, then the rest under
- * "Commands".
+ * "Commands". A provider lookup instead offers a single group of skills.
  *
  * Rules:
  * - It opens above the composer (`.menu`, absolute, the design's 8px radius and shadow) when the
@@ -32,25 +32,32 @@
  *   listener in the app; anything added later is downstream of it and needs the same guard.
  *   It calls `preventDefault()` + `stopPropagation()` only
  *   for a key it actually consumes: Escape and the arrows always (there is always a highlighted
- *   row, or none, to move between), Enter only when a row is highlighted to pick. Left alone,
+ *   row, or none, to move between), Enter when loading or a row is highlighted. Left alone,
  *   the key reaches Composer's own handler unchanged — which is how Enter over zero matching
  *   rows still sends the user's own text (`・milk` with no match), Shift+Enter still writes
  *   a newline instead of picking a row, and the IME's own Enter still only closes its candidate
  *   window instead of picking one.
- * - Picking calls onPick(command), and the composer rewrites its prefix to `/<name> ` — that
- *   rewrite is the ONLY time the user's typing is changed. Typing a token that exactly matches
- *   a command name and then a space rewrites it the same way; anything else is sent unchanged
- *   (`・milk` stays `・milk`).
+ * - Picking calls onPick(command), and the composer inserts `/<name> ` or `$<name> ` for Codex.
  * - Every name and description is a text node: they come from the CLI and from the vault's own
  *   skill files.
  */
-import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Command } from "../../protocol";
 import { isComposingKeydown } from "./ime";
 import "./SlashMenu.css";
 
 export interface SlashMenuProps {
   commands: readonly Command[];
+  skillPrefix?: "/" | "$" | undefined;
+  skillStatus?: "loading" | "unavailable" | "partial" | "ready" | undefined;
   /** What the user typed after the prefix character. */
   query: string;
   onPick: (command: Command) => void;
@@ -83,16 +90,17 @@ function orderedMatches(
  * those same indices, which only lines up because `toLowerCase()` never changes length or offset
  * for CLI command names and vault skill slugs (both ASCII today). A name or query containing a
  * character whose lowercase form has a different length (e.g. İ) would slice the wrong run. */
-function renderName(name: string, query: string): ReactNode {
-  if (!query) return `/${name}`;
+function renderName(name: string, query: string, prefix = "/"): ReactNode {
+  if (!query) return `${prefix}${name}`;
   const idx = name.toLowerCase().indexOf(query.toLowerCase());
-  if (idx === -1) return `/${name}`; // can't happen for a filtered row, but never crash on it
+  if (idx === -1) return `${prefix}${name}`; // can't happen for a filtered row, but never crash on it
   const before = name.slice(0, idx);
   const match = name.slice(idx, idx + query.length);
   const after = name.slice(idx + query.length);
   return (
     <>
-      /{before}
+      {prefix}
+      {before}
       <span className="hl">{match}</span>
       {after}
     </>
@@ -119,16 +127,34 @@ function focusIsElsewhere(menu: HTMLDivElement | null): boolean {
   );
 }
 
-export function SlashMenu({ commands, query, onPick, onClose }: SlashMenuProps): ReactElement {
+export function SlashMenu({
+  commands,
+  skillPrefix,
+  skillStatus,
+  query,
+  onPick,
+  onClose,
+}: SlashMenuProps): ReactElement {
   const menuRef = useRef<HTMLDivElement>(null);
   const { skills, rest } = useMemo(() => orderedMatches(commands, query), [commands, query]);
   const rows = useMemo(() => [...skills, ...rest], [skills, rest]);
 
   const [onIndex, setOnIndex] = useState(0);
+  // Scroll only this menu. The chat and the textarea keep their positions.
+  const selected = rows[onIndex]?.name;
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const row = menu?.querySelector<HTMLElement>(".mi.on");
+    if (!selected || !menu || !row) return;
+    const bottom = row.offsetTop + row.offsetHeight;
+    if (row.offsetTop < menu.scrollTop) menu.scrollTop = row.offsetTop;
+    else if (bottom > menu.scrollTop + menu.clientHeight)
+      menu.scrollTop = bottom - menu.clientHeight;
+  }, [selected]);
   // A new query reshuffles which rows exist at all; the old index would point at the wrong row
   // (or past the end), so land back on the obvious first pick every time it changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the reset is keyed on query changing, not on any value the body reads.
-  useEffect(() => setOnIndex(0), [query]);
+  useEffect(() => setOnIndex(0), [query, skillStatus]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent): void {
@@ -151,10 +177,10 @@ export function SlashMenu({ commands, query, onPick, onClose }: SlashMenuProps):
         const picked = rows[onIndex];
         // No highlighted row (the query matched nothing): this Enter isn't the menu's to take —
         // leave it for Composer to send the user's text exactly as typed.
-        if (!picked) return;
+        if (!picked && skillStatus !== "loading") return;
         event.preventDefault();
         event.stopPropagation();
-        onPick(picked);
+        if (picked) onPick(picked);
       } else if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -167,7 +193,7 @@ export function SlashMenu({ commands, query, onPick, onClose }: SlashMenuProps):
     // menu is open and step aside on its own.
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [rows, onIndex, onPick, onClose]);
+  }, [rows, onIndex, onPick, onClose, skillStatus]);
 
   function row(command: Command, index: number): ReactElement {
     // A real <button>, not a div with an onClick, so a mouse and a keyboard both reach it — the
@@ -181,20 +207,34 @@ export function SlashMenu({ commands, query, onPick, onClose }: SlashMenuProps):
         className={`mi${index === onIndex ? " on" : ""}`}
         onClick={() => onPick(command)}
       >
-        <span className="mono mi-name">{renderName(command.name, query)}</span>
+        <span className="mono mi-name" title={`${skillPrefix ?? "/"}${command.name}`}>
+          {renderName(command.name, query, skillPrefix)}
+        </span>
         {command.argument_hint && <span className="mono mi-hint">{command.argument_hint}</span>}
         <span className="d">{command.description}</span>
       </button>
     );
   }
 
+  function emptyMessage(): string {
+    if (!skillStatus) return "No matching commands";
+    if (skillStatus === "loading") return "Reading skills…";
+    if (skillStatus === "unavailable") return "Could not read skills.";
+    const message = commands.length ? "No matching skills" : "No skills returned";
+    return skillStatus === "partial" ? `${message}. The list is incomplete.` : message;
+  }
+
   return (
     <div ref={menuRef} className="menu menu-panel">
       {rows.length === 0 ? (
-        <div className="menu-note">No matching commands</div>
+        <div className="menu-note" role="status">
+          {emptyMessage()}
+        </div>
       ) : (
         <>
-          {skills.length > 0 && <div className="lbl">Vault skills</div>}
+          {skills.length > 0 && (
+            <div className="lbl">{skillPrefix ? "Skills" : "Vault skills"}</div>
+          )}
           {skills.map((c, i) => row(c, i))}
           {rest.length > 0 && (
             <div className={`lbl${skills.length > 0 ? " lbl-rule" : ""}`}>Commands</div>
@@ -211,7 +251,9 @@ export function SlashMenu({ commands, query, onPick, onClose }: SlashMenuProps):
               <span className="kbd">Esc</span> Close
             </span>
             <span className="menu-hints-count">
-              {commands.length} commands · {commands.filter((c) => c.skill).length} vault skills
+              {skillPrefix
+                ? `${commands.length} ${commands.length === 1 ? "skill" : "skills"}${skillStatus === "partial" ? " · partial list" : ""}`
+                : `${commands.length} commands · ${commands.filter((c) => c.skill).length} vault skills`}
             </span>
           </div>
         </>

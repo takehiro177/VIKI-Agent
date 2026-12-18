@@ -1,4 +1,4 @@
-"""Read-only inventory of one active Codex thread. Never forward endpoints or schemas."""
+"""Read-only Codex skills by folder and MCP servers by active thread."""
 
 from __future__ import annotations
 
@@ -81,8 +81,11 @@ async def _servers(rpc: CodexRPC, thread: str) -> list[dict[str, object]]:
     raise ValueError
 
 
-async def _skills(rpc: CodexRPC, cwd: Path) -> tuple[list[str], dict[str, object]]:
-    result = await rpc.call("skills/list", {"cwds": [str(cwd)], "forceReload": True})
+def skill_list_params(cwd: Path) -> dict[str, object]:
+    return {"cwds": [str(cwd)], "forceReload": True}
+
+
+def skill_inventory(result: dict[str, object], cwd: Path) -> dict[str, object]:
     groups = result.get("data")
     if not isinstance(groups, list) or len(groups) != 1:
         raise ValueError
@@ -120,13 +123,18 @@ async def _skills(rpc: CodexRPC, cwd: Path) -> tuple[list[str], dict[str, object
                 },
             )
     names = sorted(rows)[:MAX_INVENTORY_ENTRIES]
-    return names, {
-        "rows": [rows[name] for name in names],
-        "partial": bool(group.get("errors")) or enabled_count > len(names),
+    return {
+        "skills": names,
+        "skill_details": {
+            "rows": [rows[name] for name in names],
+            "partial": bool(group.get("errors")) or enabled_count > len(names),
+        },
     }
 
 
-async def read_inventory(rpc: CodexRPC, thread: str, cwd: Path) -> dict[str, object]:
+async def read_inventory(
+    rpc: CodexRPC, thread: str, cwd: Path, *, skills_only: bool = False
+) -> dict[str, object]:
     """A partial response must not replace an unknown count with a reported zero."""
     reasons: dict[str, str] = {}
     result: dict[str, object] = {"reasons": reasons}
@@ -137,7 +145,8 @@ async def read_inventory(rpc: CodexRPC, thread: str, cwd: Path) -> dict[str, obj
                 if part == "mcp_servers":
                     result[part] = await _servers(rpc, thread)
                 else:
-                    result[part], result["skill_details"] = await _skills(rpc, cwd)
+                    reply = await rpc.call("skills/list", skill_list_params(cwd))
+                    result.update(skill_inventory(reply, cwd))
         except (CodexRPCError, TimeoutError) as exc:
             reasons[part] = (
                 "timeout"
@@ -149,6 +158,9 @@ async def read_inventory(rpc: CodexRPC, thread: str, cwd: Path) -> dict[str, obj
 
     # The RPC matches replies by ID. A slow server must not delay starting the
     # independent skills scan or consume a second timeout window.
-    await asyncio.gather(read("mcp_servers"), read("skills"))
+    if skills_only:
+        await read("skills")
+    else:
+        await asyncio.gather(read("mcp_servers"), read("skills"))
     result["observed_at"] = datetime.now(UTC).isoformat()
     return result
