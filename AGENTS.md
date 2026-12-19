@@ -26,7 +26,8 @@ agent from a fixed list (Scope).
 - **You**: whoever runs the session here, a contributor and the coding agent working for them.
 - **The requester**: the person who runs the session and asks for the work. Unless a rule names a
   maintainer, a go, word or approval it requires is theirs.
-- **A maintainer**: whoever reviews and merges pull requests.
+- **A maintainer**: whoever keeps this repository's rules and releases it: today the Project
+  Owner. A pull request merges on proof, not on a maintainer's review (Repository rules).
 - **The user**: whoever uses VIKI Agent.
 
 ## Scope
@@ -130,8 +131,8 @@ implemented one.
   provider-home, dependency, loader, storage, retry, remote-asset and process restrictions for
   Magpie's internals only. It does not expand VIKI's direct vault writes or Claude launch flags.
 - Acceptance tests (`tests/acceptance/**`, `*.accept.test.*`) are frozen. If one looks wrong, say
-  so in the pull request: a maintainer reviews an assertion change before the implementation it
-  affects, and never weakens one merely to make a failing check pass.
+  so in the pull request: an assertion change needs the Project Owner's word before the
+  implementation it affects, and nobody weakens one merely to make a failing check pass.
 - Claude Code is the user's own installation (`config._cli`: `VIKI_CLAUDE_CLI`, then in a source
   checkout the Agent SDK's copy, then `config.installed_cli`), the app does not install or modify
   it, and only the SDK's copy runs with `DISABLE_AUTOUPDATER=1` (`winproc.child_env`).
@@ -553,7 +554,16 @@ route or control only once it is implemented and tested. The read and wire contr
   credentials.
 - Never `git stash`, `checkout` or `reset`; `git restore` only to unstage or to undo a stray edit
   to a file that was clean when the work started. One commit per change, pushed only when the
-  requester approves. A maintainer merges pull requests by hand: never `gh pr merge`.
+  requester approves.
+- No person reviews or merges a pull request from the Project Owner's own sessions. The session
+  that built it merges it, once two things hold for its exact head commit: a fresh session, one
+  that wrote none of the change and was started without the builder's conversation, has returned
+  PASS on that commit; and the checks this file requires for the change have run on that commit,
+  with their exit codes in the pull request. The merge is
+  `gh pr merge <n> --squash --match-head-commit <full sha>`. Never `--admin`, never a force push,
+  and a new commit needs a new verdict. Two kinds of pull request still need the Project Owner's
+  word: a release (CONTRIBUTING.md, "Release a version"), and one from anyone else, after the
+  acceptance CONTRIBUTING.md asks for. The Project Owner may always merge by hand.
 - `.agents/`, `.claude/`, `docs/decisions/` (the ADRs) and the documentation media sources
   (`docs/assets/motion/`, the video manifest and provenance) are git-ignored and stay on the
   maintainer's disk; never force-add them. An `ADR-n` citation names one of those decision
@@ -582,12 +592,18 @@ route or control only once it is implemented and tested. The read and wire contr
   run). For a change whose every path lies under `frontend/` or `docs/` or is a `.md` file in the
   repo root, the Windows check may be `scripts/check.py --since origin/main`, which skips ruff and
   pyright and runs only the Python tests that can see window files; the Linux check never takes
-  `--since` and runs everything. A test that fails and then passes when rerun alone is reported
+  `--since` and runs everything. A change to documentation and rule text alone (`docs/`, the root
+  `.md` files, `.github/CODEOWNERS` and the `.md` files under `.github/`) needs only the
+  documentation tests (`tests/test_doc_style.py`, `tests/test_doc_policy.py`,
+  `tests/test_fixtures_clean.py`) and, when a page under `docs/` changed, the manual build with no
+  diff left: no Linux run (the Project Owner's decision, 2026-12-17). A test that fails and then
+  passes when rerun alone is reported
   as flaky and does not fail the check: the Linux check reruns every suite's failures, and
   `scripts/check.py` reruns the stages its docstring names and prints `FLAKY: <ids>`. Add
   `--suite package` or `--suite compile` for an installer or compile change. No suite runs on
-  macOS. For a code change under `desktop/`, a maintainer also runs `npm --prefix desktop run e2e`
-  on Windows by hand, with VIKI Agent closed, before merging.
+  macOS. A code change under `desktop/` is covered per pull request by the Linux check's `desktop`
+  suite. The run of `npm --prefix desktop run e2e` on Windows by hand, with VIKI Agent closed,
+  belongs to the release gate, before a tag.
   Never push a `*-ci` branch.
 
 ## Where things are

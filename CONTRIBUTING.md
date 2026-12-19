@@ -101,14 +101,20 @@ express authorization. Update the acceptance when the pull request head changes.
 make the capacity or authority representations, discuss an authorized arrangement before
 contributing; an account or comment does not supply missing authority.
 
-## Review before merge
+## Proof before merge
 
-A maintainer checks your acceptance by hand: the head commit it covers, every contributing rights
-holder, the CLA and README revision you accepted, and the third-party restrictions you disclosed.
-No bot or signing service confirms it, so keep your acceptance comment, because it is the record.
-The Project Owner does not need to sign an agreement with themselves for their own work.
-Acceptance does not guarantee merge. GitHub requests the Project Owner's review on every pull
-request through `.github/CODEOWNERS`, and a pull request merges only after that approval.
+Your pull request merges only on the Project Owner's word, and it needs your acceptance first.
+GitHub asks the Project Owner to look at it through `.github/CODEOWNERS`. A maintainer checks your
+acceptance by hand: the head commit it covers, every contributing rights holder, the CLA and
+README revision you accepted, and the third-party restrictions you disclosed. No bot or signing
+service confirms it, so keep your acceptance comment, because it is the record. Acceptance does
+not guarantee merge.
+
+A pull request from the Project Owner's own sessions needs no person's review, and the Project
+Owner does not sign an agreement with themselves for their own work. It merges on proof: a fresh
+session that wrote none of the change returns PASS on the exact head commit, the checks under
+"Before submitting" run on that commit, and the session that built the change merges it at that
+commit. `AGENTS.md`, "Repository rules", has the exact rule.
 
 ## Release a version (maintainers)
 
