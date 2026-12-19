@@ -14,12 +14,14 @@ import {
   type AgentChange,
   type AgentChangesApi,
   AgentChangesApiError,
+  type RoutineAddedNotice,
   type RoutineEnableSummary,
   type ScheduleSummary,
   type SettingChangeSummary,
   type WorktreeChangeSummary,
   type WorktreeDoneSummary,
 } from "../../clients/app/agentChangesApi";
+import type { RoutinesApi } from "../../clients/automation/routinesApi";
 import { t, tf } from "../../i18n/t";
 import { DecisionNotes, DecisionText, useOverflowing } from "../Cards/DecisionText";
 import { visibleLine, visibleText } from "../Cards/visibleText";
@@ -31,6 +33,10 @@ export interface AgentChangesProps {
   titleOf: (sessionId: string) => string;
   /** Called when a poll's `seq` moves past the previous read, and right after a successful Apply. */
   onChanged: () => void;
+  /** The routines client Pause and Remove on a routine notice use; without it a notice has only Dismiss. */
+  routinesApi?: RoutinesApi;
+  /** Called after Pause or Remove changed a routine, so the Routines view reads it again. */
+  onRoutinesChanged?: () => void;
   pollMs?: number;
 }
 
@@ -221,13 +227,31 @@ function routineDetail(summary: RoutineEnableSummary): ReactElement | null {
   );
 }
 
+/** The detail lines of a routine a chat added: schedule, profile, vault, the Bot line, the whole prompt. */
+function noticeDetail(summary: RoutineAddedNotice["summary"]): ReactElement {
+  return (
+    <div className="agent-changes-detail">
+      <p>{tf("shell.agent_changes.schedule", { when: scheduleText(summary.schedule) })}</p>
+      <p>{tf("shell.agent_changes.profile", { name: visibleLine(summary.profile.name) })}</p>
+      <p>{tf("shell.agent_changes.workspace", { name: visibleLine(summary.workspace.name) })}</p>
+      {summary.runs_as_bot ? <p>{t("shell.agent_changes.runs_as_bot")}</p> : null}
+      <ValueBox label={t("shell.agent_changes.prompt")} text={summary.prompt} />
+    </div>
+  );
+}
+
 export function AgentChanges({
   api,
   titleOf,
   onChanged,
+  routinesApi,
+  onRoutinesChanged,
   pollMs = 2000,
 }: AgentChangesProps): ReactElement {
   const [changes, setChanges] = useState<readonly AgentChange[]>([]);
+  const [notices, setNotices] = useState<readonly RoutineAddedNotice[]>([]);
+  const [pausedIds, setPausedIds] = useState<ReadonlySet<string>>(new Set());
+  const [stoppedIds, setStoppedIds] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [stopped, setStopped] = useState(false);
@@ -237,6 +261,8 @@ export function AgentChanges({
   const lastSeq = useRef<number | null>(null);
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
+  const onRoutinesChangedRef = useRef(onRoutinesChanged);
+  onRoutinesChangedRef.current = onRoutinesChanged;
   // One AbortController for this component's whole lifetime, shared by the mount read and every
   // poll tick below, so a request still in flight when the component unmounts resolves into
   // nothing rather than setting state after that.
@@ -248,6 +274,8 @@ export function AgentChanges({
         const result = await api.list(signal);
         if (signal?.aborted) return;
         setChanges(result.changes);
+        // An older server (or a test double) sends no notices.
+        setNotices(result.notices ?? []);
         setError(null);
         if (lastSeq.current !== null && lastSeq.current !== result.seq) onChangedRef.current();
         lastSeq.current = result.seq;
@@ -256,6 +284,7 @@ export function AgentChanges({
         if (err instanceof AgentChangesApiError && err.code === "not_found") {
           setStopped(true);
           setChanges([]);
+          setNotices([]);
           return;
         }
         setError(err instanceof Error ? err.message : "unavailable");
@@ -306,23 +335,89 @@ export function AgentChanges({
     }
   }
 
+  /** Runs one request for a notice with its buttons off; a failure shows in the section's alert. */
+  async function onNotice(notice: RoutineAddedNotice, run: () => Promise<void>): Promise<void> {
+    const id = notice.change_id;
+    setPending((current) => new Set(current).add(id));
+    try {
+      await run();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "unavailable");
+    } finally {
+      setPending((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }
+  }
+
+  async function dismiss(notice: RoutineAddedNotice): Promise<void> {
+    await api.decide(notice.change_id, "dismiss");
+    setNotices((current) => current.filter((item) => item.change_id !== notice.change_id));
+  }
+
+  // Pause: stop the chat first, so it cannot enable the routine between our read and our pause;
+  // then, if the routines client is here, turn the routine off when it is on. Only a read that
+  // finds it off, or a successful pause, counts as fully paused; a failure throws with the stop
+  // already sent, and a retry sends it again (idempotent).
+  async function pause(notice: RoutineAddedNotice): Promise<void> {
+    await api.decide(notice.change_id, "stop");
+    setStoppedIds((current) => new Set(current).add(notice.change_id));
+    if (!routinesApi) return;
+    const routine = await routinesApi.get(notice.summary.routine_id);
+    if (routine.state === "enabled") {
+      await routinesApi.setState(
+        notice.summary.routine_id,
+        "pause",
+        crypto.randomUUID(),
+        routine.state_revision,
+      );
+      onRoutinesChangedRef.current?.();
+    }
+    setPausedIds((current) => new Set(current).add(notice.change_id));
+  }
+
+  async function remove(notice: RoutineAddedNotice, routines: RoutinesApi): Promise<void> {
+    const routine = await routines.get(notice.summary.routine_id);
+    // Archived from Routines already: nothing to archive, only the notice to dismiss.
+    if (routine.state !== "archived") {
+      await routines.setState(
+        notice.summary.routine_id,
+        "archive",
+        crypto.randomUUID(),
+        routine.state_revision,
+      );
+      onRoutinesChangedRef.current?.();
+    }
+    await dismiss(notice);
+  }
+
   // The live region is the count alone: the values below run to a whole prompt, too long to have
   // read out each time a change arrives. It stays mounted, empty, while nothing waits, since many
   // screen readers skip text in a live region inserted along with it. Each card reads sentence,
   // values, then Apply and Reject, so the keyboard and a screen reader reach the values before the
   // buttons that decide them.
-  const waiting =
+  const waitingChanges =
     changes.length === 0
       ? ""
       : changes.length === 1
         ? t("shell.agent_changes.waiting_one")
         : tf("shell.agent_changes.waiting_other", { count: changes.length });
+  const addedRoutines =
+    notices.length === 0
+      ? ""
+      : notices.length === 1
+        ? t("shell.agent_changes.added_one")
+        : tf("shell.agent_changes.added_other", { count: notices.length });
+  const waiting = [waitingChanges, addedRoutines].filter(Boolean).join(" ");
   return (
     <>
       <p className="sr-only" role="status">
         {waiting}
       </p>
-      {changes.length === 0 ? null : (
+      {changes.length === 0 && notices.length === 0 ? null : (
         <section aria-label={t("shell.agent_changes.region")}>
           {changes.map((change) => {
             const busy = pending.has(change.change_id);
@@ -352,6 +447,58 @@ export function AgentChanges({
                     onClick={() => void decide(change, "reject")}
                   >
                     {t("common.button.reject")}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          {notices.map((notice) => {
+            const busy = pending.has(notice.change_id);
+            const title = visibleLine(titleOf(notice.session_id) || "Untitled chat");
+            const paused = pausedIds.has(notice.change_id);
+            const stopped = notice.stopped || stoppedIds.has(notice.change_id);
+            return (
+              <div key={notice.change_id} className="readiness-banner agent-changes-card">
+                <span>
+                  {tf("shell.agent_changes.routine_added", {
+                    title,
+                    name: visibleLine(notice.summary.name),
+                  })}
+                </span>
+                {noticeDetail(notice.summary)}
+                {paused ? (
+                  <p>{t("shell.agent_changes.paused")}</p>
+                ) : stopped ? (
+                  <p>{t("shell.agent_changes.stopped")}</p>
+                ) : null}
+                <div className="chat-only-banner-actions">
+                  {paused ? null : (
+                    <button
+                      type="button"
+                      className="btn alt sm"
+                      disabled={busy}
+                      onClick={() => void onNotice(notice, () => pause(notice))}
+                    >
+                      {t("shell.agent_changes.pause")}
+                    </button>
+                  )}
+                  {routinesApi ? (
+                    <button
+                      type="button"
+                      className="btn alt sm"
+                      disabled={busy}
+                      onClick={() => void onNotice(notice, () => remove(notice, routinesApi))}
+                    >
+                      {t("shell.agent_changes.remove")}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    disabled={busy}
+                    onClick={() => void onNotice(notice, () => dismiss(notice))}
+                  >
+                    {t("shell.agent_changes.dismiss")}
                   </button>
                 </div>
               </div>

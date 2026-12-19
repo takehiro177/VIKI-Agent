@@ -551,8 +551,14 @@ def test_routines_test_refusals_name_the_owner_s_way_instead() -> None:
         ),
         (
             "profile_not_allowed",
-            "This routine's profile now has MCP servers, a Bot, or a permission mode that skips "
-            "asking (Accept edits or Auto). Ask the owner to run it from Routines.",
+            "This routine's profile now has MCP servers or a permission mode that skips asking "
+            "(Accept edits or Auto), and no Bot in its vault. Ask the owner to run it from "
+            "Routines.",
+        ),
+        (
+            "routine_paused",
+            "The owner paused this routine. Leave it off until they turn it back on, and don't "
+            "run it again.",
         ),
     ):
 
@@ -589,9 +595,9 @@ def test_routines_add_for_a_profile_a_chat_may_not_use_gets_its_fix() -> None:
     )
     assert code == 1
     assert (
-        "fix: A chat can add routines only for a profile with no MCP servers, no Bot, and no "
-        "permission mode that skips asking (Accept edits or Auto). "
-        "Ask the owner to add it in Routines.\n" in err
+        "fix: A chat can add a routine only for a profile with no MCP servers and no permission "
+        "mode that skips asking (Accept edits or Auto), or for one whose Bot works in the "
+        "routine's vault. Ask the owner to add it in Routines.\n" in err
     )
 
 

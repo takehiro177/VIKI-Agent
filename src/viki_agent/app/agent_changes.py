@@ -11,7 +11,18 @@ longer listed and a decision on it gets 409 `expired`. The two Apply routes answ
 `authorized` accepts, meant to be the window token alone, and a POST needs an allowed Origin. A
 hold applies at most once: the decision marks it `applying` before its first await, and its
 apply runs in a task tracked in `workers` under `asyncio.shield`, so a client that leaves does
-not cancel it midway. Holds, the journal and what `made` reads live in memory only.
+not cancel it midway.
+
+A notice (`notice`) tells the window about a change a chat applied itself that the owner should
+see, today a routine it added (kind `routine_added`). The window lists it with the holds, under
+`notices` in the order added, until it sends `{"decision": "dismiss"}`; a notice outlives its chat
+and has no deadline, and the oldest is dropped past `MAX_NOTICES`. `{"decision": "stop"}` on a
+notice marks its routine stopped (`stopped`), idempotently and until the app restarts, whether or
+not the notice is later dismissed: the agent surface then lets no chat test or turn on that routine
+by itself, which Pause alone can't do for a routine that is not on yet. Apply or reject on a notice
+gets 409 `not_pending`, and dismiss or stop on a hold 400 `invalid_input`. Adding, stopping or
+dismissing one raises `seq`, as an applied change does, so a window that polls sees the change.
+Holds, notices, stops, the journal and what `made` reads live in memory only.
 """
 
 from __future__ import annotations
@@ -39,13 +50,14 @@ MAX_PENDING = 16
 JOURNAL_SIZE = 64
 RECENT_SIZE = 20
 MAX_DECISION_BYTES = 1 << 10
+MAX_NOTICES = 32
 
 logger = logging.getLogger(__name__)
 
 _REFUSALS = {
     "unauthorized": (401, "Can't authenticate. Open VIKI Agent again."),
     "forbidden_origin": (403, "This window can't do that."),
-    "invalid_input": (400, "Send one decision: apply or reject."),
+    "invalid_input": (400, "Send one decision: apply, reject, dismiss or stop."),
     "not_found": (404, "No change has that id."),
     "expired": (409, "That change expired."),
     "not_pending": (409, "That change was already decided."),
@@ -88,8 +100,8 @@ def _entry(session_id: str, operation: str, target: str, state: str) -> dict[str
 
 
 async def _decision(request: Request) -> str | None:
-    """The body's decision, or None unless it is exactly `{"decision": "apply" | "reject"}`
-    within `MAX_DECISION_BYTES`."""
+    """The body's decision, or None unless it is exactly
+    `{"decision": "apply" | "reject" | "dismiss" | "stop"}` within `MAX_DECISION_BYTES`."""
     body = bytearray()
     try:
         async for chunk in request.stream():
@@ -104,12 +116,13 @@ async def _decision(request: Request) -> str | None:
         return None
     if not isinstance(raw, dict) or set(raw) != {"decision"}:
         return None
-    return raw["decision"] if raw["decision"] in ("apply", "reject") else None
+    decisions = ("apply", "reject", "dismiss", "stop")
+    return raw["decision"] if raw["decision"] in decisions else None
 
 
 class AgentChanges:
-    """Holds, the journal and `seq`. One lock guards them and is never held across an await,
-    so a caller on a worker thread is safe too."""
+    """Holds, notices, the journal and `seq`. One lock guards them and is never held across an
+    await, so a caller on a worker thread is safe too."""
 
     def __init__(
         self,
@@ -126,6 +139,9 @@ class AgentChanges:
         self._journal: deque[dict[str, Any]] = deque(maxlen=JOURNAL_SIZE)
         # (session id, operation, target) of every `record`, never trimmed: what `made` reads.
         self._made: set[tuple[str, str, str]] = set()
+        self._notices: deque[dict[str, Any]] = deque(maxlen=MAX_NOTICES)
+        # The routine ids the window stopped from a notice; never trimmed, like `_made`.
+        self._stopped: set[str] = set()
         self.seq = 0
 
     def record(self, grant_id: str, session_id: str, operation: str, target: str) -> None:
@@ -140,6 +156,27 @@ class AgentChanges:
         launch, under any of its keys; a held change never counts."""
         with self._lock:
             return (session_id, operation, target) in self._made
+
+    def notice(self, session_id: str, summary: dict[str, Any]) -> str:
+        """Lists a `routine_added` notice for the window until it is dismissed; returns its
+        `change_id`. Past `MAX_NOTICES` the oldest is dropped."""
+        with self._lock:
+            change_id = str(uuid.uuid4())
+            self._notices.append(
+                {
+                    "change_id": change_id,
+                    "session_id": session_id,
+                    "kind": "routine_added",
+                    "summary": summary,
+                }
+            )
+            self.seq += 1
+            return change_id
+
+    def stopped(self, routine_id: str) -> bool:
+        """Whether the window stopped `routine_id` from its notice since launch."""
+        with self._lock:
+            return routine_id in self._stopped
 
     def hold(
         self,
@@ -210,11 +247,34 @@ class AgentChanges:
             if hold.entry["state"] == "pending"
         ]
 
+    def _on_notice(self, change_id: str, decision: str) -> str | None:
+        """Dismisses the notice `change_id` or stops its routine; None when it did, else the
+        refusal's code: a hold is never dismissed or stopped, and an id neither names is
+        unknown. A second stop changes nothing."""
+        with self._lock:
+            for notice in self._notices:
+                if notice["change_id"] != change_id:
+                    continue
+                if decision == "dismiss":
+                    self._notices.remove(notice)
+                    self.seq += 1
+                elif notice["summary"]["routine_id"] not in self._stopped:
+                    self._stopped.add(notice["summary"]["routine_id"])
+                    self.seq += 1
+                return None
+            known = change_id in self._holds or any(
+                entry["change_id"] == change_id for entry in self._journal
+            )
+        return "invalid_input" if known else "not_found"
+
     def _claim(self, change_id: str, state: str) -> _Hold | str:
         """Moves a waiting hold to `state` ("applying" or "rejected") and returns it, else
         the refusal's code. Atomic under the lock with no await, so of two decisions on one
-        hold only the first claims it. An `applying` hold stays until its apply ends."""
+        hold only the first claims it. An `applying` hold stays until its apply ends. A notice
+        is never applied or rejected."""
         with self._lock:
+            if any(notice["change_id"] == change_id for notice in self._notices):
+                return "not_pending"
             self._expire(self._clock())
             hold = self._holds.get(change_id)
             if hold is not None and hold.entry["state"] == "pending":
@@ -264,7 +324,14 @@ class AgentChanges:
             if origin is not None and origin not in origins:
                 return _refusal("forbidden_origin")
             with self._lock:
-                body = {"seq": self.seq, "changes": self._pending()}
+                body = {
+                    "seq": self.seq,
+                    "changes": self._pending(),
+                    "notices": [
+                        {**notice, "stopped": notice["summary"]["routine_id"] in self._stopped}
+                        for notice in self._notices
+                    ],
+                }
             return json_response(body)
 
         async def decide(request: Request) -> Response:
@@ -275,6 +342,11 @@ class AgentChanges:
             decision = await _decision(request)
             if decision is None:
                 return _refusal("invalid_input")
+            if decision in ("dismiss", "stop"):
+                refused = self._on_notice(request.path_params["change_id"], decision)
+                if refused is not None:
+                    return _refusal(refused)
+                return json_response({"state": "dismissed" if decision == "dismiss" else "stopped"})
             state = "applying" if decision == "apply" else "rejected"
             claimed = self._claim(request.path_params["change_id"], state)
             if isinstance(claimed, str):

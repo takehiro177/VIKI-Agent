@@ -4,7 +4,9 @@ import {
   type AgentChange,
   type AgentChangesApi,
   AgentChangesApiError,
+  type RoutineAddedNotice,
 } from "../../clients/app/agentChangesApi";
+import type { RoutinesApi } from "../../clients/automation/routinesApi";
 import { AgentChanges } from "./AgentChanges";
 
 afterEach(() => {
@@ -724,4 +726,177 @@ test.each([
 test("a setup card shows a check name with markup as plain text", async () => {
   shown(outside("setup", "x", "C:/a", { check: "<b>i</b>", start: "abc", reason: "restored" }));
   expect(await screen.findByText("Check: <b>i</b>")).toBeTruthy();
+});
+
+const NOTICE: RoutineAddedNotice = {
+  change_id: "n1",
+  session_id: "s1",
+  kind: "routine_added",
+  stopped: false,
+  summary: {
+    routine_id: "r9",
+    name: "Nightly sweep",
+    schedule: { kind: "daily", times: ["02:00"], days: [], timezone: "UTC" },
+    profile: { profile_id: "p1", name: "Researcher" },
+    workspace: { workspace_id: "w1", name: "Garden vault" },
+    runs_as_bot: true,
+    prompt: "Sweep the inbox.\nThen stop.",
+  },
+};
+
+function noticeCard(
+  state: string,
+  routines: boolean,
+  decide = vi.fn().mockResolvedValue({}),
+  notice: RoutineAddedNotice = NOTICE,
+) {
+  const routinesApi = {
+    get: vi.fn().mockResolvedValue({ state, state_revision: 7 }),
+    setState: vi.fn().mockResolvedValue({}),
+  };
+  const onRoutinesChanged = vi.fn();
+  render(
+    <AgentChanges
+      api={fakeApi(vi.fn().mockResolvedValue({ seq: 1, changes: [], notices: [notice] }), decide)}
+      titleOf={() => "Garden plan"}
+      onChanged={vi.fn()}
+      onRoutinesChanged={onRoutinesChanged}
+      {...(routines ? { routinesApi: routinesApi as unknown as RoutinesApi } : {})}
+    />,
+  );
+  return { routinesApi, decide, onRoutinesChanged };
+}
+
+test("a routine notice shows its sentence, schedule, profile, vault, Bot line and whole prompt", async () => {
+  noticeCard("enabled", true);
+  await settled();
+  expect(screen.getByText("Chat “Garden plan” added routine “Nightly sweep”.")).toBeTruthy();
+  expect(screen.getByText("Runs: Daily at 02:00, UTC.")).toBeTruthy();
+  expect(screen.getByText("Profile: Researcher.")).toBeTruthy();
+  expect(screen.getByText("Vault: Garden vault.")).toBeTruthy();
+  expect(screen.getByText("Runs as this Bot.")).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Prompt" }).textContent).toBe(
+    "Sweep the inbox.\nThen stop.",
+  );
+});
+
+const PAUSED = "Paused. The chat can't run it or turn it on.";
+const STOPPED = "The chat can't run it or turn it on.";
+
+test("Pause stops the chat first, then pauses an enabled routine at the read revision", async () => {
+  const { routinesApi, decide, onRoutinesChanged } = noticeCard("enabled", true);
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await settled();
+  expect(decide).toHaveBeenCalledWith("n1", "stop");
+  expect(routinesApi.setState).toHaveBeenCalledWith("r9", "pause", expect.any(String), 7);
+  expect(decide.mock.invocationCallOrder[0]).toBeLessThan(
+    routinesApi.get.mock.invocationCallOrder[0] as number,
+  );
+  expect(onRoutinesChanged).toHaveBeenCalled();
+  expect(screen.getByText(PAUSED)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+});
+
+test("Pause on a routine that is not on only stops the chat", async () => {
+  const { routinesApi, decide } = noticeCard("tested", true);
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await settled();
+  expect(routinesApi.setState).not.toHaveBeenCalled();
+  expect(decide).toHaveBeenCalledWith("n1", "stop");
+  expect(screen.getByText(PAUSED)).toBeTruthy();
+});
+
+test("a failed read after the stop shows the alert, no Paused note, and keeps Pause", async () => {
+  const { routinesApi, decide } = noticeCard("enabled", true);
+  routinesApi.get.mockRejectedValue(new Error("offline"));
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await settled();
+  expect(decide).toHaveBeenCalledWith("n1", "stop");
+  expect(screen.getByRole("alert").textContent).toBe("offline");
+  expect(screen.queryByText(PAUSED)).toBeNull();
+  expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+});
+
+test("a failed pause after the stop shows the alert, no Paused note, and keeps Pause", async () => {
+  const { routinesApi } = noticeCard("enabled", true);
+  routinesApi.setState.mockRejectedValue(new Error("conflict"));
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await settled();
+  expect(screen.getByRole("alert").textContent).toBe("conflict");
+  expect(screen.queryByText(PAUSED)).toBeNull();
+  expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+});
+
+test("a notice listed as stopped shows the stop-only note and keeps Pause", async () => {
+  noticeCard("enabled", true, undefined, { ...NOTICE, stopped: true });
+  await settled();
+  expect(screen.getByText(STOPPED)).toBeTruthy();
+  expect(screen.queryByText(PAUSED)).toBeNull();
+  expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+});
+
+test("without the routines client Pause sends stop, shows the stop-only note and Remove is absent", async () => {
+  const { decide } = noticeCard("enabled", false);
+  await settled();
+  expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await settled();
+  expect(decide).toHaveBeenCalledWith("n1", "stop");
+  expect(screen.getByText(STOPPED)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+});
+
+test("the live region says a routine was added", async () => {
+  noticeCard("enabled", true);
+  await settled();
+  expect(screen.getByRole("status").textContent).toBe("1 routine was added by a chat.");
+});
+
+test("Remove on an already archived routine skips the archive and dismisses", async () => {
+  const { routinesApi, decide } = noticeCard("archived", true);
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await settled();
+  expect(routinesApi.setState).not.toHaveBeenCalled();
+  expect(decide).toHaveBeenCalledWith("n1", "dismiss");
+});
+
+test("Remove archives the routine, then dismisses the notice", async () => {
+  const { routinesApi, decide, onRoutinesChanged } = noticeCard("enabled", true);
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await settled();
+  expect(routinesApi.setState).toHaveBeenCalledWith("r9", "archive", expect.any(String), 7);
+  expect(onRoutinesChanged).toHaveBeenCalled();
+  expect(decide).toHaveBeenCalledWith("n1", "dismiss");
+  expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+});
+
+test("Dismiss calls decide with dismiss and removes the card", async () => {
+  const { decide } = noticeCard("enabled", true);
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await settled();
+  expect(decide).toHaveBeenCalledWith("n1", "dismiss");
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+});
+
+test("a failed notice request shows the alert and keeps the card", async () => {
+  noticeCard("enabled", true, vi.fn().mockRejectedValue(new Error("not_pending")));
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await settled();
+  expect(screen.getByRole("alert").textContent).toBe("not_pending");
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+});
+
+test("without the routines client a notice has no Remove", async () => {
+  noticeCard("enabled", false);
+  await settled();
+  expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
 });

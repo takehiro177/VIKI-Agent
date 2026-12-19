@@ -38,6 +38,8 @@ MAX_INTEGER = (1 << 53) - 1
 # Each mode asks first or, in auto, has Claude Code's classifier review shell commands outside
 # the read-only set; acceptEdits runs rm, mv, cp, sed on in-scope paths unreviewed, so it stays out.
 UNATTENDED_MODES = frozenset({"default", "manual", "plan", "auto"})
+# The workspace policies a scheduled run may start in; `existing_readonly` never runs unattended.
+UNATTENDED_POLICIES = frozenset({"ordinary", "protected"})
 
 _TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 _SCHEDULE_KEYS = frozenset(
@@ -459,9 +461,17 @@ class RoutineService:
         return self._change("revise", routine_id, command_id, expected_revision, document)
 
     def enable(
-        self, routine_id: str, command_id: str, expected_state_revision: int
+        self,
+        routine_id: str,
+        command_id: str,
+        expected_state_revision: int,
+        sources: tuple[str, ...] | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        return self._change("enable", routine_id, command_id, None, None, expected_state_revision)
+        """`sources` narrows the states it enables from, checked inside the write, so a chat's
+        enable from `tested` can't turn back on a routine paused since the chat read it."""
+        return self._change(
+            "enable", routine_id, command_id, None, None, expected_state_revision, sources
+        )
 
     def pause(
         self, routine_id: str, command_id: str, expected_state_revision: int
@@ -498,10 +508,13 @@ class RoutineService:
             blockers.append("workspace_missing")
         if not scheduled:
             return blockers
-        # Unattended writes are proven only in an ordinary root. A scheduled mode must ask
-        # first, so the deadline denies what the user's own rules do not already allow, or be
-        # auto, where Claude Code's classifier reviews those actions instead.
-        if workspace is not None and workspace.policy != "ordinary":
+        # A scheduled run in a protected vault is a Claude Code session in that folder like one
+        # in an ordinary root: in Default or Manual mode an edit asks and the deadline denies it,
+        # in Auto mode Claude Code's classifier reviews it. The Bot fence, the MCP gate and the
+        # push guard run under every policy, and VIKI Agent's own saves never touch a protected
+        # vault. A read-only vault still never runs unattended. A scheduled mode must ask first,
+        # so the deadline denies what the user's own rules do not already allow, or be auto.
+        if workspace is not None and workspace.policy not in UNATTENDED_POLICIES:
             blockers.append("unattended_policy")
         if mode is None:
             defaults = self._settings()
@@ -761,8 +774,10 @@ class RoutineService:
         expected_revision: int | None,
         raw: object,
         expected_state_revision: int | None = None,
+        only_from: tuple[str, ...] | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        """Create and revise carry a document; the state operations carry only the state CAS."""
+        """Create and revise carry a document; the state operations carry only the state CAS,
+        and `only_from` narrows the operation's source states."""
         command_id = _uuid(command_id)
         if routine_id is not None:
             routine_id = _uuid(routine_id)
@@ -831,7 +846,9 @@ class RoutineService:
                 if current["state_revision"] != expected_state_revision or moved:
                     raise RoutineError("conflict")
                 sources, state = _TRANSITIONS[operation]
-                if current["state"] not in sources:
+                if current["state"] not in sources or (
+                    only_from is not None and current["state"] not in only_from
+                ):
                     raise RoutineError("invalid_transition")
                 revision = current["current_revision"]
                 state_revision = expected_state_revision + 1

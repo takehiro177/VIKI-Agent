@@ -289,7 +289,7 @@ def test_ops_and_their_levels_are_the_pinned_table() -> None:
         ("GET", "routines"): "read",
         ("POST", "routines"): "change",
         ("POST", "routines/{id}/run"): "change",
-        ("POST", "routines/{id}/enable"): "safety",
+        ("POST", "routines/{id}/enable"): "change",
         ("POST", "bots"): "change",
         ("GET", "usage/{days}"): "read",
         ("GET", "usage/sessions/{id}"): "read",

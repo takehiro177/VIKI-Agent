@@ -159,10 +159,13 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
   or read-aloud speed and voice takes effect at once, and so does starting or cancelling a
   dictation install (`viki-agent dictation install` downloads the same pinned files as
   **Install dictation**). Every other setting, and turning on a
-  routine, waits for your **Apply** in the window; that Apply route accepts only the window's own
+  routine the chat didn't add, waits for your **Apply** in the window; that Apply route accepts only the window's own
   token, never a chat's. **Reject**, or leaving it, changes nothing.
 - **What Apply shows:** the whole change: a setting's current and new value (for a reset, the
-  value it discards), a routine's schedule, profile, vault and whole prompt. Each long value
+  value it discards), a routine's schedule, profile, vault and whole prompt. A routine a chat adds shows there as a
+  card when it is added, whether or not it is turned on, with its schedule, profile, vault,
+  whether it runs as the Bot and its whole prompt, and buttons **Pause**, **Remove** (archives
+  it, and can't be undone) and **Dismiss**. The window keeps the 32 newest cards. Each long value
   shows in its own scrolling box, with any hidden or text-reordering character written out as its
   code, for example `<U+202E>`. A setting value longer than `agent_api.py`'s `REVIEW_CHARS` is refused
   rather than held cut short.
@@ -222,16 +225,23 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
     notes): the archive a removal may first make never holds them, so the list, the confirm and
     the result name how many a worktree holds.
 - **Routines and Bots:** a routine run, a test run included, gets its profile's MCP servers, its
-  pinned permission mode (a test run uses the pin) and, for a Bot's profile, that Bot's identity
-  and recall. So a chat adds or tests a routine only for a profile that has no MCP servers, no Bot
-  in any vault, and no pinned permission mode that skips asking (**Accept edits** or **Auto**;
-  **Default**, **Manual** and **Plan** are allowed, and a profile with no pin runs in the
-  **Claude Code permissions** setting, as a new chat does); it tests only a routine that same chat added
-  since VIKI Agent last started (a resumed chat keeps its own), and creates a Bot only for a
-  profile that runs no routine, has no MCP servers and pins no permission mode that skips
-  asking. Anything else is refused with a fix that sends the chat to you
-  (`agent_api.py`'s `plain_profile`, `add_routine`, `run_routine` and `create_bot`). The
-  Routines and Agents screens themselves are unchanged.
+  pinned permission mode (a test run uses the pin) and, for a Bot's profile, that Bot's identity,
+  recall, write fence and MCP gate. So a chat adds, tests and turns on a routine by itself only
+  for a profile with no MCP servers and no pinned permission mode that skips
+  asking (**Accept edits** or **Auto**; **Default**, **Manual** and **Plan** are allowed, and a
+  profile with no pin runs in the **Claude Code permissions** setting, as a new chat does, which
+  can be **Auto**) or for
+  a Bot's profile in that Bot's own vault, also when that profile has MCP servers or such a
+  mode. Elsewhere such a profile is refused, because the run would not get the Bot's fence and
+  MCP gate. Each routine a chat adds shows in the Apply list as a card with **Pause**, **Remove**
+  and **Dismiss**; **Pause** pauses the routine if it is on and, either way, stops the chat from
+  running it or turning it on: that waits for your **Apply**. After a reload the card can't
+  always confirm the pause; it then keeps **Pause** available. A chat tests only a routine it added itself since VIKI Agent last started (a
+  resumed chat keeps its own); turning on any other routine, or one it added before a restart,
+  waits for your **Apply**. A chat creates a Bot only for a profile that runs no routine, has no
+  MCP servers and pins no permission mode that skips asking. Anything else is refused with a fix
+  that sends the chat to you (`agent_api.py`'s `add_routine`, `run_routine` and `create_bot`).
+  The Routines and Agents screens themselves are unchanged.
 - **If it doesn't answer:** a command that times out exits with code 4, and its JSON error code
   `no_reply` means the request may already have gone through; its own guidance checks `status`
   before running anything again rather than assuming nothing happened.
@@ -1772,8 +1782,13 @@ This prepares no conversation and sends no message.
 Routine tool permissions and deadlines apply.
 
 - **Requests:** routine requests need desktop review rather than Mattermost permission controls.
-- **Scheduled runs:** a scheduled run needs a permission mode that asks first or Claude Code's
-  `auto` mode. **Accept edits** cannot be scheduled. Scheduled runs need an awake host and an open
+- **Scheduled runs:** a scheduled run needs an ordinary or protected vault (not a read-only one)
+  and a permission mode that asks first or Claude Code's `auto` mode. **Accept edits** cannot be
+  scheduled. In a protected vault a scheduled run is a Claude Code session working in that folder
+  with nobody watching: in **Default** or **Manual** mode an edit that asks is denied at the
+  deadline, and in `auto` mode Claude Code's classifier decides, so note edits can land without
+  your review. The Bot's write fence and push guard still apply, and VIKI Agent's own note saves
+  don't write into a protected vault. Scheduled runs need an awake host and an open
   VIKI Agent window.
 - **Stop time:** a request still waiting at the run's stop time is denied.
 - **Stop at a draft:** a routine with this setting answers each permission or plan request of a

@@ -118,6 +118,7 @@ def test_the_window_lists_a_held_change_and_applies_it_once() -> None:
                 "expires_in_s": 500,
             }
         ],
+        "notices": [],
     }
     assert apply.calls == 0
 
@@ -125,7 +126,7 @@ def test_the_window_lists_a_held_change_and_applies_it_once() -> None:
     assert applied.status_code == 200
     assert applied.json() == {"state": "applied", "result": {"revision": 7}}
     assert apply.calls == 1 and not workers
-    assert client.get(PATH, headers=AUTH).json() == {"seq": 1, "changes": []}
+    assert client.get(PATH, headers=AUTH).json() == {"seq": 1, "changes": [], "notices": []}
     for decision in ("apply", "reject"):
         again = decide(client, change_id, decision)
         assert again.status_code == 409 and code(again) == "not_pending"
@@ -176,7 +177,7 @@ def test_a_hold_expires_after_its_ttl_and_never_applies() -> None:
     # The decision itself finds the deadline passed; nothing listed it first.
     expired = decide(client, first)
     assert expired.status_code == 409 and code(expired) == "expired"
-    assert client.get(PATH, headers=AUTH).json() == {"seq": 0, "changes": []}
+    assert client.get(PATH, headers=AUTH).json() == {"seq": 0, "changes": [], "notices": []}
     assert changes.for_session(SESSION)["pending"] == []
     late = decide(client, second)
     assert late.status_code == 409 and code(late) == "expired"
@@ -416,3 +417,115 @@ def test_made_answers_per_session_past_the_journal_s_cap_and_never_for_a_hold() 
         changes.record("grant-2", "session-2", "routines.add", f"routine-{n}")
     assert "routine-a" not in [entry["target"] for entry in changes.for_session(SESSION)["recent"]]
     assert changes.made(SESSION, "routines.add", "routine-a")
+
+
+NOTICE = {"routine_id": "routine-1", "name": "Daily brief", "prompt": "Summarize overnight news."}
+
+
+def test_a_notice_is_listed_until_the_window_dismisses_it() -> None:
+    clock = Clock()
+    alive = {GRANT}
+    changes = AgentChanges(alive.__contains__, clock=clock)
+    client = TestClient(app_for(changes), base_url=BASE)
+    change_id = changes.notice(SESSION, NOTICE)
+    second = changes.notice("session-2", {**NOTICE, "routine_id": "routine-2"})
+    # Neither its chat's end nor any time passing drops it.
+    alive.clear()
+    clock.now += 10**6
+    listed = client.get(PATH, headers=AUTH).json()
+    assert listed == {
+        "seq": 2,
+        "changes": [],
+        "notices": [
+            {
+                "change_id": change_id,
+                "session_id": SESSION,
+                "kind": "routine_added",
+                "summary": NOTICE,
+                "stopped": False,
+            },
+            {
+                "change_id": second,
+                "session_id": "session-2",
+                "kind": "routine_added",
+                "summary": {**NOTICE, "routine_id": "routine-2"},
+                "stopped": False,
+            },
+        ],
+    }
+    # The chat's own view never carries one.
+    assert changes.for_session(SESSION) == {"pending": [], "recent": []}
+    for decision in ("apply", "reject"):
+        refused = decide(client, change_id, decision)
+        assert refused.status_code == 409 and code(refused) == "not_pending"
+    dismissed = decide(client, change_id, "dismiss")
+    assert dismissed.status_code == 200 and dismissed.json() == {"state": "dismissed"}
+    listed = client.get(PATH, headers=AUTH).json()
+    assert listed["seq"] == 3
+    assert [notice["change_id"] for notice in listed["notices"]] == [second]
+    gone = decide(client, change_id, "dismiss")
+    assert gone.status_code == 404 and code(gone) == "not_found"
+
+
+def test_dismiss_never_touches_a_hold_and_needs_the_window() -> None:
+    changes = AgentChanges(lambda grant_id: True)
+    apply = Apply()
+    change_id = held(changes, apply)
+    notice_id = changes.notice(SESSION, NOTICE)
+    client = TestClient(app_for(changes), base_url=BASE)
+    refused = decide(client, change_id, "dismiss")
+    assert refused.status_code == 400 and code(refused) == "invalid_input"
+    assert [view["change_id"] for view in client.get(PATH, headers=AUTH).json()["changes"]] == [
+        change_id
+    ]
+    decide(client, change_id, "reject")
+    decided = decide(client, change_id, "dismiss")  # a decided hold is still a hold
+    assert decided.status_code == 400 and code(decided) == "invalid_input"
+    unknown = decide(client, "no-such-change", "dismiss")
+    assert unknown.status_code == 404 and code(unknown) == "not_found"
+    for headers in ({}, AGENT, AUTH, {**AUTH, "origin": "http://evil.example"}):
+        assert decide(client, notice_id, "dismiss", headers).status_code in (401, 403)
+    assert len(client.get(PATH, headers=AUTH).json()["notices"]) == 1
+    assert apply.calls == 0
+
+
+def test_notices_cap_at_32_and_the_oldest_is_dropped() -> None:
+    changes = AgentChanges(lambda grant_id: True)
+    client = TestClient(app_for(changes), base_url=BASE)
+    ids = [
+        changes.notice(SESSION, {**NOTICE, "routine_id": f"routine-{n}"})
+        for n in range(agent_changes.MAX_NOTICES + 1)
+    ]
+    listed = client.get(PATH, headers=AUTH).json()["notices"]
+    assert agent_changes.MAX_NOTICES == 32
+    assert [notice["change_id"] for notice in listed] == ids[1:]
+    dropped = decide(client, ids[0], "dismiss")
+    assert dropped.status_code == 404 and code(dropped) == "not_found"
+
+
+def test_stop_marks_a_notice_s_routine_until_restart_and_never_a_hold() -> None:
+    changes = AgentChanges(lambda grant_id: True)
+    client = TestClient(app_for(changes), base_url=BASE)
+    change_id = changes.notice(SESSION, NOTICE)
+    hold_id = held(changes, Apply())
+    seq = changes.seq
+    assert not changes.stopped("routine-1")
+    for _ in range(2):  # a second stop changes nothing
+        stopped = decide(client, change_id, "stop")
+        assert stopped.status_code == 200 and stopped.json() == {"state": "stopped"}
+    assert changes.stopped("routine-1") and not changes.stopped("routine-2")
+    assert changes.seq == seq + 1
+    [notice] = client.get(PATH, headers=AUTH).json()["notices"]
+    assert notice["change_id"] == change_id and notice["stopped"] is True
+    # The stop outlives the notice.
+    assert decide(client, change_id, "dismiss").status_code == 200
+    assert changes.stopped("routine-1")
+    gone = decide(client, change_id, "stop")
+    assert gone.status_code == 404 and code(gone) == "not_found"
+    refused = decide(client, hold_id, "stop")
+    assert refused.status_code == 400 and code(refused) == "invalid_input"
+    assert refused.json()["error"]["message"] == (
+        "Send one decision: apply, reject, dismiss or stop."
+    )
+    unknown = decide(client, "no-such-change", "stop")
+    assert unknown.status_code == 404 and code(unknown) == "not_found"
