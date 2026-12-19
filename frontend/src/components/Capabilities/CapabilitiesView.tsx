@@ -1,31 +1,43 @@
-import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type Ref, useId, useRef, useState } from "react";
 import type { InventoryApi } from "../../clients/conversations/inventoryApi";
 import type { NativeAssetsApi } from "../../clients/profiles/nativeAssetsApi";
-import type { ToolsInventoryChat } from "../Profiles/ToolsInventory";
+import { Icon } from "../Icon/Icon";
 import { InventoryCapabilities } from "./InventoryCapabilities";
 import { NativeCapabilities } from "./NativeCapabilities";
+import { type InventoryChat, useChatInventory } from "./useChatInventory";
 import "./CapabilitiesView.css";
 
 const TABS = ["Skills", "Subagents", "Tools", "Plugins"] as const;
+const ICONS = {
+  Skills: "document",
+  Subagents: "agents",
+  Tools: "terminal",
+  Plugins: "plug",
+} as const;
 type Tab = (typeof TABS)[number];
 
 export interface CapabilitiesViewProps {
   headingRef?: Ref<HTMLHeadingElement>;
   nativeApi?: NativeAssetsApi;
   inventoryApi?: InventoryApi;
-  chats: readonly ToolsInventoryChat[];
-  onManageNative?(): void;
+  chats: readonly InventoryChat[];
+  canManageNative?: boolean;
   native?: ReactNode;
-  nativeVisit?: number;
 }
 
 export function CapabilitiesView(props: CapabilitiesViewProps) {
   const id = useId();
-  const [tab, setTab] = useState<Tab>(props.nativeVisit ? "Subagents" : "Skills");
+  const [tab, setTab] = useState<Tab>("Skills");
+  const [liveSkills, setLiveSkills] = useState(false);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  useEffect(() => {
-    if (props.nativeVisit) setTab("Subagents");
-  }, [props.nativeVisit]);
+  const catalog = !liveSkills || !props.inventoryApi;
+  // Arrow navigation crosses Subagents. Keep the chat observation for the whole page.
+  const observation = useChatInventory(props.inventoryApi, props.chats);
+  const canManage = props.canManageNative && props.native != null;
+  function focusTab(name: Tab) {
+    setTab(name);
+    buttons.current[TABS.indexOf(name)]?.focus();
+  }
 
   return (
     <section className="capabilities-view" aria-label="Capabilities">
@@ -42,7 +54,7 @@ export function CapabilitiesView(props: CapabilitiesViewProps) {
             type="button"
             role="tab"
             id={`${id}-${name}`}
-            aria-controls={`${id}-${name}-panel`}
+            aria-controls={`${id}-panel`}
             aria-selected={tab === name}
             tabIndex={tab === name ? 0 : -1}
             onClick={() => setTab(name)}
@@ -54,38 +66,64 @@ export function CapabilitiesView(props: CapabilitiesViewProps) {
               else if (event.key === "End") next = TABS.length - 1;
               else return;
               event.preventDefault();
-              setTab(TABS[next] as Tab);
-              buttons.current[next]?.focus();
+              focusTab(TABS[next] as Tab);
             }}
           >
+            <Icon name={ICONS[name]} />
             {name}
           </button>
         ))}
       </div>
-      {tab === "Subagents" && props.onManageNative ? (
-        <button type="button" className="btn txt sm" onClick={props.onManageNative}>
-          Browse Skills
-        </button>
-      ) : null}
-      <div role="tabpanel" id={`${id}-${tab}-panel`} aria-labelledby={`${id}-${tab}`}>
-        {tab === "Skills" ? (
-          props.nativeApi ? (
-            <NativeCapabilities api={props.nativeApi} onManage={props.onManageNative} />
-          ) : (
-            <p>Native skill discovery is unavailable in this environment.</p>
-          )
-        ) : tab === "Subagents" ? (
-          (props.native ?? <p>Native subagent discovery is unavailable in this environment.</p>)
+      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
+        {tab === "Skills" && props.nativeApi && props.inventoryApi && (
+          <fieldset aria-label="Skill source" className="capabilities-source">
+            <button type="button" aria-pressed={!liveSkills} onClick={() => setLiveSkills(false)}>
+              <Icon name="folder" size={14} />
+              Claude Code catalog
+            </button>
+            <button type="button" aria-pressed={liveSkills} onClick={() => setLiveSkills(true)}>
+              <Icon name="chat" size={14} />
+              Running chat skills
+            </button>
+          </fieldset>
+        )}
+        {tab === "Skills" && !props.nativeApi && (
+          <p>Native skill discovery is unavailable in this environment.</p>
+        )}
+        {tab === "Subagents" ? (
+          <>
+            {canManage && (
+              <div className="capabilities-row">
+                <h2>Claude Code catalog</h2>
+                <button
+                  type="button"
+                  className="btn alt sm"
+                  onClick={() => {
+                    setLiveSkills(false);
+                    focusTab("Skills");
+                  }}
+                >
+                  Browse Skills
+                </button>
+              </div>
+            )}
+            {props.native ?? <p>Native subagent discovery is unavailable in this environment.</p>}
+          </>
+        ) : tab === "Skills" && catalog && props.nativeApi ? (
+          <NativeCapabilities
+            api={props.nativeApi}
+            onManage={canManage ? () => focusTab("Subagents") : undefined}
+          />
         ) : props.inventoryApi ? (
           <InventoryCapabilities
-            key={tab}
-            api={props.inventoryApi}
+            observation={observation}
             chats={props.chats}
-            category={tab === "Tools" ? "tools" : "plugins"}
+            onChooseChat={() => setLiveSkills(true)}
+            category={tab === "Tools" ? "tools" : tab === "Plugins" ? "plugins" : "skills"}
           />
-        ) : (
+        ) : tab !== "Skills" ? (
           <p>Session inventory is unavailable in this environment.</p>
-        )}
+        ) : null}
       </div>
     </section>
   );

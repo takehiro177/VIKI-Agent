@@ -116,8 +116,9 @@ In **Bot settings** on the Bots page, then **MCP servers**, switch the servers f
 With more than one Claude account set up, **Claude account** in **Bot settings** picks the account a Bot's new Claude Code chats run on. Its choice comes before its project's.
 
 ## Capabilities
-Open **Capabilities** in the left sidebar to explore **Skills**, **Subagents**, **Tools** and **Plugins** for your next session.
-It does not install plugins for you.
+Under **Skills**, choose **Claude Code catalog** to browse by source or **Running chat skills** to search a chat's reported skills by name, description or scope.
+Switch to **Tools** or **Plugins** to inspect the same chat. **Refresh inventory** requests a new report.
+Choose **Subagents** to browse Claude Code subagents and see **Running work**.
 
 ## Context and Decision
 A ring beside the model in the message box shows how full the context window is, labelled "Context window: N% used". Select it, then **Open Context & loadout** for the full report.

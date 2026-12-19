@@ -1283,7 +1283,16 @@ class SessionActor:
             ):
                 raise CommandDispatchRejected("stale_generation")
             try:
-                await driver.send(sent)
+                # WorkerChats sends tasks without a window generation. Its follow-ups can
+                # start with a slash but are not skill choices from the composer.
+                if (
+                    self.codex_worker
+                    and expected_generation is None
+                    and isinstance(driver, CodexDriver)
+                ):
+                    await driver.send(sent, resolve_skills=False)
+                else:
+                    await driver.send(sent)
             except WorkerSendStopped:
                 return False
             except SendError as exc:

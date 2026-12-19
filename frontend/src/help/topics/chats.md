@@ -32,9 +32,11 @@ Open **Work** to check the branch, changes and pull request for this chat's read
 
 Type a message and press `Enter`. Press `Shift`+`Enter` for a new line or `↑` in an empty box to recall your last message. Both agents accept text and reviewed vault excerpts. In a Claude Code chat, you can also paste or drop an image onto the chat bar.
 
-Start a message with `/` to list skills, even in a new chat. Type part of a name and press `Enter` to insert the highlighted skill in your draft. Claude Code and local LLM connections use `/<name>`. Codex uses `$<name>`. Once Claude Code starts, the menu also shows its commands.
+Start a message with `/` to list skills, even in a new chat. Type part of a name and press `Enter` to insert the highlighted skill in your draft. Claude Code, Codex and local LLM chats all insert `/<name>`. Once Claude Code starts, the menu also shows its commands.
 
-Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, press **Steer** or Enter to send text to the running reply. In **Connectors**, use **Browse Skills** to search enabled skills by name, description or source. **Insert into draft** adds a Codex skill mention without sending the message. After an error, a stop or a restart, check **Send history** before sending again.
+**Also using this vault** names another Claude Code session with this folder open. It may be idle. Expand the notice to see all the names.
+
+Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, press **Steer** or Enter to send text to the running reply. In **Connectors**, use **Browse Skills** to search enabled skills by name, description or source. **Insert into draft** puts the skill at the start of your message without sending it. After an error, a stop or a restart, check **Send history** before sending again.
 
 Open the search button in the chat header and expand **Send history** to check delivery or recover the message text. Restoring text opens it in a new message box.
 
@@ -57,7 +59,7 @@ To use an existing Claude Code skill in a Codex vault chat, open **Connectors** 
 Check the message before sending. This leaves the file and Codex's native skill list unchanged.
 Only skills in this vault appear here. Personal skills and project chats are excluded.
 
-To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, then mention `$<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
+To install a Markdown project skill, ask Codex to save `.agents/skills/<name>/SKILL.md`, then start your message with `/<name>`. Skills with scripts or other files need a separate installation step. **Draft in vault** on a Markdown code block opens the New note editor for a manual save.
 
 In a Codex chat, the model menu shows the reasoning levels and the default for the selected model. A saved choice applies on the next turn, including when you reopen the chat. A model without that level uses its own default. Both agents can show a context ring beside the model when context use is known. In Codex, select the ring to open **Context**. Claude Code also reports a breakdown of token use. The status bar shows weekly usage for Codex and five-hour and weekly usage for Claude Code, with local reset times when available.
 

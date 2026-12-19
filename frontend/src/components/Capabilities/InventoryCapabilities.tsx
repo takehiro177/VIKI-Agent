@@ -1,33 +1,51 @@
-import { type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import {
-  type InventoryApi,
-  InventoryApiError,
   type InventoryReason,
+  isSkillName,
   type McpServerRow,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
 import { Loading } from "../Loading/Loading";
-import type { ToolsInventoryChat } from "../Profiles/ToolsInventory";
+import type { InventoryChat, useChatInventory } from "./useChatInventory";
 import "./InventoryCapabilities.css";
 
 export interface InventoryCapabilitiesProps {
-  api: InventoryApi;
-  chats: readonly ToolsInventoryChat[];
-  category: "tools" | "plugins";
+  observation: ReturnType<typeof useChatInventory>;
+  chats: readonly InventoryChat[];
+  category: "skills" | "tools" | "plugins";
+  onChooseChat?(): void;
 }
 
 type Row = {
   key: string;
   name: string;
   origin: string;
+  skill?: { description: string | null; scope: string | null };
   server?: McpServerRow;
   connection?: string;
-  loaded?: boolean;
+  loaded?: boolean | null;
 };
-type Load = { api: InventoryApi; sessionId: string } & (
-  | { inventory: ToolInventory }
-  | { error: "not_running" | "unavailable" }
-);
+const CATEGORIES = {
+  skills: {
+    label: "Skills",
+    noun: "skills",
+    parts: ["skills"],
+    unknown: "Skill count unavailable",
+  },
+  tools: {
+    label: "Tools",
+    noun: "tools",
+    parts: ["system_tools", "mcp_tools"],
+    unknown: "Tool count unavailable",
+  },
+  plugins: {
+    label: "Plugins",
+    noun: "plugin sources",
+    parts: ["mcp_servers"],
+    unknown: "Connection count unavailable",
+  },
+} as const;
+
 const REASONS: Record<InventoryReason, string> = {
   not_observed: "No turn has ended yet.",
   absent: "The reply did not include this.",
@@ -39,17 +57,29 @@ const REASONS: Record<InventoryReason, string> = {
 function reportedRows(
   inventory: ToolInventory,
   category: InventoryCapabilitiesProps["category"],
+  byServer: boolean,
 ): Row[] {
-  if (category !== "tools") {
-    return (inventory.mcp_servers ?? [])
-      .filter((server) => category !== "plugins" || server.source === "plugin")
-      .map((server, index) => ({
-        key: `server-${index}`,
-        name: server.name,
-        origin: "MCP server",
-        server,
-      }));
+  if (category === "skills") {
+    const details = new Map(inventory.skill_details?.rows.map((row) => [row.name, row]));
+    return (inventory.skills ?? []).map((name, index) => ({
+      key: `skill-${index}`,
+      name: isSkillName(name) ? `/${name}` : name,
+      origin: "Chat skill",
+      skill: details.get(name) ?? { description: null, scope: null },
+    }));
   }
+  // Codex can report up to 256 names per server without a separate
+  // loaded-tools list. Only expand the selected server's names.
+  const servers = (inventory.mcp_servers ?? [])
+    .filter((server) => byServer || server.source === "plugin")
+    .map((server, index) => ({
+      key: `server-${index}`,
+      name: server.name,
+      origin: "MCP server",
+      server,
+      ...(byServer ? { loaded: null } : {}),
+    }));
+  if (category === "plugins") return servers;
   return [
     ...(inventory.system_tools ?? []).map((name, index) => ({
       key: `system-${index}`,
@@ -64,257 +94,259 @@ function reportedRows(
       connection: tool.server,
       server: inventory.mcp_servers?.find((server) => server.name === tool.server),
     })),
+    ...(byServer ? servers : []),
   ];
 }
 
 export function InventoryCapabilities({
-  api,
+  observation,
   chats,
   category,
-}: InventoryCapabilitiesProps): ReactElement {
-  const [selected, setSelected] = useState<string | null>(null);
-  const [load, setLoad] = useState<Load | null>(null);
-  const [search, setSearch] = useState({ category, value: "" });
-  const [active, setActive] = useState<{
-    category: InventoryCapabilitiesProps["category"];
-    key: string;
-    inventory: ToolInventory | null;
-  }>({ category, key: "", inventory: null });
-  const controllerRef = useRef<AbortController | null>(null);
-  const detailId = useId();
-  const chat = chats.find((chat) => chat.sessionId === selected);
-  const sessionId = chat?.sessionId ?? null;
-  const current = load?.api === api && load.sessionId === sessionId ? load : null;
+  onChooseChat,
+}: InventoryCapabilitiesProps) {
+  const { chat, select, current, refresh } = observation;
   const inventory = current && "inventory" in current ? current.inventory : null;
-
-  const runLoad = useCallback(
-    (id: string) => {
-      controllerRef.current?.abort();
-      const controller = new AbortController();
-      controllerRef.current = controller;
-      setLoad(null);
-      void api.get(id, controller.signal).then(
-        (inventory) => {
-          if (!controller.signal.aborted && controllerRef.current === controller) {
-            setLoad({ api, sessionId: id, inventory });
-          }
-        },
-        (error: unknown) => {
-          if (!controller.signal.aborted && controllerRef.current === controller) {
-            setLoad({
-              api,
-              sessionId: id,
-              error:
-                error instanceof InventoryApiError && error.code === "not_running"
-                  ? "not_running"
-                  : "unavailable",
-            });
-          }
-        },
-      );
-    },
-    [api],
-  );
-  useEffect(() => {
-    if (sessionId === null) {
-      controllerRef.current?.abort();
-      setSelected(null);
-      setLoad(null);
-    } else runLoad(sessionId);
-    return () => controllerRef.current?.abort();
-  }, [sessionId, runLoad]);
-
-  const label = category === "tools" ? "Tools" : "Plugins";
-  const rows = inventory ? reportedRows(inventory, category) : [];
-  const query = search.category === category ? search.value : "";
-  const filtered = rows.filter((row) =>
-    [row.name, row.origin, row.server?.source, row.server?.scope, row.server?.status].some(
-      (value) => value?.toLowerCase().includes(query.trim().toLowerCase()),
-    ),
-  );
-  const detail =
-    filtered.find(
-      (row) =>
-        active.inventory === inventory && active.category === category && row.key === active.key,
-    ) ?? filtered[0];
-  const unknownParts = inventory
-    ? (category === "tools"
-        ? (["system_tools", "mcp_tools"] as const)
-        : (["mcp_servers"] as const)
-      ).filter((part) => inventory[part] === null)
-    : [];
-  const noun = category === "tools" ? "tools" : "plugin sources";
-  const unreportedSources =
-    inventory?.mcp_servers?.filter((server) => server.source === null).length ?? 0;
-  const evidence = {
-    Source: detail?.server?.source,
-    Scope: detail?.server?.scope,
-    Status: detail?.server?.status,
-    ...(detail?.connection === undefined ? {} : { Connection: detail.connection }),
-    ...(detail?.loaded === undefined
-      ? {}
-      : { "Tool availability": detail.loaded ? "Loaded" : "Not loaded" }),
-    ...(detail?.server
-      ? {
-          Egress: detail.server.egress,
-          "Server name": detail.server.server_name,
-          "Server version": detail.server.server_version,
-        }
-      : {}),
-  };
-  const notice =
-    sessionId === null ? (
-      chats.length === 0 ? (
-        "No running chat. Start a chat to observe its inventory."
-      ) : (
-        "Choose a running chat to inspect its reported inventory."
-      )
-    ) : current === null ? (
-      <Loading inline announce={false}>
-        Loading inventory…
-      </Loading>
-    ) : "error" in current ? (
-      current.error === "not_running" ? (
-        "This chat is not running."
-      ) : (
-        "The tool inventory is unavailable."
-      )
-    ) : null;
+  const { label } = CATEGORIES[category];
+  const notice = !chat ? (
+    chats.length === 0 ? (
+      "No running chat. Start a chat to observe its inventory."
+    ) : (
+      "Choose a running chat to inspect its reported inventory."
+    )
+  ) : !current ? (
+    <Loading inline announce={false}>
+      Loading inventory…
+    </Loading>
+  ) : "error" in current ? (
+    current.error
+  ) : null;
 
   return (
     <section className="inventory-capabilities" aria-label={`${label} inventory`}>
-      <div className="inventory-capabilities-controls">
+      <div className="capabilities-controls">
         <label>
-          Running chat{" "}
+          Running chat
           <select
-            value={sessionId ?? ""}
+            value={chat?.sessionId ?? ""}
             disabled={chats.length === 0}
-            onChange={(event) => setSelected(event.target.value || null)}
+            onChange={(event) => {
+              select(event.target.value);
+              if (event.target.value) onChooseChat?.();
+            }}
           >
             <option value="">Choose a chat</option>
-            {chats.map((chat) => (
-              <option key={chat.sessionId} value={chat.sessionId}>
-                {chat.title}
+            {chats.map((item) => (
+              <option key={item.sessionId} value={item.sessionId}>
+                {item.agent === "codex"
+                  ? "Codex · "
+                  : item.agent === "claude"
+                    ? "Claude Code · "
+                    : ""}
+                {item.title}
               </option>
             ))}
           </select>
         </label>
-        <button
-          className="btn txt sm"
-          type="button"
-          disabled={sessionId === null}
-          onClick={() => sessionId !== null && runLoad(sessionId)}
-        >
+        <button className="btn alt sm" type="button" disabled={!chat} onClick={refresh}>
           Refresh inventory
         </button>
       </div>
-      {notice ? <p role="status">{notice}</p> : null}
-      {inventory ? (
+      {notice && <p role="status">{notice}</p>}
+      {chat && inventory && (
         <>
-          <header className="inventory-capabilities-observation">
-            <p>Observed in: {chat?.title}</p>
-            <code>Session: {sessionId}</code>
+          <div className="capabilities-meta">
+            <code>Session: {chat.sessionId}</code>
             <p>
               {inventory.observed_at === null
                 ? "Observation time not reported"
                 : `Observed: ${inventory.observed_at}`}
             </p>
-            <p>
-              Manage provider capabilities with Claude. Add app MCP servers in Bots › Bot settings.
-            </p>
-          </header>
-          <div className="inventory-capabilities-toolbar">
-            <label>
-              Search {category}
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setSearch({ category, value: event.target.value })}
-              />
-            </label>
-            <p role="status">
-              {unknownParts.length > 0 && rows.length === 0
-                ? category === "tools"
-                  ? "Tool count unavailable"
-                  : "Connection count unavailable"
-                : `${filtered.length} of ${rows.length} reported ${noun}`}
-              {unknownParts.length > 0 ? " · Partial observation" : ""}
-            </p>
           </div>
-          {unknownParts.map((part) => (
-            <p key={part} className="inventory-capabilities-reason">
-              {category === "tools"
-                ? `${part === "system_tools" ? "Built-in tools" : "MCP tools"}: `
-                : ""}
-              {REASONS[inventory.reasons[part] ?? "unavailable"]}
-            </p>
-          ))}
-          {category === "plugins" && unreportedSources > 0 ? (
-            <p className="inventory-capabilities-reason">
-              Source not reported for {unreportedSources} connection
-              {unreportedSources === 1 ? "" : "s"}; plugin membership is unknown.
-            </p>
-          ) : null}
-          {rows.length === 0 && unknownParts.length === 0 ? (
-            <p>
-              {category === "plugins"
-                ? "No plugin sources reported in this session."
-                : "No tools reported in this session."}
-            </p>
-          ) : null}
-          {rows.length > 0 && filtered.length === 0 ? <p>No matching {category}.</p> : null}
-          <div className="inventory-capabilities-grid">
-            <ul className="inventory-capabilities-list" aria-label={`Reported ${noun}`}>
-              {filtered.map((row) => (
-                <li key={row.key}>
-                  <button
-                    type="button"
-                    aria-pressed={detail?.key === row.key}
-                    onClick={() => setActive({ category, key: row.key, inventory })}
-                  >
-                    <strong>{row.name}</strong>
-                    <small>{row.origin}</small>
-                    <span>{row.server?.status ?? "Reported"}</span>
-                  </button>
-                </li>
+          <InventoryReport
+            key={category}
+            category={category}
+            inventory={inventory}
+            byServer={
+              category === "tools" && chat.agent === "codex" && inventory.mcp_tools === null
+            }
+          />
+        </>
+      )}
+    </section>
+  );
+}
+
+function InventoryReport({
+  inventory,
+  category,
+  byServer,
+}: {
+  inventory: ToolInventory;
+  category: InventoryCapabilitiesProps["category"];
+  byServer: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState("");
+  const { parts, unknown } = CATEGORIES[category];
+  const noun = byServer
+    ? inventory.system_tools?.length
+      ? "tools and servers"
+      : "MCP servers"
+    : CATEGORIES[category].noun;
+  const rows = reportedRows(inventory, category, byServer);
+  const needle = query.trim().toLowerCase();
+  const filtered = rows.filter(
+    (row) =>
+      [
+        row.name,
+        row.skill?.description,
+        row.skill?.scope,
+        row.origin,
+        row.connection,
+        row.server?.source,
+        row.server?.scope,
+        row.server?.status,
+      ].some((value) => value?.toLowerCase().includes(needle)) ||
+      (byServer && row.server?.tools?.some((name) => name.toLowerCase().includes(needle))),
+  );
+  const detail = filtered.find((row) => row.key === active) ?? filtered[0];
+  const unknownParts = parts.filter((part) => inventory[part] === null);
+  if (byServer && inventory.mcp_servers === null) unknownParts.push("mcp_servers");
+  const unreportedSources =
+    category === "plugins"
+      ? (inventory.mcp_servers?.filter((server) => server.source === null).length ?? 0)
+      : 0;
+  const partial =
+    unknownParts.length > 0 ||
+    unreportedSources > 0 ||
+    (category === "skills" && inventory.skill_details?.partial);
+
+  return (
+    <>
+      <div className="capabilities-controls">
+        <label>
+          Search {category}
+          <input
+            type="search"
+            value={query}
+            placeholder={
+              category === "skills" ? "/name, description or scope" : "Name, source or status"
+            }
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        <p role="status">
+          {partial && rows.length === 0
+            ? unknown
+            : `${filtered.length} of ${rows.length} reported ${noun}`}
+          {partial ? " · Partial observation" : ""}
+        </p>
+      </div>
+      {unknownParts.map((part) => (
+        <p key={part} className="inventory-capabilities-reason">
+          {category === "tools"
+            ? `${part === "system_tools" ? "Built-in tools" : part === "mcp_servers" ? "MCP servers" : "MCP tools"}: `
+            : ""}
+          {byServer && part !== "mcp_servers" && inventory.reasons[part] === "unrecognized"
+            ? "No separate list reported."
+            : REASONS[inventory.reasons[part] ?? "unavailable"]}
+        </p>
+      ))}
+      {byServer && inventory.mcp_servers?.length === 0 && <p>No MCP servers reported.</p>}
+      {unreportedSources > 0 && (
+        <p className="inventory-capabilities-reason">
+          Source not reported for {unreportedSources} connection{unreportedSources === 1 ? "" : "s"}
+          . The plugin membership is unknown.
+        </p>
+      )}
+      {rows.length === 0 && !partial && <p>No {noun} reported in this session.</p>}
+      {rows.length > 0 && filtered.length === 0 && <p>No matching {category}.</p>}
+      {detail && (
+        <div className="capabilities-grid">
+          <ul className="capabilities-list" aria-label={`Reported ${noun}`}>
+            {filtered.map((row) => (
+              <li key={row.key}>
+                <button
+                  type="button"
+                  aria-pressed={detail.key === row.key}
+                  onClick={() => setActive(row.key)}
+                >
+                  <strong>{row.name}</strong>
+                  {row.skill ? (
+                    <span className="capabilities-description">
+                      {row.skill.description ?? "Description not reported."}
+                    </span>
+                  ) : (
+                    <small>
+                      {row.origin}
+                      {row.server ? ` · ${row.server.status}` : ""}
+                    </small>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <InventoryDetail detail={detail} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function InventoryDetail({ detail }: { detail: Row }) {
+  const detailId = useId();
+  const evidence = detail.skill
+    ? { Scope: detail.skill.scope }
+    : {
+        Source: detail.server?.source,
+        Scope: detail.server?.scope,
+        Status: detail.server?.status,
+        ...(detail.connection === undefined ? {} : { Connection: detail.connection }),
+        ...(detail.loaded === undefined
+          ? {}
+          : {
+              "Tool availability":
+                detail.loaded === null ? null : detail.loaded ? "Loaded" : "Not loaded",
+            }),
+        ...(detail.server
+          ? {
+              Egress: detail.server.egress,
+              "Server name": detail.server.server_name,
+              "Server version": detail.server.server_version,
+            }
+          : {}),
+      };
+  return (
+    <article className="capabilities-detail" aria-labelledby={detailId}>
+      <span className="inventory-capabilities-badge">{detail.origin}</span>
+      <h3 id={detailId}>{detail.name}</h3>
+      {detail.skill && <p>{detail.skill.description ?? "Description not reported."}</p>}
+      <dl>
+        {Object.entries(evidence).map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value ?? "Not reported"}</dd>
+          </div>
+        ))}
+      </dl>
+      {detail.server ? (
+        <section aria-label="Reported server tools">
+          <h4>Server tools</h4>
+          {detail.server.tools_omitted && <p>Some tool names were omitted.</p>}
+          {detail.server.tools === null ? (
+            <p>Tools not reported</p>
+          ) : detail.server.tools.length === 0 ? (
+            !detail.server.tools_omitted && <p>No server tools reported</p>
+          ) : (
+            <ul>
+              {detail.server.tools.map((name, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: provider names can repeat in this read-only snapshot.
+                <li key={index}>{name}</li>
               ))}
             </ul>
-            {detail ? (
-              <article className="inventory-capabilities-detail" aria-labelledby={detailId}>
-                <span className="inventory-capabilities-badge">{detail.origin}</span>
-                <h3 id={detailId}>{detail.name}</h3>
-                <dl>
-                  {Object.entries(evidence).map(([label, value]) => (
-                    <div key={label}>
-                      <dt>{label}</dt>
-                      <dd>{value ?? "Not reported"}</dd>
-                    </div>
-                  ))}
-                </dl>
-                {detail.server ? (
-                  <section aria-label="Reported server tools">
-                    <h4>Server tools</h4>
-                    {detail.server.tools_omitted ? (
-                      <p>Tools omitted by provider</p>
-                    ) : detail.server.tools === null ? (
-                      <p>Tools not reported</p>
-                    ) : detail.server.tools.length === 0 ? (
-                      <p>No server tools reported</p>
-                    ) : (
-                      <ul>
-                        {detail.server.tools.map((name, index) => (
-                          // biome-ignore lint/suspicious/noArrayIndexKey: provider names can repeat in this read-only snapshot.
-                          <li key={index}>{name}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-                ) : null}
-              </article>
-            ) : null}
-          </div>
-        </>
+          )}
+        </section>
       ) : null}
-    </section>
+    </article>
   );
 }

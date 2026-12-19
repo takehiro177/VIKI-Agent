@@ -169,10 +169,10 @@ test("slash lists the selected agent's skills before sending and in an active ch
     await page.getByRole("button", { name: "Agent: Claude Code" }).click();
     await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
     await message.fill("/");
-    await items.filter({ hasText: "$plan-review" }).waitFor();
+    await items.filter({ hasText: "/plan-review" }).waitFor();
     expect(await items.count()).toBe(33);
     await message.press("ArrowUp");
-    const last = page.locator(".composer-wrap .menu .mi.on").filter({ hasText: "$plan-review" });
+    const last = page.locator(".composer-wrap .menu .mi.on").filter({ hasText: "/plan-review" });
     await last.waitFor();
     expect(
       await last.evaluate((row) => {
@@ -182,7 +182,7 @@ test("slash lists the selected agent's skills before sending and in an active ch
       }),
     ).toBe(true);
     await message.press("Enter");
-    expect(await message.inputValue()).toBe("$plan-review ");
+    expect(await message.inputValue()).toBe("/plan-review ");
     expect(await page.locator(".user-turn").count()).toBe(0);
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await page
@@ -190,10 +190,35 @@ test("slash lists the selected agent's skills before sending and in an active ch
       .filter({ hasText: "Received the plan review mention." })
       .waitFor();
     await expect.poll(() => message.inputValue()).toBe("");
+    expect(await page.locator(".user-turn").innerText()).toContain("/plan-review");
     await message.fill("/plan");
-    await items.filter({ hasText: "$plan-review" }).click();
-    expect(await message.inputValue()).toBe("$plan-review ");
+    await items.filter({ hasText: "/plan-review" }).click();
+    expect(await message.inputValue()).toBe("/plan-review ");
     expect(await page.locator(".user-turn").count()).toBe(1);
+
+    await navigateSidebar(page, "Capabilities");
+    const hub = page.getByRole("region", { name: "Capabilities", exact: true });
+    await hub.getByRole("button", { name: "Running chat skills" }).click();
+    const chat = hub.getByRole("combobox", { name: "Running chat" });
+    await chat
+      .locator("option")
+      .filter({ hasText: "Codex" })
+      .first()
+      .waitFor({ state: "attached" });
+    await chat.selectOption({ index: 1 });
+    await hub.getByRole("searchbox", { name: "Search skills" }).fill("/plan");
+    await hub.getByRole("article", { name: "/plan-review" }).waitFor();
+    const selected = await chat.inputValue();
+    for (const name of ["Tools", "Plugins", "Skills"]) {
+      await hub.getByRole("tab", { name, exact: true }).click();
+      expect(await chat.inputValue()).toBe(selected);
+    }
+    await page.setViewportSize({ width: 375, height: 720 });
+    await hub.getByRole("searchbox", { name: "Search skills" }).fill("/plan");
+    await hub.getByRole("article", { name: "/plan-review" }).waitFor();
+    expect(await hub.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await navigateSidebar(page, "Chat");
+    expect(await message.inputValue()).toBe("/plan-review ");
   } finally {
     await page.close();
   }

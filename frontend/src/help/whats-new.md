@@ -3,7 +3,9 @@
 ## Unreleased
 
 - **Worker chats.** Choose Claude Code or Codex for new workers in Settings › Chat › Worker chats.
-- **Chat skills.** Type `/` to choose a skill before your first message in Claude Code, Codex or a local LLM chat.
+- **Chat skills.** Choose a skill with `/` before your first message. Claude Code, Codex and local LLM chats all use `/<name>` in your draft.
+- **Capabilities.** Search a running chat's skills and check its tools and plugins.
+- **Vault activity.** Expand the notice to see which other Claude Code sessions have the folder open.
 - **Weekly review.** Run `/weekly` with the updated starter skill to check for starter changes before deciding what to update.
 - **Opening VIKI Agent.** White tiles move across the window while VIKI Agent loads. With reduced motion on, the logo stays still.
 - **Saved actions.** When you keep accepting the same kind of idea, VIKI offers in Approvals to save it as an action; it runs silently for a week, then you turn it on in Decision, where you can mute or retire it.

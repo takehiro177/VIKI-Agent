@@ -657,7 +657,7 @@ test.each([
       await waitFor(
         () =>
           expect(box.closest(".composer-wrap")?.querySelector(".mi-name")?.textContent).toBe(
-            "$codex-review",
+            "/codex-review",
           ),
         wait,
       );
@@ -836,7 +836,7 @@ test.each(["new", "open"])(
 );
 
 test(
-  "a Codex skill appends to this chat's draft without sending or crossing an agent switch",
+  "a Codex skill goes first in this chat's draft without sending or crossing an agent switch",
   async () => {
     const wait = { timeout: HANG_GUARD_MS };
     const { socket, durable, viki } = mount(
@@ -881,16 +881,16 @@ test(
     const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" }, wait);
     fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
     fireEvent.click(await screen.findByText("Browse Skills (1)", {}, wait));
-    const action = { name: "Insert $review-notes into draft" };
+    const action = { name: "Insert /review-notes into draft" };
     await screen.findByRole("button", action, wait);
     fireEvent.change(box, { target: { value: "Check the weekly report" } });
     fireEvent.click(screen.getByRole("button", action));
-    expect(box.value).toBe("Check the weekly report $review-notes ");
+    expect(box.value).toBe("/review-notes Check the weekly report");
     expect(document.activeElement).toBe(box);
     fireEvent.click(screen.getByRole("button", { name: "Agent: Codex" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Continue with Claude Code/ }));
     expect(screen.queryByRole("button", action)).toBeNull();
-    expect(box.value).toBe("Check the weekly report $review-notes ");
+    expect(box.value).toBe("/review-notes Check the weekly report");
     expect(durable.submissions).toEqual([]);
     viki.client.close();
   },
@@ -955,11 +955,11 @@ test.each(["claude", "codex", "local"])(
       { sessionId: expect.any(String), agent },
       expect.any(AbortSignal),
     );
-    const mention = agent === "codex" ? "$review-notes" : "/review-notes";
+    const mention = "/review-notes";
     await screen.findByText(mention);
     expect(
       [...document.querySelectorAll(".menu-panel .mi-name")].map((row) => row.textContent),
-    ).toEqual(agent === "codex" ? ["$clear", mention] : [mention]);
+    ).toEqual(agent === "codex" ? ["/clear", mention] : [mention]);
     expect(screen.queryByText("Vault skills")).toBeNull();
     fireEvent.change(box, { target: { value: "/notes" } });
     fireEvent.keyDown(box, { key: "Enter" });
@@ -1018,7 +1018,7 @@ test.each(["claude", "codex", "local"])(
       { sessionId: ID, agent: provider },
       expect.any(AbortSignal),
     );
-    expect(box.value).toBe(provider === "codex" ? "$audit " : "/audit ");
+    expect(box.value).toBe("/audit ");
     expect(document.activeElement).toBe(box);
     expect(durable.submissions).toHaveLength(0);
   },
@@ -1038,11 +1038,11 @@ test("a late Claude lookup cannot replace Codex skills in the same draft", async
   expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
-  await screen.findByText("$new-skill");
+  await screen.findByText("/new-skill");
   await act(async () => pending.resolve(skillList("old-skill")));
   expect(screen.queryByText("/old-skill")).toBeNull();
-  fireEvent.click(screen.getByText("$new-skill"));
-  expect(box.value).toBe("$new-skill ");
+  fireEvent.click(screen.getByText("/new-skill"));
+  expect(box.value).toBe("/new-skill ");
   expect(skills).toHaveBeenCalledTimes(2);
   expect(durable.submissions).toHaveLength(0);
 });

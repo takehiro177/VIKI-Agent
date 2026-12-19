@@ -2895,7 +2895,6 @@ export function App({
   // The Agents view's own tab: which of its two sections is on screen. Reset never happens on
   // its own — leaving Agents keeps the last section picked, the same way Settings keeps its page.
   const [agentsSection, setAgentsSection] = useState<AgentsSectionId>("profiles");
-  const [skillsVisit, setSkillsVisit] = useState(0);
   const attemptedForks = useRef(new Set<string>());
   const sendingKeys = useRef(new Set<string>());
   // A draft can become an open session before its first mode is confirmed.
@@ -4224,12 +4223,13 @@ export function App({
   /** Whether tab `id` is drawn: a terminal tab only once the first list has pruned the restored
    * ones (`terminalsListed`), so a tab for a terminal that is gone never shows, not even briefly. */
   const tabDrawn = (id: string) => terminalsListed || !isTerminalTab(id);
-  // Running work's rows: every session the vault's last report says has a claude process. A
+  // Running work's rows: every session the vault's last report lists as live. A
   // prepared, unstarted session has none yet, so it is absent until a later report lists it.
-  const runningRows: RunningRow[] = Array.from(appSnapshot.live?.ids ?? []).map((id) => {
+  const runningRows = Array.from(appSnapshot.live?.ids ?? []).map((id) => {
     const runningView = appSnapshot.sessions[id];
     return {
       sessionId: id,
+      agent: chatAgentOf(id),
       title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
       status: runningStatus(runningView),
       since: runningView ? firstUserAt(runningView) : "",
@@ -8675,8 +8675,7 @@ export function App({
 
   function openSkills(): void {
     if (shellStore.getSnapshot().recovery || !nativeAssetsApi || !profileApi) return;
-    if (!navigate({ view: "capabilities" })) return;
-    setSkillsVisit((visit) => visit + 1);
+    navigate({ view: "capabilities" });
   }
 
   function openProfiles(): void {
@@ -10377,13 +10376,12 @@ export function App({
             chats={runningRows}
             {...(nativeAssetsApi ? { nativeApi: nativeAssetsApi } : {})}
             {...(inventoryApi ? { inventoryApi } : {})}
-            nativeVisit={skillsVisit}
+            canManageNative={Boolean(nativeAssetsApi && profileApi)}
             native={
               <>
                 {nativeAssetsApi && profileApi ? (
                   <NativeAssets
-                    key={skillsVisit}
-                    initialKind={skillsVisit > 0 ? "skill" : "agent"}
+                    initialKind="agent"
                     api={nativeAssetsApi}
                     profileApi={profileApi}
                     onCreated={(id) => {
@@ -10400,11 +10398,6 @@ export function App({
                 </section>
               </>
             }
-            {...(nativeAssetsApi && profileApi
-              ? {
-                  onManageNative: openSkills,
-                }
-              : {})}
           />
         </>
       );
@@ -10458,8 +10451,6 @@ export function App({
                 onSkills: openSkills,
                 native: (
                   <NativeAssets
-                    key={skillsVisit}
-                    initialKind={skillsVisit > 0 ? "skill" : "all"}
                     api={nativeAssetsApi}
                     profileApi={profileApi}
                     onCreated={() => setAgentsSection("profiles")}
@@ -12330,7 +12321,10 @@ export function App({
     const entry = skillDraft(id);
     if (!entry) return false;
     const separator = entry.text && !/\s$/.test(entry.text) ? " " : "";
-    const text = `${entry.text}${separator}${mention} `;
+    // A Codex skill starts the prompt. A request to read a vault file stays in prose.
+    const text = mention.startsWith("/")
+      ? `${mention} ${entry.text}`
+      : `${entry.text}${separator}${mention} `;
     if (!draftFits(text)) {
       setRefusalNote("Shorten this message to leave room for the skill.");
       return false;

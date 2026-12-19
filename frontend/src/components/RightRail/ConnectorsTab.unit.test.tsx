@@ -663,10 +663,10 @@ test("only a current Codex chat can insert a single skill token from its enabled
     });
   });
   fireEvent.click(screen.getByText("Browse Skills (5)"));
-  const buttons = () => screen.queryAllByRole("button", { name: /^Insert \$/ });
+  const buttons = () => screen.queryAllByRole("button", { name: /^Insert \// });
   expect(buttons()).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Insert $review-notes into draft" }));
-  expect(onInsertSkill).toHaveBeenCalledWith("s-1", "$review-notes");
+  fireEvent.click(screen.getByRole("button", { name: "Insert /review-notes into draft" }));
+  expect(onInsertSkill).toHaveBeenCalledWith("s-1", "/review-notes");
   view.rerender(renderChat(CHAT, false));
   expect(buttons()).toHaveLength(0);
   view.rerender(renderChat(CHAT));
@@ -678,9 +678,9 @@ test("only a current Codex chat can insert a single skill token from its enabled
   });
   expect(screen.queryByText("wrong-chat")).toBeNull();
   fireEvent.click(screen.getByText("Browse Skills (1)"));
-  fireEvent.click(screen.getByRole("button", { name: "Insert $daily into draft" }));
+  fireEvent.click(screen.getByRole("button", { name: "Insert /daily into draft" }));
   expect(onInsertSkill.mock.calls).toEqual([
-    ["s-1", "$review-notes"],
-    ["s-2", "$daily"],
+    ["s-1", "/review-notes"],
+    ["s-2", "/daily"],
   ]);
 });
