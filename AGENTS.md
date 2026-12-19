@@ -504,9 +504,11 @@ route or control only once it is implemented and tested. The read and wire contr
   a maintainer, who adds and locks each approved dependency. One change needs no further go in
   the Project Owner's own sessions (the Project Owner's decision, 2026-12-19): a version change
   that only clears a published security advisory, when the fixed version was published before
-  that folder's pin date (`before=` in its `.npmrc`, `exclude-newer` in `pyproject.toml`), so the
-  date gate does not move. It takes the smallest version that clears the advisory and moves
-  nothing else in the lock beyond what that version itself requires. The approved exceptions:
+  the pin date that already applies to it (`before=` in that folder's `.npmrc`; in
+  `pyproject.toml`, `exclude-newer` or the package's own `exclude-newer-package` date), so no
+  date gate moves. It takes the smallest version that clears the advisory, and the rest of the
+  lock moves only as the package manager resolves that version's own requirements inside the
+  same gate. The approved exceptions:
   the stock Magpie CLI pinned by `desktop/build/magpie-release.json`, prepared only by
   `scripts/prepare_magpie.py` and distributed with its notices and Go-module SBOM;
   `pillow==13.0.0`, for isolated image workers only; importing Pillow in the server process is
