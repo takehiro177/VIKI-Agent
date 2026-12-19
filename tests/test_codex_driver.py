@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
-from viki_agent import protection, winproc
-from viki_agent.drivers.base import PermissionAnswer, StartError, SteerDriver, SteerRefused
+from tests.conversations.test_session import setup, watch
+from viki_agent import protection, session, winproc
+from viki_agent.conversations.drafts import draft_scope
+from viki_agent.drivers.base import (
+    PermissionAnswer,
+    SendError,
+    StartError,
+    SteerDriver,
+    SteerRefused,
+)
+from viki_agent.drivers.codex import driver as codex_driver
 from viki_agent.drivers.codex.driver import CodexDriver, history_events
 from viki_agent.drivers.codex.transport import (
     MIN_VERSION,
@@ -38,7 +49,7 @@ from viki_agent.events import (
 )
 from viki_agent.turn_input import TurnInput
 
-from replay import Entry, FakeChild, FakeSpawner, Frame, expect, out
+from replay import SID, Entry, FakeChild, FakeSpawner, Frame, expect, out
 
 HANG_GUARD_S = 30
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
@@ -507,6 +518,324 @@ async def test_codex_bot_refuses_unconfirmed_permissions_or_mcp(
     with pytest.raises(StartError, match="permissions" if inventory is None else "MCP"):
         await driver.open()
     assert spawner.children[0].released
+
+
+def _worker(tmp_path: Path, **overrides: object) -> CodexDriver:
+    async def check_roots() -> tuple[Path, ...]:
+        return ()
+
+    kwargs: Frame = {
+        "worker": True,
+        "mode": "ask",
+        "check_roots": check_roots,
+        "model": None,
+        "thread_id": None,
+        "save_thread": lambda _: None,
+        "emit": lambda _: None,
+        **overrides,
+    }
+    return CodexDriver(tmp_path / "codex.exe", tmp_path, home=tmp_path / "data" / "codex", **kwargs)
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"mode": "full_access"},
+        {"mode": "auto"},
+        {"additional_roots": ("other",)},
+        {"bot_prompt": "Review."},
+        {"check_roots": None},
+        {"model": "viki-llm/connection"},
+    ],
+)
+def test_codex_worker_requires_an_isolated_checked_launch(tmp_path: Path, override: Frame) -> None:
+    with pytest.raises(StartError):
+        _worker(tmp_path, **override)
+
+
+@pytest.mark.parametrize("resume", [False, True])
+@pytest.mark.parametrize("mode,reviewer", [("ask", "user"), ("auto_review", "auto_review")])
+async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool, mode: str, reviewer: str
+) -> None:
+    steps = _setup(tmp_path)
+    result = {
+        **_start_result(tmp_path, WORKSPACE),
+        "approvalPolicy": "on-request",
+        "approvalsReviewer": reviewer,
+    }
+    if resume:
+        steps.extend([_call(4, "thread/read"), _reply(4, {"thread": result["thread"]})])
+    index = 5 if resume else 4
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *steps,
+            _call(index, "thread/resume" if resume else "thread/start"),
+            _reply(index, result),
+            _call(index + 1, "mcpServerStatus/list"),
+            _reply(index + 1, {"data": [], "nextCursor": None}),
+            _call(index + 2, "turn/start"),
+            _reply(index + 2, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    saved: list[str] = []
+    driver = _worker(
+        tmp_path, mode=mode, thread_id=THREAD if resume else None, save_thread=saved.append
+    )
+    try:
+        assert (await driver.open()).mode == mode
+        await driver.send("Check this branch")
+        assert saved == ([] if resume else [THREAD])
+    finally:
+        await driver.close()
+    seen = spawner.children[0].process.replayer.seen
+    launch, inventory, turn = (frame["params"] for frame in seen[index : index + 3])
+    assert inventory["threadId"] == THREAD
+    assert launch["sandbox"] == "workspace-write"
+    assert turn["sandboxPolicy"] == WORKSPACE
+    for request in (launch, turn):
+        assert request["cwd"] == str(tmp_path)
+        assert request["approvalPolicy"] == "on-request"
+        assert request["approvalsReviewer"] == reviewer
+    guidance = launch["developerInstructions"]
+    assert "AGENTS.md" in guidance and "worktree" in guidance
+    assert "push" in guidance and "publish" in guidance
+    config = launch["config"]
+    assert "project_doc_max_bytes" not in config
+    assert config["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
+    assert config["sandbox_workspace_write"] == {
+        "writable_roots": [],
+        "network_access": False,
+        "exclude_tmpdir_env_var": True,
+        "exclude_slash_tmp": True,
+    }
+    assert config["mcp_servers"] == {}
+    for name in ("multi_agent", "multi_agent_v2", "skill_mcp_dependency_install"):
+        assert config["features"][name] is False
+
+
+@pytest.mark.parametrize(
+    "override,inventory",
+    [
+        ({"sandbox": {"type": "dangerFullAccess"}}, None),
+        ({"sandbox": {**WORKSPACE, "networkAccess": True}}, None),
+        ({"sandbox": {**WORKSPACE, "writableRoots": ["extra"]}}, None),
+        ({"thread": {"id": THREAD, "cwd": "other"}}, None),
+        ({"approvalPolicy": "never"}, None),
+        ({"approvalsReviewer": "auto_review"}, None),
+        ({}, {"data": [{"name": "inherited"}]}),
+        ({}, {"data": [], "nextCursor": "second"}),
+        ({}, {}),
+    ],
+)
+async def test_codex_worker_refuses_unconfirmed_permissions_or_mcp_on_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: Frame, inventory: Frame | None
+) -> None:
+    result = {**_start_result(tmp_path, WORKSPACE), "approvalPolicy": "on-request", **override}
+    steps = [
+        *_setup(tmp_path),
+        _call(4, "thread/read"),
+        _reply(4, {"thread": {"id": THREAD, "cwd": str(tmp_path)}}),
+        _call(5, "thread/resume"),
+        _reply(5, result),
+    ]
+    if inventory is not None:
+        steps.extend([_call(6, "mcpServerStatus/list"), _reply(6, inventory)])
+    spawner = _spawn(monkeypatch, steps, tmp_path)
+    driver = _worker(tmp_path, thread_id=THREAD)
+    with pytest.raises(StartError, match="permissions" if inventory is None else "MCP"):
+        await driver.open()
+    assert spawner.children[0].released
+
+
+@pytest.mark.parametrize("command", [False, True])
+@pytest.mark.parametrize("invalidated", [False, True])
+async def test_codex_worker_stopped_during_folder_check_reports_unsent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: bool, invalidated: bool
+) -> None:
+    manager, _ = setup(tmp_path, [])
+    binding = manager._state.store.create_codex_session(
+        SID, draft_scope(tmp_path), None, "2000-01-01", mode="ask"
+    )
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, {**_start_result(tmp_path, WORKSPACE), "approvalPolicy": "on-request"}),
+            _call(5, "mcpServerStatus/list"),
+            _reply(5, {"data": []}),
+            _call(6, "turn/start"),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+            _reply(6, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    checking, release = asyncio.Event(), asyncio.Event()
+
+    async def root(_sid: str) -> Path:
+        if actor.busy:
+            checking.set()
+            await asyncio.wait_for(release.wait(), HANG_GUARD_S)
+            if invalidated:
+                raise StartError("bad_request", "The worktree changed.")
+        return tmp_path
+
+    actor = manager.open_codex(
+        binding, root=root, home=tmp_path / "data" / "codex", mode="ask", worker=True
+    )
+    events = watch(actor)
+    try:
+        async with asyncio.TaskGroup() as group:
+            attempt = group.create_task(
+                actor.send_command(
+                    expected_generation=actor.generation,
+                    accept=AsyncMock(return_value="Stop before dispatch"),
+                    dispatch_intent=AsyncMock(),
+                )
+                if command
+                else actor.send("Stop before dispatch")
+            )
+            await asyncio.wait_for(checking.wait(), HANG_GUARD_S)
+            await actor.interrupt()
+            release.set()
+        assert [e["data"]["status"] for e in events if e["type"] == "turn.done"] == ["cancelled"]
+        assert "error" not in events.types
+        assert actor.live and not actor.busy and actor.codex_history_thread is None
+        frames = spawner.children[0].process.replayer.seen
+        assert all(frame.get("method") != "turn/start" for frame in frames)
+        if command:
+            assert attempt.result() == session.CommandDispatchResult("not_dispatched", "cancelled")
+        else:
+            assert attempt.result() is False
+        if invalidated:
+            # The next attempt must check the worktree again and surface the refusal.
+            assert await actor.send("Second message") is False
+            assert [e["data"]["message"] for e in events if e["type"] == "error"] == [
+                "The worktree changed."
+            ]
+            assert all(frame.get("method") != "turn/start" for frame in frames)
+            assert actor.codex_history_thread is None
+        else:
+            assert await actor.send("Second message")
+            assert actor.codex_history_thread == THREAD
+    finally:
+        release.set()
+        await actor.close()
+
+
+async def test_codex_worker_cannot_send_before_resume_checks_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = {**_start_result(tmp_path, WORKSPACE), "approvalPolicy": "on-request"}
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/read"),
+            _reply(4, {"thread": report["thread"]}),
+            _call(5, "thread/resume"),
+            _reply(5, report),
+            _call(6, "mcpServerStatus/list"),
+            _reply(6, {"data": [{"name": "inherited"}]}),
+        ],
+        tmp_path,
+    )
+    original = CodexRPC.call
+    checking, finish = asyncio.Event(), asyncio.Event()
+
+    async def call(rpc: CodexRPC, method: str, params: Frame | None = None) -> Frame:
+        if method == "turn/start":
+            pytest.fail("Worker turn started before MCP inventory was checked")
+        if method == "mcpServerStatus/list":
+            checking.set()
+            await finish.wait()
+        return await original(rpc, method, params)
+
+    monkeypatch.setattr(CodexRPC, "call", call)
+    driver = _worker(tmp_path, thread_id=THREAD)
+    opening = asyncio.create_task(driver.open())
+    try:
+        await asyncio.wait_for(checking.wait(), HANG_GUARD_S)
+        with pytest.raises(SendError) as error:
+            await driver.send("Too soon")
+        assert error.value.unsent
+    finally:
+        finish.set()
+        with pytest.raises(StartError, match="MCP"):
+            await asyncio.wait_for(opening, HANG_GUARD_S)
+
+
+@pytest.mark.parametrize("mode,expire", [("ask", False), ("auto_review", False), ("ask", True)])
+async def test_codex_worker_blocks_push_and_github_writes_before_showing_command_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expire: bool
+) -> None:
+    report = {
+        **_start_result(tmp_path, WORKSPACE),
+        "approvalPolicy": "on-request",
+        "approvalsReviewer": "user" if mode == "ask" else "auto_review",
+    }
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, report),
+            _call(5, "mcpServerStatus/list"),
+            _reply(5, {"data": []}),
+            _call(6, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _reply(6, {"turn": {"id": TURN}}),
+            _command_request(tmp_path, "push", command="git -C . push origin HEAD"),
+            expect({"id": "push", "result": {"decision": "decline"}}),
+            _command_request(tmp_path, "publish", command="gh pr create --fill"),
+            expect({"id": "publish", "result": {"decision": "decline"}}),
+            _command_request(tmp_path, "error", command="git status"),
+            expect({"id": "error", "result": {"decision": "decline"}}),
+            _command_request(tmp_path, "read", command="gh pr view 1"),
+            expect({"id": "read", "result": {"decision": "decline" if expire else "accept"}}),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        ],
+        tmp_path,
+    )
+    original = codex_driver.push_reason
+    threads: list[int] = []
+
+    def guard(command: str) -> str | None:
+        threads.append(threading.get_ident())
+        if command == "git status":
+            raise RuntimeError("Synthetic guard failure")
+        return original(command)
+
+    monkeypatch.setattr(codex_driver, "push_reason", guard)
+    if expire:
+        monkeypatch.setattr(codex_driver, "_WORKER_GUARD_DEADLINE_S", 0)
+    cards: list[PermissionRequested] = []
+    done = asyncio.Event()
+
+    def emit(event: Event) -> None:
+        if isinstance(event, PermissionRequested):
+            cards.append(event)
+            assert driver.respond(event.tool_use_id, PermissionAnswer(allow=True))
+        if isinstance(event, TurnDone):
+            done.set()
+
+    driver = _worker(tmp_path, mode=mode, emit=emit)
+    try:
+        await driver.open()
+        await driver.send("Check the PR")
+        await asyncio.wait_for(done.wait(), HANG_GUARD_S)
+        if expire:
+            assert not cards
+        else:
+            assert [c.host_command for c in cards] == ["gh pr view 1"]
+            assert len(threads) == 4 and threading.get_ident() not in threads
+        assert not driver.pending()
+    finally:
+        await driver.close()
 
 
 def test_reviewed_edits_are_bounded_by_native_roots_on_every_platform(tmp_path: Path) -> None:

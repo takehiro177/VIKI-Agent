@@ -105,6 +105,7 @@ _FIX_BY_CODE = {
         "Run it again in a moment; if VIKI Agent has no vault open, ask the owner to open one "
         "and restart the app."
     ),
+    "codex_unavailable": "Tell the owner to check Codex in Settings › Providers.",
     "workers_off": "Tell the owner that Worker chats are off. Don't run it again.",
     "workers_held": "Tell the owner that workers are held. Don't run it again.",
     "worker_mode_changed": "Tell the owner the Worker chats mode changed. Don't run it again.",

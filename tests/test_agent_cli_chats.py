@@ -93,6 +93,7 @@ def test_a_refusal_exits_1_and_prints_its_fix(
 
 
 WORKER_FIXES = [
+    ("codex_unavailable", "Settings › Providers"),
     ("workers_off", "Tell the owner"),
     ("workers_held", "Tell the owner"),
     ("worker_mode_changed", "Tell the owner"),

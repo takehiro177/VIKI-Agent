@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Worker chats.** Choose Claude Code or Codex for new workers in Settings › Chat › Worker chats.
 - **Chat skills.** Type `/` to choose a skill before your first message in Claude Code, Codex or a local LLM chat.
 - **Weekly review.** Run `/weekly` with the updated starter skill to check for starter changes before deciding what to update.
 - **Opening VIKI Agent.** White tiles move across the window while VIKI Agent loads. With reduced motion on, the logo stays still.
