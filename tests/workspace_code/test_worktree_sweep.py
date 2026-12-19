@@ -250,7 +250,7 @@ async def test_a_gone_folder_removes_missing(tmp_path: Path) -> None:
 async def test_a_folder_moved_by_hand_keeps_its_registration_inside_the_idle_window(
     tmp_path: Path,
 ) -> None:
-    """RV2-R2: the owner moved the folder in Explorer; Git's record of it (index, HEAD, reflog)
+    """The owner moved the folder in Explorer; Git's record of it (index, HEAD, reflog)
     stays for the idle window, so `git worktree repair` can still reconnect it."""
     rig = _rig(tmp_path, now=lambda: datetime.now(UTC) + timedelta(hours=23))
     worktree = await rig.create()
@@ -964,7 +964,7 @@ async def test_a_folder_deleted_by_hand_is_unregistered_and_its_branch_stays(
 
 @needs_git
 async def test_a_swept_gone_home_tree_keeps_its_scratch_folder(tmp_path: Path) -> None:
-    """RV2-R2: the sweep only unregisters a gone work-home tree; its scratch notes stay."""
+    """The sweep only unregisters a gone work-home tree; its scratch notes stay."""
     from tests.workspace_code.test_worktree_home_cleanup import _home  # imports this module
 
     home = _home(tmp_path, now=_past_the_window)
@@ -985,7 +985,7 @@ async def test_a_swept_gone_home_tree_keeps_its_scratch_folder(tmp_path: Path) -
 async def test_a_folder_replaced_by_another_repository_is_not_renamed_aside(
     tmp_path: Path,
 ) -> None:
-    """RV2-R1, the sweep's path: the folder was deleted by hand and a clone of the repository
+    """The sweep's path: the folder was deleted by hand and a clone of the repository
     made at its path, on the row's branch; Git still lists the path for the first repository.
     The clone's own `.git` does not point back at that admin folder, so nothing is deleted."""
     rig = _rig(tmp_path)

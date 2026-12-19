@@ -425,7 +425,7 @@ def test_a_planted_git_pointer_starts_no_program(tmp_path: Path) -> None:
 def test_a_folder_holding_another_repository_reads_unreadable_with_no_action(
     tmp_path: Path,
 ) -> None:
-    """RV2-R1: the tree's folder was deleted by hand and another repository made at its path;
+    """The tree's folder was deleted by hand and another repository made at its path;
     Git still lists the path, but the folder's `.git` does not point back at its admin folder."""
     rig = _rig(tmp_path)
     tree = _tree(rig, "replaced")

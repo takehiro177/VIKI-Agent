@@ -241,7 +241,7 @@ def test_a_gone_folder_removes_missing() -> None:
     ids=["auto-24h", "named-72h"],
 )
 def test_a_gone_folder_inside_its_idle_window_keeps_recent(branch: str, idle: timedelta) -> None:
-    """RV2-R2: a folder moved or renamed by hand keeps its registration (and so `git worktree
+    """A folder moved or renamed by hand keeps its registration (and so `git worktree
     repair`) for the idle window its row would need for a removal."""
     d = _decide(row_branch=branch, present=False, facts=None, changed=NOW - idle)
     assert (d.action, d.reason) == ("keep", "recent")

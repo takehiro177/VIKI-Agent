@@ -630,7 +630,7 @@ async def test_a_foreign_git_pointer_runs_nothing_during_a_removal(tmp_path: Pat
 async def test_a_folder_holding_another_repository_at_a_listed_path_is_kept(
     tmp_path: Path,
 ) -> None:
-    """RV2-R1: the owner deleted the worktree's folder by hand and made another repository at
+    """The owner deleted the worktree's folder by hand and made another repository at
     the same path, which Git still lists for the first one. Its `.git` and history stay."""
     case = _case(tmp_path)
     tree = case.tree()

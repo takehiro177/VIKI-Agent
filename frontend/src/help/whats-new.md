@@ -26,7 +26,7 @@
 - **Switch agents.** Continue a conversation in the same trusted projects and worktrees. You can change agents while drafting your first message.
 - **Follow up while Codex works.** Use Steer to send another instruction. If Codex cannot take it, the text stays in the message box.
 - **Connectors.** Search Codex skills by name and description, see their source and check which servers have connected.
-- **Worktree cleanup.** A worktree whose folder you deleted leaves the list after a day, or three for a branch you named, and its scratch folder stays. Cleanup leaves a folder alone when it is no longer that worktree.
+- **Worktree cleanup.** A worktree whose folder you deleted leaves the list a day after its last change, or three days for a branch you named, and its scratch folder stays. Cleanup leaves a folder alone when it is no longer that worktree.
 
 ## VIKI Agent 0.2.0
 
