@@ -27,7 +27,8 @@ agent from a fixed list (Scope).
 - **The requester**: the person who runs the session and asks for the work. Unless a rule names a
   maintainer, a go, word or approval it requires is theirs.
 - **A maintainer**: whoever keeps this repository's rules and releases it: today the Project
-  Owner. A pull request merges on proof, not on a maintainer's review (Repository rules).
+  Owner. A pull request from the Project Owner's own sessions merges on proof, not on a
+  maintainer's review (Repository rules).
 - **The user**: whoever uses VIKI Agent.
 
 ## Scope
@@ -558,12 +559,14 @@ route or control only once it is implemented and tested. The read and wire contr
 - No person reviews or merges a pull request from the Project Owner's own sessions. The session
   that built it merges it, once two things hold for its exact head commit: a fresh session, one
   that wrote none of the change and was started without the builder's conversation, has returned
-  PASS on that commit; and the checks this file requires for the change have run on that commit,
-  with their exit codes in the pull request. The merge is
-  `gh pr merge <n> --squash --match-head-commit <full sha>`. Never `--admin`, never a force push,
-  and a new commit needs a new verdict. Two kinds of pull request still need the Project Owner's
-  word: a release (CONTRIBUTING.md, "Release a version"), and one from anyone else, after the
-  acceptance CONTRIBUTING.md asks for. The Project Owner may always merge by hand.
+  PASS on that commit; and the checks this file requires for the change have run on that commit.
+  The pull request records the verdict, the commit it covers and each check's exit code. The
+  checks start on a head that holds main's tip of that moment; if main then gains a commit that
+  touches a file the change touches, merge main in and prove the new commit. The merge is
+  `gh pr merge <n> --squash --match-head-commit <full sha>`. Never `--admin`, never a force push.
+  A new commit needs both again. Two kinds of pull request still need the Project Owner's word: a
+  release (CONTRIBUTING.md, "Release a version"), and one from anyone else, after the acceptance
+  CONTRIBUTING.md asks for. The Project Owner may always merge by hand.
 - `.agents/`, `.claude/`, `docs/decisions/` (the ADRs) and the documentation media sources
   (`docs/assets/motion/`, the video manifest and provenance) are git-ignored and stay on the
   maintainer's disk; never force-add them. An `ADR-n` citation names one of those decision
@@ -592,18 +595,21 @@ route or control only once it is implemented and tested. The read and wire contr
   run). For a change whose every path lies under `frontend/` or `docs/` or is a `.md` file in the
   repo root, the Windows check may be `scripts/check.py --since origin/main`, which skips ruff and
   pyright and runs only the Python tests that can see window files; the Linux check never takes
-  `--since` and runs everything. A change to documentation and rule text alone (`docs/`, the root
-  `.md` files, `.github/CODEOWNERS` and the `.md` files under `.github/`) needs only the
-  documentation tests (`tests/test_doc_style.py`, `tests/test_doc_policy.py`,
-  `tests/test_fixtures_clean.py`) and, when a page under `docs/` changed, the manual build with no
-  diff left: no Linux run (the Project Owner's decision, 2026-12-17). A test that fails and then
-  passes when rerun alone is reported
+  `--since` and runs everything. By the Project Owner's decision of 2026-12-17, a change to
+  documentation alone needs fewer checks and no Linux run. Documentation here is `docs/`, the root
+  `.md` files, `.github/CODEOWNERS` and the `.md` files under `.github/`. Its checks are
+  `scripts/check.py --py --since origin/main`, which runs every Python check when a changed path
+  lies outside its window, as `.github/` does, and, when a file under `docs/` or the root
+  `README.md` changed, `npm --prefix frontend run test:docs` and
+  `npm --prefix frontend run check:docs`. That selection misses a test that reads only a root
+  `.md` file other than the README (the script's docstring): run such a test by name. A test that
+  fails and then passes when rerun alone is reported
   as flaky and does not fail the check: the Linux check reruns every suite's failures, and
   `scripts/check.py` reruns the stages its docstring names and prints `FLAKY: <ids>`. Add
   `--suite package` or `--suite compile` for an installer or compile change. No suite runs on
   macOS. A code change under `desktop/` is covered per pull request by the Linux check's `desktop`
   suite. The run of `npm --prefix desktop run e2e` on Windows by hand, with VIKI Agent closed,
-  belongs to the release gate, before a tag.
+  belongs to a release (CONTRIBUTING.md, "Release a version", step 4).
   Never push a `*-ci` branch.
 
 ## Where things are

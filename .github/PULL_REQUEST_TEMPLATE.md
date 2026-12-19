@@ -17,8 +17,10 @@ the operating system, and any failures or checks you could not run.
   flaky.
 - Linux: `scripts/linux_check.py` in Docker, with `--suite package` or `--suite compile` for
   installer or compilation changes.
-- Changes under `desktop/`: the Linux check's `desktop` suite. The Windows desktop e2e runs at the
-  release gate.
+- Changes under `desktop/`: the Linux check's `desktop` suite. The Windows desktop e2e runs before
+  a release (CONTRIBUTING.md, "Release a version").
+- Documentation alone: the checks `AGENTS.md`, "Repository rules", names for it, in place of the
+  Windows and Linux lines above.
 - From the Project Owner's own sessions: the head commit that was reviewed, the fresh session's
   verdict on it, and each check's exit code on that commit.
 
