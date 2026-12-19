@@ -205,6 +205,16 @@ test("still running after its own turn ends, the row reads Running in background
   );
 });
 
+test("a background agent keeps recent calls between tools until the agent itself finishes", () => {
+  const block = routingBlock({ tools: ["a", "b", "c", "d"].map(toolRow) });
+  const { container, rerender } = render(<RoutingRow block={block} background />);
+  expect(container.querySelectorAll(".tool-row")).toHaveLength(3);
+  expect(container.querySelector(".tool-more")?.textContent).toBe("+1 more");
+  rerender(<RoutingRow block={{ ...block, status: "completed" }} />);
+  expect(container.querySelectorAll(".tool-row")).toHaveLength(0);
+  expect(container.querySelector(".tool-more")?.textContent).toBe("+4 more");
+});
+
 test("a finished row reads Done with the CLI's tool count, tokens and time", () => {
   const block = routingBlock({
     status: "completed",
@@ -367,6 +377,9 @@ test("a folded tool group exposes its call and error counts before revealing row
   expect(container.querySelectorAll(".tool-row")).toHaveLength(0);
   expect(container.querySelector(".tool-group-summary")?.textContent).toContain("5 tool calls");
   expect(container.querySelector(".tool-error-count")?.textContent).toBe("1 error");
+  expect(container.querySelector(".tool-group-summary > .tool-more")).toBe(
+    getByRole("button", { name: "Show 5 more tool calls" }),
+  );
   expect(container.querySelector(".tool-more")?.textContent).toBe("+5 more");
   fireEvent.click(getByRole("button", { name: "Show 5 more tool calls" }));
   expect(container.querySelectorAll(".tool-row")).toHaveLength(5);
@@ -405,6 +418,71 @@ test("tool preview controls keep their target when earlier folded rows are revea
   fireEvent.click(row);
   expect(container.querySelector(".tool-preview")).toBeNull();
   expect(row.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("inspecting a running command does not expand unrelated calls", () => {
+  const block: ToolBlock = {
+    kind: "tools",
+    id: "group",
+    rows: [
+      ...["a", "b", "c", "d"].map(toolRow),
+      {
+        ...toolRow("e"),
+        row: { head: "echo", rest: "test", tail: "" },
+        done: false,
+        command: "echo test",
+      },
+    ],
+  };
+  const { container, getByRole } = render(<ToolRows block={block} />);
+  fireEvent.click(getByRole("button", { name: "echo test" }));
+  expect(container.querySelector(".tool-command")?.textContent).toBe("echo test");
+  expect(container.querySelector(".tool-more")?.textContent).toBe("+2 more");
+});
+
+test("a focused result that rolls out of the recent rows hands focus to the disclosure", () => {
+  const rows = ["a", "b", "c"].map(toolRow);
+  const block: ToolBlock = { kind: "tools", id: "group", rows };
+  const { container, rerender, getByRole } = render(<ToolRows block={block} running />);
+  const first = container.querySelector("button.tool-row") as HTMLButtonElement;
+  first.focus();
+  rerender(<ToolRows block={{ ...block, rows: [...rows, toolRow("d")] }} running />);
+  expect(document.activeElement).toBe(getByRole("button", { name: "Show 1 more tool call" }));
+});
+
+test("an open result stays in order as it leaves the recent rows and the group folds", () => {
+  const read = (id: string, done = true) => ({
+    ...toolRow(id),
+    row: { head: "Read", rest: id, tail: "" },
+    preview: id,
+    done,
+  });
+  const block: ToolBlock = {
+    kind: "tools",
+    id: "group",
+    rows: [read("a"), read("b"), read("c"), read("d", false)],
+  };
+  const { container, rerender, getByRole } = render(<ToolRows block={block} />);
+  const toggle = getByRole("button", { name: /Read\s*b/ });
+  fireEvent.click(toggle);
+  const preview = container.querySelector(".tool-preview");
+  const visible = () =>
+    Array.from(container.querySelectorAll(".tool-rest"), (el) => el.textContent);
+  const rows = ["a", "b", "c", "d", "e"].map((id) => read(id));
+  rerender(<ToolRows block={{ ...block, rows: [...rows, read("f", false)] }} />);
+  expect(visible()).toEqual(["b", "d", "e", "f"]);
+  expect(container.querySelector(".tool-preview")).toBe(preview);
+  expect(container.querySelector(".tool-more")?.textContent).toBe("+2 more");
+  rerender(<ToolRows block={{ ...block, rows: [...rows, read("f")] }} />);
+  expect(visible()).toEqual(["b"]);
+  expect(container.querySelector(".tool-preview")).toBe(preview);
+  expect(toggle.getAttribute("aria-controls")).toBe(preview?.id);
+  expect(container.querySelector(".tool-more")?.textContent).toBe("+5 more");
+  toggle.focus();
+  fireEvent.click(toggle);
+  expect(document.activeElement).toBe(getByRole("button", { name: "Show 6 more tool calls" }));
+  expect(visible()).toEqual([]);
+  expect(container.querySelector(".tool-more")?.textContent).toBe("+6 more");
 });
 
 test("separate tool groups give repeated provider row IDs separate disclosure targets", () => {

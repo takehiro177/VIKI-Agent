@@ -1,5 +1,5 @@
 /** Shows sources used by a finished reply and offers a draft hand-off for saving it. The caller determines where the draft opens and supplies the current sources. */
-import { type ReactElement, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, type ReactElement, useEffect, useId, useMemo, useRef, useState } from "react";
 import { turnSources } from "../../state/sources";
 import type { Turn } from "../../state/view";
 import { SourceChip } from "./SourceChip";
@@ -17,7 +17,10 @@ const MAX_CHIPS = 8;
 const NO_ROOM_MESSAGE = "No room for another draft in this window. Close a draft, then try again.";
 const UNAVAILABLE_MESSAGE = "Couldn't prepare a note from this reply.";
 
-export function SourcesStrip({ turn, sessionId }: SourcesStripProps): ReactElement | null {
+export const SourcesStrip = memo(function SourcesStrip({
+  turn,
+  sessionId,
+}: SourcesStripProps): ReactElement | null {
   const env = useSourcesEnv();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -25,7 +28,12 @@ export function SourcesStrip({ turn, sessionId }: SourcesStripProps): ReactEleme
   const sourcesId = useId();
   const mounted = useRef(true);
   const vault = env ? env.inVault(sessionId) : false;
-  const sources = useMemo(() => turnSources(turn, vault), [turn, vault]);
+  // The strip is hidden until the turn settles. Walking every previous tool on
+  // each streamed delta would get more expensive as the same turn grows.
+  const sources = useMemo(
+    () => (turn.status === "running" ? [] : turnSources(turn, vault)),
+    [turn, vault],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a different reply resets this local disclosure, even though the effect does not read its identity.
   useEffect(() => {
@@ -123,4 +131,4 @@ export function SourcesStrip({ turn, sessionId }: SourcesStripProps): ReactEleme
       ) : null}
     </div>
   );
-}
+});

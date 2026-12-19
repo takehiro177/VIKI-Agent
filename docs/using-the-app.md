@@ -239,7 +239,10 @@ The tile orb above the message box shows the chat's observed activity, with a st
 - **Reduced motion:** keeps the indicators still when your computer's setting asks for it, or when
   **Reduce** is chosen in **Settings › Appearance and Accessibility › Animations**.
 
-Collapsed tool groups show their tool and error counts. Expand them to read individual results.
+During a reply, each tool group keeps its last three calls visible between steps. Select
+**+N more** to see earlier calls. Select a call to inspect its result. Open results stay
+visible as new calls arrive. When the reply finishes, long groups fold to show the call and
+error counts unless you expanded them.
 
 In the chat log:
 
