@@ -738,32 +738,57 @@ test("Chat separates each agent's settings from the shared choice, accounts and 
   expect(screen.getByLabelText("Dictation language").closest(".provider-pair")).toBeNull();
 });
 
-test("Worker chats has its own Claude Code card and saves only the worker mode", async () => {
+test("Worker chats has a shared card and saves the worker agent and permissions separately", async () => {
   const settings = settingsFixture();
   const { patch } = renderPage("chat", {
     settings: {
       ...settings,
       keys: {
         ...settings.keys,
+        "chat.worker_agent": {
+          scope: "app",
+          applies: "next_session",
+          kind: "enum",
+          allowed: ["claude", "codex"],
+          default: "claude",
+          personal: false,
+        },
         "chat.worker_mode": {
           scope: "app",
           applies: "now",
           kind: "enum",
-          allowed: ["off", "ask", "auto"],
+          allowed: ["ask", "auto", "off"],
           default: "off",
           personal: false,
         },
       },
-      effective: { ...settings.effective, "chat.worker_mode": "off" },
+      effective: {
+        ...settings.effective,
+        "chat.worker_agent": "claude",
+        "chat.worker_mode": "off",
+      },
     },
   });
-  const select = screen.getByRole("combobox", { name: "Worker chats" });
-  const card = select.closest(".settings-card");
-  expect(card?.querySelector('h3 img[src$="/claude.svg"]')).toBeTruthy();
-  expect(card).toBe(screen.getByRole("region", { name: "Claude Code worker chats" }));
-  expect(card?.closest(".provider-pair")).toBeNull();
-  await act(async () => fireEvent.change(select, { target: { value: "ask" } }));
-  expect(patch).toHaveBeenCalledExactlyOnceWith({ "chat.worker_mode": "ask" });
+  const card = screen.getByRole("region", { name: "Worker chats" });
+  expect(card.querySelector("h3 img")).toBeNull();
+  expect(card.closest(".provider-pair")).toBeNull();
+  const agent = within(card).getByRole<HTMLSelectElement>("combobox", {
+    name: "Worker agent",
+    description: /new worker chats.*keep their agent/i,
+  });
+  expect(agent.value).toBe("claude");
+  expect([...agent.options].map((option) => option.text)).toEqual(["Claude Code", "Codex"]);
+  const mode = within(card).getByRole<HTMLSelectElement>("combobox", {
+    name: "Worker permissions",
+    description: /Codex.*local edits.*approval requests/i,
+  });
+  expect(mode.value).toBe("off");
+  expect([...mode.options].map((option) => option.text)).toEqual(["Ask", "Auto", "Off"]);
+  await act(async () => fireEvent.change(agent, { target: { value: "codex" } }));
+  expect(patch).toHaveBeenCalledExactlyOnceWith({ "chat.worker_agent": "codex" });
+  await act(async () => fireEvent.change(mode, { target: { value: "ask" } }));
+  expect(patch).toHaveBeenNthCalledWith(2, { "chat.worker_mode": "ask" });
+  expect(patch).toHaveBeenCalledTimes(2);
 });
 
 test("Chat saves the default agent and clears stale effort when switching Codex models", async () => {

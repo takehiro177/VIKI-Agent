@@ -289,6 +289,7 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
     ...(sameGeneration && before.provider
       ? {
           provider: before.provider,
+          codexWorker: before.codexWorker === true,
           codexModel: before.codexModel ?? null,
           codexEffort: before.codexEffort ?? null,
         }

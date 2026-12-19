@@ -138,6 +138,7 @@ export class AppStore {
         ...(message.data.provider ? { provider: message.data.provider } : {}),
         ...(message.data.provider === "codex"
           ? {
+              codexWorker: message.data.worker === true,
               codexModel: typeof message.data.model === "string" ? message.data.model : null,
               codexEffort: typeof message.data.effort === "string" ? message.data.effort : null,
             }

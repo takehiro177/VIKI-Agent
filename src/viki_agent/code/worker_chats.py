@@ -5,15 +5,16 @@ The caller is the session id of a chat holding the agent CLI key (`AgentGrant.se
 service derives the rest. `start` refuses, in this order: a caller that is a worker (any
 `worker_chats` row names it, ended or not) or a profile session (`SessionStore.session_origin`)
 `not_allowed`; Settings › Chat › Worker chats (`chat.worker_mode`) off, unreadable or read-only
-`workers_off`; the bound hold (`bind_hold`: Stop all, the plan pause) holding starts, or unbound,
+`workers_off`; a selected Codex agent without server support `codex_unavailable`;
+the bound hold (`bind_hold`: Stop all, the plan pause) holding starts, or unbound,
 or failing `workers_held`; a tree that is missing, not of origin `cli` or owned by another chat
 `not_your_worktree`; not `ready` `worktree_not_ready`; an active workspace that is not a persistent
 vault `vault_unavailable`; a message that is no turn `invalid_input`. Then, under one asyncio lock:
 `MAX_LIVE_WORKERS` open rows with an actor held, across every chat, `workers_full`; in one `BEGIN
 IMMEDIATE` write, a row for the tree `worktree_taken` and `MAX_WORKERS_PER_CHAT` rows of the caller
 `workers_used_up`, else the row is inserted; then the root (`SessionRoots.prepare`, whose codes pass
-through), the mode (ask: `manual`, auto: `auto`) and `manager.create` without a CLI key. A failure
-before `create` deletes the row; from `create` on, a row is never deleted, only ended (`'failed'`
+through), the worker's agent and mode, and creation without a CLI key. A failure before
+creation deletes the row; from creation on, a row is never deleted, only ended (`'failed'`
 for a chat that never got its first message), so every later spawn of that session stays guarded.
 The lock is released before the first message is sent.
 
@@ -39,7 +40,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,7 +53,7 @@ from viki_agent.drivers.base import StartError
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 from viki_agent.session import WorkerLaunch, now_iso
 from viki_agent.state import Prefs
-from viki_agent.storage import SessionStore, StateError
+from viki_agent.storage import CodexSessionRow, SessionStore, StateError
 from viki_agent.turn_input import TurnInput, TurnInputError
 from viki_agent.vaults.vault import BOT_MEMORY_FOLDER
 
@@ -73,6 +74,7 @@ MSG_WORKER_UNREADABLE = (
     "Check the worktree in Projects, then send again."
 )
 _MODES = {"ask": "manual", "auto": "auto"}
+_CODEX_MODES = {"ask": "ask", "auto": "auto_review"}
 _COLUMNS = "session_id,parent_session,worktree_id,vault_id,created_at,ended_at,ended_by"
 
 
@@ -113,6 +115,15 @@ class WorkerSession(Protocol):
     def waiting(self) -> bool: ...
     async def send(self, text: str) -> bool | None: ...
     async def interrupt(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class CodexWorkers:
+    """The window's existing Codex account and scoped session factory."""
+
+    scope: str
+    ready: Callable[[], Awaitable[bool]]
+    attach: Callable[[CodexSessionRow], WorkerSession]
 
 
 class WorkerHost(Protocol):
@@ -165,10 +176,20 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def worker_row(store: SessionStore, session_id: str) -> WorkerChatRow | None:
+    """Also used when attaching a chat from the window, including after a stop."""
+    with store._connection() as connection:
+        found = connection.execute(
+            f"SELECT {_COLUMNS} FROM worker_chats WHERE session_id=?", (session_id,)
+        ).fetchone()
+    return None if found is None else WorkerChatRow(*found)
+
+
 class WorkerChats:
     """Worker chats over the store's `worker_chats` table. `start`, `send` and the stops run on
-    the event loop and reach the store in worker threads; `row`, `rows`, `running` and
-    `started_since` read it on the caller's thread; `spawn_guard` blocks (call it in a thread).
+    the event loop and reach the store in worker threads except for actor attachment.
+    `row`, `rows`, `running` and `started_since` read it on the caller's thread.
+    `spawn_guard` blocks (call it in a thread).
     `exists(session_id)` says whether a transcript exists (`catalog.exists`), asked in a worker
     thread; `now` stamps rows; `claude_homes` (`bot_fence.claude_code_homes`) go into every
     worker's fence and guard."""
@@ -185,6 +206,7 @@ class WorkerChats:
         data_dir: Path,
         *,
         exists: Callable[[str], bool],
+        codex: CodexWorkers | None = None,
         now: Callable[[], str] = now_iso,
         claude_homes: tuple[Path, ...] = (),
     ) -> None:
@@ -197,6 +219,7 @@ class WorkerChats:
         self._settings = settings
         self._data_dir = data_dir
         self._exists = exists
+        self._codex = codex
         self._now = now
         self._claude_homes = claude_homes
         self._lock = asyncio.Lock()
@@ -218,9 +241,10 @@ class WorkerChats:
         admitted = self._stop_count()
         if await self._read(self._not_allowed, caller):
             raise WorkerError("not_allowed")
-        mode = await self._mode()
-        if mode is None:
-            raise WorkerError("workers_off")
+        agent, choice = await self._start_settings()
+        codex = self._codex if agent == "codex" else None
+        if agent == "codex" and codex is None:
+            raise WorkerError("codex_unavailable")
         if await asyncio.to_thread(self._holds):
             raise WorkerError("workers_held")
         tree = await self._read(self._worktrees.view, worktree_id)
@@ -231,18 +255,28 @@ class WorkerChats:
         vault_id = await asyncio.to_thread(self._vault_id)
         text = WORKER_PREFACE + _turn(message)
         _turn(text)
+        # A failed start after binding still owns its tree. Check the account before
+        # claiming it, without holding up other workers while the native probe runs.
+        if codex is not None and not await codex.ready():
+            raise WorkerError("codex_unavailable")
         async with self._lock:
             if await self._live() >= MAX_LIVE_WORKERS:
                 raise WorkerError("workers_full")
+            # Both account preflight and the wait for another worker can outlast a change.
+            await self._recheck_start(agent, choice, admitted)
             session_id = str(uuid.uuid4())
             await self._read(self._claim, caller, session_id, worktree_id, vault_id)
             try:
                 await self._roots.prepare(session_id, tree.workspace_id, worktree_id)
-                await asyncio.to_thread(
-                    lambda: self._state.remember(session_id, new_session=True, mode=mode)
-                )
+                await self._recheck_start(agent, choice, admitted)
+                if codex is None:
+                    await asyncio.to_thread(
+                        self._state.remember, session_id, new_session=True, mode=_MODES[choice]
+                    )
             except Exception as exc:
                 await self._forget(session_id)
+                if isinstance(exc, WorkerError):
+                    raise
                 if isinstance(exc, RootError):
                     raise WorkerError(exc.code) from None
                 log.warning("worker chat not prepared: %s", type(exc).__name__)
@@ -251,7 +285,16 @@ class WorkerChats:
                 self._forget_now(session_id)
                 raise
             try:
-                session = self._manager.create(session_id, agent_cli=False)
+                if codex is None:
+                    session = self._manager.create(session_id, agent_cli=False)
+                else:
+                    # Bind after root preparation. Once the binding can commit, keep the worker
+                    # guard even if attachment fails. As for window chats, bind and attach
+                    # without yielding or inheriting ordinary Codex Full access.
+                    binding = self._store.create_codex_session(
+                        session_id, codex.scope, None, self._now(), mode=_CODEX_MODES[choice]
+                    )
+                    session = codex.attach(binding)
             except Exception as exc:
                 log.warning("worker chat not created: %s", type(exc).__name__)
                 await self._fail(session_id)
@@ -276,15 +319,30 @@ class WorkerChats:
         if row is None or row.parent_session != caller:
             raise WorkerError("unknown_chat")
         self._refuse_ended(row)
-        settings = await self._read_settings()
-        if settings is None or _MODES.get(str(settings.effective["chat.worker_mode"])) is None:
-            raise WorkerError("workers_off")
-        if await asyncio.to_thread(self._holds):
-            raise WorkerError("workers_held")
+        settings = await self._send_settings()
         text = _turn(message)
-        prefs = await self._read(self._state.prefs, session_id)
-        if prefs.mode == "auto" and not _auto_allowed(settings):
-            raise WorkerError("worker_mode_changed")
+        binding = await self._read(self._store.codex_session, session_id)
+        if binding is not None:
+            if self._codex is None or binding["scope"] != self._codex.scope:
+                raise WorkerError("codex_unavailable")
+            if not binding["thread_id"]:
+                raise WorkerError("chat_missing")
+            # AppState.prefs normalizes unknown modes against Claude defaults.
+            stored = await self._read(self._store.get, session_id)
+            if stored is None:
+                raise WorkerError("worker_mode_changed")
+            mode = stored["mode"]
+        else:
+            mode = (await self._read(self._state.prefs, session_id)).mode
+
+        def check_mode(current: EffectiveSettings) -> None:
+            if binding is not None:
+                if not _codex_allowed(mode, current):
+                    raise WorkerError("worker_mode_changed")
+            elif mode == "auto" and not _auto_allowed(current):
+                raise WorkerError("worker_mode_changed")
+
+        check_mode(settings)
         session = self._manager.get(session_id)
         if session is not None and session.busy:
             raise WorkerError("chat_busy")
@@ -299,11 +357,21 @@ class WorkerChats:
                     self._refuse_ended(current)  # a stop or an end while the lock was waited for
                     if await self._live() >= MAX_LIVE_WORKERS:
                         raise WorkerError("workers_full")
-                    if not await asyncio.to_thread(self._exists, session_id):
+                    if binding is None and not await asyncio.to_thread(self._exists, session_id):
                         raise WorkerError("chat_missing")
+                    check_mode(await self._send_settings())
                     self._refuse_ended(current)  # a stop that landed during the awaits above
-                    session = self._manager.open(session_id, profile=False, agent_cli=False)
+                    if binding is None:
+                        session = self._manager.open(session_id, profile=False, agent_cli=False)
+                    else:
+                        assert self._codex is not None
+                        try:
+                            session = self._codex.attach(binding)
+                        except Exception:
+                            raise WorkerError("codex_unavailable") from None
                     reopened = True
+        if not reopened:
+            check_mode(await self._send_settings())
         if not self._still_admitted(admitted, session_id):
             if self._ending.get(session_id) == "chat":  # `stop` ends the row itself
                 if reopened:
@@ -457,11 +525,7 @@ class WorkerChats:
             raise WorkerError("unavailable") from None
 
     def _row(self, session_id: str) -> WorkerChatRow | None:
-        with self._store._connection() as connection:
-            found = connection.execute(
-                f"SELECT {_COLUMNS} FROM worker_chats WHERE session_id=?", (session_id,)
-            ).fetchone()
-        return None if found is None else WorkerChatRow(*found)
+        return worker_row(self._store, session_id)
 
     def _select(self, where: str, params: tuple[object, ...] = ()) -> list[WorkerChatRow]:
         with self._store._connection() as connection:
@@ -474,8 +538,12 @@ class WorkerChats:
         return self._select("WHERE ended_at IS NULL ORDER BY created_at,session_id")
 
     def _not_allowed(self, caller: str) -> bool:
-        """The caller is a worker (any row names it) or a profile session."""
-        return self._row(caller) is not None or self._store.session_origin(caller) == "profile"
+        """Only ordinary Claude Code chats can hold the parent CLI grant."""
+        return (
+            self._row(caller) is not None
+            or self._store.session_origin(caller) == "profile"
+            or self._store.codex_session(caller) is not None
+        )
 
     def _claim(self, caller: str, session_id: str, worktree_id: str, vault_id: str) -> None:
         """In one write: the tree has no worker and the caller fewer than the total, then the
@@ -578,10 +646,58 @@ class WorkerChats:
     async def _read_settings(self) -> EffectiveSettings | None:
         return await asyncio.to_thread(self._settings_or_none)
 
-    async def _mode(self) -> str | None:
-        """The worker mode Settings › Chat › Worker chats gives, None when off or unreadable."""
+    async def _start_settings(self) -> tuple[str, str]:
         settings = await self._read_settings()
-        return None if settings is None else _MODES.get(str(settings.effective["chat.worker_mode"]))
+        if settings is None:
+            raise WorkerError("workers_off")
+        agent = settings.effective.get("chat.worker_agent", "claude")
+        choice = str(settings.effective["chat.worker_mode"])
+        # Invalid saved enums normally fall back to the default. Do not silently send work
+        # to a different provider. An absent key is a legacy Claude Code preference.
+        raw = settings.document.values or {}
+        if (
+            choice not in _MODES
+            or agent not in ("claude", "codex")
+            or raw.get("chat.worker_agent", agent) != agent
+        ):
+            raise WorkerError("workers_off")
+        return str(agent), choice
+
+    async def _recheck_start(self, agent: str, choice: str, admitted: int | None) -> None:
+        if await self._start_settings() != (agent, choice):
+            raise WorkerError("worker_mode_changed")
+        if await asyncio.to_thread(self._holds) or (
+            agent == "codex" and self._stop_count() != admitted
+        ):
+            raise WorkerError("workers_held")
+
+    async def _send_settings(self) -> EffectiveSettings:
+        # Follow-ups keep the bound agent, even when the default has since changed.
+        settings = await self._read_settings()
+        if settings is None or str(settings.effective["chat.worker_mode"]) not in _MODES:
+            raise WorkerError("workers_off")
+        if await asyncio.to_thread(self._holds):
+            raise WorkerError("workers_held")
+        return settings
+
+    def check_codex(self, worker: WorkerChatRow, mode: str) -> None:
+        """Recheck the worker on native launch, turn and approval, even on a window reopen."""
+        current = self._row(worker.session_id)
+        detail = self._store.worktree_details([worker.worktree_id]).get(worker.worktree_id)
+        if (
+            current is None
+            or current.worktree_id != worker.worktree_id
+            or current.parent_session != worker.parent_session
+            or current.vault_id != worker.vault_id
+            or not detail
+            or detail["origin"] != "cli"
+            or detail["owner_session"] != worker.parent_session
+            or self._vault_id() != worker.vault_id
+        ):
+            raise StartError("bad_request", MSG_WORKER_UNREADABLE)
+        settings = self._settings_or_none()
+        if settings is None or not _codex_allowed(mode, settings):
+            raise StartError("bad_request", "Check Worker permissions in Settings › Chat.")
 
     def _stop_count(self) -> int | None:
         try:
@@ -642,6 +758,13 @@ class WorkerChats:
         self._closing.discard(task)
         if not task.cancelled() and task.exception() is not None:
             log.warning("worker chat close failed: %s", type(task.exception()).__name__)
+
+
+def _codex_allowed(mode: str, settings: EffectiveSettings) -> bool:
+    # Claude's default mode cannot authorize unattended Codex reviews.
+    return mode == "ask" or (
+        mode == "auto_review" and settings.effective["chat.worker_mode"] == "auto"
+    )
 
 
 def _auto_allowed(settings: EffectiveSettings) -> bool:

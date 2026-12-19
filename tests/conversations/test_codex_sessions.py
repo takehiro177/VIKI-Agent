@@ -829,7 +829,10 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         effort: str | None,
         additional_roots: tuple[str, ...],
         check_roots: object,
+        worker: bool,
+        bot_prompt: str | None,
     ) -> FakeCodex:
+        assert not worker and bot_prompt is None
         assert exe == tmp_path / "codex.exe"
         assert cwd == rig.vault and home == rig.data / "codex"
         assert mode == "full_access"

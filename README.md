@@ -167,8 +167,9 @@ draft PR** to **Merge #N** and cleanup; the chat's **Work** tab shows the pull r
 
 ### Worker chats
 
-VIKI splits a big change across worker chats, up to three at once, each in a worktree it made, then
-reads their results back. Turn it on in **Settings › Chat › Worker chats**.
+An ordinary Claude Code chat can split a change across up to three workers at once, each in
+its own worktree, then read their results. In **Settings › Chat › Worker chats**, choose
+**Claude Code** or **Codex** for new workers and set **Worker permissions** to **Ask** or **Auto**.
 
 [Worker chats](docs/decision-engine.md#chats-viki-starts)
 
@@ -328,9 +329,10 @@ up, with failover.
 
 Codex uses the installed Codex CLI. Open **Settings › Providers › Codex** and select
 **Sign in with ChatGPT** to use its separate profile in VIKI Agent. Set each agent’s permissions
-in **Settings › Chat**. New Codex chats start with **Full access**, even in protected
-and read-only vaults. Codex can use your account’s files and network without asking.
-Choose **Ask for approval** or **Approve for me** to start with a sandbox.
+in **Settings › Chat**. Ordinary Codex chats and Codex Bot chats default to **Full access**,
+even in protected and read-only vaults. Codex can use your account’s files and network without
+asking. Choose **Ask for approval** or **Approve for me** to start ordinary chats in a sandbox.
+Codex workers always start in a sandbox.
 See the [chat and permission guide](docs/using-the-app.md#chat-and-approve-work).
 
 ## Download

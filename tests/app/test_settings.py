@@ -220,6 +220,32 @@ def test_chat_max_live_sessions_key_sits_after_other_sign_in_with_its_bounds() -
     assert settings_module.SETTINGS_VERSION == 1
 
 
+def test_worker_agent_needs_owner_approval_and_only_sets_the_next_worker(tmp_path: Path) -> None:
+    from viki_agent.app.agent_api import CHANGE_SETTINGS, SAFETY_SETTINGS
+
+    key = "chat.worker_agent"
+    spec = KEYS[key]
+    assert (spec.kind, spec.allowed, spec.default) == ("enum", ("claude", "codex"), "claude")
+    assert (spec.applies, spec.personal) == ("next_session", False)
+    assert key not in CHANGE_SETTINGS
+    assert key in SAFETY_SETTINGS
+
+    service = _service(_store(tmp_path))
+    assert service.read().effective[key] == "claude"
+    saved, _ = service.patch(CID_A, 0, {key: "codex"})
+    reopened = _service(_store(tmp_path))
+    effective = reopened.read().effective
+    assert effective[key] == "codex"
+    assert effective["chat.default_agent"] == "claude"
+    assert effective["chat.worker_mode"] == "off"
+    with pytest.raises(SettingsError) as failure:
+        reopened.patch(CID_B, saved.document.revision, {key: "missing"})
+    assert failure.value.fields == {key: "not_allowed"}
+    assert reopened.read().effective[key] == "codex"
+    reset, _ = reopened.patch(CID_C, saved.document.revision, {key: None})
+    assert reset.effective[key] == "claude"
+
+
 def test_chat_worker_mode_is_an_off_by_default_enum_a_chat_cannot_change(tmp_path: Path) -> None:
     from viki_agent.app.agent_api import CHANGE_SETTINGS
 

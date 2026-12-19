@@ -120,7 +120,7 @@ from viki_agent.code.storage_api import storage_routes
 from viki_agent.code.storage_sizes import StorageReport, StorageSizes
 from viki_agent.code.terminal_socket import TerminalSocket
 from viki_agent.code.terminals import TerminalService
-from viki_agent.code.worker_chats import WorkerChats
+from viki_agent.code.worker_chats import CodexWorkers, WorkerChats, WorkerError, worker_row
 from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktree_reclaim import Reclaimer
 from viki_agent.code.worktrees import SWEEP_INTERVAL_S, WorktreeService, worktree_area
@@ -860,11 +860,7 @@ def worker_row_refuses(store: SessionStore, session_id: str) -> None:
     """The spawn check without the worker service: a `worker_chats` row names a worker, which
     cannot run without its hooks, so its spawn is refused (`StartError`); no row lets the chat
     spawn as it is. A store failure raises its StateError, which refuses the spawn too."""
-    with store._connection() as connection:
-        found = connection.execute(
-            "SELECT 1 FROM worker_chats WHERE session_id=?", (session_id,)
-        ).fetchone()
-    if found is not None:
+    if worker_row(store, session_id) is not None:
         raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
 
 
@@ -2007,6 +2003,14 @@ def create_app(
         mode = prefs["mode"] if prefs["mode"] in CODEX_MODES else "ask"
 
         profile = manager.app_state.store.session_origin(binding["session_id"]) == "profile"
+        worker = worker_row(manager.app_state.store, binding["session_id"])
+        if worker is not None and (
+            worker_chats is None
+            or profile
+            or not binding["rooted"]
+            or prefs["mode"] not in ("ask", "auto_review")
+        ):
+            raise SessionTargetUnavailable
         if profile and (
             profile_launch is None or binding["rooted"] or prefs["mode"] not in CODEX_MODES
         ):
@@ -2041,6 +2045,15 @@ def create_app(
                 or binding["rooted"] != (row is not None)
             ):
                 raise StartError("bad_request", "This Codex chat's roots have changed.")
+            if worker is not None:
+                if (
+                    worker_chats is None
+                    or row is None
+                    or row.get("worktree_id") != worker.worktree_id
+                    or extra
+                ):
+                    raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
+                worker_chats.check_codex(worker, mode)
             protected = [w for w in workspace_service.list() if w.policy == "protected"]
             pins: list[tuple[object, ...]] = []
             admitted: list[Path] = []
@@ -2186,7 +2199,7 @@ def create_app(
                 ):
                     raise StartError("bad_request", "This Codex chat's worktree is unavailable.")
                 return candidate
-            except StateError, WorkspaceError, OSError:
+            except StateError, WorkspaceError, WorkerError, OSError:
                 raise StartError(
                     "bad_request", "This Codex chat's folder is unavailable."
                 ) from None
@@ -2199,6 +2212,7 @@ def create_app(
             mode=mode,
             resolve_scope=resolve_scope,
             profile=profile,
+            worker=worker is not None,
         )
 
     async def _actor_for(
@@ -2516,6 +2530,8 @@ def create_app(
                                 "provider": "codex",
                                 "model": model,
                             }
+                            if actor.codex_worker:
+                                synced["data"]["worker"] = True
                             if effort is not None:
                                 synced["data"]["effort"] = effort
                         if (saved_mode := actor.mode_for_sync()) is not None:
@@ -3508,6 +3524,20 @@ def create_app(
             raise AgentChangeError("unavailable", 503, "Storage isn't available.")
         return await storage_report.answer()
 
+    async def codex_worker_ready() -> bool:
+        return codex_login is not None and (await codex_login.status()).state == "ready"
+
+    async def worker_history(session_id: str) -> HistoryPage:
+        # The agent route verifies parent ownership before asking for a transcript.
+        binding = await run_sync(manager.app_state.store.codex_session, session_id)
+        if binding is None:
+            return await run_sync(catalog.history, session_id)
+        if not codex_enabled or binding["scope"] != scope or not binding["rooted"]:
+            return HistoryPage([], None, "unreadable")
+        return await codex_history.page(
+            binding["thread_id"], session_id, before_uuid=None, until=None
+        )
+
     async def resolve_worker(session_id: str) -> WorkerLaunch | None:
         # The worker service is looked up at each spawn, so it may be built below; without it
         # a worker row alone refuses, so no worker spawns without its hooks.
@@ -3572,7 +3602,7 @@ def create_app(
                     bot_files=bot_files.read if bot_files is not None else None,
                     storage=storage_answer,
                     chats=lambda: worker_chats,
-                    history=catalog.history,
+                    history=worker_history,
                 )
             )
             routes.extend(
@@ -4161,6 +4191,9 @@ def create_app(
                 settings,
                 config.data_dir,
                 exists=catalog.exists,
+                codex=CodexWorkers(scope, codex_worker_ready, _attach_codex)
+                if codex_enabled
+                else None,
                 claude_homes=claude_homes,
             )
         decision_workers: DecisionWorkers | None = None

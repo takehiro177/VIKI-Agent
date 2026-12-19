@@ -53,12 +53,12 @@ import { PackVoicesField } from "./PackVoicesField";
 import {
   CHAT_DEFAULTS,
   CLAUDE_SIGN_IN,
-  CLAUDE_WORKERS,
   keyDesc,
   keyLabel,
   keysOnPage,
   sectionsOf,
   tabLabel,
+  WORKER_KEYS,
 } from "./pages";
 import { ReadAloudVoicesField } from "./ReadAloudVoicesField";
 import { type RowStatus, SettingRow } from "./SettingRow";
@@ -396,7 +396,7 @@ export function DocumentPage({
     );
   }
 
-  function agentCard(agent: ChatAgent, keys: readonly string[], title = agentLabel(agent)) {
+  function chatCard(title: string, keys: readonly string[], agent?: ChatAgent) {
     const visible = keys.filter((key) => known.includes(key));
     if (!visible.length) return null;
     const id = `${headingId}-${visible[0]}`;
@@ -404,7 +404,7 @@ export function DocumentPage({
       <section className="settings-card" key={title} aria-labelledby={id}>
         <div className="settings-card-head">
           <h3 className="settings-card-title" id={id}>
-            <AgentIcon agent={agent} size={20} />
+            {agent && <AgentIcon agent={agent} size={20} />}
             {title}
           </h3>
         </div>
@@ -447,10 +447,10 @@ export function DocumentPage({
         <>
           {known.includes("chat.default_agent") && row("chat.default_agent")}
           <div className="provider-pair chat-defaults">
-            {CHAT_DEFAULTS.map(({ agent, keys }) => agentCard(agent, keys))}
+            {CHAT_DEFAULTS.map(({ agent, keys }) => chatCard(agentLabel(agent), keys, agent))}
           </div>
-          {agentCard("claude", CLAUDE_SIGN_IN, keyLabel(ACCOUNTS_KEY))}
-          {agentCard("claude", CLAUDE_WORKERS, "Claude Code worker chats")}
+          {chatCard(keyLabel(ACCOUNTS_KEY), CLAUDE_SIGN_IN, "claude")}
+          {chatCard("Worker chats", WORKER_KEYS)}
         </>
       )}
       {sections.map((section, index) => (

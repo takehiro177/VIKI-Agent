@@ -46,7 +46,7 @@ Choose the plus button, drop a file or paste it. Select **Insert into message** 
 
 Choose permissions in the header before your first message or between turns. Each agent keeps its own choice when you switch while drafting. VIKI remembers the setting for this chat. In **Settings** › **Chat**, set **Claude Code permissions** and **Codex permissions** separately.
 
-Claude Code offers **Manual**, **Accept edits**, **Auto** and **Plan**. Codex chats default to **Full access**, including in protected and read-only vaults. Codex can use your account's files and network without asking. Choose **Ask for approval** to review requests for extra access or **Approve for me** to let Codex review them. Both allow edits in the working folder and shared projects. New Codex Bot chats start with **Full access** even if you change the default for ordinary chats.
+Claude Code offers **Manual**, **Accept edits**, **Auto** and **Plan**. Ordinary Codex chats default to **Full access**, including in protected and read-only vaults. Codex can use your account's files and network without asking. Choose **Ask for approval** to review requests for extra access or **Approve for me** to let Codex review them. Both allow edits in the working folder and shared projects. New Codex Bot chats start with **Full access** even if you change the default for ordinary chats. Codex workers use **Worker permissions** and their mode is locked.
 
 Codex shows **Thinking** during a reasoning step and keeps an expandable **Thought** when Codex supplies a summary. Its tool rows identify reads, file listings, and searches when Codex recognizes the command. Expand a finished row to see the command and available output, the changed paths and diff, or the MCP result.
 

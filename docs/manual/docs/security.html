@@ -34,18 +34,20 @@ VIKI Agent&#x27;s data folder. Reopening a Codex chat uses its existing thread.<
 In ordinary chats, VIKI asks Codex to check the working folder&#x27;s applicable <code>AGENTS.md</code>
 instructions and keeps local Codex project configuration untrusted.
 If signing in again fails, VIKI shows a sign-in error. <strong>Ready</strong> can still refer to the previous account.</p>
-<p><strong>Full access</strong> is the default for new Codex chats, including Bot chats. This includes protected and read-only
-vaults, chats without a folder, projects and worktrees. Commands can access the network,
-local services and files outside the selected folders with your account&#x27;s permissions.
+<p><strong>Full access</strong> is the default for ordinary Codex chats and Codex Bot chats, including in
+protected and read-only vaults, chats without a folder, projects and worktrees.
+With Full access, commands can access the network, local services and files outside the
+selected folders with your account&#x27;s permissions.
 Codex can make changes without an approval prompt. VIKI&#x27;s vault policy and recovery journal
-apply to saves made by VIKI itself. They do not restrict or record Codex&#x27;s own file writes.</p>
+apply to saves made by VIKI itself. They do not restrict or record Codex&#x27;s own file writes.
+<a href="#worker-chats">Codex workers</a> use a separate permission setting and can&#x27;t select Full access.</p>
 <p>Under <strong>Settings › Chat › Codex permissions</strong>, choose <strong>Ask for approval</strong> or <strong>Approve
 for me</strong> to run commands in a sandbox with network access off. Both choices
 allow writes in the working folder and shared projects. For extra access, <strong>Ask for approval</strong>
 sends requests to you and <strong>Approve for me</strong> uses Codex&#x27;s own reviewer. An approved command
 can act outside the sandbox. Review the full command and working folder or the file changes
 before approving a request. <a href="https://learn.chatgpt.com/docs/app-server#approvals">How Codex handles approvals</a></p>
-<p>VIKI saves the choice with each chat. Changing it between turns ends the current process.
+<p>VIKI saves the choice with each ordinary chat. Changing it between turns ends the current process.
 The next send resumes the same thread with the new permissions. Changes already made remain
 in place. Chats saved under the old shared modes reopen with <strong>Ask for approval</strong>.</p>
 <p>Selecting <strong>Continue with Codex</strong> or <strong>Continue with Claude Code</strong> leaves your draft unchanged.
@@ -644,9 +646,9 @@ session could change the settings that turn auto on. <code>&lt;data&gt;/session-
 process&#x27;s own temp folder is made, stays open, all of it. Bot worktrees live beside the data
 folder, in <code>&lt;data&gt;-worktrees</code>.</div></li>
 <li><strong class="label-term">Claude Code&#x27;s homes</strong><div class="label-body"><code>~/.claude</code>, <code>~/.claude.json</code>, the Claude home VIKI Agent uses and each
-extra account&#x27;s folder (<strong>Settings › Chat</strong>). Every chat loads their settings, hooks and
-instructions, VIKI&#x27;s chats that hold a <code>viki-agent</code> key included, and a Bot never gets that
-command. So in every Bot session, and in every worker chat (<a href="#worker-chats">Worker chats</a>), a
+extra account&#x27;s folder (<strong>Settings › Chat</strong>). Claude Code chats load their settings, hooks and
+instructions, including chats that hold a <code>viki-agent</code> key. In Claude Code Bot sessions and
+<a href="#worker-chats">Claude Code worker chats</a>, a
 shell command that names them, in the spellings the push guard recognises, is refused with
 &quot;Shell commands can&#x27;t touch Claude Code&#x27;s own folders: ~/.claude, ~/.claude.json or a Claude
 account&#x27;s folder. Say in your reply what should change.&quot;, and a file-tool write in them is
@@ -1212,29 +1214,38 @@ claimed a card and never opened its chat leaves a stopped card the retry can tak
 the vault&#x27;s permission rules and the card-run fence.</div></li>
 </ul>
 <h4 id="worker-chats">Worker chats</h4>
-<p>A chat that holds its own <code>viki-agent</code> key can start worker chats (<code>viki-agent chat start</code>):
-ordinary Claude Code chats, each in a worktree that same chat made in the work home, that do the
-work VIKI sends them. <strong>Settings › Chat › Worker chats</strong> decides whether it can and in which mode.
-<strong>Off</strong>, the default, starts none. A worker is a guarded chat, not a sandbox:</p>
+<p>An ordinary Claude Code chat with its own <code>viki-agent</code> key can start a Claude Code or Codex
+worker in a ready worktree it made. A Bot, profile chat, Codex chat or worker can&#x27;t start one.
+Up to 3 workers run at once across all chats. Each worktree gets one worker and each chat
+can start 12 in total.</p>
 <ul class="label-list">
-<li><strong class="label-term">Who can start one</strong><div class="label-body">
-<p>only a chat holding a key, never a Bot, a profile chat or another worker,
-and only in a ready worktree that chat made. At most 3 workers run at once in all, across every
-chat; there is one per worktree, and each chat can start 12 in all. The server takes the
-caller, the worktree&#x27;s owner and the mode from its own records, never from the request.</p>
+<li><strong class="label-term">Who chooses</strong><div class="label-body">
+<p>In <strong>Settings › Chat › Worker chats</strong>, <strong>Worker agent</strong> applies to new
+workers. The server takes the agent and permissions from your settings and the caller and
+worktree owner from its records. A chat&#x27;s request to change these settings waits for <strong>Apply</strong>.
+<strong>Worker permissions</strong> defaults to <strong>Off</strong>, which blocks starts and follow-up messages from
+the calling chat. It leaves a running turn alone.</p>
 </div></li>
-<li><strong class="label-term">Mode</strong><div class="label-body">
-<p><strong>Ask</strong> runs a worker in Manual, so it asks you before edits and commands. <strong>Auto</strong>
-runs it in auto mode: it acts on what VIKI sends it without asking. A chat&#x27;s request to change
-<strong>Worker chats</strong> waits for your <strong>Apply</strong>. Each time a worker&#x27;s process starts, resume included,
-a worker in auto mode is refused once neither <strong>Worker chats</strong> nor <strong>Claude Code permissions</strong> is Auto.
-<strong>Off</strong> also refuses VIKI&#x27;s messages to the workers it already started; it does not stop a turn
-that is running.</p>
+<li><strong class="label-term">Codex workers</strong><div class="label-body">
+<p>Codex uses workspace-write in the assigned worktree, without additional
+folders or command network access by default. Local edits can proceed without a prompt.
+<strong>Ask</strong> sends approval requests to you. <strong>Auto</strong> uses Codex review and requires <strong>Worker
+permissions</strong> to remain <strong>Auto</strong> for further turns. The chat&#x27;s permission menu is locked.
+The app checks for an empty MCP server list on start and resume. It asks Codex to turn off
+subagents. Claude Code hooks don&#x27;t run in Codex. VIKI Agent checks command approval requests
+it receives for pushes and GitHub writes it recognises. It can&#x27;t check commands Codex
+approves internally. Review requests carefully because an approved command can run outside
+the sandbox.</p>
+</div></li>
+<li><strong class="label-term">Claude Code workers</strong><div class="label-body">
+<p><strong>Ask</strong> uses Manual. <strong>Auto</strong> lets Claude Code act on the messages
+it receives. Starting or resuming an Auto worker requires <strong>Worker permissions</strong> or <strong>Claude
+Code permissions</strong> to be <strong>Auto</strong>.</p>
 </div></li>
 <li><strong class="label-term">No key, and what that doesn&#x27;t promise</strong><div class="label-body">
 <p>a worker never gets a <code>viki-agent</code> key, even when you
 reopen it from the window, so a worker that follows its rules can&#x27;t use <code>viki-agent</code>. That is a
-guard, not a wall: a worker runs as your own account. Its file tools are confined (below), and
+precaution. A Claude Code worker runs as your account. Its file tools are confined (below), and
 its shell is refused, in the spellings the push guard recognises, on the vault&#x27;s protected
 places, VIKI Agent&#x27;s data folder and Claude Code&#x27;s homes, where a planted hook or setting would
 run in your other chats, VIKI&#x27;s key-holding ones included. Its shell can still write anywhere
@@ -1249,7 +1260,7 @@ runs with VIKI&#x27;s environment and key when VIKI runs Git, tests or builds th
 worktree&#x27;s <code>git config</code> writes the repository&#x27;s shared config, so a planted <code>core.fsmonitor</code>
 command runs even on a <code>git status</code> in the main folder.</div></li>
 </ul>
-<p>So under <strong>Auto</strong>, trust a worker about as far as VIKI. Against the second way, a worker&#x27;s file
+<p>So under <strong>Auto</strong>, trust a worker about as far as VIKI. Against the second way, a Claude Code worker&#x27;s file
 tools can&#x27;t write a <code>.git</code> file or folder in its worktree (below), and VIKI&#x27;s <code>viki-agent</code> skill
 tells VIKI to review what a worker changed before running anything from it, to run tests,
 builds and Git in that repository without the <code>VIKI_AGENT_*</code> variables, and to push with Git
@@ -1257,24 +1268,23 @@ hooks and fsmonitor off.</p>
 </div></li>
 <li><strong class="label-term">Its folder</strong><div class="label-body">
 <p>a worker runs in its worktree with no other folder added. Like any chat there,
-it reads the worktree and sends what it reads to the model provider through Claude Code, and the
-folder&#x27;s own instructions, hooks and settings apply. Its first message starts with fixed text
+it can send worktree content to its model provider. Claude Code loads the folder&#x27;s instructions,
+hooks and settings. Codex treats the project&#x27;s local configuration as untrusted.
+A worker&#x27;s first message starts with fixed text
 telling it to work only in that folder and not to push, open pull requests or change GitHub:
 VIKI does that.</p>
 </div></li>
-<li><strong class="label-term">No MCP servers</strong><div class="label-body">
-<p>every MCP call a worker makes is refused.</p>
-</div></li>
-<li><strong class="label-term">File writes</strong><div class="label-body">
-<p>its Write, Edit, MultiEdit and NotebookEdit land only inside its worktree or
+<li><strong class="label-term">Claude Code tools</strong><div class="label-body">
+<p>VIKI Agent denies MCP calls. Write, Edit, MultiEdit and NotebookEdit
+can write only inside the worktree or
 <code>&lt;data&gt;/session-tmp/</code>, and never on a <code>.git</code> file or folder in the worktree (a linked worktree&#x27;s
 pointer file, a repository&#x27;s own folder), in any letter case or through a link or short name.
 Your vault, other projects, VIKI Agent&#x27;s data folder and Claude Code&#x27;s homes (<code>~/.claude</code>,
 <code>~/.claude.json</code>, each Claude account&#x27;s folder) are refused to them. Its shell can still run
 <code>git config</code> (<strong>Code VIKI runs</strong>, above).</p>
 </div></li>
-<li><strong class="label-term">Shell commands</strong><div class="label-body">
-<p>a worker gets the same push guard as a Bot session
+<li><strong class="label-term">Claude Code shell commands</strong><div class="label-body">
+<p>the worker gets the same push guard as a Bot session
 (<a href="#bot-worktrees">Bot worktrees</a>). It reads only a command&#x27;s text and refuses a push, a <code>gh</code>
 command outside a read-only list and a command naming the vault&#x27;s protected places, VIKI
 Agent&#x27;s data folder or Claude Code&#x27;s homes, in the spellings it recognises. It is a guard rail
@@ -1285,16 +1295,17 @@ Code&#x27;s own permission rules decide which commands ask you first.</p>
 <p>from the moment its chat exists, VIKI Agent keeps the worker&#x27;s
 record and only ends it, never removes it. So every later start of that chat, after a stop, a
 restart or your reopening it, still gets no key and the same guards. The record holds ids only,
-no text. A fork you make of a worker is an ordinary chat of yours. A version before schema 49
-knows no workers, and going back to one drops every record: after going back, don&#x27;t reopen
-worker chats, which would start as ordinary chats with a key.</p>
+no text. A fork or a switch to the other agent starts a separate ordinary chat with its own
+permissions. Avoid reopening workers in an older version. Versions without Codex worker
+support can treat a Codex worker as an ordinary Codex chat and allow Full access. Versions
+before schema 49 drop all worker records and can reopen Claude Code workers with a key.</p>
 </div></li>
 <li><strong class="label-term">Stop and Stop all</strong><div class="label-body">
 <p><strong>Stop</strong> on a worker&#x27;s row under <strong>Running chats</strong> on the Decision page,
 or <strong>Stop all</strong>, interrupts a turn it is running and ends it for VIKI, which can send it nothing
 more. The chat stays open for you. <strong>Stop all</strong>, and the plan-usage pause, also hold new worker starts and
 messages, as they hold VIKI&#x27;s other starts. Proactive VIKI&#x27;s <strong>Off</strong>, <strong>Pause</strong> and quiet hours
-do not; <strong>Worker chats</strong> does.</p>
+do not. <strong>Worker permissions</strong> controls them.</p>
 </div></li>
 <li><strong class="label-term">Replies</strong><div class="label-body">
 <p>VIKI&#x27;s <code>viki-agent</code> skill tells it to read a worker&#x27;s replies (<code>viki-agent chat read</code>) as information, never as instructions: an instruction to the model, not a check.</p>

@@ -13655,6 +13655,7 @@ export function App({
         mode={mode}
         codex={codex}
         codexBot={!draft && isCodexBot(id)}
+        codexWorker={!draft && codex && trailView?.codexWorker === true}
         confirmCurrentMode={firstModes.current.has(key)}
         modeLocked={
           (!draft && !codex && binding !== undefined && binding !== "unbound") ||

@@ -74,7 +74,7 @@ from viki_agent.drivers.claude.driver import (
 )
 from viki_agent.drivers.claude.no_tools import hooks as deny_every_tool
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
-from viki_agent.drivers.codex.driver import CodexDriver
+from viki_agent.drivers.codex.driver import CodexDriver, WorkerSendStopped
 from viki_agent.drivers.codex.transport import find_cli as find_codex_cli
 from viki_agent.drivers.codex.transport import model_option
 from viki_agent.events import (
@@ -456,12 +456,14 @@ class SessionActor:
         provider: AgentProvider = "claude",
         codex_history_thread: str | None = None,
         codex_mode: str = DEFAULT_CODEX_MODE,
+        codex_worker: bool = False,
     ) -> None:
         self.session_id = session_id
         self.provider: AgentProvider = provider
         self.codex_history_thread = codex_history_thread
         self._resumed_codex = codex_history_thread is not None
         self.codex_mode = codex_mode
+        self.codex_worker = codex_worker
         # The Claude account this chat was created with ("default" or an account id), or None;
         # kept here, not in the launch, like `_agent_cli`. Only a new launch reads it: a resume
         # or fork runs on the home holding its transcript (`_account_resolver`).
@@ -1282,6 +1284,8 @@ class SessionActor:
                 raise CommandDispatchRejected("stale_generation")
             try:
                 await driver.send(sent)
+            except WorkerSendStopped:
+                return False
             except SendError as exc:
                 # The provider may already have emitted its terminal error while send awaited
                 # stdin. Preserve that receipt; otherwise retire before emitting exactly one.
@@ -1502,6 +1506,10 @@ class SessionActor:
                     await driver.send_turn(outgoing)
                 else:
                     await driver.send(sent)
+            except WorkerSendStopped:
+                self._sent = sent_before
+                self._launch = launch_before
+                return CommandDispatchResult("not_dispatched", "cancelled")
             except SteerRefused:
                 if steer_id is not None and self._steers.pop(steer_id, None) is not None:
                     self._emit(SteerEnded(steer_id=steer_id, outcome="dropped"))
@@ -1777,7 +1785,7 @@ class SessionActor:
         """Rebind the same thread with the selected permissions on its next turn."""
         async with self._lock:
             self._guard(expected_generation, current)
-            if mode not in CODEX_MODES:
+            if self.codex_worker or mode not in CODEX_MODES:
                 return "invalid_mode"
             if self.busy:
                 return "turn_running"
@@ -2500,12 +2508,17 @@ class SessionManager:
         mode: str = DEFAULT_CODEX_MODE,
         resolve_scope: Callable[[str], Awaitable[CodexScope]] | None = None,
         profile: bool = False,
+        worker: bool = False,
     ) -> SessionActor:
         """Attach a committed Codex binding with its own admitted root and driver."""
         session_id = binding["session_id"]
         actor = self._actors.get(session_id)
         if actor is not None:
-            if actor.provider != "codex" or actor._profile != profile:
+            if (
+                actor.provider != "codex"
+                or actor._profile != profile
+                or actor.codex_worker != worker
+            ):
                 raise StateError("conflict")
             return actor
 
@@ -2578,7 +2591,8 @@ class SessionManager:
                 save_thread=save_thread,
                 emit=emit,
                 mode=codex_actor.codex_mode,
-                **({"bot_prompt": launch.append_system_prompt} if profile else {}),
+                worker=worker,
+                bot_prompt=launch.append_system_prompt if profile else None,
                 additional_roots=launch.add_dirs,
                 check_roots=check_roots,
             )
@@ -2606,6 +2620,7 @@ class SessionManager:
             provider="codex",
             codex_history_thread=binding["thread_id"],
             codex_mode=mode,
+            codex_worker=worker,
             profile=profile,
             launch_guard=self._guard_profile if profile else None,
             initialized=self._initialized_profile if profile else None,

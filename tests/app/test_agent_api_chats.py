@@ -88,8 +88,7 @@ class FakeHistory:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    def __call__(self, session_id: str) -> HistoryPage:
-        _off_loop()
+    async def __call__(self, session_id: str) -> HistoryPage:
         self.calls.append(session_id)
         events = [UserMessage(text="Fix it."), TextDone(block_id="b1", text="Fixed.")]
         return HistoryPage(events=list(events), next_before_uuid=None)

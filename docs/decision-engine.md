@@ -832,10 +832,10 @@ Apart from the
 notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send
 to your phone.
 
-Ordinary Claude Code chats can start **worker chats**, each in a worktree the chat
-made in the work home, while **Settings › Chat › Worker chats** is **Ask** or **Auto**; **Off**,
-the default, starts none. They are not Decision's starts: no grant or daily limit here applies to
-them, and they don't count toward the two chats above. At most 3 workers run at once in all, across
+Ordinary Claude Code chats can start **Claude Code** or **Codex** workers, each in a worktree
+the chat made. Choose **Worker agent** and set **Worker permissions** to **Ask** or **Auto** in
+**Settings › Chat › Worker chats**. **Off**, the default, blocks new workers. Decision's grants
+and daily limits don't apply to workers. They don't count toward the two chats above. At most 3 workers run at once in all, across
 every VIKI chat, and each chat can start 12 in all. [Worker chats](security.md#worker-chats) says
 what a worker can and can't do.
 
@@ -849,7 +849,7 @@ what a worker can and can't do.
 - **Held:** for one check interval after **Stop all**, and while **Pause automatic starts at Claude
   plan usage** holds, VIKI can't start a worker or send one a message. After a restart there is no
   plan reading yet, so that holds until a chat has run a turn. Proactive VIKI's **Off**, **Pause**
-  and quiet hours don't hold workers; **Worker chats** is their switch.
+  and quiet hours don't hold workers. **Worker permissions** controls them.
 
 ### Held starts and daily limits
 

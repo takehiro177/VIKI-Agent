@@ -40,7 +40,7 @@ is in **Routines**, and chat bridges are in **Messaging**.
 
 ## Defaults for new sessions
 
-Choose **Default chat agent** on **Chat** or **Providers** to start new vault and project chats with Claude Code or Codex. Existing chats keep their agent. In **Chat**, look for each agent's logo on its card. Set **Claude Code permissions** and **Codex permissions** separately. Codex starts with **Full access** unless you choose **Ask for approval** or **Approve for me**. **Codex model** and **Codex effort** apply to Codex. **Default model** and **Default effort** apply to Claude Code, including saved model connections.
+Choose **Default chat agent** on **Chat** or **Providers** to start new vault and project chats with Claude Code or Codex. Existing chats keep their agent. In **Chat**, look for each agent's logo on its card. Set **Claude Code permissions** and **Codex permissions** separately. Ordinary Codex chats start with **Full access** unless you choose **Ask for approval** or **Approve for me**. **Codex model** and **Codex effort** apply to Codex. **Default model** and **Default effort** apply to Claude Code, including saved model connections.
 
 **Sessions running at once** sets how many sessions can run at the same time. The default is 30, and you can choose any whole number from 1 to 999. Claude Code and Codex chats, routines and Bots all count. The setting applies to the next session you start. If you lower it, running sessions continue, and new sessions can start once enough have closed. Each running session uses memory for its own agent process.
 
@@ -49,7 +49,9 @@ Choose **Default chat agent** on **Chat** or **Providers** to start new vault an
 - Runs of a routine set to **Only when a card is waiting**, one per card.
 - Task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy.
 
-The **Worker chats** setting under **Claude Code worker chats** lets ordinary Claude Code chats start up to 3 workers at once in worktrees they created. **Off** (the default) prevents new workers. With **Ask**, workers ask before edits and commands, like Manual. With **Auto**, workers act on what VIKI sends them without asking. Workers run without MCP servers and can edit files only inside their worktree. VIKI Agent blocks push and GitHub write commands it recognises. VIKI handles pushes and pull requests. The setting takes effect immediately.
+Under **Worker chats**, choose **Claude Code** (the default) or **Codex** as the **Worker agent** for new workers. Existing workers keep their agent. An ordinary Claude Code chat can start up to 3 workers at once in worktrees it created.
+
+Set **Worker permissions** to **Ask** or **Auto** to turn workers on. **Off** (the default) blocks starts and follow-up messages from the calling chat. Claude Code workers use Manual or auto mode. Codex workers can make local edits in either mode. **Ask** sends approval requests to you. **Auto** lets Codex review them. Codex workers don't inherit **Full access**.
 
 **Claude accounts** lists the Claude subscriptions VIKI Agent can run on (up to 8). Select **Add account**, restart VIKI Agent, then sign in. Pick one per vault in **Vault**, per project in **Projects**, per Bot in **Bot settings**, or per new chat.
 
