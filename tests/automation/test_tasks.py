@@ -1856,7 +1856,7 @@ async def test_runs_send_instructions_then_prompt_once_and_clear_the_draft(stack
         assert _rows(runner.store, "SELECT name FROM sqlite_schema WHERE name=?", (table,)) == []
 
 
-async def test_a_scheduled_run_needs_an_ordinary_root_and_a_reviewed_mode(
+async def test_a_scheduled_run_needs_an_ordinary_or_protected_root_and_a_reviewed_mode(
     stack: Stack,
 ) -> None:
     runner, routine_id = _made(stack)
@@ -1880,6 +1880,12 @@ async def test_a_scheduled_run_needs_an_ordinary_root_and_a_reviewed_mode(
     assert len(_rows(runner.store, "SELECT * FROM sessions")) == 1
     assert rig.state.prefs(rig.drivers[0].launch.session_id).mode == "auto"
     assert (await _manual(runner, routine_id))["outcome"] == "succeeded"
+    # A protected vault runs it too (protected is final, so it comes last).
+    revision = rig.workspaces.get(rig.workspace_id).policy_revision
+    rig.workspaces.set_policy(_ident(), rig.workspace_id, revision, "protected", [])
+    protected = await _scheduled(runner, routine_id, 3)
+    assert (protected["outcome"], protected["reason"]) == ("succeeded", "")
+    assert len(rig.drivers) == 3
 
 
 async def test_a_routine_follows_its_profile_by_id_and_a_run_keeps_its_binding(
@@ -3064,6 +3070,12 @@ async def test_a_decision_run_needs_an_ordinary_root_and_a_reviewed_mode(
     assert (auto["outcome"], auto["reason"]) == ("succeeded", "")
     assert len(rig.drivers) == 1
     assert rig.state.prefs(rig.drivers[0].launch.session_id).mode == "auto"
+    # A scheduled routine may run in a protected vault; a Decision run's bound root may not.
+    revision = rig.workspaces.get(rig.workspace_id).policy_revision
+    rig.workspaces.set_policy(_ident(), rig.workspace_id, revision, "protected", [])
+    protected = await _decided(runner, routine_id, 5)
+    assert (protected["outcome"], protected["reason"]) == ("blocked", "unattended_policy")
+    assert len(rig.drivers) == 1
 
 
 async def test_a_decision_run_keeps_its_deadline_confirmation_and_bot_hooks(

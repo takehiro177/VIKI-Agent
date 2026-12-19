@@ -22,6 +22,7 @@ from viki_agent.automation.routines import (
     MAX_INTEGER,
     MAX_RECEIPTS,
     UNATTENDED_MODES,
+    UNATTENDED_POLICIES,
     RoutineError,
     RoutineService,
     _uuid,
@@ -1066,7 +1067,10 @@ class TaskRunner:
             if "session_id" not in result or not result["launchable"]:
                 return "blocked", "profile_blocked"
             # Readiness read the gate before the bind; the bound snapshot is what will run.
-            if attempt.kind != "manual" and result["policy"] != "ordinary":
+            # A routine's scheduled run may start in a protected vault; a Decision run stays
+            # ordinary-only.
+            policies = ("ordinary",) if attempt.kind == "decision" else UNATTENDED_POLICIES
+            if attempt.kind != "manual" and result["policy"] not in policies:
                 return "blocked", "unattended_policy"
             if attempt.kind != "manual" and result["prefs"]["mode"] not in UNATTENDED_MODES:
                 return "blocked", "unattended_mode"

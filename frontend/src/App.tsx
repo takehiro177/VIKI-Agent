@@ -14873,6 +14873,10 @@ export function App({
                   return row ? rowTitle(row) : "";
                 }}
                 onChanged={() => void shellStore.refreshSettings()}
+                {...(routinesApi ? { routinesApi } : {})}
+                {...(routinesStore
+                  ? { onRoutinesChanged: () => void routinesStore.refresh() }
+                  : {})}
               />
             ) : null}
           </>

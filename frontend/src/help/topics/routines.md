@@ -15,6 +15,9 @@ A routine moves through states: **Draft**, **Tested**, **Enabled**, **Paused**, 
 You can enable it only once it's **Tested** or **Paused**. Editing a **Tested** routine's prompt or schedule sends it back to **Draft**, so it needs another **Test run**.
 Select **Test run** to try it, or, once enabled, **Run now** to run it right away.
 
+A chat you opened in the window can add a routine, test it and turn it on by itself, for a profile with no MCP servers and no pinned permission mode that skips asking (**Accept edits** or **Auto**), or for a Bot's profile in that Bot's own vault. Each routine a chat adds shows as a card in the Apply list with **Pause**, **Remove** (it can't be undone) and **Dismiss**.
+Scheduled runs work in ordinary and protected vaults, not read-only ones.
+
 ## Wait for a card, or stop at a draft
 A **Daily** or **Weekly** routine can wait for work: under **Scheduled runs**, choose **Only when a card is waiting** and enter its **Seat**. Before each scheduled time, VIKI Agent checks `kanban/` in the routine's vault for a note with `status: todo` and the tag `owner/<seat>`. With none, that time shows as **Skipped** and no chat starts. **Test run** and **Run now** run without checking Kanban.
 Or choose **Only when a note changed** and enter a **Folder** of the routine's vault, such as `00-inbox`. A scheduled time runs only when a note there was added or edited after the start of the routine's last run at this version that succeeded or stopped at a draft. Otherwise it shows as **Skipped** and no chat starts. A folder with no notes, or a misspelled one, never counts as changed. **Test run** and **Run now** run without checking the folder.

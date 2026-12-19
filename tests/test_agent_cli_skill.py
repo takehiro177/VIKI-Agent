@@ -121,3 +121,15 @@ def test_every_settings_set_example_names_a_change_level_key() -> None:
             assert namespace.key in CHANGE_SETTINGS, (
                 f"{example!r} names a key outside CHANGE_SETTINGS, so it would wait for Apply"
             )
+
+
+def test_skill_says_a_routine_this_chat_added_turns_on_at_once() -> None:
+    """`routines enable` of a routine this chat added applies at once (exit 0); the skill must
+    not teach that turning a routine on always waits for Apply."""
+    lines = [
+        line for line in SKILL.read_text(encoding="utf-8").splitlines() if "routines enable" in line
+    ]
+    assert lines
+    for line in lines:
+        assert "this chat added" in line
+        assert "at once" in line
