@@ -24,16 +24,16 @@ const REPO_ROOT = dirname(DESKTOP_ROOT);
 
 // -- prodPackages -------------------------------------------------------------------------------
 
-test("prodPackages keeps desktop's real semver@7.7.4 production/dev pair once, as the production path", () => {
+test("prodPackages lists desktop's real semver 7.8.6 once, as a production package", () => {
   const lock = JSON.parse(readFileSync(join(DESKTOP_ROOT, "package-lock.json"), "utf8"));
   const rows = prodPackages(lock);
   assert.deepEqual(
     rows.filter((row) => row.name === "semver"),
     [
       {
-        path: "node_modules/electron-updater/node_modules/semver",
+        path: "node_modules/semver",
         name: "semver",
-        version: "7.7.4",
+        version: "7.8.6",
         license: "ISC",
       },
     ],
@@ -43,6 +43,24 @@ test("prodPackages keeps desktop's real semver@7.7.4 production/dev pair once, a
     16,
     "desktop/package-lock.json's production set (app.asar's 16 packages)",
   );
+});
+
+test("prodPackages reports one version locked on a production path and on a dev path once, for the production path", () => {
+  const lock = {
+    packages: {
+      "": {},
+      "node_modules/host/node_modules/pair": { version: "1.2.3", license: "ISC" },
+      "node_modules/dev-tool/node_modules/pair": { version: "1.2.3", license: "ISC", dev: true },
+    },
+  };
+  assert.deepEqual(prodPackages(lock), [
+    {
+      path: "node_modules/host/node_modules/pair",
+      name: "pair",
+      version: "1.2.3",
+      license: "ISC",
+    },
+  ]);
 });
 
 test("prodPackages drops dev, devOptional and link entries, keeping a scoped name intact whether nested or not", () => {

@@ -51,7 +51,7 @@ SOFTWARE.`;
  * The packages an npm v3 lockfile actually ships in production: every `packages` entry but the
  * root (`""`), minus anything the lockfile itself marks `dev`, `devOptional` or `link` (a
  * workspace symlink, never a shipped copy). A package installed at more than one path — for
- * example `semver@7.7.4`, both a production dependency's own copy and a dev dependency's — is
+ * example one version that is both a production dependency's own copy and a dev dependency's — is
  * reported for its production path(s) only; it is dropped only when every path to it is
  * non-production.
  * @param {{packages: Record<string, {version: string, license?: string, dev?: boolean,
