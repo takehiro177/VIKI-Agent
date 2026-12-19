@@ -10,6 +10,8 @@ import {
   subagentStarted,
   textDelta,
   textDone,
+  toolDone,
+  toolStarted,
   turnDone,
   turnStarted,
   userMessage,
@@ -173,6 +175,42 @@ test("a delta re-parses only the block it changed, not every block on screen", (
   );
   // The earlier turn is skipped whole, and so is the finished block of the turn in progress.
   expect(markdownRenders.mock.calls).toEqual([["still more"]]);
+});
+
+test("recent tool rows stay visible between calls and into prose until the turn ends", () => {
+  const read = (id: string) => toolStarted(id, "Read", { head: "Read", rest: id });
+  let state = view([
+    userMessage("check"),
+    turnStarted,
+    ...["a", "b", "c"].flatMap((id) => [read(id), toolDone(id)]),
+    read("d"),
+  ]);
+  const onOpenUrl = vi.fn();
+  const chat = () => <Conversation view={state} nowMs={NOW} onOpenUrl={onOpenUrl} />;
+  const { container, rerender, getByRole } = render(chat());
+  const rows = () => Array.from(container.querySelectorAll(".tool-rest"), (el) => el.textContent);
+  const append = (...items: Item[]) => {
+    state = view(items, state);
+    rerender(chat());
+  };
+
+  const more = getByRole("button", { name: "Show 1 more tool call" });
+  expect(rows()).toEqual(["b", "c", "d"]);
+  append(toolDone("d"));
+  expect(rows()).toEqual(["b", "c", "d"]);
+  expect(more.textContent).toBe("+1 more");
+  append(read("e"));
+  expect(rows()).toEqual(["c", "d", "e"]);
+  expect(getByRole("button", { name: "Show 2 more tool calls" })).toBe(more);
+  append(toolDone("e"));
+  expect(rows()).toEqual(["c", "d", "e"]);
+  append(textDelta("answer"));
+  expect(rows()).toEqual(["c", "d", "e"]);
+  append(textDone("answer"), turnDone());
+  expect(rows()).toEqual([]);
+  expect(more.textContent).toBe("+5 more");
+  fireEvent.click(more);
+  expect(rows()).toEqual(["a", "b", "c", "d", "e"]);
 });
 
 test("an unchanged turn is skipped whole, tool rows and thoughts included", () => {
@@ -671,6 +709,31 @@ test("Quote into draft calls onQuoteTurn with the turn", () => {
   fireEvent.click(screen.getByRole("button", { name: "More actions" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Quote into draft" }));
   expect(onQuoteTurn).toHaveBeenCalledWith(v.turns[0]);
+});
+
+test("an open menu uses the latest callbacks and removes unavailable actions", () => {
+  const first = vi.fn();
+  const latest = vi.fn();
+  const v = failedTurn();
+  const { rerender } = render(
+    <Conversation
+      view={v}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+      onQuoteTurn={first}
+      onBranchTurn={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  expect(screen.getByRole("menuitem", { name: "New chat with this turn" })).toBeTruthy();
+  rerender(<Conversation view={v} nowMs={NOW} onOpenUrl={vi.fn()} onQuoteTurn={latest} />);
+  expect(screen.queryByRole("menuitem", { name: "New chat with this turn" })).toBeNull();
+  const current = vi.fn();
+  rerender(<Conversation view={v} nowMs={NOW} onOpenUrl={vi.fn()} onQuoteTurn={current} />);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Quote into draft" }));
+  expect(first).not.toHaveBeenCalled();
+  expect(latest).not.toHaveBeenCalled();
+  expect(current).toHaveBeenCalledWith(v.turns[0]);
 });
 
 test("New chat with this turn calls onBranchTurn with the turn", () => {

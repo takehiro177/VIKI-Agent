@@ -147,6 +147,17 @@ test("renders nothing while the turn is running", () => {
   expect(container.firstChild).toBeNull();
 });
 
+test("defers collecting sources until the reply settles", () => {
+  publishSourcesEnv(fakeEnv({ inVault: () => true }));
+  const block = toolsBlock(readRow("r1", "example.md"));
+  const rows = vi.spyOn(block.rows, Symbol.iterator);
+  const { rerender } = render(<SourcesStrip turn={turn([block], "running")} sessionId={SID} />);
+  rerender(<SourcesStrip turn={turn([block, textBlock("More")], "running")} sessionId={SID} />);
+  expect(rows).not.toHaveBeenCalled();
+  rerender(<SourcesStrip turn={turn([block, textBlock("Done")])} sessionId={SID} />);
+  expect(screen.getByRole("button", { name: "Read note example.md" })).toBeTruthy();
+});
+
 test("renders nothing with no blocks", () => {
   publishSourcesEnv(fakeEnv({ inVault: () => true }));
   const { container } = render(<SourcesStrip turn={turn([])} sessionId={SID} />);

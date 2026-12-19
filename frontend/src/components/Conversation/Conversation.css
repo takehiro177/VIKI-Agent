@@ -1,7 +1,7 @@
 /* The conversation column, from the design's Chat screen. The g0-g3 / t0-t3 / or / or-hi
    tokens all live in styles/tokens.css and are used by var() below, as are --s0 (panel fill),
-   --s1 (raised fill) and --b1/--b2 (the two off-palette borders the design uses for the tools
-   panel and the user bubble). They sit in tokens.css rather than scoped to this column because
+   --s1 (raised fill) and --b1/--b2 (the borders for code, tools and the user bubble).
+   They sit in tokens.css rather than scoped to this column because
    `.md`, `.md-code` and `.md-inline-code` also render inside a plan card, which is a sibling of
    `.conversation-list` and not a descendant: column-scoped tokens would leave a fenced block in
    a plan without its border and its fill. Chat role colors are scoped to `.conversation-list`
@@ -42,7 +42,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  max-width: 560px;
+  max-width: min(100%, 560px);
 }
 
 .user-turn {
@@ -182,11 +182,8 @@ button.thought {
 
 .tools {
   margin-top: 8px;
-  border: 1px solid var(--b1);
-  border-inline-start: 3px solid var(--chat-tool);
-  border-radius: 12px;
-  background: var(--s0);
-  padding: 8px 12px;
+  border-inline-start: 2px solid var(--b2);
+  padding-inline-start: 12px;
   font-size: 13px;
   line-height: 22px;
   color: var(--t2);
@@ -195,8 +192,10 @@ button.thought {
 .tool-group-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 8px;
-  margin-bottom: 4px;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 26px;
+  font-variant-numeric: tabular-nums;
   color: var(--t3);
   font-family: var(--font-sans);
   font-size: 12px;
@@ -225,13 +224,9 @@ button.thought {
   text-align: left;
   color: inherit;
   cursor: default;
-  /* The row is the only thing here that can still widen the column: `.tool-head` is `flex: none`
-     by design (the tool's name must never be the part that truncates), so the column's
-     `overflow-wrap` cannot reach it and it is laid out at its full text width whatever that is —
-     and for Bash and PowerShell the head is the command's first whitespace-delimited token, cut
-     at 160 characters, which for an argv written without spaces is the whole command
-     (mapper.py's own note). Clipping here costs nothing on a row that fits and keeps the
-     pathological one from turning on a horizontal scrollbar for the whole pane. */
+  /* A command or its result can be longer than the pane. Keep each summary on
+     one line as results arrive. The disclosure holds the full available detail. */
+  white-space: nowrap;
   overflow: hidden;
 }
 
@@ -255,6 +250,9 @@ button.tool-row:focus-visible,
 
 .tool-head {
   flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   /* Blend toward the text tone so amber stays readable on a hovered tool row in either theme. */
   color: var(--chat-tool);
 }
@@ -273,20 +271,48 @@ button.tool-row:focus-visible,
 
 .tool-tail {
   flex: none;
+  max-width: max(35%, 10ch);
+  margin-inline-start: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--t3);
 }
 
+/* Give a short exit status room before an unusually long tool name. */
+.tool-row:not([aria-expanded="true"]):has(.tool-tail) .tool-head {
+  flex-shrink: 1;
+}
+
+.tool-row:not([aria-expanded="true"]) .tool-rest {
+  flex: 1;
+}
+
+/* Expanding a result also reveals any clipped command, path or exit code. */
+.tool-row[aria-expanded="true"] {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.tool-row[aria-expanded="true"] > span {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .tool-more {
-  display: block;
-  width: 100%;
+  margin-inline-start: auto;
   border: none;
+  border-radius: 4px;
   background: none;
-  padding: 2px 0;
-  margin-top: 2px;
+  padding: 2px 4px;
   font: inherit;
-  text-align: left;
-  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+  color: var(--t1);
   cursor: pointer;
+}
+
+.tool-more:hover {
+  background: var(--fill-hi);
 }
 
 .tool-preview {
@@ -461,6 +487,22 @@ html[data-motion="reduce"] .routing-target {
      needed at all): Cards.tsx renders a plan's `.md` too, and that one lands outside this
      column, where nothing else would give it the rule. */
   overflow-wrap: anywhere;
+}
+
+/* A caret following a paragraph, code fence or plain fallback would take a
+   line of its own and pull the whole transcript down when the text settles. */
+.reply-body > .md {
+  position: relative;
+}
+
+.reply-body > .md > .caret {
+  position: absolute;
+  inset-inline-start: -8px;
+  bottom: 5px;
+  margin: 0;
+  width: 3px;
+  height: 16px;
+  pointer-events: none;
 }
 
 .md > :first-child {
