@@ -298,19 +298,17 @@ fresh chat.</p>
 <ol>
 <li>To use Codex, open <strong>Settings › Providers › Codex</strong> and choose <strong>Sign in with ChatGPT</strong>.
 Complete sign-in in your browser and check that the card says <strong>Ready</strong>.</li>
-<li>In <strong>Settings › Bots</strong>, find the Bot under <strong>Agent for new chats</strong> and select <strong>Codex</strong>
-or <strong>Claude Code</strong>. You can also do this in <strong>Bot settings</strong> on the Bots page.
-The agent choice saves immediately for this Bot in this vault.</li>
-<li>Choose <strong>Model</strong> and <strong>Thinking level</strong>. Each change saves immediately.
+<li>Open <strong>Bot settings</strong> on the Bots page and select a Bot, or find it in <strong>Settings › Bots</strong>.
+Choose <strong>Codex</strong> or <strong>Claude Code</strong> for new chats. This choice applies to this Bot in this vault.</li>
+<li>Choose <strong>Model</strong> and <strong>Thinking level</strong> beside the agent. Both views save each choice as you
+make it. If you have a profile draft, select <strong>Save revision</strong> before changing these choices.
 <ul>
 <li><strong>Codex</strong> lists the models available to your account and the levels each one supports.
-These choices belong to this Bot in this vault. You can also change them in the profile
-overview in <strong>Bot settings</strong>. Changing models resets the level to <strong>Model default</strong>.
+These choices belong to this Bot in this vault. Changing models resets the level to <strong>Model default</strong>.
 Choosing a level while using <strong>Codex default</strong> pins the current default model. Choose
 <strong>Codex default</strong> again to follow future defaults.</li>
 <li><strong>Claude Code</strong> updates the shared profile in every vault, including future routine runs.
-<strong>Thinking level</strong> is called <strong>Effort</strong> in the profile editor. Choosing a saved connection
-sends Bot chat data to its provider. Routines use a native model.</li>
+Choosing a saved connection sends Bot chat data to its provider. Routines use a native model.</li>
 </ul>
 </li>
 <li>Choose <strong>New task thread</strong> for a separate topic. To replace the Bot&#x27;s main chat, choose
@@ -407,10 +405,10 @@ color. Any other Bot returns to the color drawn from its profile, not the least-
 may have been given when created. Nothing reassigns colors after a reset.</div></li>
 </ul>
 <h3 id="edit-a-profile">Edit a profile</h3>
-<p>Bot settings groups profile fields under <strong>Identity</strong>, <strong>Instructions</strong>, <strong>Model and permissions</strong>,
-<strong>What it can use</strong> and <strong>Manage profile</strong>. Changes to the profile are drafts until you select <strong>Save
-revision</strong>. Existing Bot conversations keep the revision they started with; a new conversation or
-routine run uses the current profile.</p>
+<p>Use the overview to <a href="#choose-an-agent-for-a-bot">choose an agent, model and thinking level</a>.
+Edits to <strong>Identity</strong>, <strong>Instructions</strong>, <strong>Permissions</strong> and <strong>What it can use</strong> stay in the
+draft until you select <strong>Save revision</strong>. Existing Bot conversations keep the revision they
+started with. A new conversation or routine run uses the current profile.</p>
 <p>The following controls apply to Claude Code. Choosing Codex hides the Claude Code settings
 and preserves them for future use.</p>
 <p><strong>Model</strong> uses the Claude Code model list. <strong>App default</strong> follows the app&#x27;s default model when it
@@ -429,8 +427,9 @@ files a chat reads. A Bot thread
 can chain up to 24 turns per message,
 and each turn pinned to a connection sends the thread&#x27;s request and the previous handoff to the
 endpoint.</p>
-<p>Choose <strong>Low</strong>, <strong>Medium</strong>, <strong>High</strong>, <strong>Extra high</strong> or <strong>Maximum</strong> for <strong>Effort</strong>. <strong>Permission
-mode</strong> offers <strong>Use my default</strong> and <strong>Plan first</strong>.</p>
+<p>Choose <strong>Low</strong>, <strong>Medium</strong>, <strong>High</strong>, <strong>Extra high</strong> or <strong>Maximum</strong> for <strong>Thinking level</strong>.
+When creating a profile, set <strong>Effort</strong> under <strong>Model and permissions</strong>.
+<strong>Permission mode</strong> offers <strong>Use my default</strong> and <strong>Plan first</strong>.</p>
 <p>The <strong>Cannot apply in a chat</strong> section appears when a profile has unsupported values in any of six
 groups: context items, native assets, required tools, denied tools, memory or limits. Each group
 shows its value; once launch readiness is evaluated, the section says whether it can be used and
@@ -1717,8 +1716,8 @@ latest starter:</p>
 <ul>
 <li><strong>Compare with the latest starter</strong> shows the lines, <code>-</code> for yours and <code>+</code> for the starter&#x27;s.</li>
 <li><strong>Use the starter text</strong> fills the purpose and instructions only, so a saved Ops or Desk
-profile keeps its effort. To set it to Medium, open <strong>Edit profile</strong> in <strong>Bot settings</strong>, choose
-<strong>Medium</strong> for <strong>Effort</strong> and <strong>Save revision</strong>.</li>
+profile keeps its effort. To change it for a Claude Code Bot, open <strong>Bot settings</strong>, select
+the Bot and choose <strong>Medium</strong> for <strong>Thinking level</strong>.</li>
 <li>Nothing changes until <strong>Save revision</strong>. Existing conversations keep their revision, and
 routines use the new text from their next run.</li>
 </ul>

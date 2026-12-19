@@ -225,8 +225,11 @@ KEYS: Mapping[str, SettingSpec] = {
     "chat.max_live_sessions": _spec(
         "chat.max_live_sessions", "number", None, 30, "now", False, bounds=(1, 999)
     ),
-    # Read at every worker start and spawn (`WorkerChats`). Outside agent_api.CHANGE_SETTINGS, so
-    # a chat's change waits for Apply.
+    # WorkerChats picks an agent at creation and rechecks the mode on spawn. Both settings
+    # stay outside agent_api.CHANGE_SETTINGS, so a chat's change waits for Apply.
+    "chat.worker_agent": _spec(
+        "chat.worker_agent", "enum", CHAT_AGENTS, "claude", "next_session", False
+    ),
     "chat.worker_mode": _spec(
         "chat.worker_mode", "enum", ("ask", "auto", "off"), "off", "now", False
     ),

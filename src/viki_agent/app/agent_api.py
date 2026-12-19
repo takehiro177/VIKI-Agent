@@ -551,7 +551,7 @@ _CHAT_STATUS = {
 }
 _CHAT_REFUSED = "The worker chat couldn't start in that worktree."
 _CHAT_MESSAGES = {
-    "not_allowed": "A worker chat or a profile's run can't start worker chats.",
+    "not_allowed": "Only an ordinary Claude Code chat can start workers.",
     "not_your_worktree": "A worker chat starts only in a worktree this chat made.",
     "unknown_chat": "That isn't a worker chat this chat started.",
     "invalid_input": "Check the request.",
@@ -563,14 +563,12 @@ _CHAT_MESSAGES = {
     "workers_full": f"{MAX_LIVE_WORKERS} worker chats are live. Stop a finished one first.",
     "worktree_taken": "That worktree already had a worker chat. Make a new worktree.",
     "workers_used_up": f"This chat has started its {MAX_WORKERS_PER_CHAT} worker chats.",
+    "codex_unavailable": "Codex workers are unavailable. Check Settings › Providers.",
     "not_sent": "The worker chat didn't get the message.",
     "chat_ended": "That worker chat has ended.",
     "chat_busy": "That worker chat is still working. Send again once it's idle.",
     "chat_missing": "That worker chat's conversation can't be found.",
-    "worker_mode_changed": (
-        "Worker chats are no longer set to Auto, so this Auto worker gets no message. Tell the "
-        "owner."
-    ),
+    "worker_mode_changed": "The worker settings changed. No message was sent. Tell the owner.",
 }
 
 _Handler = Callable[[AgentGrant, str | None, dict[str, Any]], Coroutine[Any, Any, Response]]
@@ -771,7 +769,7 @@ def agent_routes(
     code_update: Callable[[], CodeUpdate | None] = lambda: None,
     storage: Callable[[], Awaitable[dict[str, Any]]] | None = None,
     chats: Callable[[], WorkerChats | None] = lambda: None,
-    history: Callable[[str], HistoryPage] | None = None,
+    history: Callable[[str], Awaitable[HistoryPage]] | None = None,
 ) -> list[Route]:
     """The agent surface's one route; `bots` and `usage` are None when the app has no Bots,
     `status` reports no vault's starter state when `bootstrap` is None, and the dictation
@@ -788,7 +786,7 @@ def agent_routes(
     `projects`; without one, its operations answer 503 `unavailable`. `storage` answers
     `GET storage` (the window's storage reply); without it that operation answers 503
     `unavailable`. `chats` gives the worker chat service the same way as `projects`, and
-    `history` reads one page of a session's conversation (`catalog.history`) for `GET
+    `history` reads one page of a session's native conversation for `GET
     chats/{id}`; without the service every chat operation, and without `history` that read,
     answers 503 `unavailable`."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
@@ -2175,11 +2173,10 @@ def agent_routes(
         service = chat_service()
         if history is None:
             raise AgentChangeError("unavailable", 503, "Worker chats aren't available.")
-        read = history
         # The caller's own row first: another chat's worker is `unknown_chat`, its text unread.
         row = await run_sync(service.row, grant.session_id, session_id)
         trees = await run_sync(chat_trees, [row])
-        page = await run_sync(read, session_id)
+        page = await history(session_id)
         return json_response(
             {"chat": chat_view(service, row, trees), "history": history_view(page)}
         )

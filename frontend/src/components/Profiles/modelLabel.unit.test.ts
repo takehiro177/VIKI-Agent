@@ -1,13 +1,14 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { expect, test, vi } from "vitest";
+import { keepListings } from "../../clients/app/connectionListing";
 import {
   type ModelConnectionsApi,
   ModelConnectionsContext,
   type ModelConnectionsListing,
 } from "../../clients/app/modelConnectionsApi";
 import type { ProviderModelView } from "../../clients/profiles/profileLaunchApi";
-import { modelLabel, useConnectionLabels } from "./modelLabel";
+import { type ConnectionLabels, modelLabel, useConnectionLabels } from "./modelLabel";
 
 const models: ProviderModelView = {
   provider: "claude",
@@ -147,4 +148,70 @@ test("a stale answer that arrives after the newer one cannot replace it", async 
   expect(result.current).toEqual({ status: "ready", labels: [] });
   await act(async () => resolvers[0]?.(listing()));
   expect(result.current).toEqual({ status: "ready", labels: [] });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function keptApi(list: ModelConnectionsApi["list"]): ModelConnectionsApi {
+  return keepListings({ list } as ModelConnectionsApi);
+}
+
+test("with a kept listing the very first render is ready with its labels", async () => {
+  const fresh = deferred<ModelConnectionsListing>();
+  const list = vi
+    .fn<ModelConnectionsApi["list"]>()
+    .mockResolvedValueOnce(listing())
+    .mockReturnValueOnce(fresh.promise);
+  const api = keptApi(list);
+  await api.list();
+  const first: ConnectionLabels[] = [];
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(ModelConnectionsContext.Provider, { value: api }, children);
+  const { result } = renderHook(
+    () => {
+      const value = useConnectionLabels(true);
+      if (first.length === 0) first.push(value);
+      return value;
+    },
+    { wrapper },
+  );
+  expect(first[0]).toEqual({ status: "ready", labels: rows });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  fresh.resolve({ ...listing(), connections: [] });
+  await waitFor(() => expect(result.current.labels).toEqual([]));
+  expect(result.current.status).toBe("ready");
+});
+
+test("a failed read with a kept listing stays ready", async () => {
+  const list = vi
+    .fn<ModelConnectionsApi["list"]>()
+    .mockResolvedValueOnce(listing())
+    .mockRejectedValueOnce(new Error("down"));
+  const api = keptApi(list);
+  await api.list();
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(ModelConnectionsContext.Provider, { value: api }, children);
+  const { result } = renderHook(() => useConnectionLabels(true), { wrapper });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(result.current).toEqual({ status: "ready", labels: rows });
+});
+
+test("disabled returns loading and makes no call, even with a kept listing", async () => {
+  const list = vi.fn<ModelConnectionsApi["list"]>().mockResolvedValue(listing());
+  const api = keptApi(list);
+  await api.list();
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(ModelConnectionsContext.Provider, { value: api }, children);
+  const { result } = renderHook(() => useConnectionLabels(false), { wrapper });
+  expect(result.current).toEqual({ status: "loading", labels: [] });
+  expect(list).toHaveBeenCalledTimes(1);
 });

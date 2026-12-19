@@ -13,7 +13,7 @@
 }
 
 .bot-agent-picker select {
-  width: 10rem;
+  flex: 1;
   max-width: 100%;
   min-width: 0;
 }
@@ -38,7 +38,7 @@
 
 .bot-agent-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
   align-items: start;
   gap: 8px 12px;
   margin: 0;
@@ -62,8 +62,17 @@
   overflow-wrap: anywhere;
 }
 
+.profile-overview-configuration > .profile-agent dd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.profile-agent .settings-select,
 .bot-agent-fields .settings-select {
   width: 100%;
+  max-width: none;
+  text-overflow: ellipsis;
 }
 
 .bot-agent-row .settings-row-label > .btn {

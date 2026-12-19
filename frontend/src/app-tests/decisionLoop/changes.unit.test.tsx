@@ -9,7 +9,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, sessionRow, snapshotData } from "../../accept/m3b/fakes";
 import {
   createFakeDecisionLoopApi,
   decisionLoopExamples,
@@ -357,6 +357,43 @@ test("Reject takes a reason; the row records it and drafts nothing", async () =>
   ).toBeTruthy();
   for (const button of rejectedRow.querySelectorAll<HTMLButtonElement>("[data-approval-action]"))
     expect(button.disabled).toBe(true);
+});
+
+test("Decision opens a Codex worker by id with its worker permissions locked", async () => {
+  const api = createFakeDecisionLoopApi();
+  const id = "33333333-3333-4333-8333-333333333333";
+  api.data.page.missions.running = [];
+  api.data.page.missions.workers = [
+    { session_id: id, worktree: "fix-login", project: "demo", started_at: "2026-10-22T09:00:00Z" },
+  ];
+  const { socket } = await mountPlain(api);
+  await settled();
+  await openDecisionPage();
+  const row = await expandRow("What VIKI may do");
+  await click(within(row).getByRole("button", { name: "Open" }));
+  expect(socket.sent.filter((item) => item.type === "session.open")).toMatchObject([
+    { session_id: id, existing_only: true },
+  ]);
+  const session = { v: 2, session_id: id, generation: GENERATION, request_id: "", seq: 0 };
+  act(() =>
+    socket.receive({
+      ...session,
+      type: "session.synced",
+      data: { provider: "codex", worker: true, mode: "auto_review" },
+    }),
+  );
+  const mode = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: /^Mode: Approve for me/ });
+  expect(mode().disabled).toBe(true);
+  expect(mode().title).toBe("Set by worker permissions");
+  expect(mode().getAttribute("aria-label")).toBe("Mode: Approve for me. Set by worker permissions");
+  await click(mode());
+  expect(screen.queryByText("Full access")).toBeNull();
+
+  const data = snapshotData();
+  data.state.mode = "auto_review";
+  act(() => socket.receive({ ...session, type: "session.snapshot", data }));
+  expect(mode().title).toBe("Set by worker permissions");
 });
 
 test("DoRow shows today's vault-change count against the daily limit", async () => {

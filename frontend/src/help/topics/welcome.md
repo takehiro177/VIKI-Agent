@@ -77,10 +77,12 @@ Choose **Set up later**. You can keep chatting and pick a vault another time.
 Bots need an active vault. **Start with VIKI (recommended)** adds the team when you create the vault. The Bots appear in the **Bots** section of the left sidebar when the vault opens.
 
 ### Is anything VIKI Agent does sandboxed?
-Claude Code uses its own permissions and hooks. Codex starts in **Full access** even in
-protected and read-only vaults. It can use files and the network with your account’s
-permissions. To use a sandbox, choose **Ask for approval** or **Approve for me** in the
-chat header or under **Settings** › **Chat** › **Codex permissions**.
+Claude Code uses its own permissions and hooks. Ordinary Codex chats and Codex Bot chats
+default to **Full access** even in protected and read-only vaults. They can use files and
+the network with your account’s permissions. To sandbox an ordinary chat, choose
+**Ask for approval** or **Approve for me** in the chat header or under **Settings** › **Chat** ›
+**Codex permissions**. Codex workers always start in a sandbox. Choose who reviews their
+requests under **Settings** › **Chat** › **Worker chats**.
 
 ### Where do my chats go?
 Each agent keeps its own chat history on this computer. Reopen the chat from the sidebar

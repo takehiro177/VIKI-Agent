@@ -1,5 +1,7 @@
 /** New interactive sessions use the Bot's choice. Existing sessions keep their binding. */
 import { useRef, useState } from "react";
+import { en, type Key } from "../../i18n";
+import { t } from "../../i18n/t";
 import { codexModelOption } from "../../state/chatAgents";
 import type { CodexAccount } from "../../state/codexProvider";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
@@ -183,7 +185,25 @@ export function BotAgentSelect({
   );
 }
 
-export function BotAgentHint({ agents, codex }: { agents: BotAgents; codex: boolean }) {
+export function ClaudeProfileHint({ connectionFailed = false }: { connectionFailed?: boolean }) {
+  return (
+    <p className="bot-agent-hint">
+      Claude Code changes update the shared profile in every vault. A saved connection sends Bot
+      chat data to its provider. Routines use native models.
+      {connectionFailed && <> {t("profiles.model.connectionFailed")}</>}
+    </p>
+  );
+}
+
+export function BotAgentHint({
+  agents,
+  codex,
+  claudeProfile,
+}: {
+  agents: BotAgents;
+  codex: boolean;
+  claudeProfile?: boolean;
+}) {
   const { account } = agents;
   const status = account?.status;
   const needsSetup =
@@ -191,9 +211,10 @@ export function BotAgentHint({ agents, codex }: { agents: BotAgents; codex: bool
   return (
     <div className="bot-agent-hint">
       <p>
-        Changes apply to new conversations and task threads. Existing chats keep their agent, model
-        and thinking level. Routines and automatic card runs use Claude Code.
+        Choices save immediately for new conversations and task threads. Existing chats keep their
+        settings. Routines and automatic card runs use Claude Code.
       </p>
+      {claudeProfile && <ClaudeProfileHint />}
       {(codex || account) && (
         <p>
           New Codex Bot chats start with Full access. Codex can edit files, run commands and use the
@@ -211,6 +232,12 @@ export function BotAgentHint({ agents, codex }: { agents: BotAgents; codex: bool
       )}
     </div>
   );
+}
+
+// Match Claude's labels for shared levels while keeping Codex's own list and wire values.
+function levelLabel(level: string): string {
+  const key = `profiles.effort.${level}` as Key;
+  return Object.hasOwn(en, key) ? t(key) : level;
 }
 
 export function CodexBotFields({
@@ -303,7 +330,7 @@ export function CodexBotFields({
           >
             <option value="">
               {selected?.default_reasoning_effort
-                ? `Model default (${selected.default_reasoning_effort})`
+                ? `Model default (${levelLabel(selected.default_reasoning_effort)})`
                 : "Model default"}
             </option>
             {missingEffort && (
@@ -314,7 +341,7 @@ export function CodexBotFields({
             )}
             {efforts.map((level) => (
               <option key={level} value={level}>
-                {level}
+                {levelLabel(level)}
               </option>
             ))}
           </select>

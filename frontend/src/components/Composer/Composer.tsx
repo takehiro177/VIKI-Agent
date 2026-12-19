@@ -482,7 +482,6 @@ export function Composer({
     text !== closedSlashText;
   const skills = useSlashSkills(skillSource, slashMenuOpen);
   const loadingSkills = slashMenuOpen && Boolean(skillSource) && skills === undefined;
-  const prefix = skillSource?.agent === "codex" ? "$" : "/";
   const hasModels = Boolean(models && models.length > 0);
 
   // Send waits for every chip to be `fresh`, and a command cannot carry an excerpt.
@@ -492,7 +491,9 @@ export function Composer({
     excerpts && excerpts.length > 0 && onExcerptsChange && excerptApi && excerptWorkspaceId,
   );
   const chipsPending = showChips && !chipsFresh;
-  const isCommand = prefix === "/" && startsWithCommand(text, skills?.commands ?? commands);
+  // Codex skills are message text, including when steering or quoting a note.
+  const isCommand =
+    skillSource?.agent !== "codex" && startsWithCommand(text, skills?.commands ?? commands);
   const commandWithExcerpt = hasExcerpts && isCommand;
   const sendDisabled =
     submitDisabled || chipsPending || commandWithExcerpt || dictating || loadingSkills;
@@ -877,11 +878,11 @@ export function Composer({
   }
 
   // The only rewrite of the user's own words: the prefix and the token they were filtering on
-  // become the native mention. The trailing space closes the menu.
+  // become the selected slash token. The trailing space closes the menu.
   function handleSlashPick(command: Command): void {
     caretToEndRef.current = true;
     editSerial.current += 1;
-    setText(`${prefix}${command.name} `);
+    setText(`/${command.name} `);
   }
 
   function handleSlashClose(): void {
@@ -986,7 +987,6 @@ export function Composer({
       {slashMenuOpen && (
         <SlashMenu
           commands={skills?.commands ?? commands ?? []}
-          skillPrefix={skillSource ? prefix : undefined}
           skillStatus={loadingSkills ? "loading" : skills?.status}
           query={text.slice(1)}
           onPick={handleSlashPick}

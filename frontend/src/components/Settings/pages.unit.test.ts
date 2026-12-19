@@ -211,14 +211,26 @@ describe("keysOnPage", () => {
 
   it("puts Worker chats on Chat right after the sign-in switch, as its own section", () => {
     const keys: Record<string, KeySpec> = {};
-    for (const key of ["chat.other_sign_in", "chat.worker_mode", "chat.max_live_sessions"])
-      keys[key] = {} as KeySpec;
+    const expected = [
+      "chat.other_sign_in",
+      "chat.worker_agent",
+      "chat.worker_mode",
+      "chat.max_live_sessions",
+    ];
+    for (const key of expected) keys[key] = {} as KeySpec;
     const { known } = keysOnPage("chat", keys);
-    expect(known).toEqual(["chat.other_sign_in", "chat.worker_mode", "chat.max_live_sessions"]);
+    expect(known).toEqual(expected);
     expect(sectionsOf(known)).toEqual([
       { title: "Running sessions", keys: ["chat.max_live_sessions"] },
     ]);
-    expect(keyLabel("chat.worker_mode")).toBe("Worker chats");
+    expect(keyLabel("chat.worker_agent")).toBe("Worker agent");
+    expect(searchSettings(keys, "Worker chats")).toContainEqual({
+      page: "chat",
+      keys: ["chat.worker_agent"],
+    });
+    expect(valueLabel("chat.worker_agent", "claude")).toBe("Claude Code");
+    expect(valueLabel("chat.worker_agent", "codex")).toBe("Codex");
+    expect(keyLabel("chat.worker_mode")).toBe("Worker permissions");
     expect(keyDesc("chat.worker_mode")).toContain("up to 3 at once");
     expect(valueLabel("chat.worker_mode", "off")).toBe("Off");
     expect(valueLabel("chat.worker_mode", "ask")).toBe("Ask");

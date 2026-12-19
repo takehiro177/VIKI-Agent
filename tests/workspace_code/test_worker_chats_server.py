@@ -27,8 +27,10 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from tests.conversations.test_codex_sessions import _mutate, _open
 from tests.conversations.test_session import watch
-from tests.test_server import BASE, BEARER, ORIGIN, TOKEN
+from tests.test_codex_driver import THREAD, WORKSPACE, _start_result
+from tests.test_server import BASE, BEARER, ORIGIN, TOKEN, authed
 from tests.workspace_code.test_roots_server import (
     Folders,
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
@@ -36,15 +38,19 @@ from tests.workspace_code.test_roots_server import (
     needs_git,
 )
 from tests.workspace_code.test_worktree_card_server import READING, _vault_active
-from viki_agent import server
+from viki_agent import server, session
+from viki_agent.app import codex_login
 from viki_agent.app.agent_grants import ENV_KEY
+from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog
 from viki_agent.code.projects import slug_candidates
 from viki_agent.config import Config
+from viki_agent.conversations import codex
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
+from viki_agent.drivers.codex.transport import CodexRPC
 from viki_agent.events import Event
 from viki_agent.messaging.bot_fence import GUARD_MATCHER, MCP_MATCHER, WRITE_MATCHER, WriteFence
 from viki_agent.messaging.bot_learning import BotLearning
@@ -74,7 +80,7 @@ class Built:
     spawns: list[Spawn]
 
 
-def _build(folders: Folders) -> Built:
+def _build(folders: Folders, *, enable_codex: bool = False) -> Built:
     """One launch over the folders with settings and the agent surface; every chat runs the
     real Claude driver (`SessionManager._claude_driver`) against a fake spawner, and each spawn
     keeps its launch, cwd and environment."""
@@ -119,6 +125,7 @@ def _build(folders: Folders) -> Built:
         catalog=Catalog(folders.home, cwd),
         static_dir=None,
         workspaces=spaces,
+        codex_login=CodexLogin(data) if enable_codex else None,
         agent_cli=folders.tmp_path / "viki-agent",
         readiness=Readiness(
             config=config, launch_id=str(uuid.uuid4()), git_available=lambda: folders.git
@@ -170,11 +177,17 @@ class Worker:
     name: str
 
 
-def _start_worker(client: TestClient, built: Built, folders: Folders) -> Worker:
-    """A calling chat (a key with no actor) makes a worktree and starts a worker in it, with
-    Worker chats on Ask and a plan reading in, so Decision holds no start."""
+def _start_worker(
+    client: TestClient,
+    built: Built,
+    folders: Folders,
+    *,
+    mode: str = "ask",
+    signed_out: pytest.MonkeyPatch | None = None,
+) -> Worker:
+    """Make a worktree and start a worker in it with a plan reading so Decision allows it."""
     built.settings.patch(
-        str(uuid.uuid4()), built.settings.read().document.revision, {"chat.worker_mode": "ask"}
+        str(uuid.uuid4()), built.settings.read().document.revision, {"chat.worker_mode": mode}
     )
     observe = built.manager._config.observe_limits  # pyright: ignore[reportPrivateUsage]
     assert observe is not None
@@ -196,11 +209,20 @@ def _start_worker(client: TestClient, built: Built, folders: Folders) -> Worker:
     assert made.status_code == 201, made.text
     tree = made.json()["worktree"]
     assert tree["state"] == "ready", tree
-    started = client.post(
-        f"/api/agent/{grant.id}/chats",
-        headers=headers,
-        json={"worktree": tree["worktree_id"], "message": "hello"},
-    )
+    url = f"/api/agent/{grant.id}/chats"
+    request = {"worktree": tree["worktree_id"], "message": "hello"}
+    if signed_out is not None:
+
+        async def unavailable(_login: CodexLogin) -> codex_login.CodexStatus:
+            return codex_login.CodexStatus("signed_out")
+
+        with signed_out.context() as patch:
+            patch.setattr(CodexLogin, "status", unavailable)
+            refused = client.post(url, headers=headers, json=request)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["error"]["code"] == "codex_unavailable"
+        assert _get(client, url, headers)["chats"] == []
+    started = client.post(url, headers=headers, json=request)
     assert started.status_code == 201, started.text
     session_id = started.json()["chat"]["session_id"]
     return Worker(grant.id, headers, session_id, Path(tree["path"]), tree["name"])
@@ -421,3 +443,129 @@ def test_without_the_worker_service_a_worker_reopen_is_refused_and_chats_keep_ke
     [spawn] = built.spawns
     assert spawn.launch.session_id != worker and _keyed(spawn)
     assert listed.status_code == 503, listed.text
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("mode", "saved", "reviewer"), [("ask", "ask", "user"), ("auto", "auto_review", "auto_review")]
+)
+def test_codex_worker_stays_in_its_tree_on_read_reopen_and_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, saved: str, reviewer: str
+) -> None:
+    folders = _folders(tmp_path, git=True)
+    _vault_active(folders)
+    built = _build(folders, enable_codex=True)
+    store = built.manager.app_state.store
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def fake_open(rpc: CodexRPC) -> None:
+        rpc.version = "0.166.0"
+
+    async def call(rpc: CodexRPC, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        calls.append((method, params))
+        if method == "account/read":
+            return {"account": {"type": "chatgpt"}, "requiresOpenaiAuth": True}
+        if method == "model/list":
+            return {"data": [{"model": "gpt-x"}]}
+        if method == "thread/read":
+            return {"thread": {"id": THREAD, "cwd": worker.tree.as_posix()}}
+        if method in ("thread/start", "thread/resume"):
+            return {
+                **_start_result(Path(params["cwd"]), WORKSPACE),
+                "approvalPolicy": "on-request",
+                "approvalsReviewer": reviewer,
+            }
+        if method in ("mcpServerStatus/list", "thread/list"):
+            return {"data": []}
+        if method == "turn/start":
+            notify = rpc._on_notification  # pyright: ignore[reportPrivateUsage]
+            assert notify is not None
+            turn = {"id": str(uuid.uuid4()), "status": "completed"}
+            notify("turn/completed", {"threadId": THREAD, "turn": turn})
+            return {"turn": turn}
+        if method == "thread/turns/list":
+            return {
+                "data": [
+                    {
+                        "id": "turn",
+                        "status": "completed",
+                        "items": [{"id": "a", "type": "agentMessage", "text": "Worker result"}],
+                    }
+                ]
+            }
+        raise AssertionError(method)
+
+    monkeypatch.setattr(session, "find_codex_cli", lambda: Path("fake"))
+    monkeypatch.setattr(codex, "find_cli", lambda: Path("fake"))
+    monkeypatch.setattr(codex_login, "find_cli", lambda: Path("fake"))
+    monkeypatch.setattr(CodexRPC, "open", fake_open)
+    monkeypatch.setattr(CodexRPC, "active", property(lambda _rpc: True))
+    monkeypatch.setattr(CodexRPC, "call", call)
+
+    def change(**settings: str) -> None:
+        built.settings.patch(str(uuid.uuid4()), built.settings.read().document.revision, settings)
+
+    with running(built) as client:
+        change(**{"chat.worker_agent": "codex"})
+        worker = _start_worker(client, built, folders, mode=mode, signed_out=monkeypatch)
+        sid = worker.session_id
+        url = f"/api/agent/{worker.grant_id}/chats/{sid}"
+        binding = store.codex_session(sid)
+        assert binding and binding["rooted"] and binding["thread_id"] == THREAD
+        assert not built.spawns
+        assert [p["cwd"] for m, p in calls if m == "thread/start"] == [str(worker.tree)]
+        change(**{"chat.worker_agent": "claude"})
+        assert client.portal is not None
+        client.portal.call(built.manager.close, sid)
+        grants = built.manager._agent_grants  # pyright: ignore[reportPrivateUsage]
+        assert grants is not None
+        foreign = grants.issue(str(uuid.uuid4()))
+        assert foreign is not None
+        denied = client.get(
+            f"/api/agent/{foreign.id}/chats/{sid}",
+            headers={"authorization": f"Bearer {foreign.token}"},
+        )
+        assert denied.status_code == 404
+        assert not any(method == "thread/turns/list" for method, _ in calls)
+        read = _get(client, url, worker.headers)
+        assert read["history"]["messages"] == [{"role": "assistant", "text": "Worker result"}]
+        assert [p["threadId"] for m, p in calls if m == "thread/turns/list"] == [THREAD]
+        sent = client.post(url + "/send", headers=worker.headers, json={"message": "Continue"})
+        assert sent.status_code == 200, sent.text
+        assert [p["threadId"] for m, p in calls if m == "thread/resume"] == [THREAD]
+        turns = [p for m, p in calls if m == "turn/start"]
+        assert len(turns) == 2
+        assert all(p["cwd"] == str(worker.tree) and p["sandboxPolicy"] == WORKSPACE for p in turns)
+        assert all(p["approvalsReviewer"] == reviewer for p in turns)
+        assert turns[0]["input"][0]["text"].endswith("hello")
+        assert turns[1]["input"][0]["text"].endswith("Continue")
+        assert [m for m, p in calls].count("mcpServerStatus/list") == 2
+        if mode == "auto":
+            change(**{"chat.worker_mode": "ask"})
+            refused = client.post(url + "/send", headers=worker.headers, json={"message": "Again"})
+            assert refused.json()["error"]["code"] == "worker_mode_changed"
+        stopped = client.post("/api/v2/decision/missions/stop", headers=WINDOW)
+        assert stopped.status_code == 200
+        assert _get(client, url, worker.headers)["chat"]["ended_by"] == "owner"
+        client.portal.call(built.manager.close, sid)
+        with authed(client) as ws:
+            opened = _open(ws, sid, existing_only=True)
+            assert opened["data"]["provider"] == "codex"
+            assert opened["data"]["worker"] is True
+            assert opened["data"]["mode"] == saved
+            changed = _mutate(ws, opened, "session.set_mode", mode="full_access")
+            assert changed[-1]["data"]["status"] == "rejected"
+            if mode == "ask":
+                # Same path, different owner. Reopening the worker must not bypass ownership.
+                with store._connection(write=True) as connection:  # pyright: ignore[reportPrivateUsage]
+                    connection.execute(
+                        "UPDATE worktrees SET owner_session=? WHERE path=?",
+                        (str(uuid.uuid4()), str(worker.tree)),
+                    )
+            # Auto was revoked above. Neither change may reach the native thread.
+            retry = _mutate(ws, opened, "turn.send", text="Try again")
+            assert retry[-1]["data"]["status"] == "rejected"
+            assert [m for m, _ in calls].count("turn/start") == 2
+        record = store.get(sid)
+        assert record and record["mode"] == saved
+        assert not built.spawns

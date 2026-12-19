@@ -150,7 +150,7 @@ export const catalog = defineCatalog({
     "settings.value.chat_default_agent.codex": "Codex",
     "settings.key.chat_codex_mode.label": "Codex permissions",
     "settings.key.chat_codex_mode.desc":
-      "Applies to new Codex chats. Full access lets Codex use your files and network outside the working folder without asking.",
+      "Applies to new ordinary Codex chats. Workers have separate permissions. Full access lets Codex use your files and network outside the working folder without asking.",
     "settings.value.chat_codex_mode.ask": "Ask for approval",
     "settings.value.chat_codex_mode.auto_review": "Approve for me",
     "settings.value.chat_codex_mode.full_access": "Full access",
@@ -171,9 +171,14 @@ export const catalog = defineCatalog({
     "settings.key.chat_other_sign_in.label": "Let Claude Code use its other sign-in methods",
     "settings.key.chat_other_sign_in.desc":
       "By default, Claude Code bills chats, routines and Bots to your configured plan, API key, Anthropic Console account or cloud provider. Turn this off to allow only your Claude subscription. Chats that would bill another account won’t start. Configure sign-in in Claude Code. VIKI Agent leaves out shell variables starting with ANTHROPIC_ or CLAUDE_CODE_, including ANTHROPIC_API_KEY. Model connections are unaffected.",
-    "settings.key.chat_worker_mode.label": "Worker chats",
+    "settings.key.chat_worker_agent.label": "Worker agent",
+    "settings.key.chat_worker_agent.desc":
+      "Choose Claude Code or Codex for new worker chats. Existing chats keep their agent.",
+    "settings.value.chat_worker_agent.claude": "Claude Code",
+    "settings.value.chat_worker_agent.codex": "Codex",
+    "settings.key.chat_worker_mode.label": "Worker permissions",
     "settings.key.chat_worker_mode.desc":
-      "Chats VIKI starts in worktrees it made, up to 3 at once. Off: VIKI can't start them. Ask: they ask before edits and commands, like Manual. Auto: they act on what VIKI sends them without asking. They run without MCP servers and their file edits stay inside their worktree, and VIKI Agent refuses their pushes and GitHub changes in the spellings it recognises; VIKI pushes and opens pull requests.",
+      "Ordinary Claude Code chats can start workers in worktrees they create, up to 3 at once. Off blocks new workers. For Claude Code workers, Ask uses Manual mode and Auto lets Claude Code decide. Codex workers can make local edits in either mode, without Full access. Ask sends approval requests to you. Auto lets Codex review them.",
     "settings.value.chat_worker_mode.off": "Off",
     "settings.value.chat_worker_mode.ask": "Ask",
     "settings.value.chat_worker_mode.auto": "Auto",

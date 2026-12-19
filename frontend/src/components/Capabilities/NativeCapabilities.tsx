@@ -111,7 +111,7 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
     ),
   );
   const selected =
-    selection?.api === api ? skills?.find((asset) => identity(asset) === selection.key) : null;
+    selection?.api === api ? shown?.find((asset) => identity(asset) === selection.key) : null;
   const sourcesError = sourcesRead.api === api ? sourcesRead.error : null;
   const error = sourcesError ?? read?.error;
   const pending = sources === null && !sourcesError;
@@ -119,19 +119,15 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
 
   return (
     <section className="native-capabilities" aria-label="Native skills">
-      <header className="capability-context">
-        <h3>Native skills</h3>
-        <p>
-          Read-only catalog. Claude manages these capabilities; discovery does not enable them or
-          change provider permissions.
-        </p>
+      <header className="capabilities-row">
+        <p>Read-only Claude Code catalog. A listed skill may be unavailable in a chat.</p>
         {onManage && (
-          <button type="button" className="btn txt sm" onClick={onManage}>
+          <button type="button" className="btn alt sm" onClick={onManage}>
             Manage native capabilities
           </button>
         )}
       </header>
-      <div className="native-capabilities-controls">
+      <div className="capabilities-controls">
         <label>
           Native source
           <select
@@ -152,7 +148,7 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
         </label>
         <button
           type="button"
-          className="btn txt sm"
+          className="btn alt sm"
           disabled={pending}
           onClick={() => setSourcesRefresh((value) => value + 1)}
         >
@@ -160,10 +156,14 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
         </button>
         <label>
           Search native skills
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <input
+            type="search"
+            placeholder="Name, description or path"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
         </label>
       </div>
-      {source && <p className="capability-context-ref">Source: {source.source_id}</p>}
       {pending && <Loading>Loading native sources…</Loading>}
       {source && !catalog && !error && <Loading>Loading native catalog…</Loading>}
       {sources?.length === 0 && <p>No native sources are available.</p>}
@@ -187,36 +187,39 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
           </button>
         </div>
       )}
-      <p>
-        {shown
-          ? `Skills shown: ${shown.length} of ${skills?.length} returned`
-          : "Skills shown: unknown"}
-      </p>
-      {catalog && (
-        <div className="capability-context">
-          <p>Catalog coverage: {catalog.partial ? "partial" : "complete"}</p>
-          {(catalog.partial || catalog.omitted > 0 || catalog.partial_reasons.length > 0) && (
-            <details>
-              <summary>Catalog read details</summary>
-              <p>Omitted catalog entries: {catalog.omitted}</p>
-              {catalog.partial_reasons.map((reason) => (
-                <p key={reason}>
-                  {REASONS[reason] ?? "The catalog read is incomplete."} ({reason})
-                </p>
-              ))}
-            </details>
-          )}
-          {catalog.partial && (
-            <button
-              type="button"
-              className="btn txt sm"
-              onClick={() => setCatalogRefresh((value) => value + 1)}
-            >
-              Refresh catalog
-            </button>
-          )}
-        </div>
-      )}
+      <div className="capabilities-meta">
+        {source && <p className="capability-context-ref">Source: {source.source_id}</p>}
+        <p role="status">
+          {shown
+            ? `Skills shown: ${shown.length} of ${skills?.length} returned`
+            : "Skills shown: unknown"}
+        </p>
+        {catalog && (
+          <>
+            <p>Catalog coverage: {catalog.partial ? "partial" : "complete"}</p>
+            {(catalog.partial || catalog.omitted > 0 || catalog.partial_reasons.length > 0) && (
+              <details>
+                <summary>Catalog read details</summary>
+                <p>Omitted catalog entries: {catalog.omitted}</p>
+                {catalog.partial_reasons.map((reason) => (
+                  <p key={reason}>
+                    {REASONS[reason] ?? "The catalog read is incomplete."} ({reason})
+                  </p>
+                ))}
+              </details>
+            )}
+            {catalog.partial && (
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => setCatalogRefresh((value) => value + 1)}
+              >
+                Refresh catalog
+              </button>
+            )}
+          </>
+        )}
+      </div>
       {skills?.length === 0 && (
         <p>
           {catalog?.partial
@@ -225,9 +228,9 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
         </p>
       )}
       {shown?.length === 0 && skills?.length !== 0 && <p>No returned skills match this search.</p>}
-      <div className="native-capabilities-layout">
+      <div className="capabilities-grid">
         {!!shown?.length && (
-          <ul aria-label="Returned native skills">
+          <ul className="capabilities-list" aria-label="Returned native skills">
             {shown.map((asset) => (
               <li key={identity(asset)}>
                 <button
@@ -236,7 +239,9 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
                   onClick={() => setSelection({ api, key: identity(asset) })}
                 >
                   <strong>{asset.name}</strong>
-                  {asset.description && <span>{asset.description}</span>}
+                  {asset.description && (
+                    <span className="capabilities-description">{asset.description}</span>
+                  )}
                   <span className="capability-context-ref">Ref: {asset.relative_id}</span>
                   <span className="capability-context-ref">Source: {asset.source_id}</span>
                 </button>
@@ -245,7 +250,7 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
           </ul>
         )}
         {selected && (
-          <section className="capability-context" aria-label="Selected skill">
+          <section className="capabilities-detail" aria-label="Selected skill">
             <h3>{selected.name}</h3>
             <p>{selected.description ?? "Description not reported."}</p>
             <p className="capability-context-ref">Ref: {selected.relative_id}</p>

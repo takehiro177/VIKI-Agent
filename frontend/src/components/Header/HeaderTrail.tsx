@@ -59,6 +59,7 @@ export function HeaderTrail({
   onMode,
   codex = false,
   codexBot = false,
+  codexWorker = false,
   tools,
   children,
 }: {
@@ -70,6 +71,7 @@ export function HeaderTrail({
   onMode?: (mode: ModeChoice) => void;
   codex?: boolean;
   codexBot?: boolean;
+  codexWorker?: boolean;
   tools?: ToolsToggle;
   children?: ReactNode;
 }): ReactElement {
@@ -108,7 +110,17 @@ export function HeaderTrail({
         </button>
       ) : null}
       {codex && codexBot && <span className="bot-mode">Codex</span>}
-      {mode && onMode ? (
+      {mode && codexWorker ? (
+        <button
+          type="button"
+          className="mode-chip"
+          disabled
+          title="Set by worker permissions"
+          aria-label={`Mode: ${label}. Set by worker permissions`}
+        >
+          {label}
+        </button>
+      ) : mode && onMode ? (
         <Dropdown.Root open={open} onOpenChange={setOpen}>
           <Dropdown.Trigger
             className="mode-chip"

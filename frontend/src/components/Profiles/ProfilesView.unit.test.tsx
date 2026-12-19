@@ -3131,28 +3131,109 @@ describe("ProfilesView MCP servers section", () => {
     await settleAll();
   }
 
+  function agents(ids: string[] = []): NonNullable<ViewProps["agents"]> {
+    return {
+      ids,
+      writable: true,
+      pending: null,
+      failed: null,
+      account: {
+        status: { state: "ready", models: [], login_pending: false },
+        busy: false,
+        error: null,
+        check: vi.fn(),
+        signIn: vi.fn(),
+        cancel: vi.fn(),
+      },
+      openProviders: vi.fn(),
+      choose: vi.fn(),
+    };
+  }
+
+  function overviewSelect(name: string) {
+    const overview = screen.getByRole("region", { name: "Profile overview" });
+    return within(overview).getByRole("combobox", { name }) as HTMLSelectElement;
+  }
+
+  it("saves Claude Bot model and thinking level on successive revisions even if reads fail", async () => {
+    const { profiles, revise, get } = service([]);
+    await show(profiles, { agents: agents(), launchApi: launchApi() });
+    get.mockRejectedValue(new ProfileApiError(0, "unavailable"));
+    const original = document("Alpha");
+    const runtime = { ...original.runtime, model: "sonnet" };
+    expect(screen.queryByLabelText(t("profiles.model"))).toBeNull();
+    expect(screen.queryByLabelText("Effort")).toBeNull();
+    fireEvent.change(overviewSelect("Model for Alpha"), { target: { value: "sonnet" } });
+    await settleAll();
+    expect(revise.mock.calls[0]?.slice(2, 4)).toEqual([1, { ...original, runtime }]);
+    expect(overviewSelect("Model for Alpha").value).toBe("sonnet");
+    fireEvent.change(overviewSelect("Thinking level for Alpha"), { target: { value: "low" } });
+    await settleAll();
+    expect(revise.mock.calls[1]?.slice(2, 4)).toEqual([
+      2,
+      { ...original, runtime: { ...runtime, effort: "low" } },
+    ]);
+    expect(revise).toHaveBeenCalledTimes(2);
+    expect(overviewSelect("Model for Alpha").value).toBe("sonnet");
+    expect(overviewSelect("Thinking level for Alpha").value).toBe("low");
+    expect(screen.getByRole("button", { name: "Alpha — Claude Code — revision 3" })).toBeTruthy();
+    expect(hasUnsavedWork()).toBe(false);
+  });
+
+  it("keeps the saved Claude Bot revision when the initial profile list arrives late", async () => {
+    let release: () => void = () => {};
+    const saved = { ...summary(), revision: 2, current_revision: 2 };
+    saved.runtime.model = "sonnet";
+    const list = vi
+      .fn<ProfileApi["list"]>(async () => [saved])
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve([summary()]);
+          }),
+      );
+    const { profiles } = service([], { list });
+    await show(profiles, { agents: agents(), launchApi: launchApi() });
+    fireEvent.change(overviewSelect("Model for Alpha"), { target: { value: "sonnet" } });
+    await settleAll();
+    expect(overviewSelect("Model for Alpha").value).toBe("sonnet");
+    release();
+    await settleAll();
+    expect(screen.getByRole("button", { name: "Alpha — Claude Code — revision 2" })).toBeTruthy();
+  });
+
+  it("disables Claude Bot selectors while instructions have unsaved edits", async () => {
+    const { profiles, revise } = service([]);
+    await show(profiles, { agents: agents(), launchApi: launchApi() });
+    edit();
+    expect(overviewSelect("Model for Alpha").disabled).toBe(true);
+    expect(overviewSelect("Thinking level for Alpha").disabled).toBe(true);
+    expect(saveButton().disabled).toBe(false);
+    expect(revise).not.toHaveBeenCalled();
+  });
+
+  it("locks both Claude Bot selectors during save and keeps the saved choice on failure", async () => {
+    const run = service([]);
+    await show(run.profiles, { agents: agents(), launchApi: launchApi() });
+    const release = holdNextRevise(run);
+    fireEvent.change(overviewSelect("Thinking level for Alpha"), { target: { value: "low" } });
+    await settleAll();
+    expect(overviewSelect("Model for Alpha").disabled).toBe(true);
+    expect(overviewSelect("Thinking level for Alpha").disabled).toBe(true);
+    release();
+    await settleAll();
+    run.revise.mockRejectedValueOnce(new ProfileApiError(0, "unavailable"));
+    fireEvent.change(overviewSelect("Thinking level for Alpha"), { target: { value: "high" } });
+    await settleAll();
+    expect(screen.getByRole("alert").textContent).toBe("Profiles are unavailable.");
+    expect(overviewSelect("Thinking level for Alpha").value).toBe("low");
+    expect(run.revise).toHaveBeenCalledTimes(2);
+  });
+
   it("shows the Bot's Codex binding, keeps profile fields and omits Claude-only controls", async () => {
     const profiles = api();
-    const choose = vi.fn();
-    await show(profiles, {
-      initialSelectedId: A,
-      agents: {
-        ids: [BOT],
-        writable: true,
-        pending: null,
-        failed: null,
-        account: {
-          status: { state: "ready", models: [], login_pending: false },
-          busy: false,
-          error: null,
-          check: vi.fn(),
-          signIn: vi.fn(),
-          cancel: vi.fn(),
-        },
-        openProviders: vi.fn(),
-        choose,
-      },
-    });
+    const binding = agents([BOT]);
+    await show(profiles, { agents: binding });
     const agent = screen.getByRole("combobox", { name: "Agent for Alpha" }) as HTMLSelectElement;
     expect(agent.value).toBe("codex");
     expect(screen.getByText("Codex default")).toBeTruthy();
@@ -3161,7 +3242,7 @@ describe("ProfilesView MCP servers section", () => {
     expect(screen.queryByRole("textbox", { name: "Add a server" })).toBeNull();
     expect(screen.queryByText(t("profiles.modelPermissions"))).toBeNull();
     fireEvent.change(agent, { target: { value: "claude" } });
-    expect(choose).toHaveBeenCalledWith(BOT, false);
+    expect(binding.choose).toHaveBeenCalledWith(BOT, false);
     expect(profiles.revise).not.toHaveBeenCalled();
   });
 

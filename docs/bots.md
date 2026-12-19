@@ -358,18 +358,16 @@ fresh chat.
 
 1. To use Codex, open **Settings › Providers › Codex** and choose **Sign in with ChatGPT**.
    Complete sign-in in your browser and check that the card says **Ready**.
-2. In **Settings › Bots**, find the Bot under **Agent for new chats** and select **Codex**
-   or **Claude Code**. You can also do this in **Bot settings** on the Bots page.
-   The agent choice saves immediately for this Bot in this vault.
-3. Choose **Model** and **Thinking level**. Each change saves immediately.
+2. Open **Bot settings** on the Bots page and select a Bot, or find it in **Settings › Bots**.
+   Choose **Codex** or **Claude Code** for new chats. This choice applies to this Bot in this vault.
+3. Choose **Model** and **Thinking level** beside the agent. Both views save each choice as you
+   make it. If you have a profile draft, select **Save revision** before changing these choices.
    - **Codex** lists the models available to your account and the levels each one supports.
-     These choices belong to this Bot in this vault. You can also change them in the profile
-     overview in **Bot settings**. Changing models resets the level to **Model default**.
+     These choices belong to this Bot in this vault. Changing models resets the level to **Model default**.
      Choosing a level while using **Codex default** pins the current default model. Choose
      **Codex default** again to follow future defaults.
    - **Claude Code** updates the shared profile in every vault, including future routine runs.
-     **Thinking level** is called **Effort** in the profile editor. Choosing a saved connection
-     sends Bot chat data to its provider. Routines use a native model.
+     Choosing a saved connection sends Bot chat data to its provider. Routines use a native model.
 4. Choose **New task thread** for a separate topic. To replace the Bot's main chat, choose
    **New conversation** from its **⋯** menu and confirm. The previous chat stays in **Task
    threads**. **Open conversation** alone reopens the existing chat with its original agent.
@@ -480,10 +478,10 @@ the wordmark.
 
 ### Edit a profile
 
-Bot settings groups profile fields under **Identity**, **Instructions**, **Model and permissions**,
-**What it can use** and **Manage profile**. Changes to the profile are drafts until you select **Save
-revision**. Existing Bot conversations keep the revision they started with; a new conversation or
-routine run uses the current profile.
+Use the overview to [choose an agent, model and thinking level](#choose-an-agent-for-a-bot).
+Edits to **Identity**, **Instructions**, **Permissions** and **What it can use** stay in the
+draft until you select **Save revision**. Existing Bot conversations keep the revision they
+started with. A new conversation or routine run uses the current profile.
 
 The following controls apply to Claude Code. Choosing Codex hides the Claude Code settings
 and preserves them for future use.
@@ -506,8 +504,9 @@ can chain up to 24 turns per message,
 and each turn pinned to a connection sends the thread's request and the previous handoff to the
 endpoint.
 
-Choose **Low**, **Medium**, **High**, **Extra high** or **Maximum** for **Effort**. **Permission
-mode** offers **Use my default** and **Plan first**.
+Choose **Low**, **Medium**, **High**, **Extra high** or **Maximum** for **Thinking level**.
+When creating a profile, set **Effort** under **Model and permissions**.
+**Permission mode** offers **Use my default** and **Plan first**.
 
 The **Cannot apply in a chat** section appears when a profile has unsupported values in any of six
 groups: context items, native assets, required tools, denied tools, memory or limits. Each group
@@ -1939,8 +1938,8 @@ latest starter:
 
 - **Compare with the latest starter** shows the lines, `-` for yours and `+` for the starter's.
 - **Use the starter text** fills the purpose and instructions only, so a saved Ops or Desk
-  profile keeps its effort. To set it to Medium, open **Edit profile** in **Bot settings**, choose
-  **Medium** for **Effort** and **Save revision**.
+  profile keeps its effort. To change it for a Claude Code Bot, open **Bot settings**, select
+  the Bot and choose **Medium** for **Thinking level**.
 - Nothing changes until **Save revision**. Existing conversations keep their revision, and
   routines use the new text from their next run.
 

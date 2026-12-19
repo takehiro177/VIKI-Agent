@@ -192,17 +192,16 @@ test("compact Skills uses one reader in the Connectors tab and opens the actual 
   opener.focus();
   fireEvent.click(opener);
   await settled();
-  expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
-  expect(
-    within(screen.getByRole("group", { name: "Asset kind" }))
-      .getByRole("button", { name: "Skills" })
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
+  expect(screen.getByRole("tab", { name: "Skills" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("searchbox", { name: "Search native skills" })).toBeTruthy();
   expect(screen.getByText("Meeting notes skill")).toBeTruthy();
   expect(screen.queryByText("SKILL")).toBeNull();
   expect(screen.getByText("<b>Author's description</b>")).toBeTruthy();
   expect(
-    screen.getByText("<b>Author's description</b>").closest(".native-assets")?.querySelector("b"),
+    screen
+      .getByText("<b>Author's description</b>")
+      .closest(".native-capabilities")
+      ?.querySelector("b"),
   ).toBeNull();
   expect(native.sources).toHaveBeenCalledTimes(2);
   expect(native.catalog).toHaveBeenCalledTimes(2);
@@ -214,6 +213,8 @@ test("manual native filters survive App renders; an explicit Skills request deli
   selectRailTab("Connectors");
   fireEvent.click(screen.getByRole("button", { name: "Open Skills" }));
   await settled();
+  fireEvent.click(screen.getByRole("tab", { name: "Subagents" }));
+  await settled();
   const kinds = screen.getByRole("group", { name: "Asset kind" });
   fireEvent.click(within(kinds).getByRole("button", { name: "Subagents" }));
   fireEvent.change(screen.getByLabelText("Search native assets"), { target: { value: "SKILL" } });
@@ -224,17 +225,13 @@ test("manual native filters survive App renders; an explicit Skills request deli
     within(kinds).getByRole("button", { name: "Subagents" }).getAttribute("aria-pressed"),
   ).toBe("true");
   expect(screen.getByText("SKILL")).toBeTruthy();
-  expect(native.sources).toHaveBeenCalledTimes(2);
+  expect(native.sources).toHaveBeenCalledTimes(3);
   const entry = screen.getByRole("button", { name: "Browse Skills" });
   fireEvent.click(entry);
   await settled();
-  expect((screen.getByLabelText("Search native assets") as HTMLInputElement).value).toBe("");
-  expect(
-    within(screen.getByRole("group", { name: "Asset kind" }))
-      .getByRole("button", { name: "Skills" })
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
-  expect(native.sources).toHaveBeenCalledTimes(3);
+  expect(screen.getByRole("tab", { name: "Skills" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("searchbox", { name: "Search native skills" })).toBeTruthy();
+  expect(native.sources).toHaveBeenCalledTimes(4);
 });
 
 test("Skills admits leaving the actual dirty profile once and decline retains its text and focus", async () => {
@@ -266,7 +263,7 @@ test("Skills admits leaving the actual dirty profile once and decline retains it
   fireEvent.click(skills);
   await settled();
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("tab", { name: "Subagents" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tab", { name: "Skills" }).getAttribute("aria-selected")).toBe("true");
   expect(screen.queryByLabelText("Name")).toBeNull();
   expect(profile.create).not.toHaveBeenCalled();
 });

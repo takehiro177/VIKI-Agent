@@ -1,5 +1,9 @@
-import { useContext, useEffect, useState } from "react";
-import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { lastConnections } from "../../clients/app/connectionListing";
+import {
+  ModelConnectionsContext,
+  type ModelConnectionsListing,
+} from "../../clients/app/modelConnectionsApi";
 import type { ProviderModelView } from "../../clients/profiles/profileLaunchApi";
 
 const CONNECTION_MODEL =
@@ -32,36 +36,46 @@ export function modelLabel(
 
 const LOADING: ConnectionLabels = { status: "loading", labels: [] };
 
-/** Lists connections only while `enabled`; a failed list is `failed`, never an empty ready. */
+function readyLabels(listing: ModelConnectionsListing): ConnectionLabels {
+  return {
+    status: "ready",
+    labels: listing.connections.map(({ model_ref, name, model }) => ({ model_ref, name, model })),
+  };
+}
+
+/**
+ * Lists connections only while `enabled`; a failed list is `failed`, never an empty ready. A
+ * listing kept from an earlier read shows at once while a fresh one loads.
+ */
 export function useConnectionLabels(enabled: boolean, refreshKey?: unknown): ConnectionLabels {
   const api = useContext(ModelConnectionsContext);
   const [state, setState] = useState<ConnectionLabels>(LOADING);
+  const last = enabled && api ? lastConnections(api) : null;
+  const keptLabels = useMemo(() => (last ? readyLabels(last) : null), [last]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey only re-triggers the list.
   useEffect(() => {
-    setState(LOADING);
-    if (!enabled) return;
+    if (!enabled) {
+      setState(LOADING);
+      return;
+    }
     if (!api) {
       setState({ status: "failed", labels: [] });
       return;
     }
+    const kept = lastConnections(api);
+    setState(kept ? readyLabels(kept) : LOADING);
     const controller = new AbortController();
     api.list(controller.signal).then(
       (listing) => {
-        if (controller.signal.aborted) return;
-        setState({
-          status: "ready",
-          labels: listing.connections.map(({ model_ref, name, model }) => ({
-            model_ref,
-            name,
-            model,
-          })),
-        });
+        if (!controller.signal.aborted) setState(readyLabels(listing));
       },
       () => {
-        if (!controller.signal.aborted) setState({ status: "failed", labels: [] });
+        // A failed read keeps the listing already showing.
+        if (!controller.signal.aborted && !kept) setState({ status: "failed", labels: [] });
       },
     );
     return () => controller.abort();
   }, [api, enabled, refreshKey]);
-  return enabled ? state : LOADING;
+  if (!enabled) return LOADING;
+  return keptLabels && state.status !== "ready" ? keptLabels : state;
 }

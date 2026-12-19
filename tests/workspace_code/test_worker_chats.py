@@ -246,6 +246,8 @@ class FakeVaults:
 
 class FakeSettings:
     def __init__(self) -> None:
+        self.values: dict[str, object] = {}
+        self.worker_agent = "claude"
         self.worker_mode = "auto"
         self.default_mode = "manual"
         self.read_only = False
@@ -257,8 +259,9 @@ class FakeSettings:
         if self.error is not None:
             raise self.error
         return EffectiveSettings(
-            document=SettingsDocument(1, 1, {}, self.read_only, None),
+            document=SettingsDocument(1, 1, self.values, self.read_only, None),
             effective={
+                "chat.worker_agent": self.worker_agent,
                 "chat.worker_mode": self.worker_mode,
                 "chat.default_mode": self.default_mode,
             },
@@ -292,11 +295,12 @@ class Rig:
         for n in range(1, 6):
             self.trees.add(n)
 
-    def make(self) -> WorkerChats:
+    def make(self, *, codex: module.CodexWorkers | None = None) -> WorkerChats:
         return WorkerChats(
             self.store, self.vaults, self.roots, self.host, self.state, self.trees,
             self.settings, self.tmp_path / "data",
             exists=lambda session_id: session_id not in self.missing,
+            codex=codex,
         )  # fmt: skip
 
     def hold(self) -> bool:
@@ -383,6 +387,83 @@ async def test_start_in_own_tree(rig: Rig) -> None:
     assert row_view(row, rig.actor(sid), rig.trees.views[tree_id(1)])["state"] == "working"
 
 
+@pytest.mark.parametrize("reopen", [False, True])
+@pytest.mark.parametrize("change", ["off", "held", "agent", "mode"])
+async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, reopen: bool, change: str
+) -> None:
+    async def ready() -> bool:
+        return True
+
+    rig.settings.worker_agent = "codex"
+    rig.service = rig.make(
+        codex=module.CodexWorkers(
+            "scope",
+            ready,
+            lambda row: rig.host.open(row["session_id"], profile=False, agent_cli=False),
+        )
+    )
+    rig.service.bind_hold(rig.hold, lambda: rig.stops)
+    sid = insert(rig.store, 1) if reopen else ""
+    if reopen:
+        rig.store.create_codex_session(sid, "scope", None, STAMP, mode="auto_review")
+        rig.store.bind_codex_thread(sid, uid(800))
+
+    async def live() -> int:
+        # The last capacity check runs under the lock, after the account and admission checks.
+        if change == "off":
+            rig.settings.worker_mode = "off"
+        elif change == "held":
+            rig.held = True
+        elif change == "agent":
+            rig.settings.worker_agent = "claude"
+        else:
+            rig.settings.worker_mode = "ask"
+        return 0
+
+    monkeypatch.setattr(rig.service, "_live", live)
+    attempt = rig.service.send(CALLER, sid, "More") if reopen else rig.start()
+    if reopen and change == "agent":
+        assert await attempt == "sent"
+        assert rig.host.calls == [("open", sid, False, False)]
+        return
+    expected = {"off": "workers_off", "held": "workers_held"}
+    assert (await rig.refused(attempt)).code == expected.get(change, "worker_mode_changed")
+    assert not rig.host.calls and not rig.order
+    assert len(rows(rig.store)) == int(reopen)
+
+
+async def test_codex_unavailable_does_not_claim_a_tree_or_fall_back_to_claude(rig: Rig) -> None:
+    rig.settings.worker_agent = "codex"
+    assert (await rig.refused(rig.start())).code == "codex_unavailable"
+    assert not rows(rig.store) and not rig.host.calls
+    rig.settings.worker_agent = "claude"
+    started = await rig.start()
+    rig.settings.worker_agent = "codex"
+    await rig.host.close(started.session_id)
+    assert await rig.service.send(CALLER, started.session_id, "Continue") == "sent"
+    assert rig.host.calls[-1] == ("open", started.session_id, False, False)
+
+
+@pytest.mark.parametrize("changed", ["agent", "off", "stop"])
+async def test_codex_probe_rechecks_admission_before_claiming(rig: Rig, changed: str) -> None:
+    async def ready() -> bool:
+        if changed == "agent":
+            rig.settings.worker_agent = "claude"
+        elif changed == "off":
+            rig.settings.worker_mode = "off"
+        else:
+            rig.stops += 1
+        return True
+
+    rig.settings.worker_agent = "codex"
+    rig.service = rig.make(codex=module.CodexWorkers("scope", ready, lambda _: pytest.fail()))
+    rig.service.bind_hold(rig.hold, lambda: rig.stops)
+    expected = {"agent": "worker_mode_changed", "off": "workers_off", "stop": "workers_held"}
+    assert (await rig.refused(rig.start())).code == expected[changed]
+    assert not rows(rig.store) and not rig.host.calls and not rig.order
+
+
 async def test_ask_maps_to_manual(rig: Rig) -> None:
     rig.settings.worker_mode = "ask"
     started = await rig.start()
@@ -398,6 +479,10 @@ async def test_a_send_that_cannot_be_known_still_starts(rig: Rig) -> None:
 
 def _profile(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rig.store, "session_origin", lambda session_id: "profile")
+
+
+def _codex_caller(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.store.create_codex_session(CALLER, "scope", None, STAMP, mode="ask")
 
 
 def _worker_caller(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -458,8 +543,11 @@ def _vault(**changes: Any) -> Callable[[Rig, pytest.MonkeyPatch], None]:
     ("code", "arrange"),
     [
         ("not_allowed", _worker_caller),
+        ("not_allowed", _codex_caller),
         ("not_allowed", _profile),
         ("workers_off", _setting(worker_mode="off")),
+        ("workers_off", _setting(values={"chat.worker_agent": "unknown"})),
+        ("workers_off", _setting(values={"chat.worker_agent": None})),
         ("workers_off", _setting(error=StateError("busy"))),
         ("workers_off", _setting(read_only=True)),
         ("workers_held", _held),
