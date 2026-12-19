@@ -714,10 +714,10 @@ plan-usage pause holds starts), and after a restart it publishes nothing until a
 Apart from the
 notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send
 to your phone.</p>
-<p>Ordinary Claude Code chats can start <strong>worker chats</strong>, each in a worktree the chat
-made in the work home, while <strong>Settings › Chat › Worker chats</strong> is <strong>Ask</strong> or <strong>Auto</strong>; <strong>Off</strong>,
-the default, starts none. They are not Decision&#x27;s starts: no grant or daily limit here applies to
-them, and they don&#x27;t count toward the two chats above. At most 3 workers run at once in all, across
+<p>Ordinary Claude Code chats can start <strong>Claude Code</strong> or <strong>Codex</strong> workers, each in a worktree
+the chat made. Choose <strong>Worker agent</strong> and set <strong>Worker permissions</strong> to <strong>Ask</strong> or <strong>Auto</strong> in
+<strong>Settings › Chat › Worker chats</strong>. <strong>Off</strong>, the default, blocks new workers. Decision&#x27;s grants
+and daily limits don&#x27;t apply to workers. They don&#x27;t count toward the two chats above. At most 3 workers run at once in all, across
 every VIKI chat, and each chat can start 12 in all. <a href="security.html#worker-chats">Worker chats</a> says
 what a worker can and can&#x27;t do.</p>
 <ul class="label-list">
@@ -731,7 +731,7 @@ not yet sent a worker is not sent.</div></li>
 <li><strong class="label-term">Held</strong><div class="label-body">for one check interval after <strong>Stop all</strong>, and while <strong>Pause automatic starts at Claude
 plan usage</strong> holds, VIKI can&#x27;t start a worker or send one a message. After a restart there is no
 plan reading yet, so that holds until a chat has run a turn. Proactive VIKI&#x27;s <strong>Off</strong>, <strong>Pause</strong>
-and quiet hours don&#x27;t hold workers; <strong>Worker chats</strong> is their switch.</div></li>
+and quiet hours don&#x27;t hold workers. <strong>Worker permissions</strong> controls them.</div></li>
 </ul>
 <h3 id="held-starts-and-daily-limits">Held starts and daily limits</h3>
 <p>While VIKI holds back its own start of an item under <strong>Allowed</strong>, that item offers its start as

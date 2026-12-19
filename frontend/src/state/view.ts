@@ -148,6 +148,7 @@ export interface SessionView {
   sessionId: string;
   /** Set by the synchronization barrier for Codex, including before a process is running. */
   provider?: AgentProvider;
+  codexWorker?: boolean;
   codexModel?: string | null;
   codexEffort?: string | null;
   generation: string | null;
