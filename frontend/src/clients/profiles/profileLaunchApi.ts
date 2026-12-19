@@ -3,6 +3,7 @@
 import type { Accent, Shape } from "../../components/Avatar/identity";
 import { boundedJson } from "../boundedResponse";
 import { ACCENTS } from "./profileApi";
+import { createCatalogCache } from "./providerCatalogCache";
 
 export type EvidenceStatus = "supported" | "unsupported" | "unverified";
 export interface CapabilityEvidence {
@@ -452,10 +453,12 @@ function serverError(status: number, body: unknown): ProfileLaunchApiError {
   );
 }
 
+export type CachedProfileLaunchApi = ProfileLaunchApi & { refreshCatalog(provider: string): void };
+
 export function createProfileLaunchApi(
   token: string,
   fetchImpl: typeof fetch = fetch,
-): ProfileLaunchApi {
+): CachedProfileLaunchApi {
   async function request(
     path: string,
     method: "GET" | "POST",
@@ -507,7 +510,7 @@ export function createProfileLaunchApi(
     if (!text(value, 32) || !/^[a-z][a-z0-9_-]*$/.test(value))
       throw new ProfileLaunchApiError(0, "invalid_input");
   }
-  return {
+  const api: ProfileLaunchApi = {
     async capabilities(name, signal) {
       provider(name);
       const result = await request(
@@ -577,5 +580,15 @@ export function createProfileLaunchApi(
         throw new ProfileLaunchApiError(0, "invalid_response");
       return parsed;
     },
+  };
+  const cache = createCatalogCache(
+    { capabilities: api.capabilities, models: api.models },
+    { cancelled: () => new ProfileLaunchApiError(0, "cancelled") },
+  );
+  return {
+    ...api,
+    capabilities: cache.capabilities,
+    models: cache.models,
+    refreshCatalog: cache.refresh,
   };
 }

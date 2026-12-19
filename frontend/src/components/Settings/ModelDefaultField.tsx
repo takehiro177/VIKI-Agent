@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from "react";
+import { lastConnections } from "../../clients/app/connectionListing";
 import {
   type ModelConnection,
   ModelConnectionsContext,
@@ -18,7 +19,9 @@ export function ModelDefaultField({
   onChange: (value: string | null) => void;
 }) {
   const api = useContext(ModelConnectionsContext);
-  const [connections, setConnections] = useState<ModelConnection[]>([]);
+  const [connections, setConnections] = useState<ModelConnection[]>(
+    () => (api ? lastConnections(api)?.connections : undefined) ?? [],
+  );
   const external = typeof value === "string" && value.startsWith("viki-llm/");
   const committed = typeof value === "string" && !external ? value : "";
   const [field, setField] = useState({ seed: value, draft: committed });

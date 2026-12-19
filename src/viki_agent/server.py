@@ -1519,7 +1519,10 @@ def create_app(
     def provider_view(provider: str, action: str) -> dict[str, Any]:
         if provider != "claude" or action not in {"models", "capabilities"}:
             raise ProfileError("not_found")
-        version = capabilities().provider["claude"].version
+        # The version capabilities() would report, read without its workspace, storage and
+        # account checks: every model menu waits on this route.
+        assert readiness is not None  # the route is registered only with readiness
+        version = readiness.version
         observed = (
             provider_catalogs.latest(provider, ADAPTER_VERSION, evidence_version(version))
             if version

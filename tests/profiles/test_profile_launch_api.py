@@ -49,6 +49,7 @@ from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.server import create_app
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
+from viki_agent.storage import StateError
 from viki_agent.workspaces import WorkspaceService
 
 WAIT_S = 0.05
@@ -1035,6 +1036,24 @@ def test_an_ordinary_start_stores_its_catalog_under_the_label_for_later_versions
     assert body["native_version"] == NEWER_VERSION
     assert body["status"] == "supported"
     assert body["models"] == [{"value": "m", "label": "M", "description": ""}]
+
+
+def test_the_provider_routes_answer_while_the_workspace_store_is_busy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every model menu waits on these routes, so they read the CLI version alone: a workspace
+    store held by a committing writer must not hold the menus up."""
+    rig = Rig(tmp_path)
+
+    def busy() -> None:
+        raise StateError("busy")
+
+    with TestClient(rig.app(rig.manager()), base_url=BASE) as client:
+        monkeypatch.setattr(rig.workspaces, "resolve_active", busy)
+        for action in ("models", "capabilities"):
+            response = client.get(f"/api/v2/providers/claude/{action}", headers=AUTH)
+            assert response.status_code == 200, action
+            assert response.json()["native_version"] == FIXTURE_VERSION
 
 
 def test_a_reported_fixture_version_on_a_2x_binding_is_capability_changed(
