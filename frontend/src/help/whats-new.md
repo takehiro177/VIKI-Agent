@@ -14,6 +14,7 @@
 - **Usage.** Codex shows weekly usage. Claude Code shows five-hour and weekly usage.
 - **Navigation.** New icons distinguish the right sidebar tabs. The card guide is available in Help and has been removed from Bots settings.
 - **Archived worktrees.** Check the branch and date in Projects before restoring a worktree and its saved changes.
+- **Routines from a chat.** A chat can add, test and turn on a routine by itself, and scheduled routines run in protected vaults. Each one a chat adds shows with Pause and Remove.
 
 - **Review Bot lessons together.** See proposed lessons and facts with their evidence on the Bots page. Apply one or use **Apply all** for the listed additions. Protected and read-only vaults keep new Bot records on this computer, outside the vault.
 

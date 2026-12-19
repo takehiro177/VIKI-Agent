@@ -100,6 +100,24 @@ export type AgentChange =
       expires_in_s: number;
     };
 
+/** A routine a chat added, tested and turned on by itself: shown after the fact, with no Apply. */
+export interface RoutineAddedNotice {
+  change_id: string;
+  session_id: string;
+  kind: "routine_added";
+  summary: {
+    routine_id: string;
+    name: string;
+    schedule: ScheduleSummary;
+    profile: ProfileRef;
+    workspace: WorkspaceRef;
+    runs_as_bot: boolean;
+    prompt: string;
+  };
+  /** The owner paused it: the chat can no longer run it or turn it on. An older server omits it. */
+  stopped: boolean;
+}
+
 /** The server's typed `{code, message}`; "unavailable" when the answer carries neither. */
 export class AgentChangesApiError extends Error {
   constructor(
@@ -111,8 +129,10 @@ export class AgentChangesApiError extends Error {
 }
 
 export interface AgentChangesApi {
-  list(signal?: AbortSignal): Promise<{ seq: number; changes: AgentChange[] }>;
-  decide(id: string, decision: "apply" | "reject"): Promise<{ state: string }>;
+  list(
+    signal?: AbortSignal,
+  ): Promise<{ seq: number; changes: AgentChange[]; notices: RoutineAddedNotice[] }>;
+  decide(id: string, decision: "apply" | "reject" | "dismiss" | "stop"): Promise<{ state: string }>;
 }
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -274,6 +294,35 @@ function parseChange(value: unknown): AgentChange | null {
   return null;
 }
 
+/** Dropped (null) like an unknown change: a malformed notice must not hide the others. */
+function parseNotice(value: unknown): RoutineAddedNotice | null {
+  const row = record(value);
+  if (!row || !str(row.change_id) || !str(row.session_id) || row.kind !== "routine_added")
+    return null;
+  const summary = record(row.summary);
+  if (!summary || !str(summary.routine_id) || !str(summary.name) || !str(summary.prompt))
+    return null;
+  const schedule = parseSchedule(summary.schedule);
+  const profile = parseProfile(summary.profile);
+  const workspace = parseWorkspace(summary.workspace);
+  if (!schedule || !profile || !workspace || typeof summary.runs_as_bot !== "boolean") return null;
+  return {
+    change_id: row.change_id,
+    session_id: row.session_id,
+    kind: "routine_added",
+    stopped: row.stopped === true,
+    summary: {
+      routine_id: summary.routine_id,
+      name: summary.name,
+      schedule,
+      profile,
+      workspace,
+      runs_as_bot: summary.runs_as_bot,
+      prompt: summary.prompt,
+    },
+  };
+}
+
 export function createAgentChangesApi(
   token: string,
   fetchImpl: typeof fetch = fetch,
@@ -329,7 +378,13 @@ export function createAgentChangesApi(
         const parsed = parseChange(raw);
         if (parsed) changes.push(parsed);
       }
-      return { seq: answer.seq, changes };
+      // An older server sends no `notices`.
+      const notices: RoutineAddedNotice[] = [];
+      for (const raw of Array.isArray(answer.notices) ? answer.notices : []) {
+        const parsed = parseNotice(raw);
+        if (parsed) notices.push(parsed);
+      }
+      return { seq: answer.seq, changes, notices };
     },
     async decide(id, decision) {
       const answer = await call("POST", `${BASE}/${encodeURIComponent(id)}`, { decision });

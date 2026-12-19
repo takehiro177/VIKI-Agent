@@ -66,9 +66,13 @@ _FIX_BY_CODE = {
         "Ask the owner to run it from Routines."
     ),
     "profile_not_allowed": (
-        "A chat can add routines only for a profile with no MCP servers, no Bot, and no "
-        "permission mode that skips asking (Accept edits or Auto). "
-        "Ask the owner to add it in Routines."
+        "A chat can add a routine only for a profile with no MCP servers and no permission "
+        "mode that skips asking (Accept edits or Auto), or for one whose Bot works in the "
+        "routine's vault. Ask the owner to add it in Routines."
+    ),
+    "routine_paused": (
+        "The owner paused this routine. Leave it off until they turn it back on, and don't "
+        "run it again."
     ),
     "profile_has_routines": (
         "That profile already runs routines. Ask the owner to create this Bot in Agents."
@@ -952,8 +956,9 @@ def _cmd_routines_test(
         if code == "profile_not_allowed":
             # This chat added it, so the profile has changed since.
             return (
-                "This routine's profile now has MCP servers, a Bot, or a permission mode that "
-                "skips asking (Accept edits or Auto). Ask the owner to run it from Routines."
+                "This routine's profile now has MCP servers or a permission mode that skips "
+                "asking (Accept edits or Auto), and no Bot in its vault. Ask the owner to run "
+                "it from Routines."
             )
         return None
 

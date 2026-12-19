@@ -607,18 +607,32 @@ request: **status**, **settings**, **routines** and **bots**.
 - **What changes right away:** how the window looks (theme, density, font scale, reduced
   motion), the sidebars' and launcher's layout, the code editor's font and wrap, a Bot's color and
   icon, and read-aloud speed and voice.
-- **Everything else waits for your Apply:** every other setting, and turning a routine on, adds
-  a banner with **Apply** and **Reject**. The banner names the chat and the exact change: a
-  setting's whole current and new value (for a reset, the value it discards), or a routine's
-  schedule, profile, vault and whole prompt. A long value scrolls in its own box, and a hidden or
-  text-reordering character shows as its code, for example `<U+202E>`. **Reject**, or leaving it
-  for 10 minutes, changes nothing.
-- **Testing a routine:** add it, then test it once before turning it on, and wait for that run to
-  finish before enabling it. Still a draft once the run has ended means the test failed.
-- **What a chat can't do here:** test a routine it didn't add itself since VIKI Agent last
-  started; add or test a routine for a profile that has MCP servers, a Bot, or a pinned
-  permission mode that skips asking (**Accept edits** or **Auto**); or create a Bot for a profile
-  that already runs routines. Do those from **Routines** or **Agents** yourself.
+- **Everything else waits for your Apply:** every other setting, and turning on a routine the
+  chat didn't add, adds a banner with **Apply** and **Reject**. The banner names the chat and the
+  exact change: a setting's whole current and new value (for a reset, the value it discards), or
+  a routine's schedule, profile, vault and whole prompt. A long value scrolls in its own box, and
+  a hidden or text-reordering character shows as its code, for example `<U+202E>`. **Reject**,
+  or leaving it for 10 minutes, changes nothing.
+- **Adding a routine:** a chat can add a routine, test it and turn it on by itself, with no
+  Apply, for a profile with no MCP servers and no pinned permission mode that skips asking
+  (**Accept edits** or **Auto**), or for a Bot's profile in that Bot's own vault. A profile
+  without a pin runs in the app's default permission mode.
+  Wait for the test run to finish before enabling the routine. Still a draft once the run has
+  ended means the test failed.
+- **The added-routine card:** each routine a chat adds shows in the window's Apply list as
+  **Chat “…” added routine “…”.** with its schedule, profile, vault, whether it runs as the Bot
+  and its whole prompt. **Pause** pauses the routine if it is on and, either way, stops the chat from
+  running it or turning it on: that waits for your Apply. When the window can confirm the
+  routine is paused or wasn't on, the card says "Paused. The chat can't run it or turn it on."
+  When it can't (after a reload, for example), it says "The chat can't run it or turn it on."
+  and keeps **Pause** available, so you can still pause a routine that is on. **Remove** archives the routine and can't be undone.
+  **Dismiss** closes the card. The card stays until you dismiss it or the app restarts, and the
+  window keeps the 32 newest cards: an older one drops off when a 33rd arrives. The routine stays
+  in **Routines** either way, unless you removed it.
+- **What a chat can't do here:** test a routine it didn't add itself, or one it added before
+  VIKI Agent last started (turning that one on waits for your Apply); add or test a routine for
+  a profile with MCP servers or such a pinned mode outside that Bot's own vault; or create a Bot
+  for a profile that already runs routines. Do those from **Routines** or **Agents** yourself.
 - **Which chats can do this:** a chat you opened in the window. A chat VIKI starts and runs on
   its own (a Decision mission, an inbox suggestion run, a messaging bridge's conversation) gets
   none of its own while VIKI runs it, but behaves like any other chat you opened once you reopen

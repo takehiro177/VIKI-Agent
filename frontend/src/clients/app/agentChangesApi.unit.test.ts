@@ -52,7 +52,7 @@ test("list GETs with the Bearer token, no body, and parses both kinds", async ()
   expect(init.method).toBe("GET");
   expect(init.headers).toEqual({ authorization: "Bearer tok" });
   expect(init.body).toBeUndefined();
-  expect(result).toEqual({ seq: 5, changes: [SETTING, ROUTINE] });
+  expect(result).toEqual({ seq: 5, changes: [SETTING, ROUTINE], notices: [] });
 });
 
 test("an unrecognized or malformed kind is dropped, not fatal to the rest of the list", async () => {
@@ -377,4 +377,53 @@ test("a setup worktree_change parses with check, start and reason; a missing one
   const [setup, adopt] = result.changes as [AgentChange, AgentChange];
   expect(setup.kind === "worktree_change" && setup.summary).toMatchObject(full);
   expect(adopt.kind === "worktree_change" && "check" in adopt.summary).toBe(false);
+});
+
+const NOTICE = {
+  change_id: "n1",
+  session_id: "s1",
+  kind: "routine_added",
+  stopped: false,
+  summary: {
+    routine_id: "r9",
+    name: "Nightly sweep",
+    schedule: { kind: "daily", times: ["02:00"], days: [], timezone: "UTC" },
+    profile: { profile_id: "p1", name: "Researcher" },
+    workspace: { workspace_id: "w1", name: "Garden vault" },
+    runs_as_bot: true,
+    prompt: "Sweep the inbox.",
+  },
+};
+
+test("list parses notices, drops a malformed one, and treats a missing field as none", async () => {
+  const bad = { ...NOTICE, change_id: "n2", summary: { ...NOTICE.summary, runs_as_bot: "yes" } };
+  const noProfile = { ...NOTICE, change_id: "n3", summary: { ...NOTICE.summary, profile: null } };
+  const result = await createAgentChangesApi(
+    "tok",
+    reply({ seq: 1, changes: [], notices: [NOTICE, bad, noProfile, 4] }),
+  ).list();
+  expect(result.notices).toEqual([NOTICE]);
+  const older = await createAgentChangesApi("tok", reply({ seq: 1, changes: [] })).list();
+  expect(older.notices).toEqual([]);
+});
+
+test("decide sends dismiss", async () => {
+  const fetchImpl = reply({ state: "dismissed" });
+  await createAgentChangesApi("tok", fetchImpl).decide("n1", "dismiss");
+  const init = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as RequestInit;
+  expect(JSON.parse(String(init.body))).toEqual({ decision: "dismiss" });
+});
+
+test("a notice's stopped flag parses, defaulting to false, and decide sends stop", async () => {
+  const on = { ...NOTICE, change_id: "n4", stopped: true };
+  const old = { ...NOTICE, change_id: "n5", stopped: undefined };
+  const result = await createAgentChangesApi(
+    "tok",
+    reply({ seq: 1, changes: [], notices: [on, old] }),
+  ).list();
+  expect(result.notices.map((n) => n.stopped)).toEqual([true, false]);
+  const fetchImpl = reply({ state: "stopped" });
+  await createAgentChangesApi("tok", fetchImpl).decide("n1", "stop");
+  const init = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as RequestInit;
+  expect(JSON.parse(String(init.body))).toEqual({ decision: "stop" });
 });

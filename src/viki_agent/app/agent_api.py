@@ -11,7 +11,8 @@ run in worker threads.
 
 `OPS` gives each operation its level. A read changes nothing. A change applies at once and is
 journaled with the calling chat's session id (`AgentChanges.record`). A safety change, a setting
-outside `CHANGE_SETTINGS` or enabling a routine, waits for the window's Apply (`AgentChanges.hold`);
+outside `CHANGE_SETTINGS` or enabling a routine the chat did not add, waits for the window's Apply
+(`AgentChanges.hold`);
 a held setting applies at the revision current at Apply unless its own stored value changed since
 it was held. `settings` and `status` leave out every credential key (`is_credential_key`), and a
 change to one gets 403 `secret_key`. `status` names a chat's pending holds without their
@@ -20,16 +21,32 @@ setting's current and proposed value, a routine's whole prompt. A setting value 
 `REVIEW_CHARS` gets 422 `too_long_to_review` and is not held. A 5xx logs its code only.
 
 A run under a profile carries that profile's MCP servers, its pinned permission mode (a test is a
-manual run, which uses the pin) and, with a Bot bound to it, the Bot's identity and recall, so the
-routine and Bot operations narrow what the window's own routes allow, each checked before anything
-is made: a chat adds or tests a routine only for a profile with no MCP servers, no Bot in any
-workspace and no pinned permission mode that skips asking (`plain_profile`), else 403
-`profile_not_allowed`; it tests only a routine its own session added here since launch
-(`AgentChanges.made`, so a resumed chat keeps its own), else 403 `not_added_here`; and it creates
-a Bot only for a profile with no routine that is not archived (else 409 `profile_has_routines`)
-and no MCP servers or pinned permission mode that skips asking (`profile_asks`), else 403
-`bot_profile_not_allowed`. Adding a routine and creating a Bot take one lock, so two chats cannot
-slip a routine and a Bot onto one profile at once.
+manual run, which uses the pin) and, with a Bot bound to it in the run's vault, the Bot's identity,
+recall, fence and MCP gate, so the routine and Bot operations narrow what the window's own routes
+allow, each checked before anything is made. The owner asked that a chat set routines up alone,
+with no Apply: a chat adds and tests a routine only for a profile that asks (`profile_asks`: no MCP
+servers and no pinned permission mode that skips asking) or for one whose Bot works in the
+routine's own vault (`chat_may_use`), else 403 `profile_not_allowed`. A Bot's profile in any other
+vault would run as a plain profile, its MCP servers or pin without the Bot's fence and gate, so it
+stays refused there. A chat tests only a routine its own session added here since launch
+(`AgentChanges.made`, so a resumed chat keeps its own), else 403 `not_added_here`, and
+`chat_may_use` is checked again at every test. It enables such a routine of its own at once
+(tested, and ready to run unattended, as `RoutineService.enable` checks), journaled; the enable of
+any other routine, or of its own once its profile no longer passes `chat_may_use`, still waits for
+the window's Apply. The at-once enable moves only a `tested` routine, checked inside the write
+(`RoutineService.enable`'s `sources`), so a Pause that lands meanwhile is never undone; a held
+Apply that only replays a turn-on the chat already used, on a routine no longer on, gets 409
+`conflict`. Pause, or Stop on the window's notice for a routine not on yet (`AgentChanges.stopped`,
+until the app restarts), is the owner's stop: a chat can't test such a routine (409
+`routine_paused`), and turning it on waits for the window's Apply. Each routine a chat adds becomes
+a notice in the window (`AgentChanges.notice`, its whole prompt included) with Pause and Remove
+there, kept until the window dismisses it; the chat never sees a notice. `made` lives in memory, so
+after an app restart a chat can no longer test a routine it added earlier, and that routine's
+enable falls back to the window's Apply: the safe direction. A chat creates a Bot only for a
+profile with no routine that is not archived (else 409 `profile_has_routines`) and no MCP servers
+or pinned permission mode that skips asking (`profile_asks`), else 403 `bot_profile_not_allowed`.
+Adding a routine, enabling one at once and creating a Bot take one lock, so two chats cannot slip a
+routine and a Bot onto one profile at once.
 
 The dictation operations read the in-app dictation install (`DictationSetup`) and start or cancel
 it, at change level, journaled.
@@ -120,6 +137,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import asdict
@@ -215,7 +233,8 @@ REVIEW_CHARS = 64 << 10
 # Any other pin, today `acceptEdits` and `auto` of `control.PERMISSION_MODES`, skips asking.
 ASKING_MODES = frozenset({"default", "manual", "plan"})
 # A hold's kind -> the summary fields its chat sees in `status`. Never a value: a routine's prompt
-# is sealed from chats, and a setting's `from` and `to` are for the window's Apply card.
+# is sealed from chats, and a setting's `from` and `to` are for the window's Apply card. A notice
+# (a routine a chat added) is the window's alone and never reaches a chat at all.
 _CHAT_VIEW = {
     "setting": ("key",),
     "routine_enable": ("routine_id", "name"),
@@ -226,7 +245,8 @@ _CHAT_VIEW = {
 logger = logging.getLogger(__name__)
 
 # (method, operation) -> its level. `PATCH settings` is a safety change for every key outside
-# CHANGE_SETTINGS; enabling a routine always is.
+# CHANGE_SETTINGS; enabling a routine is one unless the calling chat added it and its profile
+# passes `chat_may_use`, which applies at once.
 OPS: dict[tuple[str, str], str] = {
     ("GET", "status"): "read",
     ("GET", "settings"): "read",
@@ -234,7 +254,7 @@ OPS: dict[tuple[str, str], str] = {
     ("GET", "routines"): "read",
     ("POST", "routines"): "change",
     ("POST", "routines/{id}/run"): "change",
-    ("POST", "routines/{id}/enable"): "safety",
+    ("POST", "routines/{id}/enable"): "change",
     ("POST", "bots"): "change",
     ("GET", "usage/{days}"): "read",
     ("GET", "usage/sessions/{id}"): "read",
@@ -428,10 +448,15 @@ _REFUSALS = {
     "overloaded": (429, "Busy; try again in a moment."),
     "secret_key": (403, "Credentials change only in the VIKI Agent window."),
     "not_added_here": (403, "A chat can test only a routine it added itself."),
+    "routine_paused": (
+        409,
+        "The owner paused this routine; a chat can't run it until the owner turns it back on.",
+    ),
     "profile_not_allowed": (
         403,
-        "A chat can't add or test a routine for a profile with MCP servers, a Bot, or a "
-        "permission mode that skips asking (Accept edits or Auto).",
+        "A chat can add or test a routine only for a profile with no MCP servers and no "
+        "permission mode that skips asking (Accept edits or Auto), or for one whose Bot works in "
+        "the routine's vault.",
     ),
     "profile_has_routines": (409, "A chat can't create a Bot for a profile that runs routines."),
     "bot_profile_not_allowed": (
@@ -769,7 +794,7 @@ def agent_routes(
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
     # Reads the active vault's Kanban to check a new worktree's card.
     vault = VaultService(workspaces)
-    # Held from the check to the write in `add_routine` and `create_bot`.
+    # Held from the check to the write in `add_routine`, `enable_routine` and `create_bot`.
     binding = asyncio.Lock()
 
     def profile_asks(profile_id: str) -> bool:
@@ -791,12 +816,44 @@ def agent_routes(
         mode = document["runtime"]["permission_mode"]
         return mode is None or mode in ASKING_MODES
 
-    def plain_profile(profile_id: str) -> bool:
-        """Whether a chat may add or test a routine under `profile_id`: `profile_asks(profile_id)`
-        and no Bot, in any workspace, is bound to it."""
-        return profile_asks(profile_id) and (
-            bots is None or all(bot["profile_id"] != profile_id for bot in bots.list())
+    def bot_in(profile_id: str, workspace_id: str) -> bool:
+        """Whether a Bot is bound to `profile_id` in the vault `workspace_id`."""
+        return bots is not None and any(
+            bot["profile_id"] == profile_id and bot["workspace_id"] == workspace_id
+            for bot in bots.list()
         )
+
+    def chat_may_use(profile_id: str, workspace_id: str) -> bool:
+        """Whether a chat may add, test or enable a routine under `profile_id` in
+        `workspace_id`: the profile asks (`profile_asks`), or a Bot is bound to it in that very
+        vault. The vault must match: only there does a run get the Bot's fence and MCP gate;
+        anywhere else it runs as a plain profile with the profile's MCP servers and pin."""
+        return profile_asks(profile_id) or bot_in(profile_id, workspace_id)
+
+    def card(document: dict[str, Any]) -> dict[str, Any]:
+        """A routine's card for the window, without its id: schedule, profile and vault by
+        name (`""` for one that is not there), whether it runs as a Bot, and its whole prompt."""
+        try:
+            profile_name = profiles.get(document["profile_id"])["document"]["identity"]["name"]
+        except ProfileError as error:
+            if error.code not in ("not_found", "invalid_id"):
+                raise
+            profile_name = ""
+        try:
+            workspace_name = workspaces.get(document["workspace_id"]).name
+        except WorkspaceError as error:
+            if error.code != "unknown_workspace":
+                raise
+            workspace_name = ""
+        schedule = document["schedule"]
+        return {
+            "name": document["name"],
+            "schedule": {key: schedule[key] for key in ("kind", "times", "days", "timezone")},
+            "profile": {"profile_id": document["profile_id"], "name": profile_name},
+            "workspace": {"workspace_id": document["workspace_id"], "name": workspace_name},
+            "runs_as_bot": bot_in(document["profile_id"], document["workspace_id"]),
+            "prompt": document["prompt"],  # whole: the chat wrote it, so the owner reads it all
+        }
 
     def runs_routines(profile_id: object) -> bool:
         """Whether any routine that is not archived runs under `profile_id`."""
@@ -1015,18 +1072,21 @@ def agent_routes(
     async def add_routine(grant: AgentGrant, _target: str | None, body: dict[str, Any]) -> Response:
         command_id, raw = body["command_id"], body["document"]
 
-        def create() -> tuple[dict[str, Any], bool]:
+        def create() -> tuple[dict[str, Any], bool, dict[str, Any]]:
             # Checked as `create` checks them, so a malformed request is refused as before.
             _uuid(command_id)
-            if not plain_profile(parse_document(raw)[0]["profile_id"]):
+            document = parse_document(raw)[0]
+            if not chat_may_use(document["profile_id"], document["workspace_id"]):
                 raise _refused("profile_not_allowed")
-            return routines.create(command_id, raw)
+            summary = card(document)  # read first, so a failed read makes nothing
+            return *routines.create(command_id, raw), summary
 
         async with binding:
-            result, created = await run_sync(create)
+            result, created, summary = await run_sync(create)
         if created:
             scheduler.wake()
             changes.record(grant.id, grant.session_id, "routines.add", result["routine_id"])
+            changes.notice(grant.session_id, {"routine_id": result["routine_id"], **summary})
         return json_response({"routine": result}, 201 if created else 200)
 
     async def run_routine(grant: AgentGrant, target: str | None, body: dict[str, Any]) -> Response:
@@ -1035,9 +1095,15 @@ def agent_routes(
             raise _refused("not_added_here")
 
         def check() -> None:
-            # Again at each test: the owner may since have given its profile MCP servers, a Bot
-            # or a pinned mode that skips asking.
-            if not plain_profile(routines.get(routine_id)["document"]["profile_id"]):
+            routine = routines.get(routine_id)
+            # Pause, or Stop on the window's notice, is the owner's way to stop a routine a chat
+            # added, so it stops this too.
+            if routine["state"] == "paused" or changes.stopped(routine_id):
+                raise _refused("routine_paused")
+            # Again at each test: the owner may since have given its profile MCP servers or a
+            # pinned mode that skips asking, or removed its Bot.
+            document = routine["document"]
+            if not chat_may_use(document["profile_id"], document["workspace_id"]):
                 raise _refused("profile_not_allowed")
 
         await run_sync(check)
@@ -1064,16 +1130,74 @@ def agent_routes(
         command_id, expected = _uuid(body["command_id"]), body["expected_state_revision"]
         if not _integer(expected):
             raise RoutineError("invalid_revision")
+        if changes.made(grant.session_id, "routines.add", routine_id):
+
+            def enable_own() -> tuple[dict[str, Any], bool] | None:
+                routine = routines.get(routine_id)
+                document = routine["document"]
+                # A routine the owner paused or stopped stays off until the owner's Apply
+                # turns it on.
+                if (
+                    routine["state"] == "paused"
+                    or changes.stopped(routine_id)
+                    or not chat_may_use(document["profile_id"], document["workspace_id"])
+                ):
+                    return None
+                if routine["state"] == "enabled":
+                    # Already on: answer as an at-once enable would, so the chat isn't told to
+                    # test it again; nothing is written, journaled or woken.
+                    view = ("routine_id", "state", "state_revision")
+                    return {
+                        **{key: routine[key] for key in view},
+                        "revision": routine["current_revision"],
+                    }, False
+                # Only from `tested`, checked inside the write, so a Pause that lands after the
+                # read above is never undone. `enable` checks readiness itself; its refusal
+                # reaches the chat as the window's route answers it, blockers included.
+                result, created = routines.enable(
+                    routine_id, command_id, expected, sources=("tested",)
+                )
+                # The window sends Stop before it reads the routine to pause it. Either this
+                # recheck sees that Stop, or the write above committed first and the window's
+                # later read finds the routine enabled and pauses it; without the recheck a Stop
+                # landing between the pre-check and the write would leave it on.
+                if created and changes.stopped(routine_id):
+                    try:
+                        routines.pause(routine_id, str(uuid.uuid4()), result["state_revision"])
+                    except RoutineError:
+                        if routines.get(routine_id)["state"] != "paused":
+                            raise
+                    raise _refused("routine_paused")
+                return result, created
+
+            async with binding:
+                enabled = await run_sync(enable_own)
+            if enabled is not None:
+                result, created = enabled
+                if created:
+                    changes.record(grant.id, grant.session_id, "routines.enable", routine_id)
+                    scheduler.wake()
+                return json_response({"routine": result})
         summary = await run_sync(lambda: enabling(routine_id))
 
         async def apply() -> dict[str, Any]:
+            def enable_held() -> tuple[dict[str, Any], bool, str]:
+                result, created = routines.enable(routine_id, command_id, expected)
+                return result, created, routines.get(routine_id)["state"]
+
             try:
-                result, _created = await run_sync(
-                    lambda: routines.enable(routine_id, command_id, expected)
-                )
+                result, created, state = await run_sync(enable_held)
             except RoutineError as error:
                 status = routines_api._STATUS.get(error.code, 400)
                 raise AgentChangeError(error.code, status, "Couldn't enable the routine.") from None
+            # A replay of a turn-on the chat already used (the owner paused it since) returns
+            # the old receipt; showing it applied would hide that the routine stays off.
+            if not created and state != "enabled":
+                raise AgentChangeError(
+                    "conflict",
+                    409,
+                    "This turn-on was already used; ask the chat to turn it on again.",
+                )
             scheduler.wake()
             return result
 
@@ -1096,8 +1220,8 @@ def agent_routes(
             # A Bot turns its profile's routines, the owner's enabled ones too, into Bot runs.
             if await run_sync(runs_routines, body["profile_id"]):
                 raise _refused("profile_has_routines")
-            # Not `plain_profile`: its no-Bot clause would refuse a replay of this very create,
-            # since the profile now has the Bot this call is replaying.
+            # Not `chat_may_use`: its Bot clause would pass a profile with MCP servers or a pin
+            # that skips asking once it has a Bot in this vault, which a chat may never bind.
             if not await run_sync(profile_asks, body["profile_id"]):
                 raise _refused("bot_profile_not_allowed")
             async with admission_lock:
