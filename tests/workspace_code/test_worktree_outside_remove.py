@@ -621,8 +621,33 @@ async def test_a_foreign_git_pointer_runs_nothing_during_a_removal(tmp_path: Pat
     (tree / ".git").write_text(f"gitdir: {(foreign / '.git').as_posix()}\n", encoding="utf-8")
     (tree / "a.txt").write_text("edited\n", encoding="utf-8")
 
-    assert await _remove(case, tree) == ARCHIVED
-    assert not marker.exists() and not tree.exists()
+    # Its `.git` does not point back at the repository's admin folder: nothing is renamed.
+    assert await _remove(case, tree) == OutsideRemoval("kept", "unknown_state")
+    assert not marker.exists() and (tree / "a.txt").is_file()
+    assert case.rows() == []
+
+
+async def test_a_folder_holding_another_repository_at_a_listed_path_is_kept(
+    tmp_path: Path,
+) -> None:
+    """RV2-R1: the owner deleted the worktree's folder by hand and made another repository at
+    the same path, which Git still lists for the first one. Its `.git` and history stay."""
+    case = _case(tmp_path)
+    tree = case.tree()
+    shutil.rmtree(tree)
+    tree.mkdir()
+    _git(tree, "init", "-q")
+    _git(tree, "config", "user.email", "b@b")
+    _git(tree, "config", "user.name", "b")
+    (tree / "b.txt").write_text("other repo\n", encoding="utf-8")
+    _git(tree, "add", "b.txt")
+    _git(tree, "commit", "-qm", "only copy of this history")
+    own = _git(tree, "rev-parse", "HEAD").strip()
+
+    assert await _remove(case, tree) == OutsideRemoval("kept", "unknown_state")
+    assert (tree / ".git").is_dir() and (tree / "b.txt").is_file()
+    assert _git(tree, "rev-parse", "HEAD").strip() == own
+    assert _listed(case, tree) and case.rows() == []
 
 
 # --- in use -------------------------------------------------------------------------------------

@@ -190,7 +190,7 @@ class TerminalService:
         except OSError:  # the shell itself is missing (no powershell.exe)
             raise TerminalError("start_failed") from None
         start = self._start or winproc.start_pty
-        env = terminal_env(os.environ, version=self._app_version)
+        env = terminal_env(os.environ, version=self._app_version, agent=program is not None)
         try:
             return start(argv, cwd=cwd, env=env, cols=cols, rows=rows)
         except OSError:

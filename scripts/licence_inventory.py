@@ -38,6 +38,15 @@ _LICENCE_FILENAME = re.compile(r"(?i)^(licen[cs]e|copying|notice)")
 # `.pyd`/`.dll`, a macOS `.dylib`, or an SOVERSION-suffixed `.so` such as `libgomp.so.1`.
 _NATIVE_FILE = re.compile(r"(?i)\.(pyd|dll|dylib)$|\.so(\.\d+)*$")
 
+# Tcl/Tk files a compiled build must not hold: every CPython row's note in
+# `desktop/build/licences.json` says the server leaves them out, and no Tcl/Tk licence is
+# supplied. `_tkinter` with any extension suffix; a Tcl or Tk shared library on Windows
+# (`tcl86t.dll`, `tcl9tk90.dll`), macOS (`libtk8.6.dylib`) or Linux (`libtcl9.0.so`); and the
+# `tcl8.x`/`tk8.x`/`tcl9.x`/`tk9.x` script folders.
+_TKINTER_FILE = re.compile(r"(?i)^_tkinter\.")
+_TCL_TK_LIBRARY = re.compile(r"(?i)^(lib)?(tcl9)?(tcl|tk)[89]\.?\d+t?\.(dll|dylib|so(\.\d+)*)$")
+_TCL_TK_FOLDER = re.compile(r"(?i)^(tcl|tk)[89]\.\d+$")
+
 
 def _pep503(name: str) -> str:
     """Normalise a distribution name per PEP 503, for comparisons and inventory keys."""
@@ -267,6 +276,27 @@ def _unattributed(
     return unattributed
 
 
+def _refuse_tcl_tk(dist_dir: Path) -> None:
+    """Raise when `dist_dir` holds `_tkinter` or a Tcl/Tk library or script folder
+    (`_TKINTER_FILE`, `_TCL_TK_LIBRARY`, `_TCL_TK_FOLDER`), so `scripts/compile.py` refuses the
+    build instead of counting them as CPython's own files."""
+    found = sorted(
+        path.relative_to(dist_dir).as_posix()
+        for path in dist_dir.rglob("*")
+        if (
+            path.is_dir()
+            and _TCL_TK_FOLDER.match(path.name)
+            or path.is_file()
+            and (_TKINTER_FILE.match(path.name) or _TCL_TK_LIBRARY.match(path.name))
+        )
+    )
+    if found:
+        raise RuntimeError(
+            "the compiled output holds Tcl/Tk, which the licence notes say the server leaves "
+            f"out: {', '.join(found)}"
+        )
+
+
 def collect(
     dist_dir: Path,
     *,
@@ -281,8 +311,10 @@ def collect(
     """The licence inventory for a compiled `dist_dir`: the JSON `desktop/build/notices.mjs` reads.
 
     `distributions`, `base_prefix`, `stdlib`, `python_version` and `platform_name` are
-    injectable for tests; production leaves them at their real stdlib defaults.
+    injectable for tests; production leaves them at their real stdlib defaults. Raises
+    RuntimeError when `dist_dir` holds Tcl/Tk (`_refuse_tcl_tk`).
     """
+    _refuse_tcl_tk(dist_dir)
     all_distributions = list(distributions())
     kept = [dist for dist in all_distributions if _pep503(dist.name) not in _EXCLUDED_DISTRIBUTIONS]
     kept.sort(key=lambda dist: _key(dist.name, dist.version))

@@ -54,6 +54,12 @@ PAST = NOW - timedelta(hours=25)  # past the 24h tier
 HANG_GUARD_S = 30.0  # guards a real process start or stop, and events that fire in milliseconds
 
 
+def _past_the_window() -> datetime:
+    """A clock past both tiers of a row made now: a gone folder's idle clock is its row's last
+    change (`updated_at`, stamped by the real clock), not a file's mtime."""
+    return datetime.now(UTC) + timedelta(hours=73)
+
+
 @dataclass
 class Rig:
     store: SessionStore
@@ -228,15 +234,36 @@ async def test_a_locked_worktree_keeps_locked(tmp_path: Path) -> None:
 
 @needs_git
 async def test_a_gone_folder_removes_missing(tmp_path: Path) -> None:
-    rig = _rig(tmp_path)
+    rig = _rig(tmp_path, now=_past_the_window)
     worktree = await rig.create()
     shutil.rmtree(worktree.path)
 
     decisions = await rig.service.plan()
 
-    assert decisions == [Decision(worktree.worktree_id, "remove", "missing", None, None, None)]
+    assert _verdicts(decisions) == {worktree.worktree_id: ("remove", "missing")}
+    assert decisions[0].idle_since is not None and decisions[0].eligible_at is not None
     assert rig.state(worktree.worktree_id) == "ready"  # a dry run: nothing acted on it
     assert root_key(worktree.path) in rig.listed()
+
+
+@needs_git
+async def test_a_folder_moved_by_hand_keeps_its_registration_inside_the_idle_window(
+    tmp_path: Path,
+) -> None:
+    """RV2-R2: the owner moved the folder in Explorer; Git's record of it (index, HEAD, reflog)
+    stays for the idle window, so `git worktree repair` can still reconnect it."""
+    rig = _rig(tmp_path, now=lambda: datetime.now(UTC) + timedelta(hours=23))
+    worktree = await rig.create()
+    moved = tmp_path / "moved"
+    os.rename(worktree.path, moved)
+
+    assert _verdicts(await rig.service.plan()) == {worktree.worktree_id: ("keep", "recent")}
+    assert _verdicts(await rig.service.sweep()) == {worktree.worktree_id: ("keep", "recent")}
+
+    assert rig.state(worktree.worktree_id) == "ready"
+    assert root_key(worktree.path) in rig.listed()
+    _git(moved, "worktree", "repair")  # reconnects only while Git still has the record
+    assert root_key(str(moved)) in rig.listed()
 
 
 # ---- recency, then every reason `inspect` can surface, each isolated -------------------
@@ -923,15 +950,140 @@ async def test_a_plan_without_time_for_a_gh_wait_proves_by_git_alone(
 async def test_a_folder_deleted_by_hand_is_unregistered_and_its_branch_stays(
     tmp_path: Path,
 ) -> None:
-    rig = _rig(tmp_path)
+    rig = _rig(tmp_path, now=_past_the_window)
     worktree = await rig.create()
     shutil.rmtree(worktree.path)
 
     decisions = await rig.service.sweep()
 
-    assert decisions == [Decision(worktree.worktree_id, "remove", "missing", None, None, None)]
+    assert _verdicts(decisions) == {worktree.worktree_id: ("remove", "missing")}
     assert rig.state(worktree.worktree_id) == "removed"
     assert root_key(worktree.path) not in rig.listed()
+    assert BRANCH in _branches(rig)
+
+
+@needs_git
+async def test_a_swept_gone_home_tree_keeps_its_scratch_folder(tmp_path: Path) -> None:
+    """RV2-R2: the sweep only unregisters a gone work-home tree; its scratch notes stay."""
+    from tests.workspace_code.test_worktree_home_cleanup import _home  # imports this module
+
+    home = _home(tmp_path, now=_past_the_window)
+    worktree = await home.make()
+    note = home.write_scratch("proof-1")
+    shutil.rmtree(worktree.path)
+
+    decisions = await home.rig.service.sweep()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: ("remove", "missing")}
+    assert home.rig.state(worktree.worktree_id) == "removed"
+    assert root_key(worktree.path) not in home.rig.listed()
+    assert note.is_file()
+    assert home.names() == [".scratch"]  # no trash beside it either
+
+
+@needs_git
+async def test_a_folder_replaced_by_another_repository_is_not_renamed_aside(
+    tmp_path: Path,
+) -> None:
+    """RV2-R1, the sweep's path: the folder was deleted by hand and a clone of the repository
+    made at its path, on the row's branch; Git still lists the path for the first repository.
+    The clone's own `.git` does not point back at that admin folder, so nothing is deleted."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    shutil.rmtree(tree)
+    _git(tmp_path, "clone", "-q", str(rig.repo), str(tree))
+    _git(tree, "checkout", "-q", "-b", BRANCH)
+    # As `_age`, for a `.git` folder: stamp, let `status` refresh the index, stamp again.
+    _stamp_tree(tree, PAST.timestamp())
+    _git(tree, "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all")
+    _stamp_tree(tree, PAST.timestamp())
+
+    decisions = await rig.service.sweep()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: ("keep", "unknown")}
+    assert (tree / ".git").is_dir()
+    assert _git(tree, "rev-parse", "--abbrev-ref", "HEAD").strip() == BRANCH
+    assert rig.state(worktree.worktree_id) == "ready"
+    assert root_key(worktree.path) in rig.listed()
+
+
+@needs_git
+async def test_a_tree_git_would_refuse_is_kept_before_any_archive_is_saved(
+    tmp_path: Path,
+) -> None:
+    """A dirty tree is due an archive, but its `.git` points at a sibling's admin folder of the
+    same repository, so Git would refuse to remove it in place. It is kept as it is and the
+    sweep leaves no archive ref behind, here or on the next sweep."""
+    rig = _rig(tmp_path)
+    first = await rig.create("viki/20261003-aa11")
+    second = await rig.create("viki/20261003-bb22")
+    tree, other = Path(first.path), Path(second.path)
+    _git(other, "switch", "-q", "--detach")
+    _git(tree, "switch", "-q", "--detach")
+    _git(other, "switch", "-q", first.branch)
+    admin = Path(_git(other, "rev-parse", "--absolute-git-dir").strip())
+    (tree / ".git").unlink()
+    (tree / ".git").write_text(f"gitdir: {admin.as_posix()}\n", encoding="utf-8")
+    (tree / "a.txt").write_text("edited\n", encoding="utf-8")
+    _age(tree, PAST)
+
+    for _ in range(2):
+        decisions = await rig.service.sweep()
+
+        assert _verdicts(decisions)[first.worktree_id] == ("keep", "unknown")
+        assert tree.is_dir()
+        assert rig.state(first.worktree_id) == "ready"
+        assert _git(rig.repo, "for-each-ref", "--format=%(refname)", PREFIX).strip() == ""
+
+
+def _files(tree: Path) -> set[str]:
+    return {
+        Path(root, name).relative_to(tree).as_posix()
+        for root, dirs, files in os.walk(tree)
+        for name in [*dirs, *files]
+    }
+
+
+@needs_git
+@pytest.mark.parametrize("blind", [False, True], ids=["seen-by-inspect", "missed-by-inspect"])
+async def test_a_merged_clean_tree_with_a_checked_out_submodule_is_not_renamed_aside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blind: bool
+) -> None:
+    """A merged, clean tree whose submodule is checked out: removing it would delete the
+    submodule's work and its repository in the tree's admin folder (`modules`), which Git's own
+    `worktree remove` refuses. The verdict keeps it `submodule`; where the look misses it
+    (`blind`: neither the gitlink nor the nested `.git` seen), the act still checks before
+    renaming anything (`_git_would_refuse`)."""
+    rig = _rig(tmp_path)
+    library = _committed(tmp_path / "library")
+    _git(
+        rig.repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(library), "sub"
+    )
+    _git(rig.repo, "commit", "-q", "-m", "add submodule")
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    _git(tree, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+    assert (tree / "sub" / "a.txt").is_file()
+    assert _git(tree, "status", "--porcelain") == ""
+    _age(tree, PAST)
+    before = _files(tree)
+    if blind:
+        real = worktrees.inspect
+        monkeypatch.setattr(
+            worktrees,
+            "inspect",
+            lambda git, path: replace(real(git, path), submodule=False, embedded=False),
+        )
+
+    decisions = await rig.service.sweep()
+
+    reason = "unknown" if blind else "submodule"
+    assert _verdicts(decisions) == {worktree.worktree_id: ("keep", reason)}
+    assert _files(tree) == before
+    assert not os.path.lexists(tree.parent / f".trash-{worktree.worktree_id}")
+    assert rig.state(worktree.worktree_id) == "ready"
+    assert root_key(worktree.path) in rig.listed()
     assert BRANCH in _branches(rig)
 
 
@@ -1228,7 +1380,7 @@ async def test_no_folder_for_the_hooks_keeps_git_refused_and_renames_nothing(
 ) -> None:
     """`_hooks_off` cannot make its empty folder (a full disk): an idle merged tree is kept
     before its rename aside, and a gone folder before its `worktree remove`."""
-    rig = _rig(tmp_path)
+    rig = _rig(tmp_path, now=_past_the_window)
     merged = await rig.create("viki/20261003-aa11")
     gone = await rig.create("viki/20261003-bb22")
     _age(Path(merged.path), PAST)  # otherwise removed as merged

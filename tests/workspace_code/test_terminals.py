@@ -224,6 +224,7 @@ async def test_a_shell_starts_in_the_folder_with_the_terminal_environment(
     assert call.argv == winproc.terminal_argv(None)
     assert call.cwd == rig.folders.display
     assert LEAKED not in call.env
+    assert "NoDefaultCurrentDirectoryInExePath" not in call.env  # the Shell alone stays plain
     assert (call.env["TERM_PROGRAM"], call.env["TERM_PROGRAM_VERSION"]) == ("viki-agent", VERSION)
     assert call.size == (100, 30)
     [row] = rig.service.rows()
@@ -317,6 +318,8 @@ async def test_an_agent_runs_its_program_from_path_in_the_worktree(rig: Rig) -> 
     [call] = rig.started.calls
     assert call.argv == winproc.terminal_argv(program)
     assert call.cwd == path
+    # An agent's npm shim must not find a `node` in the project (terminal_roster.terminal_env).
+    assert (call.env.get("NoDefaultCurrentDirectoryInExePath") == "1") is (sys.platform == "win32")
     [row] = rig.service.rows()
     assert (row.terminal_id, row.worktree_id, row.agent, row.label) == (
         terminal_id,

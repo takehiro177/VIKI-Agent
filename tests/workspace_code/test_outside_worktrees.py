@@ -417,8 +417,27 @@ def test_a_planted_git_pointer_starts_no_program(tmp_path: Path) -> None:
 
     row = _by_name(_list(rig))["planted"]
 
-    assert row.verdict == "merged"
+    assert row.verdict == "unreadable"  # its `.git` does not point back at its admin folder
+    assert not (row.remove or row.adopt or row.forget)
     assert not marker.exists()
+
+
+def test_a_folder_holding_another_repository_reads_unreadable_with_no_action(
+    tmp_path: Path,
+) -> None:
+    """RV2-R1: the tree's folder was deleted by hand and another repository made at its path;
+    Git still lists the path, but the folder's `.git` does not point back at its admin folder."""
+    rig = _rig(tmp_path)
+    tree = _tree(rig, "replaced")
+    shutil.rmtree(tree)
+    other = _repo(tree)
+    (other / "b.txt").write_text("other\n", encoding="utf-8")
+    _commit(other, "only copy")
+
+    row = _by_name(_list(rig))["replaced"]
+
+    assert (row.kind, row.verdict) == ("outside", "unreadable")
+    assert not (row.remove or row.adopt or row.forget)
 
 
 def test_an_unreadable_admin_folder_reads_unreadable_and_runs_no_git_there(

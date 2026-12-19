@@ -462,10 +462,24 @@ const WIN32_CPYTHON_ROW_BEFORE_DARWIN = {
   note: "CPython 3.14.7 (PSF-2.0, uv-managed build 20260807). LICENSE.txt covers PSF history, bzip2, zstd, Tcl/Tk and the Microsoft Distributable Code conditions (redistributors must bind end users to terms protecting it). Doc/license.rst's 'Licenses and Acknowledgements for Incorporated Software' (OpenSSL, expat, libffi, zlib, libmpdec, mimalloc and others) is not installed, so it is supplied above. SQLite (public domain) and xz (0BSD) need no notice. Source: https://raw.githubusercontent.com/python/cpython/v3.14.7/Doc/license.rst",
 };
 
-/** `buildNotices` input over the real table and texts, for a CPython 3.14.7 build on `platform`
- * with no server distributions or npm packages; the rows' `repo_texts` are copied in from the
- * real repo. */
-function realTableFixture(repo, platform) {
+/** The sentence every CPython row's note carries for HACL*, whose licence Doc/license.rst at
+ * that tag does not cover. */
+function haclSentence(tag) {
+  return `libpython's hash modules (_md5, _sha1, _sha2, _sha3, _blake2, _hmac) compile in HACL* (MIT), whose licence text, from the headers under Modules/_hacl/ at CPython ${tag}, is supplied above.`;
+}
+
+/** The win32 row above with the HACL* addition, its one change since: the text id, and the
+ * note's sentence ahead of its sources, which gain the Modules/_hacl/ URL. */
+const WIN32_CPYTHON_ROW_WITH_HACL = {
+  ...WIN32_CPYTHON_ROW_BEFORE_DARWIN,
+  texts: [...WIN32_CPYTHON_ROW_BEFORE_DARWIN.texts, "cpython-3.14.7-hacl"],
+  note: `${WIN32_CPYTHON_ROW_BEFORE_DARWIN.note.replace(" Source: ", ` ${haclSentence("v3.14.7")} Sources: `)}, https://github.com/python/cpython/tree/v3.14.7/Modules/_hacl`,
+};
+
+/** `buildNotices` input over the real table and texts, for a CPython `pythonVersion` build on
+ * `platform` with no server distributions or npm packages; the rows' `repo_texts` are copied in
+ * from the real repo. */
+function realTableFixture(repo, platform, pythonVersion = "3.14.7") {
   writeEmptyLockfiles(repo);
   const table = loadTable(join(BUILD_DIR, "licences.json"));
   for (const path of Object.values(table.components).flatMap((row) => row.repo_texts ?? [])) {
@@ -477,7 +491,7 @@ function realTableFixture(repo, platform) {
     inventory: {
       schema: 1,
       platform,
-      python: { version: "3.14.7", licence: "CPython LICENSE.txt body" },
+      python: { version: pythonVersion, licence: "CPython LICENSE.txt body" },
       nuitka: { version: "4.2.2", files: { "LICENSE-RUNTIME.txt": "Nuitka runtime exception" } },
       distributions: [],
       unattributed: [],
@@ -490,17 +504,22 @@ function realTableFixture(repo, platform) {
   };
 }
 
-test("with the real table, Windows notices are byte-identical to the win32 row's before darwin joined it", (t) => {
+test("with the real table, Windows notices are byte-identical to the win32 row's before darwin joined it plus the HACL* addition", (t) => {
   const now = realTableFixture(makeRepo(t), "win32");
   const before = realTableFixture(makeRepo(t), "win32");
-  before.table.components["python:cpython@3.14.7"] = WIN32_CPYTHON_ROW_BEFORE_DARWIN;
+  before.table.components["python:cpython@3.14.7"] = WIN32_CPYTHON_ROW_WITH_HACL;
   const nowNotices = buildNotices(now);
   const beforeNotices = buildNotices(before);
   assert.equal(nowNotices.text, beforeNotices.text);
   assert.deepEqual(nowNotices.problems, beforeNotices.problems);
   assert.ok(
     nowNotices.text.includes(
-      `==== cpython 3.14.7 - PSF-2.0\n${WIN32_CPYTHON_ROW_BEFORE_DARWIN.note}\nLicence text: CPython LICENSE.txt\nLicence text: cpython-3.14.7-incorporated\n`,
+      `==== cpython 3.14.7 - PSF-2.0\n${WIN32_CPYTHON_ROW_WITH_HACL.note}\nLicence text: CPython LICENSE.txt\nLicence text: cpython-3.14.7-incorporated\nLicence text: cpython-3.14.7-hacl\n`,
+    ),
+  );
+  assert.ok(
+    nowNotices.text.includes(
+      `---- cpython-3.14.7-hacl ----\n${now.texts.get("cpython-3.14.7-hacl")}`,
     ),
   );
   assert.deepEqual(
@@ -519,6 +538,9 @@ test("with the real table, darwin notices carry the macOS CPython note and the t
   const darwin = fixture.table.components["python:cpython@3.14.7"].by_platform.darwin;
   assert.deepEqual(darwin.texts, [
     "cpython-3.14.7-incorporated",
+    "cpython-3.14.7-hacl",
+    "expat-2.8.2",
+    "libffi-3.4.6",
     "bzip2-1.0.8",
     "libuuid-1.0.3",
     "zstd-1.5.7",
@@ -536,4 +558,58 @@ test("with the real table, darwin notices carry the macOS CPython note and the t
   assert.ok(!text.includes(fixture.texts.get("libedit-20240808-3.1")));
   assert.ok(!text.includes(fixture.texts.get("ncurses-6.5")));
   assert.ok(!text.includes(WIN32_CPYTHON_ROW_BEFORE_DARWIN.note));
+});
+
+test("with the real table, linux notices carry the Linux CPython note and the texts of what libpython statically links", (t) => {
+  const fixture = realTableFixture(makeRepo(t), "linux", "3.14.4");
+  const { text, problems } = buildNotices(fixture);
+  assert.deepEqual(
+    problems.filter((problem) => problem.startsWith("python:")),
+    [],
+  );
+  const row = fixture.table.components["python:cpython@3.14.4"];
+  assert.deepEqual(row.texts, [
+    "cpython-3.14.4-incorporated",
+    "cpython-3.14.4-hacl",
+    "expat-2.6.3",
+    "libffi-3.4.6",
+    "bzip2-1.0.8",
+    "libedit-20240808-3.1",
+    "ncurses-6.5",
+    "libuuid-1.0.3",
+    "zstd-1.5.7",
+  ]);
+  const lines = row.texts.map((id) => `Licence text: ${id}`).join("\n");
+  assert.ok(
+    text.includes(
+      `==== cpython 3.14.4 - PSF-2.0\n${row.note}\nLicence text: CPython LICENSE.txt\n${lines}\n`,
+    ),
+  );
+  for (const id of row.texts) {
+    assert.ok(text.includes(`---- ${id} ----\n${fixture.texts.get(id)}`), id);
+  }
+});
+
+test("with the real table, every platform's CPython notice carries HACL*'s MIT text and names each added text's source", (t) => {
+  const added = {
+    win32: ["cpython-3.14.7-hacl"],
+    darwin: ["cpython-3.14.7-hacl", "expat-2.8.2", "libffi-3.4.6"],
+    linux: ["cpython-3.14.4-hacl", "expat-2.6.3", "libffi-3.4.6"],
+  };
+  for (const [platform, ids] of Object.entries(added)) {
+    const version = platform === "linux" ? "3.14.4" : "3.14.7";
+    const fixture = realTableFixture(makeRepo(t), platform, version);
+    const { text } = buildNotices(fixture);
+    const hacl = fixture.texts.get(`cpython-${version}-hacl`);
+    assert.match(
+      hacl,
+      /^MIT License\n\nCopyright \(c\) 2016-2022 INRIA, CMU and Microsoft Corporation\nCopyright \(c\) 2022-2023 HACL\* Contributors\n/,
+    );
+    const note = text.split(`==== cpython ${version} - PSF-2.0\n`)[1].split("\n")[0];
+    assert.ok(note.includes(haclSentence(`v${version}`)), platform);
+    for (const id of ids) {
+      assert.ok(text.includes(`---- ${id} ----\n${fixture.texts.get(id)}`), `${platform} ${id}`);
+      assert.ok(note.includes(fixture.table.texts[id].source), `${platform} ${id} source`);
+    }
+  }
 });

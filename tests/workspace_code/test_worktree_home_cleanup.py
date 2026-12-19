@@ -335,17 +335,19 @@ async def test_a_scratch_that_is_a_link_is_left_alone(tmp_path: Path) -> None:
 
 
 @needs_git
-async def test_a_home_tree_deleted_by_hand_is_unregistered_and_its_scratch_deleted(
+async def test_remove_from_list_unregisters_a_home_tree_deleted_by_hand_and_deletes_its_scratch(
     tmp_path: Path,
 ) -> None:
+    """`done` (Remove from list) does not wait; the sweep keeps a gone tree's scratch instead
+    (test_worktree_sweep's `test_a_swept_gone_home_tree_keeps_its_scratch_folder`)."""
     home = _home(tmp_path)
     worktree = await home.make()
     note = home.write_scratch("proof-1")
     shutil.rmtree(worktree.path)
 
-    decisions = await home.rig.service.sweep()
+    decision = await home.rig.service.done(worktree.worktree_id)
 
-    assert _verdicts(decisions) == {worktree.worktree_id: ("remove", "missing")}
+    assert (decision.action, decision.reason) == ("remove", "missing")
     assert home.rig.state(worktree.worktree_id) == "removed"
     assert not note.exists() and not home.scratch("proof-1").exists()
     assert home.names() == [".scratch"]
@@ -370,7 +372,7 @@ async def test_a_scratch_that_cannot_move_stays_for_the_owner(
 
     monkeypatch.setattr(os, "rename", refuse)
 
-    await home.rig.service.sweep()
+    await home.rig.service.done(worktree.worktree_id)  # the sweep would keep the scratch anyway
 
     assert home.rig.state(worktree.worktree_id) == "removed"
     assert note.is_file()  # fail closed: nothing deleted that could not be moved aside

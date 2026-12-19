@@ -218,9 +218,23 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
     A worktree with no single matching admin folder reads as unreadable and gets no action; a
     worktree whose admin folder holds a `config.worktree` file (a sparse checkout makes one)
     counts as having none, because Git reads that file under `--git-dir` and nothing verifies it.
+    The pointer must lead back too: a present worktree whose `.git` is not a plain file reading
+    `gitdir:` that one admin folder (a folder that now holds another repository, at a path Git
+    still lists) reads as unreadable, gets no action and has no Git command run in it for the list
+    (`points_at`). Before a removal or the cleanup sweep moves any worktree aside, VIKI Agent
+    checks what Git's own `worktree remove` would refuse in place (`_git_would_refuse`): its `.git`
+    must lead to this repository's admin folder for that worktree, that folder must name the
+    worktree back and hold no lock and no submodules, and no submodule may be checked out. A
+    worktree that fails the check is kept: nothing is moved, deleted or archived, and an outside
+    removal reports it kept. The check reads the pointer files and runs one `git ls-files --stage`
+    in the worktree (inside the pin to its admin folder for a worktree VIKI Agent did not make).
     A removal deletes the worktree's git-ignored files (build output, virtual environments, local
     notes): the archive a removal may first make never holds them, so the list, the confirm and
     the result name how many a worktree holds.
+  - A worktree VIKI Agent made whose folder is gone is unregistered by the sweep only after its
+    idle window, counted from the last change of its record: 24 hours, or 72 for a branch you named
+    (`tier`). The sweep keeps its branch and, for a worktree a chat made in the work home, its
+    scratch folder. **Remove from list** does not wait and deletes that scratch folder.
 - **Routines and Bots:** a routine run, a test run included, gets its profile's MCP servers, its
   pinned permission mode (a test run uses the pin) and, for a Bot's profile, that Bot's identity
   and recall. So a chat adds or tests a routine only for a profile that has no MCP servers, no Bot
@@ -384,6 +398,10 @@ vault files with your account permissions, even when a chat is in Plan mode.
 - **Titles and links:** a terminal's title, shown on its tab, renders as plain text, not as
   markup. A link its output makes clickable opens, on click, only for an http or https address,
   through this computer's own browser.
+- **Windows search path:** on Windows an agent's terminal tab (not the **Shell** tab) runs with
+  cmd's current-folder lookup off (`NoDefaultCurrentDirectoryInExePath=1`), so an agent installed
+  as an npm `.cmd` shim cannot run a `node` placed in the project folder. The **Shell** tab and
+  other systems are unchanged.
 - **Lifetime:** terminals run only inside VIKI Agent's own server process, at most 16 at a time,
   each keeping only its most recent output in memory. Closing a tab keeps its terminal running;
   **End terminal**, or quitting VIKI Agent in the ordinary way, ends it: on Windows through a Job Object set to end its processes

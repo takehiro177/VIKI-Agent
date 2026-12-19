@@ -128,6 +128,7 @@ def decide(
     pinned: bool = False,
     finishing: bool = False,
     proof: Proof | None = None,
+    changed: datetime | None = None,
 ) -> Decision:
     """The cleanup verdict for one row, by Plan §4's decision order: the first matching check
     wins. `in_area` says the row is one the app manages (its own area, or a work-home tree it
@@ -135,6 +136,10 @@ def decide(
     row's Bot-copy binding: a `bound` copy is kept for its chat even when nothing runs in it;
     a `released` one skips only the idle window (`recent`), and so does a `finishing` row, one
     its owner is done with.
+
+    A row whose folder is gone (`not present`) is idle since `changed`, its row's last change
+    (None keeps it `unknown`): kept `recent` within its tier, as a present tree, and removed as
+    `missing` after it, its branch kept.
 
     Past every keep check, `proof` (None reads as not proven) decides: a tree with no changes
     whose work is proven merged is removed (`merged`), else one whose pull request is open is
@@ -153,7 +158,12 @@ def decide(
     if locked:
         return _keep(worktree_id, "locked")
     if not present:
-        return Decision(worktree_id, "remove", "missing", None, None, None)  # branch kept
+        if changed is None:
+            return _keep(worktree_id, "unknown")
+        idle_since, eligible_at = _stamp(changed), _stamp(changed + tier(row_branch))
+        if changed + tier(row_branch) > now and copy != "released" and not finishing:
+            return _keep(worktree_id, "recent", idle_since, eligible_at)
+        return Decision(worktree_id, "remove", "missing", idle_since, eligible_at, None)
     if facts is None or not facts.readable or facts.activity is None or facts.bytes is None:
         return _keep(worktree_id, "unknown")
 

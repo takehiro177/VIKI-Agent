@@ -27,7 +27,12 @@ names the proven commit, a remote's copy of it or not, and deletes the renamed f
 lease; one it could not delete is tried again at the start of every
 sweep, cleanup on or off (in a project folder only the trash of a row that folder holds). A
 work-home tree's scratch folder is moved into that trash once the tree is unregistered, so it is
-deleted with it and never archived, and stays where it is when it cannot be moved. A pinned row
+deleted with it and never archived, and stays where it is when it cannot be moved. A tree whose
+folder is gone is unregistered only past the same idle window, counted from its row's last change,
+and the sweep then keeps its scratch folder; `done` (Remove from list) deletes it. Nothing
+is renamed aside that Git's own `worktree remove` would refuse in place (`_git_would_refuse`), so
+a folder holding another repository at a path Git still lists, or a checked-out submodule, is
+kept. A pinned row
 and any row the app does not manage (an adopted one, a project folder that is not private) is
 kept. A Bot copy still bound to its chat or
 Bot thread is kept (`bot_chat`). A released one (`release_copies`, at the start of every sweep,
@@ -103,6 +108,7 @@ from viki_agent.code.outside_worktrees import (
     _count,
     _exists,
     _heads,
+    points_at,
     read_status,
 )
 from viki_agent.code.projects import SCRATCH_DIR, ProjectError
@@ -995,21 +1001,9 @@ class WorktreeService:
 
     @staticmethod
     def _points_at(tree: Path, admin: Path) -> bool:
-        """Whether `<tree>/.git` is a plain file reading `gitdir: <admin>`, compared by real
-        path; False when it is not there or cannot be read."""
-        pointer = tree / ".git"
-        try:
-            if not stat.S_ISREG(pointer.lstat().st_mode):
-                return False
-            text = git_guard._pointer(pointer)
-            if not text.startswith("gitdir: "):
-                return False
-            named = Path(tree, text.removeprefix("gitdir: "))
-            return os.path.normcase(os.path.realpath(named)) == os.path.normcase(
-                os.path.realpath(admin)
-            )
-        except OSError, ValueError, CodeError:  # unreadable, too long, not text
-            return False
+        """`outside_worktrees.points_at`: whether `<tree>/.git` is a plain file reading
+        `gitdir: <admin>`."""
+        return points_at(tree, admin)
 
     def _adopt_insert(self, row: WorktreeRow, name: str | None) -> None:
         """The `creating` row of origin `adopted`, under `name` or the first free
@@ -1886,7 +1880,8 @@ class WorktreeService:
         (`_act_checked`): removed, with its local branch (a pushed one too), only when it is
         clean and proven merged (`merge_proof.prove`; the pull request index is fetched before
         the lease is taken and only read under it), kept `pr_open` while its pull request is
-        open, else archived first with its branch kept, else kept. The row is named
+        open, else archived first with its branch kept, else kept; a tree Git would refuse in
+        place (`_git_would_refuse`) is kept `unknown_state`, never renamed. The row is named
         `outside-<first 8 of its id>`, so it takes no name an adopt would derive. A removed or
         archived answer counts the ignored entries that went with the
         folder. A kept removal whose tree is still in place drops any archive it saved and its
@@ -2552,14 +2547,15 @@ class WorktreeService:
         thread only when the decision order still needs it, and not at all for a row the app
         does not manage or its owner pinned. A gone folder that Git still lists
         on a detached HEAD or on another branch than the row's keeps `branch_changed`: that
-        HEAD and its reflog live only in the registration `missing` would remove. `copy` is
-        the row's Bot-copy binding state and `finishing` says its owner is done with it
-        (`worktree_rules.decide`). Only a verdict a proof can change (`PROOF_REASONS`) is
-        decided again with the row's merge proof (`_proof`), so a kept row costs no `gh` call;
-        that proof is answered too (None when none was asked), for the act's branch deletion.
-        Without `prove` (Reclaim) the first verdict is answered as it is: no proof, so `run`'s
-        pull request index is never fetched. Shared by `plan`, the acting sweep and Reclaim, so
-        it never leases, renames or writes refs."""
+        HEAD and its reflog live only in the registration `missing` would remove, and it keeps
+        that reason inside its idle window too. A gone folder's idle clock is the row's
+        `updated_at` (unparsable: `unknown`). `copy` is the row's Bot-copy binding state and
+        `finishing` says its owner is done with it (`worktree_rules.decide`). Only a verdict a
+        proof can change (`PROOF_REASONS`) is decided again with the row's merge proof
+        (`_proof`), so a kept row costs no `gh` call; that proof is answered too (None when none
+        was asked), for the act's branch deletion. Without `prove` (Reclaim) the first verdict
+        is answered as it is: no proof, so `run`'s pull request index is never fetched. Shared
+        by `plan`, the acting sweep and Reclaim, so it never leases, renames or writes refs."""
         worktree_id = row["worktree_id"]
         path = Path(row["path"])
         managed, pinned = await asyncio.to_thread(self._standing, row)
@@ -2584,6 +2580,10 @@ class WorktreeService:
         elif probe and folder.trusted:
             present = True  # the listing failed: stop here, so `decide` reads it as unknown
         now = self._now()
+        try:  # a gone folder's idle clock: the row's last change
+            changed: datetime | None = datetime.fromisoformat(row["updated_at"])
+        except ValueError:
+            changed = None
 
         def verdict(proof: Proof | None = None) -> Decision:
             return decide(
@@ -2600,15 +2600,17 @@ class WorktreeService:
                 pinned=pinned,
                 finishing=finishing,
                 proof=proof,
+                changed=changed,
             )
 
         decision = verdict()
         if (
-            decision.reason == "missing"
+            not present
+            and decision.reason in ("missing", "recent")
             and entry is not None
             and (entry.detached or entry.branch != f"refs/heads/{row['branch']}")
         ):
-            decision = replace(decision, action="keep", reason="branch_changed")
+            decision = Decision(worktree_id, "keep", "branch_changed", None, None, None)
         proof: Proof | None = None
         if (
             prove
@@ -3026,9 +3028,11 @@ class WorktreeService:
                     entered = True
                     # An archive keeps its branch, unintegrated commits and all.
                     keep_branch = decision.action == "archive"
+                    # The sweep keeps a gone tree's scratch; `done` (finishing) deletes it.
                     decision, trash = await asyncio.to_thread(
-                        self._act, root.path, row, decision, facts, keep_branch, proof
-                    )
+                        self._act, root.path, row, decision, facts, keep_branch, proof,
+                        not finishing,
+                    )  # fmt: skip
             except WorktreeError as exc:
                 if entered:
                     raise
@@ -3054,6 +3058,7 @@ class WorktreeService:
         facts: Facts | None,
         keep_branch: bool,
         proof: Proof | None = None,
+        keep_scratch: bool = False,
     ) -> tuple[Decision, Path | None]:
         """Under the lease, on a row this sweep moved to `removing`: carry out `decision` only
         while every check still holds, and settle the row. Answers the final verdict and the
@@ -3062,7 +3067,10 @@ class WorktreeService:
         own look before anything is renamed, put the row back and keep it `unknown`."""
         try:
             with self._guarded(code_root, fresh=True):
-                return self._act_checked(code_root, row, decision, facts, keep_branch, proof=proof)
+                return self._act_checked(
+                    code_root, row, decision, facts, keep_branch, proof=proof,
+                    keep_scratch=keep_scratch,
+                )  # fmt: skip
         except WorktreeError as exc:  # a settings refusal, raised before any rename or removal
             _LOGGER.warning("worktree: sweep skipped a row (%s)", exc.code)
             return self._kept(row, decision, "unknown"), None
@@ -3076,10 +3084,19 @@ class WorktreeService:
         keep_branch: bool,
         back: str | None = "ready",
         proof: Proof | None = None,
+        keep_scratch: bool = False,
     ) -> tuple[Decision, Path | None]:
         """`back` is the state a kept row returns to (`_kept`); a rename Git refused that could
         not be undone leaves it `kept` whatever `back` says. Without `keep_branch` the branch
-        goes only with a `proof` that proves it merged (`_delete_proven`)."""
+        goes only with a `proof` that proves it merged (`_delete_proven`). `keep_scratch` keeps
+        a gone work-home tree's scratch folder (`_remove_missing`).
+
+        Once renamed aside, the tree is missing to Git, which then checks nothing about it, so
+        a tree Git would refuse in place (`_git_would_refuse`: its `.git` does not point back at
+        this repository's admin folder for it, a lock, submodules) is kept `unknown` before the
+        rename and before any archive is saved, so a kept tree leaves no archive ref. Its staged
+        listing is read as every other command here runs in the tree: pinned to its admin folder
+        on the outside path, whose caller holds the pin."""
         # The verdict read the pin before the row moved to `removing`; a pin set since lands
         # here, and `set_worktree_detail` refuses any later one.
         # Likewise a Bot copy bound since the verdict read it released (a reopened Kanban card's
@@ -3096,7 +3113,7 @@ class WorktreeService:
         if copy is not None and copy["state"] == "bound":
             return self._kept(row, decision, "bot_chat", back), None
         if decision.reason == "missing":
-            return self._remove_missing(code_root, row, decision)
+            return self._remove_missing(code_root, row, decision, keep_scratch=keep_scratch)
         tree = Path(row["path"])
         head = facts.head if facts is not None else None
         if (
@@ -3105,6 +3122,15 @@ class WorktreeService:
             or not self._unchanged(tree, row, facts, clean=decision.action == "remove")
         ):
             return self._kept(row, decision, "changed", back), None
+        try:
+            staged = self._git.output(tree, "ls-files", "-z", "--stage")
+        except CodeError as exc:
+            if exc.code == "git_settings_changed":
+                raise  # `_act` keeps the row `unknown` and logs the code
+            return self._kept(row, decision, "unknown", back), None
+        if _git_would_refuse(code_root, tree, staged):
+            _LOGGER.warning("worktree: sweep kept a tree: Git would refuse it")
+            return self._kept(row, decision, "unknown", back), None
         if decision.action == "archive":
             try:
                 snap = worktree_archive.snapshot(self._git, tree)
@@ -3187,10 +3213,11 @@ class WorktreeService:
             )  # fmt: skip
 
     def _remove_missing(
-        self, code_root: Path, row: WorktreeRow, decision: Decision
+        self, code_root: Path, row: WorktreeRow, decision: Decision, *, keep_scratch: bool
     ) -> tuple[Decision, Path | None]:
         """A row whose folder is gone: unregister it while Git still lists it; the branch stays.
-        Answers the verdict and, for a work-home tree, its scratch moved aside to delete."""
+        Answers the verdict and, for a work-home tree, its scratch moved aside to delete, unless
+        `keep_scratch` (the sweep), which leaves the scratch folder where it is."""
         if Path(row["path"]).exists(follow_symlinks=False):
             return self._kept(row, decision, "changed"), None
         if self._still_listed(code_root, row):
@@ -3204,7 +3231,7 @@ class WorktreeService:
                 _git_failed("worktree remove", exc)
                 return self._kept(row, decision, "git_refused"), None
         self._removed(row["worktree_id"])
-        return decision, self._trash_scratch(row, None)
+        return decision, None if keep_scratch else self._trash_scratch(row, None)
 
     def _unchanged(self, tree: Path, row: WorktreeRow, facts: Facts, *, clean: bool) -> bool:
         """Whether a fresh look still matches the inspection: the inspected HEAD on the row's

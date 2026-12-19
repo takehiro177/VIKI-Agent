@@ -21,8 +21,9 @@ so. Any failure of the proof or the index leaves the row as it would read withou
 A tree the app did not make is not trusted: every Git command in it runs inside `CodeGit.pinned`,
 with the repository's own admin folder, on the calling thread (a pin binds the thread that opened
 it, so `list` is synchronous and a caller moves the whole call to a worker thread). A tree whose
-admin folder cannot be found has no probe and reads `unreadable`. Nothing here writes, moves,
-locks or prunes: `status` runs with `--no-optional-locks`, so it does not even refresh the index.
+admin folder cannot be found, or whose `.git` does not point back at it, has no probe and reads
+`unreadable`. Nothing here writes, moves, locks or prunes: `status` runs with
+`--no-optional-locks`, so it does not even refresh the index.
 Git's text is untrusted; a path or a lock reason is only ever shown, never read as an instruction.
 """
 
@@ -31,12 +32,14 @@ from __future__ import annotations
 import logging
 import os
 import re
+import stat
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from viki_agent.code import git_guard
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit, admin_dir, status_records
 from viki_agent.code.merge_proof import (
@@ -160,6 +163,24 @@ def _exists(path: str) -> bool:
     except FileNotFoundError, NotADirectoryError:
         return False
     return True
+
+
+def points_at(tree: Path, admin: Path) -> bool:
+    """Whether `<tree>/.git` is a plain file reading `gitdir: <admin>`, compared by real path;
+    False when it is not there or cannot be read. Reads that file only, never Git."""
+    pointer = tree / ".git"
+    try:
+        if not stat.S_ISREG(pointer.lstat().st_mode):
+            return False
+        text = git_guard._pointer(pointer)
+        if not text.startswith("gitdir: "):
+            return False
+        named = Path(tree, text.removeprefix("gitdir: "))
+        return os.path.normcase(os.path.realpath(named)) == os.path.normcase(
+            os.path.realpath(admin)
+        )
+    except OSError, ValueError, CodeError:  # unreadable, too long, not text
+        return False
 
 
 def _heads(raw: str) -> dict[str, str]:
@@ -498,8 +519,9 @@ class OutsideService:
     ) -> tuple[OutsideProbe | None, tuple[str, ...] | None]:
         """The light probe of one tree, None when it could not be read, and its ignored entries
         (`read_status`), None when not read. A gone tree has no folder: only whether its HEAD is
-        reachable from nothing else (at the project root). A present one is read inside
-        `CodeGit.pinned`, on this thread."""
+        reachable from nothing else (at the project root). A present one whose `.git` does not
+        point back at that admin folder (`points_at`: another repository made at a path Git still
+        lists) is not read; any other is read inside `CodeGit.pinned`, on this thread."""
         entry = row.entry
         try:
             tree = Path(entry.path)
@@ -513,6 +535,8 @@ class OutsideService:
                     root, "rev-list", "--count", head, "--not", "--branches", "--tags", "--remotes"
                 )
                 return OutsideProbe(None, None, _count(raw) > 0), None
+            if not points_at(tree, admin):
+                return None, None
             branch = None if entry.branch is None else entry.branch.removeprefix("refs/heads/")
             with self._git.pinned(tree, admin):
                 changes, ignored = read_status(self._git, tree)
@@ -535,5 +559,6 @@ __all__ = [
     "OutsideListing",
     "OutsideRow",
     "OutsideService",
+    "points_at",
     "read_status",
 ]

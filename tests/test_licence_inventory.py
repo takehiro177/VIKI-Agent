@@ -549,6 +549,71 @@ def test_collect_reports_an_unattributed_root_native_file(tmp_path: Path) -> Non
     assert result["unattributed"] == ["libbar-99.so.1"]
 
 
+@pytest.mark.parametrize(
+    "tcl_tk_file",
+    [
+        "_tkinter.pyd",
+        "_tkinter.cp314-win_amd64.pyd",
+        "_tkinter.cpython-314-x86_64-linux-gnu.so",
+        "tcl86t.dll",
+        "tcl9tk90.dll",
+        "libtcl9.0.so",
+        "libtk8.6.dylib",
+        "tcl/tcl8.6/init.tcl",
+        "lib/tk9.0/tk.tcl",
+    ],
+)
+def test_collect_refuses_a_compiled_output_holding_tkinter_or_tcl_tk(
+    tmp_path: Path, tcl_tk_file: str
+) -> None:
+    """Every CPython row's note says the compiled server leaves out `_tkinter` and Tcl/Tk, and
+    their licences are not supplied; a build that ships them anyway must fail, not be counted
+    as CPython's own files."""
+    site_packages = tmp_path / "site-packages"
+    dist = tmp_path / "dist"
+    base_prefix = _base_prefix(tmp_path)
+    _write(base_prefix / "DLLs" / "_tkinter.pyd", b"real cpython extension")
+    _write(base_prefix / "DLLs" / "tcl86t.dll", b"real cpython tcl")
+    _write(dist / "python314.dll", b"compiled")
+    _write(dist / tcl_tk_file, b"compiled")
+
+    with pytest.raises(RuntimeError, match="Tcl/Tk") as refused:
+        licence_inventory.collect(
+            dist,
+            distributions=lambda: [_nuitka(site_packages)],
+            base_prefix=base_prefix,
+            stdlib=tmp_path / "stdlib",
+            python_version="3.14.7",
+            platform_name="win32",
+        )
+    named = tcl_tk_file if "/" not in tcl_tk_file else tcl_tk_file.rsplit("/", 1)[0]
+    assert named in str(refused.value)
+
+
+def test_collect_accepts_a_compiled_output_without_tkinter_or_tcl_tk(tmp_path: Path) -> None:
+    """The counterpart of the refusal above: the same CPython install, a compiled output with
+    only lookalike names, and no refusal."""
+    site_packages = tmp_path / "site-packages"
+    dist = tmp_path / "dist"
+    base_prefix = _base_prefix(tmp_path)
+    _write(base_prefix / "DLLs" / "_tkinter.pyd", b"real cpython extension")
+    _write(base_prefix / "DLLs" / "_ssl.pyd", b"real cpython extension")
+    _write(dist / "_ssl.pyd", b"compiled")
+    _write(dist / "tkinter_notes" / "readme.txt", "not Tcl/Tk")
+    _write(dist / "tclish" / "data.txt", "not Tcl/Tk either")
+
+    result = licence_inventory.collect(
+        dist,
+        distributions=lambda: [_nuitka(site_packages)],
+        base_prefix=base_prefix,
+        stdlib=tmp_path / "stdlib",
+        python_version="3.14.7",
+        platform_name="win32",
+    )
+
+    assert result["unattributed"] == []
+
+
 def test_write_produces_sorted_utf8_json_with_a_trailing_newline(tmp_path: Path) -> None:
     site_packages = tmp_path / "site-packages"
     dist = tmp_path / "dist"

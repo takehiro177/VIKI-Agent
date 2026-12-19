@@ -2,11 +2,13 @@
 # Builds VIKI Agent's Linux .deb for a release (the linux job of .github/workflows/release.yml)
 # from the repository, bind-mounted at /src. It builds the Dockerfile's `compile` image
 # (manylinux_2_28, so the compiled server needs only glibc 2.28) and runs in it, as that image's
-# root, run.sh's compile sequence (`compile_setup`, `compile_compile`) and then the installer
-# build (`npm --prefix desktop ci`, `npm --prefix desktop run dist`), which leaves the .deb,
-# `latest-linux.yml` and the release files in dist/desktop/. The two node_modules folders are
-# anonymous volumes and the Python environment lives under the container's /tmp, so a host
-# checkout keeps its own; every other output lands in the checkout. Needs Docker.
+# root, run.sh's compile sequence (`compile_setup`, `compile_compile`), its two smokes
+# (`compile_worker_smoke`, `compile_app_smoke`: a build that cannot start stops here, before
+# anything is packaged) and then the installer build (`npm --prefix desktop ci`,
+# `npm --prefix desktop run dist`), which leaves the .deb, `latest-linux.yml` and the release
+# files in dist/desktop/. The two node_modules folders are anonymous volumes and the Python
+# environment lives under the container's /tmp, so a host checkout keeps its own; every other
+# output lands in the checkout. Needs Docker.
 # Run from anywhere: sh scripts/linux/release.sh
 set -eu
 
@@ -33,6 +35,8 @@ docker run --rm --init \
     npm --prefix frontend run build
     uv run --no-sync python scripts/prepare_magpie.py
     uv run --no-sync python scripts/compile.py
+    uv run --no-sync python scripts/compiled_smoke.py
+    uv run --no-sync python scripts/compiled_smoke_app.py
     npm --prefix desktop ci --no-audit --no-fund
     npm --prefix desktop run dist
   '
