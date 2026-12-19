@@ -52,6 +52,16 @@ const prepared = {
   draft: { key: SESSION, revision: 1, text: "Review", saved_at: null, attachments: [] },
 };
 
+// The cache reads capabilities and models together, so a fetch mock answers each path with a fresh Response.
+const serveModels = (models: unknown[]) =>
+  vi
+    .fn<typeof fetch>()
+    .mockImplementation(async (path) =>
+      String(path).endsWith("/capabilities")
+        ? ok({ ...common, capabilities: [] })
+        : ok({ ...common, status: "supported", models }),
+    );
+
 describe("profile launch API", () => {
   it("binds a Bot UUID and accepts only its exact memory ref", async () => {
     const memory = { bot_id: COMMAND, ref: `bot-memory/${COMMAND}`, routine: false };
@@ -191,6 +201,16 @@ describe("profile launch API", () => {
       "/api/v2/providers/claude/models",
     ]);
     expect(fetcher.mock.calls[0]?.[1]?.headers).toEqual({ authorization: "Bearer secret" });
+  });
+  it("serves a second models read inside the fresh window without a request", async () => {
+    const fetcher = serveModels([
+      { value: "sonnet", label: "Sonnet", description: "Observed model" },
+    ]);
+    const api = createProfileLaunchApi("secret", fetcher);
+    expect((await api.models("claude")).models[0]?.value).toBe("sonnet");
+    expect((await api.models("claude")).models[0]?.value).toBe("sonnet");
+    expect((await api.capabilities("claude")).provider).toBe("claude");
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it("returns a validated prepared draft and sends the exact request", async () => {
@@ -468,26 +488,14 @@ describe("profile launch API", () => {
 
   it("accepts a model value and label up to 4,096 bytes, matching provider_catalogs.py", async () => {
     const long = "a".repeat(4096);
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      ok({
-        ...common,
-        status: "supported",
-        models: [{ value: long, label: long, description: "" }],
-      }),
-    );
+    const fetcher = serveModels([{ value: long, label: long, description: "" }]);
     const result = await createProfileLaunchApi("secret", fetcher).models("claude");
     expect(result.models[0]?.value).toBe(long);
   });
 
   it("rejects a model value or label over 4,096 bytes", async () => {
     const tooLong = "a".repeat(4097);
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      ok({
-        ...common,
-        status: "supported",
-        models: [{ value: tooLong, label: "Sonnet", description: "" }],
-      }),
-    );
+    const fetcher = serveModels([{ value: tooLong, label: "Sonnet", description: "" }]);
     await expect(createProfileLaunchApi("secret", fetcher).models("claude")).rejects.toMatchObject({
       code: "invalid_response",
     });

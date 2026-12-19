@@ -549,6 +549,16 @@ test("the agent stays on Claude until a pending save settles and errors stay on 
   expect(level.value).toBe("high");
 });
 
+test("the profile list starts with the Bot rows instead of after them", () => {
+  const profileApi = { ...profiles(), list: vi.fn(() => new Promise<never>(() => {})) };
+  setup({
+    botsApi: { list: vi.fn(() => new Promise<never>(() => {})) },
+    profileApi,
+    onOpenProfile: vi.fn(),
+  });
+  expect(profileApi.list).toHaveBeenCalledTimes(1);
+});
+
 test("no catalog request when the saved profile is unavailable", async () => {
   const models = vi.fn().mockResolvedValue({ status: "unverified", models: [] });
   setup({

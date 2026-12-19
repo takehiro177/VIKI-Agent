@@ -59,7 +59,8 @@ export function BotsPage({
   const hasClaude = profiles.some(
     (bot) => !agents || (agents.ids && !agents.ids.includes(bot.bot_id)),
   );
-  const claude = useClaudeBotModels(hasClaude ? profileApi : null, launchApi, revision);
+  // Listed beside the Bot rows, not after them, so the model menus wait for one request.
+  const claude = useClaudeBotModels(vaultId === null ? null : profileApi, launchApi, revision);
   const refresh = () => setRevision((was) => was + 1);
   const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
   const [switched, setSwitched] = useState<ReadonlySet<string>>(new Set());

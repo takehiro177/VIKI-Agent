@@ -7,6 +7,7 @@ import { App } from "./App";
 import { createRest } from "./api";
 import { createAgentChangesApi } from "./clients/app/agentChangesApi";
 import { createCodexProviderApi } from "./clients/app/codexProviderApi";
+import { keepListings } from "./clients/app/connectionListing";
 import {
   createModelConnectionsApi,
   ModelConnectionsContext,
@@ -49,6 +50,7 @@ import { createMessagingApi } from "./clients/messaging/messagingApi";
 import { createNativeAssetsApi } from "./clients/profiles/nativeAssetsApi";
 import { createProfileApi } from "./clients/profiles/profileApi";
 import { createProfileLaunchApi } from "./clients/profiles/profileLaunchApi";
+import { refreshAfterClaudeStarts } from "./clients/profiles/providerCatalogCache";
 import { createCapturesApi } from "./clients/vaults/capturesApi";
 import {
   createWorkerParser,
@@ -102,6 +104,14 @@ const vaultKnowledgeApi = createVaultKnowledgeApi(token);
 const capturesApi = createCapturesApi(token);
 const profileApi = createProfileApi(token);
 const profileLaunchApi = createProfileLaunchApi(token);
+// Every Claude Code model menu reads this catalog. Read it now, so the first menu has it, and
+// again after a Claude chat starts, when the server may record a new one.
+profileLaunchApi.refreshCatalog("claude");
+refreshAfterClaudeStarts(
+  viki.store,
+  () => profileLaunchApi.refreshCatalog("claude"),
+  (fire, ms) => window.setTimeout(fire, ms),
+);
 const sessionPrefsApi = createSessionPrefsApi(token);
 const nativeAssetsApi = createNativeAssetsApi(token);
 const inventoryApi = createInventoryApi(token);
@@ -129,7 +139,7 @@ const storageApi = createStorageApi(token);
 const providerLoginApi = createProviderLoginApi(token);
 const codexProviderApi = createCodexProviderApi(token);
 const agentChangesApi = createAgentChangesApi(token);
-const modelConnectionsApi = createModelConnectionsApi(token);
+const modelConnectionsApi = keepListings(createModelConnectionsApi(token));
 const decisionApi = createDecisionLoopApi(token);
 const messagingApi = createMessagingApi(token);
 const botsApi = createBotsApi(token);

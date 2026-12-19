@@ -3,7 +3,14 @@
  * until `commit`, and the `NO_CATALOG_NOTE` fallback row.
  */
 import { act, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { expect, test, vi } from "vitest";
+import { keepListings } from "../../clients/app/connectionListing";
+import {
+  type ModelConnectionsApi,
+  ModelConnectionsContext,
+  type ModelConnectionsListing,
+} from "../../clients/app/modelConnectionsApi";
 import type { ChatPrefs, SessionPrefsApi } from "../../clients/conversations/sessionPrefsApi";
 import type { ModelOption } from "../../protocol";
 import { NO_CATALOG_NOTE, usePrestartChip } from "./prestartChip";
@@ -541,4 +548,79 @@ test("a re-read keeps the last good read of the same key until the new one lands
   });
   expect(result.current.chip).toEqual({ models: MODELS, model: "opus", effort: "max" });
   expect(get).toHaveBeenCalledTimes(2);
+});
+
+const CONN_ID = "22222222-2222-4222-8222-222222222222";
+const CONN_LISTING: ModelConnectionsListing = {
+  revision: 1,
+  default_model: null,
+  connections: [
+    {
+      id: CONN_ID,
+      name: "Work endpoint",
+      base_url: "https://example.invalid/v1",
+      api_mode: "chat_completions",
+      model: "vendor/model-x",
+      model_ref: `viki-llm/${CONN_ID}/vendor/model-x`,
+      has_api_key: true,
+      is_default: false,
+    },
+  ],
+};
+
+function connectionsWrapper(list: ModelConnectionsApi["list"]) {
+  const connections = { list } as ModelConnectionsApi;
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(ModelConnectionsContext.Provider, { value: connections }, children);
+  return { connections, wrapper };
+}
+
+test("the new chat key's own connections read replaces a kept listing", async () => {
+  const { api, get } = fakeApi();
+  get.mockResolvedValue({ model: "sonnet", effort: "high" });
+  const other = {
+    ...CONN_LISTING,
+    connections: [
+      {
+        ...CONN_LISTING.connections[0],
+        id: "44444444-4444-4444-8444-444444444444",
+        name: "Second endpoint",
+        model_ref: "viki-llm/44444444-4444-4444-8444-444444444444/vendor/model-x",
+      },
+    ],
+  } as ModelConnectionsListing;
+  const list = vi
+    .fn<ModelConnectionsApi["list"]>()
+    .mockResolvedValueOnce(CONN_LISTING)
+    .mockResolvedValueOnce(other);
+  const connections = keepListings({ list } as unknown as ModelConnectionsApi);
+  await connections.list(); // the Providers page saw A
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(ModelConnectionsContext.Provider, { value: connections }, children);
+  const models = vi.fn(async () => MODELS);
+  const { result } = renderHook(
+    () => usePrestartChip({ api, models, chatKey: "k1", enabled: true, refreshKey: null }),
+    { wrapper },
+  );
+  await flush();
+  const labels = result.current.chip?.models.map((row) => row.label);
+  expect(labels).toContain("Second endpoint · vendor/model-x");
+  expect(labels).not.toContain("Work endpoint · vendor/model-x");
+});
+
+test("the chip waits for the connections read", async () => {
+  const { api, get } = fakeApi();
+  get.mockResolvedValue({ model: "sonnet", effort: "high" });
+  const read = deferred<ModelConnectionsListing>();
+  const { wrapper } = connectionsWrapper(() => read.promise);
+  const models = vi.fn(async () => MODELS);
+  const { result } = renderHook(
+    () => usePrestartChip({ api, models, chatKey: "k1", enabled: true, refreshKey: null }),
+    { wrapper },
+  );
+  await flush();
+  expect(result.current.chip).toBeNull();
+  read.resolve(CONN_LISTING);
+  await flush();
+  expect(result.current.chip?.models).toHaveLength(MODELS.length + 1);
 });
