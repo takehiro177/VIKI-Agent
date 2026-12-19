@@ -228,7 +228,7 @@ function CodexSkills({
         openHere
         action={(name) => {
           if (!insert || !isSkillName(name)) return null;
-          const mention = `$${name}`;
+          const mention = `/${name}`;
           return (
             <button
               type="button"

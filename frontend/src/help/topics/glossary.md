@@ -91,9 +91,8 @@ A conversation with Claude Code or Codex. Its turns and tool activity belong to 
 even when you close its tab.
 
 ### Skill
-Packaged instructions an agent can load for a task. Claude Code chats list skills under
-**Browse Skills** in the right sidebar's **Connectors** tab. In a Codex message, mention a
-skill as `$<name>`.
+Packaged instructions an agent can load for a task. Start a message with `/` to see
+the skills available in that chat.
 
 ### Stage
 Where a worktree stands: Needs you, Merged, Ready to merge, Working, In review, Setting up, Idle or Missing. Most stages have one main button in **Projects**.

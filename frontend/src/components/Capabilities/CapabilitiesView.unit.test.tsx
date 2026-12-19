@@ -40,6 +40,9 @@ test("four category panels mount only when visited", () => {
 test("keyboard wraps tabs, tracks focus and panel association", () => {
   render(<CapabilitiesView {...props} />);
   const skills = screen.getByRole("tab", { name: "Skills" });
+  for (const tab of screen.getAllByRole("tab")) {
+    expect(tab.getAttribute("aria-controls")).toBe(screen.getByRole("tabpanel").id);
+  }
   skills.focus();
   fireEvent.keyDown(skills, { key: "ArrowLeft" });
   const plugins = screen.getByRole("tab", { name: "Plugins" });
@@ -61,4 +64,11 @@ test("missing services give explicit unknown availability", () => {
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
   expect(screen.getByText("Session inventory is unavailable in this environment.")).toBeTruthy();
+});
+
+test("management and browsing move focus to the corresponding tab", () => {
+  render(<CapabilitiesView {...props} native={<div>Manage</div>} canManageNative />);
+  fireEvent.click(screen.getByRole("tab", { name: "Subagents" }));
+  fireEvent.click(screen.getByRole("button", { name: "Browse Skills" }));
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Skills" }));
 });

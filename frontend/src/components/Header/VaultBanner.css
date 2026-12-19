@@ -1,18 +1,23 @@
-/* Sizes follow the design 1:1. The two warm alphas
-   are the design's own: a tint of --or at 7% and 30% through --or-rgb, so each theme sets it,
-   and they say "elsewhere", which is why this bar reads warm where ReconnectBanner reads
-   neutral. Same 28px side padding as .conversation-header, so the text lines up with the title
-   above it. */
-.vault-banner {
+/* Both rows share the conversation header's inset and the vault's warm tint. */
+.vault-banner,
+.vault-banner-details {
   flex: none;
+  background: rgb(var(--or-rgb) / 0.07);
+  font-size: 13px;
+  color: var(--t1);
+}
+
+.vault-banner {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 28px;
-  background: rgb(var(--or-rgb) / 0.07);
-  border-bottom: 1px solid rgb(var(--or-rgb) / 0.3);
-  font-size: 13px;
-  color: var(--t1);
+  padding: 6px 28px 0;
+}
+
+.vault-banner-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .vault-banner-dot {
@@ -21,4 +26,22 @@
   height: 6px;
   border-radius: 50%;
   background: var(--or);
+}
+
+.vault-banner-details {
+  padding: 0 28px 6px;
+  border-bottom: 1px solid rgb(var(--or-rgb) / 0.3);
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+
+.vault-banner-details summary {
+  cursor: pointer;
+}
+
+.vault-banner-details ul {
+  max-height: 20vh;
+  overflow: auto;
+  margin: 4px 0 0;
+  padding-left: 24px;
 }

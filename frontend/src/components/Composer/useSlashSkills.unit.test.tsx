@@ -48,7 +48,7 @@ test("the focused pane cancels the previous project's lookup and Escape cancels 
   fireEvent.keyDown(box, { key: "Escape" });
   expect(load.mock.calls[1]?.[1]?.aborted).toBe(true);
   await act(async () => pending.resolve({ ...inventory, skills: ["old"] }));
-  expect(screen.queryByText("$old")).toBeNull();
+  expect(screen.queryByText("/old")).toBeNull();
   fireEvent.change(box, { target: { value: "" } });
   fireEvent.change(box, { target: { value: "/" } });
   await screen.findByText("Could not read skills.");
@@ -56,6 +56,27 @@ test("the focused pane cancels the previous project's lookup and Escape cancels 
   fireEvent.change(box, { target: { value: "/filter" } });
   await screen.findByText("No skills returned");
   expect(load).toHaveBeenCalledTimes(4);
+});
+
+test("a picked Codex skill can steer a running reply as slash text", async () => {
+  const send = vi.fn();
+  const load = async () => ({ ...inventory, skills: ["audit"] });
+  render(
+    <Composer
+      defaultValue="/"
+      skillSource={{ load, sessionId: "chat", agent: "codex", projectId: undefined }}
+      running
+      steer
+      onSend={send}
+      onStop={vi.fn()}
+    />,
+  );
+  const item = await screen.findByText("/audit");
+  expect(item.title).toBe("/audit");
+  fireEvent.click(item);
+  expect(send).not.toHaveBeenCalled();
+  await act(async () => fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" }));
+  expect(send).toHaveBeenCalledWith("/audit ");
 });
 
 test("a picked Claude command cannot steer a running reply", async () => {

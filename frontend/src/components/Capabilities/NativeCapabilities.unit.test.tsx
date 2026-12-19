@@ -316,3 +316,11 @@ test("catalog refresh keeps exact selection instead of choosing a different dupl
     "false",
   );
 });
+
+test("the selected native skill is hidden when filtered out", async () => {
+  await read(api());
+  fireEvent.click(within(screen.getByRole("list")).getByRole("button"));
+  expect(screen.getByRole("region", { name: "Selected skill" })).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "missing" } });
+  expect(screen.queryByRole("region", { name: "Selected skill" })).toBeNull();
+});

@@ -37,7 +37,7 @@
  *   rows still sends the user's own text (`・milk` with no match), Shift+Enter still writes
  *   a newline instead of picking a row, and the IME's own Enter still only closes its candidate
  *   window instead of picking one.
- * - Picking calls onPick(command), and the composer inserts `/<name> ` or `$<name> ` for Codex.
+ * - Picking calls onPick(command), and the composer inserts `/<name> `.
  * - Every name and description is a text node: they come from the CLI and from the vault's own
  *   skill files.
  */
@@ -56,7 +56,6 @@ import "./SlashMenu.css";
 
 export interface SlashMenuProps {
   commands: readonly Command[];
-  skillPrefix?: "/" | "$" | undefined;
   skillStatus?: "loading" | "unavailable" | "partial" | "ready" | undefined;
   /** What the user typed after the prefix character. */
   query: string;
@@ -90,17 +89,16 @@ function orderedMatches(
  * those same indices, which only lines up because `toLowerCase()` never changes length or offset
  * for CLI command names and vault skill slugs (both ASCII today). A name or query containing a
  * character whose lowercase form has a different length (e.g. İ) would slice the wrong run. */
-function renderName(name: string, query: string, prefix = "/"): ReactNode {
-  if (!query) return `${prefix}${name}`;
+function renderName(name: string, query: string): ReactNode {
+  if (!query) return `/${name}`;
   const idx = name.toLowerCase().indexOf(query.toLowerCase());
-  if (idx === -1) return `${prefix}${name}`; // can't happen for a filtered row, but never crash on it
+  if (idx === -1) return `/${name}`; // can't happen for a filtered row, but never crash on it
   const before = name.slice(0, idx);
   const match = name.slice(idx, idx + query.length);
   const after = name.slice(idx + query.length);
   return (
     <>
-      {prefix}
-      {before}
+      /{before}
       <span className="hl">{match}</span>
       {after}
     </>
@@ -129,7 +127,6 @@ function focusIsElsewhere(menu: HTMLDivElement | null): boolean {
 
 export function SlashMenu({
   commands,
-  skillPrefix,
   skillStatus,
   query,
   onPick,
@@ -207,8 +204,8 @@ export function SlashMenu({
         className={`mi${index === onIndex ? " on" : ""}`}
         onClick={() => onPick(command)}
       >
-        <span className="mono mi-name" title={`${skillPrefix ?? "/"}${command.name}`}>
-          {renderName(command.name, query, skillPrefix)}
+        <span className="mono mi-name" title={`/${command.name}`}>
+          {renderName(command.name, query)}
         </span>
         {command.argument_hint && <span className="mono mi-hint">{command.argument_hint}</span>}
         <span className="d">{command.description}</span>
@@ -233,7 +230,7 @@ export function SlashMenu({
       ) : (
         <>
           {skills.length > 0 && (
-            <div className="lbl">{skillPrefix ? "Skills" : "Vault skills"}</div>
+            <div className="lbl">{skillStatus ? "Skills" : "Vault skills"}</div>
           )}
           {skills.map((c, i) => row(c, i))}
           {rest.length > 0 && (
@@ -251,7 +248,7 @@ export function SlashMenu({
               <span className="kbd">Esc</span> Close
             </span>
             <span className="menu-hints-count">
-              {skillPrefix
+              {skillStatus
                 ? `${commands.length} ${commands.length === 1 ? "skill" : "skills"}${skillStatus === "partial" ? " · partial list" : ""}`
                 : `${commands.length} commands · ${commands.filter((c) => c.skill).length} vault skills`}
             </span>

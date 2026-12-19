@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import stat
 import sys
 import uuid
@@ -77,6 +78,8 @@ APPROVAL_TIMEOUT_S = 240
 _MAX_COMMAND_APPROVALS = 8
 _MAX_COMMAND_CHARS = 8192
 _WORKER_GUARD_DEADLINE_S = 20.0
+# Match the composer's isSkillName. Only spaces and tabs can join adjacent skills.
+_SLASH_SKILL = re.compile(r"/([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})(?=\s|$)[ \t]*")
 # Keep one extra character so the preview can mark a cut even in ASCII output.
 _PREVIEW_PREFIX = MAX_ARTIFACT_PREVIEW_BYTES + 1
 
@@ -711,7 +714,31 @@ class CodexDriver:
             return {"reasons": {"mcp_servers": "unavailable", "skills": "unavailable"}}
         return result
 
-    async def send(self, text: str, /) -> None:
+    async def _turn_text(self, turn: _Turn, text: str) -> str:
+        """Resolve leading slash skills only for the text about to go to Codex."""
+        if (
+            not _SLASH_SKILL.match(text)
+            or turn.stopping
+            or turn not in (self._preparing, self._turn)
+            or self._closing
+            or not self.alive
+            or self._thread_id is None
+        ):
+            return text
+        report = await read_inventory(self._rpc, self._thread_id, self._cwd, skills_only=True)
+        # Discovery can outlive access to a shared folder, even if the scan failed.
+        await self._check_access()
+        skills = report.get("skills")
+        if not isinstance(skills, list) or not skills:
+            return text
+
+        enabled = set(skills)
+        end = 0
+        while (match := _SLASH_SKILL.match(text, end)) and match[1] in enabled:
+            end = match.end()
+        return text[:end].replace("/", "$") + text[end:]
+
+    async def send(self, text: str, /, *, resolve_skills: bool = True) -> None:
         if not self.alive or self._thread_id is None or self._closing:
             raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
         # On resume the saved ID exists before Codex confirms the policy and MCP inventory.
@@ -720,10 +747,12 @@ class CodexDriver:
         if self.busy:
             raise SendError("bad_request", "Codex is still working on a turn.", unsent=True)
         # The chat already shows Stop. Keep this turn interruptible during the
-        # async folder checks, but invisible to notifications for an earlier turn.
+        # folder and skill checks, but invisible to notifications for an earlier turn.
         turn = self._preparing = _Turn()
         try:
             await self._check_access()
+            if resolve_skills:
+                text = await self._turn_text(turn, text)
         except SendError as exc:
             # Stop wins only for an unsent worker turn. The next send checks access anew.
             if not (self._worker and turn.stopping and exc.unsent):
@@ -731,7 +760,8 @@ class CodexDriver:
         finally:
             self._preparing = None
         if turn.stopping:
-            self._emit(TurnDone(status="cancelled", usage=Usage()))
+            if not turn.settled.is_set():
+                self._emit(TurnDone(status="cancelled", usage=Usage()))
             if self._worker:
                 raise WorkerSendStopped
             return
@@ -787,7 +817,14 @@ class CodexDriver:
         if not turn or not turn.id or turn.steering or message.attachments or message.parts:
             raise SteerRefused
         await self._check_access()
-        if not self.alive or self._closing or self._turn is not turn or turn.stopping:
+        text = await self._turn_text(turn, message.text)
+        if (
+            not self.alive
+            or self._closing
+            or self._turn is not turn
+            or turn.stopping
+            or turn.steering
+        ):
             raise SteerRefused
         turn.steering = True
         try:
@@ -796,7 +833,7 @@ class CodexDriver:
                 {
                     "threadId": self._thread_id,
                     "expectedTurnId": turn.id,
-                    "input": [{"type": "text", "text": message.text}],
+                    "input": [{"type": "text", "text": text}],
                 },
             )
             if result.get("turnId") != turn.id or turn is not self._turn:
@@ -883,6 +920,10 @@ class CodexDriver:
             return
         if self._turn is not None:
             self._finish(self._turn, "error")
+        elif self._preparing is not None:
+            # The actor has already shown the turn and detaches on the error below.
+            turn, self._preparing = self._preparing, None
+            self._finish(turn, "cancelled" if turn.stopping else "error")
         self._emit(Error(code="crashed", message="Codex disconnected.", recoverable=False))
 
     def _request(self, request_id: int | str, method: str, params: Object) -> Object | Reply | None:

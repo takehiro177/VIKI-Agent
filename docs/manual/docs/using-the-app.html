@@ -118,13 +118,15 @@ keep their original agent. Profile previews and routine runs use Claude Code.</p
 <li>Type a message and press <code>Enter</code>. Use <code>Shift</code>+<code>Enter</code> for a new line.</li>
 <li>Type <code>/</code> at the start of a message to list skills, even before your first send. Type part
 of a name to filter the list. Click a skill or press <code>Enter</code> to add it to your draft.
-Claude Code and local LLM connections use <code>/&lt;name&gt;</code>. Codex uses <code>$&lt;name&gt;</code>.</li>
+Claude Code, Codex and local LLM chats all insert <code>/&lt;name&gt;</code>.</li>
 <li>Once Claude Code starts, the menu also shows its commands. Paste or drop an image to
 attach it in a Claude Code chat.</li>
 <li>In a Codex chat, send text or attach a reviewed vault excerpt.</li>
 <li>Press <code>↑</code> in an empty message box to recall your last message in that chat.</li>
 <li>Select <strong>Stop</strong> or press <code>Esc</code> to interrupt a running reply.</li>
 </ul>
+<p><strong>Also using this vault</strong> names another Claude Code session with the same folder open.
+The session may be idle. Expand the notice to see all the session names.</p>
 <p>Expand a tool group and select a running shell command to inspect its original text. Long
 commands have a truncation marker. The result appears after completion. For all keyboard shortcuts, press <code>?</code> outside a text field.</p>
 <h3 id="permission-mode-and-running-agents">Permission mode and running agents</h3>
@@ -160,8 +162,12 @@ approval</strong>. All three choices allow some edits. Codex changes files direc
 own note editor still follows the vault&#x27;s write policy.</p>
 <h3 id="use-skills-in-a-codex-chat">Use skills in a Codex chat</h3>
 <p>To install a Markdown project skill, ask Codex to save <code>.agents/skills/&lt;name&gt;/SKILL.md</code>.
-Mention <code>$&lt;name&gt;</code> in a Codex message to use the skill. For a manual save in a writable
-vault, select <strong>Draft in vault</strong> on a Markdown code block and review it in the New note editor.</p>
+For a manual save in a writable vault, select <strong>Draft in vault</strong> on a Markdown code block
+and review it in the New note editor.</p>
+<p>Start your message with <code>/&lt;name&gt;</code> and add your request. VIKI checks up to 256 enabled names
+for the chat&#x27;s folder. It sends matching skills at the start of the first line in Codex&#x27;s
+native format. A reopened Codex transcript can show <code>$&lt;name&gt;</code>. If the list is unavailable
+or a name is missing, VIKI sends that part of the message as written.</p>
 <p>To use an existing Claude Code skill in a Codex vault chat, open <strong>Connectors</strong> and expand
 <strong>Vault skills by path</strong>. Choose <strong>Use by path</strong> to add the file&#x27;s path to your draft.
 Check the message before sending. This leaves the file and Codex&#x27;s native skill list unchanged.
@@ -456,7 +462,7 @@ For setup, select <strong>Add an MCP server</strong>. Edit <code>codex/config.to
 folder and start a new chat. These settings apply across folders in VIKI&#x27;s Codex profile.
 The dialog leaves profile settings and servers managed by VIKI unchanged.</li>
 <li><strong>Browse Skills</strong> in <strong>Connectors</strong> searches this chat&#x27;s skills. In Codex, <strong>Insert into draft</strong>
-adds a skill mention to the message so you can review it before sending.</li>
+puts the skill at the start of your draft so you can review it before sending.</li>
 <li><strong>In the right panel:</strong> the <strong>Connectors</strong> tab lists this chat&#x27;s MCP servers and each one&#x27;s
 state. It reads them when you select the tab, and again when the chat starts or finishes a
 reply while the tab is selected; <strong>Retry</strong> reads again after a failed read. Switching a server
@@ -1889,7 +1895,11 @@ reads <strong>Stopped for your decision</strong> for a run that ended at a draft
 <p>See <a href="bots.html#create-and-run-routines">Create and run routines</a> and
 <a href="bots.html#a-team-using-kanban">A team using Kanban</a>.</p>
 <h3 id="subagents-and-running-work">Subagents and running work</h3>
-<p><strong>Capabilities › Subagents</strong> and <strong>Skills</strong> show the available native helpers. Running subagents
+<p>In <strong>Capabilities › Skills</strong>, choose <strong>Claude Code catalog</strong> to browse files by source.
+Choose <strong>Running chat skills</strong> and select a chat to search the skills that its agent reports.
+<strong>Tools</strong> and <strong>Plugins</strong> use the same chat. In a Codex chat, choose an MCP server under
+<strong>Tools</strong> to see the tool names it reports. Select <strong>Refresh inventory</strong> to check for changes.</p>
+<p><strong>Capabilities › Subagents</strong> lists Claude Code subagents. Running subagents
 appear on the right panel&#x27;s <strong>Home</strong> tab. In a chat that is not a Bot&#x27;s or a thread&#x27;s, so do
 background commands, while they run, but only those that Claude Code reports; a command it does
 not report does not show.</p>
