@@ -1,5 +1,5 @@
 /** Render thought, tool, notice and routing blocks within a reply. Provider and tool content stays text; thought text remains selectable, tool previews are bounded, and routing rows expose only known usage. Targeted routing rows can receive focus and expand their nested tools. */
-import { type ReactElement, useId, useState } from "react";
+import { type ReactElement, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   NoticeBlock,
   RoutingBlock,
@@ -65,37 +65,50 @@ export function ThoughtRow({ block }: ThoughtRowProps): ReactElement {
 
 const VISIBLE_WHEN_RUNNING = 3;
 
-/** Which rows to show, and how many are folded into "+N more" — see the collapsing rule above. */
-function visibleRows(
-  rows: readonly ToolRowView[],
-  expanded: boolean,
-): { shown: readonly ToolRowView[]; more: number } {
-  if (expanded || rows.length <= VISIBLE_WHEN_RUNNING) return { shown: rows, more: 0 };
-  const running = rows.some((row) => !row.done);
-  if (running) {
-    return { shown: rows.slice(-VISIBLE_WHEN_RUNNING), more: rows.length - VISIBLE_WHEN_RUNNING };
-  }
-  return { shown: [], more: rows.length };
-}
-
 export interface ToolBlockRowsProps {
   block: ToolBlock;
-  /** Shows every row regardless of the collapsing rule above (RoutingRow sets this from its own
-   * `target` prop) — merged with the row's own `expanded` state below, not replacing it. */
+  /** The turn or agent stays active between calls. Standalone groups infer activity from rows. */
+  running?: boolean;
+  /** A navigation target shows every row independently of manual expansion. */
   expandAll?: boolean;
 }
 
 /** The rows-only content of one tool block, with no panel of its own; `ToolRows` below
  * wraps this in the standalone `.tools mono` panel, and Conversation.tsx uses it directly to
  * fold several adjacent tools/notice blocks into ONE shared panel instead. */
-export function ToolBlockRows({ block, expandAll = false }: ToolBlockRowsProps): ReactElement {
+export function ToolBlockRows({
+  block,
+  running = block.rows.some((row) => !row.done),
+  expandAll = false,
+}: ToolBlockRowsProps): ReactElement {
   const [expanded, setExpanded] = useState(false);
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
   const previewPrefix = useId();
-  const { shown, more } = visibleRows(block.rows, expanded || expandAll);
-  const errorCount = block.rows.filter((row) => row.isError).length;
-  // Rows append in arrival order; the offset keeps IDs stable when folded rows are revealed.
-  const firstShownIndex = block.rows.length - shown.length;
+  const showAll = expanded || expandAll || block.rows.length <= VISIBLE_WHEN_RUNNING;
+  const recentStart = block.rows.length - (running ? VISIBLE_WHEN_RUNNING : 0);
+  // Keep inspected results in arrival order, with their original index for stable preview IDs.
+  const shown: { row: ToolRowView; index: number }[] = [];
+  let errorCount = 0;
+  block.rows.forEach((row, index) => {
+    if (row.isError) errorCount++;
+    if (showAll || index >= recentStart || openIds.has(row.id)) shown.push({ row, index });
+  });
+  const more = block.rows.length - shown.length;
+
+  // A focused row may roll out of the last three, or disappear when its
+  // preview closes. The disclosure can itself appear in that same commit.
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  const trackFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (button === document.activeElement) returnFocus.current = true;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (returnFocus.current) moreButton.current?.focus({ preventScroll: true });
+    returnFocus.current = false;
+  });
 
   function togglePreview(id: string): void {
     setOpenIds((current) => {
@@ -114,12 +127,23 @@ export function ToolBlockRows({ block, expandAll = false }: ToolBlockRowsProps):
           {errorCount > 0 ? (
             <span className="tool-error-count">{`${errorCount} error${errorCount === 1 ? "" : "s"}`}</span>
           ) : null}
+          {more > 0 ? (
+            <button
+              type="button"
+              ref={moreButton}
+              className="tool-more"
+              aria-label={`Show ${more} more tool call${more === 1 ? "" : "s"}`}
+              onClick={() => setExpanded(true)}
+            >
+              {`+${more} more`}
+            </button>
+          ) : null}
         </div>
       ) : null}
-      {shown.map((row, index) => {
+      {shown.map(({ row, index }) => {
         const classes = row.isError ? "tool-row tool-row--error" : "tool-row";
         const open = openIds.has(row.id);
-        const previewId = `${previewPrefix}-${firstShownIndex + index}`;
+        const previewId = `${previewPrefix}-${index}`;
         const line = (
           <>
             <span className="tool-head">{row.row.head}</span>
@@ -133,6 +157,7 @@ export function ToolBlockRows({ block, expandAll = false }: ToolBlockRowsProps):
             {row.done || row.command ? (
               <button
                 type="button"
+                ref={trackFocus}
                 className={classes}
                 aria-label={
                   row.command
@@ -143,10 +168,7 @@ export function ToolBlockRows({ block, expandAll = false }: ToolBlockRowsProps):
                 }
                 aria-expanded={open}
                 aria-controls={open ? previewId : undefined}
-                onClick={() => {
-                  if (row.command) setExpanded(true);
-                  togglePreview(row.id);
-                }}
+                onClick={() => togglePreview(row.id)}
               >
                 {line}
               </button>
@@ -164,32 +186,18 @@ export function ToolBlockRows({ block, expandAll = false }: ToolBlockRowsProps):
           </div>
         );
       })}
-      {more > 0 ? (
-        <button
-          type="button"
-          className="tool-more"
-          aria-label={`Show ${more} more tool call${more === 1 ? "" : "s"}`}
-          onClick={() => setExpanded(true)}
-        >
-          {`+${more} more`}
-        </button>
-      ) : null}
     </>
   );
 }
 
-export interface ToolRowsProps {
-  block: ToolBlock;
-  /** Forwarded to `ToolBlockRows` unchanged; see its own doc. */
-  expandAll?: boolean;
-}
+export type ToolRowsProps = ToolBlockRowsProps;
 
 /** A tool block in its own standalone panel — RoutingRow's nested tool calls, and any tools
  * block Conversation.tsx did not need to share a panel with a neighbouring notice. */
-export function ToolRows({ block, expandAll = false }: ToolRowsProps): ReactElement {
+export function ToolRows(props: ToolRowsProps): ReactElement {
   return (
     <div className="tools mono">
-      <ToolBlockRows block={block} expandAll={expandAll} />
+      <ToolBlockRows {...props} />
     </div>
   );
 }
@@ -296,6 +304,7 @@ export function RoutingRow({
         <div className="routing-tools">
           <ToolRows
             block={{ kind: "tools", id: `${block.id}-tools`, rows: block.tools }}
+            running={block.status === "running"}
             expandAll={target}
           />
         </div>

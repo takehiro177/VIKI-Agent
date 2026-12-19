@@ -5,6 +5,7 @@ import {
   memo,
   type ReactElement,
   type ReactNode,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -149,6 +150,8 @@ function groupBlocks(blocks: readonly Block[]): (PanelItem | PlainItem)[] {
  * a block that has stopped changing bails out for the rest of the session — including the
  * finished blocks of the turn that is still streaming, which `Reply`'s own memo cannot save. */
 const MemoizedMarkdown = memo(Markdown);
+const MemoizedToolBlockRows = memo(ToolBlockRows);
+const MemoizedRoutingRow = memo(RoutingRow);
 
 function renderBlock(
   block: PlainBlock,
@@ -173,7 +176,7 @@ function renderBlock(
       return <ThoughtRow key={block.id} block={block} />;
     case "routing":
       return (
-        <RoutingRow
+        <MemoizedRoutingRow
           key={block.id}
           block={block}
           background={block.status === "running" && !turnRunning}
@@ -186,12 +189,12 @@ function renderBlock(
 /** One shared `.tools mono` panel for a run of adjacent tools/notice blocks — a "tools" block
  * contributes its rows via `ToolBlockRows`, a "notice" block words itself via `NoticeRow`;
  * neither carries a panel of its own (Blocks.tsx). */
-function renderPanel(item: PanelItem): ReactElement {
+function renderPanel(item: PanelItem, running: boolean): ReactElement {
   return (
     <div className="tools mono" key={item.id}>
       {item.blocks.map((block) =>
         block.kind === "tools" ? (
-          <ToolBlockRows key={block.id} block={block} />
+          <MemoizedToolBlockRows key={block.id} block={block} running={running} />
         ) : (
           <NoticeRow key={block.id} block={block} />
         ),
@@ -284,7 +287,7 @@ export const Reply = memo(function Reply({
         </div>
         {items.map((item) =>
           item.kind === "panel"
-            ? renderPanel(item)
+            ? renderPanel(item, running)
             : renderBlock(
                 item.block,
                 item.index === lastIndex,
@@ -413,6 +416,17 @@ interface TurnMenuProps {
   onReusePrompt?: ((turn: Turn) => void) | undefined;
 }
 
+// App supplies inline callbacks. Keep the menus of earlier turns out of each
+// streaming render, but let an open menu call the latest committed handler.
+function useMenuAction<Args extends unknown[]>(action: ((...args: Args) => void) | undefined) {
+  const current = useRef(action);
+  useLayoutEffect(() => {
+    current.current = action;
+  }, [action]);
+  const invoke = useCallback((...args: Args) => current.current?.(...args), []);
+  return action ? invoke : undefined;
+}
+
 /** The "More actions" (⋯) menu for a finished turn: Quote into draft, New chat with this
  * turn, Edit in a new chat (only once the turn carries a user message) and the Select-for-export
  * toggle — each item only once its own callback is wired, same as the separate buttons and
@@ -420,7 +434,7 @@ interface TurnMenuProps {
  * own "⋯" trigger is: Radix opens a trigger on pointerdown, which a plain `click` (jsdom's
  * `fireEvent.click` included) never synthesizes, so the trigger's own `onClick` bridges that for
  * anything that only ever fires a `click`. */
-function TurnMenu({
+const TurnMenu = memo(function TurnMenu({
   turn,
   selected,
   onSelectTurn,
@@ -486,7 +500,7 @@ function TurnMenu({
       </Dropdown.Portal>
     </Dropdown.Root>
   );
-}
+});
 
 export interface ConversationProps {
   /** Scrolls to and focuses one turn; `request` bumps to repeat an identical jump. With
@@ -531,10 +545,10 @@ export function Conversation({
   jumpTo,
   historyGap = false,
   selectedTurns,
-  onSelectTurn,
-  onQuoteTurn,
-  onBranchTurn,
-  onReusePrompt,
+  onSelectTurn: onSelectTurnProp,
+  onQuoteTurn: onQuoteTurnProp,
+  onBranchTurn: onBranchTurnProp,
+  onReusePrompt: onReusePromptProp,
   onRetryTurn,
   renderTurnActions,
   initialScroll,
@@ -551,6 +565,10 @@ export function Conversation({
   onOpenVault,
   onDraftMarkdown,
 }: ConversationProps): ReactElement {
+  const onQuoteTurn = useMenuAction(onQuoteTurnProp);
+  const onSelectTurn = useMenuAction(onSelectTurnProp);
+  const onBranchTurn = useMenuAction(onBranchTurnProp);
+  const onReusePrompt = useMenuAction(onReusePromptProp);
   const listRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(initialScroll?.following ?? true);
   // The pill needs a render when following changes; the ref alone cannot cause one. Both exist

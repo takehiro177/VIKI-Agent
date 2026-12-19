@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Chat replies.** Claude Code and Codex keep recent tool calls and open results in view between steps.
 - **Worker chats.** Choose Claude Code or Codex for new workers in Settings › Chat › Worker chats.
 - **Chat skills.** Choose a skill with `/` before your first message. Claude Code, Codex and local LLM chats all use `/<name>` in your draft.
 - **Capabilities.** Search a running chat's skills and check its tools and plugins.

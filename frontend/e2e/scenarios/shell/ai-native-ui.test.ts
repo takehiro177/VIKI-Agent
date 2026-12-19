@@ -11,7 +11,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../../src/testShell";
-import { launchEdge, waitForText } from "../../harness";
+import { launchEdge, stableLayout, waitForText } from "../../harness";
 
 const ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const START = [events.userMessage("Inspect synthetic examples"), events.turnStarted];
@@ -94,6 +94,9 @@ async function open(
   let update: (items: events.Item[], state?: ContextState) => void = () => {
     throw new Error("No subscribed synthetic session");
   };
+  let emit: (item: events.Item) => void = () => {
+    throw new Error("No subscribed synthetic session");
+  };
   let disconnect = () => {};
   let contextReads = 0;
   const changes: string[] = [];
@@ -102,6 +105,17 @@ async function open(
     disconnect = () => socket.close({ code: 1000, reason: "Synthetic disconnect" });
     let seq = 0;
     let subscribed = "";
+    emit = (item) =>
+      socket.send(
+        JSON.stringify({
+          v: 2,
+          session_id: ID,
+          generation: GENERATION,
+          request_id: subscribed,
+          seq: ++seq,
+          ...item,
+        }),
+      );
     socket.onMessage((raw) => {
       const message = JSON.parse(String(raw));
       if (message.type === "auth") {
@@ -124,21 +138,9 @@ async function open(
         message.session_id === ID &&
         message.generation === GENERATION
       ) {
-        const emit = (type: string, data: unknown) =>
-          socket.send(
-            JSON.stringify({
-              v: 2,
-              type,
-              session_id: ID,
-              generation: GENERATION,
-              request_id: subscribed,
-              seq: ++seq,
-              data,
-            }),
-          );
         currentMode = message.mode;
         changes.push(currentMode);
-        emit("status", { state: "idle", mode: currentMode });
+        emit({ type: "status", data: { state: "idle", mode: currentMode } });
         socket.send(
           JSON.stringify({
             v: 2,
@@ -360,6 +362,7 @@ async function open(
   });
   return {
     page,
+    emit: (item: events.Item) => emit(item),
     update: (items: events.Item[], state?: ContextState) => update(items, state),
     disconnect: () => disconnect(),
     contextReads: () => contextReads,
@@ -1163,6 +1166,82 @@ test("context usage shows as a ring in the message box and opens a color-matched
   }
 });
 
+test.each(["Claude Code", "Codex"])("%s keeps streaming layout steady", async (provider) => {
+  const text = "Checking the examples.";
+  const { page, emit } = await open(
+    [events.userMessage("Example\n".repeat(60)), events.turnStarted, events.textDelta(text)],
+    [],
+    0,
+    provider === "Codex",
+  );
+  try {
+    await page.setViewportSize({ width: 400, height: 700 });
+    const scroll = page.locator(".conversation-scroll");
+    const ready = ".reply .md:not([aria-busy=true])";
+    const message = page.locator(ready, { hasText: text });
+    // The rails move into drawers after resize. Wait for the message column to get its width.
+    await page.waitForFunction(
+      () => (document.querySelector(".reply .md")?.clientWidth ?? 0) > 200,
+    );
+    await stableLayout(page, [".conversation-scroll", ready]);
+    await page.locator(".reply .caret").waitFor();
+    const height = () => message.evaluate((node) => node.getBoundingClientRect().height);
+    const streaming = await height();
+    emit(events.textDone(text));
+    await page.locator(".reply .caret").waitFor({ state: "detached" });
+    expect(await height()).toBe(streaming);
+
+    const measure = () =>
+      scroll.evaluate((node) => {
+        const tools = node.querySelector(".tools");
+        const anchor = node.querySelector(".reply .md");
+        if (!tools || !anchor) throw new Error("Missing tools or preceding text");
+        return {
+          height: tools.getBoundingClientRect().height,
+          top: anchor.getBoundingClientRect().top,
+          atBottom: Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop) <= 1,
+          rows: tools.querySelectorAll(".tool-row").length,
+          more: tools.querySelector<HTMLElement>(".tool-more")?.innerText,
+        };
+      });
+    expect(await scroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(250);
+    let baseline: { height: number; top: number } | undefined;
+    for (let i = 1; i <= 7; i++) {
+      if (i === 7) {
+        await scroll.evaluate((node) => {
+          node.scrollTop -= 250;
+        });
+        await page.locator(".jump-pill").waitFor();
+      }
+      const id = `read-${i}`;
+      const rest = `${id}/${"example/".repeat(20)}note.md`;
+      emit(events.toolStarted(id, "Read", { head: "Read", rest }));
+      const pending = page.locator("div.tool-row", { hasText: rest });
+      await pending.waitFor();
+      const started = i >= 4 ? await measure() : null;
+      emit(events.toolDone(id, { tail: "done" }));
+      await pending.waitFor({ state: "detached" });
+      if (started) {
+        baseline ??= started;
+        const expected = {
+          height: baseline.height,
+          top: baseline.top + (i === 7 ? 250 : 0),
+          atBottom: i !== 7,
+          rows: 3,
+          more: `+${i - 3} more`,
+        };
+        expect([started, await measure()]).toEqual([expected, expected]);
+      }
+    }
+    emit(events.turnDone());
+    await waitForText(page, ".composer-activity", "No reply in progress");
+    await page.getByRole("button", { name: "Show 7 more tool calls" }).waitFor();
+    expect(await page.locator(".tool-row").count()).toBe(0);
+  } finally {
+    await page.close();
+  }
+});
+
 test("folded errors and keyboard disclosures fit a narrow short scaled conversation", async () => {
   const summary = "A synthetic routing result with exact references and readable detail. ".repeat(
     24,
@@ -1174,6 +1253,7 @@ test("folded errors and keyboard disclosures fit a narrow short scaled conversat
     }),
     events.toolDone(`read-${index}`, {
       isError: index === 0,
+      tail: index === 0 ? "Command failed with exit code 127" : "",
       preview: `Synthetic result ${index}`,
     }),
   ]).flat();
@@ -1210,6 +1290,11 @@ test("folded errors and keyboard disclosures fit a narrow short scaled conversat
     await page.keyboard.press("Enter");
     expect(await error.getAttribute("aria-expanded")).toBe("true");
     expect(await error.evaluate((node) => node === document.activeElement)).toBe(true);
+    expect(
+      await error
+        .locator(".tool-tail")
+        .evaluate((tail) => tail.scrollWidth <= tail.clientWidth + 1),
+    ).toBe(true);
     const previewId = await error.getAttribute("aria-controls");
     expect(await page.locator(".tool-preview").getAttribute("id")).toBe(previewId);
     expect(await page.locator(".tool-preview pre").textContent()).toBe("ok\nSynthetic result 0");
