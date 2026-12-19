@@ -175,6 +175,11 @@ test("a level pins the account default, and unavailable choices remain visible u
     name: "Thinking level for Helper",
   });
   expect(model.value).toBe("");
+  expect(Array.from(effort.options, (option) => option.label)).toEqual([
+    "Model default (Low)",
+    "Low",
+    "High",
+  ]);
   fireEvent.change(effort, { target: { value: "high" } });
   expect(chooseModel).toHaveBeenCalledWith("mine", { model: "current", effort: "high" });
   rerender(fields(new Map([["mine", { model: "current", effort: "retired" }]])));

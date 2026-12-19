@@ -48,7 +48,13 @@ import { type BotMcpOffStore, BotMcpServers } from "./BotMcpServers";
 import { readConfiguration } from "./mcpServersModel";
 import { modelLabel, useConnectionLabels } from "./modelLabel";
 import { ProfileBotLink } from "./ProfileBotLink";
-import { ProfileEffortOptions, ProfileModelField } from "./ProfileModelField";
+import {
+  type ClaudeBotChange,
+  ClaudeBotSelects,
+  ProfileEffortOptions,
+  ProfileModelField,
+  profileDefaultHelp,
+} from "./ProfileModelField";
 import { problemText } from "./profileCopy";
 import { SEAT_STARTERS, type SeatStarter, starterDocument } from "./seatStarters";
 import "./ProfilesView.css";
@@ -361,6 +367,8 @@ export function ProfilesView({
   const mutationGeneration = useRef(0);
   // The generation a running Bot settings row save started in; null when none runs.
   const rowSave = useRef<number | null>(null);
+  // Keep progress and errors next to the picks only for their own generation.
+  const runtimeSave = useRef<number | null>(null);
   const [rowSaving, setRowSavingState] = useState(false);
   const mutationApi = useRef(api);
   const previewGeneration = useRef(0);
@@ -429,6 +437,7 @@ export function ProfilesView({
   const readingAgent = botAgents && !newId && team.state === "loading";
   const unknownAgent = botAgents && !newId && (team.state === "error" || !botAgents.ids);
   const showClaude = !codex && !readingAgent && !unknownAgent;
+  const claudeBot = !!(bot && showClaude && definition?.document.runtime.provider === "claude");
   const providerName = showClaude ? (document?.runtime.provider ?? null) : null;
   const evidenceProfile = definition?.profile_id ?? null;
   const evidenceRevision = definition?.revision ?? null;
@@ -683,6 +692,7 @@ export function ProfilesView({
   /** `target` is the document to save; the form's own working document by default. */
   async function save(target: ProfileDocumentV1 | null = document): Promise<void> {
     if (!target || (!newId && !definition)) return;
+    runtimeSave.current = null;
     const oversized = oversizedField(target);
     if (oversized) {
       setMutationError(`${oversized.field} is over ${oversized.limit} bytes.`);
@@ -931,6 +941,72 @@ export function ProfilesView({
   const dirty = Boolean(document && baseline && json(baseline) !== json(document));
   // App asks before leaving the view on the same signal.
   useReportUnsavedWork("profile", dirty);
+
+  const runtimeDisabled =
+    dirty ||
+    mutating ||
+    rowSaving ||
+    !!definition?.archived ||
+    !botAgents?.writable ||
+    botAgents.pending !== null;
+  const runtimeStatus = claudeBot && runtimeSave.current === mutationGeneration.current;
+
+  async function changeClaudeRuntime(change: ClaudeBotChange): Promise<void> {
+    if (!claudeBot || !definition || runtimeDisabled || rowSave.current !== null) return;
+    const { profile_id, revision, document } = definition;
+    const target = { ...document, runtime: { ...document.runtime, ...change } };
+    const listAtStart = listGeneration.current;
+    setRowSaving(true);
+    const mine = mutationGeneration.current;
+    runtimeSave.current = mine;
+    const current = () =>
+      mine === mutationGeneration.current &&
+      currentProfileRef.current.api === api &&
+      currentProfileRef.current.profileId === profile_id &&
+      currentProfileRef.current.botSettings;
+    setMutationError("");
+    try {
+      const id = commandId("revise", { profile_id, revision, document: target });
+      const receipt = await api.revise(profile_id, id, revision, target);
+      if (!current() || receipt.profile_id !== profile_id) return;
+      // The clean form sent this exact document. Apply its receipt in place so the next
+      // choice uses the new revision even when the profile service goes offline.
+      const saved = { ...receipt, current_revision: receipt.revision };
+      setDefinition({ ...definition, ...saved, document: target });
+      setBaseline(target);
+      setDocument(target);
+      // A list requested before this save can still return the previous revision.
+      if (visibleListPhase === "loading" || listAtStart !== listGeneration.current) {
+        setListReload((value) => value + 1);
+      } else {
+        setRows((rows) =>
+          rows.map((row) =>
+            row.profile_id === profile_id ? { ...row, ...saved, runtime: target.runtime } : row,
+          ),
+        );
+      }
+      ++compareGeneration.current;
+      compareController.current?.abort();
+      setComparison(null);
+      setCompareError("");
+      setLeftRevision(String(receipt.revision));
+      setRightRevision(String(receipt.revision));
+      command.current = null;
+    } catch (error) {
+      if (current()) setMutationError(errorMessage(error));
+    } finally {
+      if (rowSave.current === mine) setRowSaving(false);
+    }
+  }
+
+  function retryModels() {
+    setEvidenceRetry((value) => {
+      const next = value + 1;
+      evidenceRetryRef.current = next;
+      return next;
+    });
+  }
+
   // The Workspaces fieldset's own checkbox rows: persistent vaults only. An allowlisted id
   // naming a listed but non-persistent workspace still renders as "Unknown workspace" below,
   // so it can be unchecked.
@@ -1102,6 +1178,18 @@ export function ProfilesView({
                 name={document.identity.name}
                 disabled={dirty || mutating || !!definition?.archived}
               />
+            ) : claudeBot ? (
+              <ClaudeBotSelects
+                runtime={document.runtime}
+                name={document.identity.name}
+                models={modelsForField}
+                connections={connections}
+                disabled={runtimeDisabled}
+                busy={runtimeStatus && rowSaving}
+                error={runtimeStatus ? mutationError : ""}
+                onChange={changeClaudeRuntime}
+                onRetry={retryModels}
+              />
             ) : (
               <div>
                 <dt>Model</dt>
@@ -1118,7 +1206,12 @@ export function ProfilesView({
             </div>
           </dl>
         )}
-        {botAgents && bot && !unknownAgent && <BotAgentHint agents={botAgents} codex={codex} />}
+        {claudeBot && !document.runtime.model && (
+          <p className="bot-agent-hint">{profileDefaultHelp(defaultModel, modelsForField)}</p>
+        )}
+        {botAgents && bot && !unknownAgent && (
+          <BotAgentHint agents={botAgents} codex={codex} claudeProfile={claudeBot} />
+        )}
         {botAgents &&
           definition &&
           !definition.archived &&
@@ -1579,7 +1672,7 @@ export function ProfilesView({
                 </fieldset>
                 {showClaude && (
                   <fieldset disabled={mutating || Boolean(definition?.archived)}>
-                    <legend>{t("profiles.modelPermissions")}</legend>
+                    <legend>{claudeBot ? "Permissions" : t("profiles.modelPermissions")}</legend>
                     <p className="profile-runtime-line">
                       {document.runtime.provider === "claude" ? (
                         <AgentIcon agent="claude" size={16} />
@@ -1603,46 +1696,44 @@ export function ProfilesView({
                         {t("profiles.runtime.useClaudeCode")}
                       </button>
                     ) : null}
-                    <ProfileModelField
-                      value={document.runtime.model}
-                      models={modelsForField}
-                      {...(defaultModel !== undefined ? { defaultModel } : {})}
-                      botSettings={botSettings}
-                      connections={connections}
-                      onChange={(model) =>
-                        setDocument({
-                          ...document,
-                          runtime: { ...document.runtime, model },
-                        })
-                      }
-                      onRetry={() =>
-                        setEvidenceRetry((value) => {
-                          const next = value + 1;
-                          evidenceRetryRef.current = next;
-                          return next;
-                        })
-                      }
-                    />
-                    <Field label={t("profiles.field.effort")}>
-                      {(control) => (
-                        <select
-                          {...control}
-                          value={document.runtime.effort}
-                          onChange={(event) =>
+                    {!claudeBot && (
+                      <>
+                        <ProfileModelField
+                          value={document.runtime.model}
+                          models={modelsForField}
+                          {...(defaultModel !== undefined ? { defaultModel } : {})}
+                          botSettings={botSettings}
+                          connections={connections}
+                          onChange={(model) =>
                             setDocument({
                               ...document,
-                              runtime: {
-                                ...document.runtime,
-                                effort: event.target
-                                  .value as ProfileDocumentV1["runtime"]["effort"],
-                              },
+                              runtime: { ...document.runtime, model },
                             })
                           }
-                        >
-                          <ProfileEffortOptions />
-                        </select>
-                      )}
-                    </Field>
+                          onRetry={retryModels}
+                        />
+                        <Field label={t("profiles.field.effort")}>
+                          {(control) => (
+                            <select
+                              {...control}
+                              value={document.runtime.effort}
+                              onChange={(event) =>
+                                setDocument({
+                                  ...document,
+                                  runtime: {
+                                    ...document.runtime,
+                                    effort: event.target
+                                      .value as ProfileDocumentV1["runtime"]["effort"],
+                                  },
+                                })
+                              }
+                            >
+                              <ProfileEffortOptions />
+                            </select>
+                          )}
+                        </Field>
+                      </>
+                    )}
                     <Field label={t("profiles.field.permission")}>
                       {(control) => (
                         <select
@@ -1770,7 +1861,7 @@ export function ProfilesView({
                 >
                   {newId ? "Create profile" : "Save revision"}
                 </button>
-                {mutationError ? <p role="alert">{mutationError}</p> : null}
+                {!runtimeStatus && mutationError ? <p role="alert">{mutationError}</p> : null}
               </form>
               {botSettings && onCodexRole && definition && !newId ? (
                 <details className="profile-codex-role">

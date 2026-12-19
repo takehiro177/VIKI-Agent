@@ -4,10 +4,14 @@ import type {
   ProfileRuntimeV1,
   ProfileSummary,
 } from "../../clients/profiles/profileApi";
-import type { ProfileLaunchApi, ProviderModelView } from "../../clients/profiles/profileLaunchApi";
+import type { ProfileLaunchApi } from "../../clients/profiles/profileLaunchApi";
 import { t } from "../../i18n/t";
 import { useConnectionLabels } from "../Profiles/modelLabel";
-import { ProfileEffortOptions, ProfileModelOptions } from "../Profiles/ProfileModelField";
+import {
+  type ClaudeBotChange,
+  ClaudeBotSelects,
+  type ProfileModels,
+} from "../Profiles/ProfileModelField";
 
 type Profiles = Pick<ProfileApi, "get" | "revise"> & Partial<Pick<ProfileApi, "list">>;
 
@@ -18,7 +22,7 @@ export function useClaudeBotModels(
   revision: number,
 ) {
   const [profiles, setProfiles] = useState<ProfileSummary[] | null>();
-  const [catalog, setCatalog] = useState<ProviderModelView | null>();
+  const [catalog, setCatalog] = useState<ProfileModels>(null);
   const canSelect =
     !!api?.list && !!profiles?.some((p) => !p.archived && p.runtime.provider === "claude");
   const connections = useConnectionLabels(canSelect);
@@ -42,8 +46,11 @@ export function useClaudeBotModels(
     return () => controller.abort();
   }, [api, revision]);
   useEffect(() => {
-    setCatalog(undefined);
-    if (!canSelect || !launch) return;
+    if (!canSelect || !launch) {
+      setCatalog(null);
+      return;
+    }
+    setCatalog("loading");
     const controller = new AbortController();
     const { signal } = controller;
     launch.models("claude", signal).then(
@@ -51,7 +58,7 @@ export function useClaudeBotModels(
         if (!signal.aborted) setCatalog(view);
       },
       () => {
-        if (!signal.aborted) setCatalog(null);
+        if (!signal.aborted) setCatalog("failed");
       },
     );
     return () => controller.abort();
@@ -93,11 +100,8 @@ export function ClaudeBotFields({
     );
   }
   const { runtime, revision } = profile;
-  const model = runtime.model;
-  const models = catalog?.models ?? [];
-  const links = connections.labels;
-  async function change(patch: Partial<Pick<ProfileRuntimeV1, "model" | "effort">>) {
-    if (disabled || saving.current) return;
+  async function change(patch: ClaudeBotChange) {
+    if (busy || disabled || saving.current) return;
     saving.current = true;
     setBusy(true);
     setError("");
@@ -128,54 +132,15 @@ export function ClaudeBotFields({
     }
   }
   return (
-    <>
-      <div>
-        <dt>Model</dt>
-        <dd>
-          <select
-            className="settings-select"
-            aria-label={`Model for ${name}`}
-            value={model ?? ""}
-            disabled={busy || disabled || (!model && !models.length && !links.length)}
-            onChange={(e) => void change({ model: e.target.value || null })}
-          >
-            <ProfileModelOptions
-              value={model}
-              catalog={catalog ?? null}
-              botSettings
-              connections={connections}
-            />
-          </select>
-          {catalog === null && <span role="status">{t("profiles.model.failed")}</span>}
-          {catalog?.status === "unverified" && (
-            <span role="status">{t("profiles.model.unverified")}</span>
-          )}
-          {catalog?.status === "supported" && !models.length && (
-            <span role="status">{t("profiles.model.noneReported")}</span>
-          )}
-          {model?.startsWith("viki-llm/") &&
-            connections.status === "ready" &&
-            !links.some((row) => row.model_ref === model) && (
-              <span role="alert">{t("profiles.model.connectionRemoved")}</span>
-            )}
-          {error && <span role="alert">{error}</span>}
-          {busy && <span role="status">Saving…</span>}
-        </dd>
-      </div>
-      <div>
-        <dt>Thinking level</dt>
-        <dd>
-          <select
-            className="settings-select"
-            aria-label={`Thinking level for ${name}`}
-            value={runtime.effort}
-            disabled={busy || disabled}
-            onChange={(e) => void change({ effort: e.target.value as ProfileRuntimeV1["effort"] })}
-          >
-            <ProfileEffortOptions />
-          </select>
-        </dd>
-      </div>
-    </>
+    <ClaudeBotSelects
+      runtime={runtime}
+      name={name}
+      models={catalog}
+      connections={connections}
+      disabled={disabled}
+      busy={busy}
+      error={error}
+      onChange={change}
+    />
   );
 }
