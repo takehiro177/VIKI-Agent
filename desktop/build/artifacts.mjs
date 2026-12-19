@@ -3,8 +3,8 @@
  * Helpers for `npm run dist`'s release artifacts (ADR-055 supply chain): trimming a full
  * `npm sbom` CycloneDX document down to the packages a lockfile actually ships in production
  * (`productionSbom`, using `./licences.mjs`'s `prodPackages`: `npm sbom`'s own
- * `--omit dev` and `scope` fields disagree with the lockfile for a package reachable from both a
- * production and a dev path, such as desktop's semver@7.7.4); the argument lists for
+ * `--omit dev` and `scope` fields disagree with the lockfile for one version locked on both a
+ * production and a dev path); the argument lists for
  * `npm sbom` and for `uv export`'s CycloneDX output; running a child process and capturing its
  * output without a shell (`capture`); and the installer checksum file's pieces
  * (`installerNames`, `sha256File`, `checksumText`, `osLabel`). `cleanStaleOutputs` deletes this
@@ -23,7 +23,7 @@ import { prodPackages } from "./licences.mjs";
 // -- productionSbom -----------------------------------------------------------------------------
 
 /** The npm SBOM property name marking a component reachable from a dev path (present even on
- * a component also reachable from a production path, such as desktop's semver@7.7.4). */
+ * a component that is also locked on a production path). */
 const DEV_PROPERTY = "cdx:npm:package:development";
 
 /**

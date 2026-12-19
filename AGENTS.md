@@ -501,7 +501,12 @@ route or control only once it is implemented and tested. The read and wire contr
   transcript only to build that run's prompt; a proposal's body is sealed like other private
   rows.
 - **Dependencies:** add none and never edit `uv.lock` or `package-lock.json`; to propose one, ask
-  a maintainer, who adds and locks each approved dependency. The approved exceptions:
+  a maintainer, who adds and locks each approved dependency. One change needs no further go in
+  the Project Owner's own sessions (the Project Owner's decision, 2026-12-19): a version change
+  that only clears a published security advisory, when the fixed version was published before
+  that folder's pin date (`before=` in its `.npmrc`, `exclude-newer` in `pyproject.toml`), so the
+  date gate does not move. It takes the smallest version that clears the advisory and moves
+  nothing else in the lock beyond what that version itself requires. The approved exceptions:
   the stock Magpie CLI pinned by `desktop/build/magpie-release.json`, prepared only by
   `scripts/prepare_magpie.py` and distributed with its notices and Go-module SBOM;
   `pillow==13.0.0`, for isolated image workers only; importing Pillow in the server process is
@@ -513,8 +518,9 @@ route or control only once it is implemented and tested. The read and wire contr
   runtime import. `electron-builder` 26.18.1, pinned exactly in `desktop/package.json` as a
   build-only devDependency, run only by `desktop/build/dist.mjs` to build the installers
   (ADR-055); that file's `overrides` give it cross-spawn 7.1.1, minimatch 11.0.10, tar 8.0.2
-  and plist 5.1.3. The advisories cover cross-spawn 7 below 7.1.0, minimatch 7 to 11.0.9,
-  tar below 8.0.2 and plist below 5.0.1. The tar override also reaches
+  and plist 5.1.3, and give it and `electron-updater` semver 7.8.6. The advisories cover
+  cross-spawn 7 below 7.1.0, minimatch 7 to 11.0.9, tar below 8.0.2, plist below 5.0.1 and
+  semver 7 below 7.8.6. The tar override also reaches
   node-gyp, whose header download needs tar 7's stream form, and on Windows cross-spawn 7.1.1
   runs a batch file it finds in PATH with the working folder in `%~dp0` (fixed in 7.1.2),
   which breaks `npm.cmd` and `node-gyp.cmd`; both overrides hold only while `npmRebuild`

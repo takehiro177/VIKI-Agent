@@ -411,6 +411,7 @@ test("package.json pins the reviewed packaging dependency overrides", () => {
     "minimatch@>=3.0.0 <11.0.10": "11.0.10",
     "tar@>=7.0.0 <8.0.2": "8.0.2",
     "plist@<5.0.1": "5.1.3",
+    "semver@>=7.0.0 <7.8.6": "7.8.6",
   });
 });
 
