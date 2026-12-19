@@ -78,6 +78,7 @@ test("a Bot's agent survives reload and can be changed from either settings view
     expect(main).toBeTruthy();
     const agent = page.getByRole("combobox", { name: "Agent for Chief", exact: true });
     const openSettings = async () => {
+      await page.locator("#launch").waitFor({ state: "detached" });
       await page.keyboard.press("ControlOrMeta+Comma");
       await page.locator('[data-page="bots"]').click();
       await agent.waitFor();
@@ -175,10 +176,24 @@ test("a Bot's agent survives reload and can be changed from either settings view
     await page.getByRole("button", { name: "Bot settings", exact: true }).click();
     await agent.selectOption("claude");
     await page.locator(".profile-runtime-line").waitFor();
-    await openSettings();
     expect(await agent.inputValue()).toBe("claude");
     await expect.poll(() => thinking.inputValue()).toBe(changed);
     expect(await model.inputValue()).toBe(claudeModel);
+    await page.setViewportSize({ width: 400, height: 760 });
+    await fits(agent);
+    await fits(model);
+    await fits(thinking);
+    const next = claudeModel === "sonnet" ? "opus" : "sonnet";
+    await model.selectOption(next);
+    await expect.poll(() => model.inputValue()).toBe(next);
+    await thinking.selectOption("xhigh");
+    await expect.poll(() => thinking.inputValue()).toBe("xhigh");
+    await page.reload();
+    await openSettings();
+    expect(await agent.inputValue()).toBe("claude");
+    await expect.poll(() => thinking.inputValue()).toBe("xhigh");
+    expect(await model.inputValue()).toBe(next);
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await agent.selectOption("codex");
     await expect.poll(() => agent.inputValue()).toBe("codex");
     await expect.poll(() => thinking.inputValue()).toBe("high");

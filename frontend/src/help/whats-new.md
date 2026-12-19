@@ -7,7 +7,7 @@
 - **Weekly review.** Run `/weekly` with the updated starter skill to check for starter changes before deciding what to update.
 - **Opening VIKI Agent.** White tiles move across the window while VIKI Agent loads. With reduced motion on, the logo stays still.
 - **Saved actions.** When you keep accepting the same kind of idea, VIKI offers in Approvals to save it as an action; it runs silently for a week, then you turn it on in Decision, where you can mute or retire it.
-- **Bot models.** Choose the agent, model and thinking level for new chats in Settings › Bots. Bot settings also shows more profiles on taller screens.
+- **Bot models.** Choose the model and thinking level for Claude Code or Codex in either Bot settings or Settings › Bots. Bot settings also shows more profiles on taller screens.
 - **Bot tasks.** See the task title and the pull request number for a linked worktree in the chat header and task list.
 
 - **Choose a chat model.** Settings › Providers separates Claude Code sign-in, Magpie routing and direct connections to local servers or cloud APIs.

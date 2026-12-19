@@ -5,7 +5,13 @@ import type { BotLaunch, BotRow, BotsApi } from "../../clients/messaging/botsApi
 import type { ProfileApi } from "../../clients/profiles/profileApi";
 import type { ProfileLaunchApi } from "../../clients/profiles/profileLaunchApi";
 import { t, tf } from "../../i18n/t";
-import { BotAgentHint, BotAgentSelect, type BotAgents, CodexBotFields } from "../Bots/BotAgent";
+import {
+  BotAgentHint,
+  BotAgentSelect,
+  type BotAgents,
+  ClaudeProfileHint,
+  CodexBotFields,
+} from "../Bots/BotAgent";
 import { botName } from "../Bots/team";
 import { useBotRows } from "../Bots/useBotRows";
 import { Loading } from "../Loading/Loading";
@@ -135,13 +141,7 @@ export function BotsPage({
               />
             )}
             {hasClaude && profileApi?.list && (
-              <p className="bot-agent-hint">
-                Claude Code changes update the shared profile in every vault. A saved connection
-                sends Bot chat data to its provider. Routines use native models.
-                {claude.connections.status === "failed" && (
-                  <> {t("profiles.model.connectionFailed")}</>
-                )}
-              </p>
+              <ClaudeProfileHint connectionFailed={claude.connections.status === "failed"} />
             )}
             {profiles.map((bot) => (
               <BotSettingsRow
