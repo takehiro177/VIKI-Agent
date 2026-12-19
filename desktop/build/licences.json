@@ -200,10 +200,10 @@
       "files": ["msvcp140.dll", "vcomp140.dll"],
       "note": "Microsoft Visual C++ Runtime DLLs (msvcp140.dll, vcomp140.dll), bundled on Windows by pywhispercpp and numpy. Source: https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist"
     },
-    "extra:vite@8.2.4": {
+    "extra:vite@8.2.6": {
       "licence": "MIT",
       "mit": "Copyright (c) 2019-present, VoidZero Inc. and Vite contributors",
-      "note": "Vite 8.2.4's modulepreload polyfill ships inside the frontend bundle; build.license covers JS chunks only and misses it (fonts arrive by CSS @import too, same gap). Source: https://github.com/vitejs/vite/releases/tag/v8.2.4"
+      "note": "Vite 8.2.6's modulepreload polyfill ships inside the frontend bundle; build.license covers JS chunks only and misses it (fonts arrive by CSS @import too, same gap). Source: https://github.com/vitejs/vite/releases/tag/v8.2.6"
     },
     "extra:electron-builder@26.18.1": {
       "licence": "MIT",

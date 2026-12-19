@@ -364,7 +364,7 @@ test("productionSbom, on a real npm sbom run in frontend/, keeps exactly the loc
   );
 });
 
-test("productionSbom, on a real npm sbom run in desktop/, keeps exactly the lockfile's 16 production packages with semver@7.7.4 required", {
+test("productionSbom, on a real npm sbom run in desktop/, keeps exactly the lockfile's 16 production packages with semver@7.8.6 required", {
   skip: npmExecpath ? false : "npm_execpath is not set outside npm run test",
 }, async () => {
   const lock = JSON.parse(readFileSync(join(DESKTOP_ROOT, "package-lock.json"), "utf8"));
@@ -382,6 +382,6 @@ test("productionSbom, on a real npm sbom run in desktop/, keeps exactly the lock
     ),
   );
   const semver = sbom.components.find((c) => c.name === "semver");
-  assert.ok(semver, "semver@7.7.4 is reached by a production path and must be kept");
-  assert.equal(semver.version, "7.7.4");
+  assert.ok(semver, "semver@7.8.6 is reached by a production path and must be kept");
+  assert.equal(semver.version, "7.8.6");
 });
