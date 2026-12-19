@@ -259,22 +259,90 @@ def test_routines_test_of_a_routine_this_chat_did_not_add_exits_1_with_its_fix(
     }
 
 
-def test_routines_add_for_a_bot_s_profile_exits_1_with_its_fix(tmp_path: Path) -> None:
+def test_routines_add_test_enable_for_a_bot_s_profile_in_its_vault_exit_0(tmp_path: Path) -> None:
     agent = _agent_app(tmp_path)
     with agent.client:
         profile_id = _profiled(agent)
-        code, _out = _run(agent, _ident(), ["bots", "create", "--profile", profile_id])
+        code, _out = _run(
+            agent,
+            _ident(),
+            ["bots", "create", "--profile", profile_id, "--workspace", agent.workspace_id],
+        )
         assert code == 0
+        session_id = _ident()
+        code, added = _added(agent, session_id, profile_id)
+        assert code == 0
+        routine_id = added["routine"]["routine_id"]
+        code, out = _run(agent, session_id, ["routines", "test", routine_id])
+        assert code == 0, out
+        # The test run's own end: the open attempt succeeds and records the routine tested.
+        attempt_id = json.loads(out)["run"]["attempt_id"]
+        tasks = TaskStore(agent.manager.app_state.store, SCOPE, OWNER)
+        assert tasks.finish(attempt_id, "succeeded", "ok", stamp(NOW), tested=(routine_id, 1))
+        code, out = _run(agent, session_id, ["routines", "enable", routine_id])
+    assert code == 0, out
+    assert json.loads(out)["routine"]["state"] == "enabled"
+
+
+def test_routines_add_for_a_profile_with_mcp_servers_exits_1_with_its_fix(tmp_path: Path) -> None:
+    agent = _agent_app(tmp_path)
+    with agent.client:
+        profile_id = _ident()
+        raw = document()
+        raw["tools"]["mcp_configuration"] = {
+            "servers": [
+                {
+                    "name": "echo",
+                    "transport": "stdio",
+                    "command": "python",
+                    "args": [],
+                    "url": None,
+                    "note": None,
+                }
+            ]
+        }
+        agent.profiles.create(profile_id, _ident(), raw)
         code, body = _added(agent, _ident(), profile_id)
     assert code == agent_cli.EXIT_REFUSED
-    assert body["error"] == {
-        "code": "profile_not_allowed",
-        "message": "A chat can't add or test a routine for a profile with MCP servers, a Bot, "
-        "or a permission mode that skips asking (Accept edits or Auto).",
-        "fix": "A chat can add routines only for a profile with no MCP servers, no Bot, and no "
-        "permission mode that skips asking (Accept edits or Auto). "
-        "Ask the owner to add it in Routines.",
-    }
+    error = body["error"]
+    assert error["code"] == "profile_not_allowed"
+    assert error["message"] == (
+        "A chat can add or test a routine only for a profile with no MCP servers and no "
+        "permission mode that skips asking (Accept edits or Auto), or for one whose Bot works "
+        "in the routine's vault."
+    )
+    assert error["fix"] == (
+        "A chat can add a routine only for a profile with no MCP servers and no permission mode "
+        "that skips asking (Accept edits or Auto), or for one whose Bot works in the routine's "
+        "vault. Ask the owner to add it in Routines."
+    )
+
+
+def test_routines_test_of_a_paused_routine_exits_1_with_its_fix(tmp_path: Path) -> None:
+    agent = _agent_app(tmp_path)
+    with agent.client:
+        profile_id = _profiled(agent)
+        session_id = _ident()
+        code, added = _added(agent, session_id, profile_id)
+        assert code == 0
+        routine_id = added["routine"]["routine_id"]
+        routines = RoutineService(
+            agent.manager.app_state.store, agent.profiles, agent.settings, agent.workspaces
+        )
+        with agent.manager.app_state.store._connection(write=True) as connection:
+            record_tested(connection, routine_id, 1, stamp(NOW))
+        enabled = routines.enable(routine_id, _ident(), routines.get(routine_id)["state_revision"])
+        assert enabled[0]["state"] == "enabled"
+        routines.pause(routine_id, _ident(), routines.get(routine_id)["state_revision"])
+        assert routines.get(routine_id)["state"] == "paused"
+        code, out = _run(agent, session_id, ["routines", "test", routine_id])
+    assert code == agent_cli.EXIT_REFUSED
+    error = json.loads(out)["error"]
+    assert error["code"] == "routine_paused"
+    assert error["fix"] == (
+        "The owner paused this routine. Leave it off until they turn it back on, and don't "
+        "run it again."
+    )
 
 
 def test_bots_create_for_a_profile_that_runs_routines_exits_1_with_its_fix(

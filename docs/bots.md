@@ -1320,8 +1320,12 @@ schedule.
 6. Use **Test run** and review the run before **Enable**. A test run does the routine's work
    like any other run.
 
-Scheduled runs require an ordinary vault and a permission mode that asks first or Claude
-Code's `auto` mode; resolve the displayed blockers.
+Scheduled runs require an ordinary or protected vault and a permission mode that asks first or
+Claude Code's `auto` mode; resolve the displayed blockers.
+
+A chat you opened in the window can add, test and turn on a routine for a Bot in that Bot's own
+vault. It shows in the Apply list with **Pause** and **Remove** (which can't be undone)
+([Ask a chat to change settings](using-the-app.md#ask-a-chat-to-change-settings)).
 
 If Bot details cannot be refreshed, your routine draft stays editable. Saving and routine
 actions wait until the next successful refresh. Choose **Retry** to check again.

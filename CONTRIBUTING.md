@@ -13,8 +13,10 @@ does not require a CLA.
   type checks and test suites, and `uv run python scripts/linux_check.py` runs the Linux suites
   in Docker. For a change only under `frontend/` or `docs/`, or to a Markdown file in the
   repository root, `uv run python scripts/check.py --since origin/main` is enough on Windows. A
-  test that fails and then passes when rerun alone is reported as flaky and does not fail the
-  check, for the stages the check reruns (the top of `scripts/check.py` lists them).
+  change to documentation alone needs fewer checks and no Linux run: `AGENTS.md`, "Repository
+  rules", names them. A test that fails and then passes when rerun alone is reported as flaky and
+  does not fail the check, for the stages the check reruns (the top of `scripts/check.py` lists
+  them).
 - Describe the change, how you verified it, and any remaining limitations.
 - Include only material you are authorized to contribute. Identify third-party files, their
   sources and licenses, and any rights you cannot grant; their licenses must allow distribution
@@ -101,14 +103,20 @@ express authorization. Update the acceptance when the pull request head changes.
 make the capacity or authority representations, discuss an authorized arrangement before
 contributing; an account or comment does not supply missing authority.
 
-## Review before merge
+## Proof before merge
 
-A maintainer checks your acceptance by hand: the head commit it covers, every contributing rights
-holder, the CLA and README revision you accepted, and the third-party restrictions you disclosed.
-No bot or signing service confirms it, so keep your acceptance comment, because it is the record.
-The Project Owner does not need to sign an agreement with themselves for their own work.
-Acceptance does not guarantee merge. GitHub requests the Project Owner's review on every pull
-request through `.github/CODEOWNERS`, and a pull request merges only after that approval.
+Your pull request merges only on the Project Owner's word, and it needs your acceptance first.
+GitHub asks the Project Owner to look at it through `.github/CODEOWNERS`. A maintainer checks your
+acceptance by hand: the head commit it covers, every contributing rights holder, the CLA and
+README revision you accepted, and the third-party restrictions you disclosed. No bot or signing
+service confirms it, so keep your acceptance comment, because it is the record. Acceptance does
+not guarantee merge.
+
+A pull request from the Project Owner's own sessions needs no person's review, and the Project
+Owner does not sign an agreement with themselves for their own work. It merges on proof: a fresh
+session that wrote none of the change returns PASS on the exact head commit, the checks
+`AGENTS.md` requires for the change run on that commit, and the session that built the change
+merges it at that commit. `AGENTS.md`, "Repository rules", has the exact rule.
 
 ## Release a version (maintainers)
 
@@ -117,7 +125,9 @@ request through `.github/CODEOWNERS`, and a pull request merges only after that 
 2. Lock the roots: `uv lock`, then `npm install --package-lock-only` in `frontend/` and in
    `desktop/`.
 3. Add the release's entries to `frontend/src/help/whats-new.md`.
-4. Open a pull request with these changes and merge it once a maintainer approves it.
+4. Open a pull request with these changes. Before it merges, run `npm --prefix desktop run e2e`
+   on Windows at its head, by hand and with VIKI Agent closed. Merge it once a maintainer approves
+   it.
 5. Tag the merge commit and push the tag: `git tag v<V> <merge commit>`, then
    `git push <remote> v<V>`.
 6. Pushing the tag starts `.github/workflows/release.yml`, which builds the three installers and

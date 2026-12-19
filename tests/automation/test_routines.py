@@ -1317,6 +1317,27 @@ def test_enable_is_gated_by_the_unattended_blockers(tmp_path: Path) -> None:
     assert service.readiness(document, scheduled=True) == []
     result, created = service.enable(routine_id, _ident(), 2)
     assert (result["state"], created) == ("enabled", True)
+    # A protected vault runs it too; a read-only one stays blocked (above).
+    revision = rig.workspaces.get(rig.workspace_id).policy_revision
+    rig.workspaces.set_policy(_ident(), rig.workspace_id, revision, "protected", [])
+    assert rig.workspaces.get(rig.workspace_id).policy == "protected"
+    assert service.readiness(document, scheduled=True) == []
+
+
+def test_enable_with_sources_moves_only_from_those_states(service: RoutineService) -> None:
+    """The chat's enable passes `sources=("tested",)`: checked in the write, so a routine
+    paused since it was read is never turned back on that way; without `sources` the window's
+    enable keeps the tested-or-paused transition."""
+    routine_id = service.create(_ident(), _document_raw())[0]["routine_id"]
+    _tested(service, routine_id, 1)
+    service.readiness = lambda document, *, scheduled: []  # type: ignore[method-assign]
+    service.enable(routine_id, _ident(), 2, sources=("tested",))
+    service.pause(routine_id, _ident(), 3)
+    with pytest.raises(RoutineError) as err:
+        service.enable(routine_id, _ident(), 4, sources=("tested",))
+    assert _code(err) == "invalid_transition"
+    assert service.get(routine_id)["state"] == "paused"
+    assert service.enable(routine_id, _ident(), 4)[0]["state"] == "enabled"
 
 
 def test_record_tested_marks_only_a_current_draft(service: RoutineService) -> None:
