@@ -600,10 +600,10 @@ route or control only once it is implemented and tested. The read and wire contr
   `.md` files, `.github/CODEOWNERS` and the `.md` files under `.github/`. Its checks are
   `scripts/check.py --py --since origin/main`, which runs every Python check when a changed path
   lies outside its window, as `.github/` does, and, when a file under `docs/` or the root
-  `README.md` changed, `npm --prefix frontend run test:docs` and
-  `npm --prefix frontend run check:docs`. That selection misses a test that reads only a root
-  `.md` file other than the README (the script's docstring): run such a test by name. A test that
-  fails and then passes when rerun alone is reported
+  `README.md` changed, the frontend's `test:docs`, `check:docs` and `test` scripts
+  (`npm --prefix frontend run <script>`). The selection has the limits the script's docstring
+  names, such as a test that reads only a root `.md` file other than the README: run a test it
+  misses by name. A test that fails and then passes when rerun alone is reported
   as flaky and does not fail the check: the Linux check reruns every suite's failures, and
   `scripts/check.py` reruns the stages its docstring names and prints `FLAKY: <ids>`. Add
   `--suite package` or `--suite compile` for an installer or compile change. No suite runs on
