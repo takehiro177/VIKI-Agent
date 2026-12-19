@@ -118,10 +118,15 @@ _DROP = frozenset(
 _LOCALE = frozenset({"LC_ALL", "LC_CTYPE", "LANG"})
 
 
-def terminal_env(base: Mapping[str, str], *, version: str) -> dict[str, str]:
-    """The environment for a spawned terminal-agent session: `winproc.scrub_env`'s provider-safe
+_NO_CWD_LOOKUP = "NoDefaultCurrentDirectoryInExePath"
+
+
+def terminal_env(base: Mapping[str, str], *, version: str, agent: bool = False) -> dict[str, str]:
+    """The environment for a spawned terminal session: `winproc.scrub_env`'s provider-safe
     copy, cleared of any inherited terminal identity named in `_DROP` and given VIKI's own in
-    its place, plus a UTF-8 locale fallback when `base` names none of `_LOCALE`."""
+    its place, plus a UTF-8 locale fallback when `base` names none of `_LOCALE`. An agent's
+    session on Windows also gets `_NO_CWD_LOOKUP`; the Shell alone stays as a terminal you
+    opened yourself, where a batch file may still call a sibling by its bare name."""
     env = winproc.scrub_env(base)
     env = {name: value for name, value in env.items() if name.upper() not in _DROP}
     env.update(
@@ -133,4 +138,9 @@ def terminal_env(base: Mapping[str, str], *, version: str) -> dict[str, str]:
     )
     if not any(value for name, value in env.items() if name.upper() in _LOCALE):
         env["LANG"] = "en_US.UTF-8"
+    if agent and sys.platform == "win32":
+        # An npm `.cmd` shim runs a bare `node`, which cmd.exe looks for in the working folder
+        # before PATH unless this is set: a `node.bat` in the project would run instead.
+        env = {name: value for name, value in env.items() if name.upper() != _NO_CWD_LOOKUP.upper()}
+        env[_NO_CWD_LOOKUP] = "1"
     return env

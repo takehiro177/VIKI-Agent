@@ -80,6 +80,7 @@ def _decide(
     pinned: bool = False,
     finishing: bool = False,
     proof: Proof | None = None,
+    changed: datetime | None = BASE_ACTIVITY,
 ) -> Decision:
     return decide(
         "w1",
@@ -95,6 +96,7 @@ def _decide(
         pinned=pinned,
         finishing=finishing,
         proof=proof,
+        changed=changed,
     )
 
 
@@ -228,9 +230,37 @@ def test_a_git_lock_keeps_locked() -> None:
 def test_a_gone_folder_removes_missing() -> None:
     d = _decide(present=False, facts=None)
     assert (d.action, d.reason) == ("remove", "missing")
-    assert d.idle_since is None
-    assert d.eligible_at is None
+    assert d.idle_since == "2026-11-05T20:00:00.000Z"  # the row's last change
+    assert d.eligible_at == "2026-11-08T20:00:00.000Z"  # plus the 72h tier
     assert d.bytes is None
+
+
+@pytest.mark.parametrize(
+    ("branch", "idle"),
+    [(AUTO_NAME, timedelta(hours=23)), ("main", timedelta(hours=71))],
+    ids=["auto-24h", "named-72h"],
+)
+def test_a_gone_folder_inside_its_idle_window_keeps_recent(branch: str, idle: timedelta) -> None:
+    """A folder moved or renamed by hand keeps its registration (and so `git worktree
+    repair`) for the idle window its row would need for a removal."""
+    d = _decide(row_branch=branch, present=False, facts=None, changed=NOW - idle)
+    assert (d.action, d.reason) == ("keep", "recent")
+    assert d.eligible_at is not None and d.bytes is None
+
+
+@pytest.mark.parametrize(
+    ("branch", "idle"),
+    [(AUTO_NAME, timedelta(hours=24)), ("main", timedelta(hours=72))],
+    ids=["auto-24h", "named-72h"],
+)
+def test_a_gone_folder_past_its_idle_window_removes_missing(branch: str, idle: timedelta) -> None:
+    d = _decide(row_branch=branch, present=False, facts=None, changed=NOW - idle)
+    assert (d.action, d.reason) == ("remove", "missing")
+
+
+def test_a_gone_folder_with_no_last_change_keeps_unknown() -> None:
+    d = _decide(present=False, facts=None, changed=None)
+    assert (d.action, d.reason) == ("keep", "unknown")
 
 
 def test_facts_none_keeps_unknown() -> None:
@@ -624,10 +654,10 @@ def test_a_finishing_row_keeps_every_other_guard(kwargs: dict[str, Any], reason:
 
 
 def test_a_finishing_row_whose_folder_is_gone_removes_missing() -> None:
-    d = _decide(finishing=True, present=False, facts=None)
+    d = _decide(finishing=True, present=False, facts=None, changed=NOW)  # no idle window
     assert (d.action, d.reason) == ("remove", "missing")
 
 
 def test_a_released_copy_whose_folder_is_gone_removes_missing() -> None:
-    d = _decide(copy="released", present=False, facts=None)
+    d = _decide(copy="released", present=False, facts=None, changed=NOW)  # no idle window
     assert (d.action, d.reason) == ("remove", "missing")

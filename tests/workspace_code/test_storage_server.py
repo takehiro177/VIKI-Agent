@@ -249,6 +249,7 @@ def test_shutdown_waits_for_a_reclaim_that_is_still_running(
     release = threading.Event()
     closing = threading.Event()
     shut = threading.Event()
+    replied = threading.Event()
 
     class Blocking:
         def __init__(self, *_args: Any, **_kwargs: Any) -> None:
@@ -273,6 +274,9 @@ def test_shutdown_waits_for_a_reclaim_that_is_still_running(
         async def spy(message: Any) -> None:
             if message["type"] == "lifespan.shutdown.complete":
                 shut.set()
+                # The test client stops serving once shutdown completes, which would cut off a
+                # reply the request thread is still reading: hold the completion until it has it.
+                await asyncio.to_thread(replied.wait, HANG_GUARD_S)
             await send(message)
 
         await built.app(scope, receive, spy if scope["type"] == "lifespan" else send)
@@ -280,11 +284,15 @@ def test_shutdown_waits_for_a_reclaim_that_is_still_running(
     client = TestClient(watched, base_url=BASE)
     client.__enter__()
     replies: list[int] = []
-    request = threading.Thread(
-        target=lambda: replies.append(
-            client.post(RECLAIM, headers=WINDOW, json={"token": UNHELD}).status_code
-        )
-    )
+
+    def ask() -> None:
+        try:
+            reply = client.post(RECLAIM, headers=WINDOW, json={"token": UNHELD})
+            replies.append(reply.status_code)
+        finally:
+            replied.set()
+
+    request = threading.Thread(target=ask)
     closer = threading.Thread(target=lambda: client.__exit__(None, None, None))
     try:
         request.start()

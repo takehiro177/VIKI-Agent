@@ -132,7 +132,8 @@ merges it at that commit. `AGENTS.md`, "Repository rules", has the exact rule.
    `git push <remote> v<V>`.
 6. Pushing the tag starts `.github/workflows/release.yml`, which builds the three installers and
    stages their checksums, update feeds and SBOMs into a draft release (its `release` job's
-   `gh release create`). Watch it with `gh run watch`.
+   `gh release create`). On each system it builds, the workflow starts the compiled app before
+   it builds the installer, and stops if that fails. Watch it with `gh run watch`.
 7. Once it finishes, check the draft's assets: `gh release view v<V> --json assets`.
 8. Write the release notes on the draft release, then publish it: `gh release edit v<V>
    --draft=false`.

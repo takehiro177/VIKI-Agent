@@ -469,3 +469,32 @@ def test_workflow_never_lets_uv_fetch_or_pick_another_python() -> None:
     assert [line for line in lines if "UV_PYTHON" in line] == [
         line for line in CPYTHON_STEP if "UV_PYTHON" in line
     ] * 2
+
+
+# A build that cannot start must stop before anything is packaged: after the compile, the worker
+# smoke and the app smoke run, and only then do the desktop packages install and the installer
+# build.
+COMPILE = "uv run --no-sync python scripts/compile.py"
+BUILD_ORDER = [
+    COMPILE,
+    "uv run --no-sync python scripts/compiled_smoke.py",
+    "uv run --no-sync python scripts/compiled_smoke_app.py",
+    "npm --prefix desktop ci --no-audit --no-fund",
+    "npm --prefix desktop run dist",
+]
+
+
+@pytest.mark.parametrize("name", ["windows", "macos"])
+def test_workflow_starts_the_compiled_app_before_it_builds_installers(name: str) -> None:
+    commands = [
+        line.strip().removeprefix("- run: ")
+        for line in job(name)
+        if line.strip().startswith("- run: ")
+    ]
+    assert commands[commands.index(COMPILE) :][: len(BUILD_ORDER)] == BUILD_ORDER
+
+
+def test_linux_release_starts_the_compiled_app_before_it_builds_the_installer() -> None:
+    script = (REPO / "scripts" / "linux" / "release.sh").read_text(encoding="utf-8")
+    commands = [line.strip() for line in script.splitlines()]
+    assert commands[commands.index(COMPILE) :][: len(BUILD_ORDER)] == BUILD_ORDER

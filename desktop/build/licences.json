@@ -46,6 +46,31 @@
       "sha256": "10786818efccbce61d0540cc253fa9b256f18cda42e173c8439750545570bd8b",
       "source": "https://raw.githubusercontent.com/python/cpython/v3.14.4/Doc/license.rst"
     },
+    "cpython-3.14.7-hacl": {
+      "file": "notices/cpython-3.14.7-hacl.txt",
+      "sha256": "6a857f41cbb288a8aa64bfa1a4eac492ad5a1c6e085b18a76ab5a62c4dded30f",
+      "source": "https://github.com/python/cpython/tree/v3.14.7/Modules/_hacl"
+    },
+    "cpython-3.14.4-hacl": {
+      "file": "notices/cpython-3.14.4-hacl.txt",
+      "sha256": "6a857f41cbb288a8aa64bfa1a4eac492ad5a1c6e085b18a76ab5a62c4dded30f",
+      "source": "https://github.com/python/cpython/tree/v3.14.4/Modules/_hacl"
+    },
+    "expat-2.8.2": {
+      "file": "notices/expat-2.8.2.txt",
+      "sha256": "31b15de82aa19a845156169a17a5488bf597e561b2c318d159ed583139b25e87",
+      "source": "https://raw.githubusercontent.com/libexpat/libexpat/R_2_8_2/expat/COPYING"
+    },
+    "expat-2.6.3": {
+      "file": "notices/expat-2.6.3.txt",
+      "sha256": "122f2c27000472a201d337b9b31f7eb2b52d091b02857061a8880371612d9534",
+      "source": "https://raw.githubusercontent.com/libexpat/libexpat/R_2_6_3/expat/COPYING"
+    },
+    "libffi-3.4.6": {
+      "file": "notices/libffi-3.4.6.txt",
+      "sha256": "67894089811f93fca47a76f85e017da6f8582d4ba0905963c6e0f1ad6df7a195",
+      "source": "https://raw.githubusercontent.com/libffi/libffi/v3.4.6/LICENSE"
+    },
     "bzip2-1.0.8": {
       "file": "notices/bzip2-1.0.8.txt",
       "sha256": "1f38bbc7caacafd65169276d759c0d88c991b753b643ce35d0e45ea1971dd441",
@@ -114,12 +139,20 @@
       "platforms": ["win32", "darwin"],
       "by_platform": {
         "win32": {
-          "texts": ["cpython-3.14.7-incorporated"],
-          "note": "CPython 3.14.7 (PSF-2.0, uv-managed build 20260807). LICENSE.txt covers PSF history, bzip2, zstd, Tcl/Tk and the Microsoft Distributable Code conditions (redistributors must bind end users to terms protecting it). Doc/license.rst's 'Licenses and Acknowledgements for Incorporated Software' (OpenSSL, expat, libffi, zlib, libmpdec, mimalloc and others) is not installed, so it is supplied above. SQLite (public domain) and xz (0BSD) need no notice. Source: https://raw.githubusercontent.com/python/cpython/v3.14.7/Doc/license.rst"
+          "texts": ["cpython-3.14.7-incorporated", "cpython-3.14.7-hacl"],
+          "note": "CPython 3.14.7 (PSF-2.0, uv-managed build 20260807). LICENSE.txt covers PSF history, bzip2, zstd, Tcl/Tk and the Microsoft Distributable Code conditions (redistributors must bind end users to terms protecting it). Doc/license.rst's 'Licenses and Acknowledgements for Incorporated Software' (OpenSSL, expat, libffi, zlib, libmpdec, mimalloc and others) is not installed, so it is supplied above. SQLite (public domain) and xz (0BSD) need no notice. libpython's hash modules (_md5, _sha1, _sha2, _sha3, _blake2, _hmac) compile in HACL* (MIT), whose licence text, from the headers under Modules/_hacl/ at CPython v3.14.7, is supplied above. Sources: https://raw.githubusercontent.com/python/cpython/v3.14.7/Doc/license.rst, https://github.com/python/cpython/tree/v3.14.7/Modules/_hacl"
         },
         "darwin": {
-          "texts": ["cpython-3.14.7-incorporated", "bzip2-1.0.8", "libuuid-1.0.3", "zstd-1.5.7"],
-          "note": "CPython 3.14.7 (PSF-2.0), python-build-standalone 20260807 (aarch64-apple-darwin, install_only_stripped), the build the release workflow installs on macOS. Its LICENSE.txt, at lib/python3.14/LICENSE.txt, is the plain CPython licence. libpython3.14.dylib statically links OpenSSL 3.5.7, expat 2.8.2, libffi 3.4.6 and mpdecimal 4.0.0, which Doc/license.rst's 'Licenses and Acknowledgements for Incorporated Software' covers (supplied above), and bzip2 1.0.8, libuuid 1.0.3 and zstd 1.5.7, whose texts are supplied above (bzip2's and libuuid's equal the build's own; zstd's from upstream, since the build ships none). SQLite 3.53.1 (public domain) and xz 5.8.3 (0BSD) need no notice. zlib, libedit and ncurses are macOS's own /usr/lib libraries, linked but not shipped. Tcl/Tk 9.0.4 links only into the _tkinter module, which the compiled server does not include. Source: https://github.com/astral-sh/python-build-standalone/releases/tag/20260807"
+          "texts": [
+            "cpython-3.14.7-incorporated",
+            "cpython-3.14.7-hacl",
+            "expat-2.8.2",
+            "libffi-3.4.6",
+            "bzip2-1.0.8",
+            "libuuid-1.0.3",
+            "zstd-1.5.7"
+          ],
+          "note": "CPython 3.14.7 (PSF-2.0), python-build-standalone 20260807 (aarch64-apple-darwin, install_only_stripped), the build the release workflow installs on macOS. Its LICENSE.txt, at lib/python3.14/LICENSE.txt, is the plain CPython licence. libpython3.14.dylib statically links OpenSSL 3.5.7 and mpdecimal 4.0.0, which Doc/license.rst's 'Licenses and Acknowledgements for Incorporated Software' covers (supplied above); expat 2.8.2 and libffi 3.4.6, whose own licence files at those versions' upstream tags (R_2_8_2, v3.4.6) are supplied above; and bzip2 1.0.8, libuuid 1.0.3 and zstd 1.5.7, whose texts are supplied above (bzip2's and libuuid's equal the build's own; zstd's from upstream, since the build ships none). libpython's hash modules (_md5, _sha1, _sha2, _sha3, _blake2, _hmac) compile in HACL* (MIT), whose licence text, from the headers under Modules/_hacl/ at CPython v3.14.7, is supplied above. SQLite 3.53.1 (public domain) and xz 5.8.3 (0BSD) need no notice. zlib, libedit and ncurses are macOS's own /usr/lib libraries, linked but not shipped. Tcl/Tk 9.0.4 links only into the _tkinter module, which the compiled server does not include. Sources: https://github.com/astral-sh/python-build-standalone/releases/tag/20260807, https://github.com/python/cpython/tree/v3.14.7/Modules/_hacl, https://raw.githubusercontent.com/libexpat/libexpat/R_2_8_2/expat/COPYING, https://raw.githubusercontent.com/libffi/libffi/v3.4.6/LICENSE"
         }
       }
     },
@@ -127,13 +160,16 @@
       "platforms": ["linux"],
       "texts": [
         "cpython-3.14.4-incorporated",
+        "cpython-3.14.4-hacl",
+        "expat-2.6.3",
+        "libffi-3.4.6",
         "bzip2-1.0.8",
         "libedit-20240808-3.1",
         "ncurses-6.5",
         "libuuid-1.0.3",
         "zstd-1.5.7"
       ],
-      "note": "CPython 3.14.4 (PSF-2.0), python-build-standalone 20260414, the build uv 0.11.11 installs on Linux for .python-version 3.14. Its LICENSE.txt is the plain CPython licence. libpython3.14.so.1.0 statically links OpenSSL 3.5, expat, libffi, zlib and mpdecimal, which Doc/license.rst's 'Licenses and Acknowledgements for Incorporated Software' covers (supplied above), and bzip2 1.0.8, libedit 20240808-3.1, ncurses 6.5, libuuid 1.0.3 and zstd 1.5.7, whose texts are supplied above (zstd's from upstream, since the build ships none). SQLite 3.50.4 (public domain) and xz 5.8.1 (0BSD) need no notice. Berkeley DB 6.0.19 (Sleepycat) and Tcl/Tk 9.0.3 link only into the _dbm and _tkinter modules, which the compiled server does not include. Source: https://github.com/astral-sh/python-build-standalone/releases/tag/20260414"
+      "note": "CPython 3.14.4 (PSF-2.0), python-build-standalone 20260414, the build uv 0.11.11 installs on Linux for .python-version 3.14. Its LICENSE.txt is the plain CPython licence. libpython3.14.so.1.0 statically links OpenSSL 3.5, zlib and mpdecimal, which Doc/license.rst's 'Licenses and Acknowledgements for Incorporated Software' covers (supplied above); expat 2.6.3 and libffi 3.4.6, the versions that release's pythonbuild/downloads.py pins, whose own licence files at those versions' upstream tags (R_2_6_3, v3.4.6) are supplied above; and bzip2 1.0.8, libedit 20240808-3.1, ncurses 6.5, libuuid 1.0.3 and zstd 1.5.7, whose texts are supplied above (zstd's from upstream, since the build ships none). libpython's hash modules (_md5, _sha1, _sha2, _sha3, _blake2, _hmac) compile in HACL* (MIT), whose licence text, from the headers under Modules/_hacl/ at CPython v3.14.4, is supplied above. SQLite 3.50.4 (public domain) and xz 5.8.1 (0BSD) need no notice. Berkeley DB 6.0.19 (Sleepycat) and Tcl/Tk 9.0.3 link only into the _dbm and _tkinter modules, which the compiled server does not include. Sources: https://github.com/astral-sh/python-build-standalone/releases/tag/20260414, https://raw.githubusercontent.com/astral-sh/python-build-standalone/20260414/pythonbuild/downloads.py, https://github.com/python/cpython/tree/v3.14.4/Modules/_hacl, https://raw.githubusercontent.com/libexpat/libexpat/R_2_6_3/expat/COPYING, https://raw.githubusercontent.com/libffi/libffi/v3.4.6/LICENSE"
     },
     "npm:lazy-val@1.0.5": {
       "mit": "Copyright (c) Vladimir Krivosheev",

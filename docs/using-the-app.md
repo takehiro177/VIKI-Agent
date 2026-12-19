@@ -1034,7 +1034,8 @@ button:
   review** for a draft, **Waiting for checks** or **Waiting for review** (text, no action).
 - **Setting up:** the worktree is being made. No button.
 - **Idle:** nothing is running. **Open chat** when a chat exists there, else **Start chat**.
-- **Missing:** the folder is gone. **Remove from list**.
+- **Missing:** the folder is gone. **Remove from list**, or cleanup drops it after its idle window
+  ([Clean up and Remove from list](#clean-up-and-remove-from-list)).
 
 An untrusted project has one button, **Trust this project**, on the project's line. The worktree's
 own page reads Git and can also offer **Commit…**, **Commit in chat** (when VIKI Agent cannot
@@ -1201,7 +1202,10 @@ the first project's worktree only. Up to 8 projects at once: the one you chose a
 **Clean up** on a merged worktree removes it with its local branch; when the proof does not hold at
 that moment, it archives the worktree for 30 days with its branch kept. The page says "The
 worktree is removed." or "Its work is archived and its branch is kept." **Remove from list** on a
-missing worktree does the same for the record of a folder that is gone; on a project whose folder
+missing worktree drops the record of a folder that is gone at once, keeps its branch and deletes
+any scratch folder. The cleanup sweep drops such a record by itself only once the worktree has
+been idle for 24 hours since its record last changed (72 hours for one you named), and it keeps
+the scratch folder. On a project whose folder
 is gone, use **Remove from list…** on its **Settings** tab. **Remove worktree…** deletes the worktree's
 folder, including ignored files such as build output, and keeps the branch and its commits; it
 refuses when files are changed or new, when a chat runs there, or while a closing chat or another
@@ -1435,7 +1439,8 @@ branch kept, even with cleanup off.
 
 A worktree a chat made in the work home ([below](#worktrees-a-chat-makes-in-the-work-home)) goes
 through the same sweep, with two differences: a tree you or the chat **pinned** is kept, and its
-scratch folder is deleted with it, never archived.
+scratch folder is deleted with it, never archived. When its folder is already gone, the sweep
+keeps the scratch folder and **Remove from list** deletes it.
 
 ### Worktrees a chat makes in the work home
 

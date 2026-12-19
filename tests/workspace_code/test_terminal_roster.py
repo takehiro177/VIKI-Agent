@@ -166,6 +166,32 @@ def test_terminal_env_drops_known_markers_in_any_letter_case() -> None:
     assert env["FORCE_HYPERLINK"] == "1"
 
 
+def test_terminal_env_on_windows_keeps_cmd_from_running_programs_in_the_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    base = {"nodefaultcurrentdirectoryinexepath": "0", "PATH": "C:\\bin"}
+    env = terminal_env(base, version="1", agent=True)
+    named = [name for name in env if name.upper() == "NODEFAULTCURRENTDIRECTORYINEXEPATH"]
+    assert named == ["NoDefaultCurrentDirectoryInExePath"]
+    assert env["NoDefaultCurrentDirectoryInExePath"] == "1"
+
+
+def test_terminal_env_for_the_shell_alone_keeps_cmd_as_a_terminal_you_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A batch file in the Shell tab may call a sibling by its bare name, as in any terminal.
+    monkeypatch.setattr(sys, "platform", "win32")
+    env = terminal_env({"PATH": "C:\\bin"}, version="1")
+    assert not any(name.upper() == "NODEFAULTCURRENTDIRECTORYINEXEPATH" for name in env)
+
+
+def test_terminal_env_elsewhere_adds_no_cmd_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    env = terminal_env({"PATH": "/usr/bin"}, version="1", agent=True)
+    assert not any(name.upper() == "NODEFAULTCURRENTDIRECTORYINEXEPATH" for name in env)
+
+
 def test_terminal_env_version_falls_back_to_0_when_empty() -> None:
     assert terminal_env({}, version="")["TERM_PROGRAM_VERSION"] == "0"
 

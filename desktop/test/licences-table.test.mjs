@@ -49,12 +49,17 @@ test("the real table loads with loadTable and loadTexts", () => {
   const texts = loadTexts(table, BUILD_DIR);
   assert.deepEqual([...texts.keys()].sort(), [
     "bzip2-1.0.8",
+    "cpython-3.14.4-hacl",
     "cpython-3.14.4-incorporated",
+    "cpython-3.14.7-hacl",
     "cpython-3.14.7-incorporated",
+    "expat-2.6.3",
+    "expat-2.8.2",
     "gcc-runtime-exception-3.1",
     "gpl-3.0",
     "lgpl-2.1",
     "libedit-20240808-3.1",
+    "libffi-3.4.6",
     "libuuid-1.0.3",
     "mpl-2.0",
     "ncurses-6.5",
