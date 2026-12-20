@@ -1677,7 +1677,8 @@ def test_the_deny_set_is_read_once_per_service(
     service = service_at(tmp_path)
     assert service.deny() is service.deny()
     assert len(calls) == 1
-    other = service_at(tmp_path, env={"TEMP": str(tmp_path / "elsewhere")})
+    variable = "TEMP" if sys.platform == "win32" else "TMPDIR"
+    other = service_at(tmp_path, env={variable: str(tmp_path / "elsewhere")})
     assert {entry.key for entry in other.deny()} != {entry.key for entry in service.deny()}
 
 
@@ -1791,11 +1792,13 @@ def test_the_trust_page_names_a_protected_vault_reached_through_a_junction(
 
 
 def _stale_protected(tmp_path: Path, service: WorkspaceService) -> str:
-    """A protected row on this drive whose folder is gone: it no longer resolves."""
+    """A protected row whose folder is no longer at the registered path."""
     lost = tmp_path / "Lost"
     lost.mkdir()
     protected_id = _protect(service, lost)
-    lost.rmdir()
+    # Keep its file id allocated outside both search trees. A freshly created
+    # directory can otherwise inherit the id that the search is looking for.
+    lost.rename(tmp_path / "Elsewhere")
     assert service.current_root(service.get(protected_id)) is None
     return protected_id
 
@@ -1823,11 +1826,13 @@ def _cannot_ask(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
     volume without file ids. Returns the lookups asked."""
     asked: list[tuple[Any, ...]] = []
 
-    def unknown(*args: Any) -> file_ids.Found:
+    def unknown(*args: Any) -> tuple[str, None]:
         asked.append(args)
-        return file_ids.UNKNOWN
+        return "unknown", None
 
-    monkeypatch.setattr(workspaces, "find_folder", unknown)
+    # Count the service's attempts on every platform. Only Windows goes
+    # through the volume-specific find_folder call.
+    monkeypatch.setattr(workspaces, "_look_up", unknown)
     return asked
 
 
@@ -1937,6 +1942,14 @@ def test_the_search_never_runs_while_every_protected_row_on_the_drive_resolves(
 # --- a folder made again at its registered path -------------------------------------------------
 
 
+def _replace_folder(root: Path) -> None:
+    """Give the replacement its own file id before the original releases its id."""
+    replacement = root.with_name("Replacement")
+    replacement.mkdir()
+    shutil.rmtree(root)
+    replacement.rename(root)
+
+
 @pytest.mark.parametrize(
     ("policy", "expected", "policy_step"),
     [
@@ -1957,8 +1970,7 @@ def test_a_vault_folder_made_again_at_its_path_opens_again(
         first = _trust(service, first.workspace_id)
     assert first.policy == policy
     # Restored from a copy: the same path, a new directory.
-    shutil.rmtree(root)
-    root.mkdir()
+    _replace_folder(root)
     (root / "a.md").write_text("x", encoding="utf-8")
     assert service.current_root(service.get(first.workspace_id)) is None
 
@@ -2047,8 +2059,7 @@ def test_a_protected_vault_found_in_the_recycle_bin_is_refused_in_words_the_owne
     private.mkdir()
     service = service_at(tmp_path)
     protected_id = _protect(service, private)
-    shutil.rmtree(private)
-    private.mkdir()  # the old path made again
+    _replace_folder(private)
     _found_at(monkeypatch, place)
 
     with pytest.raises(WorkspaceError) as refused:
@@ -2219,8 +2230,7 @@ def test_a_folder_made_again_at_a_protected_path_takes_its_place_only_on_confirm
     service = service_at(tmp_path)
     protected_id = _protect(service, root)
     stored = service.get(protected_id).root.display
-    shutil.rmtree(root)
-    root.mkdir()
+    _replace_folder(root)
     _cannot_ask(monkeypatch)
 
     with pytest.raises(WorkspaceError) as refused:
@@ -2246,12 +2256,14 @@ def test_the_lookup_runs_a_bounded_number_of_times_per_check(
 ) -> None:
     assert (workspaces.MAX_PROTECTED_LOOKUPS, workspaces.PROTECTED_LOOKUP_S) == (16, 0.5)
     service = service_at(tmp_path)
-    for index in range(workspaces.MAX_PROTECTED_LOOKUPS + 3):
-        lost = tmp_path / f"Lost{index}"
+    roots = [tmp_path / f"Lost{i}" for i in range(workspaces.MAX_PROTECTED_LOOKUPS + 3)]
+    for lost in roots:
         lost.mkdir()
         service.register_existing(str(uuid.uuid4()), str(lost), bind_protected=True)
+    for lost in roots:
         lost.rmdir()
     asked = _cannot_ask(monkeypatch)
+    monkeypatch.setattr(workspaces, "_clock", lambda: 0.0)
     places = service.protected_places()
     assert len(asked) == workspaces.MAX_PROTECTED_LOOKUPS
     assert {place.located for place in places} == {"unknown"}

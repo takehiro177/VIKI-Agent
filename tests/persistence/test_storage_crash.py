@@ -391,8 +391,10 @@ def _hot_journal(tmp_path: Path) -> Path:
             [(f"synthetic-{i}", "default", "high", "x" * 1024) for i in range(1000)],
         )
         connection.commit()
+    # Forcing a real journal spill with a four-page cache can require many
+    # disk syncs when several workers share a volume.
     result = winproc.run(
-        [sys.executable, "-I", "-c", _CRASH, str(state.database_path)], cwd=tmp_path
+        [sys.executable, "-I", "-c", _CRASH, str(state.database_path)], cwd=tmp_path, timeout=90
     )
     assert result.returncode == 73, result.stderr
     assert Path(f"{state.database_path}-journal").stat().st_size > 0

@@ -1545,9 +1545,16 @@ def test_the_catalog_finds_a_long_folder_s_transcript(tmp_path: Path) -> None:
     sanitized = re.sub("[^a-zA-Z0-9]", "-", os.path.realpath(vault))
     written = claude_home / "projects" / (sanitized[:200] + "-zzzzzz")
     written.mkdir(parents=True)
-    (written / f"{LONG_ID}.jsonl").write_text(
-        json.dumps({"type": "user", "uuid": "u1", "parentUuid": None, "sessionId": LONG_ID}) + "\n",
-        encoding="utf-8",
-    )
+    transcript = written / f"{LONG_ID}.jsonl"
+    record = {"type": "user", "uuid": "u1", "parentUuid": None, "sessionId": LONG_ID}
+    # A different hash needs the transcript's working directory to distinguish
+    # folders with the same long prefix.
+    transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert not Catalog(claude_home, vault).exists(LONG_ID)
+    record["cwd"] = os.path.realpath(vault.with_name("other"))
+    transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert not Catalog(claude_home, vault).exists(LONG_ID)
 
+    record["cwd"] = os.path.realpath(vault)
+    transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
     assert Catalog(claude_home, vault).exists(LONG_ID)
