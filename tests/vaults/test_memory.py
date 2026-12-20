@@ -663,24 +663,56 @@ async def test_a_corrected_record_whose_old_bytes_come_back_leaves_one_active(
     assert harness.states() == {memory_id: "pending", new_id: "active"}
 
 
+@pytest.mark.parametrize("refusal", ["stale", "readonly", "unsupported"])
+async def test_retire_before_admission_never_changes_an_existing_approval(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, refusal: str
+) -> None:
+    memory_id, revision = harness.record()
+    await harness.service.approve(harness.wid, memory_id, revision, *harness.admission())
+    assert harness.states() == {memory_id: "active"}
+    reviewed = memory_module.reviews(harness.store, harness.wid)
+    before = tree(harness.root)
+    policy_revision, physical_id = harness.admission()
+    if refusal == "stale":
+        policy_revision -= 1
+        expected = "workspace_changed"
+    elif refusal == "readonly":
+        harness.spaces.get(harness.wid).policy = "existing_readonly"
+        expected = "ordinary_workspace_required"
+    else:
+        monkeypatch.setattr("viki_agent.vaults.vault_mutation._supported_volume", lambda _: False)
+        expected = "unsupported_filesystem"
+    refused = await _code(
+        harness.service.retire(harness.wid, memory_id, revision, policy_revision, physical_id)
+    )
+    assert refused.code == expected
+    assert tree(harness.root) == before
+    assert memory_module.reviews(harness.store, harness.wid) == reviewed
+    assert harness.states() == {memory_id: "active"}
+
+
 async def test_a_retire_whose_save_fails_leaves_the_record_awaiting_approval(
     harness: Harness,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The approval is withdrawn before the file is saved, so a save that fails leaves the record
     unused (pending) rather than active; Retire again finishes it."""
     memory_id, revision = harness.record(status="candidate")
     await harness.service.approve(harness.wid, memory_id, revision, *harness.admission())
     approved_revision = harness.service.list(harness.wid).items[0].sha256
-    harness.saves.fail_at = len(harness.saves.refs) + 1
 
-    refused = await _code(
-        harness.service.retire(harness.wid, memory_id, approved_revision, *harness.admission())
-    )
+    def refuse_after_admission(*args: Any, **kwargs: Any) -> None:
+        raise PublicationError("target_busy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(PublicationJournal, "reserve", refuse_after_admission)
+        refused = await _code(
+            harness.service.retire(harness.wid, memory_id, approved_revision, *harness.admission())
+        )
 
     assert refused.code == "target_busy"
     assert harness.parsed(memory_id).fields.status == "approved"
     assert harness.states() == {memory_id: "pending"}
-    harness.saves.fail_at = None
     retired = await harness.service.retire(
         harness.wid, memory_id, approved_revision, *harness.admission()
     )
@@ -834,7 +866,20 @@ async def _approve_between_the_withdrawal_and_the_retire_save(
         nonlocal fired
         if args[3] == ref and kwargs.get("expected_sha256") is not None and not fired:
             fired = True
-            await harness.service.approve(harness.wid, memory_id, revision, *harness.admission())
+            withdraw = kwargs.get("before_write")
+            if withdraw is None:
+                await harness.service.approve(
+                    harness.wid, memory_id, revision, *harness.admission()
+                )
+            else:
+
+                def approve_after_withdrawal() -> None:
+                    withdraw()
+                    assert harness.states()[memory_id] == "pending"
+                    harness.service._review(harness.wid, memory_id, revision)
+                    assert harness.states()[memory_id] == "active"
+
+                kwargs["before_write"] = approve_after_withdrawal
         return await inner(*args, **kwargs)
 
     harness.saves.inner.save = save  # type: ignore[method-assign]

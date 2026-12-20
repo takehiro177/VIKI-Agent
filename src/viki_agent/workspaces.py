@@ -709,6 +709,8 @@ def denied_roots(
 def _local_drive(path: str) -> bool:
     """Whether a Windows path names a drive letter on a fixed or removable disk; a mapped
     network drive, an absent letter or any other form is not one."""
+    if sys.platform != "win32":
+        return False
     drive = ntpath.splitdrive(path)[0]
     if len(drive) != 2 or drive[1] != ":":
         return False

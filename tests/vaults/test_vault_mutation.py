@@ -1867,6 +1867,7 @@ async def test_a_folder_whose_id_cannot_be_read_refuses_the_write(
 ) -> None:
     root, outer = _with_protected(tmp_path)
     before = _tree(outer)
+    assert sys.platform == "win32"
     real = native._handle_info
     calls = {"n": 0}
 
@@ -1967,6 +1968,7 @@ def test_a_folder_id_that_cannot_be_read_refuses_another_writer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, _outer = _with_protected(tmp_path)
+    assert sys.platform == "win32"
     real = native._handle_info
     calls = {"n": 0}
 

@@ -439,6 +439,7 @@ async def test_a_folder_whose_id_cannot_be_read_refuses_the_integrate(
     head = _add_file(path, "docs/n.md", "theirs\n")
     (rig.folder / "docs").mkdir()
     before = _head(rig.folder)
+    assert sys.platform == "win32"
     real = vault_mutation._handle_info  # pyright: ignore[reportPrivateUsage]
     calls = [0]
 

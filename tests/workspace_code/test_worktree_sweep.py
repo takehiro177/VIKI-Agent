@@ -1876,6 +1876,66 @@ def _reader_once(monkeypatch: pytest.MonkeyPatch, tree: Path) -> list[int]:
 
 
 @needs_git
+@pytest.mark.parametrize("dirty", [False, True])
+async def test_done_keeps_a_draft_written_while_a_reader_blocks_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dirty: bool
+) -> None:
+    from tests.workspace_code.test_worktree_home_cleanup import _home
+
+    home = _home(tmp_path)
+    worktree = await home.make()
+    tree = Path(worktree.path)
+    if dirty:
+        (tree / "a.txt").write_text("before the archive", encoding="utf-8")
+    refused = _reader_once(monkeypatch, tree)
+    draft = tree / "new-draft.md"
+
+    def write_draft(delay: float) -> None:
+        draft.write_text("new work", encoding="utf-8")
+
+    monkeypatch.setattr("viki_agent.code.worktrees._pause", write_draft)
+    with pytest.raises(WorktreeError) as error:
+        await home.rig.service.done(worktree.worktree_id)
+    assert error.value.code == "changed"
+    assert refused == [1]
+    assert draft.read_text(encoding="utf-8") == "new work"
+    assert home.rig.state(worktree.worktree_id) == "ready"
+
+
+@needs_git
+@pytest.mark.parametrize("rewrite", [True, False])
+async def test_done_retries_only_the_contents_it_archived(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rewrite: bool
+) -> None:
+    from tests.workspace_code.test_worktree_home_cleanup import _home
+
+    home = _home(tmp_path)
+    worktree = await home.make()
+    tree = Path(worktree.path)
+    draft = tree / "a.txt"
+    draft.write_bytes(b"before")
+    info = draft.stat()
+    refused = _reader_once(monkeypatch, tree)
+
+    def retry(delay: float) -> None:
+        if rewrite:
+            draft.write_bytes(b"second")
+            os.utime(draft, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    monkeypatch.setattr("viki_agent.code.worktrees._pause", retry)
+    if rewrite:
+        with pytest.raises(WorktreeError) as error:
+            await home.rig.service.done(worktree.worktree_id)
+        assert error.value.code == "changed"
+        assert draft.read_bytes() == b"second"
+    else:
+        assert (await home.rig.service.done(worktree.worktree_id)).action == "archive"
+        assert not tree.exists()
+    assert refused == [1]
+    assert _archive(home.rig, worktree.worktree_id)
+
+
+@needs_git
 async def test_done_rides_out_one_short_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

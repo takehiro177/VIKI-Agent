@@ -656,6 +656,7 @@ class VaultPublicationService:
         expected_sha256: str | None,
         create_folders: bool = False,
         wait_s: float | None = None,
+        before_write: Callable[[], None] | None = None,
     ) -> PublicationOutcome: ...
 
     async def save(
@@ -669,11 +670,14 @@ class VaultPublicationService:
         expected_sha256: str | None,
         create_folders: bool = False,
         wait_s: float | None = None,
+        before_write: Callable[[], None] | None = None,
     ) -> PublicationOutcome:
         """`create_folders`, create-only: first create the target's missing parent folders
         under the same lease, and answer a `FolderOutcome` naming them. `wait_s` bounds
         the wait for the lease, past which the save refuses `MutationError("vault_locked")` before
-        any vault write; `None` waits without limit."""
+        any vault write; `None` waits without limit. `before_write` runs under the lease
+        after admission, before reserving the journal row. It may withdraw local approval of
+        the previous bytes even if the subsequent save fails."""
         await run_sync(self._require_writable, workspace_id)
         # The ref decides the cap: only `attachments/<leaf>` may stage past a note's.
         attachment = _is_attachment(ref)
@@ -686,7 +690,13 @@ class VaultPublicationService:
             raise PublicationError("invalid_publication")
         root = await self._resolve_kind(workspace_id, policy_revision, root_physical_id, "vault")
         return await self._save_resolved(
-            root, ref, content, expected_sha256, wait_s=wait_s, create_folders=create_folders
+            root,
+            ref,
+            content,
+            expected_sha256,
+            wait_s=wait_s,
+            create_folders=create_folders,
+            before_write=before_write,
         )
 
     async def save_code(
@@ -784,6 +794,7 @@ class VaultPublicationService:
         *,
         wait_s: float | None,
         create_folders: bool,
+        before_write: Callable[[], None] | None = None,
     ) -> PublicationOutcome:
         reservation = self._native.reserve()
         digest = hashlib.sha256(content).hexdigest()
@@ -800,6 +811,7 @@ class VaultPublicationService:
                     expected_sha256,
                     lease,
                     create_folders,
+                    before_write,
                 )
             )
 
@@ -814,6 +826,7 @@ class VaultPublicationService:
         expected_sha256: str | None,
         lease: MutationLease,
         create_folders: bool,
+        before_write: Callable[[], None] | None = None,
     ) -> PublicationOutcome:
         self._require_same_root(root)
         # An operation may require recovery while this save waits for its lease.
@@ -823,6 +836,8 @@ class VaultPublicationService:
         # A name too long for a plain-path reader refuses `path_too_long` here, before any row,
         # folder or stage; `ensure_folders` and `stage` check again under their own walks.
         self._native.require_readable(root, ref)
+        if before_write is not None:
+            before_write()
         try:
             row = self._journal.reserve(
                 root,

@@ -33,6 +33,7 @@ class _Handles:
         self.closed: list[int] = []
         for name in ("_CreateFileW", "_OpenFileById"):
             monkeypatch.setattr(file_ids, name, self._opening(getattr(file_ids, name)))
+        assert sys.platform == "win32"
         real_close = file_ids._CloseHandle
 
         def closing(handle: int) -> Any:
@@ -43,6 +44,7 @@ class _Handles:
 
     def _opening(self, real: Any) -> Any:
         def opening(*args: Any) -> Any:
+            assert sys.platform == "win32"
             handle = real(*args)
             if handle not in (None, file_ids._INVALID_HANDLE):
                 self.opened.append(handle)
@@ -116,6 +118,7 @@ def test_only_a_missing_id_counts_as_gone(
     drive, device, index = _identity(tmp_path)
 
     def refused(*args: Any) -> Any:
+        assert sys.platform == "win32"
         ctypes.set_last_error(error)
         return file_ids._INVALID_HANDLE
 

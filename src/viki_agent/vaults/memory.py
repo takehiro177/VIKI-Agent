@@ -163,6 +163,7 @@ class RecordPublisher(Protocol):
         expected_sha256: str | None,
         create_folders: bool = False,
         wait_s: float | None = None,
+        before_write: Callable[[], None] | None = None,
     ) -> PublicationOutcome: ...
 
 
@@ -320,11 +321,18 @@ class MemoryService:
         retired = dataclasses.replace(
             record.fields, status="retired", reviewed=self._stamp(), retired_by=retired_by
         )
-        await self._withdraw(workspace_id, retired, record.claim)
-        # The save records the retired bytes again: an Approve that landed after the withdrawal
-        # and before this save must not leave the old bytes approved.
+        # A refusal before admission leaves this device's approval alone. Once admitted,
+        # withdraw it before writing. Record the retired hash again after saving in case an
+        # Approve landed between the withdrawal and the file change.
         return await self._save(
-            workspace_id, policy_revision, root_physical_id, retired, record.claim, sha256, True
+            workspace_id,
+            policy_revision,
+            root_physical_id,
+            retired,
+            record.claim,
+            sha256,
+            True,
+            withdraw=True,
         )
 
     async def correct(
@@ -637,10 +645,17 @@ class MemoryService:
         claim: str,
         expected_sha256: str | None,
         review: bool,
+        *,
+        withdraw: bool = False,
     ) -> Written:
         """One journalled save of the composed record; with `review`, then record its hash."""
         content = _compose(fields, claim).encode("utf-8")
         ref = _ref(fields.id)
+        digest = hashlib.sha256(content).hexdigest()
+
+        def record_review() -> None:
+            self._review(workspace_id, fields.id, digest)
+
         try:
             outcome = await self._publications.save(
                 workspace_id,
@@ -653,6 +668,7 @@ class MemoryService:
                 # expected hash needs its folder to exist already.
                 create_folders=expected_sha256 is None,
                 wait_s=self._lease_wait_s,
+                before_write=record_review if withdraw else None,
             )
         except PublicationError as exc:
             raise MemoryServiceError(exc.code, operation_id=exc.operation_id) from None
@@ -660,9 +676,8 @@ class MemoryService:
             raise MemoryServiceError(exc.code) from None
         if outcome.status == "conflict":
             raise MemoryServiceError("conflict", operation_id=outcome.operation_id)
-        digest = hashlib.sha256(content).hexdigest()
         if review:
-            await run_sync(lambda: self._review(workspace_id, fields.id, digest))
+            await run_sync(record_review)
         created = outcome.created_folders if isinstance(outcome, FolderOutcome) else ()
         return Written(fields.id, ref, digest, outcome.operation_id, created)
 

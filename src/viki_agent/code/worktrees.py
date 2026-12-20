@@ -3484,45 +3484,57 @@ class WorktreeService:
         head = facts.head if facts is not None else None
         if facts is None or head is None:
             return self._kept(row, decision, "changed", back), None
-        listed = self._fresh_look(tree, row, facts, clean=decision.action == "remove")
-        if listed is None:
-            return self._kept(row, decision, "changed", back), None
-        try:
-            staged = self._git.output(tree, "ls-files", "-z", "--stage")
-        except CodeError as exc:
-            if exc.code == "git_settings_changed":
-                raise  # `_act` keeps the row `unknown` and logs the code
-            return self._kept(row, decision, "unknown", back), None
-        if _git_would_refuse(code_root, tree, staged):
-            _LOGGER.warning("worktree: sweep kept a tree: Git would refuse it")
-            return self._kept(row, decision, "unknown", back), None
-        if self._holds_protected(admitted, tree, [*listed, *_staged_paths(staged)]):
-            return self._kept(row, decision, "protected_inside", back), None
-        if decision.action == "archive":
-            try:
-                snap = worktree_archive.snapshot(self._git, tree)
-                if (snap.head, snap.index_digest) != (head, facts.index_digest):
+        archived: worktree_archive.Snapshot | None = None
+        for attempt in range(REMOVE_ATTEMPTS):
+            if attempt:
+                _pause(REMOVE_RETRY_S)
+                if not _points_back(code_root, tree) or inspect(self._git, tree) != facts:
                     return self._kept(row, decision, "changed", back), None
-                worktree_archive.save(
-                    self._git, code_root, row["worktree_id"], snap, branch=row["branch"]
-                )
-                if worktree_archive.snapshot(self._git, tree) != snap:
-                    return self._kept(row, decision, "changed", back), None  # the archive stays
-            except worktree_archive.ArchiveError:
+            listed = self._fresh_look(tree, row, facts, clean=decision.action == "remove")
+            if listed is None:
+                return self._kept(row, decision, "changed", back), None
+            try:
+                staged = self._git.output(tree, "ls-files", "-z", "--stage")
+            except CodeError as exc:
+                if exc.code == "git_settings_changed":
+                    raise  # `_act` keeps the row `unknown` and logs the code
+                return self._kept(row, decision, "unknown", back), None
+            if _git_would_refuse(code_root, tree, staged):
+                _LOGGER.warning("worktree: sweep kept a tree: Git would refuse it")
+                return self._kept(row, decision, "unknown", back), None
+            if self._holds_protected(admitted, tree, [*listed, *_staged_paths(staged)]):
+                return self._kept(row, decision, "protected_inside", back), None
+            if decision.action == "archive":
+                try:
+                    snap = worktree_archive.snapshot(self._git, tree)
+                    if (snap.head, snap.index_digest) != (head, facts.index_digest):
+                        return self._kept(row, decision, "changed", back), None
+                    if archived is None:
+                        worktree_archive.save(
+                            self._git, code_root, row["worktree_id"], snap, branch=row["branch"]
+                        )
+                        archived = snap
+                    elif snap != archived:
+                        return self._kept(row, decision, "changed", back), None
+                    if worktree_archive.snapshot(self._git, tree) != snap:
+                        return self._kept(row, decision, "changed", back), None  # the archive stays
+                except worktree_archive.ArchiveError:
+                    return self._kept(row, decision, "git_refused", back), None
+            if has_process_inside(tree):
+                return self._kept(row, decision, "in_use", back), None
+            self._drop_leftover_trash(row)  # a reclaim's leftover would take the trash name
+            try:
+                with _hooks_off() as hooks:
+                    moved, trash = self._remove_aside(code_root, row, hooks)
+            except WorktreeError as exc:  # `_hooks_off` made no folder
+                _git_failed("worktree remove", exc)
                 return self._kept(row, decision, "git_refused", back), None
-        if has_process_inside(tree):
+            if moved != "in_use":
+                break
+        else:
             return self._kept(row, decision, "in_use", back), None
-        self._drop_leftover_trash(row)  # a reclaim's leftover would take the trash name
-        try:
-            with _hooks_off() as hooks:  # made before the rename, so its failure renames nothing
-                moved, trash = self._remove_aside(code_root, row, hooks, REMOVE_ATTEMPTS)
-        except WorktreeError as exc:  # `_hooks_off` made no folder
-            _git_failed("worktree remove", exc)
-            return self._kept(row, decision, "git_refused", back), None
         if moved == "trash_left":
             _LOGGER.warning("worktree: sweep kept a tree (trash_left)")
-            return self._kept(row, decision, "in_use", back), None
-        if moved == "in_use":
             return self._kept(row, decision, "in_use", back), None
         # A tree renamed aside that could not be renamed back: an archive this act saved holds
         # its work, so the missing path is unregistered and the row settles as any archived one,
@@ -3540,29 +3552,22 @@ class WorktreeService:
         return decision, trash
 
     def _remove_aside(
-        self, code_root: Path, row: WorktreeRow, options: tuple[str, ...], attempts: int = 1
+        self, code_root: Path, row: WorktreeRow, options: tuple[str, ...]
     ) -> tuple[Literal["removed", "in_use", "git_refused", "stuck", "trash_left"], Path]:
         """Under the lease, spawns blocked: rename the row's tree to `.trash-<id>` beside it,
         then `git worktree remove` its path, which Git unregisters without entering the folder.
         `trash_left`: that name is still taken (an earlier delete left it), so nothing is
-        renamed. `in_use`: the rename was refused `attempts` times, `REMOVE_RETRY_S` apart (on
-        Windows while a process has its cwd or an open file inside, as a short Git read in the
-        tree does for a moment), and nothing changed. `git_refused`: Git refused and the tree
+        renamed. `in_use`: the rename failed, for example while a Windows process held a file
+        open. A retry needs a fresh inspection. `git_refused`: Git refused and the tree
         is renamed back; `stuck` when that rename failed too (logged). Answers the renamed
         folder too, to delete after the lease only when `removed`."""
         tree = Path(row["path"])
         trash = tree.parent / f".trash-{row['worktree_id']}"  # beside the tree, in its folder
         if os.path.lexists(trash):
             return "trash_left", trash
-        for attempt in range(attempts):
-            if attempt:
-                _pause(REMOVE_RETRY_S)
-            try:
-                os.rename(tree, trash)
-                break
-            except OSError:
-                continue
-        else:
+        try:
+            os.rename(tree, trash)
+        except OSError:
             return "in_use", trash
         try:
             self._git.git(

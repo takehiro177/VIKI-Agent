@@ -131,7 +131,10 @@ def test_denied_overlapping_and_colliding_folders_are_refused_as_a_vault_is(
     assert parent.status_code in (403, 409)
 
     if sys.platform == "win32":
-        # An equal key with a different identity is a per-directory case difference.
+        # The registered directory must still resolve. Otherwise a different id at
+        # the same path models a recreated directory, not a live case collision.
+        live = service.get(registered, kind="code").root
+        monkeypatch.setattr(service, "current_root", lambda workspace: live)
         monkeypatch.setattr("os.stat", fake_stat({"st_ino": 7}))
         collision = open_code(client, root, OTHER_COMMAND)
         monkeypatch.undo()
