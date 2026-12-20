@@ -192,6 +192,28 @@ def test_a_recorded_session_answers_exists_and_its_transcript_path(home: Path) -
     assert catalog.root_for(RECORDED) == OTHER and catalog.root_for(ACTIVE) == VAULT
 
 
+def test_transcript_path_respects_the_catalogs_view_of_which_sessions_exist(home: Path) -> None:
+    class ListedCatalog(Catalog):
+        def exists(self, session_id: str) -> bool:
+            return session_id != ACTIVE
+
+    reader = ListedCatalog(home, VAULT)
+    assert Catalog(home, VAULT).transcript_path(ACTIVE) is not None
+    assert reader.transcript_path(ACTIVE) is None
+    assert reader.transcript_path(UNRECORDED) == project_dir(home, VAULT) / f"{UNRECORDED}.jsonl"
+    assert reader.transcript_path("not-a-session") is None
+
+
+def test_transcript_path_returns_the_path_it_checked(home: Path) -> None:
+    class ChangingRoots(Roots):
+        def root_of(self, session_id: str) -> Path | None:
+            return self.roots.pop(session_id, None)
+
+    reader = _bound(home, ChangingRoots({RECORDED: OTHER}))
+    assert reader.transcript_path(RECORDED) == project_dir(home, OTHER) / f"{RECORDED}.jsonl"
+    assert reader.transcript_path(RECORDED) is None
+
+
 def test_a_recorded_session_searches_its_title_and_body(home: Path) -> None:
     roots = Roots({RECORDED: OTHER})
     catalog = _bound(home, roots)

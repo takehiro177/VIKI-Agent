@@ -1175,6 +1175,10 @@ class Catalog:
         """The file backing a canonical session UUID, or None when it has no transcript."""
         if not _UUID_RE.match(session_id):
             return None
+        # A catalog with its own session index decides which transcripts exist.
+        # For filesystem lookup, check and return one path even if the root changes.
+        if type(self).exists is not Catalog.exists:
+            return self._path_for(session_id) if self.exists(session_id) else None
         path = self._path_for(session_id)
         return path if path.is_file() else None
 
