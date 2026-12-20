@@ -1058,7 +1058,7 @@ test("Vault global Back and Settings decline the same draft, then Back admits on
     vi.useRealTimers();
   }
 });
-test("a pending Vault save blocks App unmount and Back even after editor Cancel", async () => {
+test("a pending Vault save blocks Cancel, App unmount and Back until the save finishes", async () => {
   vi.useFakeTimers();
   try {
     const vault = noteNavigationApi();
@@ -1079,7 +1079,11 @@ test("a pending Vault save blocks App unmount and Back even after editor Cancel"
     await click(back());
     expect(screen.getByRole("textbox", { name: "Markdown" })).toBe(editor);
     expect(editor.value).toBe("pending B");
-    await click(screen.getByRole("button", { name: "Cancel" }));
+    const cancel = screen.getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+    expect(cancel.disabled).toBe(true);
+    await click(cancel);
+    expect(screen.getByRole("textbox", { name: "Markdown" })).toBe(editor);
+    expect(editor.value).toBe("pending B");
     await noteSettings();
     await click(back());
     expect(screen.getByRole("heading", { name: "alpha/b.md" })).toBeTruthy();
@@ -1093,12 +1097,21 @@ test("a pending Vault save blocks App unmount and Back even after editor Cancel"
         cleanup_pending: false,
       }),
     );
+    // Save reopens B to read the version that was actually committed. Back then returns to A.
+    expect(screen.queryByRole("textbox", { name: "Markdown" })).toBeNull();
+    expect(vault.note).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(vault.note).mock.calls[2]?.[1]).toBe("alpha/b.md");
     await click(back());
     await vaultListing();
     expect(screen.getByRole("heading", { name: "alpha/a.md" })).toBeTruthy();
     expect(vault.saveNote).toHaveBeenCalledTimes(1);
     expect(vault.createNote).not.toHaveBeenCalled();
-    expect(vault.note).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(vault.note).mock.calls.map(([, ref]) => ref)).toEqual([
+      "alpha/a.md",
+      "alpha/b.md",
+      "alpha/b.md",
+      "alpha/a.md",
+    ]);
   } finally {
     cleanup();
     vi.useRealTimers();

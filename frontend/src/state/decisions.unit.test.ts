@@ -109,6 +109,30 @@ test("a plan card and a question are not inline, a tool permission is", () => {
   expect(items[2]?.resource).toBe("Which one should I use?");
 });
 
+test.each(["claude", "codex"] as const)(
+  "a %s file preview uses the session identity and waits for review in chat",
+  (provider) => {
+    const card = toolCard("req-write");
+    if (card.kind !== "permission") throw new Error("Expected a permission card");
+    card.data.file_change = "+ Note text";
+    // The native protocol omits provider on a Claude Code start.
+    const info = {
+      ...(provider === "codex" ? { provider } : {}),
+      mode: "default",
+      model: "test",
+      effort: "",
+      commands: [],
+      agents: [],
+      models: [],
+      cli_version: "1",
+      resumed: false,
+    };
+    const [item] = collectDecisions({ a: view("a", { info, cards: [card] }) }, null);
+    expect(item?.provider).toBe(provider === "codex" ? "Codex" : "Claude Code");
+    expect(item?.inline).toBe(false);
+  },
+);
+
 test("a Codex change opens the conversation for review before deciding", () => {
   const card = toolCard("req-1");
   if (card.kind === "permission") card.data.file_change = "- Old\n+ New";
