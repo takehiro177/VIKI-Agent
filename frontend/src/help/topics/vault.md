@@ -21,7 +21,9 @@ A card shows the note's exact relative path, except when the note sits directly 
 A note opens with its title and available details, followed by its text without the header block. A link written as `[[Note name]]` opens a matching note. **Related** includes links and backlinks, with exact paths; missing links remain text. **Bookmark** saves the current path, and a moved note stays missing at that bookmark. **History** opens the note's edit history.
 
 ## Creating and changing notes
-With an ordinary vault open, you can also edit notes from this view.
+A note over 2 MiB opens on its last page in the Vault view or a note tab. Choose **Older** or **Newer** to read the plain text. These pages are read-only. An open note tab checks for changes while it is visible.
+
+With an ordinary vault open, you can also edit smaller notes from this view.
 Select **New note**, enter a path and its Markdown content, then select **Create note**.
 Nothing is written until you select **Create note**. Review the path first, since it becomes the note's saved location.
 Open a note and select **Edit note** to change it.

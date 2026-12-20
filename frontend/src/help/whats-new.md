@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Large files and notes.** Read project text files over 1 MiB and vault notes over 2 MiB in pages. The last page opens first. Choose Older or Newer to move through the text.
 - **Codex Bots.** VIKI Agent checks commands and file changes in Full access and Ask for approval. Choose Approve for me to let Codex review requests without these checks.
 - **Chat replies.** Claude Code and Codex keep recent tool calls and open results in view between steps.
 - **Worker chats.** Choose Claude Code or Codex for new workers in Settings › Chat › Worker chats.

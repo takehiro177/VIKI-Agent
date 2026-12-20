@@ -684,6 +684,7 @@ function fakeVault(memory = MEMORY, readable = false) {
     backlinks: vi.fn(() => new Promise<never>(() => {})),
     history: vi.fn(() => new Promise<never>(() => {})),
     bookmarks: vi.fn().mockResolvedValue({ bookmarks: [] }),
+    saveNote: vi.fn(),
   };
 }
 
@@ -932,6 +933,41 @@ test("a vault note opens as a tab with its title and body, and Edit opens it in 
 
   await click(screen.getByRole("button", { name: "Edit" }));
   expect(screen.getByText("Browse your notes and their context.")).toBeTruthy();
+});
+
+test("returning from a Vault save shows the updated text in the open note tab", async () => {
+  const { vault } = mountVault({ tabs: true });
+  vault.entries.mockResolvedValue({
+    entries: [{ ref: NOTE, title: "Idea", modified: 2 }],
+    partial: false,
+    partial_reasons: [],
+    omitted: 0,
+  });
+  await settled();
+  await openListedChat(PLAIN);
+  await railTab("Files");
+  await act(async () => {
+    fireEvent.doubleClick(within(explorer()).getByRole("button", { name: NOTE }));
+  });
+  await settled();
+  expectNoteTab();
+  const saved = "# Idea\n\nRevised in the Vault view.";
+  vault.saveNote.mockImplementation(async () => {
+    const updated = noteAnswer(NOTE);
+    updated.note.source = saved;
+    updated.note.text = saved;
+    updated.note.sha256 = "b".repeat(64);
+    vault.note.mockResolvedValue(updated);
+    return { status: "saved", cleanup_pending: false, operation_id: FAKE_WORKSPACE_ID };
+  });
+  await click(screen.getByRole("button", { name: "Edit" }));
+  await click(await screen.findByRole("button", { name: "Edit note" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), { target: { value: saved } });
+  await click(screen.getByRole("button", { name: "Save note" }));
+  expect(vault.saveNote).toHaveBeenCalledOnce();
+  await click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByText("Revised in the Vault view.")).toBeTruthy();
+  expect(screen.queryByText("A fresh idea about the plan.")).toBeNull();
 });
 
 test("a double click keeps the note tab, and a kept note tab survives a reload (AC-16)", async () => {

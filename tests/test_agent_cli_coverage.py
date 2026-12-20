@@ -16,12 +16,19 @@ import viki_agent
 from tests.test_server import _p1_app
 from viki_agent.app.agent_api import COVERS
 from viki_agent.automation import routines_api
-from viki_agent.code import card_line_api, pr_actions_api, storage_api
+from viki_agent.code import card_line_api, code_api, pr_actions_api, storage_api
+from viki_agent.vaults import vault_api
 
 # The owner gates: the routes only the window's own token opens, never a grant's. The pull
-# request writes (create, ready, merge), the storage reclaim (preview, confirm) and the Kanban
-# code-card routes (start, publish, release, check, unclaim, ops).
-OWNER_GATES = pr_actions_api.OWNER_GATES | storage_api.OWNER_GATES | card_line_api.OWNER_GATES
+# request writes, storage reclaim, Kanban code-card operations and the file and note readers
+# for the window's large text previews.
+OWNER_GATES = (
+    pr_actions_api.OWNER_GATES
+    | storage_api.OWNER_GATES
+    | card_line_api.OWNER_GATES
+    | code_api.OWNER_GATES
+    | vault_api.OWNER_GATES
+)
 
 # (method, route path ending in `{action}`) -> the actions that method serves there (routines_api
 # `perform`). Each action counts as its own route, so covering `enable` never claims `pause`.
@@ -263,10 +270,8 @@ UNCOVERED: list[tuple[str, str]] = [
 def _window_routes(app: Starlette) -> set[tuple[str, str]]:
     """Every `/api/` `Route` the window itself can call: not the agent surface (`/api/agent/`),
     the model gateway's own runtime proxy (`/api/llm/runtime/`), the window's Apply routes
-    (`/api/v2/agent-changes*`) or the owner gates (`OWNER_GATES`, the pull request writes, the
-    storage reclaim and the Kanban code-card writes) — none of which a `viki-agent` command
-    reaches through a window call, and the last three of which answer only the window's own
-    token, never a grant's."""
+    (`/api/v2/agent-changes*`) or the owner gates (`OWNER_GATES`). A `viki-agent` command
+    cannot reach those routes through a window call."""
     window: set[tuple[str, str]] = set()
     for route in app.routes:
         if not isinstance(route, Route) or not route.path.startswith("/api/"):
@@ -342,7 +347,7 @@ def test_covers_never_reaches_the_apply_routes() -> None:
 
 
 def test_covers_never_reaches_the_owner_gates() -> None:
-    assert len(OWNER_GATES) == 11
+    assert len(OWNER_GATES) == 14
     for pairs in COVERS.values():
         assert not pairs & OWNER_GATES
         assert not [path for _method, path in pairs if "/pull-request/" in path]
@@ -361,5 +366,28 @@ def test_the_agent_surface_imports_nothing_of_the_owner_gates() -> None:
             elif isinstance(node, ast.Import):
                 named.extend(alias.name for alias in node.names)
         assert named, source.name
-        banned = ("pr_actions", "worktree_reclaim", "storage_api", "card_line", "card_publish")
+        banned = (
+            "pr_actions",
+            "worktree_reclaim",
+            "storage_api",
+            "card_line",
+            "card_publish",
+            "text_pages",
+            "file_page",
+            "note_page",
+        )
         assert [name for name in named if any(ban in name for ban in banned)] == [], source.name
+
+
+def test_paged_readers_are_only_for_the_window() -> None:
+    note_path = "/api/v2/vaults/{workspace_id}/note-pages/{ref:path}"
+    assert {
+        ("GET", "/api/v2/code/{workspace_id}/file-page"),
+        ("GET", note_path),
+        ("HEAD", note_path),
+    } <= OWNER_GATES
+    assert not any(
+        "/file-page" in path or "/note-pages/" in path
+        for pairs in COVERS.values()
+        for _method, path in pairs
+    )

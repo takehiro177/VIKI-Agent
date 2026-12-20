@@ -435,6 +435,13 @@ requests to open a vault, worktree, Bot memory or transcript in an external edit
 ignores those requests. The Git chip in the status bar reports the repository containing the
 vault. A note&#x27;s history requires a Git repository rooted at the vault itself. If the vault is a
 subfolder of a larger project, the note inspector leaves that project&#x27;s commits out.</p>
+<p>The window can <a href="using-the-app.html#read-large-files-and-notes">read a large project file or vault note in pages</a>.
+Each request checks the file again. The page reader and the note change checks are only
+available to the window. They add no chat commands or write access. An open note tab
+checks the file&#x27;s attributes for changes while it is visible. An edit that preserves
+all the attributes being checked can go unnoticed. Reopen the tab to read the file again.
+The page reader skips the vault&#x27;s <code>bot-memory/</code> folder and has no access to Bot memory
+in the app&#x27;s data folder or to conversation transcripts.</p>
 <h3 id="github-issues-and-pull-requests">GitHub issues and pull requests</h3>
 <p>A project&#x27;s <strong>Issues</strong> tab and a worktree&#x27;s <strong>Pull request</strong> tab, and a chat&#x27;s
 <code>viki-agent issues</code> and <code>viki-agent pull</code> commands, read a trusted project&#x27;s GitHub issues, and

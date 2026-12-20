@@ -30,6 +30,7 @@ from viki_agent.conversations.turn_parts import (
     render_excerpt_block,
 )
 from viki_agent.domain import CanonicalRoot
+from viki_agent.text_pages import SNIFF_BYTES, TextPage, page, sniff
 from viki_agent.vaults.note_metadata import (
     DisplayMetadata,
     StructureState,
@@ -244,6 +245,7 @@ class NoteInspection:
     links: tuple[LinkResult, ...]
     partial: bool
     partial_reasons: tuple[PartialReason, ...]
+    version: str
 
 
 @dataclass(frozen=True)
@@ -355,6 +357,11 @@ def excluded_part(part: str, *, write: bool) -> bool:
 
 def is_bot_memory_ref(ref: str) -> bool:
     return ref.partition("/")[0].casefold() == BOT_MEMORY_FOLDER
+
+
+def _note_version(stamp: tuple[int, ...]) -> str:
+    """Opaque change hint for readers. Only the full content SHA-256 can authorize an edit."""
+    return hashlib.blake2s(repr(stamp).encode("ascii"), digest_size=16).hexdigest()
 
 
 def _counts_as_note(name: str) -> bool:
@@ -740,6 +747,33 @@ class VaultService:
     def _read_root(self, root: CanonicalRoot, ref: str) -> Note:
         return self._read_stamped(root, ref)[0]
 
+    @contextmanager
+    def _page_note(self, workspace_id: str, ref: str) -> Iterator[tuple[int, int, str]]:
+        root = self._root(workspace_id)
+        parts = safe_ref(ref)
+        if is_bot_memory_ref(ref):
+            raise VaultError("private_path")
+        if PurePosixPath(parts[-1]).suffix.casefold() not in NOTE_SUFFIXES:
+            raise VaultError("unsupported_note")
+        with _open_window(root, parts, paged=True) as (handle, size, stamp):
+            yield handle, size, _note_version(stamp)
+
+    def note_version(self, workspace_id: str, ref: str) -> str:
+        with self._page_note(workspace_id, ref) as (_, _, version):
+            return version
+
+    def read_page(
+        self, workspace_id: str, ref: str, before: int | None = None
+    ) -> tuple[TextPage, str]:
+        """Sniff once and read one window from the same checked, still-bound note."""
+        with self._page_note(workspace_id, ref) as (handle, size, version):
+            reason = sniff(_read_page_bytes(handle, 0, min(size, SNIFF_BYTES)))
+            if reason:
+                return TextPage(size, 0, 0, None, reason), version
+            return page(
+                lambda offset, n: _read_page_bytes(handle, offset, n), size, before
+            ), version
+
     def metadata(self, workspace_id: str, refs: list[str]) -> MetadataBatch:
         if not isinstance(refs, list) or not 1 <= len(refs) <= 32:
             raise VaultError("invalid_metadata_request")
@@ -925,47 +959,35 @@ class VaultService:
             raise VaultError("invalid_ref")
         if PurePosixPath(parts[-1]).suffix.casefold() not in NOTE_SUFFIXES:
             raise VaultError("unsupported_note")
-        if sys.platform != "win32":
-            return _read_prefix_at(root, parts, budget, limit)
-        observations: list[tuple[int, tuple[int, ...]]] = []
-
-        def observe(handle: int) -> None:
-            observations.append((handle, _prefix_stamp(handle, directory=True)))
-
-        try:
-            with _open_ancestor_chain(
-                root, parts[:-1], checkpoint=budget.check, observe=observe
-            ) as parent:
-                budget.check()
-                path = parent / parts[-1]
-                with _open_note(path) as handle:
-                    before = _prefix_stamp(handle)
-                    size = (before[-4] << 32) | before[-3]
-                    data, lines = bytearray(), 0
-                    while len(data) < min(size, limit) and lines < 256:
-                        amount = budget.amount(min(4096, size - len(data), limit - len(data)))
-                        buffer, transferred = ctypes.create_string_buffer(amount), wintypes.DWORD()
-                        ok = _ReadFile(handle, buffer, amount, ctypes.byref(transferred), None)
-                        budget.charge(transferred.value)
-                        if not ok:
-                            raise ctypes.WinError(ctypes.get_last_error(), "ReadFile")
-                        if transferred.value == 0 or transferred.value > amount:
-                            raise VaultError("changed")
-                        chunk = buffer.raw[: transferred.value]
-                        data.extend(chunk)
-                        lines += chunk.count(b"\n")
-                    _verify_root(root, Path(root.display))
-                    if before != _prefix_stamp(handle) or not same_final_path(handle, str(path)):
+        with _open_window(root, parts, checkpoint=budget.check) as (handle, size, _):
+            data, lines = bytearray(), 0
+            while len(data) < min(size, limit) and lines < 256:
+                amount = budget.amount(min(4096, size - len(data), limit - len(data)))
+                if sys.platform == "win32":
+                    buffer, transferred = ctypes.create_string_buffer(amount), wintypes.DWORD()
+                    ok = _ReadFile(handle, buffer, amount, ctypes.byref(transferred), None)
+                    budget.charge(transferred.value)
+                    if not ok:
+                        raise ctypes.WinError(ctypes.get_last_error(), "ReadFile")
+                    if transferred.value > amount:
                         raise VaultError("changed")
-                    if any(
-                        stamp != _prefix_stamp(held, directory=True) for held, stamp in observations
-                    ):
-                        raise VaultError("changed")
-                    return bytes(data), len(data) == size
-        except OSError as exc:
-            raise VaultError("read_failed") from exc
+                    chunk = buffer.raw[: transferred.value]
+                else:
+                    chunk = os.read(handle, amount)
+                    budget.charge(len(chunk))
+                if not chunk or len(chunk) > amount:
+                    raise VaultError("changed")
+                data.extend(chunk)
+                lines += chunk.count(b"\n")
+            return bytes(data), len(data) == size
 
-    def _read_stamped(self, root: CanonicalRoot, ref: str) -> tuple[Note, float]:
+    def _read_stamped(
+        self,
+        root: CanonicalRoot,
+        ref: str,
+        *,
+        observe: Callable[[tuple[int, ...]], None] | None = None,
+    ) -> tuple[Note, float]:
         """One open-read-close of a note and the modification time of the file it read."""
         parts = safe_ref(ref)
         if PurePosixPath(parts[-1]).suffix.casefold() not in NOTE_SUFFIXES:
@@ -975,9 +997,14 @@ class VaultService:
                 with _open_ancestor_chain(root, parts[:-1]) as parent:
                     path = parent / parts[-1]
                     with _open_note(path) as handle:
+                        before = _prefix_stamp(handle) if observe is not None else None
                         data, modified = _read_note_handle(handle)
+                        if observe is not None and before is not None:
+                            if before != _prefix_stamp(handle):
+                                raise VaultError("changed", read_bytes=len(data))
+                            observe(before)
             else:
-                data, modified = _read_note_at(root, parts)
+                data, modified = _read_note_at(root, parts, observe=observe)
         except VaultError:
             raise
         except OSError as exc:
@@ -1055,12 +1082,14 @@ class VaultService:
         root = self._root(workspace_id)
         expires = time.monotonic() + DEADLINE_SECONDS
         scan = self._scan_root(root, expires)
-        note = self._read_root(root, ref)
+        stamps: list[tuple[int, ...]] = []
+        note, _ = self._read_stamped(root, ref, observe=stamps.append)
         return NoteInspection(
             note,
             self._resolve_from_index(note, _Index(scan.entries, self._platform)),
             scan.partial,
             scan.partial_reasons,
+            _note_version(stamps[0]),
         )
 
     def history(self, workspace_id: str, ref: str, *, limit: int = MAX_COMMITS) -> NoteHistory:
@@ -1346,7 +1375,7 @@ if sys.platform == "win32":
             yield handle
 
     @contextmanager
-    def _open_note(path: Path) -> Iterator[int]:
+    def _open_note(path: Path, *, paged: bool = False) -> Iterator[int]:
         with _handle(path, directory=False) as handle:
             info = _handle_info(handle)
             if (
@@ -1357,7 +1386,7 @@ if sys.platform == "win32":
             if not same_final_path(handle, str(path)):
                 raise VaultError("private_path")
             size = (int(info.size_high) << 32) | int(info.size_low)
-            if size > MAX_NOTE_BYTES:
+            if not paged and size > MAX_NOTE_BYTES:
                 raise VaultError("note_too_large")
             yield handle
 
@@ -1381,11 +1410,64 @@ if sys.platform == "win32":
             int(info.written.dwLowDateTime),
         )
 
+    @contextmanager
+    def _open_window(
+        root: CanonicalRoot,
+        parts: tuple[str, ...],
+        *,
+        checkpoint: Callable[[], None] | None = None,
+        paged: bool = False,
+    ) -> Iterator[tuple[int, int, tuple[int, ...]]]:
+        """Hold and recheck every binding for a metadata prefix or an explicit page."""
+        observations: list[tuple[int, tuple[int, ...]]] = []
+
+        def observe(handle: int) -> None:
+            observations.append((handle, _prefix_stamp(handle, directory=True)))
+
+        try:
+            with _open_ancestor_chain(
+                root, parts[:-1], checkpoint=checkpoint, observe=observe
+            ) as parent:
+                if checkpoint is not None:
+                    checkpoint()
+                path = parent / parts[-1]
+                with _open_note(path, paged=paged) as handle:
+                    before = _prefix_stamp(handle)
+                    yield handle, (before[-4] << 32) | before[-3], before
+                    _verify_root(root, Path(root.display))
+                    if before != _prefix_stamp(handle) or not same_final_path(handle, str(path)):
+                        raise VaultError("changed")
+                    if any(
+                        stamp != _prefix_stamp(held, directory=True) for held, stamp in observations
+                    ):
+                        raise VaultError("changed")
+        except OSError as exc:
+            raise VaultError("read_failed") from exc
+
+    _SetFilePointerEx = _fn(
+        "SetFilePointerEx",
+        wintypes.BOOL,
+        wintypes.HANDLE,
+        wintypes.LARGE_INTEGER,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    )
+
+    def _read_page_bytes(handle: int, offset: int, n: int) -> bytes:
+        if not _SetFilePointerEx(handle, offset, None, 0):  # FILE_BEGIN
+            raise ctypes.WinError(ctypes.get_last_error(), "SetFilePointerEx")
+        return _read_exact(handle, n)
+
     def _read_note_handle(handle: int) -> tuple[bytes, float]:
         info = _handle_info(handle)
         size = (int(info.size_high) << 32) | int(info.size_low)
         if size > MAX_NOTE_BYTES:
             raise VaultError("note_too_large")
+        # FILETIME counts 100 ns ticks from 1601-01-01; the Unix epoch is 11_644_473_600 s later.
+        ticks = (int(info.written.dwHighDateTime) << 32) | int(info.written.dwLowDateTime)
+        return _read_exact(handle, size), ticks / 10_000_000 - 11_644_473_600
+
+    def _read_exact(handle: int, size: int) -> bytes:
         data = bytearray()
         while len(data) < size:
             amount = min(size - len(data), 64 * 1024)
@@ -1393,12 +1475,10 @@ if sys.platform == "win32":
             read = wintypes.DWORD()
             if not _ReadFile(handle, buffer, amount, ctypes.byref(read), None):
                 raise ctypes.WinError(ctypes.get_last_error(), "ReadFile")
-            if read.value == 0:
+            if read.value == 0 or read.value > amount:
                 raise VaultError("changed")
             data.extend(buffer.raw[: read.value])
-        # FILETIME counts 100 ns ticks from 1601-01-01; the Unix epoch is 11_644_473_600 s later.
-        ticks = (int(info.written.dwHighDateTime) << 32) | int(info.written.dwLowDateTime)
-        return bytes(data), ticks / 10_000_000 - 11_644_473_600
+        return bytes(data)
 
 else:
     # Every POSIX open is relative to an open directory descriptor and refuses a symlink, so a
@@ -1535,9 +1615,14 @@ else:
             info.st_mode,
         )
 
-    def _read_prefix_at(
-        root: CanonicalRoot, parts: tuple[str, ...], budget: _PrefixBudget, limit: int
-    ) -> tuple[bytes, bool]:
+    @contextmanager
+    def _open_window(
+        root: CanonicalRoot,
+        parts: tuple[str, ...],
+        *,
+        checkpoint: Callable[[], None] | None = None,
+        paged: bool = False,
+    ) -> Iterator[tuple[int, int, tuple[int, ...]]]:
         observations: list[tuple[int, int | None, str, _DirectoryScope, tuple[int, ...]]] = []
 
         def observe(fd: int, parent: int | None, name: str, scope: _DirectoryScope) -> None:
@@ -1546,16 +1631,17 @@ else:
 
         try:
             with (
-                _open_root_fd(root, checkpoint=budget.check, observe=observe) as root_fd,
+                _open_root_fd(root, checkpoint=checkpoint, observe=observe) as root_fd,
                 ExitStack() as stack,
             ):
                 parent = root_fd
                 for part in parts[:-1]:
-                    child = _open_dir_at(parent, part, checkpoint=budget.check)
+                    child = _open_dir_at(parent, part, checkpoint=checkpoint)
                     stack.callback(os.close, child)
                     observe(child, parent, part, "vault")
                     parent = child
-                budget.check()
+                if checkpoint is not None:
+                    checkpoint()
                 try:
                     fd = os.open(parts[-1], _NOTE_FLAGS, dir_fd=parent)
                 except FileNotFoundError as exc:
@@ -1569,18 +1655,10 @@ else:
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     raise VaultError("unsafe_path")
                 _refuse_alias(fd)
-                if info.st_size > MAX_NOTE_BYTES:
+                if not paged and info.st_size > MAX_NOTE_BYTES:
                     raise VaultError("note_too_large")
                 before = _posix_prefix_stamp(info)
-                data, lines = bytearray(), 0
-                while len(data) < min(info.st_size, limit) and lines < 256:
-                    amount = budget.amount(min(4096, info.st_size - len(data), limit - len(data)))
-                    chunk = os.read(fd, amount)
-                    budget.charge(len(chunk))
-                    if not chunk or len(chunk) > amount:
-                        raise VaultError("changed")
-                    data.extend(chunk)
-                    lines += chunk.count(b"\n")
+                yield fd, info.st_size, before
                 _verify_root(root, Path(root.display))
                 try:
                     if before != _posix_prefix_stamp(os.fstat(fd)) or before != _posix_prefix_stamp(
@@ -1599,9 +1677,17 @@ else:
                             raise VaultError("changed")
                 except OSError as exc:
                     raise VaultError("changed") from exc
-                return bytes(data), len(data) == info.st_size
         except OSError as exc:
             raise VaultError("read_failed") from exc
+
+    def _read_page_bytes(handle: int, offset: int, n: int) -> bytes:
+        data = bytearray()
+        while len(data) < n:
+            chunk = os.pread(handle, min(n - len(data), 64 * 1024), offset + len(data))
+            if not chunk:
+                raise VaultError("changed")
+            data += chunk
+        return bytes(data)
 
     def _read_file_at(parent_fd: int, name: str, limit: int) -> tuple[bytes, os.stat_result]:
         try:
@@ -1625,17 +1711,27 @@ else:
                 if not chunk:
                     raise VaultError("changed")
                 data += chunk
+            # A writer can replace part of a note between chunks without changing its size.
+            if _posix_prefix_stamp(info) != _posix_prefix_stamp(os.fstat(fd)):
+                raise VaultError("changed", read_bytes=len(data))
             return bytes(data), info
         finally:
             os.close(fd)
 
-    def _read_note_at(root: CanonicalRoot, parts: tuple[str, ...]) -> tuple[bytes, float]:
+    def _read_note_at(
+        root: CanonicalRoot,
+        parts: tuple[str, ...],
+        *,
+        observe: Callable[[tuple[int, ...]], None] | None = None,
+    ) -> tuple[bytes, float]:
         with _open_root_fd(root) as root_fd, ExitStack() as stack:
             parent = root_fd
             for part in parts[:-1]:
                 parent = _open_dir_at(parent, part)
                 stack.callback(os.close, parent)
             data, info = _read_file_at(parent, parts[-1], MAX_NOTE_BYTES)
+            if observe is not None:
+                observe(_posix_prefix_stamp(info))
             return data, info.st_mtime
 
     def _scan_fd(folder: int, relative: tuple[str, ...], depth: int, budget: _Budget) -> None:
