@@ -391,10 +391,17 @@ notification or follow-up sent to a Bot chat uses that chat's agent. Linking a t
 shared thread to a Kanban card leaves its agent and permissions in place.
 
 New Codex Bot chats start with **Full access**, even if you chose a different default for
-ordinary chats. The Bot can run commands, use the network and change files anywhere your
-account can, without asking first. This includes protected and read-only vaults. To change
-permissions for this chat, select **Full access** in its header before sending or between
-turns. VIKI remembers that choice when you reopen the chat.
+ordinary chats. The Bot can use the network and change files with your account's permissions,
+including in protected and read-only vaults. VIKI Agent checks each command and file change
+Codex requests and answers without asking you.
+
+Choose **Ask for approval** to see a card for each request that passes the checks. In
+**Approve for me**, VIKI Agent's Bot checks on commands and file changes are off. Codex
+reviews eligible requests and can still ask you to decide.
+[What the checks cover](security.md#codex-bot-permissions)
+
+Use the chat header to change permissions before sending or between turns. VIKI remembers
+that choice when you reopen the chat.
 
 A Codex Bot uses the app's Codex sign-in. If its selected model or thinking level becomes
 unavailable, VIKI stops before sending. Update the Bot and start a new task thread to try a
@@ -1264,6 +1271,8 @@ The Learning card lists marked chats under **Sessions that read web or MCP conte
 Use **Clear** only after checking the chat.
 
 ### The write fence
+
+For Codex, see [Codex Bot permissions](security.md#codex-bot-permissions).
 
 Every Claude Code Bot chat, task thread, Bot-thread turn and routine run starts with a write fence: Claude
 Code asks VIKI Agent, through a `PreToolUse` hook, before its `Write`, `Edit`, `MultiEdit` and

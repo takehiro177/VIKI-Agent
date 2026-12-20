@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Codex Bots.** VIKI Agent checks commands and file changes in Full access and Ask for approval. Choose Approve for me to let Codex review requests without these checks.
 - **Chat replies.** Claude Code and Codex keep recent tool calls and open results in view between steps.
 - **Worker chats.** Choose Claude Code or Codex for new workers in Settings › Chat › Worker chats.
 - **Chat skills.** Choose a skill with `/` before your first message. Claude Code, Codex and local LLM chats all use `/<name>` in your draft.

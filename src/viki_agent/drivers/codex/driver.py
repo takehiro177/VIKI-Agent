@@ -6,15 +6,16 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from viki_agent.conversations.artifacts import (
     MAX_ARTIFACT_PREVIEW_BYTES,
@@ -60,7 +61,8 @@ from viki_agent.events import (
     Usage,
     UserMessage,
 )
-from viki_agent.messaging.push_guard import push_reason
+from viki_agent.messaging.bot_fence import GUARD_DEADLINE_S, MSG_FAILED
+from viki_agent.messaging.push_guard import MSG_GUARD_FAILED, push_reason
 from viki_agent.turn_input import TurnInput
 
 _TOOL_TYPES = {
@@ -78,6 +80,11 @@ APPROVAL_TIMEOUT_S = 240
 _MAX_COMMAND_APPROVALS = 8
 _MAX_COMMAND_CHARS = 8192
 _WORKER_GUARD_DEADLINE_S = 20.0
+_STOP_ON_UNREVIEWED = True
+_WINDOWS_POWERSHELL = r"c:\windows\system32\windowspowershell\v1.0\powershell.exe"
+_POWERSHELL = re.compile(
+    r"""(?ix)(?:"(?:[^"]*[/\\])?powershell\.exe"|(?:[^\s'"]*[/\\])?powershell\.exe)(?:\s+|$)"""
+)
 # Match the composer's isSkillName. Only spaces and tabs can join adjacent skills.
 _SLASH_SKILL = re.compile(r"/([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})(?=\s|$)[ \t]*")
 # Keep one extra character so the preview can mark a cut even in ASCII output.
@@ -97,12 +104,68 @@ _WORKER_GUIDANCE = (
 )
 
 
+class CodexGuard(Protocol):
+    async def check_command(self, command: str, cwd: str) -> str | None: ...
+    async def check_write(self, paths: Sequence[str], session_id: str | None) -> str | None: ...
+    def note(self, source: str) -> None: ...
+
+
+def _guard_command(command: str) -> str | None:
+    """Codex renders Windows PowerShell's script as one shell-quoted argument."""
+    wrapper = _POWERSHELL.match(command)
+    if wrapper is None:
+        return command
+    if wrapper[0].rstrip().strip('"').casefold() not in ("powershell.exe", _WINDOWS_POWERSHELL):
+        return None
+    args = command[wrapper.end() :].split(maxsplit=1)
+    if len(args) != 2 or args[0].casefold() != "-command":
+        return None
+    script = args[1]
+    if script.startswith("'") and script.endswith("'"):
+        try:
+            (script,) = shlex.split(script)
+        except ValueError:
+            return None
+    elif not re.fullmatch(r"""[^\s"']+""", script):
+        return None
+    return script if script.strip() else None
+
+
+async def _guard_result(
+    check: Awaitable[str | None], failure: str, *, worker: bool = False
+) -> str | None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + (_WORKER_GUARD_DEADLINE_S if worker else GUARD_DEADLINE_S)
+    try:
+        async with asyncio.timeout_at(deadline):
+            reason = await check
+        # A ready result can beat the timeout callback even after the deadline.
+        return failure if loop.time() >= deadline else reason
+    except Exception:
+        return failure
+
+
 def _object(value: object) -> Object:
     return value if isinstance(value, dict) else {}
 
 
 def _text(value: object) -> str:
     return value if isinstance(value, str) else ""
+
+
+def _change_names(change: Object) -> list[str]:
+    kind = _object(change.get("kind"))
+    if kind.get("type") not in ("add", "delete", "update") or not isinstance(
+        change.get("diff"), str
+    ):
+        return []
+    names = [_text(change.get("path"))]
+    for key in ("move_path", "movePath"):
+        if kind.get(key) is not None:
+            names.append(_text(kind[key]))
+    if any(not name or any(ord(c) < 32 for c in name) for name in names):
+        return []
+    return names
 
 
 def _identifier(value: object) -> str:
@@ -363,6 +426,9 @@ class _Turn:
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     active_tools: dict[str, ToolStarted] = field(default_factory=dict)
     edits: dict[str, list[Object]] = field(default_factory=dict)
+    reviewed: set[str] = field(default_factory=set)
+    refusals: int = 0
+    refusal_reasons: dict[str, str] = field(default_factory=dict)
     command_output: dict[str, str] = field(default_factory=dict)
     reasoning: dict[str, _Reasoning] = field(default_factory=dict)
     finalized: set[str] = field(default_factory=set)
@@ -376,10 +442,10 @@ class _Turn:
 @dataclass
 class _CommandApproval:
     turn: _Turn
+    item_id: str
     card_id: str
     answer: asyncio.Future[bool]
     displayed: bool = False
-    edit_item: str | None = None
 
 
 class WorkerSendStopped(Exception):
@@ -403,6 +469,7 @@ class CodexDriver:
         check_roots: Callable[[], Awaitable[tuple[Path, ...]]] | None = None,
         bot_prompt: str | None = None,
         worker: bool = False,
+        guard: CodexGuard | None = None,
     ) -> None:
         self._cwd = cwd
         self._model = model
@@ -432,10 +499,19 @@ class CodexDriver:
             or (effort is not None and model is None)
         ):
             raise StartError("bad_request", "Invalid Codex Bot launch.")
+        if bot_prompt is not None and guard is None:
+            raise StartError(
+                "bad_request",
+                "This Bot's safety checks couldn't start. Restart VIKI Agent and try again.",
+            )
         self._bot_prompt = bot_prompt
+        self._guard = guard if bot_prompt is not None else None
+        self._checked = self._guard is not None and mode != "auto_review"
         self._mode = mode
         self._full = mode == "full_access"
-        self._approval_policy = "never" if self._full else "on-request"
+        self._approval_policy = (
+            "untrusted" if bot_prompt is not None else "never" if self._full else "on-request"
+        )
         self._reviewer = "auto_review" if mode == "auto_review" else "user"
         self._additional = tuple(Path(p) for p in additional_roots)
         self._review_roots = () if self._full else (cwd, *self._additional)
@@ -454,6 +530,7 @@ class CodexDriver:
             on_notification=self._notification,
             on_request=self._request,
             on_exit=self._exit,
+            rules_for="Bot" if bot_prompt is not None else "worker" if worker else None,
         )
 
     @property
@@ -547,12 +624,12 @@ class CodexDriver:
         sandbox = _object(data.get("sandbox"))
         if data.get("approvalPolicy") != self._approval_policy:
             return False
+        check_reviewer = self._bot_prompt is not None or not self._full
+        if check_reviewer and data.get("approvalsReviewer") != self._reviewer:
+            return False
         if self._full:
             return sandbox.get("type") == "dangerFullAccess"
-        if (
-            data.get("approvalsReviewer") != self._reviewer
-            or sandbox.get("networkAccess") is not False
-        ):
+        if sandbox.get("networkAccess") is not False:
             return False
         roots = sandbox.get("writableRoots")
         return (
@@ -743,8 +820,9 @@ class CodexDriver:
         if not self.alive or self._thread_id is None or self._closing:
             raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
         # On resume the saved ID exists before Codex confirms the policy and MCP inventory.
-        if self._worker and not self._started:
-            raise SendError("bad_request", "This Codex worker is not ready.", unsent=True)
+        if (self._worker or self._bot_prompt is not None) and not self._started:
+            role = "worker" if self._worker else "Bot"
+            raise SendError("bad_request", f"This Codex {role} is not ready.", unsent=True)
         if self.busy:
             raise SendError("bad_request", "Codex is still working on a turn.", unsent=True)
         # The chat already shows Stop. Keep this turn interruptible during the
@@ -862,6 +940,11 @@ class CodexDriver:
         turn = self._turn
         if turn is None or turn.completion is not None:
             return
+        await self._interrupt_turn(turn)
+
+    async def _interrupt_turn(self, turn: _Turn) -> None:
+        if self._turn is not turn:
+            return
         turn.stopping = True
         self._cancel_commands()
         try:
@@ -931,9 +1014,10 @@ class CodexDriver:
         if method == _COMMAND_APPROVAL:
             turn = self._edit_turn()
             command, cwd = _text(params.get("command")), _text(params.get("cwd"))
+            item_id = _identifier(params.get("itemId"))
             decisions = params.get("availableDecisions")
             if (
-                self._full
+                (self._full and not self._checked)
                 or turn is None
                 or not turn.id
                 or params.get("threadId") != self._thread_id
@@ -945,25 +1029,30 @@ class CodexDriver:
                     decisions is not None
                     and (not isinstance(decisions, list) or "accept" not in decisions)
                 )
-                or not _identifier(params.get("itemId"))
+                or not item_id
+                or (self._checked and item_id in turn.finalized)
                 or not command.strip()
                 or len(command) > _MAX_COMMAND_CHARS
                 or "\0" in command
                 or not cwd
                 or len(cwd) > 4096
+                or "\0" in cwd
                 or request_id in self._command_approvals
                 or len(self._command_approvals) >= _MAX_COMMAND_APPROVALS
             ):
                 return {"decision": "decline"}
             approval = self._command_approvals[request_id] = _CommandApproval(
-                turn, f"codex-command-{uuid.uuid4()}", asyncio.get_running_loop().create_future()
+                turn,
+                item_id,
+                f"codex-command-{uuid.uuid4()}",
+                asyncio.get_running_loop().create_future(),
             )
             return lambda: self._review_command(request_id, approval, command, cwd)
         if method == "item/fileChange/requestApproval":
             turn = self._edit_turn()
             item_id = _identifier(params.get("itemId"))
             if (
-                not self._review_roots
+                (not self._review_roots and not self._checked)
                 or not turn
                 or not turn.id
                 or params.get("threadId") != self._thread_id
@@ -977,14 +1066,47 @@ class CodexDriver:
                 return {"decision": "decline"}
             approval = self._command_approvals[request_id] = _CommandApproval(
                 turn,
+                item_id,
                 f"codex-edit-{uuid.uuid4()}",
                 asyncio.get_running_loop().create_future(),
-                edit_item=item_id,
             )
-            return lambda: self._review_edit(request_id, approval, item_id, changes)
+            return lambda: self._review_edit(request_id, approval, changes)
         if method == "item/permissions/requestApproval":
             return {"permissions": {}, "scope": "turn"}
         return None
+
+    def _approval_active(self, request_id: int | str, approval: _CommandApproval) -> bool:
+        return (
+            self._edit_turn() is approval.turn
+            and self._command_approvals.get(request_id) is approval
+            and not approval.answer.cancelled()
+        )
+
+    def _refuse(self, approval: _CommandApproval, reason: str) -> Object:
+        turn = approval.turn
+        turn.refusal_reasons[approval.item_id] = (
+            reason if len(reason) <= 120 else reason[:119] + "…"
+        )
+        turn.refusals += 1
+        if turn.refusals < 3:
+            return {"decision": "decline"}
+        turn.stopping = True
+        self._cancel_commands()
+        self._emit(
+            Error(
+                code="bad_request",
+                message="VIKI Agent stopped this turn: the Bot kept trying something its checks "
+                f"refuse. {reason}",
+                recoverable=True,
+            )
+        )
+        return {"decision": "cancel"}
+
+    def _accept(self, approval: _CommandApproval) -> Object:
+        if self._checked:
+            approval.turn.refusal_reasons.pop(approval.item_id, None)
+            approval.turn.reviewed.add(approval.item_id)
+        return {"decision": "accept"}
 
     def _review_path(self, name: str) -> Path | None:
         path = self._cwd / name
@@ -1022,19 +1144,10 @@ class CodexDriver:
         versions: list[tuple[int, ...] | None] = []
         try:
             for change in changes:
-                kind = _object(change.get("kind"))
-                action = kind.get("type")
-                diff = change.get("diff")
-                if action not in ("add", "delete", "update") or not isinstance(diff, str):
+                if not (names := _change_names(change)):
                     return None
-                names = [change.get("path")]
-                for key in ("move_path", "movePath"):
-                    if kind.get(key) is not None:
-                        names.append(kind[key])
                 paths = []
                 for name in names:
-                    if not isinstance(name, str) or not name or any(ord(c) < 32 for c in name):
-                        return None
                     path = self._review_path(name)
                     if path is None:
                         return None
@@ -1047,8 +1160,8 @@ class CodexDriver:
                             return None
                         versions.append((info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size))
                     paths.append(str(path))
-                targets.append(f"{action} {' -> '.join(paths)}")
-                lines.append(f"{targets[-1]}\n{diff}")
+                targets.append(f"{change['kind']['type']} {' -> '.join(paths)}")
+                lines.append(f"{targets[-1]}\n{change['diff']}")
             preview = "\n".join(lines)
             if not 0 < len(preview) <= _MAX_COMMAND_CHARS:
                 return None
@@ -1057,18 +1170,26 @@ class CodexDriver:
             return None
 
     async def _review_edit(
-        self, request_id: int | str, approval: _CommandApproval, item_id: str, changes: list[Object]
+        self, request_id: int | str, approval: _CommandApproval, changes: list[Object]
     ) -> Object:
         event: type[RequestAnswered] | type[RequestCancelled] = RequestCancelled
         try:
             await self._check_access()
+            paths: list[str] = []
+            if self._checked and self._guard is not None:
+                for change in changes:
+                    if not (names := _change_names(change)):
+                        return {"decision": "decline"}
+                    paths.extend(str(self._cwd / name) for name in names)
+                reason = await _guard_result(self._guard.check_write(paths, None), MSG_FAILED)
+                if not self._approval_active(request_id, approval):
+                    return {"decision": "decline"}
+                if reason is not None:
+                    return self._refuse(approval, reason)
+                if self._full:
+                    return self._accept(approval)
             preview = await asyncio.to_thread(self._edit_preview, changes)
-            if (
-                not preview
-                or approval.answer.cancelled()
-                or self._edit_turn() is not approval.turn
-                or item_id in approval.turn.finalized
-            ):
+            if not preview or not self._approval_active(request_id, approval):
                 return {"decision": "decline"}
             approval.displayed = True
             self._emit(
@@ -1085,15 +1206,18 @@ class CodexDriver:
                 allow = await approval.answer
             if allow:
                 await self._check_access()
-                if (
-                    await asyncio.to_thread(self._edit_preview, changes) != preview
-                    or self._edit_turn() is not approval.turn
-                    or item_id in approval.turn.finalized
-                    or self._command_approvals.get(request_id) is not approval
-                ):
+                current = await asyncio.to_thread(self._edit_preview, changes)
+                if current != preview or not self._approval_active(request_id, approval):
                     return {"decision": "decline"}
+                # A web read or a card run could have marked the session while the card was open.
+                if paths and self._guard is not None:
+                    reason = await _guard_result(self._guard.check_write(paths, None), MSG_FAILED)
+                    if not self._approval_active(request_id, approval):
+                        return {"decision": "decline"}
+                    if reason is not None:
+                        return self._refuse(approval, reason)
             event = RequestAnswered
-            return {"decision": "accept" if allow else "decline"}
+            return self._accept(approval) if allow else {"decision": "decline"}
         except TimeoutError, SendError:
             return {"decision": "decline"}
         finally:
@@ -1132,30 +1256,40 @@ class CodexDriver:
         except SendError:
             return None
 
+    async def _command_reason(self, command: str, cwd: str) -> str | None:
+        if not command or len(command) > _MAX_COMMAND_CHARS or "\0" in command:
+            return MSG_GUARD_FAILED
+        script = _guard_command(command)
+        if script is None:
+            return MSG_GUARD_FAILED
+        if self._worker:
+            return await _guard_result(
+                asyncio.to_thread(push_reason, script), MSG_GUARD_FAILED, worker=True
+            )
+        if self._guard is None:
+            return MSG_GUARD_FAILED
+        return await _guard_result(self._guard.check_command(script, cwd), MSG_GUARD_FAILED)
+
     async def _review_command(
         self, request_id: int | str, approval: _CommandApproval, command: str, cwd: str
     ) -> Object:
         event: type[RequestAnswered] | type[RequestCancelled] = RequestCancelled
         try:
-            # Only command approvals sent to VIKI reach this check. Codex can decide internally.
-            if self._worker:
-                try:
-                    loop = asyncio.get_running_loop()
-                    deadline = loop.time() + _WORKER_GUARD_DEADLINE_S
-                    async with asyncio.timeout_at(deadline):
-                        reason = await asyncio.to_thread(push_reason, command)
-                    # A ready result may win the race with the timeout callback.
-                    if reason is not None or loop.time() >= deadline:
-                        return {"decision": "decline"}
-                except Exception:
+            if self._worker or self._checked:
+                reason = await self._command_reason(command, cwd)
+                if not self._approval_active(request_id, approval):
                     return {"decision": "decline"}
+                if reason is not None:
+                    if self._worker:
+                        return {"decision": "decline"}
+                    return self._refuse(approval, reason)
+                if self._full:
+                    await self._check_access()
+                    if not self._approval_active(request_id, approval):
+                        return {"decision": "decline"}
+                    return self._accept(approval)
             folder = await self._command_in_scope(cwd)
-            if (
-                folder is None
-                or approval.answer.cancelled()
-                or self._edit_turn() is not approval.turn
-                or self._command_approvals.get(request_id) is not approval
-            ):
+            if folder is None or not self._approval_active(request_id, approval):
                 return {"decision": "decline"}
             approval.displayed = True
             self._emit(
@@ -1173,13 +1307,12 @@ class CodexDriver:
                 allow = await approval.answer
             if allow and (
                 await self._command_in_scope(cwd) != folder
-                or self._edit_turn() is not approval.turn
-                or self._command_approvals.get(request_id) is not approval
+                or not self._approval_active(request_id, approval)
             ):
                 return {"decision": "decline"}
             event = RequestAnswered
-            return {"decision": "accept" if allow else "decline"}
-        except TimeoutError:
+            return self._accept(approval) if allow else {"decision": "decline"}
+        except TimeoutError, SendError:
             return {"decision": "decline"}
         finally:
             if self._command_approvals.pop(request_id, None) is approval and approval.displayed:
@@ -1195,7 +1328,32 @@ class CodexDriver:
         for request_id in tuple(self._command_approvals):
             self._cancel_command(request_id)
 
-    def _notification(self, method: str, data: Object) -> None:
+    def _stop_unreviewed(self, turn: _Turn) -> None:
+        if turn.stopping or self._turn is not turn:
+            return
+        turn.stopping = True
+        self._cancel_commands()
+        self._emit(
+            Error(
+                code="bad_request",
+                message=(
+                    "VIKI Agent stopped this worker: Codex started reviewing a command "
+                    "VIKI Agent refused."
+                    if self._worker
+                    else "VIKI Agent stopped this turn: Codex ran something VIKI Agent "
+                    "hadn't checked."
+                ),
+                recoverable=True,
+            )
+        )
+        # The reader must keep running to receive the interrupt acknowledgment and completion.
+        asyncio.create_task(self._interrupt_turn(turn))
+
+    async def _observed_command(self, turn: _Turn, command: str) -> None:
+        if await self._command_reason(command, str(self._cwd)) is not None:
+            self._stop_unreviewed(turn)
+
+    def _notification(self, method: str, data: Object) -> Awaitable[None] | None:
         turn = self._turn
         if self._closing or not self._thread_id or data.get("threadId") != self._thread_id:
             return
@@ -1232,6 +1390,18 @@ class CodexDriver:
             return
         if not turn.id or data.get("turnId") != turn.id:
             return
+        if method == "item/autoApprovalReview/started":
+            if self._checked:
+                self._stop_unreviewed(turn)
+            elif self._worker and not turn.stopping:
+                action = _object(data.get("action"))
+                if action.get("type") == "command":
+                    return self._observed_command(turn, _text(action.get("command")))
+            return
+        if method == "item/commandExecution/terminalInteraction":
+            if self._checked and not turn.stopping and data.get("stdin") != "":
+                return self._observed_command(turn, _text(data.get("stdin")))
+            return
         if method in ("item/started", "item/completed"):
             self._item(turn, _object(data.get("item")), completed=method == "item/completed")
         else:
@@ -1242,12 +1412,30 @@ class CodexDriver:
         if not block_id or block_id in turn.finalized:
             return
         kind = item.get("type")
+        if not completed and self._guard is not None and kind in ("webSearch", "mcpToolCall"):
+            self._guard.note("web" if kind == "webSearch" else "mcp")
         if completed:
+            if (
+                _STOP_ON_UNREVIEWED
+                and self._checked
+                and kind in ("commandExecution", "fileChange")
+                and item.get("status") != "declined"
+                and block_id not in turn.reviewed
+            ):
+                self._stop_unreviewed(turn)
             turn.edits.pop(block_id, None)
             for request_id, approval in tuple(self._command_approvals.items()):
-                if approval.turn is turn and approval.edit_item == block_id:
+                if (
+                    approval.turn is turn
+                    and approval.item_id == block_id
+                    and (kind == "fileChange" or self._checked)
+                ):
                     self._cancel_command(request_id)
-        elif kind == "fileChange" and self._review_roots and block_id not in turn.active_tools:
+        elif (
+            kind == "fileChange"
+            and (self._review_roots or self._checked)
+            and block_id not in turn.active_tools
+        ):
             changes = item.get("changes")
             if (
                 isinstance(changes, list)
@@ -1270,6 +1458,8 @@ class CodexDriver:
         output = turn.command_output.pop(block_id, "")
         if (done := _finished_item(item, block_id, command_output=output)) is not None:
             turn.finalized.add(block_id)
+            if isinstance(done, ToolDone) and block_id in turn.refusal_reasons:
+                done = replace(done, summary=turn.refusal_reasons.pop(block_id), is_error=True)
             previous = turn.active_tools.pop(block_id, None)
             # Some actions and edit paths resolve at completion. Keep a known action
             # when the provider sends a sparse completion, without a second tool start.
@@ -1309,7 +1499,11 @@ class CodexDriver:
                 reasoning.text += text
                 reasoning.section = section
                 self._emit(ThinkingDelta(block_id=block_id, text=text))
-        elif method == "item/commandExecution/outputDelta" and block_id in turn.command_output:
+        elif method == "item/commandExecution/outputDelta":
+            if _STOP_ON_UNREVIEWED and self._checked and block_id not in turn.reviewed:
+                self._stop_unreviewed(turn)
+            if block_id not in turn.command_output:
+                return
             output = turn.command_output[block_id]
             turn.command_output[block_id] += text[: _PREVIEW_PREFIX - len(output)]
 
@@ -1356,7 +1550,9 @@ class CodexDriver:
                 ToolDone(
                     block_id=block_id,
                     is_error=True,
-                    summary="Tool stopped" if status == "cancelled" else "No result received",
+                    summary=turn.refusal_reasons.get(
+                        block_id, "Tool stopped" if status == "cancelled" else "No result received"
+                    ),
                     preview=_preview(turn.command_output.get(block_id, "")),
                 )
             )

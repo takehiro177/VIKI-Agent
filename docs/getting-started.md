@@ -36,6 +36,7 @@ Install VIKI Agent from a source checkout, connect a model, and start a chat. Th
 Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins.
 You can [choose Codex for a Bot](bots.md#choose-an-agent-for-a-bot) for new chats.
 Codex Bots start with **Full access** and can change files and use the network without asking.
+VIKI Agent [checks their commands and file changes](security.md#codex-bot-permissions) first.
 Routines and automatic card runs use Claude Code. A card sent to a Bot chat uses that chat's agent.
 
 ## What works on each platform
