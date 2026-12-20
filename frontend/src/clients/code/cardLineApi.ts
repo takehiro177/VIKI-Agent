@@ -92,6 +92,7 @@ export const CARD_LINE_REFUSALS = [
   "card_started",
   "auto_vault_off",
   "card_seat",
+  "auto_unapproved",
   "auto_budget",
   "provider_unavailable",
   "models_unread",
@@ -114,6 +115,8 @@ export interface CardStartBody {
   ref: string;
   bot_id: string;
   session_id: string;
+  /** A reply or fallback Resume can continue a card, but never grants its first Start. */
+  wake?: true;
   /** Sent only when true; the body never carries `auto: false`. */
   auto?: true;
   /** SHA-256 hex of the card's state text; sent only with `auto`, and `session_id` is derived from it. */
@@ -184,7 +187,10 @@ export interface CardOpsJson {
 /** The server's typed code, "not_found" for a 404 or 405 that carries none (an older server),
  * "invalid_vault" or "invalid_body" for a request refused before sending, or "unavailable". */
 export class CardLineApiError extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    readonly stage?: "launch",
+  ) {
     super(code);
   }
 }
@@ -332,6 +338,8 @@ export function createCardLineApi(token: string, fetchImpl: typeof fetch = fetch
       )
         throw invalidBody();
       const { auto, start_key, retry, ...rest } = body;
+      if (body.wake !== undefined && (body.wake !== true || auto || start_key || retry))
+        throw invalidBody();
       if (retry === true && !(auto === true && start_key)) throw invalidBody();
       return parseStart(
         await post(

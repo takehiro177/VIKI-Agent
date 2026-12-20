@@ -1390,8 +1390,13 @@ class DecisionLoopEngine:
         if settings.grant_team == "off" and not settings.watch_routines:
             return None
         kanban = obs.kanban if obs.kanban is not None else KanbanRead((), (), False)
+        todo_refs = (
+            tuple(card.ref for card in kanban.cards if card.status == "todo")
+            if settings.grant_team == "allowed"
+            else ()
+        )
         facts = await _until_halted(
-            run, asyncio.to_thread(host.facts, obs.scope, seats.cards_since(kanban), day)
+            run, asyncio.to_thread(host.facts, obs.scope, seats.cards_since(kanban), day, todo_refs)
         )
         plan = seats.plan(
             kanban,

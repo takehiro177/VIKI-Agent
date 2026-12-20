@@ -452,7 +452,22 @@ function ThreadComposer({
             (enabled.length < MAX_THREAD_MEMBERS && !!(option.bot || option.seat)),
         )
       : enabled;
-  const mention = botMention(text, available);
+  const addressOf = (draft: string) => {
+    const parsed = botMention(draft, available);
+    // An explicit pick can distinguish two members with the same display name.
+    const picked = first && available.find((member) => member.key === first);
+    if (
+      picked &&
+      parsed.incomplete &&
+      draft.startsWith(`@${picked.name}\n`) &&
+      /(?:^|\s)@/u.test(parsed.rest)
+    ) {
+      const body = draft.slice(picked.name.length + 2);
+      return { target: picked, body, rest: body, matches: [], incomplete: false };
+    }
+    return parsed;
+  };
+  const mention = addressOf(text);
   const missingRecipient = !mention.target && first !== "" && first !== firstKey;
   const needsSelection =
     missingRecipient || mention.incomplete || mention.target?.enabled === false;
@@ -474,7 +489,14 @@ function ThreadComposer({
   const pick = (option: ThreadMember) => {
     if (!option.enabled) store.toggle(thread.id, option);
     onFirst(option.key);
-    if (menu !== "open" || mention.target) store.edit(thread.id, mention.rest);
+    if (menu !== "open" || mention.target || mention.incomplete) {
+      // A pane switch remounts the composer with the saved draft. Preserve the
+      // address if another @name could become its recipient or reopen completion.
+      // A line break keeps the first word out of longer, space-separated Bot names.
+      const body = mention.rest;
+      const addressed = /(?:^|\s)@/u.test(body) ? `@${option.name}\n${body}` : body;
+      store.edit(thread.id, addressed);
+    }
     setMenu("closed");
     wrap.current?.querySelector("textarea")?.focus();
   };
@@ -616,7 +638,7 @@ function ThreadComposer({
             onSend={(value) => {
               if (threadRunning) void store.steer(thread.id, value);
               else {
-                const address = botMention(value, available);
+                const address = addressOf(value);
                 if (
                   missingRecipient ||
                   address.incomplete ||

@@ -45,7 +45,17 @@ _STATUS = {
     ),
     # The `card-run` action's refusals (`messaging.card_runs.CardRunError`).
     **dict.fromkeys(
-        ("main_chat", "card_held", "checked", "capped", "ungranted", "card_line", "auto_held"), 409
+        (
+            "main_chat",
+            "card_held",
+            "checked",
+            "capped",
+            "ungranted",
+            "card_line",
+            "auto_held",
+            "auto_unapproved",
+        ),
+        409,
     ),
     **dict.fromkeys(
         (

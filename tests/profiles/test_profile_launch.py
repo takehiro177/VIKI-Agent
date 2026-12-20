@@ -1288,3 +1288,133 @@ def test_a_binding_stored_with_the_old_steer_row_still_validates(
     assert review["warnings"] == [] and review["launchable"]
     stored = service.catalogs.get(review["capability_key"])
     assert stored is not None and stored["capabilities"] == old_steer_rows(version)
+
+
+UPDATED_CLI = "2.1.340"
+
+
+@pytest.mark.parametrize("evicted", [False, True])
+@pytest.mark.parametrize("bot", [False, True])
+def test_a_proven_profile_can_resume_after_a_cli_update(
+    setup: Any,
+    evicted: bool,
+    bot: bool,
+) -> None:
+    service, state, _vault, pid, wid = setup
+    sid = ident()
+    owner = seed_bot(service, pid, wid) if bot else None
+    old = service.prepare(pid, ident(), sid, 1, wid, owner)["capability_key"]
+    service.native_initialized(sid)
+    if evicted:
+        with sqlite3.connect(state.store.path) as connection:
+            connection.execute("DELETE FROM provider_catalogs WHERE catalog_key=?", (old,))
+
+    def snapshot() -> tuple[Any, ...]:
+        with sqlite3.connect(state.store.path) as connection:
+            return (
+                connection.execute(
+                    "SELECT capability_key,launch_spec_hash FROM session_profile_bindings "
+                    "WHERE session_id=?",
+                    (sid,),
+                ).fetchone(),
+                connection.execute("SELECT * FROM provider_catalogs").fetchall(),
+            )
+
+    service.readiness = lambda: ready(UPDATED_CLI)
+    before = snapshot()
+    review = service.inspect_session(sid)
+    assert review["launchable"] and review["warnings"] == []
+    assert snapshot() == before
+    service.validate_launch(sid, state.prefs(sid))
+    after = snapshot()
+    assert after[0][0] != old and after[0][1] != before[0][1]
+    assert service.catalogs.get(after[0][0])["native_version"] == "2.x"
+    with pytest.raises(ProfileError, match="start_unconfirmed"):
+        service.native_initialized(sid)
+    service.native_initialized(sid, StartFacts(UPDATED_CLI, "default", (), None))
+    service.validate_launch(sid, state.prefs(sid))
+    assert snapshot() == after
+
+
+def test_cli_update_requires_a_new_menu_and_all_start_facts(mcp_setup: Any) -> None:
+    service, state, _vault, pid, wid = mcp_setup
+    observe_menu(service, FIXTURE_VERSION)
+    raw = with_servers(_server())
+    raw["runtime"].update(permission_mode="plan", model="m")
+    service.profiles.revise(pid, ident(), 2, raw)
+    sid = ident()
+    old = service.prepare(pid, ident(), sid, 3, wid)["capability_key"]
+    service.readiness = lambda: ready(UPDATED_CLI)
+    with pytest.raises(ProfileError, match="capability_changed"):
+        service.validate_launch(sid, state.prefs(sid))
+    assert service.inspect_session(sid)["capability_key"] == old
+    observe_menu(service, UPDATED_CLI)
+    service.validate_launch(sid, state.prefs(sid))
+    for report, code in [
+        (facts(mode="default"), "plan_mode_unconfirmed"),
+        (facts(models=()), "model_unconfirmed"),
+        (facts(mcp_servers=None), "mcp_config_unconfirmed"),
+    ]:
+        with pytest.raises(ProfileError, match=code):
+            service.native_initialized(sid, report)
+        assert native_started(state, sid) == 0
+    service.native_initialized(sid, facts(version=UPDATED_CLI))
+    assert native_started(state, sid) == 1
+
+
+def test_cli_update_cannot_accept_a_changed_launch_hash(setup: Any) -> None:
+    service, state, _vault, pid, wid = setup
+    sid = ident()
+    service.prepare(pid, ident(), sid, 1, wid)
+    with sqlite3.connect(state.store.path) as connection:
+        connection.execute(
+            "UPDATE session_profile_bindings SET launch_spec_hash=? WHERE session_id=?",
+            ("0" * 64, sid),
+        )
+    service.readiness = lambda: ready(UPDATED_CLI)
+    with pytest.raises(ProfileError, match="launch_changed"):
+        service.validate_launch(sid, state.prefs(sid))
+
+
+@pytest.mark.parametrize("version", [NEWER, "2.1.252", "2.x", "3.0.0"])
+def test_an_older_or_unrecognized_cli_does_not_replace_a_proven_binding(
+    setup: Any, version: str
+) -> None:
+    service, state, _vault, pid, wid = setup
+    sid = ident()
+    service.readiness = lambda: ready(FIXTURE_VERSION)
+    key = service.prepare(pid, ident(), sid, 1, wid)["capability_key"]
+    service.readiness = lambda: ready(version)
+    with pytest.raises(ProfileError, match="capability_changed"):
+        service.validate_launch(sid, state.prefs(sid))
+    inspected = service.inspect_session(sid)
+    assert not inspected["launchable"]
+    assert inspected["warnings"] == ["capability_changed"]
+    assert inspected["capability_key"] == key
+
+
+def test_an_update_never_overwrites_a_concurrently_changed_binding(setup: Any) -> None:
+    service, state, _vault, pid, wid = setup
+    sid = ident()
+    old = service.prepare(pid, ident(), sid, 1, wid)["capability_key"]
+    service.readiness = lambda: ready(UPDATED_CLI)
+    observe = service.catalogs.observe
+
+    def observe_and_change_binding(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = observe(*args, **kwargs)
+        with sqlite3.connect(state.store.path) as connection:
+            connection.execute(
+                "UPDATE session_profile_bindings SET launch_spec_hash=? WHERE session_id=?",
+                ("1" * 64, sid),
+            )
+        return result
+
+    service.catalogs.observe = observe_and_change_binding
+    with pytest.raises(ProfileError, match="launch_changed"):
+        service.validate_launch(sid, state.prefs(sid))
+    with sqlite3.connect(state.store.path) as connection:
+        assert connection.execute(
+            "SELECT capability_key,launch_spec_hash FROM session_profile_bindings "
+            "WHERE session_id=?",
+            (sid,),
+        ).fetchone() == (old, "1" * 64)

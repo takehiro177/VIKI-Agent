@@ -407,6 +407,25 @@ test("list parses notices, drops a malformed one, and treats a missing field as 
   expect(older.notices).toEqual([]);
 });
 
+test("a Bot notice needs all four summary fields and carries no routine state", async () => {
+  const notice = {
+    kind: "bot_added",
+    change_id: "b1",
+    session_id: "s1",
+    summary: { bot_id: "bot", name: "Review helper", profile_id: "p1", workspace_id: "w1" },
+  };
+  const malformed = Object.keys(notice.summary).map((key) => ({
+    ...notice,
+    summary: { ...notice.summary, [key]: null },
+  }));
+  const fetchImpl = reply({
+    seq: 1,
+    changes: [],
+    notices: [NOTICE, { ...notice, stopped: true }, ...malformed],
+  });
+  expect((await createAgentChangesApi("tok", fetchImpl).list()).notices).toEqual([NOTICE, notice]);
+});
+
 test("decide sends dismiss", async () => {
   const fetchImpl = reply({ state: "dismissed" });
   await createAgentChangesApi("tok", fetchImpl).decide("n1", "dismiss");
@@ -421,7 +440,7 @@ test("a notice's stopped flag parses, defaulting to false, and decide sends stop
     "tok",
     reply({ seq: 1, changes: [], notices: [on, old] }),
   ).list();
-  expect(result.notices.map((n) => n.stopped)).toEqual([true, false]);
+  expect(result.notices.map((n) => n.kind === "routine_added" && n.stopped)).toEqual([true, false]);
   const fetchImpl = reply({ state: "stopped" });
   await createAgentChangesApi("tok", fetchImpl).decide("n1", "stop");
   const init = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as RequestInit;

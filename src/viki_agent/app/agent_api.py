@@ -14,8 +14,9 @@ journaled with the calling chat's session id (`AgentChanges.record`). A safety c
 outside `CHANGE_SETTINGS` or enabling a routine the chat did not add, waits for the window's Apply
 (`AgentChanges.hold`);
 a held setting applies at the revision current at Apply unless its own stored value changed since
-it was held. `settings` and `status` leave out every credential key (`is_credential_key`), and a
-change to one gets 403 `secret_key`. `status` names a chat's pending holds without their
+it was held. `settings` and `status` report only the folder and tag counts for Never send.
+They leave out every credential key (`is_credential_key`), and a change to one gets 403
+`secret_key`. `status` names a chat's pending holds without their
 summaries' values (`_CHAT_VIEW`); only the window's Apply list shows those, whole: a held
 setting's current and proposed value, a routine's whole prompt. A setting value longer than
 `REVIEW_CHARS` gets 422 `too_long_to_review` and is not held. A 5xx logs its code only.
@@ -32,17 +33,18 @@ stays refused there. A chat tests only a routine its own session added here sinc
 (`AgentChanges.made`, so a resumed chat keeps its own), else 403 `not_added_here`, and
 `chat_may_use` is checked again at every test. It enables such a routine of its own at once
 (tested, and ready to run unattended, as `RoutineService.enable` checks), journaled; the enable of
-any other routine, or of its own once its profile no longer passes `chat_may_use`, still waits for
-the window's Apply. The at-once enable moves only a `tested` routine, checked inside the write
-(`RoutineService.enable`'s `sources`), so a Pause that lands meanwhile is never undone; a held
-Apply that only replays a turn-on the chat already used, on a routine no longer on, gets 409
-`conflict`. Pause, or Stop on the window's notice for a routine not on yet (`AgentChanges.stopped`,
+any other routine, or of its own once its profile no longer passes `chat_may_use` or its notice
+has fallen off the list, waits for the window's Apply. The at-once enable moves only a `tested`
+routine, checked inside the write (`RoutineService.enable`'s `sources`), so a Pause that lands
+meanwhile is never undone. A held Apply that only replays a turn-on the chat already used, on a
+routine no longer on, gets 409 `conflict`. Pause, or Stop on the window's notice for a routine
+not on yet (`AgentChanges.stopped`,
 until the app restarts), is the owner's stop: a chat can't test such a routine (409
 `routine_paused`), and turning it on waits for the window's Apply. Each routine a chat adds becomes
 a notice in the window (`AgentChanges.notice`, its whole prompt included) with Pause and Remove
-there, kept until the window dismisses it; the chat never sees a notice. `made` lives in memory, so
-after an app restart a chat can no longer test a routine it added earlier, and that routine's
-enable falls back to the window's Apply: the safe direction. A chat creates a Bot only for a
+there. The window also gets a notice for each Bot a chat adds. The chat never sees a notice.
+`made` lives in memory, so after an app restart a chat can no longer test a routine it added
+earlier, and enabling it needs the window's Apply. A chat creates a Bot only for a
 profile with no routine that is not archived (else 409 `profile_has_routines`) and no MCP servers
 or pinned permission mode that skips asking (`profile_asks`), else 403 `bot_profile_not_allowed`.
 Adding a routine, enabling one at once and creating a Bot take one lock, so two chats cannot slip a
@@ -161,6 +163,7 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     _command_id,
+    _FieldError,
     _validate_change,
     check_change,
     to_view,
@@ -208,7 +211,7 @@ from viki_agent.code.worktrees import (
     valid_purpose,
 )
 from viki_agent.conversations.command_runtime import storage_call
-from viki_agent.domain import EffectiveSettings
+from viki_agent.domain import EffectiveSettings, SettingsDocument
 from viki_agent.messaging import bot_usage_api, bots_api
 from viki_agent.messaging.bot_usage import BotUsageError
 from viki_agent.messaging.bots import BotError, BotService
@@ -711,13 +714,35 @@ async def _body(request: Request, keys: frozenset[str]) -> dict[str, Any]:
     return value
 
 
+def _never_send_counts(document: SettingsDocument) -> dict[str, int] | None:
+    """Count the stored rules as Decision does. An unreadable list has no known counts."""
+    if document.values is None:
+        return None
+    try:
+        value = _validate_change(
+            "decision.never_send", document.values.get("decision.never_send", "[]")
+        )
+    except _FieldError:
+        return None
+    if not isinstance(value, str):
+        return None
+    entries = json.loads(value)
+    return {
+        "folders": sum(entry.endswith("/") for entry in entries),
+        "tags": sum(entry.startswith("#") for entry in entries),
+    }
+
+
 def _settings_view(effective: EffectiveSettings) -> dict[str, object]:
-    """`to_view` without any credential key."""
+    """Keep Never send's key metadata for the CLI, with counts in place of the list."""
     view = to_view(effective)
     for field in ("values", "effective", "sources", "keys"):
         section = view[field]
         if isinstance(section, dict):
+            if field in ("values", "effective"):
+                section.pop("decision.never_send", None)
             view[field] = {key: item for key, item in section.items() if not is_credential_key(key)}
+    view["never_send"] = _never_send_counts(effective.document)
     return view
 
 
@@ -865,6 +890,7 @@ def agent_routes(
         active = workspaces.resolve_active().workspace.workspace_id
         mine = changes.for_session(grant.session_id)
         runs = runner.store.summaries()
+        snapshot = settings.import_snapshot()
 
         def starter(workspace_id: str) -> dict[str, object] | None:
             if bootstrap is None:
@@ -879,7 +905,8 @@ def agent_routes(
             "chat": {"session_id": grant.session_id},
             "app": {"version": app_version, "starter_version": STARTER_VERSION},
             "code_work": CODE_WORK,
-            "settings_revision": settings.import_snapshot().revision,
+            "settings_revision": snapshot.revision,
+            "never_send": _never_send_counts(snapshot),
             "workspaces": [
                 {
                     "workspace_id": workspace.workspace_id,
@@ -1105,15 +1132,41 @@ def agent_routes(
                 raise _refused("profile_not_allowed")
 
         await run_sync(check)
-        attempt, created = await runner.run_now(
-            routine_id,
-            body["command_id"],
-            body["expected_revision"],
-            scheduler_ready=lambda: scheduler.state == "running",
-        )
-        if created:
-            scheduler.wake()  # as the window's run route does
-            changes.record(grant.id, grant.session_id, "routines.test", routine_id)
+        # Claiming a run registers it for Stop and shutdown. Do not let it prepare
+        # a chat before we know whether the owner paused it during the claim.
+        start_allowed = asyncio.get_running_loop().create_future()
+        try:
+            try:
+                attempt, created = await runner.run_now(
+                    routine_id,
+                    body["command_id"],
+                    body["expected_revision"],
+                    start_allowed=start_allowed,
+                    scheduler_ready=lambda: (
+                        scheduler.state == "running" and not changes.stopped(routine_id)
+                    ),
+                )
+            except RoutineError as error:
+                if error.code == "unavailable" and changes.stopped(routine_id):
+                    raise _refused("routine_paused") from None
+                raise
+            if created:
+                # Stop can land during the claim. Mark the attempt before yielding if it did,
+                # and check again after reading the owner's Pause from the store.
+                stopped = changes.stopped(routine_id)
+                if not stopped:
+                    current = await run_sync(routines.get, routine_id)
+                    stopped = current["state"] == "paused" or changes.stopped(routine_id)
+                if stopped:
+                    runner.request_stop([attempt.attempt_id])
+                    raise _refused("routine_paused")
+                start_allowed.set_result(True)
+                scheduler.wake()  # as the window's run route does
+                changes.record(grant.id, grant.session_id, "routines.test", routine_id)
+        finally:
+            # A failed read or a cancelled request also releases the registered attempt.
+            if not start_allowed.done():
+                start_allowed.set_result(False)
         run = {
             "occurrence_id": attempt.occurrence_id,
             "attempt_id": attempt.attempt_id,
@@ -1138,6 +1191,7 @@ def agent_routes(
                 if (
                     routine["state"] == "paused"
                     or changes.stopped(routine_id)
+                    or changes.dropped(routine_id)
                     or not chat_may_use(document["profile_id"], document["workspace_id"])
                 ):
                     return None
@@ -1224,9 +1278,11 @@ def agent_routes(
                 raise _refused("bot_profile_not_allowed")
             async with admission_lock:
                 bot, replayed = await storage_call(lambda: create(**body))
+        view = {key: bot[key] for key in ("bot_id", "profile_id", "workspace_id")}
         if not replayed:
             changes.record(grant.id, grant.session_id, "bots.create", bot["bot_id"])
-        view = {key: bot[key] for key in ("bot_id", "profile_id", "workspace_id")}
+            name = bot["profile"]["identity"]["name"] if bot["profile"] else ""
+            changes.notice(grant.session_id, {**view, "name": name}, kind="bot_added")
         return json_response({"bot": view}, 200 if replayed else 201)
 
     async def get_usage_summary(
@@ -1878,11 +1934,19 @@ def agent_routes(
         if not row["adopt"]:
             refusal = _NO_ACTION.get(row["verdict"])
             raise WorktreeError(refusal or ("denied_location" if row["remove"] else "not_listed"))
-        path, branch = row["path"], row["branch"]
+        path, branch, head = row["path"], row["branch"], row["head"]
 
         async def apply() -> dict[str, Any]:
             try:
-                made = await trees.adopt(project.workspace_id, revision, physical_id, path, name)
+                made = await trees.adopt(
+                    project.workspace_id,
+                    revision,
+                    physical_id,
+                    path,
+                    name,
+                    expect_branch=branch,
+                    expect_head=head or None,
+                )
             except WorktreeError as refused:
                 raise AgentChangeError(*_tree_refusal(refused.code)) from None
             return {"worktree_id": made.worktree_id}

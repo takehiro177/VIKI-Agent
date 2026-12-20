@@ -13,11 +13,12 @@ hold applies at most once: the decision marks it `applying` before its first awa
 apply runs in a task tracked in `workers` under `asyncio.shield`, so a client that leaves does
 not cancel it midway.
 
-A notice (`notice`) tells the window about a change a chat applied itself that the owner should
-see, today a routine it added (kind `routine_added`). The window lists it with the holds, under
+A notice (`notice`) tells the window when a chat adds a routine (`routine_added`) or a Bot
+(`bot_added`). The window lists it with the holds, under
 `notices` in the order added, until it sends `{"decision": "dismiss"}`; a notice outlives its chat
-and has no deadline, and the oldest is dropped past `MAX_NOTICES`. `{"decision": "stop"}` on a
-notice marks its routine stopped (`stopped`), idempotently and until the app restarts, whether or
+and has no deadline. Past `MAX_NOTICES`, the oldest is dropped. A routine whose notice was
+dropped needs Apply to turn on. A Bot notice only takes Dismiss. `{"decision": "stop"}` on a
+routine notice marks it stopped (`stopped`), idempotently and until the app restarts, whether or
 not the notice is later dismissed: the agent surface then lets no chat test or turn on that routine
 by itself, which Pause alone can't do for a routine that is not on yet. Apply or reject on a notice
 gets 409 `not_pending`, and dismiss or stop on a hold 400 `invalid_input`. Adding, stopping or
@@ -37,7 +38,7 @@ import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
@@ -58,6 +59,7 @@ _REFUSALS = {
     "unauthorized": (401, "Can't authenticate. Open VIKI Agent again."),
     "forbidden_origin": (403, "This window can't do that."),
     "invalid_input": (400, "Send one decision: apply, reject, dismiss or stop."),
+    "invalid_decision": (400, "You can only dismiss this Bot notice."),
     "not_found": (404, "No change has that id."),
     "expired": (409, "That change expired."),
     "not_pending": (409, "That change was already decided."),
@@ -140,6 +142,7 @@ class AgentChanges:
         # (session id, operation, target) of every `record`, never trimmed: what `made` reads.
         self._made: set[tuple[str, str, str]] = set()
         self._notices: deque[dict[str, Any]] = deque(maxlen=MAX_NOTICES)
+        self._dropped: set[str] = set()
         # The routine ids the window stopped from a notice; never trimmed, like `_made`.
         self._stopped: set[str] = set()
         self.seq = 0
@@ -157,21 +160,34 @@ class AgentChanges:
         with self._lock:
             return (session_id, operation, target) in self._made
 
-    def notice(self, session_id: str, summary: dict[str, Any]) -> str:
-        """Lists a `routine_added` notice for the window until it is dismissed; returns its
-        `change_id`. Past `MAX_NOTICES` the oldest is dropped."""
+    def notice(
+        self,
+        session_id: str,
+        summary: dict[str, Any],
+        kind: Literal["routine_added", "bot_added"] = "routine_added",
+    ) -> str:
+        """List a notice for the window and return its `change_id`."""
         with self._lock:
             change_id = str(uuid.uuid4())
+            if len(self._notices) == MAX_NOTICES:
+                oldest = self._notices[0]
+                if oldest["kind"] == "routine_added":
+                    self._dropped.add(oldest["summary"]["routine_id"])
             self._notices.append(
                 {
                     "change_id": change_id,
                     "session_id": session_id,
-                    "kind": "routine_added",
+                    "kind": kind,
                     "summary": summary,
                 }
             )
             self.seq += 1
             return change_id
+
+    def dropped(self, routine_id: str) -> bool:
+        """Whether the cap removed this routine's notice before the owner dismissed it."""
+        with self._lock:
+            return routine_id in self._dropped
 
     def stopped(self, routine_id: str) -> bool:
         """Whether the window stopped `routine_id` from its notice since launch."""
@@ -258,6 +274,8 @@ class AgentChanges:
                 if decision == "dismiss":
                     self._notices.remove(notice)
                     self.seq += 1
+                elif notice["kind"] != "routine_added":
+                    return "invalid_decision"
                 elif notice["summary"]["routine_id"] not in self._stopped:
                     self._stopped.add(notice["summary"]["routine_id"])
                     self.seq += 1
@@ -329,6 +347,8 @@ class AgentChanges:
                     "changes": self._pending(),
                     "notices": [
                         {**notice, "stopped": notice["summary"]["routine_id"] in self._stopped}
+                        if notice["kind"] == "routine_added"
+                        else notice
                         for notice in self._notices
                     ],
                 }

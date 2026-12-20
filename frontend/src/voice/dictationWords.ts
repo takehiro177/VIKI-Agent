@@ -1,16 +1,18 @@
-const SETUP = "uv run python scripts/voice_setup.py";
-
 const NOTICES: Record<string, string> = {
   setup_needed: "No dictation model is installed. Install one in Settings › Chat, then try again.",
-  model_mismatch: `The installed dictation model does not match its record. Run ${SETUP} --check, then try again.`,
-  backend_missing: `The dictation engine for this computer is not installed. Run ${SETUP}, then try again.`,
-  backend_mismatch: `The installed dictation engine does not match its record. Run ${SETUP} --check, then try again.`,
+  model_mismatch:
+    "The installed dictation model doesn't match its record. Open Settings › Chat and install dictation again.",
+  backend_missing:
+    "The dictation engine for this computer isn't installed. Open Settings › Chat and install dictation again.",
+  backend_mismatch:
+    "The installed dictation engine doesn't match its record. Open Settings › Chat and install dictation again.",
   engine_unavailable:
     "The dictation engine cannot start. Check the setup in Settings, then try again.",
   worker_unavailable:
     "The dictation engine cannot start. Check the setup in Settings, then try again.",
   worker_timeout: "The dictation engine took too long to start. Press the mic to try again.",
-  engine_mismatch: `The dictation engine does not match the installed model. Run ${SETUP} --check, then try again.`,
+  engine_mismatch:
+    "The dictation engine doesn't match the installed model. Open Settings › Chat and install dictation again.",
   model_unavailable:
     "The chosen dictation model cannot be used. Choose another in Settings, then try again.",
   backend_unavailable:

@@ -11,6 +11,31 @@ function Account({ api }: { api: CodexProviderApi }) {
   return <CodexAccountCard account={account} onOpenUrl={vi.fn()} />;
 }
 
+test("Codex settings explain how to clear notify and check again", async () => {
+  let status: CodexStatus = {
+    state: "unavailable",
+    models: [],
+    login_pending: false,
+    reason: "notify",
+    config_path: "/data/codex/config.toml",
+  };
+  const api: CodexProviderApi = {
+    status: async () => status,
+    limits: vi.fn(),
+    startLogin: vi.fn(),
+    cancelLogin: vi.fn(),
+  };
+  render(<Account api={api} />);
+  await screen.findByText("Unavailable");
+  const notice = /Remove the notify line from \/data\/codex\/config.toml, then try again\./;
+  expect(screen.getByText(notice)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sign in with ChatGPT" })).toBeNull();
+  status = { state: "ready", models: [], login_pending: false };
+  fireEvent.click(screen.getByRole("button", { name: "Check Codex" }));
+  await screen.findByText("Ready");
+  expect(screen.queryByText(notice)).toBeNull();
+});
+
 test.each(["immediate", "polled", "cancel"])(
   "the prior account stays ready after a sign-in attempt (%s)",
   async (ending) => {

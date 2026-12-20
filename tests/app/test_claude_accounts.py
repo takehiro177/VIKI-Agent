@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -480,3 +481,25 @@ def test_a_folder_whose_id_cannot_be_read_is_denied(
 
     monkeypatch.setattr(exports.os, "stat", stat)
     assert exports.denied_destination(elsewhere, denied)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows folder spellings")
+@pytest.mark.parametrize("suffix", [".", " "])
+def test_a_missing_account_alias_is_skipped_before_sign_in(tmp_path: Path, suffix: str) -> None:
+    default = tmp_path / "home" / "profile"
+    alias = tmp_path / ("home" + suffix) / ("profile" + suffix)
+    assert ClaudeAccounts(default, [_entry(str(uuid.uuid4()), alias)]).extra == ()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows junctions")
+def test_an_account_cannot_name_another_home_through_a_junction(tmp_path: Path) -> None:
+    from tests.app.test_workspaces import make_junction
+
+    default = tmp_path / "default"
+    other = tmp_path / "other"
+    default.mkdir()
+    other.mkdir()
+    make_junction(tmp_path / "alias", default)
+    make_junction(tmp_path / "extra", other)
+    entries = [_entry(str(uuid.uuid4()), tmp_path / name) for name in ("alias", "other", "extra")]
+    assert ClaudeAccounts(default, entries).homes == (default, other)

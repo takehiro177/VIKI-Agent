@@ -68,7 +68,7 @@ class VoicePack:
         else:
             state, error = installer["state"], installer["error"]
         free = await asyncio.to_thread(voice_pack.free_bytes, self._data_dir)
-        return {
+        status = {
             "state": state,
             "reason": installer["reason"],
             "error": error,
@@ -82,6 +82,9 @@ class VoicePack:
             "speed": dict(self._speed),
             "fallbacks": list(reversed(self._fallbacks)),
         }
+        if state == "installing":
+            status["installed"] = installer["installed"]
+        return status
 
     # --- actions, serialized: PackInstaller.install() checks its state across an await ----------
 
@@ -149,10 +152,9 @@ class VoicePack:
         return await asyncio.to_thread(voice_pack.kokoro_installed, self._data_dir)
 
     async def _require_available(self) -> None:
-        """Raise unless the pack is installed and its files are not mid remove/repair. A failed
-        or cancelled install (e.g. an "Add the fast voice" over a working pack) still counts as
-        available when the previously installed files are still on disk; a failed repair or
-        fresh install has no such files, so it still refuses."""
+        """Require a usable pack outside removal or repair. Adding the fast voice keeps
+        previously installed voices available during the download and after failure or
+        cancellation, while their files remain on disk."""
         if self._closed:
             raise VoiceboxError("voicebox_pack_failed")
         if self._held:
@@ -161,9 +163,13 @@ class VoicePack:
         if self._closed:
             raise VoiceboxError("voicebox_pack_failed")
         state = status["state"]
-        available = state == "installed" or (
-            state == "install_failed"
-            and await asyncio.to_thread(voice_pack.installed, self._data_dir)
+        available = (
+            state == "installed"
+            or (state == "installing" and status["installed"])
+            or (
+                state == "install_failed"
+                and await asyncio.to_thread(voice_pack.installed, self._data_dir)
+            )
         )
         if not available or self._held:
             raise VoiceboxError("voicebox_pack_missing")

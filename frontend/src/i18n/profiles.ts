@@ -83,6 +83,21 @@ export const catalog = defineCatalog({
     "profiles.effort.xhigh": "Extra high",
     "profiles.effort.max": "Maximum",
     "profiles.permission.default": "Use my default",
+    "profiles.permission.inherited": "Use my default ({mode})",
+    "profiles.permission.defaultHelp":
+      "The default mode in Settings › Chat is {mode}. Bots, tasks and routines use it too.",
+    "profiles.permission.defaultUnknown":
+      "The default mode comes from Settings › Chat. Bots, tasks and routines use it too.",
+    "profiles.usedBy": "Used by {users}",
+    "profiles.usedByOne": "{bots} and 1 routine",
+    "profiles.usedByMany": "{bots} and {count} routines",
+    "profiles.archive.title": "Archive this profile?",
+    "profiles.archive.action": "Archive",
+    "profiles.archive.keep": "Keep",
+    "profiles.archive.impact":
+      "{users} will stop until you unarchive this profile or choose another one.",
+    "profiles.archive.unknown":
+      "VIKI Agent could not check which Bots and routines use this profile. Archiving will stop any that do.",
     "profiles.permission.plan": "Plan first",
     "profiles.permission.blocked": "This saved permission mode is blocked.",
     "profiles.cannotApply.title": "Some saved settings cannot be applied",

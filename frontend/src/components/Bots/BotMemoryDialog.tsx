@@ -265,9 +265,9 @@ export function BotMemoryDialog({
         setScanned(refresh);
         setListingGeneration((version) => version + 1);
         // A file picked while the scan ran stays selected when its row is still listed.
-        const preferredRef = current.current.selectedRef;
+        const preferredRef = keepSelection ? current.current.selectedRef : initialRef;
         const next =
-          keepSelection && preferredRef && value.rows.some((row) => row.ref === preferredRef)
+          preferredRef && value.rows.some((row) => row.ref === preferredRef)
             ? preferredRef
             : (value.rows[0]?.ref ?? "");
         if (!keepSelection || next !== preferredRef) {
@@ -282,7 +282,7 @@ export function BotMemoryDialog({
       },
     );
     return () => controller.abort();
-  }, [api, workspaceId, bot.bot_id, kept, refresh]);
+  }, [api, workspaceId, bot.bot_id, kept, refresh, initialRef]);
 
   useEffect(() => {
     const currentListing = readyListingRef.current;

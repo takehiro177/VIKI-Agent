@@ -86,6 +86,8 @@ export function ResetPanel({
           void store.afterMutation(["settings", "capabilities"]);
       })
       .catch((err: unknown) => {
+        // A lost response can follow a committed settings reset.
+        if (selected.includes("settings")) void store.afterMutation(["settings", "capabilities"]);
         setError(err as ShellApiError);
       })
       .finally(() => {

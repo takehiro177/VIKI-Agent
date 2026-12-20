@@ -399,6 +399,7 @@ async def test_cancelled_lifespan_finishes_all_cleanup_before_propagating(
 
     class Windows:
         count = 1
+        closing = False
         admission_lock = asyncio.Lock()
         closed = False
 

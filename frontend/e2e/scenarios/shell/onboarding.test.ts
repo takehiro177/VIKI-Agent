@@ -193,7 +193,11 @@ test("create on a clean profile writes the vault, adds the team's Bots, selects 
 
   // The scratch server has no desktop host. Verify the selected vault in durable state
   // and the message in storage even though reloading starts with a fresh editor.
-  await waitForText(page, ".onboarding-form", "Switching vaults");
+  await waitForText(
+    page,
+    ".onboarding-form",
+    "Selection saved. The change takes effect when VIKI Agent restarts.",
+  );
   await page.reload();
   await page.waitForSelector('[data-region="shell"]');
   await waitForText(page, ".chat-only-banner", "becomes active on the next launch");

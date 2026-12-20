@@ -53,8 +53,8 @@ import { READ_ALOUD_LANGUAGES } from "../../voice/readAloudText";
 import { type VoiceboxApi, VoiceboxContext, voiceboxProblem } from "../../voice/voiceboxApi";
 import { createVoiceboxFeed, startAudio } from "../../voice/voiceboxFeed";
 import {
-  installedState,
   PACK_LANGUAGES,
+  packFilesInstalled,
   type SpeechEngine,
   VoicePackContext,
   type VoicePackServices,
@@ -136,7 +136,7 @@ function PreviewCell({
   async function preview(): Promise<void> {
     const ticket = controller.begin(owner);
     setMessage(null);
-    if (packStatus === null || !installedState(packStatus.state)) {
+    if (packStatus === null || !packFilesInstalled(packStatus)) {
       controller.stopIf(owner);
       setMessage(voiceboxProblem("voicebox_pack_missing", "", "pack"));
       return;
@@ -210,7 +210,7 @@ export function PackVoicesField({
 
   // usePackStatus(null) is a no-op (no read, no poll): while this field isn't showing the pack
   // engine's own rows there is nothing here worth reading status for.
-  const { status, act } = usePackStatus(engine === "pack" ? services : null);
+  const { status, act, actionError } = usePackStatus(engine === "pack" ? services : null);
   const voices = useSyncExternalStore(controller.subscribe, controller.voices);
   useEffect(() => {
     void controller.loadVoices();
@@ -261,7 +261,13 @@ export function PackVoicesField({
 
   return (
     <>
-      <PackVoiceNotes status={status} map={map} onChange={onChange} act={act} />
+      <PackVoiceNotes
+        status={status}
+        map={map}
+        onChange={onChange}
+        act={act}
+        actionError={actionError}
+      />
       <fieldset aria-labelledby={labelId} className="pack-voices">
         {languages.map((lang) => {
           const id = `${base}-${lang}`;

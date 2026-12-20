@@ -19,6 +19,7 @@ export function CodexAccountCard({
   const titleId = useId();
   const state = account.status?.state;
   const pending = account.status?.login_pending;
+  const notify = account.status?.reason === "notify";
   const status = pending
     ? t("codex.account.pending")
     : state
@@ -65,14 +66,14 @@ export function CodexAccountCard({
         </div>
       </dl>
       <p className="provider-profile">{t("codex.account.about")}</p>
-      {Boolean(pending || account.error || state === "missing") && (
+      {Boolean(pending || account.error || state === "missing" || notify) && (
         <p>
           <CodexAccountMessage account={account} />
         </p>
       )}
       <div className="settings-actions">
         <CodexLoginButton account={account} />
-        {state !== "ready" && !pending && (
+        {state !== "ready" && !pending && !notify && (
           <button
             type="button"
             className="btn txt sm"

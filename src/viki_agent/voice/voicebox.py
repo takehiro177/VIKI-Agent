@@ -15,6 +15,7 @@ import unicodedata
 import uuid
 import wave
 from collections.abc import Callable, Mapping
+from functools import partial
 from typing import Protocol
 
 from viki_agent.app.settings import _refuse_constant
@@ -162,14 +163,20 @@ class Voicebox:
     ) -> tuple[int, bytes]:
         """(status, body) of one call to `address`."""
         host, port = address
+        abort = voicebox_http.Abort()
+        request = self._request
+        if request is voicebox_http.request:
+            request = partial(voicebox_http.request, abort=abort)
         try:
-            # An expired deadline frees the gate; the reader thread stops at request's
-            # own deadline of the same length. Voicebox cannot cancel a synthesis anyway.
             async with asyncio.timeout(timeout):
                 return await asyncio.to_thread(
-                    self._request, host, port, method, path, body, timeout, limit
+                    request, host, port, method, path, body, timeout, limit
                 )
+        except asyncio.CancelledError:
+            abort.fire()
+            raise
         except TimeoutError as error:
+            abort.fire()
             raise VoiceboxError("voicebox_timeout") from error
 
     async def status(self) -> dict[str, object]:

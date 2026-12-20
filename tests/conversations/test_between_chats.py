@@ -544,3 +544,9 @@ def test_timestamp_with_a_trailing_suffix_gives_no_row() -> None:
     raw = _lines(_enqueue(_tag(ts="2026-10-20T10:00:00.000Z junk")))
 
     assert received_messages(raw) == []
+
+
+def test_lone_surrogates_do_not_hide_the_next_message() -> None:
+    lines = [_tag(name="a\ud83d", body="hello\ud83d"), _tag(body="next")]
+    raw = b"\n".join(json.dumps(_enqueue(line)).encode() for line in lines)
+    assert [m.text for m in received_messages(raw)] == ["hello\ud83d", "next"]

@@ -11,6 +11,8 @@ export interface CodexStatus {
   login_pending: boolean;
   login_failed?: boolean;
   version?: string | null;
+  reason?: "notify";
+  config_path?: string;
 }
 
 export interface CodexWindow {
@@ -93,6 +95,8 @@ export function createCodexProviderApi(
         login_pending,
         login_failed = false,
         version,
+        reason,
+        config_path,
       } = await request(PATH, "GET", signal);
       const status = STATES.find((name) => name === state);
       if (
@@ -106,7 +110,27 @@ export function createCodexProviderApi(
           (typeof version !== "string" || !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version)))
       )
         throw new Error("codex_invalid_response");
-      return { state: status, models, login_pending, login_failed, version: version ?? null };
+      const account = {
+        state: status,
+        models,
+        login_pending,
+        login_failed,
+        version: version ?? null,
+      };
+      if (reason === undefined && config_path === undefined) return account;
+      if (
+        status !== "unavailable" ||
+        login_pending ||
+        reason !== "notify" ||
+        typeof config_path !== "string" ||
+        config_path.length > 32_767 ||
+        !config_path.isWellFormed() ||
+        /\p{Cc}/u.test(config_path) ||
+        !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(config_path) ||
+        !/[\\/]codex[\\/]config\.toml$/.test(config_path)
+      )
+        throw new Error("codex_invalid_response");
+      return { ...account, reason, config_path };
     },
     async limits(signal) {
       const { five_hour_limit, weekly_limit } = await request(`${PATH}/limits`, "GET", signal);

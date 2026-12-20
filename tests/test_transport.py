@@ -705,3 +705,18 @@ async def test_real_resume_of_an_unknown_session_fails_start_with_the_cli_reason
     with pytest.raises((ProcessError, CLIConnectionError)):
         await control.start()
     assert "No conversation found" in transport.stderr_tail()
+
+
+async def test_cancel_request_is_a_control_frame_only() -> None:
+    cancel = {"type": "control_cancel_request", "request_id": "unused"}
+    frames = Frames()
+    control, _ = _control(
+        FakeSpawner([user_in(), out(init_frame()), out(cancel), out(result_frame())]), frames
+    )
+    try:
+        await control.start()
+        await control.send("hello", SID)
+        await frames.until("result", timeout=30)
+        assert frames.types == ["system", "result"]
+    finally:
+        await control.close()

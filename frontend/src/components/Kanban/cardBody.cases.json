@@ -176,9 +176,89 @@
       "expect": { "asks": false, "question": "", "done": null, "verdict": "PASS" }
     },
     {
-      "name": "word boundary is ASCII only",
+      "name": "a verdict must end after the last letter",
       "source": "## Check\nVerdict: PASSé\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "backtick example after a fail",
+      "source": "## Check\nReal finding: broken.\nVerdict: FAIL\n\n```\nVerdict: PASS\n```\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "FAIL" }
+    },
+    {
+      "name": "tilde example after a fail",
+      "source": "## Check\nVerdict: FAIL\n\n~~~\nVerdict: PASS\n~~~\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "FAIL" }
+    },
+    {
+      "name": "template is no verdict",
+      "source": "## Check\nVerdict: PASS or FAIL\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "qualified pass is no verdict",
+      "source": "## Check\nVerdict: PASS-ish, finding 2 unresolved\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "a second round is still part of Check",
+      "source": "## Check\nVerdict: PASS\n\n## Round 2\nVerdict: FAIL\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "FAIL" }
+    },
+    {
+      "name": "a fenced example alone is no verdict",
+      "source": "## Check\n```\nVerdict: PASS\n```\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "a later note replaces the verdict",
+      "source": "## Check\nVerdict: PASS\nMore work needed.\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "a verdict before the next card section counts",
+      "source": "## Check\nVerdict: FAIL\n# Round 2\nVerdict: PASS\n## HANDOFF\nVerdict: FAIL\n",
       "expect": { "asks": false, "question": "", "done": null, "verdict": "PASS" }
+    },
+    {
+      "name": "comments hide both headings and verdicts",
+      "source": "## Check\n<!--\n## Summary\nVerdict: PASS\n-->\nVerdict: FAIL <!-- done -->\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "FAIL" }
+    },
+    {
+      "name": "only matching long fences close",
+      "source": "## Check\n~~~~text\n~~~\n````\n## Handoff\nVerdict: PASS\n~~~~~ \nVerdict: FAIL\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "FAIL" }
+    },
+    {
+      "name": "an unclosed fence runs to the end",
+      "source": "## Check\nVerdict: FAIL\n````md\n```\nVerdict: PASS\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "FAIL" }
+    },
+    {
+      "name": "ASCII padding and blank lines are allowed",
+      "source": "## Check\n\tVerdict: PASS \f\n \u000b\n\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "PASS" }
+    },
+    {
+      "name": "a nonbreaking space is part of the line",
+      "source": "## Check\nVerdict: PASS\u00a0\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "a comment after Check is ignored",
+      "source": "## Check\nVerdict: PASS\n<!-- note\nVerdict: FAIL -->\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "PASS" }
+    },
+    {
+      "name": "Check belongs to the card only outside fences",
+      "source": "~~~md\n## Check\nVerdict: PASS\n~~~\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
+    },
+    {
+      "name": "a commented heading starts no Check",
+      "source": "<!--\n## Check\nVerdict: PASS\n-->\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": null }
     },
     {
       "name": "indented fence still opens",

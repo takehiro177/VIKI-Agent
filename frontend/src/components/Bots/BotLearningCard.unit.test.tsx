@@ -118,6 +118,64 @@ it("explains local storage and permits a lesson but no fact about the owner in a
   expect(apply.map((button) => button.disabled)).toEqual([false, true]);
 });
 
+it("explains a stale Apply after the proposal moves to Recently decided", async () => {
+  const value = overview();
+  const api = learningApi(value);
+  const decide = vi.fn<BotLearningApi["decide"]>().mockResolvedValue("stale");
+  render(<BotLearningCard api={{ ...api, decide }} bot={bot} disabled={false} />);
+  const apply = await screen.findByRole("button", { name: "Apply" });
+  api.overview.mockResolvedValue(
+    overview({ proposals: value.proposals.map((item) => ({ ...item, state: "stale" })) }),
+  );
+  await act(async () => {
+    fireEvent.click(apply);
+  });
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Nothing was applied: this proposal's target changed. It moved to Recently decided.",
+  );
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+});
+
+it("names the claim to retire", async () => {
+  const [item] = overview().proposals;
+  if (!item) throw new Error("Missing proposal");
+  const api = learningApi(
+    overview({
+      proposals: [{ ...item, op: "record_retire", claim: "", target_claim: "Weekly reports." }],
+    }),
+  );
+  render(<BotLearningCard api={api} bot={bot} disabled={false} />);
+  expect((await screen.findByText("Retire")).closest("li")?.textContent).toContain(
+    "Retire this: Weekly reports.",
+  );
+});
+
+it("identifies a session from a removed Bot and still lets the owner clear it", async () => {
+  const api = learningApi(
+    overview({
+      tainted_sessions: [
+        ...overview().tainted_sessions,
+        {
+          session_id: "removed-session",
+          sources: "web",
+          tainted_at: "2026-01-01T00:00:00Z",
+          removed_bot: true,
+        },
+      ],
+    }),
+  );
+  render(<BotLearningCard api={api} bot={bot} disabled={false} />);
+  const removed = (await screen.findByText("removed-session")).closest("li");
+  expect(removed?.textContent).toContain("(from a removed Bot)");
+  expect(screen.getByText(SESSION).closest("li")?.textContent).not.toContain(
+    "(from a removed Bot)",
+  );
+  await act(async () => {
+    removed?.querySelector("button")?.click();
+  });
+  expect(api.untaint).toHaveBeenCalledWith("removed-session");
+});
+
 it("lists proposals, records, runs and tainted sessions and sends each decision", async () => {
   const api = learningApi();
   render(<BotLearningCard api={api} bot={bot} disabled={false} />);

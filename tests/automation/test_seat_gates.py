@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.automation.card_approvals import approve_cards
 from tests.automation.test_routines import PROFILE_ID, WORKSPACE_ID, _ident
 from tests.automation.test_scheduler import (
     NINE,
@@ -122,9 +123,11 @@ def test_the_owners_stop_holds_vikis_own_start_of_that_seat(
     routine_id, run = _stopped_seat(rig, reason)
     moved, waiting = _card("kanban/a.md", "working", 5), _card("kanban/b.md", "todo", -30)
 
+    approve_cards(rig.tasks.store, WORKSPACE_ID, (waiting.ref,))
+
     def step(*cards: Card, grant: str = "allowed") -> seats.SeatPlan:
         kanban = KanbanRead(cards, (), True, NOW + timedelta(hours=1))
-        facts = rig.host.facts(WORKSPACE_ID, seats.cards_since(kanban), DAY)
+        facts = rig.host.facts(WORKSPACE_ID, seats.cards_since(kanban), DAY, (waiting.ref,))
         assert facts.complete and facts.newest[routine_id].reason == reason
         settings = replace(DecisionSettings(), grant_team=grant)
         return seats.plan(kanban, facts, (), settings, policy="ordinary", hold=None, quiet=False)

@@ -1,6 +1,6 @@
 /**
  * The voice pack's own health notes, shown under the Natural voice picker (`PackVoicesField`)
- * once the pack is `installedState`: an offer to add Kokoro-82M when it's missing, the
+ * once the pack is installed: an offer to add Kokoro-82M when it's missing, the
  * speed measured on this PC per model, two misconfiguration warnings — each with its own fix action
  * unless the add offer above already shows it — and the hands-free replies that recently fell back
  * to the system voice. `usePackStatus` is the shared poll: it is exported so the picker can read
@@ -19,12 +19,14 @@ import {
 } from "../../voice/packVoices";
 import { voiceboxProblem } from "../../voice/voiceboxApi";
 import {
-  installedState,
   PACK_LANGUAGES,
   type PackAction,
+  packFilesInstalled,
+  VoicePackError,
   type VoicePackServices,
   type VoicePackStatus,
 } from "../../voice/voicePackApi";
+import { actionErrorSentence } from "./VoiceEngineField";
 import "./PackVoiceNotes.css";
 
 const POLL_MS = 5_000;
@@ -32,6 +34,7 @@ const INSTALLING_POLL_MS = 1_000;
 
 export interface UsePackStatus {
   status: VoicePackStatus | null;
+  actionError: string | null;
   act: (action: PackAction) => void;
 }
 
@@ -41,6 +44,7 @@ export interface UsePackStatus {
  * act, leaves the last known status as it was. */
 export function usePackStatus(services: VoicePackServices | null): UsePackStatus {
   const [status, setStatus] = useState<VoicePackStatus | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!services) return;
@@ -80,9 +84,12 @@ export function usePackStatus(services: VoicePackServices | null): UsePackStatus
   const act = useCallback(
     (action: PackAction) => {
       if (!services) return;
+      setActionError(null);
       services.api
         .act(action)
-        .catch(() => {})
+        .catch((error: unknown) => {
+          setActionError(error instanceof VoicePackError ? error.code : "unavailable");
+        })
         .then(() => services.api.status())
         .then(
           (next) => setStatus(next),
@@ -92,11 +99,12 @@ export function usePackStatus(services: VoicePackServices | null): UsePackStatus
     [services],
   );
 
-  return { status, act };
+  return { status, act, actionError };
 }
 
 export interface PackVoiceNotesProps {
   status: VoicePackStatus | null;
+  actionError?: string | null;
   map: Readonly<Record<string, string>>;
   onChange: (next: string | null) => void;
   act: (action: PackAction) => void;
@@ -146,17 +154,21 @@ function withSystemVoice(map: Readonly<Record<string, string>>, langs: readonly 
 
 export function PackVoiceNotes({
   status,
+  actionError = null,
   map,
   onChange,
   act,
 }: PackVoiceNotesProps): ReactElement | null {
-  if (status === null || !installedState(status.state)) return null;
+  const errorLine =
+    actionError !== null ? (
+      <p role="alert" className="settings-error">
+        {actionErrorSentence(actionError)}
+      </p>
+    ) : null;
+  if (status === null || !packFilesInstalled(status)) return errorLine;
   const kokoroInstalled = status.kokoro;
 
-  // Progress is always null here: non-null progress pairs only with state "installing", which
-  // fails the installedState gate above, so a download's progress shows only on the engine card,
-  // never in these notes.
-  const addOffer = !kokoroInstalled && (
+  const addOffer = !kokoroInstalled && status.state !== "installing" && (
     <>
       <p>
         {
@@ -203,8 +215,6 @@ export function PackVoiceNotes({
     );
 
   const missingKokoroPick = Object.values(map).some((voice) => modelOf(voice) === "kokoro");
-  // No button of its own: this only renders while Kokoro is missing, and the add offer above is
-  // always showing then too, so its own "Add the fast voice" button could never render.
   const warningA = !kokoroInstalled && missingKokoroPick && (
     <p className="pack-voice-warning">
       {
@@ -223,9 +233,8 @@ export function PackVoiceNotes({
     const kokoroLangs = langs.filter((lang) => KOKORO_LANGUAGES.includes(lang));
 
     // "Use the fast voice" drops those picks when Kokoro is installed and covers some affected
-    // language. When Kokoro is missing instead, no button here at all — the add offer above is
-    // always showing then too, and already offers to install it. Otherwise no affected language is
-    // Kokoro's, so the only real fix is to stop waiting on the slow model for them.
+    // language. When Kokoro is missing, the add offer above handles installation.
+    // For languages Kokoro cannot read, offer the system voice instead.
     let action: ReactElement | null;
     if (kokoroLangs.length === 0) {
       action = (
@@ -281,6 +290,7 @@ export function PackVoiceNotes({
 
   return (
     <div className="pack-voice-notes">
+      {errorLine}
       {addOffer}
       {speedBlock}
       {warningA}
