@@ -100,7 +100,7 @@ class SeatHost:
         require_private_store(tasks.store)
         with tasks.store._connection() as connection:
             routines, complete = _vault_routines(connection, workspace_id)
-            # Look up only the bounded board snapshot, never the vault's full approval history.
+            # Look up approvals only for the cards in the current Kanban snapshot.
             candidates = [
                 (ref, card_key(workspace_id, ref)) for ref in todo_refs if card_nameable(ref)
             ]

@@ -2547,7 +2547,7 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       return screen.findByRole("alertdialog");
     }
 
-    it("allows another Publish when the card being confirmed leaves the board", async () => {
+    it("allows another Publish when the card being confirmed leaves Kanban", async () => {
       const h = handlers();
       const bot = checker();
       const run = bot.card_runs?.[0];
