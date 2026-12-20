@@ -1193,14 +1193,14 @@ def _copy_to(read: Callable[[int, int], bytes], target: BinaryIO) -> None:
     os.fsync(target.fileno())
 
 
-# A Bot session's owner and kind, by the rule Bot usage applies (`bot_usage._SESSIONS`): a routine
-# run, then a Bot-thread seat, then the Bot's current chat, else a task thread.
+# A Bot session's owner, kind and runtime. Kind follows `bot_usage._SESSIONS`: routine run,
+# Bot-thread seat, the Bot's current chat, then task thread.
 BOT_SESSION = (
     "SELECT m.bot_id,b.workspace_id,CASE WHEN b.launch_origin='routine' "
     "OR EXISTS (SELECT 1 FROM task_attempts t WHERE t.session_id=m.session_id) THEN 'routine' "
     "WHEN EXISTS (SELECT 1 FROM bot_thread_sessions r WHERE r.session_id=m.session_id) "
     "THEN 'bot_thread' WHEN EXISTS (SELECT 1 FROM bots x WHERE x.chat_session_id=m.session_id "
-    "AND x.bot_id=m.bot_id) THEN 'main' ELSE 'task' END "
+    "AND x.bot_id=m.bot_id) THEN 'main' ELSE 'task' END,b.runtime "
     "FROM session_bot_memory m JOIN session_profile_bindings b ON b.session_id=m.session_id "
     "WHERE m.session_id=?"
 )

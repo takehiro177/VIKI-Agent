@@ -46,6 +46,7 @@ class SessionInfo:
     bot_id: str
     workspace_id: str
     kind: Kind
+    runtime: str = "claude"
 
 
 @dataclass(frozen=True)
@@ -99,7 +100,7 @@ class EpisodeStore:
         query = _SESSION + (" AND b.runtime='codex'" if codex_only else "")
         with self.store._connection() as connection:
             row = connection.execute(query, (session_id,)).fetchone()
-        return None if row is None else SessionInfo(row[0], row[1], row[2])
+        return None if row is None else SessionInfo(row[0], row[1], row[2], row[3])
 
     def tainted(self, session_id: str, *, for_write: bool = False) -> bool:
         query = _TAINTED

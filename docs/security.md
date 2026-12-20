@@ -42,15 +42,16 @@ In ordinary chats, VIKI asks Codex to check the working folder's applicable `AGE
 instructions and keeps local Codex project configuration untrusted.
 If signing in again fails, VIKI shows a sign-in error. **Ready** can still refer to the previous account.
 
-**Full access** is the default for ordinary Codex chats and Codex Bot chats, including in
-protected and read-only vaults, chats without a folder, projects and worktrees.
+**Full access** is the default for ordinary Codex chats, including in protected and
+read-only vaults, chats without a folder, projects and worktrees. [Codex Bot chats](#bots-and-routine-results)
+start in **Full access** with VIKI Agent's Bot checks on.
 With Full access, commands can access the network, local services and files outside the
 selected folders with your account's permissions.
 Codex can make changes without an approval prompt. VIKI's vault policy and recovery journal
 apply to saves made by VIKI itself. They do not restrict or record Codex's own file writes.
 [Codex workers](#worker-chats) use a separate permission setting and can't select Full access.
 
-Under **Settings › Chat › Codex permissions**, choose **Ask for approval** or **Approve
+For ordinary chats, under **Settings › Chat › Codex permissions**, choose **Ask for approval** or **Approve
 for me** to run commands in a sandbox with network access off. Both choices
 allow writes in the working folder and shared projects. For extra access, **Ask for approval**
 sends requests to you and **Approve for me** uses Codex's own reviewer. An approved command
@@ -714,7 +715,8 @@ the card through Claude Code's permissions, as in their other chats.
   **Automatic Card Publish** in
   [Pull request writes from the window](#pull-request-writes-from-the-window)). The instruction not to push is
   a request to the model. Every Claude Code Bot session, including a routine run, also has
-  a push guard. This is a
+  a push guard. [Codex Bots](#bots-and-routine-results) use the same checks in **Full access**
+  and **Ask for approval**. For Claude Code, the guard is a
   `PreToolUse` hook that runs before each tool call whose input has a `command`
   (`messaging/push_guard.py`, `messaging/shell_paths.py`). It reads only the command's text, and
   it refuses what it recognises: `git push` in the spellings it recognises (`git -C <dir> push`,
@@ -764,8 +766,8 @@ the card through Claude Code's permissions, as in their other chats.
   branch, so protect other important branches on GitHub too.
 - **VIKI Agent's data folder:** the data folder (`<data>`: `%LOCALAPPDATA%\viki-agent` on Windows,
   `~/Library/Application Support/viki-agent` on macOS, `$XDG_DATA_HOME/viki-agent` on Linux)
-  holds the app's database and settings. In every Claude Code Bot session, a shell command
-  that names it is refused with "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should
+  holds the app's database and settings. In every Claude Code Bot session and in the two
+  [checked Codex Bot modes](#bots-and-routine-results), a shell command that names it is refused with "Shell commands can't touch VIKI Agent's data folder. Say in your reply what should
   change.", and a file-tool write in it is refused with "Bots can't write in VIKI Agent's data
   folder. Say in your reply what should change." (`messaging/bot_fence.py`). Without this, an auto
   session could change the settings that turn auto on. `<data>/session-tmp/`, where each Claude
@@ -1408,9 +1410,11 @@ can start 12 in total.
   permissions** to remain **Auto** for further turns. The chat's permission menu is locked.
   The app checks for an empty MCP server list on start and resume. It asks Codex to turn off
   subagents. Claude Code hooks don't run in Codex. VIKI Agent checks command approval requests
-  it receives for pushes and GitHub writes it recognises. It can't check commands Codex
-  approves internally. Review requests carefully because an approved command can run outside
-  the sandbox.
+  it receives for pushes and GitHub writes it recognises. If Codex reports that its own
+  reviewer has started reviewing a command the push guard would refuse, VIKI Agent asks
+  Codex to stop the turn. Stopping a turn cannot undo a command. Review requests carefully
+  because an approved command can run outside the sandbox. A Codex worker cannot start
+  if VIKI Agent finds a Codex rules file or cannot check the rules folder.
 - **Claude Code workers:** **Ask** uses Manual. **Auto** lets Claude Code act on the messages
   it receives. Starting or resuming an Auto worker requires **Worker permissions** or **Claude
   Code permissions** to be **Auto**.
@@ -1751,9 +1755,35 @@ A Bot has its own reopenable conversation with [the agent you choose](bots.md#ch
 - Codex Bot chats send the Bot's instructions and team roster to Codex. In shared threads,
   handoffs can pass results to a Bot using a different provider. VIKI omits approved memory
   records, sets the project instruction file budget to zero and checks for an empty MCP
-  server list before sending. New Codex Bot chats start with **Full access** regardless of
-  the default for ordinary chats. Codex can change files and use the network without asking.
-  To change permissions for one chat, use its header before sending or between turns.
+  server list before sending. A Codex Bot cannot start if VIKI Agent finds a Codex rules
+  file or cannot check the rules folder.
+
+### Codex Bot permissions
+
+Use the chat header to change permissions before sending or between turns. The choice
+stays with the chat when you reopen it.
+
+- **Full access** is the starting mode for every new Codex Bot chat, regardless of your
+  default for ordinary chats. The Bot can use the network and change files with your
+  account's permissions, including in protected and read-only vaults. VIKI Agent checks
+  each command and file change Codex requests and answers without asking you.
+- **Ask for approval** runs the same checks first. You get an approval card for each
+  request that passes. Review the command and folder or the proposed edits before deciding.
+- **Approve for me** turns off VIKI Agent's Bot checks on commands and file changes.
+  Codex reviews eligible requests and can still ask you to decide.
+
+In the two checked modes, VIKI Agent uses the same command and file checks as for a
+Claude Code Bot. It refuses pushes and GitHub changes it recognises, and protects Bot
+memory, your memory records, VIKI Agent's data and Claude Code's settings. After the
+Bot reads web content, the checks also refuse edits to instruction files, `.claude`
+folders and learned memory. A third refusal in one turn cancels the turn.
+
+If VIKI Agent cannot set up the checks or Codex reports different approval settings,
+the chat cannot start. If Codex reports an unchecked command running or a file change
+completing in a checked mode, VIKI Agent asks Codex to stop the turn. That cannot undo
+changes already made. The checks read command text. They cannot predict what a script
+will do, see input typed into a running program before it takes effect or review tools
+that run on the provider's side, such as web search.
 
 ### Bot memory
 
