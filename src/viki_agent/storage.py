@@ -1152,6 +1152,19 @@ def check_file(path: Path) -> bool:
     for candidate in (path, *path.parents):
         try:
             info = candidate.lstat()
+            # On Linux, lstat can see a journal SQLite is unlinking at commit with zero
+            # links. Recheck that name briefly. Only absence or an ordinary file passes.
+            if (
+                info.st_nlink == 0
+                and sys.platform == "linux"
+                and candidate == path
+                and path.name.endswith(_SIDECARS)
+            ):
+                for delay in (0.001, 0.004):
+                    if info.st_nlink != 0 or not stat.S_ISREG(info.st_mode):
+                        break
+                    time.sleep(delay)
+                    info = candidate.lstat()
         except FileNotFoundError:
             continue
         if stat.S_ISLNK(info.st_mode) or (

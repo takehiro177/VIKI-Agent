@@ -429,3 +429,57 @@ def test_two_prefix_matches_are_refused_even_when_both_record_the_path(tmp_path:
     _write_long(_cli_folder(home, LONG_A, "yyyyyy"), LONG_SID_B, 2, LONG_A)
 
     assert project_dir(home, LONG_A).name == _cli_folder(home, LONG_A).name
+
+
+@pytest.mark.parametrize("has_fallback", [False, True])
+def test_a_running_catalog_opens_the_long_folder_it_now_lists(
+    tmp_path: Path, has_fallback: bool
+) -> None:
+    home = tmp_path / "home"
+    exact = _cli_folder(home, LONG_A)
+    fallback = _cli_folder(home, LONG_A, "zzzzzz")
+    if has_fallback:
+        _write_long(fallback, LONG_SID_B, 2, LONG_A)
+    reader = Catalog(home, LONG_A)
+    assert reader.exists(LONG_SID_B) is has_fallback
+    assert not reader.exists(LONG_SID_A)
+
+    # Either the first chat creates the alternate folder, or the exact folder takes precedence.
+    current = exact if has_fallback else fallback
+    _write_long(current, LONG_SID_A, 1, LONG_A)
+    assert [row.session_id for row in reader.list_sessions().sessions] == [LONG_SID_A]
+    assert reader.exists(LONG_SID_A)
+    assert reader.transcript_home(LONG_SID_A) == home
+    assert (
+        reader.transcript_path(LONG_SID_A) == Path(osfs.long_path(current)) / f"{LONG_SID_A}.jsonl"
+    )
+    assert reader.history(LONG_SID_A).events
+    assert not reader.exists(LONG_SID_B)
+
+
+def test_a_long_folder_lookup_lasts_one_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    alternate = _cli_folder(home, LONG_A, "zzzzzz")
+    _write_long(alternate, LONG_SID_A, 1, LONG_A)
+    _write_long(alternate, LONG_SID_B, 2, LONG_A)
+    reader = Catalog(home, LONG_A)
+    lookups = 0
+
+    def counted(folder: Path, text: str) -> bool:
+        nonlocal lookups
+        lookups += 1
+        return records_path(folder, text)
+
+    records_path = catalog_module._records_path
+    monkeypatch.setattr(catalog_module, "_records_path", counted)
+    paths = reader.paths_for([LONG_SID_A, LONG_SID_B])
+    assert all(path.is_file() for path in paths.values())
+    assert lookups == 1
+
+    # A second alternate makes the choice ambiguous, including for a previously listed chat.
+    _write_long(_cli_folder(home, LONG_B, "yyyyyy"), LONG_SID_B, 2, LONG_B)
+    assert not reader.paths_for([LONG_SID_A])[LONG_SID_A].is_file()
+    assert reader.transcript_home(LONG_SID_A) is None
+    assert reader.history(LONG_SID_A).status == "missing"

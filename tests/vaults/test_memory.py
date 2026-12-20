@@ -744,20 +744,40 @@ async def test_a_correction_with_a_saved_replacement_refuses_another(harness: Ha
     assert [item.fields.id for item in listed.items if item.state == "active"] == [first]
 
 
-async def _two_corrections_at_once(harness: Harness) -> None:
+async def _two_corrections_at_once(harness: Harness, *, hold_save: bool = False) -> None:
     old, revision = harness.record(status="candidate")
     await harness.service.approve(harness.wid, old, revision, *harness.admission())
     revision = harness.service.list(harness.wid).items[0].sha256
 
-    outcomes = await asyncio.gather(
-        harness.service.correct(
-            harness.wid, old, revision, "From window one", *harness.admission()
-        ),
-        harness.service.correct(
+    saving = asyncio.Event()
+    second_entered = asyncio.Event()
+    if hold_save:
+        inner = harness.saves.inner.save
+
+        async def held(*args: Any, **kwargs: Any) -> PublicationOutcome:
+            saving.set()
+            await second_entered.wait()
+            return await inner(*args, **kwargs)
+
+        harness.saves.inner.save = held  # type: ignore[method-assign]
+
+    async def second() -> Corrected:
+        if hold_save:
+            await saving.wait()
+            # The second correction enters before the first save can resume.
+            second_entered.set()
+        return await harness.service.correct(
             harness.wid, old, revision, "From window two", *harness.admission()
-        ),
-        return_exceptions=True,
-    )
+        )
+
+    async with asyncio.timeout(HANG_GUARD_S):
+        outcomes = await asyncio.gather(
+            harness.service.correct(
+                harness.wid, old, revision, "From window one", *harness.admission()
+            ),
+            second(),
+            return_exceptions=True,
+        )
 
     saved = [o for o in outcomes if isinstance(o, Corrected)]
     refused = [o for o in outcomes if isinstance(o, MemoryServiceError)]
@@ -779,15 +799,7 @@ async def test_two_corrections_at_once_leave_one_active_replacement(harness: Har
 async def test_two_corrections_at_once_with_a_slow_save_leave_one_active_replacement(
     harness: Harness,
 ) -> None:
-    inner = harness.saves.inner.save
-
-    async def slow(*args: Any, **kwargs: Any) -> PublicationOutcome:
-        await asyncio.sleep(0.05)
-        return await inner(*args, **kwargs)
-
-    harness.saves.inner.save = slow  # type: ignore[method-assign]
-
-    await _two_corrections_at_once(harness)
+    await _two_corrections_at_once(harness, hold_save=True)
 
 
 async def test_corrections_of_different_records_do_not_wait_for_each_other(

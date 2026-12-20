@@ -19,6 +19,7 @@ from viki_agent.vaults.vault_api import vault_routes
 from viki_agent.vaults.vault_git import Commit, NoteHistory
 from viki_agent.workspaces import WorkspaceError, WorkspaceService, root_key
 
+HANG_GUARD_S = 30
 AUTH = {"Authorization": "Bearer secret"}
 ORIGIN = "https://app.invalid"
 
@@ -193,10 +194,10 @@ async def test_a_slow_history_read_answers_429_only_for_history_and_leaves_entri
 async def test_a_metadata_body_that_never_arrives_answers_408_and_frees_its_slot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(vault_api, "INTAKE_S", 0.05)
+    monkeypatch.setattr(vault_api, "INTAKE_S", 0)
 
     async def stalled() -> AsyncIterator[bytes]:
-        await asyncio.sleep(3)
+        await asyncio.Event().wait()
         yield b"{}"
 
     workers: set[asyncio.Task[object]] = set()
@@ -204,7 +205,8 @@ async def test_a_metadata_body_that_never_arrives_answers_408_and_frees_its_slot
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         for _ in range(2):
             response = await asyncio.wait_for(
-                client.post("/api/v2/vaults/w/metadata", headers=AUTH, content=stalled()), 2
+                client.post("/api/v2/vaults/w/metadata", headers=AUTH, content=stalled()),
+                HANG_GUARD_S,
             )
             assert response.status_code == 408
             assert response.json()["error"]["code"] == "intake_timeout"

@@ -249,6 +249,40 @@ def test_database_and_sidecar_hardlinks_are_refused(tmp_path: Path, suffix: str)
     assert original.read_bytes() == before
 
 
+@pytest.mark.parametrize("after", [None, 0, 1, 2])
+def test_a_sidecar_disappearing_at_commit_is_checked_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, after: int | None
+) -> None:
+    """Linux can see zero links on the regular file SQLite is removing, even twice in a row."""
+    from types import SimpleNamespace
+
+    journal = tmp_path / "app.sqlite3-journal"
+    journal.write_bytes(b"journal")
+    original = Path.lstat
+    info = original(journal)
+    links = iter([0, 0, after])
+    delays: list[float] = []
+
+    def during_commit(path: Path) -> Any:
+        if path != journal:
+            return original(path)
+        count = next(links)
+        if count is None:
+            raise FileNotFoundError
+        return SimpleNamespace(st_mode=info.st_mode, st_nlink=count)
+
+    monkeypatch.setattr(storage, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(storage, "time", SimpleNamespace(sleep=delays.append))
+    monkeypatch.setattr(Path, "lstat", during_commit)
+    if after in (0, 2):
+        with pytest.raises(StateError) as failure:
+            storage.check_file(journal)
+        assert failure.value.code == "unsafe_path"
+    else:
+        assert storage.check_file(journal) is (after == 1)
+    assert len(delays) == 2
+
+
 def test_orphan_journal_is_preserved_instead_of_initializing_a_database(tmp_path: Path) -> None:
     journal = tmp_path / "app.sqlite3-journal"
     journal.write_bytes(b"recovery material")
