@@ -16,13 +16,19 @@ Hides a chat from the active list. Each agent keeps its own transcript.
 A folded section of the right sidebar's **Home** tab, a read-only list of messages your chats received from other Claude Code sessions.
 
 ### Kanban
-The notes directly in a vault's `kanban/` folder, each one a card. **Kanban** groups them by
-status and lists blocked and review cards under **Needs you**, and VIKI's launcher lists the
-cards that need you while **Kanban** is on.
+Each note directly in a vault's `kanban/` folder is a card. **Kanban** groups cards by
+status. **Needs you** lists the ones that need your attention. VIKI's launcher also lists
+these cards when **Kanban** is on.
 
 ### Bot
-A saved profile wired to its own Claude Code conversation, so a routine can run it
-and optionally deliver results to **Messaging**. The Bots page lists Chief, Ops, Research, Writer, Engineer, Desk and Checker under **Core team** in every registered vault, before you create any Bot. Their conversations work without the optional Kanban skills.
+An agent with a saved profile and its own Claude Code or Codex conversation. With the Kanban
+pack, Chief assigns a card to a specialist Bot. Checker reviews the work and reports
+what it found. Routines and automatic card runs use Claude Code. To send routine
+results to Mattermost, enable delivery for that Bot each time you start VIKI Agent.
+
+The Bots page lists Chief, Ops, Research, Writer, Engineer, Desk and Checker under
+**Core team** in every registered vault, before you create any Bot. Their conversations
+work without the optional Kanban skills.
 
 ### Card
 A note directly in `kanban/`. Its lowercase `status` (`todo`, `working`, `blocked`, `review`,
@@ -38,9 +44,10 @@ the agent reports it. In a Claude Code chat, select the ring and choose **Open C
 for the full report.
 
 ### Decision
-VIKI Agent's proactive loop: it observes supported signals, evaluates attention and checks
-what work may start under your grants. Its optional model supplies assessments;
-local rules and settings determine the result.
+Where you set what VIKI's Decision Engine watches and what it can do. It can suggest a
+next step or take an action you allow, such as starting a plan for an overdue task. Its
+optional model assesses the work. Local rules, your permissions and daily limits determine
+what can start.
 
 ### Decision model
 TypeSafe's optional assessment model used by Decision. It returns probabilities, scores and
@@ -71,7 +78,7 @@ Set each agent's default in **Settings** › **Chat**. Profile chats keep their 
 A saved set of launch settings (provider, model, tools and instructions) you can start a session from.
 
 ### Project
-A code repository you added to VIKI Agent. Trust it before chats can start there; each chat or Bot works in its own worktree, and you manage them in **Projects**.
+A code repository you added to VIKI Agent. Trust it before starting a chat there. A code card's author and Checker share one worktree in separate chats. Manage worktrees in **Projects**.
 
 ### Proposal
 A suggested change to a note in a protected vault, or to a skill, shown as a
@@ -104,8 +111,11 @@ An agent a chat calls for one task, such as the checker in your vault's `.claude
 A shell or coding agent that runs on this computer in a tab beside your chats. Start one from the terminal button beside **New session**; **End terminal** stops it.
 
 ### Vault
-Your plain-markdown second brain. An ordinary vault allows direct note saves; a vault with the
-**Protected** policy only changes through a proposal you approve. Switch to another vault from the **App menu**.
+A folder of Markdown notes where you can keep what people have learned, the decisions
+they made and the sources they used. You can save notes directly in an **Ordinary** vault
+that VIKI Agent created and finished setting up.
+In a **Protected** vault, the editor lets you propose changes. Approving a proposal
+creates a chat draft asking VIKI to apply it. Switch vaults from the **App menu**.
 
 ### Work home
 The folder that holds the worktrees VIKI Agent makes, one folder per project. Set it under **Work home** in **Settings** › **General**; **Storage** in **Projects** shows its size.

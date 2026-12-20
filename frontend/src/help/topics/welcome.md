@@ -4,10 +4,18 @@ VIKI Agent runs Claude Code or Codex in a local window for your notes and code. 
 
 ## What VIKI Agent is
 
-Start a chat in a vault of Markdown notes, a trusted project or worktree, or without a
-folder. Choose your agent beside the message box. VIKI Agent uses the installed CLI for that
-agent. Choose Claude Code or Codex for each Bot in **Settings › Bots**. Routines
-and automatic card runs use Claude Code.
+Use your Markdown vault to record what you know, what you decided and why. For example,
+your team decided to keep identical rows because they can represent separate orders.
+With that note, Claude Code or Codex can explain why a retry should resume after the
+last saved row. Discarding matching rows could lose a valid order.
+
+Under **Decision**, select **Turn proactive VIKI on**.
+VIKI can suggest a next step or, with your permission, prepare a plan for an overdue task.
+
+Start a chat in a vault, a trusted project or worktree, or without a folder. Choose your
+agent beside the message box. VIKI Agent uses the installed CLI for that agent. Choose
+Claude Code or Codex for each Bot in **Settings › Bots**. Routines and automatic card runs
+use Claude Code.
 
 VIKI Agent opens in its own window or a Chromium app window. Change its assistant name with
 **Assistant name** in **Settings** › **General**.
@@ -51,7 +59,7 @@ while the rest load. If VIKI Agent can't open, select **Reload window** to try a
 Not sure what to ask? Start with one of these, in your own words:
 
 - "Give me a short tour of this vault: its main folders and what they hold."
-- "Find my notes about weekly planning and summarize them."
+- "Find the decision we made about retries. Why did we choose it, and which notes explain it?"
 - "Draft a note about today's meeting, and show it to me before you save it."
 - In a project: "Explain how this project is organized, then suggest one small improvement."
 - "Plan how to tidy up my notes folder, and wait for my go-ahead before changing anything."

@@ -33,6 +33,11 @@ a browser profile and <code>session-tmp/</code>, the private temp folders of run
 <p>The database holds vault and project registrations, settings, session labels and bookmarks, sealed drafts
 and submitted text, recorded card answers, queues, routines, task records, Bot usage counts and
 other app state. Each agent stores its conversation transcript outside the database.</p>
+<p>In a <a href="using-the-app.html#share-a-vault-through-git">shared vault</a>, pulling a card brings in
+its text, including any verdict written there. Git leaves the app&#x27;s run records, locks and
+project settings on each computer. Two computers can pick up the same card. Choose one
+computer to run the shared queue and leave other clones on <strong>Read-only (existing folder)</strong>
+where possible. <strong>Protected</strong> vaults can still run cards.</p>
 <p>Default app-data folders are:</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Conversations and local state table"><table><thead><tr><th>Platform</th><th>App-data folder</th></tr></thead><tbody><tr><td>Windows</td><td><code>%LOCALAPPDATA%\viki-agent</code></td></tr><tr><td>macOS</td><td><code>~/Library/Application Support/viki-agent</code></td></tr><tr><td>Linux</td><td><code>$XDG_DATA_HOME/viki-agent</code>, or <code>~/.local/share/viki-agent</code> when <code>XDG_DATA_HOME</code> is unset or relative</td></tr></tbody></table></div>
 <p><code>VIKI_DATA_DIR</code> can select another app-data folder, outside vaults, <code>~/.claude</code> and <code>~/.codex</code>.</p>

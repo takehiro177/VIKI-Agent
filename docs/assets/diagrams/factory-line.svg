@@ -1,64 +1,75 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 968 470" role="img" aria-labelledby="fl-title fl-desc" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
-  <title id="fl-title">From a request to a merge in VIKI Agent</title>
-  <desc id="fl-desc">You give Chief a request. Chief writes a Kanban card, a specialist Bot works the card, a code card in its own worktree, and Checker tests the result. A code card's draft pull request then waits for you to merge. The card is a Markdown file in the vault. The vault gives each step its context and keeps the lessons you approve. The Decision Engine watches the line and asks you when a call is yours.</desc>
+  <title id="fl-title">How the VIKI vault guides the Decision Engine and Bots in the Verifier preview</title>
+  <desc id="fl-desc">People share one VIKI vault through Git. The Decision Engine can read active project titles and due tasks from the vault to suggest a plan or start work you allow. Bots can use the knowledge and decisions your team shares there. The Chief Bot assigns a Kanban card to a specialist Bot. In the development preview, the Verifier Bot checks each requirement and sends gaps back to the specialist. VIKI Agent runs the saved proof command before and after an authorized merge.</desc>
+  <metadata>Git logo by Jason Long, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/). Original white logomark from https://git-scm.com/images/logos/downloads/Git-Icon-White.svg, scaled to fit.</metadata>
   <defs>
     <marker id="fl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#8f8f8f"/></marker>
   </defs>
 
+  <rect width="968" height="470" rx="8" fill="#0b0b0b"/>
   <g fill="none" stroke="#8f8f8f" stroke-width="1.5">
-    <path d="M148 174H163" marker-end="url(#fl-arrow)"/>
-    <path d="M312 174H327" marker-end="url(#fl-arrow)"/>
-    <path d="M476 174H491" marker-end="url(#fl-arrow)"/>
-    <path d="M640 174H655" marker-end="url(#fl-arrow)"/>
-    <path d="M804 174H819" marker-end="url(#fl-arrow)"/>
-    <path d="M238 216V262M402 216V262M566 216V262"/>
-    <path d="M332 378V328" marker-end="url(#fl-arrow)"/>
-    <path d="M472 324V374" marker-end="url(#fl-arrow)"/>
-    <path d="M166 56H74V128" stroke-dasharray="5 5" marker-end="url(#fl-arrow)"/>
-    <path d="M802 56H894V128" stroke-dasharray="5 5" marker-end="url(#fl-arrow)"/>
-    <path d="M238 88V132M402 88V132M566 88V132M730 88V132" stroke="#555555" stroke-dasharray="2 6"/>
+    <path d="M158 174H179" marker-end="url(#fl-arrow)"/>
+    <path d="M350 174H371" marker-end="url(#fl-arrow)"/>
+    <path d="M542 174H563" marker-end="url(#fl-arrow)"/>
+    <path d="M734 174H755" marker-end="url(#fl-arrow)"/>
+    <path d="M266 216V262M458 216V262M650 216V262"/>
+    <path d="M352 378V328" marker-end="url(#fl-arrow)"/>
+    <path d="M566 324V374" marker-end="url(#fl-arrow)"/>
+    <path d="M14 380V42H179" marker-end="url(#fl-arrow)"/>
+    <path d="M182 74H94V128" stroke-dasharray="5 5" marker-end="url(#fl-arrow)"/>
+    <path d="M650 131V104H458V128" marker-end="url(#fl-arrow)"/>
+    <path d="M266 88V132" stroke="#555555" stroke-dasharray="2 6"/>
+    <path d="M862 217V292H738" marker-end="url(#fl-arrow)"/>
   </g>
 
-  <rect x="166" y="24" width="636" height="64" rx="8" fill="#111111" stroke="#555555" stroke-dasharray="6 5"/>
-  <text x="484" y="51" text-anchor="middle" font-size="18" font-weight="600" fill="#f8f8ff">Decision Engine</text>
-  <text x="484" y="74" text-anchor="middle" font-size="15" fill="#b3b3b3">Watches the line. Asks you when a call is yours.</text>
-  <text x="86" y="46" font-size="14" fill="#b3b3b3">asks you</text>
-  <text x="882" y="46" text-anchor="end" font-size="14" fill="#b3b3b3">asks you</text>
+  <rect x="182" y="24" width="550" height="64" rx="8" fill="#111111" stroke="#555555" stroke-dasharray="6 5"/>
+  <text x="235" y="64" text-anchor="middle" font-size="25" font-weight="700" letter-spacing="2" fill="#f8f8ff">VIKI</text>
+  <path d="M288 37V75" fill="none" stroke="#555555"/>
+  <text x="510" y="51" text-anchor="middle" font-size="18" font-weight="600" fill="#f8f8ff">Decision Engine</text>
+  <text x="510" y="74" text-anchor="middle" font-size="15" fill="#b3b3b3">Suggests next steps, makes plans and starts work you allow.</text>
+  <text x="137" y="95" text-anchor="middle" font-size="14" fill="#b3b3b3">suggests</text>
+  <text x="554" y="122" text-anchor="middle" font-size="14" fill="#dbdbdb">sends gaps back</text>
 
   <g stroke="#333333">
-    <rect x="2" y="132" width="144" height="84" rx="8" fill="#f8f8ff" stroke="#f8f8ff"/>
-    <rect x="166" y="132" width="144" height="84" rx="8" fill="#161616"/>
-    <rect x="330" y="132" width="144" height="84" rx="8" fill="#161616"/>
-    <rect x="494" y="132" width="144" height="84" rx="8" fill="#161616"/>
-    <rect x="658" y="132" width="144" height="84" rx="8" fill="#161616"/>
-    <rect x="822" y="132" width="144" height="84" rx="8" fill="#f8f8ff" stroke="#f8f8ff"/>
+    <rect x="32" y="132" width="124" height="84" rx="8" fill="#f8f8ff" stroke="#f8f8ff"/>
+    <rect x="182" y="132" width="168" height="84" rx="8" fill="#161616"/>
+    <rect x="374" y="132" width="168" height="84" rx="8" fill="#161616"/>
+    <rect x="566" y="132" width="168" height="84" rx="8" fill="#161616"/>
+    <rect x="758" y="132" width="208" height="84" rx="8" fill="#f8f8ff" stroke="#f8f8ff"/>
   </g>
   <g text-anchor="middle" font-size="18" font-weight="600">
-    <text x="74" y="168" fill="#0b0b0b">You</text>
-    <text x="238" y="168" fill="#f8f8ff">Chief</text>
-    <text x="402" y="168" fill="#f8f8ff">Specialist</text>
-    <text x="566" y="168" fill="#f8f8ff">Checker</text>
-    <text x="730" y="168" fill="#f8f8ff">Draft PR</text>
-    <text x="894" y="168" fill="#0b0b0b">You</text>
+    <text x="94" y="168" fill="#0b0b0b">Your goal</text>
+    <text x="266" y="168" fill="#f8f8ff">Chief Bot</text>
+    <text x="458" y="168" fill="#f8f8ff">Specialist Bots</text>
+    <text x="650" y="168" fill="#f8f8ff">Verifier Bot</text>
+    <text x="862" y="168" fill="#0b0b0b">VIKI Agent</text>
   </g>
   <g text-anchor="middle" font-size="15">
-    <text x="74" y="193" fill="#333333">your request</text>
-    <text x="238" y="193" fill="#b3b3b3">writes the card</text>
-    <text x="402" y="193" fill="#b3b3b3">works the card</text>
-    <text x="566" y="193" fill="#b3b3b3">tests the result</text>
-    <text x="730" y="193" fill="#b3b3b3">waits for review</text>
-    <text x="894" y="193" fill="#333333">merge</text>
+    <text x="94" y="193" fill="#333333">defines success</text>
+    <text x="266" y="193" fill="#b3b3b3">assigns the card</text>
+    <text x="458" y="193" fill="#b3b3b3">make the change</text>
+    <text x="650" y="193" fill="#b3b3b3">tests the result</text>
+    <text x="862" y="193" fill="#333333">tests and merges if allowed</text>
   </g>
 
-  <rect x="166" y="262" width="472" height="60" rx="8" fill="#111111" stroke="#333333"/>
-  <text x="184" y="288" font-size="18" font-weight="600" fill="#f8f8ff">Kanban card</text>
-  <text x="620" y="288" text-anchor="end" font-size="15" fill="#b3b3b3">To do → Working → Ready for review</text>
-  <text x="184" y="310" font-size="15" fill="#b3b3b3">A Markdown file in the vault</text>
-
-  <text x="322" y="357" text-anchor="end" font-size="14" fill="#b3b3b3">context</text>
-  <text x="482" y="357" font-size="14" fill="#b3b3b3">lessons you approve</text>
+  <text x="32" y="288" font-size="14" fill="#b3b3b3">reads project titles</text>
+  <text x="32" y="309" font-size="14" fill="#b3b3b3">and due tasks</text>
+  <rect x="182" y="262" width="552" height="60" rx="8" fill="#111111" stroke="#333333"/>
+  <text x="200" y="288" font-size="18" font-weight="600" fill="#f8f8ff">Kanban card</text>
+  <text x="715" y="288" text-anchor="end" font-size="15" fill="#b3b3b3">To do → Working → Being verified</text>
+  <text x="200" y="310" font-size="15" fill="#b3b3b3">The request, requirements, evidence and verdict</text>
+  <text x="800" y="253" text-anchor="middle" font-size="14" fill="#b3b3b3">checks again</text>
+  <text x="800" y="277" text-anchor="middle" font-size="14" fill="#b3b3b3">after merge</text>
+  <text x="341" y="357" text-anchor="end" font-size="14" fill="#b3b3b3">knowledge and decisions</text>
+  <text x="577" y="357" font-size="14" fill="#b3b3b3">lessons you approve</text>
 
   <rect x="2" y="380" width="964" height="72" rx="8" fill="#111111" stroke="#333333"/>
-  <text x="22" y="410" font-size="18" font-weight="600" fill="#f8f8ff">Vault</text>
-  <text x="22" y="434" font-size="15" fill="#b3b3b3">Your notes, decisions and cards, in Markdown you own. Agents read it as they work.</text>
+  <text x="22" y="410" font-size="18" font-weight="600" fill="#f8f8ff">VIKI vault</text>
+  <text x="22" y="434" font-size="15" fill="#b3b3b3">What people across your organization know, what they’ve decided and why</text>
+  <path d="M616 394V438" stroke="#333333"/>
+  <g id="fl-git" transform="translate(644 396.5) scale(.5)" aria-hidden="true">
+    <path fill="#fff" transform="translate(10 10) rotate(-45 29 29)" d="M5,58c-2.76142,0 -5,-2.23858 -5,-5v-48c0,-2.76142 2.23858,-5 5,-5h33v12.54404c-2.06553,0.94801 -3.5,3.03446 -3.5,5.45596c0,0.73514 0.13221,1.43941 0.37415,2.09031l-15.28384,15.28384c-0.6509,-0.24194 -1.35517,-0.37415 -2.09031,-0.37415c-3.31371,0 -6,2.68629 -6,6c0,3.31371 2.68629,6 6,6c3.31371,0 6,-2.68629 6,-6c0,-0.73514 -0.13221,-1.43941 -0.37415,-2.09031l14.87415,-14.87415l0,11.50851c-2.06553,0.94801 -3.5,3.03446 -3.5,5.45596c0,3.31371 2.68629,6 6,6c3.31371,0 6,-2.68629 6,-6c0,-2.42149 -1.43447,-4.50795 -3.5,-5.45596l0,-12.08808c2.06553,-0.94801 3.5,-3.03446 3.5,-5.45596c0,-2.42149 -1.43447,-4.50795 -3.5,-5.45596l0,-12.54404h10c2.76142,0 5,2.23858 5,5v48c0,2.76142 -2.23858,5 -5,5z"/>
+  </g>
+  <text x="700" y="410" font-size="18" font-weight="600" fill="#f8f8ff">One shared Git repository</text>
+  <text x="700" y="434" font-size="15" fill="#b3b3b3">Pull, commit and push</text>
 </svg>

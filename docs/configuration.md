@@ -128,6 +128,17 @@ sends and **New task thread** are not limited. Across every Bot, at most 10 rout
 once. The setting is stored as `bots.max_tasks` in the app settings document. An older VIKI Agent
 keeps the key but ignores it.
 
+### Automatic cards
+
+In a trusted project's **Settings**, turn on **Bots work on their own** to let Kanban
+start eligible code cards. VIKI Agent stores the project's folder ID in `bots.auto_projects`.
+This also lets VIKI Agent push a checked commit and open a draft pull request under the
+[automatic publication rules](security.md#pull-request-writes-from-the-window). You merge it.
+
+Cards without a project tag can start by default in an open ordinary or protected vault.
+`bots.manual_vaults` lists vault IDs that opted out. [Decision](decision-engine.md#start-bots-work)
+has its own settings for starting routines.
+
 ### Several Claude accounts
 
 Besides the default Claude Code home (the `CLAUDE_CONFIG_DIR` folder above, else `~/.claude`),

@@ -70,16 +70,20 @@ Type your request and send it. Opening Chief alone sends nothing.
 
 For example: “Have Research compare three backup tools, with sources and a recommendation.”
 With the Kanban pack, Chief creates a card with an `owner/research` tag and a Done when
-checklist. Chief routes the task; the Research routine does the specialist work. You can
-also create cards yourself. Regular chats need no card.
+checklist. Research compares the tools and records the evidence. You can also create
+cards yourself. Regular chats need no card.
 
 ### Does a card start a Bot?
 
-Creating a card alone starts no specialist. Create, test and enable a routine for that Bot's
-profile and vault, and choose **Only when a card is waiting** for its seat. Its schedule can
-then check for work at the saved times. For pickup between those times, turn on
-**Proactive VIKI** and choose **Start Bots' work** in **Decision**: **Ask first** offers
-**Start** in the launcher; **Allowed** can start an eligible routine under its limits and holds.
+Kanban can start eligible cards without a routine. Vault cards start automatically by
+default unless you opted out. For code cards, turn on **Bots work on their own** in the
+trusted project's **Settings**.
+
+To schedule work separately, create, test and enable a routine for the Bot's profile and
+vault. Choose **Only when a card is waiting** for its seat. For pickup between scheduled
+times, turn on **Proactive VIKI** and choose **Start Bots' work** in **Decision**.
+**Ask first** offers **Start** in the launcher. **Allowed** lets Decision start an eligible
+routine within its limits.
 
 Open **Kanban** in the left sidebar for a Kanban view of the notes directly in `kanban/`; it updates
 on its own as cards change. Each
@@ -112,7 +116,15 @@ A todo card with one `project/<slug>` tag naming a registered, trusted project, 
 - A stopped card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat.
 - A card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for you.
 
-In that project a card the Checker passed also publishes by itself. Within about a minute, once per check, VIKI Agent pushes the checked commit and opens a draft pull request without asking you, and the card shows "Draft PR opened by itself". This holds for every code card there, including ones you started; connected services such as preview deploys can run on it, and a public repository makes the work public. Stop all, the plan-usage pause, a branch that moved after the check, a change under `.github/` and workflows that run on a push or pull request hold it, and so does an app restart. The card then waits for your **Publish**. **Merge** on the card's worktree page also finishes the card ("The card is done."). A queued merge or one made on GitHub shows "Merged — Approve to finish" instead, and you **Approve** the card. Switching the project off stops the card's auto chat at its next start or resume, unless your default mode is Auto. A card chat's process closes when its run ends, and your next message reopens it. A second session of the card is refused until the first has fully closed; it doesn't wait or queue. **Approve** or **Cancel** releases the worktree, and the card asks for the release only then. Cleanup then removes it once its work is proven merged, keeps it while its pull request is open, and otherwise archives it with its branch kept. After a release, while the worktree is still on disk (for example kept for its open pull request), a reopened card's **Start** continues on the same worktree and branch.
+After the Checker passes a code card, VIKI Agent can push the checked commit and open a draft pull request without asking you, within about a minute and at most once per check. The card shows "Draft PR opened by itself". This applies to every code card in the project, including cards you started. A push to a public repository makes the work public. Connected services such as preview deploys can run.
+
+**Stop all** and the plan usage pause delay automatic publishing. When the pause ends, VIKI Agent can retry and push without asking if the card still qualifies. To prevent future automatic pushes, turn off **Bots work on their own** in the project's **Settings**.
+
+VIKI Agent refuses to publish automatically if the branch moved after the check, the change touches `.github/` or a workflow can run on a push or pull request. After a refusal or an app restart, use **Publish** unless the card passes a new check.
+
+On the card's worktree page, choose **Mark ready for review** on the draft. Review the change and choose **Merge** when you see **Ready to merge**. "The card is done." confirms that VIKI Agent saved the result. If the app asks you to finish the card, choose **Approve** on Kanban. For a queued merge or one made on GitHub, wait for "Merged — Approve to finish" before approving.
+
+Switching the project off stops the card's auto chat at its next start or resume, unless your default mode is Auto. A card chat's process closes when its run ends, and your next message reopens it. A second session of the card is refused until the first has fully closed; it doesn't wait or queue. **Approve** or **Cancel** releases the worktree, and the card asks for the release only then. Cleanup then removes it once its work is proven merged, keeps it while its pull request is open, and otherwise archives it with its branch kept. After a release, while the worktree is still on disk (for example kept for its open pull request), a reopened card's **Start** continues on the same worktree and branch.
 
 Kanban is optional. New seat profiles include instructions for working without it:
 

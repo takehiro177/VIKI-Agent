@@ -1,16 +1,21 @@
 # Bots
 
-A Bot is a named specialist built from an agent profile. It has a reopenable conversation in
-a registered vault and shows the routines that use that profile and vault.
+Give Chief an outcome and point to the team's decision in your VIKI vault. Chief can
+assign a Kanban card to a specialist. The specialist can read the note, do the work and
+leave evidence on the card. Checker tests the result against the checklist. You review
+the findings and decide whether to accept the work.
+
+Chief, the specialists and Checker are Bots. Each Bot has a profile, a conversation you
+can reopen in a registered vault and a list of routines that use that profile and vault.
+
 Bots start with Claude Code. You can [choose Codex for a Bot](#choose-an-agent-for-a-bot)
 to work with **Full access** by default. Both agents receive the Bot's profile instructions
 and team information. Routines and automatic card runs use Claude Code.
 
 ## Choose Chat, Chief or a specialist
 
-Use a regular chat for a question or work you want to direct in the conversation. Use Chief
-when you want a request recorded on Kanban and assigned to a specialist. Chief is a Bot you talk
-to in a chat; it is an entry point to the team workflow.
+Use a regular chat for work you want to direct in the conversation. Ask Chief to turn a
+request into a Kanban card and assign it to a specialist.
 
 | What you want | Where to start | Example |
 |---|---|---|
@@ -35,29 +40,40 @@ require a card. Neither opening Chief nor creating a card sets up a routine for 
 2. Open the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), then
    choose **Core team › Chief › Open conversation**. This prepares the seat's profile and Bot if
    needed.
-3. On the first conversation, type your request and send it; Chief's instructions, the memory
-   rule and the Bot rules go to Claude Code as part of its system prompt. Opening the
-   conversation alone sends nothing.
-4. Check the result:
-   - **With Kanban installed:** review Chief's reply, which names the card and its owner. Open
-     **Kanban**, where the card shows once Chief writes it, then open the card to check its
-     outcome, owner and Done when checklist.
-   - **Without Kanban:** review the task brief in the chat.
+3. Name the project and the decision note in your request. For example, “Have Engineer
+   fix the orders import in the shop project. Read `decisions/orders.md` first. If the
+   import times out after saving the first of two identical rows, retrying must leave
+   exactly two orders.”
+4. Send the request. Claude Code receives Chief's instructions, the memory rule and the
+   Bot rules with the first message. Opening the conversation alone sends nothing.
+5. With Kanban installed, find the card and its owner in Chief's reply. Open **Kanban**
+   and check the card. Without Kanban, review the brief in the chat.
 
-For the backup-tools request, a suitable card has:
+Suppose the note explains that one customer can place two identical orders. Dropping
+matching rows on retry would lose a sale. For a registered project with the slug
+`shop`, look for `status: todo` and `tags: [owner/engineer, project/shop]`. Check that
+**Done when** covers both risks. The retry must preserve the second order and avoid
+saving the first one twice.
 
-- `status: todo`
-- `tags: [owner/research]`
-- a checklist such as “compare three tools, cite their documentation, and recommend one for the
-  stated requirements.”
+Chief asks for clarification when it cannot choose an owner or a checkable outcome.
+Chief's profile and `/kanban` guide this choice. Chief writes the card in the vault.
 
-Chief asks for clarification when it cannot choose an owner or a checkable outcome. This routing
-comes from the profile's instructions and `/kanban`; the Decision model does not write the card.
+If you [share a vault through Git](using-the-app.md#share-a-vault-through-git), agree on
+one computer to run the cards. Each copy has its own run history. Include the note's path
+in the request so the specialist knows where to find the decision. See
+[What a Bot reads](#what-a-bot-reads).
 
 ### From a card to automatic work
 
-This section covers a routine that picks up a waiting card. A card can also start by itself, with no
-routine: see [Kanban](#kanban).
+Kanban can start eligible cards in the active vault without a routine. Cards without a
+project tag start automatically by default. For the orders card, choose **Start** to try
+one fix with automatic work off. Turning on **Bots work on their own** in the trusted
+project's settings also lets VIKI Agent push a checked commit and open a draft pull
+request, even for a card you started yourself. On a public repository the change becomes
+public. See [Kanban](#kanban) for limits and holds.
+
+You can also schedule a routine to pick up waiting cards. For the backup tools request,
+Research follows these steps.
 
 ```text
 Your request in Chief's conversation
@@ -78,9 +94,8 @@ Reply, sources, file changes and card status
 You review the run's session and card
 ```
 
-A Kanban card is a work request stored in the vault. To start Research from that card, first
-[create, test and enable its routine](#a-team-using-kanban), set its seat to `research` and
-choose **Only when a card is waiting**. Then choose how it starts:
+To use the schedule, [create, test and enable a Research routine](#set-up-card-pickup-for-a-seat).
+Set its seat to `research` and choose **Only when a card is waiting**. The table shows when each option runs.
 
 | Start path | What happens |
 |---|---|
@@ -109,25 +124,23 @@ review. Permissions, questions or a missing input can stop it before that outcom
 
 ## Your team
 
-The core team has seven seats. Each starts from a job you can edit in its profile:
+The core team has seven seats. You can edit each job in its profile.
 
-- ![Chief icon](assets/bots/chief.svg) **Chief:** The front door. Turns your requests into
-  Kanban cards for the right seat, and routes rather than doing the work.
-- ![Ops icon](assets/bots/ops.svg) **Ops:** The flow manager. Restarts, re-routes or escalates a
-  stuck card, and writes the standup and the weekly review from its own routine. It never does a
-  card's work and never judges it. VIKI Agent also hands it a card that is stuck in one of eight
-  ways (see [Kanban](#kanban)), with one move to make on it. It works one card at a time and takes
-  at most 6 cards a day.
-- ![Research icon](assets/bots/research.svg) **Research:** A specialist for sources, literature
+- ![Chief icon](assets/bots/chief.svg) **Chief** turns requests into Kanban cards and assigns
+  the work to specialists.
+- ![Ops icon](assets/bots/ops.svg) **Ops** restarts, reroutes or escalates a stuck card.
+  [Kanban](#kanban) lists the eight reasons a card can go to Ops. Ops takes one action per
+  card, one card at a time and at most 6 cards in 24 hours. Its routines can write the standup
+  and weekly review. The specialist does the work and Checker judges it.
+- ![Research icon](assets/bots/research.svg) **Research** finds sources and writes literature
   notes and research briefs.
-- ![Writer icon](assets/bots/writer.svg) **Writer:** A specialist for drafts you send or publish
-  yourself.
-- ![Engineer icon](assets/bots/engineer.svg) **Engineer:** A specialist for specs, scripts, code
-  reviews and fix plans, working the cards tagged `owner/engineer`.
-- ![Desk icon](assets/bots/desk.svg) **Desk:** The general desk, for small one-off jobs no other
-  seat owns.
-- ![Checker icon](assets/bots/checker.svg) **Checker:** The quality gate. Checks finished work
-  against its Done when items and evidence, and reports PASS or FAIL.
+- ![Writer icon](assets/bots/writer.svg) **Writer** prepares drafts for you to send or publish.
+- ![Engineer icon](assets/bots/engineer.svg) **Engineer** writes specs, scripts and fix plans,
+  reviews code and works on fixes for cards tagged `owner/engineer`.
+- ![Desk icon](assets/bots/desk.svg) **Desk** handles small one-off jobs outside the other
+  specialists' roles.
+- ![Checker icon](assets/bots/checker.svg) **Checker** checks each **Done when** item against
+  the evidence and reports **PASS** or **FAIL**.
 
 Each seat uses its saved instructions and the team roster. Claude Code also receives the
 Bot's memory rule and shared Bot rules. Both agents skip automatic loading of the vault's
@@ -929,9 +942,9 @@ On other Claude Code versions the message stays in the box with a note.
 
 ## Bot worktrees
 
-A Bot worktree is made by one thing: **Start** on a code card (see [Kanban](#kanban)). No Bot has
-a project of its own to set. A card names its project with its one `project/<slug>` tag, and any Bot
-of the card's vault that works the card's owner seat can start it there. The card's project must be
+A code card gets a Bot worktree when it starts automatically or you choose **Start**
+(see [Kanban](#kanban)). Its one `project/<slug>` tag names the project. Any Bot in the
+card's vault that fills the owner seat can start it there. The card's project must be
 a registered, trusted and persistent project, its folder must be a Git repository's top-level folder
 with at least one commit, and the vault must be an ordinary or protected vault, not a read-only one.
 **Start** refuses anything else and says why. A project that isn't a Git repository with a commit
@@ -982,8 +995,9 @@ them, and Claude Code gets only that worktree. Claude Code's permissions decide 
   [Worktree cleanup](using-the-app.md#worktree-cleanup) for the reasons and how to remove one.
 - **A restored Bot worktree:** the **Worktrees** tab lists it as no Bot's worktree. VIKI Agent's own Git
   commands there still run with hooks off.
-- **In Projects:** Projects shows a Bot worktree's Git state but offers no update, pull or push on it. A Bot's
-  worktree changes only through its Bot. Bot worktrees count toward the 32-worktree limit and the work home size in
+- **In Projects:** Projects shows a Bot worktree's Git state but offers no update, pull or push on it. For code
+  cards, you can [mark a draft ready and merge it](using-the-app.md#pull-request-buttons).
+  Bot worktrees count toward the 32-worktree limit and the work home size in
   **Storage**.
 
 See [Security](security.md#bot-worktrees) for what a Bot can do through a Bot worktree.
@@ -1630,15 +1644,18 @@ started does this, apart from the retry and the hand to Ops described above. A s
 the card is not a start, so a card one Bot hands to another in a Bot thread still starts by itself. In an eligible vault, To do vault cards start by themselves unless the vault is listed in `bots.manual_vaults` (an earlier opt-out; the window has no switch for it).
 Their task, check and fix chats run in auto mode. Code and vault cards share the limit
 of 2.
-**Stop all** in Decision stops the cards that started by themselves and holds new automatic starts,
-and the Checker's checks and fixes, for one check interval, and the pause at Claude plan usage holds
-them too. After an app restart, no card starts by itself and no check or fix starts until a chat has
-run a turn, because Decision has no plan reading until then. **Proactive VIKI** being off or paused,
-and quiet hours, don't hold these starts; the project switch, or the vault's `bots.manual_vaults`
-setting, does. A card that started by itself
-shows "Started by itself" until the app restarts. A card that can't start because of its tag or its
-Bot says what is missing on the card; when no Bot works the card's seat, **Open Bots** opens the
-Bots page. A code card needs the project switch, its one `project/<slug>` tag of a registered,
+
+In Decision, **Stop all** stops cards that started automatically. It holds automatic
+card starts, Checker reviews and repairs for one check interval. The Claude plan usage
+pause also holds this work. After a restart, it waits for Claude Code's first usage
+report, even if you set the usage pause to **Off**. Quiet hours and turning off or
+pausing **Proactive VIKI** leave automatic card starts enabled. The project switch
+controls code cards. Eligible vaults honor earlier opt-outs for vault cards.
+
+A card that started by itself shows "Started by itself" until the app restarts.
+A card that can't start because of its tag or its Bot tells you what's missing.
+If no Bot holds the card's seat, choose **Open Bots** to open the Bots page.
+A code card needs the project switch, its one `project/<slug>` tag of a registered,
 trusted project, and a Bot of the vault that works its owner seat; a vault card needs its vault out
 of `bots.manual_vaults` and that Bot.
 
@@ -1666,25 +1683,31 @@ the server refused the start because of the Bot's profile, the card starts by it
 is fixed; after any other failure, press **Start** or reload the window. A chat that did prepare
 still counts.
 
-In the same project, a card publishes by itself too. While a VIKI Agent window is open on the vault, a
-review card the Checker passed gets its draft pull request within about a minute, with the commit
-the Checker's check started from, and shows "Draft PR opened by itself" until the app restarts.
-It holds only if the project switch is on, **Stop all** and the plan-usage pause aren't holding
-automatic starts, the check ran a turn and nothing was added to the branch after it, and the branch
-has no commit that also sits on another local branch (work that may never have left this
-computer), no change under `.github/` or to a private file, and no
-workflow that can run on a push or a pull request. It happens at most once per check. Any other
-card, and every card after an app restart, waits for your **Publish**.
-This applies to every code card in a switched-on project, including cards you started yourself.
-Every automatic publish pushes the Bot's checked commit and opens a draft pull request with no look
-from you. Services connected to the repository, such as preview deploys, can run on it, and on a
-public repository the work becomes public. See
-[Security](security.md#pull-request-writes-from-the-window) for what the server checks first.
+While a VIKI Agent window is open on the vault, VIKI Agent can push the commit the Checker
+started from and open a draft pull request without asking you. This can happen within about a
+minute after the Checker passes a review card. The card shows "Draft PR opened by itself" until
+the app restarts. This applies to every code card in a switched-on project, including cards you
+started yourself. A push to a public repository makes the work public. Connected services such
+as preview deploys can run on the push or pull request.
 
-**Merge #n** on the card's worktree page also finishes the card: it says "The card is done." and
-the card moves to Done with a Handoff line. A merge that is only queued, or one made on GitHub,
-does not: the card shows "Merged — Approve to finish", and **Approve** on Kanban finishes it. If
-the app couldn't write the card, the page says "Approve the card on Kanban to finish."
+VIKI Agent publishes at most once per check. **Stop all** and the plan usage pause delay automatic
+publishing. When the pause ends, VIKI Agent can retry and push without asking if the card still
+qualifies. To prevent future automatic pushes, turn off **Bots work on their own** in the
+project's **Settings**.
+
+The check must include a successful turn. VIKI Agent refuses to publish automatically if the
+branch moved after the check or another local branch contains a commit this branch adds to the
+base. It also refuses if the change touches `.github/` or a private file, or if a
+workflow can run on a push or pull request. After a refusal or an app restart, use **Publish**
+unless the card passes a new check.
+See [Security](security.md#pull-request-writes-from-the-window) for what the server checks first.
+
+Open the card's worktree in **Projects** and choose **Mark ready for review** on the draft.
+Review the change. When the page shows **Ready to merge**, choose **Merge #n**. Once the
+merge completes, VIKI Agent says "The card is done." and the card moves to Done with a
+Handoff line. If the merge is queued or you merge on GitHub, wait for "Merged — Approve to finish"
+and choose **Approve** on Kanban. If the app couldn't write the card, the page says
+"Approve the card on Kanban to finish."
 
 While Proactive VIKI and **Kanban** are on, VIKI's launcher lists the cards that need you and
 reports cards that stopped moving; see the [Decision guide's Items](decision-engine.md#items).
@@ -1816,9 +1839,10 @@ This start does not go through Decision's **Start Bots' work** setting (see
 [What VIKI may do](decision-engine.md#start-bots-work)): it is a second start path VIKI Agent
 runs entirely on its own, alongside **Start Bots' work**, whenever those conditions hold.
 **Proactive VIKI** being off or paused does not stop it; taking the Checker Bot off its seat
-does. **Stop all** (for one check interval), the pause at Claude plan usage and, after an app
-restart, the time until a chat has run a turn hold its checks and fixes; each waits and is tried
-again about a minute later. It leaves out a card you answered yourself with **Review as is**, one whose `## Check`
+does. Checker reviews and repairs wait one check interval after **Stop all**. They
+also wait during the Claude plan usage pause and until Claude Code first reports usage
+after a restart. VIKI Agent retries about a minute later. It leaves out a card you
+answered yourself with **Review as is**, one whose `## Check`
 already holds a verdict from before VIKI Agent started checking it, a Bot thread's own card, and
 a read-only vault. A few limits: it runs only while a VIKI Agent
 window is open on that vault (a card set to review while none is open is checked once one is); a
@@ -1982,3 +2006,39 @@ until you do.
 > **Export settings** and **Import settings** do not include Bots, profiles or routines. They
 > are not a backup of these items. See [Security and privacy](security.md) for app database
 > recovery guidance.
+
+## Verifier preview
+
+The Verifier diagram and illustrations show a development build. In the current app,
+Checker reports **PASS** or **FAIL**. A pass leaves the card in review. Choose **Approve** to
+finish a vault card or **Send back…** to request changes. For code, VIKI Agent can
+open a draft pull request. In **Projects**, choose **Mark ready for review** on the
+draft. Review the change and choose **Merge #n** when the pull request is
+[ready to merge](using-the-app.md#pull-request-buttons).
+If you merge on GitHub, use **Approve** on [Kanban](#kanban) to finish the card.
+
+In the preview, Chief assigns a specialist to be the author. For the orders fix,
+Engineer commits the change and records evidence for each requirement. Verifier
+opens a fresh chat and tries an independent check, such as interrupting the import
+and counting the orders after a retry. **NOT PROVEN** sends gaps back to the author
+for up to two repairs. With automatic starts enabled, Chief can then change the
+approach or split the work once. **PROVEN** closes a vault card. Code stays in review.
+
+A **PROVEN** verdict alone cannot authorize a push or merge. In the preview's
+**Prove and merge** settings, with **Bots work on their own** enabled,
+**Save proof command** authorizes the app to run project code locally, push verified
+commits and merge pull requests. A blank command withholds automatic publication.
+**Remove proof command** revokes permission. Turning off automatic work also clears
+the command. Repository workflows require a separate opt-in.
+
+After **PROVEN**, VIKI Agent runs your command on the proposed merge with the latest
+base in a separate checkout. If it passes, the app can push the verified commit, open
+or resume a pull request, check GitHub's requirements and request a squash merge of
+that commit. **Let it land** releases only the displayed hold for that commit.
+
+The app runs your command again on the merged base. If it passes, the app asks the
+author to record the pull request and mark the card Done. If it fails, the app pauses
+other automatic merges in the project. It can automatically open and merge a pull
+request to undo its own squash merge only if that merge is still the latest commit
+on the base branch and the previous version passes your check. After a successful
+rollback, repairs start on a fresh branch.
