@@ -10,6 +10,8 @@ const PAGE_URL = /^https:\/\/(github\.com|gitlab\.com)\/\S+$/;
 const MIB = 1024 * 1024;
 const REVIEW_MAX = 8 * MIB;
 const VIEW_MAX = 16 * MIB;
+// A successful commit can also return the paths changed by its hooks.
+const COMMIT_MAX = 128 * 1024;
 const SMALL_MAX = 64 * 1024;
 const REVIEW_TIMEOUT = 60_000;
 const VIEW_TIMEOUT = 15_000;
@@ -402,7 +404,7 @@ export function createReviewApi(token: string, fetchImpl: typeof fetch = fetch):
         `${code(workspaceId)}/commit`,
         body,
         COMMIT_TIMEOUT,
-        SMALL_MAX,
+        COMMIT_MAX,
         signal,
       );
       return parseCommit(answer);

@@ -65,8 +65,11 @@ export function useCodexProvider(
   useEffect(() => {
     if (!api) return;
     return () => {
-      request.current?.abort();
-      request.current = null;
+      if (request.current) {
+        request.current.abort();
+        request.current = null;
+        setBusy(false);
+      }
       watchingLogin.current = false;
     };
   }, [api]);

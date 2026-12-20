@@ -176,14 +176,15 @@ function isTextInsertName(name: string): boolean {
 
 export type FileRefusal =
   | "unsupported_type"
+  | "text_too_large"
   | "file_too_large"
   | "attachment_count"
   | "turn_too_large";
 
 /** Sorts a dropped, picked or pasted batch one file at a time, in order: an accepted image
  * type is checked against the per-file size, then the running count and turn bytes (each
- * accepted image adds to both); a text-insert-eligible file goes to `documents` whatever its
- * browser MIME type; everything else is `unsupported_type`. Never throws or aborts the batch. */
+ * accepted image adds to both). Text files use their own size limit and go to `documents`
+ * by extension. Never throws or aborts the batch. */
 export function sortFiles(
   files: readonly File[],
   existingBytes = 0,
@@ -217,8 +218,10 @@ export function sortFiles(
       file.size <= MAX_DOCUMENT_BYTES
     ) {
       documents.push(file);
-    } else if (isTextInsertName(file.name) && file.size <= MAX_TEXT_INSERT_BYTES) {
-      documents.push(file);
+    } else if (isTextInsertName(file.name)) {
+      if (file.size > MAX_TEXT_INSERT_BYTES)
+        refused.push({ name: file.name, reason: "text_too_large" });
+      else documents.push(file);
     } else {
       refused.push({ name: file.name, reason: "unsupported_type" });
     }

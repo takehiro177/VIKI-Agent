@@ -877,8 +877,18 @@ export function Explorer(props: ExplorerProps): ReactElement {
   const [query, setQuery] = useState("");
   const [openMap, setOpenMap] = useState<Record<string, ReadonlySet<string>>>(INITIAL_OPEN);
   const view = choice.view;
-  const reads = useViewReads(shown, view, cue);
-  const skillReads = useViewReads(shown, view, "");
+  // A folder or Bot can change without a new reply. Change the cue here so hidden views
+  // still wait, and a simultaneous reply and folder switch start only one read.
+  const memory = bot?.memory;
+  const sources = {
+    chat: chat?.workspaceId,
+    project: project?.workspaceId,
+    vault: vault?.workspaceId,
+    bot: [memory?.workspaceId, memory?.botId, memory?.kept],
+  };
+  const source = view === null ? null : sources[view];
+  const reads = useViewReads(shown, view, JSON.stringify([source, cue]));
+  const skillReads = useViewReads(shown, view, JSON.stringify(source));
   const readKey = (id: ExplorerView) => (reads.view === id ? reads.key : 0);
   const skillsKey = view !== null && skillReads.view === view ? skillReads.key : 0;
 

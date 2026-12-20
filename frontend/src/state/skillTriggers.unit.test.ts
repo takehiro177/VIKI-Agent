@@ -749,3 +749,20 @@ test("secondLookHint is null without a trigger or without an admitted ref", () =
   expect(secondLookHint(correctedView([editRow("a.md", { isError: true })]))).toBeNull();
   expect(secondLookHint(correctedView([editRow("/a.md"), editRow("cut\u2026")]))).toBeNull();
 });
+
+test("a CRLF skill block gives the same proposal as LF", () => {
+  const body = "---\nname: a\n---\nbody\n";
+  const text = `\`\`\`SKILL.md\n${body}\`\`\`\n`;
+  expect(skillBlock(skillTurn(text))).toBe(body);
+  expect(skillBlock(skillTurn(text.replaceAll("\n", "\r\n")))).toBe(body);
+});
+
+test("a CRLF decision block keeps the single-block rule and the content limit", () => {
+  const text = '~~~decision-question\r\n{"name":"a","question":{}}\r\n~~~\r\n';
+  const body = '{"name":"a","question":{}}\n';
+  const read = (reply: string, limit = body.length) =>
+    fencedBlock(skillTurn(reply), "decision-question", limit);
+  expect(read(text)).toBe(body);
+  expect(read(text, body.length - 1)).toBeNull();
+  expect(read(text + text)).toBeNull();
+});

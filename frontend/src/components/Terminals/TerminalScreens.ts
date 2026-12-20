@@ -14,7 +14,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { isMac } from "../../platform";
-import type { TerminalStreams } from "../../state/terminalStreams";
+import { type TerminalStreams, validTerminalSize } from "../../state/terminalStreams";
 import { isAppChord } from "./appKeys";
 import { readTerminalTheme } from "./terminalTheme";
 
@@ -148,7 +148,9 @@ export class TerminalScreens {
   private stepFit(screen: Screen, id: string, frame: number): void {
     const dims = screen.fit.proposeDimensions();
     const changed =
-      dims !== undefined && (dims.cols !== screen.term.cols || dims.rows !== screen.term.rows);
+      dims !== undefined &&
+      validTerminalSize(dims.cols, dims.rows) &&
+      (dims.cols !== screen.term.cols || dims.rows !== screen.term.rows);
     if (changed) {
       screen.term.resize(dims.cols, dims.rows);
       this.streams.resize(id, dims.cols, dims.rows);
@@ -251,10 +253,10 @@ export class TerminalScreens {
     });
 
     term.open(holder);
-    // Fitted before the attach, so the pty starts at the shown size rather than at xterm's 80x24
-    // and a resize after it. `open` has measured the cells; `resize` ignores a NaN proposal.
+    // Fit before attaching so the pty starts at the shown size. A hidden host can yield NaN.
     const fitted = fit.proposeDimensions();
-    if (fitted) term.resize(fitted.cols, fitted.rows);
+    if (fitted && validTerminalSize(fitted.cols, fitted.rows))
+      term.resize(fitted.cols, fitted.rows);
     const detach = this.streams.attach(
       id,
       {

@@ -77,7 +77,7 @@ export interface InventoryCardProps {
   dates: string;
   limit: string;
   note: string;
-  meters?: readonly { value: number; max: number; label: string }[];
+  meters?: readonly { id: string; value: number; max: number; label: string }[];
   actions?: readonly { label: string; onClick: () => void }[];
 }
 
@@ -110,7 +110,7 @@ export function InventoryCard({
               aria-valuemin={0}
               aria-valuemax={meter.max}
               aria-valuenow={meter.value}
-              key={meter.label}
+              key={meter.id}
             >
               {tf("decision_page.data.meter", {
                 value: formatNumber(meter.value),

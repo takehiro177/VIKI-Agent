@@ -59,7 +59,7 @@ test("inventory card names its article, shows its details, meter values, and act
         count={12}
         dates="May 1–3"
         limit="365 days"
-        meters={[{ value: 12, max: 100, label: "Stored decisions" }]}
+        meters={[{ id: "decisions", value: 12, max: 100, label: "Stored decisions" }]}
         note="Oldest records are removed first."
         actions={[{ label: "Explore", onClick: onExplore }]}
       />,

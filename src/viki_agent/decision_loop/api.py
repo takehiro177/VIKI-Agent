@@ -43,7 +43,7 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from viki_agent.api_json import failure, json_response, unique_object
-from viki_agent.decision_loop import wire
+from viki_agent.decision_loop import playbook, wire
 from viki_agent.decision_loop.contracts import DecisionLoopError
 from viki_agent.decision_loop.missions import MissionError
 from viki_agent.decision_loop.service import DecisionLoopService
@@ -54,7 +54,7 @@ log = logging.getLogger(__name__)
 MAX_DECISION_REQUESTS = 4
 MAX_DECISION_BODY_BYTES = 4096
 MAX_KEY_BODY_BYTES = 8192  # a key of up to 4,096 characters, with room for its JSON
-MAX_PROPOSAL_BODY_BYTES = 8192  # a wording of up to 3,000 canonical JSON characters, and its name
+MAX_PROPOSAL_BODY_BYTES = playbook.MAX_PROPOSAL_BODY_BYTES
 BODY_TIMEOUT_S = 5.0
 
 # Each refusal code: its status and its fixed English message.

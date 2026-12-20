@@ -17,7 +17,7 @@ import {
   type McpServerRow,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
-import type { McpServersApi } from "../../clients/conversations/mcpServersApi";
+import { type McpServersApi, McpServersApiError } from "../../clients/conversations/mcpServersApi";
 import { McpServersButton } from "./McpServers";
 
 afterEach(cleanup);
@@ -270,6 +270,22 @@ test("a 409 not_running from GET shows the same sentence", async () => {
 });
 
 // Retry, needs-auth and app servers -------------------------------------------------------------
+
+test.each([
+  [404, "not_found"],
+  [409, "not_running"],
+] as const)("a toggle reports that Claude Code is not running for %i %s", async (status, code) => {
+  const inventoryApi = fakeInventoryApi(async () => inventory({ mcp_servers: [server()] }));
+  const api = fakeMcpApi({
+    setEnabled: vi.fn().mockRejectedValue(new McpServersApiError(status, code)),
+  });
+  render(<McpServersButton inventoryApi={inventoryApi} api={api} sessionId="s1" running={false} />);
+  openDialog();
+  fireEvent.click(await screen.findByRole("switch", { name: "alpha" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Claude Code is not running for this chat.",
+  );
+});
 
 test("Retry shows only on the failed row and calls reconnect", async () => {
   const get = vi.fn(() =>

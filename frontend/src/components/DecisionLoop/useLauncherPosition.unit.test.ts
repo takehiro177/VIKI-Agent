@@ -440,6 +440,24 @@ test("a rerender with the hook's own last saved string causes no position change
   expect(onSave).toHaveBeenLastCalledWith("20,208");
 });
 
+test("an older save echoed after two moves keeps the launcher where the user left it", () => {
+  const onSave = vi.fn();
+  const { result, rerender } = renderHook(
+    (saved: string) => useLauncherPosition({ saved, writable: true, onSave }),
+    { initialProps: "20,176" },
+  );
+  for (const bottom of [192, 208]) {
+    send(result.current.bind.onKeyDown, fakeKey({ key: "ArrowUp", altKey: true }));
+    advance(300);
+    expect(onSave).toHaveBeenLastCalledWith(`20,${bottom}`);
+  }
+  rerender("20,192");
+  expect(result.current.bottom).toBe(208);
+  rerender("20,208");
+  rerender("20,192");
+  expect(result.current.bottom).toBe(192);
+});
+
 test("a saved change during a drag does not move the launcher mid-drag", () => {
   const onSave = vi.fn();
   const { result, rerender } = renderHook<UseLauncherPositionResult, UseLauncherPositionOptions>(

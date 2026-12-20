@@ -77,7 +77,7 @@ cards yourself. Regular chats need no card.
 
 Kanban can start eligible cards without a routine. A vault card, one
 without a project tag, waits for your first **Start**, even if a chat or a Bot wrote it. A
-run from a routine you turned on counts as that Start. Later runs can then start automatically unless its vault opted out. For code cards, turn on **Bots work on their own** in the
+run from a routine you turned on, or from Decision, counts as that Start. Later runs can then start automatically unless its vault opted out. For code cards, turn on **Bots work on their own** in the
 trusted project's **Settings**.
 
 To schedule work separately, create, test and enable a routine for the Bot's profile and

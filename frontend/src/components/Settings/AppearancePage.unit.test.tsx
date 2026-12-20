@@ -174,11 +174,12 @@ describe("apply", () => {
       const { onPreview } = trackedPreview(appearanceFromSettings(store.getSnapshot().settings));
       render(<AppearancePage store={store} onPreview={onPreview} />);
 
-      act(() => change(densitySelect(), "compact"));
+      act(() => change(themeSelect(), "light"));
       const fresh: SettingsView = settingsFixture(
-        { "appearance.density": "comfortable", "accessibility.font_scale": 1.5 },
+        { "appearance.theme": "dark", "accessibility.font_scale": 1.5 },
         { revision: 9 },
       );
+      api.data.settings = fresh;
       api.fail("patchSettings", new ShellApiError(409, "stale_revision", { current: fresh }));
 
       await act(async () => {
@@ -186,10 +187,9 @@ describe("apply", () => {
         await flush();
       });
 
-      expect(store.getSnapshot().settings?.revision).toBe(9);
-      // The touched key (density) keeps the user's own edit; the untouched key (font_scale)
-      // follows the server's fresher value instead of being silently overwritten later.
-      expect(densitySelect().value).toBe("compact");
+      expect(store.getSnapshot().settings).toBe(fresh);
+      expect(api.calls.filter((call) => call.method === "patchSettings")).toHaveLength(1);
+      expect(themeSelect().value).toBe("light");
       expect(fontScaleSelect().value).toBe("1.5");
       expect(screen.getByRole("status").textContent).toBe(
         "Current settings reloaded; apply again.",
@@ -202,9 +202,13 @@ describe("apply", () => {
         screen.getByRole("button", { name: "Apply" }).click();
         await flush();
       });
-      const second = api.calls.filter((c) => c.method === "patchSettings")[1];
-      expect(second?.args[1]).toBe(9);
-      expect(second?.args[2]).toEqual({ "appearance.density": "compact" });
+      const writes = api.calls.filter((call) => call.method === "patchSettings");
+      expect(writes.map((call) => call.args[1])).toEqual([3, 9]);
+      expect(writes[1]?.args[2]).toEqual({ "appearance.theme": "light" });
+      expect(store.getSnapshot().settings?.effective).toMatchObject({
+        "appearance.theme": "light",
+        "accessibility.font_scale": 1.5,
+      });
     });
 
     test("command_conflict re-reads the document and the next Apply carries the new revision", async () => {

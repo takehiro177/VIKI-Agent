@@ -27,6 +27,7 @@ from tests.decision_loop.test_engine import (
     JST,
     KEY,
     LOGGER,
+    PREPARE,
     SCOPE,
     TODAY,
     Rig,
@@ -43,7 +44,7 @@ from viki_agent.automation.kanban import Card, KanbanRead
 from viki_agent.code.code_health import CodeHealth
 from viki_agent.code.issues import GhCli
 from viki_agent.code.pulls import Check, ProjectRow, Pull, PullReader, PullStatus
-from viki_agent.decision_loop import detectors
+from viki_agent.decision_loop import detectors, idea_runs, ideas
 from viki_agent.decision_loop.card_reads import CardReads
 from viki_agent.decision_loop.contracts import (
     RECHECK_S,
@@ -59,9 +60,13 @@ from viki_agent.decision_loop.key_store import DecisionKeyStore
 from viki_agent.decision_loop.picture import (
     BEHIND_LIMIT,
     ChatFacts,
+    Health,
     Picture,
+    Readings,
+    TerminalFacts,
     Tree,
     WorktreeLinks,
+    build_picture,
     links_of,
 )
 from viki_agent.decision_loop.sight import Sight
@@ -185,6 +190,108 @@ def chat(session_id: str, ended: float = 990.0, state: str = "failed") -> ChatFa
         closed=False,
         error=None,
     )
+
+
+def test_clock_drift_keeps_ideas_and_tried_lines_across_fifty_passes() -> None:
+    from tests.decision_loop.test_engine_ideas import _never, reply
+
+    now = datetime(2026, 10, 21, 9, 0, tzinfo=JST)
+    mono = 10_000.0
+    began = 1_000.0
+    readings = Readings(
+        health={TREE: Health(FOLDER, 1, 0, None, began)},
+        terminals=(TerminalFacts(USER, FOLDER, TREE, "Shell", "waiting", began),),
+        terminal_count=1,
+    )
+
+    def picture(milliseconds: int) -> Picture:
+        return build_picture(
+            scope=SCOPE,
+            wall=now + timedelta(milliseconds=milliseconds),
+            mono=mono,
+            today=TODAY,
+            chats=(chat(USER, began),),
+            opened_at=lambda _: None,
+            focused_chat=None,
+            own=frozenset(),
+            watch_chats=True,
+            watch_kanban=False,
+            watch_tasks=False,
+            watch_approvals=False,
+            obs=observation(),
+            links=LINKS,
+            readings=readings,
+        )
+
+    first = picture(0)
+    digest = ideas.build_digest(first, (), (), _never, now)
+    assert {line.kind for line in digest.ids.values()} == {"chat", "terminal", "worktree"}
+    found = [
+        idea
+        for target in digest.ids
+        for idea in ideas.parse_reply(reply(target, f"F{target[1:]}.1"), digest)[0]
+    ]
+    assert len(found) == 3
+    tried = [idea_runs.tried_hash(line) for line in first.lines]
+    lost = changed = 0
+    for milliseconds in range(1, 51):
+        later = picture(milliseconds)
+        lost += 3 - len(ideas.idea_candidates(found, later, SCOPE, now))
+        changed += int([idea_runs.tried_hash(line) for line in later.lines] != tried)
+    assert (lost, changed) == (0, 0)
+
+
+async def test_a_kept_chat_idea_is_listed_after_the_clocks_drift(tmp_path: Path) -> None:
+    from tests.decision_loop.test_engine_ideas import FakeIdeas, IdeaRig, _never, open_types, reply
+
+    rig = IdeaRig(tmp_path)
+    rig.clock.advance(3 * 3600)
+    rig.keys.save(KEY)
+    rig.model.answers = dict(PREPARE)
+    host = rig.ideas = FakeIdeas()
+    rig.rebuild(FakeChats(chat(USER, rig.clock.monotonic() - 40 * 60)))
+    try:
+        await rig.engine.recheck()
+        _, inputs, now = host.considered[-1]
+        digest = ideas.build_digest(inputs.picture, inputs.served, inputs.open_types, _never, now)
+        ((target, _),) = digest.ids.items()
+        found, dropped = ideas.parse_reply(reply(target, f"F{target[1:]}.1"), digest)
+        assert not dropped
+        host.ideas = list(found)
+        rig.clock.advance(60)
+        rig.clock.advance(0.000001, monotonic=False)
+        await rig.engine.recheck()
+        assert open_types(rig) == ["act_idea"]
+    finally:
+        await asyncio.wait_for(rig.engine.stop(), HANG_GUARD_S)
+
+
+async def test_tried_time_stays_put_across_a_second_boundary_until_a_clock_jump(
+    rig: PictureRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.observation = observation()
+    rig.rebuild(FakeChats(chat(USER, rig.clock.monotonic() - 10.001)))
+    step = rig.engine._sight.step
+
+    def slow_step(**kwargs: Any) -> Readings:
+        rig.clock.advance(1.5)
+        return step(**kwargs)
+
+    monkeypatch.setattr(rig.engine._sight, "step", slow_step)
+    started = rig.clock.wall() - timedelta(seconds=11)
+    await rig.engine.recheck()
+    (line,) = rig.picture().lines
+    assert line.since == started
+    rig.clock.advance(0.002, monotonic=False)
+    await rig.engine.recheck()
+    (later,) = rig.picture().lines
+    assert rig.picture().at == rig.clock.wall()
+    assert idea_runs.tried_hash(line) == idea_runs.tried_hash(later)
+    rig.clock.advance(5, monotonic=False)
+    await rig.engine.recheck()
+    (shifted,) = rig.picture().lines
+    assert shifted.since == started + timedelta(seconds=6)
+    assert idea_runs.tried_hash(shifted) != idea_runs.tried_hash(line)
 
 
 def flagged(picture: Picture) -> list[tuple[str, str, str]]:

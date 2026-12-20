@@ -5,7 +5,9 @@ POST /v1/systemone, and ignores a set-cookie header instead of refusing the repl
 is the `ModelPort` over it. Each `ask` call checks the key's shape, then makes one request that
 carries the key in its own Authorization header and nowhere else. A refused or failed request
 becomes a `ModelError` code; a reply that does not answer exactly the asked questions, each in its
-question's shape, is `invalid_reply`. Nothing is retried and nothing is logged.
+question's shape, is `invalid_reply`. A choice must name one of the most likely options and its
+probabilities must total 0.95 to 1.05. A score may omit levels and its probabilities may total
+at most 1.05. Nothing is retried and nothing is logged.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ _KEY = re.compile(r"[\x21-\x7e]{1,4096}")
 _MODEL_CHARS = 32
 _MODEL = re.compile(rf"[\x21-\x7e]{{1,{_MODEL_CHARS}}}")  # printable ASCII, so SQLite can bind it
 _TOKENS = 1_000_000
+_SUM_SLACK = 0.05
 _REFUSED = (400, 415, 422)
 _WAIT_S = 60.0
 _MAX_WAIT_S = 600
@@ -174,6 +177,8 @@ def _answer(question: Mapping[str, object], raw: object) -> Answer | None:
             or choice not in options
             or probabilities is None
             or probabilities.keys() != set(options)
+            or not 1 - _SUM_SLACK <= sum(probabilities.values()) <= 1 + _SUM_SLACK
+            or probabilities[choice] < max(probabilities.values()) - 1e-9
         ):
             return None
         return ChoiceAnswer(
@@ -184,7 +189,7 @@ def _answer(question: Mapping[str, object], raw: object) -> Answer | None:
         levels = [str(level) for level in range(top + 1)]
         score = _number(raw.get("score"), top)
         probabilities = _probabilities(raw.get("probabilities"), levels)
-        if score is None or probabilities is None:
+        if score is None or probabilities is None or sum(probabilities.values()) > 1 + _SUM_SLACK:
             return None
         return ScoreAnswer(
             score,

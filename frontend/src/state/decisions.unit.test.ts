@@ -106,6 +106,7 @@ test("a plan card and a question are not inline, a tool permission is", () => {
   expect(items[1]?.kind).toBe("permission");
   expect(items[2]?.kind).toBe("question");
   expect(items[2]?.action).toBe("AskUserQuestion");
+  expect(items[1]?.resource).toBe("Proceed with this plan?");
   expect(items[2]?.resource).toBe("Which one should I use?");
 });
 
@@ -148,7 +149,7 @@ test("a file change cannot be answered from the clipped target list", () => {
   expect(canAnswerFromSummary(card.data)).toBe(false);
   const [item] = collectDecisions({ a: view("a", { cards: [card] }) }, null);
   expect(item?.provider).toBe("Codex");
-  expect(item?.resource).toBe(card.data.summary.slice(0, 200));
+  expect(item?.resource).toBe(`${card.data.summary.slice(0, 199)}…`);
   expect(item?.inline).toBe(false);
 });
 
@@ -160,12 +161,12 @@ test("the workspace id passes through", () => {
 
 test("a 500-code-point summary is cut to 200 without splitting a surrogate pair", () => {
   const astral = "\u{20000}"; // one code point, two UTF-16 units
-  const summary = "a".repeat(199) + astral + "b".repeat(300);
+  const summary = "a".repeat(198) + astral + "b".repeat(301);
   const sessions = { a: view("a", { cards: [toolCard("req-1", summary)] }) };
   const [item] = collectDecisions(sessions, null);
   expect(Array.from(item?.resource ?? "")).toHaveLength(200);
   expect(item?.resource.length).toBe(201); // the astral code point counts as two UTF-16 units
-  expect(item?.resource.endsWith(astral)).toBe(true);
+  expect(item?.resource.endsWith(`${astral}…`)).toBe(true);
 });
 
 const HASH = "a".repeat(64);
@@ -199,4 +200,11 @@ test("the union holds both shapes and narrows on kind", () => {
   ];
   const labels = items.map((item) => (item.kind === "vault_proposal" ? item.ref : item.card.kind));
   expect(labels).toEqual(["permission", "a.md"]);
+});
+
+test("exactly 200 code points fit, an omitted final pair is marked once", () => {
+  const fit = `${"x".repeat(199)}🗂`;
+  const cards = [toolCard("one", fit), questionCard("two", `${fit}a`)];
+  const items = collectDecisions({ a: view("a", { cards }) }, null);
+  expect(items.map((item) => item.resource)).toEqual([fit, `${"x".repeat(199)}…`]);
 });

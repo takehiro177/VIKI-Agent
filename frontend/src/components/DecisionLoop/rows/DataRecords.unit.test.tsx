@@ -412,43 +412,63 @@ test("late response from an older kind cannot replace current rows", async () =>
   expect(screen.queryByText(/decisions match/)).toBeNull();
 });
 
-test("selection stops at 50 and announces the limit", async () => {
-  const fake = createFakeDecisionLoopApi();
-  const sample = fake.data.data_decisions.rows[1];
-  if (!sample) throw new Error("fixture row missing");
-  const rows = Array.from({ length: 51 }, (_, index) => ({
-    ...sample,
-    id: `11111111-1111-4111-8111-${String(index).padStart(12, "0")}`,
-  }));
-  fake.dataRecords = vi.fn(async (query) => ({
-    kind: "decisions" as const,
-    total: 51,
-    deletable: 51,
-    next: query.before ? null : { at: rows[49]?.at ?? sample.at, id: rows[49]?.id ?? sample.id },
-    rows: query.before ? rows.slice(50) : rows.slice(0, 50),
-  }));
-  render(
-    <DataRecords
-      api={fake}
-      asOf={AS_OF}
-      kind="decisions"
-      onKind={vi.fn()}
-      topic={null}
-      onTopic={vi.fn()}
-      writable
-      onDeleted={vi.fn()}
-      onOpenContext={vi.fn()}
-    />,
-  );
-  await screen.findByText(/decisions match/);
-  for (const checkbox of screen.getAllByRole("checkbox")) fireEvent.click(checkbox);
-  fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
-  await waitFor(() => expect(document.querySelectorAll("input[type=checkbox]")).toHaveLength(51));
-  expect(screen.getAllByRole("checkbox")).toHaveLength(51);
-  fireEvent.click(screen.getAllByRole("checkbox")[50] as HTMLElement);
-  expect(screen.getByText(t("decision_page.data.select.limit"))).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Delete selected (50)" })).toBeTruthy();
-});
+test.each(["delete", "filter", "uncheck"])(
+  "selection stops at 50 and clears the warning after %s",
+  async (action) => {
+    const fake = createFakeDecisionLoopApi();
+    const sample = fake.data.data_decisions.rows[1];
+    if (!sample) throw new Error("fixture row missing");
+    const rows = Array.from({ length: 51 }, (_, index) => ({
+      ...sample,
+      id: `11111111-1111-4111-8111-${String(index).padStart(12, "0")}`,
+    }));
+    fake.dataRecords = vi.fn(async (query) => ({
+      kind: "decisions" as const,
+      total: 51,
+      deletable: 51,
+      next: query.before ? null : { at: rows[49]?.at ?? sample.at, id: rows[49]?.id ?? sample.id },
+      rows: query.before ? rows.slice(50) : rows.slice(0, 50),
+    }));
+    render(
+      <DataRecords
+        api={fake}
+        asOf={AS_OF}
+        kind="decisions"
+        onKind={vi.fn()}
+        topic={null}
+        onTopic={vi.fn()}
+        writable
+        onDeleted={vi.fn()}
+        onOpenContext={vi.fn()}
+      />,
+    );
+    await screen.findByText(/decisions match/);
+    for (const checkbox of screen.getAllByRole("checkbox")) fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    await waitFor(() => expect(document.querySelectorAll("input[type=checkbox]")).toHaveLength(51));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(51);
+    fireEvent.click(screen.getAllByRole("checkbox")[50] as HTMLElement);
+    expect(screen.getByText(t("decision_page.data.select.limit"))).toBeTruthy();
+    const remove = screen.getByRole("button", { name: "Delete selected (50)" });
+    if (action === "delete") {
+      fireEvent.click(remove);
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    } else if (action === "filter") {
+      fireEvent.change(screen.getByRole("combobox", { name: "Shown as" }), {
+        target: { value: "held" },
+      });
+      await screen.findByText(/decisions match/);
+    } else {
+      for (const checkbox of screen.getAllByRole("checkbox").slice(0, 50))
+        fireEvent.click(checkbox);
+    }
+    expect(screen.getByRole("button", { name: "Delete selected (0)" })).toBeTruthy();
+    expect(screen.queryByText(t("decision_page.data.select.limit"))).toBeNull();
+  },
+);
 
 test("decision confirmation lists every change and stay in order", async () => {
   setup();
@@ -489,6 +509,21 @@ test("delete refusal keeps confirmation open with busy error", async () => {
     t("decision_page.data.busy"),
   );
   expect(screen.getByRole("alertdialog")).toBeTruthy();
+});
+
+test("a lost delete response reloads the list and leaves its error in the confirmation", async () => {
+  const { fake, onDeleted } = setup("calls");
+  await screen.findByText(/model calls match/);
+  const reads = vi.spyOn(fake, "dataRecords");
+  fake.deleteData = vi.fn().mockRejectedValue(new TypeError("Network error"));
+  fireEvent.click(screen.getAllByRole("checkbox")[0] as HTMLElement);
+  fireEvent.click(screen.getByRole("button", { name: "Delete selected (1)" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+  expect((await within(screen.getByRole("alertdialog")).findByRole("alert")).textContent).toBe(
+    t("decision_page.data.delete.failed"),
+  );
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(onDeleted).not.toHaveBeenCalled();
 });
 
 test("losing write access while confirming prevents the delete", async () => {

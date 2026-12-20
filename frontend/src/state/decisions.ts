@@ -37,8 +37,13 @@ export function canAnswerFromSummary(request: PermissionRequestedData): boolean 
 
 /** Cuts to at most 200 code points without splitting a surrogate pair. */
 function cutResource(value: string): string {
-  const codePoints = Array.from(value);
-  return codePoints.length > RESOURCE_LIMIT ? codePoints.slice(0, RESOURCE_LIMIT).join("") : value;
+  if (value.length <= RESOURCE_LIMIT) return value;
+  const points: string[] = [];
+  for (const point of value) {
+    if (points.length === RESOURCE_LIMIT) return `${points.slice(0, -1).join("")}…`;
+    points.push(point);
+  }
+  return value;
 }
 
 /** Walks every open, tracked session's cards in object then arrival order, deriving one item per
@@ -79,7 +84,9 @@ export function collectDecisions(
         provider: isCodex ? "Codex" : "Claude Code",
         actor,
         action,
-        resource: cutResource(resource),
+        resource: cutResource(
+          resource || (action === "ExitPlanMode" ? "Proceed with this plan?" : ""),
+        ),
         inline: card.kind === "permission" && canAnswerFromSummary(card.data),
         card,
       });

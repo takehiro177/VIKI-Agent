@@ -122,3 +122,33 @@ test("an expanded row shows its profile only", () => {
   ]);
   expect(container.querySelectorAll("button")).toHaveLength(1); // the researcher row itself
 });
+
+test("the expanded profile stays with its agent when a row is inserted", () => {
+  const first = agent({ name: "alpha", description: "First profile" });
+  const last = agent({ name: "zeta", description: "Last profile" });
+  const middle = agent({ name: "mid", description: "Added profile" });
+  const roster = (agents: AgentInfo[]) => (
+    <AgentsSection agents={agents} running={[]} vikiOnline={false} nowMs={0} />
+  );
+  const { rerender, getByRole, getByText, queryByText } = render(roster([first, last]));
+  fireEvent.click(getByRole("button", { name: /zeta/ }));
+  expect(getByText("Last profile")).toBeTruthy();
+  rerender(roster([first, middle, last]));
+  expect(queryByText("Added profile")).toBeNull();
+  expect(getByText("Last profile")).toBeTruthy();
+});
+
+test("two profiles with the same agent name still toggle independently", () => {
+  const agents = [
+    agent({ name: "reviewer", description: "One" }),
+    agent({ name: "reviewer", description: "Two" }),
+  ];
+  const { getAllByRole, queryByText } = render(
+    <AgentsSection agents={agents} running={[]} vikiOnline={false} nowMs={NOW} />,
+  );
+  const second = getAllByRole("button", { name: /reviewer/ })[1];
+  if (!second) throw new Error("missing second profile");
+  fireEvent.click(second);
+  expect(queryByText("One")).toBeNull();
+  expect(queryByText("Two")).toBeTruthy();
+});

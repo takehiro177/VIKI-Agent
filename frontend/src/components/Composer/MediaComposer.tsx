@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AssetsApi } from "../../clients/media/assetsApi";
+import { type AssetsApi, AssetsApiError } from "../../clients/media/assetsApi";
 import {
   type Attachment,
   type AttachmentLimits,
@@ -70,6 +70,7 @@ interface FileRefusalItem {
   id: number;
   name: string | null;
   reason: SortReason;
+  documentCode?: string | undefined;
 }
 
 interface DocumentOfferItem {
@@ -89,7 +90,14 @@ function refusalMessage(
     case "capabilities_pending":
       return "Checking the image limits. Wait a moment, then add the image again.";
     case "document_failed":
+      if (item.documentCode === "overloaded" || item.documentCode === "intake_timeout")
+        return `Couldn't read "${name}" right now. Wait a moment and try again.`;
+      if (item.documentCode === "unauthorized")
+        return `Couldn't read "${name}". Open VIKI Agent again, then retry.`;
+      if (item.documentCode === "too_large") return `"${name}" is too large to read as a document.`;
       return `Could not read "${name}". Try a text export or a smaller document.`;
+    case "text_too_large":
+      return `"${name}" is a text file over 100 KB. Paste the part you need into the message.`;
     case "text_only":
       return `"${name}" is an image. This conversation accepts text only.`;
     case "text_limit":
@@ -173,16 +181,13 @@ function MediaComposerWithApi({
     [],
   );
   const nextItemId = useRef(0);
-  const addRefusals = useCallback(
-    (items: readonly { name: string | null; reason: SortReason }[]) => {
-      if (!items.length) return;
-      setRefusals((current) => [
-        ...current,
-        ...items.map((item) => ({ ...item, id: nextItemId.current++ })),
-      ]);
-    },
-    [],
-  );
+  const addRefusals = useCallback((items: readonly Omit<FileRefusalItem, "id">[]) => {
+    if (!items.length) return;
+    setRefusals((current) => [
+      ...current,
+      ...items.map((item) => ({ ...item, id: nextItemId.current++ })),
+    ]);
+  }, []);
   const dismissRefusal = useCallback((id: number) => {
     setRefusals((current) => current.filter((item) => item.id !== id));
   }, []);
@@ -350,10 +355,16 @@ function MediaComposerWithApi({
             ? await api.documentText(offer.file)
             : new TextDecoder("utf-8", { fatal: true }).decode(await offer.file.arrayBuffer());
         if (!text.trim() || text.includes("\u0000")) throw new Error("No readable text");
-      } catch {
+      } catch (error) {
         if (owner !== documentGeneration.current || removed.current.has(offer)) return;
         setDocumentOffers((current) => current.filter((item) => item.id !== offer.id));
-        addRefusals([{ name: offer.file.name, reason: "document_failed" }]);
+        addRefusals([
+          {
+            name: offer.file.name,
+            reason: "document_failed",
+            documentCode: error instanceof AssetsApiError ? error.code : undefined,
+          },
+        ]);
         return;
       } finally {
         if (owner === documentGeneration.current)

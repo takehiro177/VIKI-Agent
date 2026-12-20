@@ -1,15 +1,18 @@
-"""The overlap rule: an action or idea is dropped when another candidate of the same pass names
-the same chat for the same fact.
+"""An action or idea gives way to a better candidate for the same picture line and fact.
 
-A candidate's chat is `related_chat`, else `facts["session"]`, else `facts["session_id"]`; on a
-line that is not a chat it is the line's key, in `facts["session"]`. Its fact is the flag it
-answers: `context_handoff` answers `context_full`, a `seat_report` whose reason is `failed`
+Three kinds of fixed item cover every flag of a line. The card types name a card by ref,
+`tasks_due` names a task by ref and line number, and `commit_checks` names a saved-check
+folder by id.
+
+Other candidates match a single flag. A chat's key is `related_chat`, else `facts["session"]`,
+else `facts["session_id"]`. Actions and ideas for other lines carry the line's key in
+`facts["session"]` and its kind in `facts["line_kind"]`.
+`context_handoff` answers `context_full`, a `seat_report` whose reason is `failed`
 answers `failed`, `chat_waiting` answers `waiting`, a registered action answers its `when.flag`,
 and an idea answers `facts["flag"]`. A seat's working item answers no flag, so it never hides
-Chat stalled. A candidate outside a chat's line kind (anything but "chat") says so in
-`facts["line_kind"]`.
+Chat stalled.
 
-Among candidates that name one chat and fact, a fixed type wins, then a registered action, then
+Among candidates that name one line and fact, a fixed type wins, then a registered action, then
 an idea; ties go to the earlier one. A candidate whose type the owner muted wins over none, so a
 muted item never hides an action. Only `act_*` candidates are ever dropped. Pure: no I/O and no
 clock. Imports `action_registry` and `contracts` only.
@@ -21,12 +24,12 @@ from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
 
 from viki_agent.decision_loop import action_registry
-from viki_agent.decision_loop.contracts import Candidate
+from viki_agent.decision_loop.contracts import CARDS, Candidate
 
 IDEA = "act_idea"
 _ACTION_PREFIX = "act_"
-# A chat's id and the fact it is named for, with the kind of line they belong to.
-_Slot = tuple[str, str, str]
+# Line kind, key and flag. None in the flag position covers the whole line.
+_Slot = tuple[str, str, str | None]
 
 _FACT_OF = {"context_handoff": "context_full", "chat_waiting": "waiting"}
 
@@ -63,13 +66,22 @@ def _line_kind(candidate: Candidate) -> str:
 
 
 def _slot(candidate: Candidate) -> _Slot | None:
+    if candidate.type in CARDS:
+        return ("card", candidate.related_ref, None) if candidate.related_ref else None
+    if candidate.type == "commit_checks":
+        folder = candidate.facts.get("folder_id")
+        return ("check", folder, None) if isinstance(folder, str) and folder else None
+    if candidate.type == "tasks_due":
+        key = candidate.facts.get("session")
+        return ("task", key, None) if isinstance(key, str) and key else None
     chat, fact = chat_of(candidate), fact_of(candidate)
     return None if chat is None or fact is None else (_line_kind(candidate), chat, fact)
 
 
 def serves(candidates: Iterable[Candidate], kind: str, key: str, flag: str) -> bool:
     """Whether a candidate names the `kind` line `key` for `flag`."""
-    return any(_slot(candidate) == (kind, key, flag) for candidate in candidates)
+    matches = ((kind, key, flag), (kind, key, None))
+    return any(_slot(candidate) in matches for candidate in candidates)
 
 
 def _rank(candidate: Candidate) -> int:
@@ -82,7 +94,7 @@ def drop_repeats(
     candidates: Iterable[Candidate], *, muted: AbstractSet[str] = frozenset()
 ) -> list[Candidate]:
     """`candidates` in their order without each `act_*` candidate that a better one (a fixed type,
-    then a registered action, then an idea; earlier first) serves for the same chat and fact. A
+    then a registered action, then an idea; earlier first) serves for the same line and fact. A
     candidate whose type is in `muted` serves nothing, so it drops no other."""
     listed = list(candidates)
     slots = [_slot(candidate) for candidate in listed]
@@ -95,5 +107,8 @@ def drop_repeats(
         for position, (candidate, slot) in enumerate(zip(listed, slots, strict=True))
         if slot is None
         or not candidate.type.startswith(_ACTION_PREFIX)
-        or best.get(slot, (_rank(candidate), position)) == (_rank(candidate), position)
+        or (
+            (slot[0], slot[1], None) not in best
+            and best.get(slot, (_rank(candidate), position)) == (_rank(candidate), position)
+        )
     ]

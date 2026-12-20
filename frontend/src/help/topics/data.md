@@ -14,7 +14,7 @@ See where VIKI keeps your data, export or back up your vault, and reset the app 
 - Natural voices: Off until you install them. Installing downloads pinned files from GitHub and Hugging Face; speech then runs on this computer.
 - Messaging: Off until you set it up. Slack, Discord or Mattermost then carries your bridge messages, VIKI's final replies, its permission and question requests, and questions from your other chats once you send !viki questions on.
 - Decision: Off until you turn on Proactive VIKI and save a TypeSafe key. Then TypeSafe's Decision model, at api.typesafe.ai, gets titles, facts with digits removed and excerpts up to your send level, and any question wording you propose, while it is tried and in every request once you approve it, under your key. Anything under a folder or tag on your Never send list stays out.
-- Projects: Push sends a reviewed commit to the folder's own Git remote when you select it. Checks and previews run the commands you type.
+- Projects: Push sends the reviewed commit to the project's Git remote. VIKI Agent uses the GitHub CLI (gh), signed in as you, to read issues, pull requests, comments and checks. You can create a draft pull request, mark it ready or merge it. With “Bots work on their own” enabled, VIKI Agent can automatically push a Bot's branch and open a draft pull request after the Checker approves the card. Programs you run in checks, previews and terminals can access the network.
 - Links: Links and pull request pages you open go to your web browser.
 - Stored locally: VIKI Agent stores its own data and logs on this computer. Claude Code and Codex each keep their own local chat history. Vaults stay in the folders you chose.
 
@@ -45,4 +45,4 @@ Inspect the file yourself before you share it with anyone. **Import settings** o
 
 ## Reset
 
-The Data view's **Reset** clears only its own listed categories, and nothing else. Type RESET to confirm, since this cannot be undone. Your chat transcripts and every vault stay untouched.
+In **Data**, **Reset** clears only the categories you select. Resetting settings removes saved model connections and their API keys. It keeps permission modes, Never send rules, the send level, hidden previews, Decision permissions and limits, and paused routines. Bots keep their limits, automation choices, requirements to ask first and list of disabled servers. Resetting **Send history** removes the affected Bot thread groupings and releases their Bot worktrees, even with cleanup off. Type RESET to confirm, since this cannot be undone. Your chat transcripts and every vault stay untouched.

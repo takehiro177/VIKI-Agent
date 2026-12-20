@@ -787,7 +787,7 @@ test("Clean up asks first, naming the worktree, its branch and the ignored files
   const card = screen.getByRole("alertdialog");
   expect(card.getAttribute("aria-label")).toBe("Clean up viki/merged?");
   expect(text(card)).toContain(
-    "This deletes the worktree's folder, including git-ignored files such as .env and build output. When its work is proven merged, its local branch viki/merged is deleted too; otherwise its work is archived and the branch stays.",
+    "This deletes the worktree's folder, including git-ignored files such as .env and build output. If its work is proven merged, VIKI Agent tries to delete the local branch viki/merged. Otherwise, it archives the work and keeps the branch.",
   );
   expect(document.activeElement).toBe(dialogButton("Cancel"));
   fireEvent.click(dialogButton("Cancel"));

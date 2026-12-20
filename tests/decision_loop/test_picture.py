@@ -38,6 +38,18 @@ TODAY = date(2026, 12, 9)
 NO_LINKS = WorktreeLinks(0, {})
 
 
+def test_wall_uses_whole_seconds_for_monotonic_line_times() -> None:
+    assert picture._wall(WALL, MONO, None) is None
+    assert picture._wall(WALL, MONO, MONO - 1.001) == WALL - timedelta(seconds=2)
+
+
+def test_a_fractional_tick_cannot_move_a_fixed_line_across_a_second() -> None:
+    started = MONO - 11.0000002
+    first = picture._wall(WALL, MONO, started)
+    elapsed = 60.0000004
+    assert picture._wall(WALL + timedelta(seconds=elapsed), MONO + elapsed, started) == first
+
+
 def chat(session_id: str = "c1", **changes: Any) -> ChatFacts:
     """A quiet, idle chat: no card, no turn, nothing flagged."""
     base = ChatFacts(
@@ -467,7 +479,7 @@ def test_entity_lines_open_their_home() -> None:
     )
     assert by_kind["card"].since == WALL
     assert by_kind["check"].action == contracts.ActionSpec(
-        "open_code", "Open in Code", False, workspace_id="code-a"
+        "open_code", "Open project", False, workspace_id="code-a"
     )
     assert by_kind["task"].action == contracts.ActionSpec(
         "open_note", "Open note", False, workspace_id=SCOPE, ref="t/tasks.md"
@@ -712,7 +724,7 @@ def test_a_terminal_line_carries_its_label_worktree_action_and_time() -> None:
         "Shell",
         WALL - timedelta(seconds=700),
         "terminals",
-        contracts.ActionSpec("open_code", "Open in Code", False, workspace_id="code-a"),
+        contracts.ActionSpec("open_code", "Open project", False, workspace_id="code-a"),
         worktree="feat-a",
     )
     (loose,) = pic(readings=with_terminals(terminal(worktree_id=None))).lines

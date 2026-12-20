@@ -425,6 +425,9 @@ test("missing vault counts stay distinct from zero, and the folders are still ac
   const work = await railTab("Overview");
   expect(work.querySelectorAll(".tile-hot")).toHaveLength(0);
   expect(within(work).getAllByText("Count unavailable")).toHaveLength(3);
+  expect(
+    within(work).getByText(/Folder counts unavailable.*large.*slow.*next refresh/),
+  ).toBeTruthy();
   expect(within(work).queryByText("Open inbox")).toBeNull();
   await click(within(work).getByRole("button", { name: "Browse vault" }));
   expect(destination("Vault").getAttribute("aria-current")).toBe("page");

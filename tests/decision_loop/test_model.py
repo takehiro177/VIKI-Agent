@@ -16,6 +16,7 @@ from typing import Any
 import httpx2
 import pytest
 
+from tests.decision_loop import test_engine
 from viki_agent.decision_loop import playbook
 from viki_agent.decision_loop.contracts import (
     ChoiceAnswer,
@@ -29,6 +30,7 @@ from viki_agent.decision_loop.model import DecisionModel, TypeSafeHttp
 from viki_agent.messaging import mattermost_http
 from viki_agent.messaging.mattermost_http import FixedHttpError
 
+engine_rig = test_engine.rig
 KEY = "ts-synthetic-secret-key"
 BASE = "https://api.typesafe.ai"
 QUESTIONS: dict[str, dict[str, object]] = {
@@ -141,6 +143,11 @@ INVALID_REPLIES: dict[str, object] = {
     "choice-probability-unasked": changed("answers.kind.probabilities.suggest", 0.0),
     "choice-probability-above-one": changed("answers.kind.probabilities.ask", 1.2),
     "choice-probability-text": changed("answers.kind.probabilities.ask", "0.6"),
+    "choice-total-too-low": changed("answers.kind.probabilities.ask", 0.549999),
+    "choice-total-too-high": changed("answers.kind.probabilities.ask", 0.650001),
+    "choice-not-likeliest": changed(
+        "answers.kind.probabilities", {"inform": 0.500000001, "ask": 0.499999999}
+    ),
     "score-missing": changed("answers.importance.score", DROP),
     "score-above-top": changed("answers.importance.score", 2.01),
     "score-below-zero": changed("answers.importance.score", -0.5),
@@ -150,6 +157,7 @@ INVALID_REPLIES: dict[str, object] = {
     "score-level-negative": changed("answers.importance.probabilities.-1", 0.0),
     "score-level-word": changed("answers.importance.probabilities.one", 0.0),
     "score-probability-above-one": changed("answers.importance.probabilities.2", 1.5),
+    "score-total-too-high": changed("answers.importance.probabilities.2", 0.650001),
     "score-probabilities-not-an-object": changed(
         "answers.importance.probabilities", [0.1, 0.3, 0.6]
     ),
@@ -426,6 +434,75 @@ async def test_reply_shapes_are_checked(model: DecisionModel, server: Server, bo
     assert (raised.value.code, raised.value.retry_after_s) == ("invalid_reply", None)
     assert raised.value.__context__ is None and raised.value.__cause__ is None
     assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("inform", "ask"), [(0.35, 0.6), (0.4, 0.65), (0.5, 0.5), (0.5000000004, 0.4999999996)]
+)
+async def test_choice_allows_rounded_totals_and_ties(
+    model: DecisionModel, server: Server, inform: float, ask: float
+) -> None:
+    probabilities = {"inform": inform, "ask": ask}
+    server.bodies["POST"] = changed("answers.kind.probabilities", probabilities)
+    reply = await model.ask(REQUEST, key=KEY)
+    assert reply.answers["kind"] == ChoiceAnswer("ask", 0.6, probabilities)
+
+
+@pytest.mark.parametrize("levels", [{2: 0.6}, {1: 0.45, 2: 0.6}])
+async def test_score_allows_partial_probabilities(
+    model: DecisionModel, server: Server, levels: dict[int, float]
+) -> None:
+    server.bodies["POST"] = changed("answers.importance.probabilities", levels)
+    reply = await model.ask(REQUEST, key=KEY)
+    assert reply.answers["importance"] == ScoreAnswer(1.5, 0.5, levels)
+
+
+@pytest.mark.parametrize(
+    ("choice", "probabilities", "failure", "expected_starts"),
+    [
+        ("none", {"none": 1, "prepare": 1, "run": 1, "coordinate": 1}, "invalid_reply", 0),
+        ("none", {"none": 0.9, "prepare": 0.05, "run": 0.03, "coordinate": 0.02}, None, 0),
+        ("prepare", {"none": 0.33, "prepare": 0.71, "run": 0, "coordinate": 0}, None, 0),
+        ("coordinate", {"none": 0.1, "prepare": 0, "run": 0, "coordinate": 0.9}, None, 1),
+    ],
+    ids=["invalid_distribution", "none", "rounded_below_floor", "coordinate"],
+)
+async def test_task_starts_only_with_a_valid_work_reply(
+    engine_rig: test_engine.Rig,
+    monkeypatch: pytest.MonkeyPatch,
+    server: Server,
+    choice: str,
+    probabilities: dict[str, float],
+    failure: str | None,
+    expected_starts: int,
+) -> None:
+    answers = {name: top_answer(question) for name, question in playbook.questions().items()}
+    answers["same_as_muted"] = answers["sensitive"] = {"type": "noul", "noul": 0}
+    answers["work"] = {
+        "type": "choice",
+        "choice": choice,
+        "confidence": 1,
+        "probabilities": probabilities,
+    }
+
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        questions = json.loads(request.content)["questions"]
+        server.bodies["POST"] = changed("answers", {name: answers[name] for name in questions})
+        return await server(request)
+
+    rig = engine_rig
+    rig.keys.save(KEY)
+    rig.values["decision.grant.prepare"] = "allowed"
+    rig.observation = test_engine.observation(test_engine.task("Task a"))
+    starts = test_engine.count_starts(rig, monkeypatch)
+    async with typesafe(respond) as model:
+        monkeypatch.setattr(rig.model, "ask", model.ask)
+        await rig.engine.recheck()
+    assert rig.agenda.item(test_engine.SCOPE, test_engine.key_of("Task a")) is not None
+    created = [call for call in rig.host.calls if call[0] == "create"]
+    assert len(starts) == len(created) == expected_starts
+    assert [mission.work for mission in rig.missions.running()] == ["prepare"] * expected_starts
+    assert {call.failure for call in rig.agenda.calls(test_engine.SCOPE)} == {failure}
 
 
 async def test_reply_bounds_match_the_store(model: DecisionModel, server: Server) -> None:

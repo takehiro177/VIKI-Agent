@@ -64,6 +64,7 @@ export function QuestionProposalInspector({
   const [view, setView] = useState<QuestionProposalView | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   // The action spec ReasonDialog is open for; null while it is closed.
   const [confirming, setConfirming] = useState<ApprovalActionSpec | null>(null);
@@ -87,22 +88,28 @@ export function QuestionProposalInspector({
 
   // One action in flight at a time; approve and reject are the only wire actions a question
   // proposal ever offers (no edit, no later), whatever label approvalActions puts on the button.
-  function runAction(spec: ApprovalActionSpec, reason?: string): void {
+  async function runAction(spec: ApprovalActionSpec, reason?: string): Promise<void> {
     if (!view || busy || (spec.action !== "approve" && spec.action !== "reject")) return;
     const proposalId = view.proposal.id;
     const revision = view.proposal.revision;
     const action = spec.action;
     setBusy(true);
     setActionError(null);
-    api
-      .actProposal(proposalId, action, revision, reason)
-      .then(() => api.proposal(proposalId))
-      .then((next) => {
-        setView(next);
-        onChanged();
-      })
-      .catch((error: unknown) => setActionError(actionRefusal(error)))
-      .finally(() => setBusy(false));
+    try {
+      await api.actProposal(proposalId, action, revision, reason);
+    } catch (error) {
+      setActionError(actionRefusal(error));
+      setBusy(false);
+      return;
+    }
+    onChanged();
+    try {
+      setView(await api.proposal(proposalId));
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      setBusy(false);
+    }
   }
 
   function onAction(spec: ApprovalActionSpec): void {
@@ -110,10 +117,12 @@ export function QuestionProposalInspector({
       setConfirming(spec);
       return;
     }
-    runAction(spec);
+    void runAction(spec);
   }
 
-  const actions = view ? approvalActions(view.proposal, { activeWorkspaceId }) : [];
+  const status = refreshFailed ? "Done. Couldn't refresh this view." : actionError;
+  const actions =
+    view && !refreshFailed ? approvalActions(view.proposal, { activeWorkspaceId }) : [];
 
   return (
     <>
@@ -158,9 +167,9 @@ export function QuestionProposalInspector({
                   <li>{usefulLine("Proposed wording", view.tried.trial)}</li>
                 </ul>
               ) : null}
-              {actionError ? (
+              {status ? (
                 <p className="decision-inbox-note" role="status">
-                  {actionError}
+                  {status}
                 </p>
               ) : null}
               <div className="decisions-batch">
@@ -189,7 +198,7 @@ export function QuestionProposalInspector({
           onConfirm={(note) => {
             const spec = confirming;
             setConfirming(null);
-            runAction(spec, note || undefined);
+            void runAction(spec, note || undefined);
           }}
           onCancel={() => setConfirming(null)}
         />

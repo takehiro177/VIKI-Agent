@@ -134,10 +134,9 @@ start past the refusals stores its mission, which keeps that rule across
 app launches: `MissionService.start` refuses VIKI work already started at the item's state, or
 for an item whose mission the user stopped (`tried`), and a look, a second look or a project
 plan whose key any mission holds. The engine also remembers its last `MAX_ATTEMPTS` attempts,
-refused ones too, so it does not ask again for those each cycle; a look, a second look and a
-project plan skip that memory, so one refused at the limit or while busy is asked again at a
-later cycle, and a start of any type refused while busy (VIKI's own start waits while any
-mission is open) is forgotten, so it is asked again at the next cycle.
+refused ones too, so it does not ask again for those each cycle. A look, a second look and a
+project plan skip that memory. A start of any type refused at the daily limit or while busy
+(VIKI's own start waits while any mission is open) is forgotten so a later cycle can ask again.
 While Start Bots' work is Allowed, the engine then
 starts each seat start the plan made, in order, through the seat host alone (`SeatHost.start`,
 with the `decision.limit.team` of the settings read just before it and the cycle's day), never
@@ -317,19 +316,22 @@ a task's `action.ref`, its tags unknown, so any tag rule holds it) or a run was 
 hold. A held run is not remembered, so it starts at the first cycle after the hold ends.
 
 The model. The cycle's `ask` answers None, leaving that item to the rules, while: no key is
-saved; a request was refused with 401 and the key has not been saved since; the day's measured
-spend over every scope plus this request's estimated cost reaches the daily cap; a 429 or 529
+saved; a request was refused with 401 and the key has not been saved since; the day's spend
+over every scope plus pending estimates and this request's estimate reaches the daily cap;
+an unanswered call holds further asks for one minute, doubling to ten until a reply; a 429 or 529
 cools every item for its `retry_after_s` (`COOL_S` when it named none); the last `WINDOW_S`
 seconds hold `MAX_PER_MINUTE` requests; or `MAX_IN_FLIGHT` requests stay in flight for
 `SLOT_WAIT_S`. Otherwise it makes one request and answers the reply or the model's error; a
 request is not retried. A refused, too large or invalid answer stays with its item until the
 item's state hash changes (the cycle's failure memory); an unreachable model leaves that item to
-the rules for this cycle. While shadowing is on (`decision.shadow` is not "off"), the cycle's
+the rules for this cycle and costs its estimate, since the call may still be billed.
+While shadowing is on (`decision.shadow` is not "off"), the cycle's
 `shadow_ask` sends the shadow version's requests through the same limits and cap; a shadow
 request leaves no call record and, failed, no failure memory: its item keeps its live answer.
 While a proposal is on trial, the cycle's `trial_ask` sends the trial's requests the same way.
 `test_key` asks one yes/no question about a fixed state that holds no user data, through the
-same slots, window and cooling but not the cap; its measured spend counts toward the day under
+same slots, window and cooling but skips the cap and the wait after an unanswered call.
+Its measured spend counts toward the day under
 `TEST_SCOPE`, and it records no call, since a call row belongs to an item. `status` answers the
 model's state as the launcher and the page show it.
 
@@ -385,6 +387,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
+from functools import partial
 from pathlib import PurePosixPath
 from typing import Protocol
 
@@ -500,6 +503,8 @@ WINDOW_S = 60.0  # the sliding window `MAX_PER_MINUTE` counts requests in
 SLOT_WAIT_S = 5.0  # how long a request waits for an in-flight slot: one request's deadline
 COOL_S = 60.0  # how long a 429 or 529 that names no wait cools every item
 MAX_COOL_S = 600.0
+RETRY_FIRST_S = 60.0
+RETRY_MAX_S = MAX_COOL_S
 MAX_ATTEMPTS = 4 * MAX_OPEN_ITEMS  # the mission starts remembered, the oldest forgotten first
 MAX_KEPT_OFFERS = 10  # the chats' replies kept for a second-look offer, the oldest forgotten first
 # What `test_key` sends: one of the playbook's yes/no questions about a fixed, made-up item,
@@ -550,6 +555,12 @@ class _Run:
     halt: asyncio.Event = field(default_factory=asyncio.Event)
     entered: bool = False
     step: str = "settings"
+
+    async def dispatch[T](self, start: Callable[[], Awaitable[T]]) -> T:
+        """A shutdown can run after admission but before this queued task gets a turn."""
+        if self.halt.is_set():
+            raise _Halted
+        return await start()
 
 
 @dataclass(frozen=True)
@@ -611,7 +622,7 @@ def owner_of(obs: Observation) -> Owner:
 
 
 def no_history(scope: str, item_key: str) -> History:
-    """No earlier items: the history every item has until something keeps one."""
+    """An explicit empty history for every item."""
     return History()
 
 
@@ -622,7 +633,8 @@ class DecisionLoopEngine:
     too when `kanban` (`settings.watch_kanban`); `detect(obs, settings, missions_ended, now)` is
     `detectors.detect`. `zone` is the user's time zone (None: this computer's), which places
     the day, quiet hours and the moment. `owner_for(obs)` and `history_for(scope, item_key)`
-    feed each item's state; both run in a worker thread. `plan_reading()` is the newest plan
+    feed each item's state in a worker thread. By default the history gives that item's earlier
+    showings and answers as counts only, without titles. `plan_reading()` is the newest plan
     reading (None: none yet this launch, which holds them all), which the plan brake holds VIKI's
     own mission, seat and inbox starts against.
     `seats` reads and starts the vault routines' seats (None: no seat is read or started).
@@ -656,7 +668,7 @@ class DecisionLoopEngine:
         attended: Callable[[], bool],
         zone: tzinfo | None = None,
         owner_for: Callable[[Observation], Owner] = owner_of,
-        history_for: Callable[[str, str], History] = no_history,
+        history_for: Callable[[str, str], History] | None = None,
         plan_reading: PlanReading = no_reading,
         seats: SeatHost | None = None,
         looks: LookHost | None = None,
@@ -686,7 +698,7 @@ class DecisionLoopEngine:
         self._attended = attended
         self._zone = zone
         self._owner_for = owner_for
-        self._history_for = history_for
+        self._history_for = self._stats.item_history if history_for is None else history_for
         self._plan_reading = plan_reading
         self._seats = seats
         self._looks = looks
@@ -698,6 +710,7 @@ class DecisionLoopEngine:
         self._sight = Sight() if sight is None else sight
         self._ideas = ideas
         self._picture: Picture | None = None
+        self._line_origin: datetime | None = None  # wall time at monotonic zero
         # an inbox host that forgets its started keys on a relaunch pre-runs only a state raised
         # since this instant, so a stored one is not sent again on every launch
         self._since = None if inbox is not None and inbox.persistent else clock.wall()
@@ -715,6 +728,11 @@ class DecisionLoopEngine:
         self._window: deque[float] = deque()
         self._cool_until = -math.inf
         self._cool_code = "rate_limited"
+        self._retry_at = -math.inf
+        self._retry_step = 0.0
+        self._reserved = 0  # micro-USD committed to pending requests
+        self._spend_revision = 0
+        self._spend_writes: set[asyncio.Task[None]] = set()
         self._rejected: tuple[str | None] | None = None  # the key stamp a 401 paused
         self._unreachable = False
         self._capped: tuple[str, int] | None = None  # (day, estimate) the cap last held back
@@ -781,7 +799,10 @@ class DecisionLoopEngine:
 
     async def stop(self) -> None:
         """Close the sight, so no read starts after this, halt every cycle and key test at its
-        next safe point, cancelling a request in flight, and wait for the clock to end."""
+        next safe point, cancelling a request in flight, and wait for the clock to end.
+
+        I-STOP: Once `stop()` has begun, no cycle body runs, no model request is sent and no
+        start of VIKI's own is made."""
         self._sight.close()
         self._closing = True
         for run in list(self._runs):
@@ -937,6 +958,8 @@ class DecisionLoopEngine:
                     await self._beat()
                 except Exception as exc:  # one failed beat leaves the clock running, unretried
                     log.warning("decision beat failed: %s", _code(exc))
+                if self._closing:
+                    break
                 next_beat = mono + HEARTBEAT_S
             if trigger is None and self._wake_due is not None and mono >= self._wake_due:
                 trigger = self._wake_reason
@@ -1023,9 +1046,13 @@ class DecisionLoopEngine:
         self._store.set_json(scope, "learned", learning.encode(learned), now)
 
     async def _locked(self, run: _Run) -> None:
+        if self._closing:
+            return
         self._runs.add(run)
         try:
             async with self._lock:
+                if self._closing:
+                    return
                 run.entered = True
                 self._wake_due = None  # this cycle covers every wake asked for so far
                 await self._cycle(run)
@@ -1043,6 +1070,8 @@ class DecisionLoopEngine:
         stop_alls = self._stop_alls
         try:
             settings = await self._settings()
+            if run.halt.is_set():
+                return
             if settings is not None and self._on(settings, wall):
                 await self._decide(run, settings, wall, now, stops, stop_alls)
             elif self._chats is not None:  # off: no chat wakes a cycle
@@ -1093,9 +1122,8 @@ class DecisionLoopEngine:
                 if settings.watch_chats
                 else []
             )
-            mono = self._clock.monotonic()
             readings = self._sight.step(
-                mono=mono,
+                mono=self._clock.monotonic(),
                 chats=kept,
                 links=links,
                 pulls_on=settings.watch_pulls,
@@ -1105,9 +1133,18 @@ class DecisionLoopEngine:
             if not settings.watch_chats:  # git is not read now: a kept reading shows nothing
                 readings = replace(readings, health={})
             presence = self._presence.current()
+            wall = self._clock.wall()
+            mono = self._clock.monotonic()
+            # A tiny drift can straddle a whole second. Keep the conversion steady for
+            # exact idea matches, but follow clock jumps and read plan limits at real time.
+            elapsed = timedelta(seconds=mono)
+            origin = wall - elapsed
+            if self._line_origin is None or abs(origin - self._line_origin) >= timedelta(seconds=1):
+                self._line_origin = origin
             picture = build_picture(
                 scope=obs.scope,
-                wall=self._clock.wall(),
+                wall=wall,
+                line_wall=self._line_origin + elapsed,
                 mono=mono,
                 today=today,
                 chats=chats,
@@ -1155,7 +1192,8 @@ class DecisionLoopEngine:
         today = now.date()
         kanban = settings.watch_kanban or (self._seats is not None and settings.grant_team != "off")
         obs = await _until_halted(
-            run, asyncio.to_thread(self._gather, presence.page, today, kanban)
+            run,
+            run.dispatch(lambda: asyncio.to_thread(self._gather, presence.page, today, kanban)),
         )
         scope = obs.scope
         if not _is_id(scope):
@@ -1285,7 +1323,7 @@ class DecisionLoopEngine:
         async def ask(
             item_key: str, request: ModelRequest, *, reversal: bool
         ) -> ModelReply | ModelError | None:
-            answer = await self._ask(run, request, key, stamp, day, cap)
+            answer = await self._ask(run, scope, request, key, stamp, day, cap)
             if isinstance(answer, ModelError) and answer.code in STICKY_FAILURES and not reversal:
                 sticky.add(item_key)
             return answer
@@ -1295,12 +1333,21 @@ class DecisionLoopEngine:
         ) -> ModelReply | ModelError | None:
             # The live requests' limits, and no failure memory: a shadow's or a trial's failure
             # says nothing of the live answer the item keeps.
-            return await self._ask(run, request, key, stamp, day, cap)
+            return await self._ask(run, scope, request, key, stamp, day, cap)
+
+        warned_history = False
 
         def history(item_key: str) -> History:
+            nonlocal warned_history
             if run.halt.is_set():  # a halted cycle stops here, before the item's first write
                 raise _Halted
-            return self._history_for(scope, item_key)
+            try:
+                return self._history_for(scope, item_key)
+            except DecisionLoopError as exc:
+                if not warned_history:
+                    log.warning("decision history not read: %s", exc.code)
+                    warned_history = True
+                return History()
 
         ctx = CycleContext(
             scope=scope,
@@ -1369,7 +1416,8 @@ class DecisionLoopEngine:
                 for done in result.committed
                 if done.item.state == "open" and done.item.item_key not in silent
             )
-            inputs = IdeaInputs(picture, tuple(served), left)
+            unmuted = tuple(candidate for candidate in served if candidate.type not in prefs.muted)
+            inputs = IdeaInputs(picture, unmuted, left)
             await self._consider_ideas(run, self._ideas, settings, inputs, now, day, stop_alls)
 
     async def _plan_seats(
@@ -1872,6 +1920,11 @@ class DecisionLoopEngine:
         tasks. A kind whose open row holds its target (a note marked replaced, a file of ticked
         tasks) files that target once a cycle. A refusal leaves the item as it is; an item that
         cannot be set done stays open with its key held, so the next cycle drops it."""
+        if obs.notes is not None:
+            try:
+                self._changes.forget_gone(scope, obs.notes)
+            except DecisionLoopError as exc:
+                log.warning("decision changes not cleared: %s", exc.code)
         archive = {} if obs.changes is None else obs.changes.archive
         targets: set[tuple[str, str]] = set()
         for done in result.committed:
@@ -1956,9 +2009,14 @@ class DecisionLoopEngine:
     async def _gate(self, settings: DecisionSettings) -> _Gate | None:
         """What holds a start VIKI makes on its own, read just before it, so that a change the
         user saves while the cycle waits on reads, the model or an earlier start holds it
-        (`_Gate`); None, which holds every start, when the settings cannot be read or Decision is
-        off or paused or no window is open (`attended`). `settings` are the cycle's own."""
+        (`_Gate`); None, which holds every start, when the engine is closing, the settings cannot
+        be read, Decision is off or paused or no window is open (`attended`). `settings` are the
+        cycle's own."""
+        if self._closing:
+            return None
         fresh = await self._settings()
+        if self._closing:
+            return None
         wall = self._clock.wall()
         if fresh is None or not self._on(fresh, wall):
             return None
@@ -2014,7 +2072,7 @@ class DecisionLoopEngine:
         no look, second look, project plan or saved plan starts while quiet hours hold, nor a
         saved plan of a name learning pauses (`_yields`). See the module docstring. A refused
         start is remembered like a started one, but a look's, a second look's or a project plan's
-        is not, nor is one refused while busy or a held one."""
+        is not, nor is one refused while busy, at the daily limit or held by a gate."""
         started = False
         paused: tuple[str, ...] | None = None  # the saved plan names learning pauses, read once
         for done in result.committed:
@@ -2078,9 +2136,9 @@ class DecisionLoopEngine:
                     leave_out=leave_out if kind in SECOND_LOOKS else (),
                 )
             except MissionError as refusal:
-                # Busy holds rather than answers: VIKI's own start waits while any mission is
-                # open, so one place stays the user's. Forgotten, it is asked again next cycle.
-                if refusal.code == "busy":
+                # Busy and limit store no mission. A later cycle can ask again when a place
+                # frees or a new day begins.
+                if refusal.code in ("busy", "limit"):
                     self._attempts.pop(attempt, None)
                 continue
             except DecisionLoopError:
@@ -2191,10 +2249,16 @@ class DecisionLoopEngine:
             ):
                 break
             try:  # a halt leaves a run already spawning supervised: the host shields it
-                count = await _until_halted(
-                    run, host.start(folder, head, [str(check) for check in pending], stops=stops)
+                start = partial(
+                    host.start, folder, head, [str(check) for check in pending], stops=stops
                 )
+                count = await _until_halted(run, run.dispatch(start))
+            except _Halted:
+                raise
             except DecisionLoopError:  # the commit moved or checks do not run here: skip it
+                continue
+            except Exception as exc:
+                log.warning("decision check start failed: %s", _code(exc))
                 continue
             started = started or count > 0
         if started:
@@ -2256,7 +2320,8 @@ class DecisionLoopEngine:
             if host.read(scope).run != seen:  # memory only: no await before `start` reserves
                 continue
             try:  # a halt leaves a start already begun running: the host shields it
-                await _until_halted(run, host.start(scope, done.item.item_key))
+                start = partial(host.start, scope, done.item.item_key)
+                await _until_halted(run, run.dispatch(start))
             except DecisionLoopError:  # busy, or refused and remembered by the host: skip it
                 continue
             started = True
@@ -2317,6 +2382,7 @@ class DecisionLoopEngine:
     async def _ask(
         self,
         run: _Run,
+        scope: str,
         request: ModelRequest,
         key: str | None,
         stamp: str | None,
@@ -2325,20 +2391,59 @@ class DecisionLoopEngine:
     ) -> ModelReply | ModelError | None:
         """The cycle's `ask`: the reply, the model's error, or None when a limit holds the
         request back."""
-        if run.halt.is_set():
+        if run.halt.is_set() or self._closing:
             raise _Halted
-        if key is None or self._paused(stamp) or self._cooling():
+        if key is None or self._ask_held(stamp):
             return None
         estimate = cost_micro_usd(_estimate(request))
+        reserved = 0
+
+        async def reserve() -> bool:
+            nonlocal reserved
+            # A key test or another ask may settle while the worker reads the day. Read
+            # again in that case. Nothing yields between the check and the reservation.
+            while True:
+                revision = self._spend_revision
+                try:
+                    spent = await asyncio.to_thread(self._store.spent_on, day)
+                except DecisionLoopError:
+                    return False
+                if run.halt.is_set() or self._closing:
+                    raise _Halted
+                # An in-progress write may already be in the total. Wait for it
+                # and read again rather than counting it twice or missing it.
+                if self._spend_writes:
+                    await asyncio.wait(tuple(self._spend_writes))
+                elif revision == self._spend_revision:
+                    break
+            if spent + self._reserved + estimate >= cap:
+                self._capped = (day, estimate)
+                return False
+            self._capped = None
+            self._reserved += estimate
+            reserved = estimate
+            return True
+
         try:
-            spent = await asyncio.to_thread(self._store.spent_on, day)
-        except DecisionLoopError:
-            return None
-        if spent + estimate >= cap:
-            self._capped = (day, estimate)
-            return None
-        self._capped = None
-        return await self._send(run, request, key, stamp)
+            answer = await self._send(run, request, key, stamp, reserve=reserve)
+            if isinstance(answer, ModelError) and answer.code == "unreachable":
+                # Publish the hold before yielding. A successful key test during the
+                # write can then clear it and stays cleared.
+                self._retry_step = (
+                    RETRY_FIRST_S
+                    if not self._retry_step
+                    else min(self._retry_step * 2, RETRY_MAX_S)
+                )
+                self._retry_at = self._clock.monotonic() + self._retry_step
+                # Hand the reservation to the write without yielding in between.
+                self._reserved -= reserved
+                reserved = 0
+                await self._record_spend(scope, day, estimate, self._clock.wall(), "estimate")
+            return answer
+        finally:
+            if reserved:
+                self._reserved -= reserved
+                self._spend_revision += 1
 
     async def test_key(self) -> ModelReply | ModelError:
         """Ask one yes/no question about `TEST_STATE` with the saved key. A reply also lifts a
@@ -2360,7 +2465,7 @@ class DecisionLoopEngine:
                 state=TEST_STATE,
                 questions={TEST_QUESTION: playbook.questions()[TEST_QUESTION]},
             )
-            result = await self._send(run, request, key, stamp, test=True)
+            result = await self._send(run, request, key, stamp)
         except _Halted:
             return ModelError("unreachable")
         finally:
@@ -2381,10 +2486,27 @@ class DecisionLoopEngine:
         if not cost:
             return
         day = wall.astimezone(self._zone).date().isoformat()
-        try:
-            await asyncio.to_thread(self._store.add_spend, TEST_SCOPE, day, cost, wall)
-        except DecisionLoopError as exc:
-            log.warning("decision test spend not saved: %s", exc.code)
+        await self._record_spend(TEST_SCOPE, day, cost, wall, "test spend")
+
+    async def _record_spend(
+        self, scope: str, day: str, cost: int, wall: datetime, label: str
+    ) -> None:
+        """Keep a pending charge visible until its worker finishes, even on cancellation."""
+
+        async def write() -> None:
+            try:
+                await asyncio.to_thread(self._store.add_spend, scope, day, cost, wall)
+            except DecisionLoopError as exc:
+                log.warning("decision %s not saved: %s", label, exc.code)
+
+        def settled(done: asyncio.Task[None]) -> None:
+            self._spend_writes.discard(done)
+            self._spend_revision += 1
+
+        pending = asyncio.create_task(write())
+        self._spend_writes.add(pending)
+        pending.add_done_callback(settled)
+        await asyncio.shield(pending)
 
     async def _send(
         self,
@@ -2393,22 +2515,33 @@ class DecisionLoopEngine:
         key: str,
         stamp: str | None,
         *,
-        test: bool = False,
+        reserve: Callable[[], Awaitable[bool]] | None = None,
     ) -> ModelReply | ModelError | None:
         """One request through an in-flight slot and the minute window; None when a limit
-        holds it back. A key test passes a 401 pause."""
+        holds it back. Only a key test omits `reserve` and passes a 401 pause."""
         if not await self._slot(run):
             return None
-        try:
-            if self._cooling() or (not test and self._paused(stamp)) or self._window_full():
+
+        async def send() -> ModelReply | None:
+            if reserve is not None and not await reserve():
+                return None
+            # A slot wait or the spend read can span a rejection or a new backoff.
+            held = self._cooling() if reserve is None else self._ask_held(stamp)
+            if held or self._window_full():
                 return None
             self._window.append(self._clock.monotonic())
+            return await self._model.ask(request, key=key)
+
+        try:
             try:
-                reply = await self._call(run, request, key)
+                reply = await self._call(run, send)
             except ModelError as error:
                 self._failed_with(error, stamp)
                 return error
-            self._unreachable = False
+            if reply is not None:
+                self._unreachable = False
+                self._retry_at = -math.inf
+                self._retry_step = 0.0
             return reply
         finally:
             self._in_flight -= 1
@@ -2438,9 +2571,11 @@ class DecisionLoopEngine:
         run.halt.set()
         self._free_slots()
 
-    async def _call(self, run: _Run, request: ModelRequest, key: str) -> ModelReply:
-        """The model's reply to `request`; a halt cancels the request and raises `_Halted`."""
-        call = asyncio.ensure_future(self._model.ask(request, key=key))
+    async def _call(
+        self, run: _Run, send: Callable[[], Awaitable[ModelReply | None]]
+    ) -> ModelReply | None:
+        """Run the final checks and ask the model, cancelling on a halt."""
+        call = asyncio.ensure_future(run.dispatch(send))
         halted = asyncio.ensure_future(run.halt.wait())
         try:
             await asyncio.wait((call, halted), return_when=asyncio.FIRST_COMPLETED)
@@ -2454,7 +2589,7 @@ class DecisionLoopEngine:
         error = call.exception()
         if error is None:
             return call.result()
-        if isinstance(error, ModelError):
+        if isinstance(error, (ModelError, _Halted)):
             raise error
         log.warning("decision model ask failed: %s", type(error).__name__)
         raise ModelError("failed")
@@ -2491,6 +2626,9 @@ class DecisionLoopEngine:
 
     def _cooling(self) -> bool:
         return self._clock.monotonic() < self._cool_until
+
+    def _ask_held(self, stamp: str | None) -> bool:
+        return self._paused(stamp) or self._cooling() or self._clock.monotonic() < self._retry_at
 
     def _window_full(self) -> bool:
         now = self._clock.monotonic()
@@ -2705,7 +2843,7 @@ def _tune_current(found: Candidate, wording: Mapping[str, object]) -> bool:
     if not isinstance(name, str):
         return False
     current = playbook.questions_for("question_tune", wording).get(name)
-    return current is not None and found.facts.get("wording_json") == canonical_json(current)
+    return current is not None and found.facts.get("wording_json") == playbook.wording_json(current)
 
 
 def _estimate(request: ModelRequest) -> int:

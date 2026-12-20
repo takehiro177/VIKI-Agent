@@ -181,6 +181,34 @@ test("resize drops a repeat of the terminal's last known size", () => {
   expect(resizes).toEqual([{ type: "terminal.resize", terminal_id: "t1", cols: 100, rows: 30 }]);
 });
 
+test("an invalid initial size falls back to the default terminal size", () => {
+  const { socket, streams } = setup();
+  streams.attach("t1", makeSink().sink, { cols: Number.NaN, rows: 30 });
+  expect(last(socket, "terminal.attach")).toMatchObject({ cols: 80, rows: 24 });
+});
+
+test("an invalid resize cannot replace the last usable dimensions on reconnect", () => {
+  const { sockets, socket, streams } = setup();
+  streams.attach("t1", makeSink().sink, { cols: 2, rows: 1 });
+  expect(last(socket, "terminal.attach")).toMatchObject({ cols: 2, rows: 1 });
+  streams.resize("t1", 500, 200);
+  expect(last(socket, "terminal.resize")).toMatchObject({ cols: 500, rows: 200 });
+  for (const cols of [1, 501, Number.NaN, Number.POSITIVE_INFINITY, 80.5]) {
+    streams.resize("t1", cols, 30);
+  }
+  for (const rows of [0, 201, Number.NaN, Number.POSITIVE_INFINITY, 30.5]) {
+    streams.resize("t1", 100, rows);
+  }
+  expect(socket.sent.filter((item) => item.type === "terminal.resize")).toHaveLength(1);
+
+  socket.onclose?.({ code: 1006 });
+  vi.advanceTimersByTime(500);
+  const reopened = sockets[1];
+  if (!reopened) throw new Error("missing reconnect socket");
+  reopened.open();
+  expect(last(reopened, "terminal.attach")).toMatchObject({ cols: 500, rows: 200 });
+});
+
 test("a reconnect re-attaches with a new request_id and the last size; stale frames are ignored", () => {
   const { sockets, socket, streams } = setup();
   const { sink, log, pending } = makeSink();

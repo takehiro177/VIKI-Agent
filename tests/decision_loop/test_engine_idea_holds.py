@@ -149,6 +149,19 @@ def line_of(rig: HoldsRig, key: str) -> PictureLine:
     return found
 
 
+def add_unserved_card(rig: HoldsRig) -> None:
+    """Leave a card in the picture with no matching item, so it can trigger an idea run."""
+    rig.store.mute(SCOPE, "card_needs_you", rig.clock.wall())
+    card = Card(CARD_REF, "Card a", "review", (), rig.clock.wall() - timedelta(hours=1))
+    rig.observation = replace(observation(), kanban=KanbanRead((card,), (), True))
+
+
+async def sent_listing(rig: HoldsRig) -> str:
+    async with asyncio.timeout(GUARD_S):
+        await rig.manager.session.handed.wait()
+    return rig.manager.session.sent[0].partition("Items already open:")[0]
+
+
 async def made(rig: HoldsRig, count: int = 1) -> None:
     """Until the fake manager has created `count` sessions, the record written before each."""
     async with asyncio.timeout(GUARD_S):
@@ -357,23 +370,23 @@ async def test_a_line_under_never_send_is_held_and_other_lines_are_not(
 ) -> None:
     """A card's note under a Never send folder, or any card while a tag rule stands (its tags are
     unknown), stays out of the run; the chat beside it does not."""
-    card = Card(CARD_REF, "Card a", "review", (), rig.clock.wall() - timedelta(hours=1))
-    rig.observation = replace(observation(), kanban=KanbanRead((card,), (), True))
+    add_unserved_card(rig)
     rig.values["decision.never_send"] = json.dumps([rule])
     await rig.recheck()
     assert started(rig)
     await made(rig)
     assert tried(rig) == (tried_hash(line_of(rig, CHAT)),)
     line_of(rig, CARD_REF)  # the card is on the picture, held out of the run only
+    assert "card that needs you" not in await sent_listing(rig)
 
 
 async def test_with_never_send_on_another_folder_the_card_is_tried(rig: HoldsRig) -> None:
-    card = Card(CARD_REF, "Card a", "review", (), rig.clock.wall() - timedelta(hours=1))
-    rig.observation = replace(observation(), kanban=KanbanRead((card,), (), True))
+    add_unserved_card(rig)
     rig.values["decision.never_send"] = json.dumps(["90-private/"])
     await rig.recheck()
     await made(rig)
     assert set(tried(rig)) == {tried_hash(line_of(rig, CHAT)), tried_hash(line_of(rig, CARD_REF))}
+    assert "card that needs you" in await sent_listing(rig)
 
 
 # ---- the service -------------------------------------------------------------------------------
@@ -452,8 +465,7 @@ async def test_the_idea_runs_own_session_never_shows_in_the_picture(
         watch.observe(actor.session_id, actor.read_only_tools, envelope)
 
     manager.bind_observer(observe)
-    card = Card(CARD_REF, "Card a", "review", (), rig.clock.wall() - timedelta(hours=1))
-    rig.observation = replace(observation(), kanban=KanbanRead((card,), (), True))
+    add_unserved_card(rig)
     rig.chats = watch
     host = rig.attach(manager, tmp_path / "data")
     try:

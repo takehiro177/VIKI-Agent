@@ -6,10 +6,8 @@
  * `../DecisionRow.tsx`'s header says this kit does); `SetupRows.tsx` instead defaults its rows
  * open.
  *
- * `values` (the settings document's effective values; kept fresh by the caller's own settings
- * subscription once `patch` resolves, so every change below that goes through `patch` needs no
- * `onRefresh`) drives every control. Unmute (`api.preference`, not `patch`) always refreshes,
- * since `page.muted` is its only source.
+ * The settings subscription keeps `values` fresh after a patch. Chats and runs also refreshes
+ * the page, as does Unmute, since `page.muted` is its only source.
  *
  * `Choice` takes `disabled`, but jsdom still fires a disabled radio's `onChange` on a synthetic
  * `fireEvent.click` (it does not replay a real browser's click-suppression for a disabled
@@ -176,6 +174,7 @@ export function WatchRow({
   values,
   writable,
   patch,
+  onRefresh,
   open: openProp,
   onToggle: onToggleProp,
 }: DecisionRowsProps) {
@@ -189,6 +188,7 @@ export function WatchRow({
     setError(null);
     try {
       await patch(changes);
+      if ("decision.watch.chats" in changes) onRefresh();
     } catch {
       setError(SAVE_ERROR);
     } finally {

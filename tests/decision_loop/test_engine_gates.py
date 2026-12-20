@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -45,6 +46,7 @@ from tests.decision_loop.test_engine import (
     SHED_KEY,
     STALL,
     STALLED,
+    STRONG,
     TRIAGE,
     TRIAGE_MORE,
     WAITING,
@@ -76,10 +78,12 @@ from viki_agent.automation.kanban import Card
 from viki_agent.automation.routines import stamp
 from viki_agent.decision_loop.contracts import (
     COALESCE_S,
+    HEARTBEAT_S,
     OBSERVE_S,
     Candidate,
     CodeFolder,
     DecisionLoopError,
+    DecisionSettings,
     ItemRecord,
     MissionRecord,
     SeatFacts,
@@ -157,6 +161,193 @@ async def halted(rig: Rig) -> None:
     async with asyncio.timeout(HANG_GUARD_S):
         while not all(run.halt.is_set() for run in rig.engine._runs):
             await asyncio.sleep(0)
+
+
+# ---- shutdown ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("operation", ["model", "check", "inbox"])
+async def test_stop_queued_before_dispatch_prevents_a_new_request(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """The engine admits the request, but shutdown gets its turn before the new task does."""
+    if operation == "model":
+        offering(rig, "prepare")
+
+        def count() -> int:
+            return len(rig.model.requests)
+
+    elif operation == "check":
+        rig.values["decision.grant.check"] = "allowed"
+        checks = checking(rig, WAITING)
+
+        def count() -> int:
+            return len(check_starts(checks))
+
+    else:
+        inbox = inboxing(rig)
+
+        def count() -> int:
+            return len(inbox_starts(inbox))
+
+    engine = rig.engine
+    boundary = "_slot" if operation == "model" else "_gate"
+    admit = getattr(engine, boundary)
+    admitted = asyncio.Event()
+
+    async def signal(*args: Any, **kwargs: Any) -> Any:
+        result = await admit(*args, **kwargs)
+        admitted.set()
+        return result
+
+    monkeypatch.setattr(engine, boundary, signal)
+    engine.start()
+    async with asyncio.timeout(HANG_GUARD_S):
+        await admitted.wait()
+        assert count() == 0
+        await engine.stop()
+    assert count() == 0
+
+
+async def test_stop_during_the_first_settings_read_skips_gather(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Observe submission, independent of whether a worker gets to run before stop returns.
+    submitted = False
+    to_thread = asyncio.to_thread
+
+    async def observe(function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+        nonlocal submitted
+        if function == rig.engine._gather:
+            submitted = True
+        return await to_thread(function, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", observe)
+    settings = rig.engine._settings
+    reading = asyncio.Event()
+    release = asyncio.Event()
+
+    async def held() -> DecisionSettings | None:
+        result = await settings()
+        reading.set()
+        await release.wait()
+        return result
+
+    monkeypatch.setattr(rig.engine, "_settings", held)
+    rig.engine.start()
+    try:
+        async with asyncio.timeout(HANG_GUARD_S):
+            await reading.wait()
+            release.set()
+            await rig.engine.stop()
+    finally:
+        release.set()
+    assert not submitted
+    assert rig.gathered == 0
+
+
+@pytest.mark.parametrize("prepare", [False, True], ids=["model", "mission"])
+async def test_stop_during_a_beat_runs_no_further_cycle(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, prepare: bool
+) -> None:
+    rig.keys.save(KEY)
+    rig.model.answers = dict(STRONG)
+    rig.values["decision.grant.prepare"] = "allowed"
+    rig.observation = observation(task("Task a"))
+    entered, release = threading.Event(), threading.Event()
+    pace = rig.engine._pace
+
+    def held(scope: str, shown: float, per_hour: int, now: datetime) -> None:
+        entered.set()
+        assert release.wait(HANG_GUARD_S)
+        pace(scope, shown, per_hour, now)
+
+    monkeypatch.setattr(rig.engine, "_pace", held)
+    rig.engine.start()
+    await rig.parked(0)
+    asked = len(rig.model.requests)
+    assert rig.gathered == 1 and asked > 0
+    assert not [call for call in rig.host.calls if call[0] == "create"]
+    # A fresh task is waiting when the beat and the cadence check both fall due.
+    if prepare:
+        rig.model.answers = dict(PREPARE)
+    rig.observation = observation(task("Task a"), task("Task b"))
+    rig.clock.advance(HEARTBEAT_S)
+    try:
+        assert await asyncio.to_thread(entered.wait, HANG_GUARD_S)
+        async with asyncio.timeout(HANG_GUARD_S):
+            # Release the beat only once stop has signalled shutdown and yielded to the clock.
+            asyncio.get_running_loop().call_soon(release.set)
+            await rig.engine.stop()
+    finally:
+        release.set()
+    assert [call for call in rig.host.calls if call[0] == "create"] == []
+    assert (rig.gathered, len(rig.model.requests)) == (1, asked)
+
+
+async def test_stop_while_a_recheck_waits_for_the_lock_skips_the_cycle(rig: Rig) -> None:
+    async with rig.engine._lock:
+        recheck = asyncio.create_task(rig.engine.recheck())
+        await rig.until(lambda: rig.clock.pending == 1)
+        (run,) = rig.engine._runs
+        assert not run.entered
+        await rig.engine.stop()
+        assert run.halt.is_set()
+    await asyncio.wait_for(recheck, HANG_GUARD_S)
+    assert not run.entered and not rig.engine._runs
+    assert rig.gathered == 0
+
+
+async def test_stop_during_the_item_read_holds_the_mission_before_the_settings_read(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key, _ = offering(rig, "prepare")
+    starts = count_starts(rig, monkeypatch)
+    waits = rig.engine._waits
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def held(scope: str, item: str) -> bool:
+        assert item == key
+        entered.set()
+        await release.wait()
+        return await waits(scope, item)
+
+    monkeypatch.setattr(rig.engine, "_waits", held)
+    recheck = asyncio.create_task(rig.engine.recheck())
+    try:
+        await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
+        assert rig.model.requests
+        await rig.engine.stop()
+        reads: list[bool] = []
+
+        async def settings() -> DecisionSettings:
+            reads.append(True)
+            return rig.settings()
+
+        monkeypatch.setattr(rig.engine, "_settings", settings)
+    finally:
+        release.set()
+    await asyncio.wait_for(recheck, HANG_GUARD_S)
+    assert starts == [] and rig.missions.running() == []
+    assert reads == []
+
+
+async def test_stop_during_the_settings_read_holds_every_start(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def settings() -> DecisionSettings:
+        await rig.engine.stop()
+        return rig.settings()
+
+    monkeypatch.setattr(rig.engine, "_settings", settings)
+    assert await rig.engine._gate(rig.settings()) is None
+
+
+async def test_a_stopped_engine_still_runs_exclusive_work(rig: Rig) -> None:
+    await rig.engine.stop()
+    assert await rig.engine.between_cycles(lambda: "reset") == "reset"
+    assert await rig.engine.saved_act(lambda: "saved") == "saved"
+    assert rig.gathered == 0
 
 
 # ---- missions ----------------------------------------------------------------------------------
@@ -743,6 +934,26 @@ async def test_no_plan_reading_yet_holds_no_saved_check(rig: Rig) -> None:
     host = checking(rig, WAITING)
     await rig.engine.recheck()
     assert len(check_starts(host)) == 1
+
+
+async def test_a_failed_check_start_still_reaches_the_inbox(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, logged: pytest.LogCaptureFixture
+) -> None:
+    rig.values["decision.grant.check"] = "allowed"
+    host = checking(rig, WAITING)
+    inbox = inboxing(rig)
+
+    async def denied(*args: Any, **kwargs: Any) -> int:
+        raise PermissionError(5, SECRET)
+
+    monkeypatch.setattr(host, "start", denied)
+    with logged.at_level(logging.WARNING, logger=LOGGER):
+        await rig.engine.recheck()
+    assert inbox_starts(inbox) == [("start", SCOPE, TRIAGE)]
+    assert [record.getMessage() for record in logged.records if record.name == LOGGER] == [
+        "decision check start failed: PermissionError"
+    ]
+    assert SECRET not in logged.text
 
 
 # ---- inbox suggestions -------------------------------------------------------------------------

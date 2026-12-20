@@ -19,7 +19,7 @@
  *
  * A later `saved` change is adopted (parsed, then clamped) unless: a drag or pointer press is
  * in progress, so an external change never yanks the launcher out from under a held pointer; the
- * value is exactly the last string this hook itself handed to `onSave`, its own echo coming back
+ * value is one of the recent strings this hook handed to `onSave`, its own echo coming back
  * through settings, so a successful save never reads back as a jump; or the value is malformed.
  * An adopted value is a sync, never a move: it is never itself handed back to `onSave`.
  *
@@ -172,9 +172,9 @@ export function useLauncherPosition({
   const dragRef = useRef<Drag | null>(null);
   const endedDragRef = useRef(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The last string this hook itself handed to `onSave`, so the adoption effect below can tell
-  // its own save's eventual echo (through settings) apart from someone else's change.
-  const lastSavedRef = useRef<string | null>(null);
+  // Several moves can finish before settings echoes the first one. Bound the queue in
+  // case a failed write or a coalesced update never echoes.
+  const pendingSaves = useRef<string[]>([]);
   // False only for the very first run of the adoption effect: the lazy `useState` above already
   // adopted `saved` for the mount itself, so that first run must not redo (or second-guess) it.
   const mountedRef = useRef(false);
@@ -193,7 +193,7 @@ export function useLauncherPosition({
       saveTimer.current = null;
       if (!writableRef.current) return;
       const value = `${next.right},${next.bottom}`;
-      lastSavedRef.current = value;
+      pendingSaves.current = [...pendingSaves.current, value].slice(-8);
       onSaveRef.current(value);
     }, SAVE_DEBOUNCE_MS);
   }
@@ -219,10 +219,12 @@ export function useLauncherPosition({
     }
     const parsed = tryParsePosition(saved);
     if (!parsed) return;
-    // Only the next echo is ours. Another window may later return to the same spot.
-    const echo = saved === lastSavedRef.current;
-    lastSavedRef.current = null;
-    if (dragRef.current || echo) return;
+    const echo = pendingSaves.current.indexOf(saved ?? "");
+    if (echo !== -1) {
+      pendingSaves.current.splice(0, echo + 1);
+      return;
+    }
+    if (dragRef.current) return;
     setPosition(parsed);
   }, [saved]);
 

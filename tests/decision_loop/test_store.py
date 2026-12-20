@@ -923,6 +923,64 @@ def test_record_and_report_keep_the_newest_max_episodes_of_the_scope(
     assert theirs["episode_id"] in stored
 
 
+def test_a_batch_recorded_after_the_clock_went_back_still_takes_feedback(
+    episodes: DecisionLoopStore, store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dl_store, "MAX_EPISODES", 3)
+    ahead = [_row(created_at=stamp(NOW + timedelta(days=n))) for n in (1, 2, 3)]
+    _seed(store, ahead)
+
+    first, second, repeat = _record(episodes, [LIST, NUDGE, LIST])
+
+    assert repeat == first
+    for episode in (first, second):
+        assert _feedback(episodes, episode_id=episode.episode_id).feedback == "useful"
+    assert set(_rows(store)) == {first.episode_id, second.episode_id, ahead[-1]["episode_id"]}
+
+
+def test_separate_decisions_still_take_feedback_after_the_clock_went_back(
+    episodes: DecisionLoopStore, store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dl_store, "MAX_EPISODES", 3)
+    ahead = [_row(created_at=stamp(NOW + timedelta(days=n))) for n in (1, 2, 3)]
+    other = _row(scope=OTHER)
+    _seed(store, [*ahead, other])
+
+    [first] = _record(episodes, [LIST])
+    [second] = _record(episodes, [NUDGE], now=NOW + timedelta(seconds=1))
+    report = _report(episodes, now=NOW + timedelta(seconds=2))
+
+    for episode in (first, second):
+        assert _feedback(episodes, episode_id=episode.episode_id).feedback == "useful"
+    assert set(_rows(store)) == {first.episode_id, second.episode_id, report, other["episode_id"]}
+
+
+def test_expired_rows_take_no_places_when_the_clock_went_back(
+    episodes: DecisionLoopStore, store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dl_store, "MAX_EPISODES", 3)
+
+    def add(entry: EpisodeInput, days: int) -> str:
+        at = NOW + timedelta(days=days)
+        [record] = _record(episodes, [entry], now=at, day=at.date().isoformat())
+        return record.episode_id
+
+    recent = add(LIST, -1)
+    ahead = add(NUDGE, 1)
+    add(SILENT, -RETENTION_DAYS - 1)
+    current = add(LIST, 0)
+    assert set(_rows(store)) == {recent, ahead, current}
+
+
+def test_a_report_after_the_clock_went_back_stays_in_the_full_scope(
+    episodes: DecisionLoopStore, store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dl_store, "MAX_EPISODES", 1)
+    _seed(store, [_row(created_at=stamp(NOW + timedelta(days=2)))])
+    report_id = _report(episodes)
+    assert set(_rows(store)) == {report_id}
+
+
 def test_the_prune_walks_the_scope_by_index_and_sorts_nothing(store: SessionStore) -> None:
     """The prune runs inside record's write transaction. Read through the index on (scope,
     created_at, episode_id), a scope at the cap is not sorted first."""

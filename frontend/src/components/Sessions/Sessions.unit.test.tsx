@@ -308,7 +308,7 @@ test("clearArchiveOnly deletes an archive-only label and leaves an earlier error
   expect(screen.getByTestId("error").textContent).toBe("update_failed");
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "clear" })));
   expect(api.remove).toHaveBeenCalledTimes(1);
-  expect(api.remove).toHaveBeenCalledWith(archiveOnlyRow.session_id, 5);
+  expect(api.remove).toHaveBeenCalledWith(archiveOnlyRow.session_id, 5, undefined, "archive-only");
   expect(screen.getByTestId("count").textContent).toBe("0");
   expect(cleared).toBe(true);
   // A failed `update` from before the clear is unrelated: clearArchiveOnly never touches `error`.

@@ -38,10 +38,10 @@ MARKER = "Marker 9e4a"
 # Each line kind's own open action, as the picture builds one; a limit line has none.
 OPENS: dict[str, ActionSpec | None] = {
     "chat": ActionSpec("open_chat", "Open chat", False, session_id=CHAT),
-    "terminal": ActionSpec("open_code", "Open in Code", False, workspace_id=FOLDER),
-    "pull": ActionSpec("open_code", "Open in Code", False, workspace_id=FOLDER),
-    "worktree": ActionSpec("open_code", "Open in Code", False, workspace_id=FOLDER),
-    "check": ActionSpec("open_code", "Open in Code", False, workspace_id=FOLDER),
+    "terminal": ActionSpec("open_code", "Open project", False, workspace_id=FOLDER),
+    "pull": ActionSpec("open_code", "Open project", False, workspace_id=FOLDER),
+    "worktree": ActionSpec("open_code", "Open project", False, workspace_id=FOLDER),
+    "check": ActionSpec("open_code", "Open project", False, workspace_id=FOLDER),
     "card": ActionSpec("open_note", "Open note", False, workspace_id=SCOPE, ref=NOTE),
     "task": ActionSpec("open_note", "Open note", False, workspace_id=SCOPE, ref=NOTE),
     "limit": None,

@@ -19,6 +19,7 @@ import pytest
 from starlette.applications import Starlette
 
 from tests.decision_loop.fakes import WALL, FakeInboxHost
+from tests.decision_loop.test_playbook import KANJI, _mixed_question, _sized
 from tests.decision_loop.test_service import (
     ARCHIVES,
     ASKED,
@@ -1208,6 +1209,44 @@ async def test_reset_learning_over_http(rig: Rig) -> None:
 
 
 # ---- question wording proposals -------------------------------------------------
+
+
+async def test_a_full_japanese_proposal_fits_the_request_and_the_store(rig: Rig) -> None:
+    def request(size: int) -> bytes:
+        data = {"name": "news", "question": _sized(size, KANJI)}
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+
+    full = request(2917)
+    assert len(full) == PROPOSAL_CAP
+    async with opened(rig.service) as client:
+        big = await call(client, "POST", "proposals", request(2918), headers=JSON_TYPE)
+        refused_with(big, 413, refusal("too_large"))
+        result = answered(await call(client, "POST", "proposals", full, headers=JSON_TYPE))
+        proposal_id = result["proposal"]["id"]
+        view = answered(await call(client, "GET", f"proposals/{proposal_id}"))
+    assert view["proposed_text"] == pretty(_sized(2917, KANJI))
+    assert rig.engine.proposals.wording(SCOPE)[2] == ("news", _sized(2917, KANJI))
+
+
+async def test_a_wording_must_fit_the_complete_review_before_approval(rig: Rig) -> None:
+    def request(astral: int) -> bytes:
+        data = {"name": "news", "question": _mixed_question(astral)}
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+
+    async with opened(rig.service) as client:
+        for n in (454, 1050, 1720):
+            assert len(request(n)) <= PROPOSAL_CAP
+            refused = await call(client, "POST", "proposals", request(n), headers=JSON_TYPE)
+            refused_with(refused, 400, refusal("invalid_request"))
+        assert rig.rows("decision_proposals") == []
+        created = answered(await call(client, "POST", "proposals", request(453), headers=JSON_TYPE))
+        proposal = created["proposal"]
+        path = f"proposals/{proposal['id']}"
+        view = answered(await call(client, "GET", path))
+        assert json.loads(view["proposed_text"]) == _mixed_question(453)
+        act = {"action": "approve", "revision": proposal["revision"], "reason": None}
+        answered(await call(client, "POST", path, act))
+        assert rig.engine.proposals.wording(SCOPE)[0]["news"] == _mixed_question(453)
 
 
 async def test_create_proposal_route(rig: Rig) -> None:

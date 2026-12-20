@@ -23,6 +23,18 @@
 import type { SocketClient } from "./socket";
 import type { TerminalFrame } from "./terminalProtocol";
 
+/** The inclusive bounds accepted by the terminal server. */
+export function validTerminalSize(cols: number, rows: number): boolean {
+  return (
+    Number.isInteger(cols) &&
+    cols >= 2 &&
+    cols <= 500 &&
+    Number.isInteger(rows) &&
+    rows >= 1 &&
+    rows <= 200
+  );
+}
+
 export interface TerminalSink {
   reset(): void;
   write(data: Uint8Array, replay: boolean, done: () => void): void;
@@ -154,11 +166,11 @@ export function createTerminalStreams(client: SocketClient): TerminalStreams {
 
   return {
     attach(terminalId, sink, { cols, rows }) {
+      // A hidden host may have no usable measurement yet. Keep xterm's default until it does.
       const record: Attachment = {
         sink,
         requestId: "",
-        cols,
-        rows,
+        ...(validTerminalSize(cols, rows) ? { cols, rows } : { cols: 80, rows: 24 }),
         bytes: 0,
         queue: [],
         draining: false,
@@ -185,6 +197,7 @@ export function createTerminalStreams(client: SocketClient): TerminalStreams {
       }
     },
     resize(terminalId, cols, rows) {
+      if (!validTerminalSize(cols, rows)) return;
       const record = attachments.get(terminalId);
       if (!record || (record.cols === cols && record.rows === rows)) return;
       record.cols = cols;

@@ -1040,6 +1040,17 @@ def test_an_inline_tag_below_the_excerpt_cut_holds_the_capture(tmp_path: Path) -
         assert (built.blocked, "biopsy" in str(built.state)) == (True, False)
 
 
+@pytest.mark.parametrize(
+    "tag", [chr(0x1F4CC), "work" + chr(0x1F4CC), chr(0x1F469) + chr(0x200D) + chr(0x1F4BB)]
+)
+def test_a_symbol_tag_after_the_excerpt_holds_the_capture(tmp_path: Path, tag: str) -> None:
+    vault = tmp_path / "vault"
+    _capture(vault, "a.md", "detail " * 330 + f"\n#{tag}/notes.\n")
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert built_under(facts, "#" + tag)["inbox"].blocked
+    assert not built_under(facts, "#unrelated")["inbox"].blocked
+
+
 def test_a_capture_under_the_excerpt_cut_is_held_as_before(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     body = "Medical result: biopsy came back, discuss with Dr K. " + "detail " * 200

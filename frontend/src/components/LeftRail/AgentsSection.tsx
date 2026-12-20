@@ -47,17 +47,19 @@ export function AgentsSection({
   nowMs,
 }: AgentsSectionProps): ReactElement {
   const { assistantName } = useIdentity();
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
-  function toggle(index: number): void {
+  function toggle(key: string): void {
     setExpanded((prev) => {
       const next = new Set(prev);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   }
 
+  // Different agent files can declare the same name. Count only siblings of that name.
+  const occurrences = new Map<string, number>();
   return (
     <div>
       <div className="agent" data-agent="VIKI">
@@ -68,20 +70,20 @@ export function AgentsSection({
       {agents.map((agent, index) => {
         const active = running.includes(agent.name);
         const status = agentStatus(agent, running, nowMs);
-        const isExpanded = expanded.has(index);
+        const occurrence = occurrences.get(agent.name) ?? 0;
+        occurrences.set(agent.name, occurrence + 1);
+        const key = `${agent.name}:${occurrence}`;
+        const isExpanded = expanded.has(key);
         const detailsId = `agent-details-${index}`;
         return (
-          // Keyed with the index too: two `.claude/agents/*.md` files could declare the same
-          // `name` in frontmatter, which would otherwise collide.
-          // biome-ignore lint/suspicious/noArrayIndexKey: see above
-          <Fragment key={`${agent.name}:${index}`}>
+          <Fragment key={key}>
             <button
               type="button"
               className="agent"
               data-agent={agent.name}
               aria-expanded={isExpanded}
               aria-controls={detailsId}
-              onClick={() => toggle(index)}
+              onClick={() => toggle(key)}
             >
               <AgentFace name={agent.name} size={24} active={active} />
               <span>{agent.name}</span>

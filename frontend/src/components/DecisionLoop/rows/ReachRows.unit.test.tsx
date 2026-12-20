@@ -139,7 +139,16 @@ describe("WatchRow", () => {
     );
   });
 
-  test("toggling a switch patches its own key and does not refresh (not mirrored in page)", async () => {
+  test("Chats and runs refreshes the page after saving its switch", async () => {
+    const h = harness();
+    render(<WatchRow {...h} />);
+    openRow("What VIKI watches");
+    await click(screen.getByRole("switch", { name: "Chats and runs" }));
+    expect(h.patch).toHaveBeenCalledWith({ "decision.watch.chats": false });
+    expect(h.onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  test("toggling Approvals patches its own key and does not refresh (not mirrored in page)", async () => {
     const h = harness();
     render(<WatchRow {...h} />);
     openRow("What VIKI watches");
@@ -291,14 +300,17 @@ describe("WatchRow", () => {
     );
   });
 
-  test("a rejected patch shows the failure line and does not refresh", async () => {
-    const h = harness({ patch: vi.fn().mockRejectedValue(new Error("nope")) });
-    render(<WatchRow {...h} />);
-    openRow("What VIKI watches");
-    await click(screen.getByRole("switch", { name: "Routines" }));
-    expect(screen.getByRole("alert").textContent).toBe("Could not save that change. Try again.");
-    expect(h.onRefresh).not.toHaveBeenCalled();
-  });
+  test.each(["Routines", "Chats and runs"])(
+    "a rejected %s patch shows the failure line and does not refresh",
+    async (name) => {
+      const h = harness({ patch: vi.fn().mockRejectedValue(new Error("nope")) });
+      render(<WatchRow {...h} />);
+      openRow("What VIKI watches");
+      await click(screen.getByRole("switch", { name }));
+      expect(screen.getByRole("alert").textContent).toBe("Could not save that change. Try again.");
+      expect(h.onRefresh).not.toHaveBeenCalled();
+    },
+  );
 });
 
 // --- ReachRow ---

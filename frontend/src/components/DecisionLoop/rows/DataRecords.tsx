@@ -303,6 +303,7 @@ export function DataRecords({
     pageController.current = controller;
     setView(null);
     setSelected([]);
+    setSelectionLimit(false);
     setOpenId(null);
     setDetail(null);
     setLoadError(null);
@@ -397,15 +398,13 @@ export function DataRecords({
   }
 
   function toggleSelected(id: string) {
-    setSelected((current) => {
-      if (current.includes(id)) return current.filter((item) => item !== id);
-      if (current.length >= 50) {
-        setSelectionLimit(true);
-        return current;
-      }
-      setSelectionLimit(false);
-      return [...current, id];
-    });
+    const removing = selected.includes(id);
+    if (!removing && selected.length >= 50) {
+      setSelectionLimit(true);
+      return;
+    }
+    setSelectionLimit(false);
+    setSelected(removing ? selected.filter((item) => item !== id) : [...selected, id]);
   }
 
   const filtered =
@@ -463,24 +462,34 @@ export function DataRecords({
       );
       setPendingDelete(null);
       setSelected([]);
-      setReload((value) => value + 1);
+      setSelectionLimit(false);
       onDeleted();
     } catch (error) {
       setDeleteError(
         isBusy(error) ? t("decision_page.data.busy") : t("decision_page.data.delete.failed"),
       );
     } finally {
+      // The delete may have reached the server even if its answer was lost.
+      setReload((value) => value + 1);
       setDeleting(false);
     }
   }
 
+  const topics: readonly string[] = kind === "decisions" ? TOPICS : CANDIDATES;
+  const options = topic && !topics.includes(topic) ? [...topics, topic] : topics;
+  const confirmedTopic = pendingDelete?.query.topic;
   const sections: readonly ConfirmSection[] | undefined = pendingDelete
     ? [
         {
           heading: t("decision_page.data.confirm.changes"),
-          items: EFFECTS[pendingDelete.kind].map((key) =>
-            t(`decision_page.data.effect.${key}` as Parameters<typeof t>[0]),
-          ),
+          items: [
+            ...(confirmedTopic
+              ? [tf("decision_page.data.confirm.topic", { topic: topicLabel(confirmedTopic) })]
+              : []),
+            ...EFFECTS[pendingDelete.kind].map((key) =>
+              t(`decision_page.data.effect.${key}` as Parameters<typeof t>[0]),
+            ),
+          ],
         },
         {
           heading: t("decision_page.data.confirm.stays"),
@@ -516,7 +525,7 @@ export function DataRecords({
             onChange={(value) => onTopic(value || null)}
             options={[
               { value: "", label: t("decision_page.data.topic.any") },
-              ...(kind === "decisions" ? TOPICS : CANDIDATES).map((value) => ({
+              ...options.map((value) => ({
                 value,
                 label: topicLabel(value),
               })),

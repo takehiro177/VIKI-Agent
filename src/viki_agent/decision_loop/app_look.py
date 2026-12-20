@@ -158,8 +158,7 @@ class AppLookReader:
         self._commands = commands
         self._messaging = messaging
         self._wall = wall
-        # The ledger holds earlier launches' rows only, so they cannot change while the app runs:
-        # one successful read answers every later cycle.
+        # Earlier launches' rows don't change, but their age does.
         self._sends: tuple[UncertainSend, ...] | None = None
 
     async def read(self, *, waiting: bool, heavy: bool, sends: bool, bridges: bool) -> AppLook:
@@ -192,11 +191,11 @@ class AppLookReader:
         return tuple(found)
 
     async def _sent(self) -> tuple[UncertainSend, ...]:
+        since = self._wall() - UNCERTAIN_SEND_WINDOW
         if self._sends is None:
-            since = stamp(self._wall() - UNCERTAIN_SEND_WINDOW)
-            rows = await asyncio.to_thread(self._commands.uncertain, since, MAX_PAGE_SIZE)
+            rows = await asyncio.to_thread(self._commands.uncertain, stamp(since), MAX_PAGE_SIZE)
             self._sends = _uncertain(rows)
-        return self._sends
+        return tuple(send for send in self._sends if send.updated >= since)
 
     async def _bridges(self) -> tuple[StoppedBridge, ...]:
         return () if self._messaging is None else _stopped(self._messaging())

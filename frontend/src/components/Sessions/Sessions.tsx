@@ -168,7 +168,7 @@ export function useSessionMetadata(api: SessionMetadataApi | undefined): Session
       pendingNow.current.add(sessionId);
       setPending(new Set(pendingNow.current));
       try {
-        await api.remove(sessionId, row.revision);
+        await api.remove(sessionId, row.revision, undefined, "archive-only");
         removedIds.current.set(sessionId, generation.current);
         const updated = latest.current.filter((item) => item.session_id !== sessionId);
         latest.current = updated;

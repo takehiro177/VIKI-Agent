@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
+from unittest.mock import Mock
 
 import anyio
 import httpx
@@ -10,8 +12,13 @@ from starlette.testclient import TestClient
 from starlette.types import Message, Scope
 
 from tests.conversations.test_draft_api import app_at
+from tests.test_catalog_roots import _cli_folder, _write_long
+from viki_agent.catalog import Catalog, project_dir
+from viki_agent.code.session_roots import SessionRoots
 from viki_agent.conversations.session_metadata import SessionMetadataError, SessionMetadataService
 from viki_agent.state import AppState, Prefs
+from viki_agent.storage import StateError
+from viki_agent.workspaces import WorkspaceService
 
 SID = "11111111-1111-4111-8111-111111111111"
 AUTH = {"Authorization": "Bearer draft-test-token"}
@@ -287,3 +294,183 @@ async def test_requests_over_admission_are_refused_with_429(
         finally:
             release.set()
             await asyncio.gather(*active, return_exceptions=True)
+
+
+def test_archive_cleanup_rechecks_the_transcript_and_keeps_the_label_if_it_is_back(
+    tmp_path: Path,
+) -> None:
+    app, _, _ = app_at(tmp_path)
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    path = f"{PATH}/{SID}"
+    created = client.patch(
+        path, headers=MUTATION, json={"expected_revision": 0, "patch": {"archived": True}}
+    )
+    assert created.status_code == 200
+    cleanup = {"expected_revision": 1, "archive_only": True}
+
+    # The source returned after the window's last complete listing.
+    catalog = Catalog(tmp_path / "home", tmp_path / "vault")
+    source = catalog._path_for(SID)
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("{}\n", encoding="utf-8")
+    assert catalog.exists(SID)
+    response = client.request("DELETE", path, headers=MUTATION, json=cleanup)
+    assert response.status_code == 409
+    assert client.get(PATH, headers=AUTH).json() == {"sessions": [created.json()]}
+    assert source.is_file()
+
+    source.unlink()
+    assert client.request("DELETE", path, headers=MUTATION, json=cleanup).status_code == 204
+    assert client.get(PATH, headers=AUTH).json() == {"sessions": []}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"title": "Keep"},
+        {"pinned": True},
+        {"unread": True},
+        {"color": "green"},
+        {"archived": False},
+    ],
+)
+def test_archive_cleanup_cannot_remove_a_different_mark_at_the_same_revision(
+    tmp_path: Path, change: dict[str, object]
+) -> None:
+    app, _, _ = app_at(tmp_path)
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    path = f"{PATH}/{SID}"
+    created = client.patch(
+        path, headers=MUTATION, json={"expected_revision": 0, "patch": {"archived": True, **change}}
+    )
+    assert created.status_code == 200
+    revision = created.json()["revision"]
+    response = client.request(
+        "DELETE", path, headers=MUTATION, json={"expected_revision": revision, "archive_only": True}
+    )
+    assert response.status_code == 409
+    assert client.get(PATH, headers=AUTH).json() == {"sessions": [created.json()]}
+    assert (
+        client.request(
+            "DELETE", path, headers=MUTATION, json={"expected_revision": revision}
+        ).status_code
+        == 204
+    )
+
+
+@pytest.mark.parametrize("bad", [False, 1, None, "true"])
+def test_archive_cleanup_rejects_ambiguous_delete_requests(tmp_path: Path, bad: object) -> None:
+    app, _, _ = app_at(tmp_path)
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    response = client.request(
+        "DELETE",
+        f"{PATH}/{SID}",
+        headers=MUTATION,
+        json={"expected_revision": 0, "archive_only": bad},
+    )
+    assert response.status_code == 400
+
+
+def test_quiet_archive_clear_keeps_the_label_if_a_source_read_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = Path.lstat
+    unreadable: list[Path] = []
+
+    def unavailable(self: Path):
+        if self.name == f"{SID}.jsonl":
+            unreadable.append(self)
+            raise PermissionError("source unavailable")
+        return original(self)
+
+    monkeypatch.setattr(Path, "lstat", unavailable)
+    app, _, _ = app_at(tmp_path)
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    path = f"{PATH}/{SID}"
+    created = client.patch(
+        path, headers=MUTATION, json={"expected_revision": 0, "patch": {"archived": True}}
+    )
+    assert created.status_code == 200
+    response = client.request(
+        "DELETE", path, headers=MUTATION, json={"expected_revision": 1, "archive_only": True}
+    )
+    assert unreadable
+    assert response.status_code == 503
+    assert client.get(PATH, headers=AUTH).json() == {"sessions": [created.json()]}
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_a_missing_vault_file_cannot_clear_a_code_chats_archive_mark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, busy: bool
+) -> None:
+    home = tmp_path / "home"
+    catalog = Catalog(home, tmp_path / "vault")
+    monkeypatch.setattr("tests.conversations.test_draft_api.Catalog", lambda *_: catalog)
+    app, state, _ = app_at(tmp_path)
+    store = state.store
+    catalog.bind_roots(
+        SessionRoots(
+            store, Mock(spec=WorkspaceService), exists=catalog.exists, actor=lambda _: None
+        )
+    )
+    code = tmp_path / "code"
+    code.mkdir()
+    store.put_session_root(
+        {
+            "session_id": SID,
+            "workspace_id": "12345678-1234-4123-8123-123456789123",
+            "worktree_id": None,
+            "display_root": str(code),
+            "created_at": "2026-11-11T00:00:00.000Z",
+        }
+    )
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    path = f"{PATH}/{SID}"
+    created = client.patch(
+        path, headers=MUTATION, json={"expected_revision": 0, "patch": {"archived": True}}
+    )
+    assert created.status_code == 200
+    assert catalog.list_sessions().state == "ready"
+    source = project_dir(home, code) / f"{SID}.jsonl"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("{}\n", encoding="utf-8")
+    assert catalog.exists(SID)
+
+    def unavailable(*_args: object) -> None:
+        raise StateError("busy")
+
+    if busy:
+        monkeypatch.setattr(store, "get_session_root", unavailable)
+        monkeypatch.setattr(store, "session_root_paths", unavailable)
+    response = client.request(
+        "DELETE", path, headers=MUTATION, json={"expected_revision": 1, "archive_only": True}
+    )
+    assert response.status_code == (503 if busy else 409)
+    assert client.get(PATH, headers=AUTH).json() == {"sessions": [created.json()]}
+    assert source.is_file()
+
+
+def test_archive_cleanup_rechecks_long_folder_names_after_an_empty_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    folder = tmp_path / ("project-" * 18) / ("nested-" * 12)
+    catalog = Catalog(home, folder)
+    assert catalog.list_sessions().state == "ready"
+    assert not catalog.has_transcript_for_cleanup(SID)
+    # A compatible CLI may have started using a different hash after the listing.
+    _write_long(_cli_folder(home, folder, "zzzzzz"), SID, 1, folder)
+    assert [row.session_id for row in catalog.list_sessions().sessions] == [SID]
+    assert catalog.has_transcript_for_cleanup(SID)
+
+    original = os.scandir
+
+    def unreadable(path):
+        if str(path).endswith("projects"):
+            raise PermissionError("temporarily unavailable")
+        return original(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", unreadable)
+        with pytest.raises(PermissionError):
+            catalog.has_transcript_for_cleanup(SID)

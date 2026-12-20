@@ -48,6 +48,7 @@ export function SkillProposalInspector({
   const [loadFailed, setLoadFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   // Whether SkillProposalActions is mid-edit with a draft that differs from detail.text.
   const [dirty, setDirty] = useState(false);
@@ -117,13 +118,22 @@ export function SkillProposalInspector({
     });
   }
 
+  async function refreshAfterChange(id: string): Promise<void> {
+    onChanged();
+    try {
+      setDetail(await api.detail(id));
+    } catch {
+      trackDirty(false);
+      setRefreshFailed(true);
+    }
+  }
+
   function edit(text: string): void {
     if (!detail) return;
     const current = detail;
     run(async () => {
       await api.act(current.id, "edit", current.revision, text);
-      setDetail(await api.detail(current.id));
-      onChanged();
+      await refreshAfterChange(current.id);
     });
   }
 
@@ -132,8 +142,7 @@ export function SkillProposalInspector({
     const current = detail;
     run(async () => {
       await api.act(current.id, "reject", current.revision, undefined, reason ?? undefined);
-      setDetail(await api.detail(current.id));
-      onChanged();
+      await refreshAfterChange(current.id);
     });
   }
 
@@ -148,6 +157,7 @@ export function SkillProposalInspector({
   }
 
   const state = (detail ?? item).state;
+  const status = refreshFailed ? "Done. Couldn't refresh this view." : actionError;
   const enabled = !!detail && detail.origin.workspace_id === activeWorkspaceId;
 
   return (
@@ -262,23 +272,27 @@ export function SkillProposalInspector({
             <pre className="mono" style={{ maxHeight: "40vh", overflow: "auto" }}>
               {detail.diff_reason ? detail.text : detail.diff}
             </pre>
-            <p className="decision-inbox-note">
-              Not evaluated. Try it in a new chat to see it work before you approve.
-            </p>
-            <div className="decisions-batch">
-              <button
-                type="button"
-                className="btn alt sm"
-                onClick={() => {
-                  if (dirty && !window.confirm("Discard your unsaved changes to this skill?"))
-                    return;
-                  onHandoff(trialHandoffText(detail));
-                }}
-              >
-                Try in a new chat
-              </button>
-              <CopyButton getText={() => detail.text} label="Copy SKILL.md" />
-            </div>
+            {busy || refreshFailed ? null : (
+              <>
+                <p className="decision-inbox-note">
+                  Not evaluated. Try it in a new chat to see it work before you approve.
+                </p>
+                <div className="decisions-batch">
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    onClick={() => {
+                      if (dirty && !window.confirm("Discard your unsaved changes to this skill?"))
+                        return;
+                      onHandoff(trialHandoffText(detail));
+                    }}
+                  >
+                    Try in a new chat
+                  </button>
+                  <CopyButton getText={() => detail.text} label="Copy SKILL.md" />
+                </div>
+              </>
+            )}
           </div>
         ) : null}
         {detail ? (
@@ -286,23 +300,25 @@ export function SkillProposalInspector({
             {enabled ? null : (
               <p className="decision-inbox-note">Open this proposal's vault to act on it.</p>
             )}
-            {actionError ? (
+            {status ? (
               <p className="decision-inbox-note" role="status">
-                {actionError}
+                {status}
               </p>
             ) : null}
-            <SkillProposalActions
-              state={detail.state}
-              text={detail.text}
-              enabled={enabled}
-              busy={busy}
-              onApprove={approve}
-              onEdit={edit}
-              onReject={reject}
-              onWithdraw={withdraw}
-              onDirty={trackDirty}
-              leaveEditKey={leaveEditKey}
-            />
+            {refreshFailed ? null : (
+              <SkillProposalActions
+                state={detail.state}
+                text={detail.text}
+                enabled={enabled}
+                busy={busy}
+                onApprove={approve}
+                onEdit={edit}
+                onReject={reject}
+                onWithdraw={withdraw}
+                onDirty={trackDirty}
+                leaveEditKey={leaveEditKey}
+              />
+            )}
           </>
         ) : null}
       </div>

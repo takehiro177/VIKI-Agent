@@ -37,6 +37,7 @@ test("the Work shortcuts open the inbox and resolved notes, prioritizing edits a
       }}
     />,
   );
+  expect(screen.queryByText(/Folder counts unavailable/)).toBeNull();
   expect(screen.queryByText("No pending changes")).toBeNull();
   expect(screen.getAllByRole("listitem")).toHaveLength(3);
   expect(screen.getByText("Edited").closest("button")?.title).toBe("30-knowledge/Color.md");

@@ -74,12 +74,12 @@ export function useRunStops(
   const inFlightRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
       mountedRef.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   // A key that leaves `runningKeys` — its run ended, or its row left the groups — drops its phase
   // and its in-flight marker, so a `stop` that settles afterwards is ignored (see `send` below).

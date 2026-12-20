@@ -338,7 +338,7 @@ function botMemory(value: unknown): boolean {
       path.length >= 1 &&
       path.length <= 4096 &&
       !/\p{Cc}/u.test(path) &&
-      /^(\/|[A-Za-z]:[\\/])/.test(path) &&
+      (/^(\/|[A-Za-z]:[\\/])/.test(path) || /^\\\\(?![.?]\\)[^\\/]+\\[^\\/]+[\\/]/.test(path)) &&
       /[\\/]/.test(path.slice(-value.bot_id.length - 1, -value.bot_id.length)) &&
       path.endsWith(value.bot_id)
     );

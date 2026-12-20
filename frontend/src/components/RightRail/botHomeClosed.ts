@@ -69,7 +69,8 @@ export function useClosedBodies({
           continue; // this row has no verdict until a later pass; the others still read
         }
         const read = readCard(raw);
-        if (signal.aborted || read === null) return;
+        if (signal.aborted) return;
+        if (read === null) continue;
         cache.set(ref, { at, read });
         setShown({
           workspaceId,

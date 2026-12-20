@@ -14,9 +14,9 @@ from tests.messaging.test_bots import _bind_chat, _bot, _group_member, _id, _own
 from tests.messaging.test_bots import service as service
 from tests.messaging.test_bots_api import BEARER, WRITE, Rig
 from viki_agent.automation.routines import stamp
-from viki_agent.conversations.session_metadata import SessionMetadataService
+from viki_agent.conversations.session_metadata import SessionMetadataError, SessionMetadataService
 from viki_agent.messaging.bot_episodes import EpisodeStore
-from viki_agent.messaging.bot_threads import BotThreadService
+from viki_agent.messaging.bot_threads import MAX_THREADS, BotThreadService
 from viki_agent.messaging.bots import BotError, BotService
 
 AT = "2026-10-14T00:00:00.000Z"
@@ -38,6 +38,24 @@ def group(bot: dict[str, Any]) -> dict[str, Any]:
         ],
         "messages": [],
     }
+
+
+def test_each_vault_can_save_its_own_shared_threads_up_to_the_limit(service: BotService) -> None:
+    first, second = _bot(service), _bot(service)
+    full, empty = first["workspace_id"], second["workspace_id"]
+    assert full != empty
+    threads = BotThreadService(service.store, service.workspaces)
+    for _ in range(MAX_THREADS):
+        threads.save(full, _id(), 0, group(first))
+
+    with pytest.raises(BotError, match="capacity"):
+        threads.save(full, _id(), 0, group(first))
+    assert threads.list(empty)["threads"] == []
+    saved = threads.save(empty, _id(), 0, group(second))
+    assert threads.list(empty)["threads"] == [saved]
+    assert len(threads.list(full)["threads"]) == MAX_THREADS
+    with pytest.raises(BotError, match="capacity"):
+        threads.save(full, _id(), 0, group(first))
 
 
 @pytest.mark.parametrize("count", [7, 64])
@@ -248,6 +266,18 @@ def test_source_binding_is_exact_and_forget_drops_group_only(service: BotService
     changed["messages"][0]["command_id"] = _id()
     with pytest.raises(BotError, match="invalid_input"):
         groups.save(bot["workspace_id"], thread_id, 1, changed)
+    labels = SessionMetadataService(service.store, scope, transcript_exists=lambda _: False)
+    session_id = bot["chat_session_id"]
+    labels.patch(session_id, 0, {"archived": True})
+    # A missing transcript is not evidence of a missing profile chat.
+    with pytest.raises(SessionMetadataError, match="conflict"):
+        labels.delete(session_id, 1, archive_only=True)
+    assert labels.list()[0]["archived"]
+    assert groups.list(bot["workspace_id"])["threads"]
+    # Even a label-only store operation cannot cascade into the shared thread.
+    assert service.store.delete_session_metadata(scope, session_id, lambda _: None, label_only=True)
+    assert labels.list() == []
+    assert groups.list(bot["workspace_id"])["threads"]
     SessionMetadataService(service.store, "f" * 64).delete(bot["chat_session_id"], 0)
     assert groups.list(bot["workspace_id"])["threads"]
     SessionMetadataService(service.store, scope).delete(bot["chat_session_id"], 0)

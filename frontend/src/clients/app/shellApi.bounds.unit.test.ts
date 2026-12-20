@@ -7,13 +7,13 @@
  * send it.
  */
 import { afterEach, expect, test, vi } from "vitest";
-import { settingsFixture } from "../../testShell";
+import { capabilitiesFixture, importPreviewFixture, settingsFixture } from "../../testShell";
 import { createShellApi, ShellApiError } from "./shellApi";
 
 const TOKEN = "launch-token-9f2ad41c";
 
 function answer(body: unknown): Response {
-  return { ok: true, status: 200, json: async () => body } as unknown as Response;
+  return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
 }
 
 async function refusal(promise: Promise<unknown>): Promise<ShellApiError> {
@@ -83,4 +83,40 @@ test("settings() refuses a bound that is not a safe integer", async () => {
 test("settings() refuses bounds on an enum key", async () => {
   const spec = boundedSpec([1, 999], { kind: "enum", allowed: ["a", "b"] });
   expect((await refusal(apiFor(spec).settings())).code).toBe("invalid_response");
+});
+
+test.each([200, 409])(
+  "the shell stops reading a large response, including errors (%i)",
+  async (status) => {
+    const cancelled = vi.fn();
+    const data =
+      status === 200
+        ? capabilitiesFixture()
+        : { error: { code: "stale_revision", current: settingsFixture() } };
+    const padding = new Uint8Array(1024 * 1024).fill(32);
+    let chunks = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (chunks++ === 0) controller.enqueue(new TextEncoder().encode(JSON.stringify(data)));
+        else if (chunks <= 13) controller.enqueue(padding);
+        else controller.close();
+      },
+      cancel: cancelled,
+    });
+    const api = createShellApi(TOKEN, {
+      fetch: vi.fn(async () => new Response(stream, { status })),
+    });
+    await expect(api.capabilities()).rejects.toMatchObject({ code: "invalid_response" });
+    expect(cancelled).toHaveBeenCalledOnce();
+    expect(chunks).toBeLessThan(13);
+  },
+);
+
+test("import preview counts UTF-8 bytes including the exact limit", async () => {
+  const fetcher = vi.fn(async () => answer(importPreviewFixture()));
+  const api = createShellApi(TOKEN, { fetch: fetcher });
+  const full = `${"文".repeat(87_381)}x`;
+  await api.importPreview(full);
+  await expect(api.importPreview(`${full}x`)).rejects.toMatchObject({ code: "invalid_input" });
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });

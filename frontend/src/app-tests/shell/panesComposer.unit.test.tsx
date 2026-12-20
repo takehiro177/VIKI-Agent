@@ -7,6 +7,7 @@ import type { CommandReceipt, DurableApi } from "../../clients/conversations/dur
 import type { AssetsApi } from "../../clients/media/assetsApi";
 import * as MediaComposerModule from "../../components/Composer/MediaComposer";
 import * as ConversationModule from "../../components/Conversation/Conversation";
+import * as SessionListModule from "../../components/LeftRail/SessionList";
 import * as ShellModule from "../../components/Shell/Shell";
 import * as EditorModule from "../../state/editors";
 import type { VaultExcerptPart } from "../../state/excerptApi";
@@ -650,7 +651,7 @@ test("excerpts and a late refusal stay with their original editor after another 
   expect(socket.sent.filter((frame) => frame.type === "turn.send")).toHaveLength(0);
 });
 
-test("64 unresolved excerpt sends preserve the next draft, allow plain sends and release on a settled receipt", async () => {
+test("64 accepted excerpt sends allow another with an attachment, a plain send and a late refusal", async () => {
   // Keep App's composer and submission path; capacity seeding does not need the shell chrome.
   vi.spyOn(ShellModule, "Shell").mockImplementation(({ composer, banner, header }) => (
     <>
@@ -685,11 +686,12 @@ test("64 unresolved excerpt sends preserve the next draft, allow plain sends and
   });
   const service = fakeDurable();
   let settledCommand: string | undefined;
+  const saves = vi.fn(service.saveDraft);
   const durable: DurableApi = {
     ...service,
     saveDraft: async (key, revision, text, attachments, parts) => {
       const saved = {
-        ...(await service.saveDraft(key, revision, text)),
+        ...(await saves(key, revision, text, attachments, parts)),
         attachments: attachments ?? [],
         parts: parts ?? [],
       };
@@ -766,16 +768,17 @@ test("64 unresolved excerpt sends preserve the next draft, allow plain sends and
     source: "picker" as const,
   };
   act(() => current?.onAttachments([image]));
-  expect(await send("keep this draft", [EXCERPT])).toBe(false);
-  expect(prepare).not.toHaveBeenCalled();
-  expect(current?.value).toBe("keep this draft");
-  expect(current?.excerpts).toEqual([EXCERPT]);
-  expect(current?.attachments).toEqual([image]);
-  expect(screen.getByRole("alert").textContent).toContain("Check send history");
-  expect(service.submissions).toHaveLength(64);
+  expect(await send("send this draft", [EXCERPT])).toBe(true);
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(saves).toHaveBeenCalledWith(B, expect.any(Number), "send this draft", [image], [EXCERPT]);
+  expect(current?.value).toBe("");
+  expect(current?.excerpts).toEqual([]);
+  expect(current?.attachments).toEqual([]);
+  expect(service.submissions).toHaveLength(65);
   expect(await send("plain message", [])).toBe(true);
+  // The first page of Send history is ordered by command id. Choose a retained receipt on it.
   settledCommand = service.submissions
-    .slice(0, 64)
+    .slice(1, 65)
     .map((command) => command.command_id)
     .sort()[0];
   await act(async () =>
@@ -790,8 +793,92 @@ test("64 unresolved excerpt sends preserve the next draft, allow plain sends and
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  expect(current?.excerpts).toEqual([EXCERPT]);
   expect(await send("excerpt after settlement", [EXCERPT])).toBe(true);
-  expect(service.submissions).toHaveLength(66);
+  expect(service.submissions).toHaveLength(67);
+});
+
+test("64 excerpt sends still awaiting targets protect the next draft until a slot opens", async () => {
+  let open: (id: string) => void = () => {};
+  vi.spyOn(SessionListModule, "SessionList").mockImplementation(({ onOpen }) => {
+    open = onOpen;
+    return <div />;
+  });
+  vi.spyOn(ShellModule, "Shell").mockImplementation(({ leftRail, composer, banner }) => (
+    <>
+      {leftRail}
+      {banner}
+      {composer}
+    </>
+  ));
+  let current: MediaComposerModule.MediaComposerProps | undefined;
+  vi.spyOn(MediaComposerModule, "MediaComposer").mockImplementation((props) => {
+    current = props;
+    return <div />;
+  });
+  const service = fakeDurable();
+  sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(openTab(singlePane(), B)));
+  const { viki } = await mount({
+    durable: service,
+    shell: fakeShellApi({
+      settings: settingsFixture({ "onboarding.completed": true }),
+      workspaces: {
+        ...listingFixture([workspaceFixture()]),
+        active_id: FAKE_WORKSPACE_ID,
+        chat_only: false,
+      },
+    }),
+    excerpts: { excerpt: vi.fn() },
+  });
+  const hold = Promise.withResolvers<null>();
+  const prepare = vi.spyOn(viki.actions, "prepareTarget").mockReturnValue(hold.promise);
+  const pending: Promise<unknown>[] = [];
+  // Supply the submitted text at the composer boundary. Empty local editors can be evicted
+  // while their independent destination checks are still in flight.
+  for (let i = 0; i < 64; i++) {
+    const id = crypto.randomUUID();
+    await act(async () => open(id));
+    expect(current?.editorKey).toBe(id);
+    act(() => current?.onExcerptsChange?.([EXCERPT]));
+    act(() => {
+      pending.push(Promise.resolve(current?.onSend("hold this excerpt")));
+    });
+  }
+  expect(prepare).toHaveBeenCalledTimes(64);
+  await act(async () => open(B));
+  const image = {
+    asset_id: C,
+    media_type: "image/png" as const,
+    byte_size: 5,
+    width: 2,
+    height: 2,
+    name: "kept.png",
+    modified_at: null,
+    source: "picker" as const,
+  };
+  act(() => {
+    current?.onAttachments([image]);
+    current?.onExcerptsChange?.([EXCERPT]);
+    current?.onEdit?.("keep this draft", 15, 15);
+  });
+  await act(async () => {
+    expect(await current?.onSend("keep this draft")).toBe(false);
+  });
+  expect(prepare).toHaveBeenCalledTimes(64);
+  expect(current?.value).toBe("keep this draft");
+  expect(current?.excerpts).toEqual([EXCERPT]);
+  expect(current?.attachments).toEqual([image]);
+  expect(screen.getByRole("alert").textContent).toContain("Check send history");
+  expect(service.submissions).toHaveLength(0);
+  prepare.mockRestore();
+  await act(async () => {
+    hold.resolve(null);
+    await Promise.all(pending);
+  });
+  await act(async () => {
+    expect(await current?.onSend("keep this draft")).toBe(true);
+  });
+  expect(service.submissions).toHaveLength(1);
 });
 
 import { DictationContext } from "../../voice/dictationContext";

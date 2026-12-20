@@ -58,7 +58,12 @@ export function VaultWork({
         )}
       </div>
       <VaultTiles {...tiles} />
-      {counts === null && <p className="work-note">Folder counts unavailable.</p>}
+      {counts === null && (
+        <p className="work-note">
+          Folder counts unavailable. The vault may be very large or the disk slow. VIKI Agent tries
+          again on the next refresh.
+        </p>
+      )}
       {notes && (
         <div className="vault-work-chat">
           <h4>Notes in this chat</h4>

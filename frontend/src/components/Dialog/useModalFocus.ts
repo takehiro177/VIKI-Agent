@@ -3,7 +3,13 @@ import { type RefObject, useLayoutEffect, useRef } from "react";
 const FOCUSABLE =
   'a[href], area[href], button, input, select, textarea, details > summary, [contenteditable="true"], [tabindex]';
 
-const modalStack: symbol[] = [];
+interface Modal {
+  panel: HTMLElement;
+  opener: HTMLElement | null;
+  focusFirst: () => void;
+}
+
+const modalStack: Modal[] = [];
 const backgroundInert = new WeakMap<Element, { owners: number; original: string | null }>();
 
 export interface ModalFocusOptions {
@@ -61,23 +67,33 @@ export function useModalFocus({
     if (!active || !dialog) return;
     const panel: HTMLElement = dialog;
 
-    const id = Symbol("modal");
     const opener =
       document.activeElement instanceof HTMLElement && document.activeElement !== document.body
         ? document.activeElement
         : null;
     const inerted = new Set<Element>();
-    const isTop = () => modalStack[modalStack.length - 1] === id;
-    modalStack.push(id);
+    const modal = { panel, opener, focusFirst };
+    const isTop = () => modalStack.at(-1) === modal;
+    // React runs child layout effects first when an inspector opens with Approvals.
+    // Keep that child on top and remember what opened the pair.
+    const childIndex = modalStack.findIndex((other) => panel.contains(other.panel));
+    const child = modalStack[childIndex];
+    if (child) {
+      modal.opener = child.opener;
+      modalStack.splice(childIndex, 0, modal);
+    } else modalStack.push(modal);
 
     // A dialog may be nested inside the app shell or next to it (SearchPalette).
     // Inert the siblings at each ancestor, preserving any pre-existing inert attribute.
     function inertBackground(): void {
+      // A newer dialog can mount beside this one, inside its own backdrop.
+      const above = modalStack.slice(modalStack.indexOf(modal) + 1);
       let branch: Element | null = panel;
       while (branch?.parentElement) {
         const parent: HTMLElement = branch.parentElement;
         for (const sibling of parent.children) {
           if (sibling === branch || inerted.has(sibling)) continue;
+          if (above.some((other) => sibling.contains(other.panel))) continue;
           inerted.add(sibling);
           // Nested dialogs can release in either order. Keep the first owner's original value
           // until the final dialog releases this background branch.
@@ -152,14 +168,14 @@ export function useModalFocus({
 
     document.addEventListener("focusin", onFocusIn, true);
     window.addEventListener("keydown", onKeyDown, true);
-    focusFirst();
+    if (isTop()) focusFirst();
 
     return () => {
       observer.disconnect();
       document.removeEventListener("focusin", onFocusIn, true);
       window.removeEventListener("keydown", onKeyDown, true);
       const wasTop = isTop();
-      const index = modalStack.indexOf(id);
+      const index = modalStack.indexOf(modal);
       if (index >= 0) modalStack.splice(index, 1);
       for (const element of inerted) {
         const state = backgroundInert.get(element);
@@ -171,7 +187,12 @@ export function useModalFocus({
         backgroundInert.delete(element);
       }
       if (!wasTop) return;
-      const target = opener?.isConnected ? opener : restoreRef.current?.();
+      const target = modal.opener?.isConnected ? modal.opener : restoreRef.current?.();
+      const next = modalStack.at(-1);
+      if (next && !next.panel.contains(target ?? null)) {
+        next.focusFirst();
+        return;
+      }
       // preventScroll, the same reason focusFirst above gives it: a background element's own
       // geometry can still be mid-transition (or, for a bar past its own local width under zoom,
       // genuinely overflowing) when a dialog closes, and a plain focus() would scroll the nearest

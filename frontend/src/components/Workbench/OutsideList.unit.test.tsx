@@ -272,7 +272,11 @@ test("Remove asks once with the counts and cancelling sends nothing", async () =
   await click("Remove 4");
   const card = within(dialog());
   expect(dialog().getAttribute("aria-label")).toBe("Remove 4 worktrees?");
-  expect(card.getByText(/1 proven merged: folders and local branches are deleted\./)).toBeTruthy();
+  expect(
+    card.getByText(
+      /1 proven merged: folders are removed and VIKI Agent tries to delete the local branches\./,
+    ),
+  ).toBeTruthy();
   expect(card.getByText(/2 not proven merged: archived for 30 days, branches stay\./)).toBeTruthy();
   expect(card.getByText(/1 gone: Git forgets them\./)).toBeTruthy();
   expect(card.getByText(/1 locked: kept\./)).toBeTruthy();
@@ -333,7 +337,11 @@ test("the confirm counts proven merged, not proven merged, open pull request, go
   for (const r of [proven, unproven, open, missing, lock]) fireEvent.click(box(r.path));
   await click("Remove 4");
   const card = within(dialog());
-  expect(card.getByText(/1 proven merged: folders and local branches are deleted\./)).toBeTruthy();
+  expect(
+    card.getByText(
+      /1 proven merged: folders are removed and VIKI Agent tries to delete the local branches\./,
+    ),
+  ).toBeTruthy();
   expect(card.getByText(/1 not proven merged: archived for 30 days, branches stay\./)).toBeTruthy();
   expect(card.getByText(/1 with an open pull request: kept\./)).toBeTruthy();
   expect(card.getByText(/1 gone: Git forgets them\./)).toBeTruthy();

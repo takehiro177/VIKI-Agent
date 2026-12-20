@@ -625,3 +625,26 @@ test("continuations opt in on the command request and keep the existing receipt"
   expect(send.mock.calls[0]?.[0]).toBe("/api/v2/commands?continue=1");
   expect(send.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ ...input, continuation }));
 });
+
+test.each([200, 409])("history has a response limit even for a conflict (%i)", async (status) => {
+  const value =
+    status === 200
+      ? { commands: [], next_after: null }
+      : { error: { code: "conflict", current_revision: 2 } };
+  const fetcher = fakeFetch(
+    async () => new Response(JSON.stringify(value) + " ".repeat(2 << 20), { status }),
+  );
+  const api = createDurableApi("test", { fetch: fetcher as typeof fetch });
+  await expect(api.listCommands()).rejects.toMatchObject({ code: "invalid_response" });
+});
+
+test("a large escaped draft still fits while an oversized answer is dropped", async () => {
+  const text = "\u0001".repeat(1 << 20);
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(json({ ...draft, text }))
+    .mockResolvedValueOnce(new Response(JSON.stringify(draft) + " ".repeat(8 << 20)));
+  const api = createDurableApi("test", { fetch: fetcher });
+  expect((await api.getDraft(SESSION)).text).toBe(text);
+  await expect(api.getDraft(SESSION)).rejects.toMatchObject({ code: "invalid_response" });
+});

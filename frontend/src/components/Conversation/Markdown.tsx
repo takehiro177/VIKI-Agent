@@ -30,8 +30,8 @@
  *   so it needs no filtering here.
  * - Links: the scheme is read from the untouched href (urlTransform is the identity function,
  *   so no sanitizer rewrites it first) before anything else happens to it. Only http:, https:
- *   and mailto: become an anchor; every other scheme — javascript:, data:, vscode:, file: —
- *   renders as text with the URL still visible, so the user sees what the model wrote. A safe
+ *   and mailto: can become anchors. Fragment links show their label alone. Other refused links
+ *   render as text with the URL still visible, so the user sees what the model wrote. A safe
  *   anchor's click is handled here: preventDefault, then onOpenUrl, so the page never navigates;
  *   it carries rel="noreferrer noopener". When `onOpenNoteLink` is given, an href starting with
  *   `NOTE_LINK_PREFIX` renders as a button instead of an anchor, calling it with the decoded
@@ -73,6 +73,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import { t } from "../../i18n/t";
 import "./Conversation.css";
 import { CopyButton } from "./Copy";
+import { linkTarget, looksLikeAddress, plainText } from "./linkTarget";
 import {
   type MarkdownParser,
   MarkdownParserContext,
@@ -175,27 +176,6 @@ export interface MarkdownProps {
   onDraftMarkdown?: ((content: string) => void) | undefined;
 }
 
-/** The literal prefixes server.py's `_valid_open_url` accepts, in the same order and the same
- * form. Not a set of schemes: "http:" alone passed a scheme test while the server needs
- * "http://", so `[x](http:evil)` drew a link that open.url then dropped — a click that does
- * nothing at all, which is the one failure the user cannot diagnose. */
-const SAFE_PREFIXES = ["http://", "https://", "mailto:"];
-
-/** Whitespace or a control character anywhere in the href. The server's open.url refuses such a
- * URL outright, and the two checks must agree: a link drawn here that open.url then drops is the
- * one failure the user cannot diagnose — they click, and nothing happens at all. Where they
- * could differ, the stricter side wins, which is why this lives here rather than the server
- * being loosened to match. `schemeOf` trims before matching, so without this a href with a
- * trailing newline would pass here and be dropped there. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: refusing them is the point
-const UNSAFE_URL_CHARS = /[\s\x00-\x1f\x7f-\x9f]/;
-
-function isSafeUrl(url: string): boolean {
-  if (UNSAFE_URL_CHARS.test(url)) return false;
-  const lower = url.toLowerCase();
-  return SAFE_PREFIXES.some((prefix) => lower.startsWith(prefix));
-}
-
 /** Scheme `wikilinks.ts` uses for a `[[wikilink]]` href that resolves to a note, so the `a`
  * component below can render it as a button that opens the note instead of a dead anchor. */
 export const NOTE_LINK_PREFIX = "viki-note:";
@@ -257,7 +237,7 @@ function markdownComponents(
   onDraftMarkdown?: (content: string) => void,
 ): Components {
   return {
-    a({ href, children }) {
+    a({ href = "", children }) {
       if (onOpenNoteLink && href?.startsWith(NOTE_LINK_PREFIX)) {
         const target = decodeNoteTarget(href);
         if (target) {
@@ -268,10 +248,13 @@ function markdownComponents(
           );
         }
       }
-      if (href && isSafeUrl(href)) {
-        return (
+      if (href.startsWith("#")) return <>{children}</>;
+      const target = linkTarget(href);
+      if (target && !target.refused) {
+        const link = (
           <a
             href={href}
+            title={target.href.length > 200 ? `${target.href.slice(0, 199)}…` : target.href}
             rel="noreferrer noopener"
             onClick={(event) => {
               event.preventDefault();
@@ -291,6 +274,18 @@ function markdownComponents(
           >
             {children}
           </a>
+        );
+        if (!target.host) return link;
+        const label = plainText(children);
+        if (label !== null) {
+          const host = looksLikeAddress(label);
+          if (!host || host === target.host) return link;
+        }
+        return (
+          <>
+            {link}
+            <span className="md-link-dest lbl"> ({target.host})</span>
+          </>
         );
       }
       return (

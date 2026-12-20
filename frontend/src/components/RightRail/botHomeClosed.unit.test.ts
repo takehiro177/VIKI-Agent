@@ -172,12 +172,10 @@ describe("useClosedBodies", () => {
     expect(note.mock.calls[2]?.[1]).toBe("kanban/a.md");
   });
 
-  test("a body that cannot be parsed stops the pass", async () => {
+  test("each unreadable body is skipped without recording a verdict", async () => {
     const note = vi.fn<Note>().mockResolvedValue({ note: {} } as Awaited<ReturnType<Note>>);
     const { result } = renderHook(() => useClosedBodies(input(note)));
-    await waitFor(() => expect(note).toHaveBeenCalledTimes(1));
-    await act(async () => {});
-    expect(note).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(note).toHaveBeenCalledTimes(2));
     expect(result.current.size).toBe(0);
   });
 
@@ -193,4 +191,18 @@ describe("useClosedBodies", () => {
     rerender(input(note, { refs: ["kanban/a.md"], modified: new Map([["kanban/a.md", 101]]) }));
     await waitFor(() => expect(result.current.get("kanban/a.md")?.body.verdict).toBe("PASS"));
   });
+});
+
+test("an unreadable closed card does not hide later verdicts", async () => {
+  const note = vi.fn<Note>(
+    async (_id, ref) =>
+      (ref === "kanban/bad.md" ? { note: null } : noteOf("PASS")) as Awaited<ReturnType<Note>>,
+  );
+  const refs = ["kanban/bad.md", "kanban/good.md"];
+  const modified = new Map(refs.map((ref, index) => [ref, index + 1]));
+  const { result } = renderHook(() =>
+    useClosedBodies({ api: { note }, workspaceId: "w1", refs, modified, active: true }),
+  );
+  await act(async () => {});
+  expect(result.current.get("kanban/good.md")?.body.verdict).toBe("PASS");
 });

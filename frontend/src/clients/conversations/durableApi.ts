@@ -5,6 +5,13 @@ import type { ChatContinuation } from "../../state/chatHandoff";
 import type { VaultExcerptPart } from "../../state/excerptApi";
 import { type Attachment, parseAttachments } from "../../turnInput";
 
+import { boundedJson } from "../boundedResponse";
+
+// Draft and command pages contain at most 100 summaries (drafts.MAX_PAGE_SIZE).
+// Only single drafts and submissions carry up to 1 MiB of text. A JSON escape can
+// take six bytes per input byte, plus attachments, excerpt details and framing.
+const RESPONSE_BYTES = 2 << 20;
+const TEXT_RESPONSE_BYTES = 8 << 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -459,7 +466,7 @@ const SERVER_CODES: Record<number, ReadonlySet<string>> = {
 
 async function responseError(response: Response): Promise<DurableApiError> {
   try {
-    const error = object((await response.json()).error);
+    const error = object(object(await boundedJson(response, RESPONSE_BYTES)).error);
     const code =
       typeof error.code === "string" && SERVER_CODES[response.status]?.has(error.code)
         ? error.code
@@ -469,7 +476,8 @@ async function responseError(response: Response): Promise<DurableApiError> {
         ? error.current_revision
         : undefined;
     return new DurableApiError(response.status, code, currentRevision);
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "response_too_large") invalidResponse();
     return new DurableApiError(response.status, "http_error");
   }
 }
@@ -483,6 +491,7 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
     path: string,
     method: "GET" | "PUT" | "POST",
     body?: string,
+    maxBytes = RESPONSE_BYTES,
   ): Promise<unknown> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -511,7 +520,7 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
       if (response.status !== 200 && !(method === "POST" && response.status === 202))
         invalidResponse();
       try {
-        return (await response.json()) as unknown;
+        return await boundedJson(response, maxBytes);
       } catch {
         return invalidResponse();
       }
@@ -546,7 +555,10 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
     });
     if (encoder.encode(body).byteLength > MAX_DRAFT_BODY_BYTES)
       throw new DurableApiError(0, "too_large");
-    const draft = parseDraft(await request(`/api/v2/drafts/${key}`, "PUT", body), key);
+    const draft = parseDraft(
+      await request(`/api/v2/drafts/${key}`, "PUT", body, TEXT_RESPONSE_BYTES),
+      key,
+    );
     if (
       draft.text !== text ||
       JSON.stringify(draft.attachments ?? []) !== JSON.stringify(attachments ?? []) ||
@@ -561,7 +573,10 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
   return {
     async getDraft(key) {
       if (!draftKey(key)) invalidInput();
-      return parseDraft(await request(`/api/v2/drafts/${key}`, "GET"), key);
+      return parseDraft(
+        await request(`/api/v2/drafts/${key}`, "GET", undefined, TEXT_RESPONSE_BYTES),
+        key,
+      );
     },
     async listDrafts(options) {
       const row = object(await request(pagePath("/api/v2/drafts", options, draftKey), "GET"));
@@ -671,7 +686,14 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
     },
     async getSubmission(commandId) {
       if (!uuid(commandId)) invalidInput();
-      const row = object(await request(`/api/v2/commands/${commandId}/submission`, "GET"));
+      const row = object(
+        await request(
+          `/api/v2/commands/${commandId}/submission`,
+          "GET",
+          undefined,
+          TEXT_RESPONSE_BYTES,
+        ),
+      );
       const receipt = parseReceipt(row, commandId, true);
       if (typeof row.text !== "string" || encoder.encode(row.text).byteLength !== receipt.bytes)
         invalidResponse();

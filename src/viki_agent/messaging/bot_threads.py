@@ -230,10 +230,10 @@ class BotThreadService:
             else:
                 if expected_revision != 0:
                     raise BotError("not_found")
-                if (
-                    connection.execute("SELECT count(*) FROM bot_threads").fetchone()[0]
-                    >= MAX_THREADS
-                ):
+                count = connection.execute(
+                    "SELECT count(*) FROM bot_threads WHERE workspace_id=?", (workspace_id,)
+                ).fetchone()[0]
+                if count >= MAX_THREADS:
                     raise BotError("capacity")
                 connection.execute(
                     "INSERT INTO bot_threads VALUES (?,?,?,?,?,?,?,?)",

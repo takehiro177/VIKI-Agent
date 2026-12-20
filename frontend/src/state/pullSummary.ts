@@ -1,6 +1,6 @@
 import type { PullJson } from "../clients/code/pullsApi";
 import { t } from "../i18n/t";
-import { FAILED } from "./pullFacts";
+import { FAILED, PENDING } from "./pullFacts";
 
 export interface PullSummary {
   /** "Open", "Draft" or "Merged", then " · " and the review decision when GitHub gave one. */
@@ -28,9 +28,7 @@ export function pullSummary(pull: PullJson): PullSummary {
     else if (check.conclusion !== null && FAILED.has(check.conclusion))
       failedNames.push(check.name);
     else if (
-      check.conclusion === "PENDING" ||
-      check.conclusion === "EXPECTED" ||
-      (check.conclusion === null && check.status !== "COMPLETED")
+      check.conclusion === null ? check.status !== "COMPLETED" : PENDING.has(check.conclusion)
     )
       running += 1;
   }

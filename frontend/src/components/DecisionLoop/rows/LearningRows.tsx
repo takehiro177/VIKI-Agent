@@ -247,12 +247,19 @@ export function LearningRow({
       open={open}
       onToggle={toggle}
       control={
-        <Switch
-          checked={readLearningSetting(values)}
-          labelledBy="learning-heading"
-          disabled={disabled}
-          onChange={(next) => void savePatch({ "decision.learning": next })}
-        />
+        <>
+          <Switch
+            checked={readLearningSetting(values)}
+            labelledBy="learning-heading"
+            disabled={disabled}
+            onChange={(next) => void savePatch({ "decision.learning": next })}
+          />
+          {error !== null ? (
+            <p role="alert" className="dloop-error">
+              {error}
+            </p>
+          ) : null}
+        </>
       }
     >
       <p>
@@ -371,11 +378,6 @@ export function LearningRow({
           Reset what VIKI learned
         </button>
       )}
-      {error !== null ? (
-        <p role="alert" className="dloop-error">
-          {error}
-        </p>
-      ) : null}
     </DecisionRow>
   );
 }

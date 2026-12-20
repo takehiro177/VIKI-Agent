@@ -82,6 +82,7 @@ export function SkillProposalActions({
             className="mono"
             rows={18}
             spellCheck={false}
+            readOnly={busy}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
           />

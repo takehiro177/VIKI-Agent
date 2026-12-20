@@ -132,3 +132,12 @@ test("remove throws a revision conflict on 409", async () => {
     currentRevision: 5,
   });
 });
+
+test("automatic archive cleanup asks the server to recheck the source", async () => {
+  const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    expect(JSON.parse(String(init?.body))).toEqual({ expected_revision: 2, archive_only: true });
+    return new Response(null, { status: 204 });
+  });
+  const api = createSessionMetadataApi("token", { fetch: fetchImpl });
+  expect(await api.remove(id, 2, undefined, "archive-only")).toBe(true);
+});

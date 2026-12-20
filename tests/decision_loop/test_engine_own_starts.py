@@ -4,8 +4,7 @@ still asked the model about later items, starts no mission, no saved check and n
 deferred one is not remembered as tried. And an inbox capture dated at the calendar's edge stops no
 cycle's detection.
 
-The rig is a copy of `test_engine.py`'s, which another branch rewrites, so nothing is imported
-from it."""
+The saved plan test uses the saved actions rig to follow the same item into the next day."""
 
 from __future__ import annotations
 
@@ -14,10 +13,11 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
+from tests.decision_loop import test_engine_saved as saved
 from tests.decision_loop.fakes import (
     WALL,
     FakeCheckHost,
@@ -41,6 +41,8 @@ from viki_agent.decision_loop.contracts import (
     CheckLook,
     ChoiceAnswer,
     DecisionSettings,
+    ItemRecord,
+    MissionRecord,
     ModelReply,
     ModelRequest,
     NoulAnswer,
@@ -53,7 +55,7 @@ from viki_agent.decision_loop.contracts import (
 from viki_agent.decision_loop.detectors import Observation, detect, gather
 from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.decision_loop.key_store import DecisionKeyStore
-from viki_agent.decision_loop.missions import MissionService
+from viki_agent.decision_loop.missions import MissionError, MissionService
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.state import AppState, Prefs
@@ -277,6 +279,54 @@ async def test_an_item_closed_mid_cycle_gets_no_chat_from_that_cycle(rig: Rig, h
     assert after is not None and after.state == ("open" if how == "later" else "dismissed")
     assert key_of("Task a") not in [mission.item_key for mission in rig.missions.running()]
     assert (SCOPE, key_of("Task a")) not in rig.engine._attempts
+
+
+saved_rig = saved.rig
+install = saved.install
+
+
+async def test_a_saved_plan_refused_at_the_daily_limit_starts_the_next_day(
+    saved_rig: saved.SavedRig, install: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = saved.plan()
+    install(record)
+    saved_rig.values["decision.limit.drafts"] = 1
+    saved_rig.saved_first = True  # the plan wins the overlap with the built-in Chat failed
+    saved_rig.failed((1, 2 * 24 * 60))  # old enough to keep the same wait wording tomorrow
+    start = saved_rig.missions.start
+    asked: list[tuple[str, str | None]] = []
+    refused: list[str] = []
+
+    async def counted(scope: str, item: ItemRecord, work: str, **options: Any) -> MissionRecord:
+        asked.append((item.item_key, item.state_hash))
+        if len(asked) == 1:
+            # The owner uses the last place just after the cycle counted today's drafts.
+            at = stamp(saved_rig.clock.wall())
+            owner = saved.chat_id(900), SCOPE, saved.chat_id(901)
+            with saved_rig.state._connection(write=True) as connection:
+                connection.execute(
+                    "INSERT INTO decision_missions (mission_id,scope,session_id,item_key,work,"
+                    "state,reason,body,created_at,updated_at,deadline_at,finished_at) "
+                    "VALUES (?,?,?,?,'prepare','done','',?,?,?,?,?)",
+                    (*owner, "ab" * 32, b"xx", at, at, at, at),
+                )
+        try:
+            return await start(scope, item, work, **options)
+        except MissionError as error:
+            refused.append(error.code)
+            raise
+
+    monkeypatch.setattr(saved_rig.missions, "start", counted)
+    await saved_rig.recheck()
+    (row,) = saved.items_of(saved_rig, record.name)
+    assert row["state"] == "open" and refused == ["limit"]
+    assert saved.started(saved_rig, record.name) == []
+
+    saved_rig.clock.advance(24 * saved.HOUR)
+    await saved_rig.recheck()
+    assert asked == [(row["item_key"], row["state_hash"])] * 2
+    (mission,) = saved.started(saved_rig, record.name)
+    assert mission.item_key == row["item_key"]
 
 
 # ---- saved checks ----------------------------------------------------------------------------

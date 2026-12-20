@@ -67,9 +67,10 @@ function reasonText(reason: InventoryReason | undefined): string {
 }
 
 // One line of fixed copy per refusal a switch or Retry can get. A code outside this
-// map (unauthorized, forbidden_origin, invalid_input, overloaded, not_found, cancelled,
+// map (unauthorized, forbidden_origin, invalid_input, overloaded, cancelled,
 // invalid_response, unavailable) falls back to the generic line below.
 const MUTATION_ERROR_TEXT: Partial<Record<McpServersErrorCode, string>> = {
+  not_found: "Claude Code is not running for this chat.",
   not_running: "Claude Code is not running for this chat.",
   busy: "Available when this reply finishes.",
   unknown_server: "This chat's Claude Code does not list that server.",

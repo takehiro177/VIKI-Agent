@@ -149,3 +149,18 @@ test("without an integration read the rows are the uncommitted entries; a cut in
   expect(branchRows(review({ pathsTruncated: true })).cut).toBe(true);
   expect(branchRows(review({ truncated: true })).cut).toBe(true);
 });
+
+test("a committed deletion followed by a local recreation modifies the base file", () => {
+  const out = branchRows(
+    review({
+      paths: [{ path: "a.txt", change: "deleted", kind: "text", added: 0, deleted: 3 }],
+      entries: [
+        { path: "a.txt", change: "added", kind: "text", digest: "d", added: 4, deleted: 0 },
+      ],
+    }),
+  );
+  expect(out.rows).toMatchObject([
+    { path: "a.txt", letter: "M", uncommitted: true, added: 4, deleted: 3 },
+  ]);
+  expect([out.files, out.added, out.deleted]).toEqual([1, 4, 3]);
+});

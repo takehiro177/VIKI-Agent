@@ -1,7 +1,8 @@
+import { act, renderHook } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { sessionRow } from "../accept/m3b/fakes";
 import type { SessionRootJson } from "../clients/code/rootsApi";
-import { continuationPlace, sessionAgent } from "./chatAgents";
+import { continuationPlace, sessionAgent, useAgentDrafts } from "./chatAgents";
 import type { RootsSnapshot } from "./sessionRoots";
 import { emptyView } from "./view";
 
@@ -42,4 +43,24 @@ test("the server resolves shared projects without changing the primary folder", 
     const roots = { ...ROOTS, roots: new Map([[SESSION, root]]) };
     expect(continuationPlace(view, roots, true)).toEqual({ kind: "project", root });
   }
+});
+
+test("changing a draft's agent keeps the Codex model and effort until the draft is forgotten", () => {
+  const { result, unmount } = renderHook(() =>
+    useAgentDrafts("claude", { "chat.codex_model": "default" }),
+  );
+  act(() => {
+    result.current.choose("one", "codex");
+    result.current.model("one", "custom", ["high"]);
+    result.current.effort("one", "high");
+  });
+  act(() => result.current.choose("one", "claude"));
+  expect(result.current.agent("one")).toBe("claude");
+  expect(result.current.codexPick("two")).toEqual({ model: "default" });
+  act(() => result.current.choose("one", "codex"));
+  expect(result.current.codexPick("one")).toEqual({ model: "custom", effort: "high" });
+  act(() => result.current.forget("one"));
+  expect(result.current.codexPick("one")).toEqual({ model: "default" });
+  expect(result.current.agent("one")).toBe("claude");
+  unmount();
 });

@@ -287,13 +287,16 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
     );
   }
 
-  /** The least recently used record that holds nothing, never the selected one. `records` keeps
-   * its least recently used key first: `entry` moves a key to the end each time it is used. */
+  /** Prefer the oldest empty editor. If all idle editors have receipts, the oldest
+   * one can go too. Send history keeps the receipt and `quiet` excludes unfinished work. */
   function idleKey(): string | undefined {
+    let withReceipt: string | undefined;
     for (const [key, record] of records) {
-      if (key !== snapshot.selectedKey && !record.lastReceipt && quiet(record)) return key;
+      if (key === snapshot.selectedKey || !quiet(record)) continue;
+      if (!record.lastReceipt) return key;
+      withReceipt ??= key;
     }
-    return undefined;
+    return withReceipt;
   }
 
   /** Forgets a record and its snapshot entry; the caller publishes. */

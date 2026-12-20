@@ -42,14 +42,14 @@ export function applyHandoffText(detail: SkillProposalDetail): string {
       "Apply an approved skill proposal through your /retro flow. I approved it in VIKI Agent's Approvals.",
       targetLine,
       `Evidence: ${triggerWords}; chats ${sessions}.`,
-      "Record it as approved in today's retro report, write the file with exactly the content below, and commit it on its own (viki(retro): …).",
+      "Record it as approved in today's retro report, write the file with exactly the content below, ending with one line break, and commit it on its own (viki(retro): …).",
       "",
       block,
     ].join("\n");
   } else {
     const createLine = isNew
-      ? `Create .claude/skills/${detail.name}/SKILL.md in this vault with exactly the content below. Its sha256 should start with ${r12} afterwards. Change nothing else.`
-      : `Create .claude/skills/${detail.name}/SKILL.md in this vault with exactly the content below, replacing the version whose sha256 starts with ${b12}. Its sha256 should start with ${r12} afterwards. Change nothing else.`;
+      ? `Create .claude/skills/${detail.name}/SKILL.md in this vault with exactly the content below, ending with one line break. Its sha256 should start with ${r12} afterwards. Change nothing else.`
+      : `Create .claude/skills/${detail.name}/SKILL.md in this vault with exactly the content below, ending with one line break, replacing the version whose sha256 starts with ${b12}. Its sha256 should start with ${r12} afterwards. Change nothing else.`;
 
     return [
       createLine,

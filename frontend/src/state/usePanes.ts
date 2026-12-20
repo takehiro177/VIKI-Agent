@@ -207,7 +207,12 @@ export function usePanes(options: UsePanesOptions): UsePanesResult {
   // dirty set and gets its own debounce). A stale-revision conflict gets one retry, after a
   // `refresh()`, under the same condition; any other failure leaves dirty set.
   // `save`/`refresh`/`settings` come from the refs above, read when the timer fires, so a caller
-  // that recreates them every render does not reset the debounce.
+  // that recreates them every render does not reset the debounce. Hiding the page starts
+  // the same save early. A closing window may not live long enough for it to finish, so we
+  // still keep the pending marker until the server confirms the change.
+  // While a previous save is outstanding, the setting can still show the old layout. An
+  // undo that matches it must be queued behind that save or the earlier change will win.
+  const savesInFlight = useRef(0);
   const hasSave = save !== null;
   useEffect(() => {
     if (!primary || !enabled || !hasSave || !dirtyRef.current) return;
@@ -216,33 +221,58 @@ export function usePanes(options: UsePanesOptions): UsePanesResult {
       dirtyRef.current = false;
       if (primary) removeStorage(PANES_PENDING_KEY);
     }
-    const timer = setTimeout(() => {
+    function cancel(): void {
+      clearTimeout(timer);
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+    function onVisibilityChange(): void {
+      if (document.visibilityState === "hidden") flush();
+    }
+    function flush(): void {
+      // Whichever fires first consumes this debounce, including while the save is in flight.
+      cancel();
+      if (layoutRef.current !== target || !dirtyRef.current) return;
       const runSave = saveRef.current;
       if (!runSave) return;
       const settingLayout = parseLayout(settingsRef.current?.effective[LAYOUT_SETTING]);
-      if (settingLayout && structureOf(target) === structureOf(settingLayout)) {
+      if (
+        savesInFlight.current === 0 &&
+        settingLayout &&
+        structureOf(target) === structureOf(settingLayout)
+      ) {
         clearDirty();
         return;
       }
       const text = serializeLayout(target, { terminals: false });
-      runSave(text)
-        .then(() => {
-          if (layoutRef.current === target) clearDirty();
-        })
-        .catch((error: unknown) => {
+      void persist(runSave, text);
+    }
+    async function persist(
+      runSave: NonNullable<UsePanesOptions["save"]>,
+      text: string,
+    ): Promise<void> {
+      savesInFlight.current += 1;
+      try {
+        try {
+          await runSave(text);
+        } catch (error) {
           if (!(error instanceof ShellApiError) || error.code !== "stale_revision") return;
-          refreshRef.current().then(() => {
-            if (layoutRef.current !== target) return;
-            saveRef
-              .current?.(text)
-              .then(() => {
-                if (layoutRef.current === target) clearDirty();
-              })
-              .catch(() => {});
-          });
-        });
-    }, debounceMs);
-    return () => clearTimeout(timer);
+          if (layoutRef.current !== target) return;
+          await refreshRef.current();
+          if (layoutRef.current !== target || !saveRef.current) return;
+          await saveRef.current(text);
+        }
+        if (layoutRef.current === target) clearDirty();
+      } catch {
+        // A failed refresh or retry leaves the pending marker for the next save.
+      } finally {
+        savesInFlight.current -= 1;
+      }
+    }
+    const timer = setTimeout(flush, debounceMs);
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return cancel;
   }, [primary, enabled, hasSave, layout, debounceMs]);
 
   return { layout, update, primary, restored };

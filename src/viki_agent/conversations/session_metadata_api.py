@@ -27,7 +27,8 @@ def session_metadata_routes(
     workers: set[asyncio.Task[Any]],
     copies_released: Callable[[], None] | None = None,
 ) -> list[Route]:
-    """`copies_released` runs on the loop after every committed delete, label row or not:
+    """`copies_released` runs after an explicit removal, even without a label row.
+    Automatic cleanup can only clear an archive label. For an explicit removal,
     the delete releases the chat's and its Bot threads' code copies in its own transaction
     (`SessionStore.delete_session_metadata`), and they are settled outside it."""
     capacity = anyio.CapacityLimiter(4)
@@ -52,12 +53,22 @@ def session_metadata_routes(
         except ValueError, RecursionError:
             raise SessionMetadataError("invalid_input") from None
         if request.method == "DELETE":
-            if not isinstance(raw, dict) or set(raw) != {"expected_revision"}:
+            if not isinstance(raw, dict) or set(raw) not in (
+                {"expected_revision"},
+                {"expected_revision", "archive_only"},
+            ):
+                raise SessionMetadataError("invalid_input")
+            archive_only = "archive_only" in raw
+            if archive_only and raw["archive_only"] is not True:
                 raise SessionMetadataError("invalid_input")
             deleted = await run_sync(
-                lambda: service.delete(request.path_params["session_id"], raw["expected_revision"])
+                lambda: service.delete(
+                    request.path_params["session_id"],
+                    raw["expected_revision"],
+                    archive_only=archive_only,
+                )
             )
-            if copies_released is not None:
+            if not archive_only and copies_released is not None:
                 copies_released()
             return Response(status_code=204 if deleted else 404)
         if not isinstance(raw, dict) or set(raw) != {"expected_revision", "patch"}:

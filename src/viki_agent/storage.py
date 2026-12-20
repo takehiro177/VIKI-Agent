@@ -3262,6 +3262,8 @@ class SessionStore:
         scope: str,
         session_id: str,
         guard: Callable[[dict[str, Any] | None], None],
+        *,
+        label_only: bool = False,
     ) -> bool:
         """Delete one label if `guard`, shown the current row or None, does not raise.
 
@@ -3270,6 +3272,16 @@ class SessionStore:
         """
         with self._connection(write=True) as connection:
             guard(self._get_session_metadata(connection, scope, session_id))
+            deleted = (
+                connection.execute(
+                    "DELETE FROM session_metadata WHERE scope=? AND session_id=?",
+                    (scope, session_id),
+                ).rowcount
+                == 1
+            )
+            if label_only:
+                # Quiet cleanup of an archive mark does not release the chat's copies or threads.
+                return deleted
             copies = connection.execute(
                 "SELECT c.worktree_id,w.canonical_key FROM bot_code_copies c "
                 "JOIN session_profile_bindings b ON b.session_id=c.session_id "
@@ -3311,13 +3323,7 @@ class SessionStore:
                 )
                 connection.execute("DELETE FROM bot_threads WHERE thread_id=?", (thread_id,))
             keep_peer_marks(connection, marks)
-            return (
-                connection.execute(
-                    "DELETE FROM session_metadata WHERE scope=? AND session_id=?",
-                    (scope, session_id),
-                ).rowcount
-                == 1
-            )
+            return deleted
 
     @staticmethod
     def _get_command(

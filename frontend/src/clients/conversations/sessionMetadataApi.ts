@@ -62,7 +62,12 @@ export interface SessionMetadataApi {
     signal?: AbortSignal,
   ): Promise<SessionMetadata>;
   /** Delete a row by its expected revision. 204 -> true, 404 -> false, 409 throws "conflict". */
-  remove(sessionId: string, expectedRevision: number, signal?: AbortSignal): Promise<boolean>;
+  remove(
+    sessionId: string,
+    expectedRevision: number,
+    signal?: AbortSignal,
+    mode?: "archive-only",
+  ): Promise<boolean>;
 }
 
 export function createSessionMetadataApi(
@@ -152,7 +157,7 @@ export function createSessionMetadataApi(
         throw new SessionMetadataError(0, "invalid_response");
       return body;
     },
-    async remove(sessionId, expectedRevision, signal) {
+    async remove(sessionId, expectedRevision, signal, mode) {
       if (!UUID.test(sessionId) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
         throw new SessionMetadataError(400, "invalid_input");
       try {
@@ -161,7 +166,10 @@ export function createSessionMetadataApi(
           {
             method: "DELETE",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ expected_revision: expectedRevision }),
+            body: JSON.stringify({
+              expected_revision: expectedRevision,
+              ...(mode === "archive-only" ? { archive_only: true } : {}),
+            }),
           },
           signal,
         );

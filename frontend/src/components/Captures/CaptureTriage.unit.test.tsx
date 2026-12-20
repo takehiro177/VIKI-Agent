@@ -725,7 +725,9 @@ describe("CaptureTriage: footer", () => {
       />,
     );
     const fileButton = await screen.findByRole("button", { name: "File 2 with VIKI" });
-    fireEvent.click(fileButton);
+    await act(async () => {
+      fireEvent.click(fileButton);
+    });
     const text = onFile.mock.calls[0]?.[0] as string;
     expect(text.indexOf("00-inbox/first.md")).toBeLessThan(text.indexOf("00-inbox/second.md"));
   });
@@ -754,7 +756,9 @@ describe("CaptureTriage: footer", () => {
       />,
     );
     const fileButton = await screen.findByRole("button", { name: "File 1 with VIKI" });
-    fireEvent.click(fileButton);
+    await act(async () => {
+      fireEvent.click(fileButton);
+    });
     expect(onChoices).toHaveBeenCalledWith([]);
     expect(onClose).toHaveBeenCalledOnce();
   });
@@ -784,12 +788,105 @@ describe("CaptureTriage: footer", () => {
       />,
     );
     const fileButton = await screen.findByRole("button", { name: "File 1 with VIKI" });
-    fireEvent.click(fileButton);
+    await act(async () => {
+      fireEvent.click(fileButton);
+    });
     const notice = screen.getByText("The draft did not open. Nothing was sent.");
     expect(notice.tagName).toBe("P");
     expect(notice.getAttribute("role")).toBe("alert");
     expect(alertSpy).not.toHaveBeenCalled();
     expect(onChoices).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("rechecking a capture before filing", () => {
+  const original = capture();
+  const choice: TriageChoice = {
+    ref: original.ref,
+    revision: original.revision,
+    modified: original.modified,
+    destination: { to: "discard", project: null },
+    via: "owner",
+  };
+  it.each(["changed", "gone", "unreadable"])("stops filing when a capture is %s", async (state) => {
+    const onFile = vi.fn(() => true);
+    const onChoices = vi.fn();
+    const list = vi
+      .fn<CapturesApi["list"]>()
+      .mockResolvedValueOnce(listing({ captures: [original] }));
+    if (state === "unreadable") list.mockRejectedValue(new Error("offline"));
+    else
+      list.mockResolvedValue(
+        listing({ captures: state === "gone" ? [] : [capture({ revision: "b".repeat(64) })] }),
+      );
+    render(
+      <CaptureTriage
+        {...baseProps({ api: fakeApi({ list }), choices: [choice], onFile, onChoices })}
+      />,
+    );
+    const button = await screen.findByRole("button", { name: "File 1 with VIKI" });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(onFile).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledTimes(state === "unreadable" ? 2 : 3);
+    if (state === "unreadable") {
+      expect(onChoices).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert").textContent).toContain("check");
+    } else {
+      expect(onChoices).toHaveBeenCalledWith([]);
+      expect(screen.getByRole("alert").textContent).toContain("changed");
+    }
+  });
+
+  it("does not use old instructions if the user changes the destination during a check", async () => {
+    const onFile = vi.fn(() => true);
+    const page = listing({ captures: [original] });
+    const next = Promise.withResolvers<CaptureListing>();
+    const list = vi
+      .fn<CapturesApi["list"]>()
+      .mockResolvedValueOnce(page)
+      .mockReturnValue(next.promise);
+    const props = baseProps({ api: fakeApi({ list }), choices: [choice], onFile });
+    const { rerender } = render(<CaptureTriage {...props} />);
+    const button = await screen.findByRole("button", { name: "File 1 with VIKI" });
+    fireEvent.click(button);
+    rerender(
+      <CaptureTriage
+        {...props}
+        choices={[{ ...choice, destination: { to: "daily", project: null } }]}
+      />,
+    );
+    await act(async () => {
+      next.resolve(page);
+    });
+    expect(onFile).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(onFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks once and ignores a late answer after the dialog closes", async () => {
+    const onFile = vi.fn(() => true);
+    const page = listing({ captures: [original] });
+    const next = Promise.withResolvers<CaptureListing>();
+    const list = vi
+      .fn<CapturesApi["list"]>()
+      .mockResolvedValueOnce(page)
+      .mockReturnValue(next.promise);
+    const { unmount } = render(
+      <CaptureTriage {...baseProps({ api: fakeApi({ list }), choices: [choice], onFile })} />,
+    );
+    const button = await screen.findByRole("button", { name: "File 1 with VIKI" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(list).toHaveBeenCalledTimes(2);
+    unmount();
+    await act(async () => {
+      next.resolve(page);
+    });
+    expect(onFile).not.toHaveBeenCalled();
   });
 });

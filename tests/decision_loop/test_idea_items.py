@@ -244,7 +244,7 @@ def test_an_open_step_keeps_the_ids_of_the_picture_lines_action() -> None:
     (one,) = body.actions
     assert (one.type, one.label, one.workspace_id, one.ref, one.session_id) == (
         "open_code",
-        "Open in Code",
+        "Open project",
         "ws-code",
         None,
         None,

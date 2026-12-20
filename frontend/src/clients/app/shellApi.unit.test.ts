@@ -33,13 +33,11 @@ interface Recorded {
   body: string | undefined;
 }
 
-/** A Response stand-in: jsdom has no fetch, and the client only ever reads these four members. */
 function answer(body: unknown, status = 200): Response {
-  return {
-    ok: status >= 200 && status < 300,
+  return new Response(JSON.stringify(body), {
     status,
-    json: async () => body,
-  } as unknown as Response;
+    headers: { "content-type": "application/json" },
+  });
 }
 
 function recorder(respond: (path: string) => Response | Promise<Response>): {
@@ -685,19 +683,13 @@ describe("shellApi", () => {
   });
 
   it("a body the client cannot read is never quoted back", async () => {
-    const unreadable = {
-      ok: true,
-      status: 200,
-      json: async () => {
-        throw new SyntaxError("Unexpected token < in D:\\secret\\answer");
-      },
-    } as unknown as Response;
-    const ok = recorder(() => unreadable);
+    const unreadable = (status: number) => new Response("<secret>", { status });
+    const ok = recorder(() => unreadable(200));
     const okError = await refusal(ok.api.capabilities());
     expect([okError.status, okError.code]).toEqual([0, "invalid_response"]);
     expect(okError.message).toBe("The shell operation could not be completed.");
 
-    const refused = recorder(() => ({ ...unreadable, ok: false, status: 503 }) as Response);
+    const refused = recorder(() => unreadable(503));
     const refusedError = await refusal(refused.api.settings());
     expect([refusedError.status, refusedError.code]).toEqual([503, "http_error"]);
     expect(refusedError.message).not.toContain("secret");
