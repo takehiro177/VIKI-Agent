@@ -501,6 +501,14 @@ ignores those requests. The Git chip in the status bar reports the repository co
 vault. A note's history requires a Git repository rooted at the vault itself. If the vault is a
 subfolder of a larger project, the note inspector leaves that project's commits out.
 
+The window can [read a large project file or vault note in pages](using-the-app.md#read-large-files-and-notes).
+Each request checks the file again. The page reader and the note change checks are only
+available to the window. They add no chat commands or write access. An open note tab
+checks the file's attributes for changes while it is visible. An edit that preserves
+all the attributes being checked can go unnoticed. Reopen the tab to read the file again.
+The page reader skips the vault's `bot-memory/` folder and has no access to Bot memory
+in the app's data folder or to conversation transcripts.
+
 ### GitHub issues and pull requests
 
 A project's **Issues** tab and a worktree's **Pull request** tab, and a chat's

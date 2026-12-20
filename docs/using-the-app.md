@@ -1091,6 +1091,10 @@ cards keep their order until you select **Show latest**.
 and the bookmark does not follow it. **Related** shows resolved or ambiguous links and backlinks
 with exact paths; missing links remain text and are not matched to another note.
 
+Open a note over 2 MiB in the Vault view or a file tab to
+[read it in pages](#read-large-files-and-notes). An open note tab checks for
+changes while it is visible and when you return to the window.
+
 ### Edit notes
 
 In an ordinary vault that VIKI Agent created and finished setting up, you can create,
@@ -1932,6 +1936,23 @@ Browsing does not change the active vault.
 
 Python, JavaScript and TypeScript (including JSX and TSX), and JSON use syntax colors in the
 preview and editor. Other file types and large or costly previews can stay plain text.
+
+### Read large files and notes
+
+Open a project text file over 1 MiB or a vault note over 2 MiB to read the last part first.
+For a changed project file, select **File** if you see the diff. Use **Older** to move
+toward the beginning and **Newer** to return toward the end. The byte range shows your
+position in the file. Changing pages keeps a preview tab open.
+
+Each page holds up to 1 MiB of plain text. A line may continue on the next page.
+Pages are read-only. They have no editor, Markdown preview or **Quote in chat**.
+Use an external editor to change the file. The reader supports UTF-8 text.
+Other encodings can show replacement characters. Binary files and files identified as
+UTF-16 or UTF-32 cannot be read in pages.
+
+The reader opens the current file for each page. If someone is editing the file,
+different pages can show different versions. Choose **Reload** if the reader reports
+a change, or close and reopen the file to see the latest page.
 
 ### Edit code
 
