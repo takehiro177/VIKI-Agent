@@ -1,6 +1,15 @@
 # Vault
 
-Browse, search, and edit the notes in your current vault.
+Browse, search and edit your notes. Record what you learned and why you made a decision. Bring that context into your next chat.
+
+## Share a vault through Git
+
+People in your organization can share one private Git repository for the vault. Each
+contributor opens a separate local clone as a vault. Use Git outside VIKI Agent to pull
+the latest changes, commit your edits and push them for others to use.
+
+Opening an existing folder makes it read-only for VIKI saves. You can still edit the
+Markdown files in your usual editor.
 
 ## Layout
 The tabs under the search box switch between the **Front page**, **Knowledge**, **Sources**, **Maps**, **Everything else** and **All notes**. The number beside a tab counts the listed files in that folder, or in the whole list for **All notes**. In a window 800 pixels wide or more, the list sits on the left and the note you open sits on the right, and each side scrolls on its own. Until you open a note, the right side of **Knowledge**, **Sources** and **Maps** shows the section at a glance: its notes by status, its most linked maps, and its topics. Drag the divider between the two sides to resize them; **Reset** on the divider restores the default split. In a narrower window the note replaces the list, and **Back to notes** returns to it.
@@ -21,7 +30,8 @@ A card shows the note's exact relative path, except when the note sits directly 
 A note opens with its title and available details, followed by its text without the header block. A link written as `[[Note name]]` opens a matching note. **Related** includes links and backlinks, with exact paths; missing links remain text. **Bookmark** saves the current path, and a moved note stays missing at that bookmark. **History** opens the note's edit history.
 
 ## Creating and changing notes
-With an ordinary vault open, you can also edit notes from this view.
+You can edit notes here in an **Ordinary** vault that VIKI Agent created and finished setting up.
+Changing an existing clone to **Ordinary** leaves the Vault view read-only.
 Select **New note**, enter a path and its Markdown content, then select **Create note**.
 Nothing is written until you select **Create note**. Review the path first, since it becomes the note's saved location.
 Open a note and select **Edit note** to change it.

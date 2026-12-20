@@ -30,8 +30,9 @@ Install VIKI Agent from a source checkout, connect a model, and start a chat. Th
   [Anthropic's setup guide](https://code.claude.com/docs/en/setup).
 - **Codex.** Install Codex CLI 0.166.0 or later for Codex chats. See the
   [Codex CLI setup guide](https://developers.openai.com/codex/cli).
-- **GitHub CLI (`gh`):** optional. It reads a project's issues and pull requests; without it the
-  buttons read **Push, then open on GitHub**.
+- **GitHub CLI (`gh`)** is optional for chat. Sign in to read a project's GitHub issues and
+  pull requests or publish a code card's draft pull request. Without it, you can choose
+  **Push, then open on GitHub** for an unpublished branch.
 
 Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins.
 You can [choose Codex for a Bot](bots.md#choose-an-agent-for-a-bot) for new chats.
@@ -49,7 +50,7 @@ The app's own actions differ by platform and by the filesystem a vault or projec
 | Checks and terminal | Yes, under trust and feature checks. Includes Decision's **Run my saved checks**. | Yes, under trust and feature checks. Starting a terminal on Linux needs xdg-terminal-exec or x-terminal-emulator. |
 | Previews | Yes, under trust and feature checks. | No. |
 | Create a vault in a new or empty folder | Yes. | Yes. |
-| App save, rename, move, archive, delete and recovery restore in an ordinary vault | Yes, on NTFS. | Partly: APFS (macOS); ext4, XFS, Btrfs or tmpfs (Linux). Other filesystems stay read-only. |
+| App save, rename, move, archive, delete and recovery restore in an ordinary vault the app created | Yes, on NTFS. | APFS on macOS and ext4, XFS, Btrfs or tmpfs on Linux. Other filesystems stay read-only. |
 | App writes to a protected vault or an agent's home (`~/.claude` or `~/.codex`) | Refused by design. | Refused by design. |
 | Notes backup copy | Partly: under backup checks; ordinary vaults need NTFS. | Partly: under backup checks on supported local filesystems. Protected or read-only sources use a separate path. |
 | Restore a verified backup into a new read-only folder | Yes, under restore policy and path checks. | Yes, under restore policy and path checks. |
@@ -123,6 +124,11 @@ settings or Git repository, review those before you confirm it. With **Set up la
 chat without a vault. A new vault selection takes effect after you restart VIKI Agent. To work
 on code, open **Projects**, choose **Add project…** and trust the folder on its **Settings** tab.
 To return to the guide, use **Help › Setup guide**.
+
+If your organization already keeps its vault in a private Git repository, clone it to a
+local folder and choose **Open a folder**. Select the root of your clone. See
+[Share a vault through Git](using-the-app.md#share-a-vault-through-git) for how to
+contribute notes and coordinate Bot runs.
 
 A new vault can start from either of these:
 

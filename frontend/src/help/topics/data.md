@@ -18,6 +18,8 @@ See where VIKI keeps your data, export or back up your vault, and reset the app 
 - Links: Links and pull request pages you open go to your web browser.
 - Stored locally: VIKI Agent stores its own data and logs on this computer. Claude Code and Codex each keep their own local chat history. Vaults stay in the folders you chose.
 
+With **Bots work on their own** enabled for a trusted project, VIKI Agent can push a commit that Checker passed and open a draft pull request without asking you. A push to a public repository makes the changes public. You decide when to merge.
+
 Claude Code keeps transcripts under `~/.claude/projects/`. Codex stores chats started in
 VIKI Agent under `codex/` in the app data folder.
 

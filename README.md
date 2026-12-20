@@ -6,7 +6,7 @@
 
 # VIKI Agent
 
-**A software factory that keeps your context**
+**Proactive coding guided by human knowledge and decisions**
 
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-1f1f1f?style=flat-square)](LICENSE)
 [![Python 3.14 or newer](https://img.shields.io/badge/python-3.14%2B-1f1f1f?style=flat-square&logo=python&logoColor=white)](docs/getting-started.md#what-you-need)
@@ -23,32 +23,33 @@
 
 </div>
 
-VIKI Agent is a software factory for your computer: the queue, the context, the checks and the
-approval gates around **Claude Code** and **Codex**. A **Markdown vault** keeps what you know, and
-agents read it as they work. A **Bot team** works Kanban cards: Chief writes the card, a specialist
-does the work, Checker tests the result, and a code card ends as a draft pull request for you to
-merge. The **Decision Engine**, which the window calls VIKI, notices work between your requests
-and asks you first, or starts it within the limits you set. Claude Code chats can run on a local
-LLM, and your shell or any of 19 coding agents opens as a terminal tab.
+In a **Markdown vault**, people across your organization can share what they know,
+what they’ve decided and why. **Claude Code** and **Codex** can use those notes to
+compare options and explain the tradeoffs. Between prompts, VIKI’s **Decision Engine**
+can suggest the next step, prepare a plan or start work you allow. **Bots** can
+implement changes, check the result and open a draft pull request for your review.
 
 ## Features
 
-Each clip or picture shows the app working through a scripted example with sample data.
+These scripted examples use sample data from the [Verifier preview](docs/bots.md#verifier-preview).
+In the current app, the review Bot is called **Checker** and you decide when to merge.
 
 <table>
 <tr>
 <td width="50%" valign="middle">
 
-### Vault knowledge
+### Knowledge and decisions
 
-Keep notes, sources and maps in a Markdown vault: your own, or a ready-made one from **Start with
-VIKI**. Chats read the notes they need and list them as sources.
+Keep a personal vault or share one private Git repository across your organization.
+Contributors pull the latest notes, record what they learned or decided, then commit
+and push with Git. Ask why your team chose an approach and a chat can cite the notes
+behind that decision.
 
-[The Vault view](docs/using-the-app.md#the-vault-view)
+[Share a vault through Git](docs/using-the-app.md#share-a-vault-through-git) · [The Vault view](docs/using-the-app.md#the-vault-view)
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#the-vault-view"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/vault.poster.jpg"><source srcset="docs/assets/readme-features/vault.webp" type="image/webp"><img src="docs/assets/readme-features/vault.poster.jpg" alt="The Vault front page with seven knowledge notes; the user opens Retries resume from the saved offset, not from the start, then asks a chat what caused the duplicate rows on 11-21, and the reply reads that note and the incident note and lists both as sources; the Files tab's Vault view marks the incident note as read, and it opens as a tab beside the chat" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#the-vault-view"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/vault.poster.jpg"><source srcset="docs/assets/readme-features/vault.webp" type="image/webp"><img src="docs/assets/readme-features/vault.poster.jpg" alt="A chat about duplicate imports cites the saved offset rule and the incident report. The reader opens the original vault note." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -56,30 +57,30 @@ VIKI**. Chats read the notes they need and list them as sources.
 
 ### Decision Engine
 
-VIKI notices work worth doing, such as code you left half-done for a day, and shows you why now.
-Take a look in one click, or let VIKI start the kinds of work you allow, within daily limits you
-set.
+If uncommitted changes sit untouched for a day in a trusted project, VIKI can offer to
+review them or start a review within your daily limit. It can also plan next steps for
+a stalled project or run your saved checks on a new commit. **Why now** explains each suggestion.
 
 [Decision guide](docs/decision-engine.md)
 
 </td>
 <td width="50%">
-  <a href="docs/decision-engine.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/decision.poster.jpg"><source srcset="docs/assets/readme-features/decision.webp" type="image/webp"><img src="docs/assets/readme-features/decision.poster.jpg" alt="VIKI's launcher shows that ingest-pipeline has uncommitted changes, untouched for a day or more, held for quiet hours; Take a look starts VIKI's plan-mode look and the item clears" width="100%" /></picture></a>
+  <a href="docs/decision-engine.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/decision.poster.jpg"><source srcset="docs/assets/readme-features/decision.webp" type="image/webp"><img src="docs/assets/readme-features/decision.poster.jpg" alt="VIKI flags uncommitted changes in ingest-pipeline during quiet hours and offers Take a look." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-### Looks VIKI starts while you work
+### Review a plan while you work
 
-A look runs in a plan-mode chat of VIKI's own while you keep working. Its plan leads with what it
-found, and **Live now**, at the top of the left sidebar, tells you when it needs you.
+While you work, VIKI can investigate in a separate plan-mode chat. **Live now** shows when
+the plan needs your approval. Open the chat to review the findings and proposed changes.
 
 [Look on my behalf](docs/decision-engine.md#look-on-my-behalf)
 
 </td>
 <td width="50%">
-  <a href="docs/decision-engine.md#look-on-my-behalf"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/plan.poster.jpg"><source srcset="docs/assets/readme-features/plan.webp" type="image/webp"><img src="docs/assets/readme-features/plan.poster.jpg" alt="Your chat about the 11-21 duplicate rows cites two vault notes while Live now marks VIKI's ingest-pipeline chat Needs you, waiting for plan approval; the plan leads with what it found, Approve makes the change and runs python -m pytest -q: 14 passed, and the chat's Home reads Done" width="100%" /></picture></a>
+  <a href="docs/decision-engine.md#look-on-my-behalf"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/plan.poster.jpg"><source srcset="docs/assets/readme-features/plan.webp" type="image/webp"><img src="docs/assets/readme-features/plan.poster.jpg" alt="Live now shows a plan waiting for approval. After approval the chat edits the retry code and runs the tests." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -87,30 +88,31 @@ found, and **Live now**, at the top of the left sidebar, tells you when it needs
 
 ### Your Bot team
 
-Add the core team of seven, Chief to Checker, in one step from the Bots page. Each Bot's **Home**
-shows its Kanban cards and the ones waiting on you; **Files** shows its memory, skills and what it
-wrote.
+Add all seven Bots from the Bots page. Chief assigns work, Ops helps with stalled
+cards, and specialists handle research, writing, engineering and desk work. A separate
+Bot checks the result. Open a Bot's **Home** to see its cards or **Files** to see its
+memory, skills and work.
 
 [Your team](docs/bots.md#your-team)
 
 </td>
 <td width="50%">
-  <a href="docs/bots.md#your-team"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/bots.poster.jpg"><source srcset="docs/assets/readme-features/bots.webp" type="image/webp"><img src="docs/assets/readme-features/bots.poster.jpg" alt="The left sidebar lists the core team; Chief's chat opens with its Home in the right sidebar, where the user approves Confirm the 1.4 release scope and the closed cards say Checker passed; Files shows Chief's memory and skills and the four cards written by Chief" width="100%" /></picture></a>
+  <a href="docs/bots.md#your-team"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/bots.poster.jpg"><source srcset="docs/assets/readme-features/bots.webp" type="image/webp"><img src="docs/assets/readme-features/bots.poster.jpg" alt="The seven Bots appear in the sidebar. Chief has a question about the release window under Needs you. Files shows the Bot’s skills." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-### Bot thread with Chief
+### A shared thread with Chief
 
-Give Chief one outcome in a shared Bot thread. Bots hand the work along until Checker reports PASS
-with evidence, or the thread needs you.
+Ask Chief for one outcome in a shared thread. Follow the handoffs and read the evidence
+for each requirement. In the preview, Verifier reports **PROVEN** when every item passes.
 
 [Shared Bot threads](docs/bots.md#shared-bot-threads)
 
 </td>
 <td width="50%">
-  <a href="docs/bots.md#shared-bot-threads"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/botthread.poster.jpg"><source srcset="docs/assets/readme-features/botthread.webp" type="image/webp"><img src="docs/assets/readme-features/botthread.poster.jpg" alt="A Bot thread with Chief, Engineer and Checker: the user asks Chief to ship the resume-from-offset fix this week, Engineer's fix passes all 14 tests, and Checker's PASS finishes the thread" width="100%" /></picture></a>
+  <a href="docs/bots.md#shared-bot-threads"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/botthread.poster.jpg"><source srcset="docs/assets/readme-features/botthread.webp" type="image/webp"><img src="docs/assets/readme-features/botthread.poster.jpg" alt="Chief hands the retry fix to Engineer. Verifier reports PROVEN with evidence for both requirements in the shared thread." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -118,23 +120,24 @@ with evidence, or the thread needs you.
 
 ### Bots work on their own
 
-In a project you switch to **Bots work on their own**, code cards start by themselves and run in
-auto mode. Engineer works in the card's own worktree, and Checker checks the result against the
-card's **Done when** list. VIKI Agent can then push the checked commit and open a draft pull
-request without asking. A repository whose GitHub workflows run on a push or a pull request waits
-for your **Publish** instead. Merging stays yours.
+Turn on **Bots work on their own** in a trusted project to let code cards start
+automatically. A specialist Bot works in the card's worktree. Checker can send gaps
+back for repair. You review the change and decide when to merge.
 
-[Kanban](docs/bots.md#kanban)
+The preview also shows **Prove and merge**. With your permission, VIKI Agent runs
+your project's checks before and after an automatic merge.
+
+[Kanban](docs/bots.md#kanban) · [Verifier preview](docs/bots.md#verifier-preview)
 
 </td>
 <td width="50%">
-  <a href="docs/bots.md#kanban"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/kanban.poster.jpg"><source srcset="docs/assets/readme-features/kanban.webp" type="image/webp"><img src="docs/assets/readme-features/kanban.poster.jpg" alt="ingest-pipeline's project settings switch on Bots work on their own; on Kanban, the code card Resume retries from the saved offset starts by itself and moves to Working while Engineer fixes it in the card's worktree, Checker passes it with 4 of 4 done, and the card reads Draft PR opened by itself, In review" width="100%" /></picture></a>
+  <a href="docs/bots.md#kanban"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/kanban.poster.jpg"><source srcset="docs/assets/readme-features/kanban.webp" type="image/webp"><img src="docs/assets/readme-features/kanban.poster.jpg" alt="Project settings show automatic work and a proof command. The retry card moves from Working to Being verified, shows Proven during project checks, then Merged." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-### A worktree for every chat
+### A worktree for a project chat
 
 Pick a project under **Work in**, and your first **Send** gives the chat its own worktree and
 branch. The right sidebar's **Work** tab shows its changes, commits and pull request, and VIKI
@@ -144,7 +147,7 @@ Agent cleans the worktree up once its work is proven merged.
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#new-worktree"><img src="docs/assets/readme-features/worktree.poster.jpg" alt="The chat Resume retries from the saved offset runs in ingest-pipeline's retry-fix worktree, marked In review; its reply says the fix passed python -m pytest -q with 14 passed and is committed on the worktree's branch; the right sidebar's Work tab shows the branch viki/retry-fix from main, draft pull request #42 with 2 checks passed, two changed files and one commit ahead of origin/main" width="100%" /></a>
+  <a href="docs/using-the-app.md#new-worktree"><img src="docs/assets/readme-features/worktree.poster.jpg" alt="The retry-fix chat shows the new regression test and loader changes in the Work tab." width="100%" /></a>
 </td>
 </tr>
 <tr>
@@ -152,14 +155,14 @@ Agent cleans the worktree up once its work is proven merged.
 
 ### Projects
 
-See every worktree of a project with its stage and next step. One button takes it from **Publish
-draft PR** to **Merge #N** and cleanup; the chat's **Work** tab shows the pull request's checks.
+See the status of each worktree, inspect the changes and open the related chat.
+In project settings, choose whether Bots can start work on code cards.
 
 [Projects](docs/using-the-app.md#projects)
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#projects"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/projects.poster.jpg"><source srcset="docs/assets/readme-features/projects.webp" type="image/webp"><img src="docs/assets/readme-features/projects.poster.jpg" alt="The Projects tree lists ingest-pipeline's retry-fix worktree; its page shows the diff of ingest/loader.py, commits it and publishes draft pull request #42; the worktree chat's Work tab shows #42 with 2 checks passed, its changes, its commit and the branch tree; then the page merges #42 and removes the worktree" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#projects"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/projects.poster.jpg"><source srcset="docs/assets/readme-features/projects.webp" type="image/webp"><img src="docs/assets/readme-features/projects.poster.jpg" alt="The ingest-pipeline project lists the retry-fix worktree. Its Changes tab shows the diff for loader.py." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -175,7 +178,7 @@ its own worktree, then read their results. In **Settings › Chat › Worker cha
 
 </td>
 <td width="50%">
-  <a href="docs/decision-engine.md#chats-viki-starts"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/workers.poster.jpg"><source srcset="docs/assets/readme-features/workers.webp" type="image/webp"><img src="docs/assets/readme-features/workers.poster.jpg" alt="In the chat Ingest 1.4 release, the user asks VIKI to split the 1.4 work into three parallel pieces; VIKI makes three worktrees and starts a worker chat in each, Live now lists the three workers running, and Decision's Running chats shows each one with Open and Stop; VIKI then reads their results back: 14 tests passed, a regression test that fails on main and passes with the fix, and a release-notes draft, with nothing pushed" width="100%" /></picture></a>
+  <a href="docs/decision-engine.md#chats-viki-starts"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/workers.poster.jpg"><source srcset="docs/assets/readme-features/workers.webp" type="image/webp"><img src="docs/assets/readme-features/workers.poster.jpg" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -191,7 +194,7 @@ line. Select one to open that chat.
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#between-chats"><img src="docs/assets/readme-features/between-chats.poster.jpg" alt="In the chat Ingest 1.4 release the user asks what the other chats sent, and the reply sums up three messages. The right sidebar's Home tab has Between chats open with four rows, newest first, such as Incident 11-21 evidence to Ingest 1.4 release at 22:37: The timeout hit after row 600, so the retry must resume there." width="100%" /></a>
+  <a href="docs/using-the-app.md#between-chats"><img src="docs/assets/readme-features/between-chats.poster.jpg" alt="Between chats shows three messages about the timeout, the regression test and the cause of duplicate rows." width="100%" /></a>
 </td>
 </tr>
 <tr>
@@ -208,7 +211,7 @@ far as its output tells.
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#terminals"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/terminals.poster.jpg"><source srcset="docs/assets/readme-features/terminals.webp" type="image/webp"><img src="docs/assets/readme-features/terminals.poster.jpg" alt="In this demo the agents are stand-in programs, and a caption says so; no real agent runs. The terminal button beside New session opens a menu with Shell, Claude Code, Codex, Gemini CLI and OpenCode, More agents with fifteen more to get, and Run in ingest-pipeline's retry-fix worktree; a Codex tab opens there, and when the stand-in asks whether to run the test suite, the tab and its Live now row show Needs input; a Shell tab beside it lists the last three commits; after yes, the stand-in runs python -m pytest -q: 14 passed, and both terminals read Ready" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#terminals"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/terminals.poster.jpg"><source srcset="docs/assets/readme-features/terminals.webp" type="image/webp"><img src="docs/assets/readme-features/terminals.poster.jpg" alt="Simulated coding agents demonstrate the terminal menu, a tab waiting for input and a shell running alongside it." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -223,7 +226,7 @@ as Ollama or LM Studio. The bundled Magpie routes requests across providers.
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#using-your-own-model"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/models.poster.jpg"><source srcset="docs/assets/readme-features/models.webp" type="image/webp"><img src="docs/assets/readme-features/models.poster.jpg" alt="The message box's model menu lists a Magpie model, a local Llama server and a cloud API; after choosing the local server, the reply says the chat runs on llama3.1-70b-instruct" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#using-your-own-model"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/models.poster.jpg"><source srcset="docs/assets/readme-features/models.webp" type="image/webp"><img src="docs/assets/readme-features/models.poster.jpg" alt="The model menu in the composer lets the user choose a local Llama server for the next reply." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -238,7 +241,7 @@ tab to a pane's edge splits the window.
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#tabs-and-panes"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/panes.poster.jpg"><source srcset="docs/assets/readme-features/panes.webp" type="image/webp"><img src="docs/assets/readme-features/panes.poster.jpg" alt="Three chats open as tabs: Ingest 1.4 release, Incident 11-21 evidence and Retry plan; the user asks Retry plan to note the saved-offset fix in the release notes, drags its tab into a second pane while it answers; loader.py from the Files tab opens there as a preview tab, Keep open keeps it, and a terminal opens as a tab" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#tabs-and-panes"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/panes.poster.jpg"><source srcset="docs/assets/readme-features/panes.webp" type="image/webp"><img src="docs/assets/readme-features/panes.poster.jpg" alt="Two chats appear side by side, one checking the retry fix and the other drafting the release notes." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -253,7 +256,7 @@ open.
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#routines"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/routines.poster.jpg"><source srcset="docs/assets/readme-features/routines.webp" type="image/webp"><img src="docs/assets/readme-features/routines.poster.jpg" alt="The routine Morning load check shows its profile, vault, first message and next runs; Test run comes back Tested with a Done run in its history, and Enable puts it on the schedule" width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#routines"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/routines.poster.jpg"><source srcset="docs/assets/readme-features/routines.webp" type="image/webp"><img src="docs/assets/readme-features/routines.poster.jpg" alt="A test run of Morning load check completes. The user enables its schedule." width="100%" /></picture></a>
 </td>
 </tr>
 </table>
@@ -418,6 +421,9 @@ them only to identify those agents and starts an agent only when you have instal
 affiliated with, endorsed by or sponsored by their owners. [Where each icon comes
 from](docs/agent-logos.md). The Windows, Apple and Linux marks in the guide belong to their owners
 and only identify those platforms. [Where each mark comes from](docs/platform-logos.md).
+
+The workflow diagram uses the [Git logo](https://git-scm.com/community/logos) by Jason Long
+under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 
 ## Contributing
 

@@ -4,34 +4,35 @@
 <p>Install VIKI Agent from a source checkout, connect a model, and start a chat. The
 <a href="../../index.html">guide</a> gives an illustrated overview; these manuals have the full steps.</p>
 </header><details class="manual-toc"><summary>On this page</summary><ol><li><a href="#what-you-need"><span class="toc-label">What you need</span></a></li><li><a href="#what-works-on-each-platform"><span class="toc-label">What works on each platform</span></a></li><li><a href="#install-the-released-app"><span class="toc-label">Install the released app</span></a></li><li><a href="#install-and-start"><span class="toc-label">Install and start</span></a></li><li><a href="#viki-agents-own-window"><span class="toc-label">VIKI Agent&#x27;s own window</span></a></li><li><a href="#notes-and-voice"><span class="toc-label">Notes and voice</span></a></li><li><a href="#optional-local-wheel"><span class="toc-label">Optional local wheel</span></a></li><li><a href="#optional-compiled-app"><span class="toc-label">Optional compiled app</span></a></li><li><a href="#optional-installers"><span class="toc-label">Optional installers</span></a></li></ol></details><section class="manual-section" aria-labelledby="what-you-need"><h2 id="what-you-need">What you need</h2>
-<ul class="label-list">
-<li><strong class="label-term">Operating system</strong><div class="label-body">Windows 11, macOS on Apple silicon, or desktop Linux on x86_64 or aarch64
+<ul>
+<li><strong>Operating system:</strong> Windows 11, macOS on Apple silicon, or desktop Linux on x86_64 or aarch64
 with glibc 2.28 or later. macOS also needs <code>git</code>, which Xcode Command Line Tools provide
 (<code>xcode-select --install</code>). Linux also needs X11 or Wayland, <code>xdg-open</code>, <code>git</code>, and a Secret
 Service available through <code>secret-tool</code> (package <code>libsecret-tools</code>). The <code>.deb</code> package
 declares <code>libsecret-tools</code>, <code>git</code> and <code>zenity | kdialog</code>, the folder picker&#x27;s dialog, as
-dependencies.</div></li>
-<li><strong class="label-term">Vault folder</strong><div class="label-body">keep a vault in a folder that is not cloud-synced. On Windows, VIKI Agent
+dependencies.</li>
+<li><strong>Vault folder:</strong> keep a vault in a folder that is not cloud-synced. On Windows, VIKI Agent
 refuses the OneDrive folders that the <code>OneDrive</code>, <code>OneDriveConsumer</code> and <code>OneDriveCommercial</code>
 environment variables name. On macOS, it refuses <code>~/Library/Mobile Documents</code> (iCloud Drive)
 and <code>~/Library/CloudStorage</code> (the cloud providers&#x27; folders) as cloud-synced, and the rest of
-<code>~/Library</code> as a system folder. On Linux, it refuses no folder for being cloud-synced.</div></li>
-<li><strong class="label-term">Python</strong><div class="label-body">Python 3.14 or newer and <code>uv</code>.</div></li>
-<li><strong class="label-term">Node.js</strong><div class="label-body">Node.js 24 with <code>npm</code> to build the interface.</div></li>
-<li><strong class="label-term">Browser window</strong><div class="label-body">Microsoft Edge on Windows by default. On macOS, discovery checks Edge,
+<code>~/Library</code> as a system folder. On Linux, it refuses no folder for being cloud-synced.</li>
+<li><strong>Python:</strong> Python 3.14 or newer and <code>uv</code>.</li>
+<li><strong>Node.js:</strong> Node.js 24 with <code>npm</code> to build the interface.</li>
+<li><strong>Browser window:</strong> Microsoft Edge on Windows by default. On macOS, discovery checks Edge,
 Chrome and Chromium. On Linux, install a non-confined Edge, Chrome or Chromium executable;
 snap and Flatpak launchers are skipped. See <a href="configuration.html">Configuration</a> to select an
-explicit executable.</div></li>
-<li><strong class="label-term">VIKI Agent&#x27;s own window</strong><div class="label-body">needs no installed browser.</div></li>
-<li><strong class="label-term">Claude Code.</strong><div class="label-body">A source checkout runs the copy of Claude Code that <code>uv sync</code> installs with
+explicit executable.</li>
+<li><strong>VIKI Agent&#x27;s own window:</strong> needs no installed browser.</li>
+<li><strong>Claude Code.</strong> A source checkout runs the copy of Claude Code that <code>uv sync</code> installs with
 the Claude Agent SDK. The compiled app and installer builds run your own Claude Code, installed
 with Anthropic&#x27;s installer. On Windows: <code>irm https://claude.ai/install.ps1 | iex</code>. On macOS or
 Linux: <code>curl -fsSL https://claude.ai/install.sh | bash</code>. See
-<a href="https://code.claude.com/docs/en/setup">Anthropic&#x27;s setup guide</a>.</div></li>
-<li><strong class="label-term">Codex.</strong><div class="label-body">Install Codex CLI 0.166.0 or later for Codex chats. See the
-<a href="https://developers.openai.com/codex/cli">Codex CLI setup guide</a>.</div></li>
-<li><strong class="label-term">GitHub CLI (<code>gh</code>)</strong><div class="label-body">optional. It reads a project&#x27;s issues and pull requests; without it the
-buttons read <strong>Push, then open on GitHub</strong>.</div></li>
+<a href="https://code.claude.com/docs/en/setup">Anthropic&#x27;s setup guide</a>.</li>
+<li><strong>Codex.</strong> Install Codex CLI 0.166.0 or later for Codex chats. See the
+<a href="https://developers.openai.com/codex/cli">Codex CLI setup guide</a>.</li>
+<li><strong>GitHub CLI (<code>gh</code>)</strong> is optional for chat. Sign in to read a project&#x27;s GitHub issues and
+pull requests or publish a code card&#x27;s draft pull request. Without it, you can choose
+<strong>Push, then open on GitHub</strong> for an unpublished branch.</li>
 </ul>
 <p>Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins.
 You can <a href="bots.html#choose-an-agent-for-a-bot">choose Codex for a Bot</a> for new chats.
@@ -39,7 +40,7 @@ Codex Bots start with <strong>Full access</strong> and can change files and use 
 Routines and automatic card runs use Claude Code. A card sent to a Bot chat uses that chat&#x27;s agent.</p>
 </section><section class="manual-section" aria-labelledby="what-works-on-each-platform"><h2 id="what-works-on-each-platform">What works on each platform</h2>
 <p>The app&#x27;s own actions differ by platform and by the filesystem a vault or project sits on.</p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="What works on each platform table"><table><thead><tr><th>Capability</th><th>Windows 11</th><th>macOS and Linux</th></tr></thead><tbody><tr><td>Chat, note browsing and search</td><td>Yes. Readiness and setup limits apply.</td><td>Yes. Readiness and setup limits apply.</td></tr><tr><td>App code editing, worktrees, commit, integrate and push</td><td>Yes, on NTFS, under trust checks.</td><td>Partly: APFS (macOS); ext4, XFS, Btrfs or tmpfs (Linux). Other filesystems refuse.</td></tr><tr><td>Checks and terminal</td><td>Yes, under trust and feature checks. Includes Decision&#x27;s <strong>Run my saved checks</strong>.</td><td>Yes, under trust and feature checks. Starting a terminal on Linux needs xdg-terminal-exec or x-terminal-emulator.</td></tr><tr><td>Previews</td><td>Yes, under trust and feature checks.</td><td>No.</td></tr><tr><td>Create a vault in a new or empty folder</td><td>Yes.</td><td>Yes.</td></tr><tr><td>App save, rename, move, archive, delete and recovery restore in an ordinary vault</td><td>Yes, on NTFS.</td><td>Partly: APFS (macOS); ext4, XFS, Btrfs or tmpfs (Linux). Other filesystems stay read-only.</td></tr><tr><td>App writes to a protected vault or an agent&#x27;s home (<code>~/.claude</code> or <code>~/.codex</code>)</td><td>Refused by design.</td><td>Refused by design.</td></tr><tr><td>Notes backup copy</td><td>Partly: under backup checks; ordinary vaults need NTFS.</td><td>Partly: under backup checks on supported local filesystems. Protected or read-only sources use a separate path.</td></tr><tr><td>Restore a verified backup into a new read-only folder</td><td>Yes, under restore policy and path checks.</td><td>Yes, under restore policy and path checks.</td></tr><tr><td>Sign in from the app</td><td>Yes, in a separate PowerShell login console.</td><td>Yes, in a login console in your system terminal. Linux needs a supported terminal launcher, or log in with the CLI yourself.</td></tr></tbody></table></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="What works on each platform table"><table><thead><tr><th>Capability</th><th>Windows 11</th><th>macOS and Linux</th></tr></thead><tbody><tr><td>Chat, note browsing and search</td><td>Yes. Readiness and setup limits apply.</td><td>Yes. Readiness and setup limits apply.</td></tr><tr><td>App code editing, worktrees, commit, integrate and push</td><td>Yes, on NTFS, under trust checks.</td><td>Partly: APFS (macOS); ext4, XFS, Btrfs or tmpfs (Linux). Other filesystems refuse.</td></tr><tr><td>Checks and terminal</td><td>Yes, under trust and feature checks. Includes Decision&#x27;s <strong>Run my saved checks</strong>.</td><td>Yes, under trust and feature checks. Starting a terminal on Linux needs xdg-terminal-exec or x-terminal-emulator.</td></tr><tr><td>Previews</td><td>Yes, under trust and feature checks.</td><td>No.</td></tr><tr><td>Create a vault in a new or empty folder</td><td>Yes.</td><td>Yes.</td></tr><tr><td>App save, rename, move, archive, delete and recovery restore in an ordinary vault the app created</td><td>Yes, on NTFS.</td><td>APFS on macOS and ext4, XFS, Btrfs or tmpfs on Linux. Other filesystems stay read-only.</td></tr><tr><td>App writes to a protected vault or an agent&#x27;s home (<code>~/.claude</code> or <code>~/.codex</code>)</td><td>Refused by design.</td><td>Refused by design.</td></tr><tr><td>Notes backup copy</td><td>Partly: under backup checks; ordinary vaults need NTFS.</td><td>Partly: under backup checks on supported local filesystems. Protected or read-only sources use a separate path.</td></tr><tr><td>Restore a verified backup into a new read-only folder</td><td>Yes, under restore policy and path checks.</td><td>Yes, under restore policy and path checks.</td></tr><tr><td>Sign in from the app</td><td>Yes, in a separate PowerShell login console.</td><td>Yes, in a login console in your system terminal. Linux needs a supported terminal launcher, or log in with the CLI yourself.</td></tr></tbody></table></div>
 <p>These limits cover the app&#x27;s own actions. Claude Code follows its own permissions and hooks, and
 Codex follows the chat&#x27;s <a href="using-the-app.html#choose-codex-permissions">Codex permissions</a>.
 <a href="known-issues.html">Known issues</a> lists more limits.</p>
@@ -96,6 +97,10 @@ settings or Git repository, review those before you confirm it. With <strong>Set
 chat without a vault. A new vault selection takes effect after you restart VIKI Agent. To work
 on code, open <strong>Projects</strong>, choose <strong>Add project…</strong> and trust the folder on its <strong>Settings</strong> tab.
 To return to the guide, use <strong>Help › Setup guide</strong>.</p>
+<p>If your organization already keeps its vault in a private Git repository, clone it to a
+local folder and choose <strong>Open a folder</strong>. Select the root of your clone. See
+<a href="using-the-app.html#share-a-vault-through-git">Share a vault through Git</a> for how to
+contribute notes and coordinate Bot runs.</p>
 <p>A new vault can start from either of these:</p>
 <ul class="label-list">
 <li><strong class="label-term">Start with VIKI (recommended)</strong><div class="label-body">adds folders, note templates, empty memory, Kanban, agents

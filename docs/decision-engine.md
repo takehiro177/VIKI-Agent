@@ -1,26 +1,29 @@
 # Decision
 
-**Decision** is VIKI Agent's Decision Engine: the part that notices work and decides whether to stay quiet, tell you or start it.
+On the **Decision** page, choose what VIKI watches, what it suggests and what it can start
+on its own. The Decision Engine can bring a blocked card to your attention, prepare a plan
+for a stalled project or run saved checks on a new commit.
 
-VIKI watches for things that need you and raises them through a floating launcher. It does this
-while **Proactive VIKI** is enabled, proactivity is unpaused and an app window is open.
+Turn on **Proactive VIKI** and keep an app window open. While Decision is active,
+the floating launcher shows why an item came up and what you can do next.
+Use [What VIKI may do](#what-viki-may-do) to decide which actions need your approval.
 
-Within the grants you set in [What VIKI may do](#what-viki-may-do), VIKI can also start some work on
-its own. The table there lists each kind. Kanban's automatic Checker runs outside both Proactive
-VIKI and these grants; see [A team using Kanban](bots.md#a-team-using-kanban).
+[Kanban](bots.md#a-team-using-kanban) has separate controls. Turning off
+**Proactive VIKI** leaves automatic card starts, checks, repairs and draft pull requests
+under their own settings.
 
 ## Turning it on
 
 Select the **Decision** icon in the left sidebar. The page opens with the **Proactive VIKI** card:
 
-- **While it's off:** the card says VIKI checks nothing and starts nothing until you turn it on,
-  and that Kanban's automatic Checker is separate: it runs while a Bot holds the Checker seat. It
-  has one button, **Turn proactive VIKI on**. VIKI's chat in the launcher still works.
+- **While it’s off**, Decision skips its checks and starts. Kanban can still start eligible
+  cards and run Checker. Choose **Turn proactive VIKI on** to start Decision.
+  The launcher chat works either way.
 - **Once it's on:** the card shows its switch and the status line the launcher shows. It offers
   **Pause for 1 hour**, **Pause until tomorrow** (**Resume** once paused) and **Focus for 1 hour**
   (**End focus** once on). The launcher's own menu repeats them, alongside **Open Decision**.
 - **Pause and Focus:** Pause stops checks and starts. Focus keeps VIKI watching but holds nudges and
-  alerts. Neither stops Kanban's automatic Checker.
+  alerts. Both leave Kanban's automatic work under its own settings.
 
 Under the card, **How VIKI works** explains the page in steps. Each opens its settings:
 
@@ -733,9 +736,10 @@ VIKI only lists items.
   that is due within 2 hours or overdue.
 - **Tell me when I open the related chat or note:** VIKI may hold an item until you open the chat or
   note it is about.
-- **Quiet hours:** no nudges or alerts. VIKI also holds its own looks, second looks, project plans,
-  saved checks and inbox runs, and Bots start only routines that stop at a draft. The setting is
-  shared with Routines.
+- **Quiet hours** are shared with Routines. They hold nudges, alerts and Decision's automatic
+  looks, second looks, project plans, saved action plans, idea runs, saved checks and inbox
+  suggestions. Decision can still start chats to plan or do a due task. For Bot routines, it
+  can start only those set to **Stop at a draft**.
 - **Topics you stopped:** the kinds you muted with **Stop these**, each with a way to unmute it.
   With none stopped, the row says so.
 
@@ -811,25 +815,25 @@ none of its own while one is open, so one stays free for yours.
   open.
 - **Once you stop one:** VIKI does not start work for that item again on its own, even after the
   item changes.
-- **Before each start:** just before each chat, Bot run, saved check or inbox suggestion run it
-  starts on its own, VIKI reads your settings, quiet hours and plan use again. It starts nothing
-  while proactivity is off or paused or no app window is open, so a change you save while it checks
-  holds that start.
+- Before Decision starts a chat, Bot run, saved check or inbox suggestion on its own, it checks
+  your settings again. It waits if you turn off or pause **Proactive VIKI** or close the last
+  app window.
 
-**Under Decision, VIKI starts a Bot only through its own tested routine, under Start Bots' work.
-Outside Decision, the Checker launcher starts the Checker on a card set to review and the card's
-Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the card starter
-starts a never-started `todo` card, two at a time, in a project you switched on or in a vault
-whose Bots work on their own, which is the default
-([The card starter](security.md#the-card-starter)). In the same projects the card publisher
-pushes a card's checked commit and opens its draft pull request after the Checker passes it
-([Automatic Card Publish](security.md#pull-request-writes-from-the-window)). Stop all holds the card starter for one
-check interval and interrupts the cards that started by themselves; the plan-usage pause holds it;
-after a restart it waits until a chat has run a turn. The card publisher answers to the same
-switch and the same holds (`auto_off` with the switch off, `auto_held` while Stop all or the
-plan-usage pause holds starts), and after a restart it publishes nothing until a new check runs.**
-Apart from the
-notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send
+Decision uses **Start Bots' work** to start a Bot's tested routine.
+[Kanban](security.md#the-card-starter) can start cards separately.
+[Checker](security.md#the-checker-launcher) can check a card in review and send it back
+after a FAIL. In projects with **Bots work on their own** enabled, VIKI can also
+[push the checked commit and open a draft pull request](security.md#pull-request-writes-from-the-window).
+You decide when to merge.
+
+**Stop all** interrupts cards that started automatically and holds new automatic card
+starts and publication for one check interval. Both also wait while Claude plan usage
+is at or above your threshold or you've reached your plan limit. After a restart,
+automatic card starts wait for Claude Code's first plan usage report and automatic
+publication needs a new check. Quiet hours leave automatic card starts enabled.
+The project switch controls code cards. Eligible vaults honor earlier opt-outs for vault cards.
+
+Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send
 to your phone.
 
 Ordinary Claude Code chats can start **Claude Code** or **Codex** workers, each in a worktree
@@ -848,41 +852,46 @@ what a worker can and can't do.
   not yet sent a worker is not sent.
 - **Held:** for one check interval after **Stop all**, and while **Pause automatic starts at Claude
   plan usage** holds, VIKI can't start a worker or send one a message. After a restart there is no
-  plan reading yet, so that holds until a chat has run a turn. Proactive VIKI's **Off**, **Pause**
-  and quiet hours don't hold workers. **Worker permissions** controls them.
+  plan reading yet, so workers wait for Claude Code's first plan usage report. Proactive VIKI's
+  **Off**, **Pause** and quiet hours don't hold workers. **Worker permissions** controls them.
 
 ### Held starts and daily limits
 
-While VIKI holds back its own start of an item under **Allowed**, that item offers its start as
-under **Ask first** instead. Its **Why now** line names what is holding it and says you can start it
-yourself. A start is held back when:
+Under **Allowed**, check **Why now** to see why Decision is waiting. You can still start
+the item yourself as under **Ask first**.
 
-- another chat VIKI started is open;
-- **Pause automatic starts at Claude plan usage** holds it;
-- it's your quiet hours;
-- VIKI is waiting for a better moment.
+- While a Decision chat is open, Decision waits to start another chat on its own. Saved checks
+  and inbox suggestions can still run. Decision can also defer a chat until a better moment.
+- Quiet hours hold automatic saved checks and inbox suggestions. Chats to plan or do a due
+  task can still start. Bot routines need **Stop at a draft** to start automatically in quiet hours.
+- The Claude plan usage pause below leaves saved checks enabled.
 
-At today's daily limit for that kind of work, the item offers no start at all. That limit counts the
-ones you start yourself too. Its **Why now** line says the limit is reached and that you can raise
-it here, in **What VIKI may do**.
+Once you reach the daily limit for a kind of Decision chat, its items offer no start.
+Chats you start from those items count too. **Why now** tells you when you've reached
+the limit and where to raise it in **What VIKI may do**.
 
 ### Pause automatic starts at Claude plan usage
 
-**Pause automatic starts at Claude plan usage** picks **Off**, **50%**, **80%** (the default) or
-**95%**.
+Choose **Off**, **50%**, **80%** (the default) or **95%**. The pause holds automatic
+Kanban card starts and the chats, Bot runs, inbox suggestions and idea runs that Decision
+starts on its own.
 
-- **At the share you pick:** while a plan window Claude Code reported, whose reset is still ahead,
-  is at that share of your plan or more, VIKI starts no chat on its own.
-- **At your plan limit:** while your plan limit is reached, VIKI holds those chats until that limit
-  resets, whatever you pick here.
-- **Before Claude Code reports:** until Claude Code first reports your plan use after VIKI Agent
-  starts, VIKI holds every start this setting holds, whatever you pick here, **Off** included.
+With **Run my saved checks** set to **Allowed**, checks can still run during the pause,
+even before Claude Code first reports usage. These commands can change files and use
+the network. Choose **Ask first** to have Decision wait for you to select
+**Run checks**.
 
-A chat it holds back is not stored and does not count against a daily limit, so VIKI starts it at
-its first check after the hold ends. While it holds them, **What VIKI may do** reads **Holding** and
-says until when.
+- At or above your chosen percentage in any active usage window, starts wait until usage
+  falls below that percentage or the affected windows reset.
+- Even with **Off**, starts wait for Claude Code's first plan usage report after each app
+  launch. If you reach your plan limit, they wait until it resets.
 
-Your own **Prepare a plan** and **Start a chat to do it** are not held.
+Look for **Holding** in **What VIKI may do**. The pause message gives the reset time
+when known. Otherwise it says VIKI is waiting for Claude Code to report again.
+
+Decision doesn't store a held chat or count it against your daily limit. At the first check
+after the pause ends, Decision starts the chat if it still qualifies.
+You can still select **Prepare a plan** or **Start a chat to do it**.
 
 ### Start Bots' work
 
@@ -968,7 +977,7 @@ in at most five numbered steps, what approving does, with its evidence under a c
 heading that the card folds shut until you open it. The chat waits for your approval before it changes
 anything. On that plan:
 
-- **Approve:** makes the change.
+- **Approve** lets the chat carry out the plan.
 - **Keep planning:** turns it down only if that chat then ends without your approval, so approving
   it later in the same chat still counts as approved.
 
@@ -1092,7 +1101,7 @@ tasks look done and how many need a new date) before that list, with its reasons
 **Details** heading that the card folds shut until you open it. The chat waits for your approval
 before it changes anything. On that plan:
 
-- **Approve:** makes the change.
+- **Approve** lets the chat carry out the plan.
 - **Keep planning:** turns it down only if that chat then ends without your approval, so approving
   it later in the same chat still counts as approved.
 
@@ -1120,6 +1129,10 @@ already raised.
   does not apply to them.
 
 ### Run my saved checks
+
+This setting controls checks that Decision can start when a project moves to a new commit.
+For a Kanban card, [Checker](security.md#the-checker-launcher) checks the requirements
+in a separate chat.
 
 **Run my saved checks** picks **Off**, **Ask first** (the default) or **Allowed**. When
 a trusted project stays for ten minutes at a commit that some of its saved checks have not run
@@ -1191,8 +1204,8 @@ start with **Suggest destinations**.
 
 What VIKI starts and offers depends on the policy of the vault you have open:
 
-- **Protected:** VIKI only prepares plans: it starts and offers no work chat, whatever
-  **Start chats to do work** says.
+- **Protected** allows Decision to prepare plans and suggest inbox destinations. It cannot
+  offer or start a work chat, regardless of **Start chats to do work**.
 - **Read-only (existing folder):** VIKI starts and offers no plan and no work chat.
 
 Self-improvement drafts that wait for you to send them still come in every vault. Message drafts

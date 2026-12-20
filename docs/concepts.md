@@ -1,30 +1,39 @@
 # How VIKI Agent works
 
-VIKI Agent is a local app for working with Claude Code, Codex and your Markdown vault.
-It brings the task, the agent's work and the evidence for your review into one window.
+VIKI Agent runs Claude Code and Codex on your computer. Both can use the domain knowledge,
+decisions and reasoning you record in a Markdown vault. You can keep a personal vault or
+[share a vault through Git](using-the-app.md#share-a-vault-through-git) with others in
+your organization.
 
-You can move from a note or a due task to a conversation, work in a project, inspect the
-result and keep a useful finding for later.
+For example, someone in operations records why the team decided to keep identical rows.
+They can represent separate orders. A chat can use that decision to weigh two fixes for an
+import that repeats rows after a timeout. Dropping matching rows could erase a valid order.
+Resuming after the last saved row preserves both.
+
+On Kanban, the Chief Bot assigns the fix to a specialist Bot. The Checker Bot checks
+that an interrupted import saves each order exactly once. Review the test results and
+the draft pull request before you merge the fix.
 
 Start with [Getting started](getting-started.md) for installation and a first conversation.
 See [Known issues](known-issues.md) for limits you may run into.
 
 ## The parts and the value they provide
 
-VIKI Agent's parts form a workflow rather than one automatic authority.
+You choose what Decision can start. Kanban has separate controls for automatic work.
 
 | Part | What it does | Why it helps |
 |---|---|---|
-| Decision (the Decision Engine) | Evaluates supported signals with a model, current context, history and local gates; falls back to rules | Can raise a suggestion or start eligible work within your grants |
+| Decision (the Decision Engine) | Uses local rules and an optional model to weigh what needs attention against your goals, recent activity and feedback | Can suggest a next step, prepare a plan or start work you allow |
+| Bots | Chief assigns a card, a specialist does the work and Checker checks each requirement | You can track the result, evidence and any repairs on the card |
 | Chat agent | Uses the installed Claude Code or Codex CLI for the conversation and presents its tool activity and permission requests | Lets you review the work from the chat |
 | Project | Connects a trusted code repository to chat, its worktrees, git health and pull requests | Lets you inspect a change in its project context |
 | Worktree | A separate working folder VIKI Agent makes for a chat, with a git line, pull request buttons and cleanup | Keeps each chat's changes apart from the main checkout |
-| Markdown vault | Holds notes you can read, link, search and attach as explicit excerpts | Keeps decisions and source material in files you can use outside the app |
+| Markdown vault | Holds notes you can read, link, search and attach as excerpts | People can share rules, examples, decisions and sources through one Git repository |
 | Review and recovery controls | Bind supported actions to the version you reviewed and preserve recoverable state | Help you notice changed inputs and recover interrupted work |
 
 This example follows a chat that uses Claude Code.
 
-![VIKI Agent workflow: notice opportunities, decide when to help, work within your grants and learn from feedback, with grants, daily limits, quiet hours, Needs you and Stop all underneath](assets/brand-workflow.svg)
+![VIKI’s Decision Engine uses recent activity and feedback to suggest next steps or start work within your permissions and daily limits. Kanban runs separately.](assets/brand-workflow.svg)
 
 ```text
 Notice what needs attention
@@ -42,9 +51,9 @@ Review changes, results and outstanding questions
 Keep a finding or decide the next action
 ```
 
-Decision chooses attention, timing and eligible work. Claude Code does the work you start or
-allow through a grant. A permission, a draft proposal and a completed file change each have their
-own meaning.
+Decision can suggest a next step, ask for permission or start work you allow. Claude Code
+runs the chats. Approving a plan allows work to begin. Check the chat for the changes
+it actually made.
 
 ## How profiles, Bots and routines fit together
 
@@ -58,7 +67,7 @@ chat state, and reviewing work. An ordinary chat can use Claude Code or Codex.
 | Bot | A profile and persistent vault pair, its reopenable conversation and the routines using that pair | Research in your product vault |
 | Chat/session | One conversation with an agent. A Bot can use Claude Code or Codex. | A follow-up about the research brief |
 | Routine | A prompt, profile, vault, trigger and run settings; each attempt gets a fresh chat | Pick up Research's oldest `todo` card |
-| Native subagent | A helper called from a chat for one task | The Kanban pack's Checker checks the card's Done when list |
+| Native subagent | A helper called from a chat for one task | The Kanban pack's `checker` helper can check the **Done when** list when there is no Checker Bot |
 | Vault | Markdown project overviews, tasks, cards, sources and results | `10-projects/website/website.md` and `kanban/backup-comparison.md` |
 | Decision | Observes supported signals, evaluates attention and checks which work may start | Offer **Start** for Research or begin its eligible routine |
 | JEV | TypeSafe's optional assessment model within Decision; the app shows it as the **Decision model** | Rate whether a due task advances a listed goal and whether preparation would help |
@@ -91,15 +100,17 @@ Regular chat --> Claude Code --> Review reply and resulting files
 Chief is a Bot conversation for routing requests. With Claude Code and the Kanban pack, it records a request
 as a card for a specialist.
 
-- **VIKI's local Kanban and routine checks:** can then start that specialist through
-  **Start Bots' work**. JEV is not required for that start.
-- **A fixed-time routine:** uses the scheduler instead.
+- **Decision** can start a tested routine for a waiting card under **Start Bots' work**.
+  This path works without JEV.
+- **A scheduled routine** starts at the time you set.
 
-Both paths produce a new run chat, separate from the Bot's regular conversation. See
+Both paths open a new run chat, separate from the Bot's regular conversation. See
 [Chat, Chief or a specialist](bots.md#choose-chat-chief-or-a-specialist) for the entry points
 and a worked example.
 
-A card can also start by itself, with no routine. See [Kanban](bots.md#kanban).
+[Kanban](bots.md#kanban) can also start an eligible card without a routine. A specialist
+records evidence for each **Done when** item. When a Bot holds the Checker seat,
+a **FAIL** can send the work back to the specialist up to twice per card.
 
 ### JEV's part in Decision
 
@@ -123,9 +134,10 @@ The workflow is covered in several places:
 
 ## The proactive loop
 
-Decision connects opportunities, attention, delegated work and feedback. This makes proactivity
-useful between prompts: a supported next step can reach you, and an eligible task can start
-within the authority you have chosen.
+If an active project’s notes stay unchanged for two weeks, Decision can start a chat to
+propose three next steps. Once a trusted project stays on a new commit for ten minutes,
+Decision can offer to run checks you’ve used there or run them with your permission.
+Your feedback helps VIKI decide which suggestions to show and when.
 
 | Stage | What it does | Your control |
 | --- | --- | --- |
@@ -270,7 +282,8 @@ Local checks also apply:
 
 These rules also apply:
 
-- **Vault policy:** in a protected vault VIKI starts only plans, and in a read-only vault none.
+- In a protected vault, Decision can prepare plans and suggest inbox destinations.
+  It cannot start work chats. In a read-only vault it starts neither plans nor work chats.
 - **Chats at once:** at most two chats that Decision starts run at once, within separate daily
   limits.
 - **Tool use:** Claude Code's own permissions still govern tool use.
@@ -283,11 +296,12 @@ The loop reaches you inside the app.
 - It does not choose among your devices or escalate to a messaging bridge after silence.
 - It starts a Bot only through that Bot's tested routine set to
   **Only when a card is waiting**, under **Start Bots' work**.
-- Outside the loop, the Checker launcher starts the Checker on a card set to review and the
-  card's Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the
-  card starter starts a never-started `todo` card, two at a time, in a project you switched on or
-  in a vault whose Bots work on their own, which is the default
-  ([The card starter](security.md#the-card-starter)).
+- Outside Decision, [Kanban](security.md#the-card-starter) can start up to two cards
+  at once in an open vault window. Vault cards can start by default in ordinary and
+  protected vaults. For automatic code card starts, enable **Bots work on their own**
+  in the trusted project. A handoff can start another turn on the same card.
+- [Checker](security.md#the-checker-launcher) can check work and send it back even when
+  automatic starts are off for the project.
 - Messaging connections and Bot routine notices have separate controls.
 
 See the [Decision guide](decision-engine.md).
@@ -346,7 +360,7 @@ or reviewing an agent's work.
 | Layer | What protects it | What you still review |
 |---|---|---|
 | Claude Code execution | Your instructions, hooks, permissions and the app's visible controls | Whether the configured rules cover the operation and whether the result is correct |
-| Saving a note in the app | Saves go only to an ordinary vault, and a save stops if the note changed elsewhere first | The intended content, the destination and any conflict or **Recovery** notice |
+| Saving a note in the app | The app needs an ordinary vault it created. A save stops if the note changed elsewhere first | The intended content, the destination and any conflict or **Recovery** notice |
 | Governed proposals and memory | A choice or approval bound to the content reviewed; protected changes remain proposals | Whether the source still supports the claim and whether the change was actually made |
 
 ### Hooks belong to your Claude Code configuration
@@ -370,13 +384,14 @@ VIKI Agent's own note saves have their own checks, separate from your hooks:
 
 ### Vault policy determines what the app can save
 
-An ordinary vault is one whose policy is **Ordinary**; it is the only kind VIKI Agent saves notes
-into. There, VIKI Agent can save a single note and run the documented rename, move, archive,
-delete-to-recovery and restore actions:
+For direct note saves, VIKI Agent needs a vault it created and finished setting up with
+the **Ordinary** policy. Changing the policy on a [Git clone](using-the-app.md#share-a-vault-through-git)
+still leaves the Vault view read-only. In an eligible vault, VIKI Agent can save a note,
+rename, move or archive it, delete it to recovery and restore it on these systems.
 
-- on Windows;
-- on APFS on macOS;
-- on ext4, XFS, Btrfs or tmpfs on Linux.
+- Windows on NTFS
+- macOS on APFS
+- Linux on ext4, XFS, Btrfs or tmpfs
 
 If the note changed elsewhere first, a save stops and your draft stays. The app also supports a
 create-only copy, under `attachments/`, of a chat attachment you choose to keep.
@@ -471,8 +486,13 @@ controls do not establish prevention of agent aging.
 
 ## A coding workflow you can repeat
 
-The steps below show how you might work on a coding goal in your own project. For example,
-suppose you want to fix a settings panel that loses a draft when the user changes tabs.
+For a fix you want Bots to handle, give [Chief](bots.md#send-a-request-to-chief) the
+expected behavior. With **Bots work on their own** enabled, a project can push a checked
+commit and open a draft pull request. You control the merge. The [Verifier preview](bots.md#verifier-preview)
+describes the separate development build.
+
+To guide the change yourself in a chat, try fixing a settings panel that loses a draft when
+the user changes tabs.
 
 1. **Open and inspect the project.** In **Projects**, choose **Add project…**, trust it on its
    **Settings** tab, then make a **New worktree** and **Start chat**. The chat header shows where
@@ -486,9 +506,9 @@ suppose you want to fix a settings panel that loses a draft when the user change
 4. **Follow the work.** Read the plan and tool activity, answer questions and review requested
    permissions in context. Inspect agent-run results before using them as the basis for a change.
 5. **Review the result.** Read the changed files and diff. A worktree's page has **Changes**,
-   **Checks** and **Pull request** tabs: commit, run saved checks, then **Publish draft PR** and
-   **Merge #N**. A displayed check
-   result does not make other checks unnecessary or establish that the whole change is correct.
+   **Checks** and **Pull request** tabs. Commit, run the saved checks and choose **Publish draft PR**.
+   Choose **Mark ready for review** on the draft. After review, choose **Merge #n** when the
+   page shows **Ready to merge**. A passing check covers only what it tested.
 6. **Keep what will help later.** Record the cause, the decision and the evidence in a note, or
    prepare a proposal for a protected vault. Use the save or proposal flow that fits the vault's
    policy.
@@ -577,7 +597,8 @@ The user-facing concepts above map to these entry points in the source checkout:
 | Active project notes becoming goal titles | `src/viki_agent/automation/brief.py`, `read_goals`; `src/viki_agent/decision_loop/state.py`, `build_state` |
 | JEV request and structured response validation | `src/viki_agent/decision_loop/model.py`, `DecisionModel.ask`; the guide and questions in `playbook.py` |
 | Assessments becoming attention, timing and work choices | `src/viki_agent/decision_loop/arbiter.py`, `decide`; item text in `templates.py`, `render` |
-| A Kanban card becoming a Bot run | `src/viki_agent/decision_loop/engine.py`, `DecisionLoopEngine._plan_seats` and `_start_seats`; `seats.py`, `plan`; `src/viki_agent/automation/tasks.py`, `TaskRunner.run_decision` |
+| Automatic card starts and checks in the window | `frontend/src/App.tsx`, `CardStartRunner` and `CardCheckRunner` |
+| Decision starting a Bot's routine for a waiting card | `src/viki_agent/decision_loop/engine.py`, `DecisionLoopEngine._plan_seats` and `_start_seats`, `seats.py`, `plan`, and `src/viki_agent/automation/tasks.py`, `TaskRunner.run_decision` |
 
 The model-assessment path and the seat-start path are distinct in the engine. When changing
 proactive behavior, trace the applicable start path as well as its launcher item. Changing a
