@@ -6,13 +6,13 @@ import logging
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.workspace_code.test_code_files import link_dir
 from tests.workspace_code.test_code_git import (
     _commit,
-    _count_git,
     _git,
     _refusal,
     _repo,
@@ -35,6 +35,22 @@ def _no_git_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _diff(git: CodeGit, workspace_id: str, ref: str) -> FileDiff:
     return diff(git, git._files, workspace_id, ref)
+
+
+def _count_git(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+    """The arguments of every Git call, which then runs as it would; options such as `keep_cr`
+    pass through."""
+    calls: list[tuple[str, ...]] = []
+    real = winproc.git
+
+    def counting(
+        cwd: str | os.PathLike[str], *args: str, timeout: float = 15.0, **options: Any
+    ) -> str:
+        calls.append(args)
+        return real(cwd, *args, timeout=timeout, **options)
+
+    monkeypatch.setattr(winproc, "git", counting)
+    return calls
 
 
 def _subcommands(calls: list[tuple[str, ...]]) -> list[str]:
@@ -76,6 +92,47 @@ def test_a_staged_change_and_a_deleted_file_both_diff_against_head(tmp_path: Pat
     deleted = _diff(git, workspace_id, "gone.txt").text
     assert staged is not None and "+a2" in staged
     assert deleted is not None and "-gone" in deleted
+
+
+@needs_git
+def test_a_crlf_to_lf_change_keeps_its_carriage_returns(tmp_path: Path) -> None:
+    root, git, workspace_id = _committed(tmp_path, "a.txt", b"one\r\ntwo\r\n")
+    (root / "a.txt").write_bytes(b"one\ntwo\n")
+    shown = _diff(git, workspace_id, "a.txt")
+    assert shown.text is not None
+    # What Git prints: the removed lines end in \r\n and the added ones in \n.
+    assert "-one\r\n-two\r\n+one\n+two\n" in shown.text, repr(shown.text)
+
+
+@needs_git
+def test_a_lone_cr_in_an_added_line_stays_one_added_line(tmp_path: Path) -> None:
+    root, git, workspace_id = _committed(tmp_path, "a.txt", b"one\n")
+    (root / "a.txt").write_bytes(b"one\nadded\rsecond part\n")
+    shown = _diff(git, workspace_id, "a.txt")
+    assert shown.text is not None
+    added = [line for line in shown.text.split("\n") if line.startswith("+") and "added" in line]
+    # One added line in the file: the part after the CR is not a row of its own.
+    assert added and "second part" in added[0], repr(shown.text)
+
+
+@needs_git
+def test_a_carriage_return_before_binary_files_does_not_make_a_text_file_binary(
+    tmp_path: Path,
+) -> None:
+    root, git, workspace_id = _committed(tmp_path, "a.txt", b"one\n")
+    (root / "a.txt").write_bytes(b"one\nx\rBinary files a and b differ\n")
+    shown = _diff(git, workspace_id, "a.txt")
+    assert shown.reason is None and shown.text is not None and "+x\rBinary files" in shown.text
+
+
+@needs_git
+def test_a_historical_diff_keeps_its_carriage_returns(tmp_path: Path) -> None:
+    root, git, workspace_id = _committed(tmp_path, "a.txt", b"one\r\n")
+    base = git.head(root)
+    (root / "a.txt").write_bytes(b"one\n")
+    _commit(root, "second")
+    shown = code_diff.diff_at(git, root, "a.txt", between=(base, git.head(root)))
+    assert shown.text is not None and "-one\r\n+one\n" in shown.text, repr(shown.text)
 
 
 @needs_git
@@ -286,7 +343,7 @@ def test_a_git_failure_is_git_unavailable_and_logs_no_path(
     root.mkdir()
     git, workspace_id = _setup(tmp_path, root)
 
-    def fake(_cwd: object, *args: str, timeout: float = 15.0) -> str:
+    def fake(_cwd: object, *args: str, timeout: float = 15.0, **_options: object) -> str:
         subcommand = args[len(HARDENING)]
         if subcommand == "rev-parse" and "--show-prefix" in args:
             return "true\n\n"
@@ -336,3 +393,35 @@ def test_textconv_external_diff_and_fsmonitor_never_run(tmp_path: Path) -> None:
     winproc.git(root, "diff", "HEAD", "--", "a.txt")
     winproc.git(root, "diff", "--no-ext-diff", "HEAD", "--", "a.txt")
     assert [name for name, marker in markers.items() if not marker.exists()] == []
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("diff.noprefix", "true"),
+        ("diff.mnemonicPrefix", "true"),
+        ("diff.srcPrefix", "SRC/"),
+        ("diff.dstPrefix", "DST/"),
+        ("diff.context", "0"),
+        ("diff.interHunkContext", "40"),
+        ("diff.orderFile", "order-file"),
+        ("diff.renames", "copies"),
+        ("color.ui", "always"),
+        ("color.diff", "always"),
+    ],
+)
+def test_the_diff_does_not_depend_on_the_repositorys_display_settings(
+    tmp_path: Path, key: str, value: str
+) -> None:
+    old = "".join(f"line {number}\n" for number in range(1, 21)).encode()
+    root, git, workspace_id = _committed(tmp_path, "a.txt", old)
+    new = old.replace(b"line 2\n", b"changed 2\n").replace(b"line 12\n", b"changed 12\n")
+    (root / "a.txt").write_bytes(new)
+    (root / "order-file").write_text("a.txt\n", encoding="utf-8")
+    plain = _diff(git, workspace_id, "a.txt").text
+    assert plain is not None and plain.count("\n@@ ") == 2  # two hunks, plain `a/` and `b/` names
+
+    _git(root, "config", key, value)
+
+    assert _diff(git, workspace_id, "a.txt").text == plain

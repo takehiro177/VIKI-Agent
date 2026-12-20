@@ -372,6 +372,30 @@ function pushProps(over: Partial<Parameters<typeof PushPanel>[0]> = {}) {
 }
 
 describe("PushPanel", () => {
+  test("Check again asks about the head that was pushed, not a later one", async () => {
+    const LATER = "5555555555555555555555555555555555555555";
+    const push = vi.fn().mockResolvedValue({ outcome: "unknown", remote_oid: null });
+    const check = vi.fn(async (_id: string, body: { head_oid: string }) => ({
+      outcome: body.head_oid === HEAD ? "pushed" : "not_pushed",
+      remote_oid: HEAD,
+    }));
+    const api = stub({ push, check } as Partial<ReviewApi>);
+    const { rerender } = render(<PushPanel {...pushProps({ api })} />);
+    click("Push viki/b to origin");
+    await settle();
+    // A commit lands before Check again; the review reads again with the new head.
+    rerender(<PushPanel {...pushProps({ api, headOid: LATER })} />);
+    click("Check again");
+    await settle();
+    expect(check.mock.calls[0]?.[1].head_oid).toBe(HEAD);
+    expect(screen.getByRole("status").textContent).toBe("Pushed viki/b to origin.");
+  });
+
+  test("the button names the remote the push goes to", () => {
+    render(<PushPanel {...pushProps({ remote: "upstream" })} />);
+    expect(screen.getByRole("button", { name: "Push viki/b to upstream" })).toBeTruthy();
+  });
+
   test("shows the remote line, last fetched or not on the remote", () => {
     const { rerender } = render(<PushPanel {...pushProps()} />);
     expect(screen.getByText("Remote origin; last fetched at 444444444444")).toBeTruthy();
@@ -384,7 +408,7 @@ describe("PushPanel", () => {
     const push = vi.fn().mockReturnValue(pending.promise);
     const props = pushProps({ api: stub({ push }) });
     render(<PushPanel {...props} />);
-    click("Push viki/b");
+    click("Push viki/b to origin");
     expect(push).toHaveBeenCalledTimes(1);
     expect(push.mock.calls[0]?.[0]).toBe(W);
     expect(push.mock.calls[0]?.[1]).toEqual({
@@ -407,7 +431,7 @@ describe("PushPanel", () => {
   test("a push refused for changed Git settings says the catalog sentence as an alert", async () => {
     const push = vi.fn().mockRejectedValue(new ReviewApiError("git_settings_changed"));
     render(<PushPanel {...pushProps({ api: stub({ push }) })} />);
-    click("Push viki/b");
+    click("Push viki/b to origin");
     await settle();
     expect(screen.getByRole("alert").textContent).toBe(reviewRefusal("git_settings_changed"));
     expect(screen.getByRole("alert").textContent).toMatch(/^This folder's Git settings or hooks/);
@@ -417,14 +441,14 @@ describe("PushPanel", () => {
     const push = vi.fn().mockResolvedValue({ outcome: "unknown", remote_oid: null });
     const props = pushProps({ api: stub({ push }) });
     render(<PushPanel {...props} />);
-    click("Push viki/b");
+    click("Push viki/b to origin");
     await settle();
     expect(screen.getByRole("status").textContent).toBe(
       "VIKI couldn't tell whether the push finished.",
     );
     expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
     expect(
-      (screen.getByRole("button", { name: "Push viki/b" }) as HTMLButtonElement).disabled,
+      (screen.getByRole("button", { name: "Push viki/b to origin" }) as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(props.onDone).not.toHaveBeenCalled();
   });
@@ -434,7 +458,7 @@ describe("PushPanel", () => {
     const check = vi.fn().mockResolvedValue({ outcome: "pushed", remote_oid: HEAD });
     const props = pushProps({ api: stub({ push, check }) });
     render(<PushPanel {...props} />);
-    click("Push viki/b");
+    click("Push viki/b to origin");
     await settle();
     click("Check again");
     await settle();
@@ -455,7 +479,7 @@ describe("PushPanel", () => {
     const check = vi.fn().mockResolvedValue({ outcome: "not_pushed", remote_oid: SEEN });
     const props = pushProps({ api: stub({ push, check }) });
     render(<PushPanel {...props} />);
-    click("Push viki/b");
+    click("Push viki/b to origin");
     await settle();
     click("Check again");
     await settle();
@@ -465,7 +489,7 @@ describe("PushPanel", () => {
     expect(props.onDone).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
     expect(
-      (screen.getByRole("button", { name: "Push viki/b" }) as HTMLButtonElement).disabled,
+      (screen.getByRole("button", { name: "Push viki/b to origin" }) as HTMLButtonElement).disabled,
     ).toBe(false);
   });
 
@@ -473,7 +497,7 @@ describe("PushPanel", () => {
     const push = vi.fn().mockResolvedValue({ outcome: "unknown", remote_oid: null });
     const check = vi.fn().mockRejectedValue(new ReviewApiError("push_failed"));
     render(<PushPanel {...pushProps({ api: stub({ push, check }) })} />);
-    click("Push viki/b");
+    click("Push viki/b to origin");
     await settle();
     click("Check again");
     await settle();
@@ -487,12 +511,12 @@ describe("PushPanel", () => {
     const push = vi.fn().mockRejectedValue(new ReviewApiError("push_rejected"));
     const props = pushProps({ api: stub({ push }) });
     render(<PushPanel {...props} />);
-    click("Push viki/b");
+    click("Push viki/b to origin");
     await settle();
     expect(screen.getByRole("alert").textContent).toBe(reviewRefusal("push_rejected"));
     expect(props.onDone).not.toHaveBeenCalled();
     expect(
-      (screen.getByRole("button", { name: "Push viki/b" }) as HTMLButtonElement).disabled,
+      (screen.getByRole("button", { name: "Push viki/b to origin" }) as HTMLButtonElement).disabled,
     ).toBe(false);
   });
 
@@ -504,7 +528,9 @@ describe("PushPanel", () => {
   test.each(disabled)("is disabled with its words: %s", (_name, over, words) => {
     const props = pushProps({ api: stub({ push: vi.fn() }), ...over });
     render(<PushPanel {...props} />);
-    const button = screen.getByRole("button", { name: "Push viki/b" }) as HTMLButtonElement;
+    const button = screen.getByRole("button", {
+      name: over.remote === null ? "Push viki/b" : "Push viki/b to origin",
+    }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(screen.getByText(words)).toBeTruthy();
     fireEvent.click(button);
@@ -558,7 +584,9 @@ describe("server strings stay text", () => {
     );
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("b")).toBeNull();
-    expect(screen.getByRole("button", { name: "Push <script>alert(1)</script>" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Push <script>alert(1)</script> to <b>r</b>" }),
+    ).toBeTruthy();
     expect(screen.getByText("Remote <b>r</b>; last fetched at 444444444444")).toBeTruthy();
   });
 });

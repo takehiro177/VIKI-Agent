@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import uuid
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
@@ -59,8 +60,11 @@ _MESSAGES = {
     "empty_draft": "There's no draft to send.",
     "unsupported_attachment": "This attachment is larger than Claude Code can accept.",
     "conflict": "This entry in the send history can't be changed. Check its current state.",
+    # At the cap `accept` first frees an earlier launch's older sends; this answer means nothing
+    # more can go (each chat keeps its newest send). The Send history reset frees it.
     "capacity": (
-        "The send history's storage limit has been reached. Check the records you've saved."
+        "This vault's send history is full. In the app menu, open Data locations and reset "
+        "Send history, then send again."
     ),
     "protection": (
         "Couldn't safely read or write the submission. "
@@ -73,6 +77,7 @@ _MESSAGES = {
     "internal": "Couldn't finish processing the send history.",
     "unsafe_path": "Couldn't check the send history's save location.",
 }
+logger = logging.getLogger(__name__)
 
 
 class CommandError(RuntimeError):
@@ -198,10 +203,36 @@ class CommandService:
     def __init__(self, state: AppState, vault: Path, *, owner: str) -> None:
         self._store = state.store
         self._owner = _uuid(owner)
+        self._reclaimed = False
+        self._reclaim_refused = False
         try:
             self._scope = draft_scope(vault)
         except DraftError as exc:
             raise CommandError(exc.code) from None
+
+    def _reclaim(self, incoming_bytes: int) -> bool:
+        """Free room for one send of `incoming_bytes` text bytes from an earlier launch's older
+        sends (`SessionStore.reclaim_commands` holds the rules). True when rows went."""
+        try:
+            freed = self._store.reclaim_commands(
+                self._scope,
+                self._owner,
+                max_rows=MAX_COMMANDS,
+                max_bytes=MAX_SCOPE_BYTES,
+                incoming_bytes=incoming_bytes,
+            )
+        except StateError as refusal:
+            # A lock collision answers `busy`; the full history is still the true answer. Once
+            # per launch, so a contended store cannot grow the rotating log by a line per send.
+            if not self._reclaim_refused:
+                self._reclaim_refused = True
+                logger.warning("send history reclaim refused: %s", refusal.code)
+            return False
+        if freed and not self._reclaimed:
+            # Once per launch: from the moment a vault is full every send reclaims.
+            self._reclaimed = True
+            logger.warning("send history reclaimed: %d", freed)
+        return freed > 0
 
     @contextlib.contextmanager
     def _access(self) -> Iterator[None]:
@@ -336,6 +367,8 @@ class CommandService:
     def accept(self, value: CommandInput, *, context: str = "") -> tuple[CommandRecord, bool]:
         value = _input(value)
         snapshot_refs: tuple[tuple[str, str], ...] = ()
+        # Set when the quota refused this send: the text bytes it needs room for.
+        full: int | None = None
 
         def changed(
             current: CommandRow | None,
@@ -343,7 +376,7 @@ class CommandService:
             usage: tuple[int, int],
             prior: CommandRow | None,
         ) -> CommandRow:
-            nonlocal snapshot_refs
+            nonlocal snapshot_refs, full
             if current is not None:
                 self._same(current, value)
                 self._decode(current)
@@ -374,6 +407,7 @@ class CommandService:
             )
             plaintext = submitted.text.encode("utf-8")
             if usage[0] >= MAX_COMMANDS or usage[1] + len(plaintext) > MAX_SCOPE_BYTES:
+                full = len(plaintext)
                 raise CommandError("capacity")
             format_value = submitted_turn.wire_format
             # Format 1 keeps the released text-only body; 2 and 3 store the JSON envelope, whose
@@ -401,15 +435,26 @@ class CommandService:
             def refs(_draft: DraftRecord | None) -> tuple[tuple[str, str], ...]:
                 return snapshot_refs
 
-            row, created = self._store.accept_command(
-                self._scope,
-                value.command_id,
-                value.session_id,
-                value.draft_revision,
-                value.source_draft_id,
-                changed,
-                asset_refs=refs,
-            )
+            def store() -> tuple[CommandRow, bool]:
+                return self._store.accept_command(
+                    self._scope,
+                    value.command_id,
+                    value.session_id,
+                    value.draft_revision,
+                    value.source_draft_id,
+                    changed,
+                    asset_refs=refs,
+                )
+
+            try:
+                row, created = store()
+            except CommandError as exc:
+                # The quota is full: free an earlier launch's older sends, then one retry. A
+                # reclaim that cannot make room deletes nothing, and the refusal stands.
+                if exc.code != "capacity" or full is None or not self._reclaim(full):
+                    raise
+                full = None
+                row, created = store()
             return self._decode(row), created
 
     def get(self, command_id: str) -> CommandRecord:

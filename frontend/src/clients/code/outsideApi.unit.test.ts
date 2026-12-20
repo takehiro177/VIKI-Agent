@@ -220,6 +220,19 @@ test("remove reads the pr_open reason", async () => {
   ).toEqual({ outcome: "kept", reason: "pr_open", ignoredCount: null });
 });
 
+test("remove reads the protected_inside reason", async () => {
+  const api = createOutsideApi("t", reply({ outcome: "kept", reason: "protected_inside" }));
+  expect(
+    await api.remove(W, {
+      ...admission,
+      path: "p",
+      head: OID,
+      unlock: false,
+      ignoredCount: null,
+    }),
+  ).toEqual({ outcome: "kept", reason: "protected_inside", ignoredCount: null });
+});
+
 test("list rejects a bad workspace id", async () => {
   expect(await code(createOutsideApi("t", reply({})).list("nope"))).toBe("invalid_workspace");
 });

@@ -281,6 +281,18 @@ def test_a_read_only_note_names_the_platform_remedy() -> None:
     assert response.json()["error"] == {"code": "read_only_target", "message": message}
 
 
+def test_a_path_too_long_for_windows_is_400_and_says_what_to_shorten() -> None:
+    service = _Service()
+    service.error = MutationError("path_too_long")
+    with TestClient(_app(service)) as client:
+        response = client.put(_path(), headers=MUTATION, json=_body())
+    assert response.status_code == 400
+    assert response.json()["error"] == {
+        "code": "path_too_long",
+        "message": "This path is too long for Windows to open. Use a shorter note name or folder.",
+    }
+
+
 def test_a_raised_conflict_is_409_not_an_outage() -> None:
     service = _Service()
     service.error = MutationError("conflict", stage_retained=True)

@@ -164,7 +164,9 @@ const click = async (name: string | RegExp) => {
 const tick = (path: string) =>
   fireEvent.click(screen.getByRole("checkbox", { name: `Include ${path}` }));
 const write = (message: string) =>
-  fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: message } });
+  fireEvent.change(screen.getByLabelText("Commit message"), {
+    target: { value: message },
+  });
 const commitButton = () => screen.getByRole("button", { name: COMMIT }) as HTMLButtonElement;
 const form = () => {
   const found = screen.getByLabelText("Commit message").closest("form");
@@ -239,7 +241,9 @@ describe("shown again", () => {
   });
 
   test("hidden and shown again with a box ticked reads nothing", async () => {
-    const api = stub({ review: vi.fn().mockResolvedValue(review({ entries: [text("a.txt")] })) });
+    const api = stub({
+      review: vi.fn().mockResolvedValue(review({ entries: [text("a.txt")] })),
+    });
     const { rerender } = render(view(api, true));
     await settle();
     tick("a.txt");
@@ -248,14 +252,23 @@ describe("shown again", () => {
     await settle();
     expect(reviewCalls(api)).toHaveLength(1);
     expect(
-      (screen.getByRole("checkbox", { name: "Include a.txt" }) as HTMLInputElement).checked,
+      (
+        screen.getByRole("checkbox", {
+          name: "Include a.txt",
+        }) as HTMLInputElement
+      ).checked,
     ).toBe(true);
   });
 
   test("hidden and shown again with a file open reads nothing", async () => {
     const api = stub({
       review: vi.fn().mockResolvedValue(review({ entries: [text("a.txt")] })),
-      view: vi.fn().mockResolvedValue({ path: "a.txt", diff: "d", content: null, reason: null }),
+      view: vi.fn().mockResolvedValue({
+        path: "a.txt",
+        diff: "d",
+        content: null,
+        reason: null,
+      }),
     });
     const { rerender } = render(view(api, true));
     await settle();
@@ -284,7 +297,11 @@ describe("shown again", () => {
     later.resolve(review({ entries: [text("b.txt")] }));
     await settle();
     expect(
-      (screen.getByRole("checkbox", { name: "Include a.txt" }) as HTMLInputElement).checked,
+      (
+        screen.getByRole("checkbox", {
+          name: "Include a.txt",
+        }) as HTMLInputElement
+      ).checked,
     ).toBe(true);
     expect(screen.queryByRole("checkbox", { name: "Include b.txt" })).toBeNull();
   });
@@ -306,7 +323,11 @@ describe("shown again", () => {
     later.reject(new Error("down"));
     await settle();
     expect(
-      (screen.getByRole("checkbox", { name: "Include a.txt" }) as HTMLInputElement).checked,
+      (
+        screen.getByRole("checkbox", {
+          name: "Include a.txt",
+        }) as HTMLInputElement
+      ).checked,
     ).toBe(true);
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -426,7 +447,12 @@ describe("shown again", () => {
         .fn()
         .mockResolvedValueOnce(review({ entries: [text("a.txt")] }))
         .mockReturnValueOnce(later.promise),
-      view: vi.fn().mockResolvedValue({ path: "a.txt", diff: "d", content: null, reason: null }),
+      view: vi.fn().mockResolvedValue({
+        path: "a.txt",
+        diff: "d",
+        content: null,
+        reason: null,
+      }),
     });
     const { rerender } = render(view(api, true));
     await settle();
@@ -517,7 +543,9 @@ describe("the checkout", () => {
     });
     await setup(api);
     expect(screen.getByText("src/a.ts")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Checkout"), { target: { value: wt.worktree_id } });
+    fireEvent.change(screen.getByLabelText("Checkout"), {
+      target: { value: wt.worktree_id },
+    });
     await settle();
     expect(api.review).toHaveBeenLastCalledWith(W, wt.worktree_id, expect.any(AbortSignal));
     expect(screen.queryByText("src/a.ts")).toBeNull();
@@ -556,7 +584,9 @@ describe("the checkout", () => {
   });
 
   test("a failed review shows its refusal words", async () => {
-    const api = stub({ review: vi.fn().mockRejectedValue(new ReviewApiError("git_unavailable")) });
+    const api = stub({
+      review: vi.fn().mockRejectedValue(new ReviewApiError("git_unavailable")),
+    });
     await setup(api);
     expect(screen.getByRole("alert").textContent).toBe("Git could not do this. Try again later.");
   });
@@ -608,7 +638,11 @@ describe("the entries", () => {
     await click("Select all");
     expect(screen.getByText("2 of 2 files selected")).toBeTruthy();
     expect(
-      (screen.getByRole("checkbox", { name: "Include src/b.ts" }) as HTMLInputElement).checked,
+      (
+        screen.getByRole("checkbox", {
+          name: "Include src/b.ts",
+        }) as HTMLInputElement
+      ).checked,
     ).toBe(true);
     await click("Clear");
     expect(screen.getByText("0 of 2 files selected")).toBeTruthy();
@@ -659,11 +693,11 @@ describe("the view", () => {
     noteWorktree(wt);
     const api = stub({
       review: vi.fn().mockResolvedValue(review({ worktree_id: wt.worktree_id })),
-      view: vi
-        .fn()
-        .mockResolvedValue(
-          view({ diff: "diff --git a/src/a.ts b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n" }),
-        ),
+      view: vi.fn().mockResolvedValue(
+        view({
+          diff: "diff --git a/src/a.ts b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n",
+        }),
+      ),
     });
     await setup(api, { initialWorktree: wt.worktree_id });
     await click("src/a.ts");
@@ -741,7 +775,10 @@ describe("the view", () => {
       const revoke = vi.fn();
       vi.stubGlobal(
         "URL",
-        Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }),
+        Object.assign(URL, {
+          createObjectURL: create,
+          revokeObjectURL: revoke,
+        }),
       );
       const saved: { href: string; download: string }[] = [];
       vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
@@ -818,13 +855,19 @@ describe("the view", () => {
   });
 
   test("the selection survives a trip to the view", async () => {
-    const api = stub({ view: vi.fn().mockResolvedValue(view({ diff: "@@ -1 +1 @@\n+x\n" })) });
+    const api = stub({
+      view: vi.fn().mockResolvedValue(view({ diff: "@@ -1 +1 @@\n+x\n" })),
+    });
     await setup(api);
     tick("src/b.ts");
     await click("src/a.ts");
     await click("Back to the list");
     expect(
-      (screen.getByRole("checkbox", { name: "Include src/b.ts" }) as HTMLInputElement).checked,
+      (
+        screen.getByRole("checkbox", {
+          name: "Include src/b.ts",
+        }) as HTMLInputElement
+      ).checked,
     ).toBe(true);
   });
 });
@@ -891,7 +934,9 @@ describe("the range view", () => {
         content: null,
         reason: "too_large",
       });
-    await setup(withRange(view, wt.worktree_id), { initialWorktree: wt.worktree_id });
+    await setup(withRange(view, wt.worktree_id), {
+      initialWorktree: wt.worktree_id,
+    });
     await click("src/range.ts");
     expect(screen.getByText("Loading…")).toBeTruthy();
     await click("src/range.ts");
@@ -995,12 +1040,16 @@ describe("the commit form", () => {
 
   test("the button reads Committing… and is disabled while the call runs", async () => {
     const pending = deferred<CommitJson>();
-    const api = stub({ commit: vi.fn().mockImplementation(() => pending.promise) });
+    const api = stub({
+      commit: vi.fn().mockImplementation(() => pending.promise),
+    });
     await setup(api);
     tick("src/a.ts");
     write("Fix a");
     await click(COMMIT);
-    const busy = screen.getByRole("button", { name: "Committing…" }) as HTMLButtonElement;
+    const busy = screen.getByRole("button", {
+      name: "Committing…",
+    }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
     fireEvent.submit(busy.closest("form") as HTMLFormElement);
     expect(api.commit).toHaveBeenCalledTimes(1);
@@ -1046,12 +1095,16 @@ describe("the commit form", () => {
     const wt = worktree({ branch: "viki/one" });
     noteWorktree(wt);
     const pending = deferred<CommitJson>();
-    const api = stub({ commit: vi.fn().mockImplementation(() => pending.promise) });
+    const api = stub({
+      commit: vi.fn().mockImplementation(() => pending.promise),
+    });
     await setup(api);
     tick("src/a.ts");
     write("Fix a");
     await click(COMMIT);
-    fireEvent.change(screen.getByLabelText("Checkout"), { target: { value: wt.worktree_id } });
+    fireEvent.change(screen.getByLabelText("Checkout"), {
+      target: { value: wt.worktree_id },
+    });
     await settle();
     pending.resolve(committed());
     await settle();
@@ -1062,12 +1115,16 @@ describe("the commit form", () => {
     const wt = worktree({ branch: "viki/one" });
     noteWorktree(wt);
     const pending = deferred<CommitJson>();
-    const api = stub({ commit: vi.fn().mockImplementation(() => pending.promise) });
+    const api = stub({
+      commit: vi.fn().mockImplementation(() => pending.promise),
+    });
     await setup(api);
     tick("src/a.ts");
     write("Fix a");
     await click(COMMIT);
-    fireEvent.change(screen.getByLabelText("Checkout"), { target: { value: wt.worktree_id } });
+    fireEvent.change(screen.getByLabelText("Checkout"), {
+      target: { value: wt.worktree_id },
+    });
     await settle();
     write("Draft for the worktree");
     pending.resolve(committed());
@@ -1117,7 +1174,9 @@ describe("the commit form", () => {
     });
 
     test("a merge in progress", async () => {
-      const api = stub({ review: vi.fn().mockResolvedValue(review({ in_progress: true })) });
+      const api = stub({
+        review: vi.fn().mockResolvedValue(review({ in_progress: true })),
+      });
       await setup(api);
       const words =
         "A merge, rebase, cherry-pick or revert is in progress here. Finish it in a terminal first.";
@@ -1162,7 +1221,7 @@ describe("integration and push", () => {
         commit: vi.fn().mockResolvedValue(committed()),
       });
       await setup(api, { initialWorktree: first.worktree_id });
-      await click(action === "integrate" ? "Integrate into main" : "Push viki/first");
+      await click(action === "integrate" ? "Integrate into main" : "Push viki/first to origin");
       if (action === "check") await click("Check again");
       fireEvent.change(screen.getByLabelText("Checkout"), {
         target: { value: second.worktree_id },
@@ -1222,7 +1281,7 @@ describe("integration and push", () => {
         check: vi.fn().mockReturnValue(pending.promise),
       });
       await setup(api, { initialWorktree: wt.worktree_id });
-      await click(action === "integrate" ? "Integrate into main" : "Push viki/one");
+      await click(action === "integrate" ? "Integrate into main" : "Push viki/one to origin");
       if (action === "check") await click("Check again");
       cleanup();
       pending.resolve(
@@ -1275,7 +1334,7 @@ describe("integration and push", () => {
     });
     await setup(api);
     expect(screen.getByText(`Remote origin; last fetched at ${NEXT.slice(0, 12)}`)).toBeTruthy();
-    await click("Push main");
+    await click("Push main to origin");
     expect(api.push).toHaveBeenCalledWith(W, {
       policy_revision: 3,
       root_physical_id: "1:2",
@@ -1302,5 +1361,202 @@ describe("integration and push", () => {
     const { onOpenUrl } = await setup(api);
     await click("Open pull request page");
     expect(onOpenUrl).toHaveBeenCalledWith(url);
+  });
+});
+
+describe("what the screen shows stays what is reviewed", () => {
+  const diffOf = (body: string): ReviewViewJson => ({
+    path: "src/a.ts",
+    diff: `@@ -1 +1 @@\n-old\n${body}\n`,
+    content: null,
+    reason: null,
+  });
+
+  test("a review that lands while a diff is open reads that diff again and says so", async () => {
+    const reviews = [
+      review({ entries: [text("src/a.ts", D1)] }),
+      review({ entries: [text("src/a.ts", D2)] }),
+    ];
+    const views = [diffOf("+v1"), diffOf("+v2")];
+    const api = stub({
+      review: vi.fn().mockImplementation(() => Promise.resolve(reviews.shift() ?? reviews[0])),
+      view: vi.fn().mockImplementation(() => Promise.resolve(views.shift() ?? views[0])),
+    });
+    await setup(api);
+    await click("src/a.ts");
+    expect(screen.getByText("+v1")).toBeTruthy();
+    expect(screen.queryByText("Read again: this is the file as it is now.")).toBeNull();
+    await click("Refresh");
+    expect(api.view).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("+v2")).toBeTruthy();
+    expect(screen.getByText("Read again: this is the file as it is now.")).toBeTruthy();
+  });
+
+  test("a review that no longer lists the open file closes its diff", async () => {
+    const reviews = [
+      review({ entries: [text("src/a.ts", D1), text("src/b.ts", D2)] }),
+      review({ entries: [text("src/b.ts", D2)] }),
+    ];
+    const api = stub({
+      review: vi.fn().mockImplementation(() => Promise.resolve(reviews.shift() ?? reviews[0])),
+      view: vi.fn().mockResolvedValue(diffOf("+v1")),
+    });
+    await setup(api);
+    await click("src/a.ts");
+    await click("Refresh");
+    expect(screen.queryByRole("button", { name: "Back to the list" })).toBeNull();
+    expect(screen.getByRole("button", { name: "src/b.ts" })).toBeTruthy();
+    expect(api.view).toHaveBeenCalledTimes(1);
+  });
+
+  test("the form shows how many files are ticked while a diff is open", async () => {
+    const api = stub({ view: vi.fn().mockResolvedValue(diffOf("+v1")) });
+    await setup(api);
+    tick("src/a.ts");
+    await click("src/b.ts");
+    expect(screen.getByText("1 of 2 files selected")).toBeTruthy();
+    expect(screen.getAllByText(/files selected/)).toHaveLength(1);
+  });
+
+  test("Select all stops at the 200 files one commit can hold", async () => {
+    const many = Array.from({ length: 250 }, (_, i) => text(`src/f${i}.ts`, D1));
+    const api = stub({
+      review: vi.fn().mockResolvedValue(review({ entries: many })),
+      commit: vi.fn().mockResolvedValue(committed()),
+    });
+    await setup(api);
+    await click("Select all");
+    expect(screen.getByText("200 of 250 files selected")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Select all" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    write("msg");
+    expect(commitButton().disabled).toBe(false);
+    await click(COMMIT);
+    expect(vi.mocked(api.commit).mock.calls[0]?.[1].paths).toHaveLength(200);
+  });
+
+  test("a hand-ticked 201st file says to commit at most 200 at a time", async () => {
+    const many = Array.from({ length: 250 }, (_, i) => text(`src/f${i}.ts`, D1));
+    await setup(stub({ review: vi.fn().mockResolvedValue(review({ entries: many })) }));
+    await click("Select all");
+    tick("src/f200.ts");
+    write("msg");
+    expect(commitButton().disabled).toBe(true);
+    expect(screen.getByText("Commit at most 200 files at a time.")).toBeTruthy();
+  });
+
+  test("Select all stops before the 16,000-character path total, with its own words", async () => {
+    const long = Array.from({ length: 100 }, (_, i) =>
+      text(`${String(i).padStart(3, "0")}${"d".repeat(297)}`, D1),
+    );
+    await setup(stub({ review: vi.fn().mockResolvedValue(review({ entries: long })) }));
+    await click("Select all");
+    // 53 paths of 300 characters are 15,900; a 54th would pass 16,000
+    expect(screen.getByText("53 of 100 files selected")).toBeTruthy();
+    tick(`053${"d".repeat(297)}`);
+    write("msg");
+    expect(commitButton().disabled).toBe(true);
+    expect(
+      screen.getByText(
+        "These files' paths are too long to commit together. Commit fewer files at a time.",
+      ),
+    ).toBeTruthy();
+  });
+
+  test("Select all keeps a file ticked by hand past the first 200", async () => {
+    const many = Array.from({ length: 250 }, (_, i) => text(`src/f${i}.ts`, D1));
+    const api = stub({
+      review: vi.fn().mockResolvedValue(review({ entries: many })),
+      commit: vi.fn().mockResolvedValue(committed()),
+    });
+    await setup(api);
+    tick("src/f240.ts");
+    expect(screen.getByText("1 of 250 files selected")).toBeTruthy();
+    await click("Select all");
+    expect(screen.getByText("200 of 250 files selected")).toBeTruthy();
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "Include src/f240.ts",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+    write("msg");
+    await click(COMMIT);
+    const sent = vi.mocked(api.commit).mock.calls[0]?.[1].paths.map((p) => p.path) ?? [];
+    expect(sent).toHaveLength(200);
+    expect(sent).toContain("src/f240.ts");
+  });
+
+  test("a grey Select all says which cap stopped it", async () => {
+    const many = Array.from({ length: 250 }, (_, i) => text(`src/f${i}.ts`, D1));
+    await setup(stub({ review: vi.fn().mockResolvedValue(review({ entries: many })) }));
+    const all = () => screen.getByRole("button", { name: "Select all" }) as HTMLButtonElement;
+    expect(all().title).toBe("");
+    await click("Select all");
+    expect(all().disabled).toBe(true);
+    expect(all().title).toBe("Commit at most 200 files at a time.");
+  });
+
+  test("a grey Select all names the character cap when that stopped it", async () => {
+    const long = Array.from({ length: 100 }, (_, i) =>
+      text(`${String(i).padStart(3, "0")}${"d".repeat(297)}`, D1),
+    );
+    await setup(stub({ review: vi.fn().mockResolvedValue(review({ entries: long })) }));
+    await click("Select all");
+    const all = screen.getByRole("button", {
+      name: "Select all",
+    }) as HTMLButtonElement;
+    expect(all.disabled).toBe(true);
+    expect(all.title).toBe(
+      "These files' paths are too long to commit together. Commit fewer files at a time.",
+    );
+  });
+
+  const HOOK =
+    "A hook changed 1 of the files while committing. Review the commit before you integrate or push.";
+  async function committedWithHook(reloadKey: number) {
+    const api = stub({
+      commit: vi.fn().mockResolvedValue(committed({ hook_changed: ["src/a.ts"] })),
+    });
+    const element = (key: number) => (
+      <Review
+        api={api}
+        folder={folder()}
+        initialWorktree={null}
+        onOpenUrl={() => {}}
+        reloadKey={key}
+      />
+    );
+    const mounted = render(element(reloadKey));
+    await settle();
+    tick("src/a.ts");
+    write("Fix a");
+    await click(COMMIT);
+    expect(within(ownStatus()).getByText(HOOK)).toBeTruthy();
+    return { mounted, element, api };
+  }
+
+  test("the hook warning survives the Refresh button", async () => {
+    await committedWithHook(0);
+    await click("Refresh");
+    expect(screen.getByText(HOOK)).toBeTruthy();
+  });
+
+  test("the hook warning survives a read after a git action elsewhere on the page", async () => {
+    const { mounted, element } = await committedWithHook(0);
+    mounted.rerender(element(1));
+    await settle();
+    expect(screen.getByText(HOOK)).toBeTruthy();
+  });
+
+  test("the next commit replaces the last commit's lines", async () => {
+    const { api } = await committedWithHook(0);
+    vi.mocked(api.commit).mockResolvedValue(committed());
+    tick("src/a.ts");
+    write("Again");
+    await click(COMMIT);
+    expect(screen.queryByText(HOOK)).toBeNull();
   });
 });

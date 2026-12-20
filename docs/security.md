@@ -231,9 +231,13 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
     worktree that fails the check is kept: nothing is moved, deleted or archived, and an outside
     removal reports it kept. The check reads the pointer files and runs one `git ls-files --stage`
     in the worktree (inside the pin to its admin folder for a worktree VIKI Agent did not make).
-    A removal deletes the worktree's git-ignored files (build output, virtual environments, local
-    notes): the archive a removal may first make never holds them, so the list, the confirm and
-    the result name how many a worktree holds.
+    VIKI Agent also keeps a worktree with a merge or rebase in progress, per-worktree refs,
+    files hidden from Git by `assume-unchanged` or `skip-worktree`, or commits that only a
+    detached HEAD holds.
+    Removing a worktree deletes its git-ignored files (build output, virtual environments, local
+    notes). The archive excludes them. For worktrees made outside VIKI Agent, the list and
+    removal result show the count of ignored files or folders when available. **Remove** warns
+    you when a worktree holds them. **Clean up** warns that ignored files go with the worktree.
   - A worktree VIKI Agent made whose folder is gone is unregistered by the sweep only after its
     idle window, counted from the last change of its record: 24 hours, or 72 for a branch you named
     (`tier`). A Bot's copy whose chat, thread or Bot was deleted does not wait. The sweep keeps
@@ -326,6 +330,16 @@ skills, hooks and permission rules.
 - **MCP server switches:** turning a server on or off in the chat bar's **MCP servers** dialog
   asks Claude Code to save that choice in its own settings for the chat's folder. The app itself
   writes nothing there.
+- VIKI Agent checks where a folder leads, including through a junction, a symbolic link or a
+  short Windows name (8.3). You can't add a project that contains your Claude Code home folder,
+  even if you keep it in a Git repository for your dotfiles.
+- If you move a protected vault into another folder on the same drive, VIKI Agent refuses to
+  trust the enclosing folder or open it as a vault. In a folder you already trusted, VIKI Agent
+  blocks saves inside the protected vault. You can still save files beside it. On Windows, it can
+  locate the vault by its file ID. A new folder at the old path can't take its place while
+  Windows still finds the original. On macOS and Linux, VIKI Agent searches the folder you
+  add and refuses it if the search can't finish. If you move the vault to another drive,
+  open it there and protect it again.
 
 > [!WARNING]
 > A tool permission is separate from VIKI Agent's own note Save and note actions. Neither is a
@@ -528,7 +542,9 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
   scratch folder and its local branch. It is remove-only and goes through the same merge proof as
   **Clean up**: unmerged commits and changes to tracked files are never archived or deleted here. A
   moved head, uncommitted or unpushed work, a running chat or a lock keeps the worktree, and the
-  page says why. A removal also deletes the worktree's git-ignored files (such as `.env`, build
+  page says why. Cleanup also keeps worktrees with a merge or rebase in progress, files hidden
+  from Git by `assume-unchanged` or `skip-worktree`, per-worktree refs or a detached HEAD.
+  A removal also deletes the worktree's git-ignored files (such as `.env`, build
   output or local notes), and the Merge confirm says so.
 - **Card Publish:** the **Publish** button on a Kanban review card is window only, like the three
   routes above, and no chat, Bot or `viki-agent` command reaches it. It checks the branch, the base,
@@ -660,23 +676,34 @@ the card through Claude Code's permissions, as in their other chats.
   naming `ext`); any `gh` command that is not on a read-only list (`gh pr view`, `gh api` with GET
   and no body options, and similar); and a shell command that names the vault's `memory/`,
   `bot-memory/`, `system/memory/`, any `.claude` folder, an instruction file, the data folder's Bot
-  memory area, VIKI Agent's data folder or Claude Code's own homes (see the next two items). It
-  only refuses, never allows; an
-  error, a command over 100,000 characters and a check that runs past 20 seconds refuse. It is a
-  guard rail, not a sandbox. It does not see these: encoded escapes
-  (`$'\147it'`), Git config files, `include.path` and hooks in a Git configuration, `ext::`
-  already allowed in your own Git config, `git lfs pre-push`, Git plugins, `curl` with a token,
-  `xargs` reading the subcommand from a file, links and junctions (for example
-  `C:\Documents and Settings`), a command on a folder that holds a protected place (copying into
-  the vault root, removing the data folder's parent), and bare names after `cd`
-  (`cd memory && echo x > a.md`). Variables, `eval`, text assembled at run time
-  and a script written and then run are also out of its sight, as are a brace or `[...]` glob in
-  the data folder's name after a variable (`${LOCALAPPDATA}/[v]iki-agent`), an alias already in
-  your Git config and a renamed copy of `git` or `gh`. An MSYS2 or Cygwin build of `git` run from
+  memory area, VIKI Agent's data folder or Claude Code's own homes (see the next two items).
+  The guard can refuse a command but can't grant permission. It refuses commands over 100,000
+  characters and any command whose check fails or takes over 20 seconds.
+
+  The guard checks program names with wildcards (`*`, `?`, `[...]` or a group such as `@(...)`)
+  against `git`, `gh` and Git helpers that can push. It skips file patterns in commands such as
+  `ls g* docs`. The guard refuses a command whose first word contains a bracket pattern, such as
+  `./build[1].sh`. It still accepts the tests `[` and `[[` and PowerShell expressions such as
+  `[IO.File]::ReadAllText(...)`, `$h['k'] = 1`, `(Get-ChildItem)[0..9]` and `[int]$n = 3`.
+  Your Git settings may turn on autocorrect, so the guard refuses Git commands that name
+  `help.autocorrect` and misspellings Git could correct to a push, such as `git pusj`.
+
+  For paths, the guard reads backslash escapes and brace expansions as Git Bash does.
+  If a path has too many brace alternatives, it refuses the command as too long. It can't follow
+  every way a shell can rewrite a word or match every wildcard spelling of a program name, especially
+  names made mostly of wildcards or Bash extended patterns.
+
+  The guard does not inspect Git configuration, aliases, hooks, plugins or credentials used
+  by other programs. It does not follow links, junctions, changes of folder or operations on
+  a parent folder. It can't see encoded text, commands assembled at run time, the contents of
+  scripts or files read by a command, renamed programs or commands taken from another
+  program's output. An MSYS2 or Cygwin build of `git` run from
   PowerShell reads `'` as a quote too, which the guard doesn't follow (it reads a `'` inside
   double quotes as text, as Git for Windows' `git.exe` does). It also refuses more than it must:
   a command that names `git` or `gh` as a word, such as `echo git push`, is read as that command, and removing an
-  expansion can join a protected name (`cat ${X}memory/a.md`). A relative name is read against
+  expansion can join a protected name (`cat ${X}memory/a.md`). The guard also refuses PowerShell
+  lines such as `[void]$list.Add('x')`, `[string[]]$names = 'a','b'` and `@(1,2)[0]`. It tells
+  the Bot to assign the value to a variable first. A relative name is read against
   the session's working folder (the vault for a card session), even after `cd` or `git -C` in the
   same command, so `cd <worktree> && git add .claude/agents/x.md` is refused; the refusal tells
   the Bot to name a worktree's files by their full path. Branch
@@ -769,6 +796,8 @@ the card through Claude Code's permissions, as in their other chats.
   `git-lfs smudge -- %f`, `git-lfs filter-process` and their `--skip` forms) still run, started
   from PATH, and are told to download nothing. Removing a copy and restoring an archived one run
   the same way. In every project, VIKI Agent's own Git ignores `log.showSignature`.
+  VIKI Agent runs its Git commands with replace refs disabled so that a replacement commit
+  can't make a review show different files from the ones a push sends.
 
 **Git settings baseline.** The folder's first Bot worktree saves a fingerprint of the repository's
 local Git settings: its `config` and per-worktree config, the files they include, the hooks folder
@@ -811,9 +840,9 @@ looked at the current settings and accept them as the new baseline. Git LFS trip
 time Git runs it in a repository that never used it: it writes `lfs.repositoryformatversion` to
 the repository's config.
 
-One exception: registering, refreshing or confirming it is the same folder before a change reads its identity with two Git
-commands (the root commit and the common Git directory) without the check. They read neither the
-index nor the working tree, and ran none of the repository-configured programs in testing.
+While a project has a saved baseline, VIKI Agent keeps its recorded Git identity without
+running Git to refresh it. A Bot worktree can change the project's shared Git settings to
+include other files.
 
 VIKI Agent refuses a baseline instead of guessing when it cannot read the settings safely: a
 file over its limits (256 files, 4 MiB), a link, a home-relative or drive-relative path, a
@@ -1447,8 +1476,12 @@ Reactions, on Mattermost only:
   the post's reactions from Mattermost and finds a matching owner reaction in that channel.
 - **Questions:** questions and relayed desktop questions take no reactions.
 
-Allow once still needs the complete request, and each request is answered once. Such a request
-has no time limit: it ends when you answer it, send `!viki stop` or `!viki new`, or the bot stops.
+Allow once still needs the complete request. VIKI Agent accepts one answer per request.
+If you answer on the desktop and in the chat at the same time, the first recorded answer
+counts. If VIKI Agent records the desktop answer first, the chat tells you the request
+is no longer waiting and the bot stays on.
+A request has no time limit. It ends when you answer it, send `!viki stop` or `!viki new`, or
+the bot stops.
 
 Every turn of the bridge's conversation is posted while it is active, including a turn Claude
 Code starts by itself, such as a background agent's report. After `!viki stop` or `!viki new`,
@@ -1668,8 +1701,9 @@ Claude Code's effective settings.
   omit them. A change of vault policy, removing a Bot or resetting Bots leaves them in place.
   A correction or undo uses the original location and checks the record for changes.
 - **What a Bot recalls.** VIKI Agent uses only records whose exact content you approved on this
-  computer. Facts about you come only from the vault and are shared by its Bots. Each Bot can
-  recall its own facts and lessons from both locations. VIKI Agent adds them
+  computer. Retiring or correcting a record withdraws that approval on this computer, even if
+  the old text comes back later. Facts about you come only from the vault and are shared by
+  its Bots. Each Bot can recall its own facts and lessons from both locations. VIKI Agent adds them
   after the memory rule, Bot rules and team block in the system prompt it sends in the `initialize` request
   at each start, as `<profile>`, `<facts>` and `<lessons>` blocks headed as data, not
   instructions, each capped at 6,000 characters. A note that says `status: approved` is not
@@ -1699,7 +1733,10 @@ Claude Code's effective settings.
   `CLAUDE.local.md::$DATA`, or a trailing dot or space such as `CLAUDE.md.`), or whose raw or
   resolved drive is not a plain drive letter: a vault is always rooted at a plain drive letter, so
   a `\\?\`, `\\.\`, UNC (`\\server\share\...`) or `\\?\UNC\...` path can land inside a kept folder
-  without its spelling ever matching that folder's own. It never allows a call by itself:
+  without its spelling ever matching that folder's own. The fence checks the path as written
+  and as Claude Code may read it. It trims surrounding spaces and line breaks, expands `~` to
+  your home folder and, on Windows, reads a Git Bash path such as `/c/work` as `C:\work`.
+  It refuses the write if any reading reaches a protected location. It never allows a call by itself:
   everything else still meets Claude Code's permission check, and an error refuses. It does not
   inspect shell commands; the push guard below does.
 - **Card-run fence:** a session with a card run that VIKI Agent started (a task, check, fix or
@@ -1716,7 +1753,7 @@ Claude Code's effective settings.
 - **Push guard:** the same hook also runs before every tool call whose input has a `command`,
   and refuses a push in the spellings it recognises (also one carried in an environment value,
   after `::` in a remote-helper transport, in `$'...'` quoting, in a PowerShell `(...)`, or
-  hidden by an expansion inside the word or by typographic quotes), a
+  hidden by an expansion inside the word, typographic quotes or a wildcard in the program's name), a
   switch that turns on Git's `ext::` transport, a `gh` command outside a read-only list, or a shell
   command naming the vault's protected places or VIKI Agent's data folder, with a short fixed
   message. It reads only the command's text. It is a guard rail with gaps and over-refusals,
@@ -2094,11 +2131,14 @@ See [Sessions and data](sessions-and-data.md) for retention and Reset consequenc
 
 ### Rolling back after an upgrade
 
-Each upgrade step of `app.sqlite3` first makes a verified copy of the database as it was,
-`app.sqlite3.v<N>-backup-<id>.sqlite3` beside it, where `<N>` is the version before that step. A
-build from before the step refuses the upgraded database. The step that added the Bot usage log,
-for example, is version 41, so it leaves `app.sqlite3.v40-backup-<id>.sqlite3`; restoring that
-copy drops any usage rows logged since.
+Before upgrading `app.sqlite3`, VIKI Agent makes one verified copy beside it.
+In `app.sqlite3.v<N>-backup-<id>.sqlite3`, `<N>` is the database version before the upgrade.
+Upgrading from 0.2.0 leaves `app.sqlite3.v43-backup-<id>.sqlite3`. A build from before the
+upgrade refuses the upgraded database. Restoring the copy loses later changes, including
+new entries in the Bot usage log.
+
+After a crash, you may also see `app.sqlite3.hot-journal-<id>.sqlite3` and its `-journal` file.
+Leave both in place when you roll back. They hold the state at the crash.
 
 For rollback:
 

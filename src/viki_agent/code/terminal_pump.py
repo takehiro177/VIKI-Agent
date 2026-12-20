@@ -204,10 +204,16 @@ class PtyPump:
             _LOGGER.warning("terminal: wait failed (%s)", type(exc).__name__)
         self._hand_over(self._on_exit, code)
         # A ConPTY keeps its output open after the shell exits, until the terminal is ended.
-        self._pty.terminate()
+        try:
+            self._pty.terminate()
+        except OSError as exc:
+            _LOGGER.warning("terminal: terminate failed (%s)", type(exc).__name__)
         self._reader.join(READER_JOIN_S)
         if self._reader.is_alive():
             _LOGGER.warning("terminal: reader join timed out")
         self._stop_writer()
-        self._pty.release()
+        try:
+            self._pty.release()
+        except OSError as exc:
+            _LOGGER.warning("terminal: release failed (%s)", type(exc).__name__)
         self._hand_over(self._on_released)

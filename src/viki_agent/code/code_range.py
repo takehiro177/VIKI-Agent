@@ -8,6 +8,7 @@ Revisions are `HEAD` or an object id and paths follow `--`, so no argument is an
 
 from __future__ import annotations
 
+import os
 import re
 import tempfile
 from collections.abc import Iterable, Sequence
@@ -287,8 +288,14 @@ def range_paths(
     _rev(base)
     _rev(head)
     # `--` ends the revisions: a file named like an object id is not a second meaning of one.
+    # `-O` at the null device: a repository's `diff.orderFile` would reorder the paths, and with
+    # more than `MAX_RANGE_PATHS` choose which of them are shown.
     deltas = _deltas(
-        git.output(root, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, head, "--")
+        git.output(
+            root,
+            *("diff", f"-O{os.devnull}", "--raw", "-z", "--no-renames", "--no-abbrev"),
+            *(base, head, "--"),
+        )
     )
     if not deltas:
         return (), False
@@ -346,7 +353,8 @@ def integration(
 ) -> Integration:
     """What integrating `head_oid` into the folder's current branch would bring in. With
     `base=(name, oid)` the target is that commit under that name and the folder's branch is not
-    read; the paths then run from the merge base (the base commit when there is none)."""
+    read. The paths always run from the merge base (the target when there is none), so a target
+    that gained commits since the branch was cut adds none of its own paths to the list."""
     _rev(head_oid)
     if base is None:
         target_branch = git.branch(folder)
@@ -370,8 +378,7 @@ def integration(
             *(f"{target}..{head_oid}", "--"),
         )
     )
-    paths_from = target if base is None else (merge_base or target)
-    paths, paths_truncated = range_paths(git, folder, paths_from, head_oid)
+    paths, paths_truncated = range_paths(git, folder, merge_base or target, head_oid)
     return Integration(
         target_branch=target_branch,
         target_oid=target,

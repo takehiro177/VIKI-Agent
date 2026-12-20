@@ -9,6 +9,7 @@ import os
 import sqlite3
 import sys
 import threading
+import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,9 +19,11 @@ import pytest
 
 from viki_agent import protection, storage
 from viki_agent.conversations import drafts
+from viki_agent.conversations.commands import CommandInput, CommandService
 from viki_agent.conversations.drafts import Draft, DraftConflict, DraftError, DraftService
 from viki_agent.conversations.turn_parts import ExcerptPart
 from viki_agent.state import AppState, Prefs
+from viki_agent.storage import StateError
 from viki_agent.turn_input import Attachment, TurnInput
 
 SID = "00000000-0000-4000-8000-000000000001"
@@ -187,15 +190,14 @@ def test_ciphertext_cannot_be_moved_to_another_key_or_revision(
             "UPDATE drafts SET body=(SELECT body FROM drafts WHERE key=?) WHERE key=?", (SID, OTHER)
         )
         connection.commit()
-    with pytest.raises(DraftError) as failure:
-        service.get(OTHER)
-    assert failure.value.code == "protection"
+    # A body that does not open under its own key and revision is never read as text: the
+    # draft reads as empty at its stored revision, and the row stays until the next save.
+    assert _content(service.get(OTHER)) == (OTHER, 1, "", (), ())
+    assert _row(service, OTHER)[1] == _row(service, SID)[1]
     with contextlib.closing(sqlite3.connect(tmp_path / "app.sqlite3")) as connection:
         connection.execute("UPDATE drafts SET revision=2 WHERE key=?", (SID,))
         connection.commit()
-    with pytest.raises(DraftError) as changed_revision:
-        service.get(SID)
-    assert changed_revision.value.code == "protection"
+    assert _content(service.get(SID)) == (SID, 2, "", (), ())
 
 
 def test_plaintext_length_and_utf8_are_verified_before_publishing(
@@ -228,7 +230,7 @@ def test_list_is_bounded_ordered_metadata_only_and_skips_tombstones(
     assert [row.key for row in last.drafts] == ["new"] and last.next_after is None
 
 
-def test_scope_quotas_include_tombstone_metadata_without_silent_eviction(
+def test_scope_quotas_include_tombstone_metadata_and_only_the_key_cap_reclaims_empty_rows(
     service: DraftService,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -244,10 +246,10 @@ def test_scope_quotas_include_tombstone_metadata_without_silent_eviction(
     assert service.save(SID, 1, "").revision == 2
     assert service.save(OTHER, 0, "a").revision == 1
     service.save(OTHER, 1, "")
-    with pytest.raises(DraftError) as full_metadata:
-        service.save("new", 0, "a")
-    assert full_metadata.value.code == "capacity"
-    assert service.get(SID).revision == service.get(OTHER).revision == 2
+    # At the key cap a new key makes room from the oldest empty row of a chat that never sent.
+    assert service.save("new", 0, "a").revision == 1
+    assert service.get(SID) == Draft(SID, 0, "", None)
+    assert service.get(OTHER).revision == 2
 
 
 @pytest.mark.parametrize("key", ["", "NEW", "../new", SID.upper(), "x" * 37, None, []])
@@ -641,9 +643,8 @@ def test_the_v3_draft_context_binds_the_format_digit(service: DraftService) -> N
     with contextlib.closing(sqlite3.connect(service._store.path)) as connection:
         connection.execute("UPDATE drafts SET format=2 WHERE key=?", (SID,))
         connection.commit()
-    with pytest.raises(DraftError) as failure:
-        service.get(SID)
-    assert failure.value.code == "protection"
+    # Under the wrong digit the body never opens, so no excerpt or text is read from it.
+    assert _content(service.get(SID)) == (SID, saved.revision, "", (), ())
 
 
 def test_a_text_only_save_keeps_the_released_format_1_body(service: DraftService) -> None:
@@ -675,3 +676,190 @@ def test_a_legacy_text_save_clears_an_excerpt_draft_instead_of_echoing_it(
     cleared = service.save(SID, 1, "quote")
     assert cleared.revision == 2 and cleared.parts == () and _row(service, SID)[0] == 1
     assert service.get(SID) == cleared
+
+
+GEN = "00000000-0000-4000-8000-000000000003"
+OWNER = "00000000-0000-4000-8000-000000000004"
+CID = "00000000-0000-4000-8000-000000000005"
+THIRD = "00000000-0000-4000-8000-000000000006"
+FOURTH = "00000000-0000-4000-8000-000000000007"
+FULL = (
+    "This vault's draft storage is full. In the app menu, open Data locations and reset "
+    "Send history, then try again."
+)
+
+
+def _content(draft: Draft) -> tuple[Any, ...]:
+    return (draft.key, draft.revision, draft.text, draft.attachments, draft.parts)
+
+
+def _keys(service: DraftService) -> set[str]:
+    with contextlib.closing(sqlite3.connect(service._store.path)) as connection:
+        return {row[0] for row in connection.execute("SELECT key FROM drafts")}
+
+
+def _sender(service: DraftService, tmp_path: Path) -> CommandService:
+    return CommandService(
+        AppState(tmp_path / "state.json", Prefs()), tmp_path / "synthetic-vault", owner=OWNER
+    )
+
+
+def _fill_drafts(service: DraftService, total: int) -> None:
+    """Copy the vault's one empty draft row under fresh keys until it holds `total` rows: a chat
+    typed in once each, without thousands of DPAPI round trips."""
+    with contextlib.closing(sqlite3.connect(service._store.path)) as connection:
+        columns = [row[1] for row in connection.execute("PRAGMA table_info(drafts)")]
+        template = connection.execute(f"SELECT {','.join(columns)} FROM drafts").fetchone()
+        missing = total - connection.execute("SELECT count(*) FROM drafts").fetchone()[0]
+        connection.executemany(
+            f"INSERT INTO drafts ({','.join(columns)}) VALUES ({','.join('?' * len(columns))})",
+            [
+                tuple(
+                    str(uuid.uuid4()) if name == "key" else value
+                    for name, value in zip(columns, template, strict=True)
+                )
+                for _ in range(missing)
+            ],
+        )
+        connection.commit()
+
+
+def test_a_vault_with_4096_chats_typed_in_saves_a_new_chat_s_first_draft(
+    service: DraftService,
+) -> None:
+    saved = service.save(SID, 0, "first words")
+    service.save(SID, saved.revision, "")  # the row stays, holding empty text
+    _fill_drafts(service, drafts.MAX_DRAFT_KEYS)
+
+    assert service.save(OTHER, 0, "a new chat's first words").revision == 1
+    assert len(_keys(service)) == drafts.MAX_DRAFT_KEYS
+    assert service.get(OTHER).text == "a new chat's first words"
+
+
+def test_a_full_draft_table_keeps_the_empty_draft_of_a_chat_that_has_sent(
+    service: DraftService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(drafts, "MAX_DRAFT_KEYS", 2)
+    sent = service.save(SID, 0, "sent once")
+    _sender(service, tmp_path).accept(CommandInput(CID, SID, GEN, sent.revision))
+    service.save(SID, sent.revision, "")
+    typed = service.save(OTHER, 0, "typed, never sent")
+    service.save(OTHER, typed.revision, "")
+
+    # A typed save at the key cap takes the empty row of the chat that never sent.
+    assert service.save(THIRD, 0, TurnInput("a")).revision == 1
+    assert _keys(service) == {SID, THIRD}
+    # Nothing else is free: the chat that sent keeps its row, and the refusal names the remedy.
+    for text in ("b", TurnInput("b")):
+        with pytest.raises(DraftError) as refusal:
+            service.save(FOURTH, 0, text)
+        assert refusal.value.code == "capacity" and refusal.value.message == FULL
+    assert _keys(service) == {SID, THIRD}
+    assert service.get(SID).revision == 2
+
+
+def test_a_busy_draft_reclaim_keeps_the_capacity_answer_and_logs_once(
+    service: DraftService, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(drafts, "MAX_DRAFT_KEYS", 1)
+    service.save(SID, 0, "x")
+    service.save(SID, 1, "")
+
+    def busy(*args: Any, **kwargs: Any) -> int:
+        raise StateError("busy")
+
+    monkeypatch.setattr(service._store, "reclaim_drafts", busy)
+    for _ in range(2):
+        with pytest.raises(DraftError) as refusal:
+            service.save(OTHER, 0, "y")
+        assert refusal.value.code == "capacity" and refusal.value.message == FULL
+    assert [record.getMessage() for record in caplog.records if record.name == drafts.__name__] == [
+        "draft reclaim refused: busy"
+    ]
+    assert _keys(service) == {SID}
+
+
+def _seal_elsewhere(service: DraftService, key: str) -> None:
+    """Replace the chat's draft body by a blob this account cannot open, as one sealed under
+    another Windows account does: it fails the same unprotect path."""
+    blob = protection.protect(b"written under another account", context=b"another account")
+    with contextlib.closing(sqlite3.connect(service._store.path)) as connection:
+        connection.execute("UPDATE drafts SET body=? WHERE key=?", (blob, key))
+        connection.commit()
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_a_draft_another_account_sealed_is_replaced_once_and_the_chat_sends_again(
+    service: DraftService, tmp_path: Path, caplog: pytest.LogCaptureFixture, typed: bool
+) -> None:
+    service.save(SID, 0, "half-written message")
+    _seal_elsewhere(service, SID)
+    stored = _row(service, SID)[1]
+
+    # Opening the chat reads no text at the stored revision and keeps the row.
+    assert _content(service.get(SID)) == (SID, 1, "", (), ())
+    assert _row(service, SID)[1] == stored
+    # The next save replaces it, and the revision continues.
+    replaced = service.save(SID, 1, TurnInput("a new message") if typed else "a new message")
+    assert replaced.revision == 2 and replaced.replaced_unreadable
+    assert service.get(SID).text == "a new message"
+    edited = service.save(SID, 2, "edited")
+    assert edited.revision == 3 and not edited.replaced_unreadable
+    record, created = _sender(service, tmp_path).accept(CommandInput(CID, SID, GEN, 3))
+    assert created and record.text == "edited"
+    warnings = [entry.getMessage() for entry in caplog.records if entry.name == drafts.__name__]
+    assert warnings == [
+        "draft read as empty: an unsent draft this account cannot open",
+        "draft replaced: an unsent draft this account cannot open",
+    ]
+
+
+def test_a_draft_that_opens_on_a_second_look_is_never_read_as_empty(
+    service: DraftService, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    service.save(SID, 0, "two pages of a half-written message")
+    real = protection.unprotect
+    fails = {"left": 1}
+
+    def flaky(data: bytes, *, context: bytes) -> bytes:
+        # One momentary failure on the stored body; the probe and later calls work.
+        if context.startswith(b"VIKI draft") and fails["left"] and data != b"":
+            fails["left"] -= 1
+            raise protection.ProtectionError()
+        return real(data, context=context)
+
+    monkeypatch.setattr(protection, "unprotect", flaky)
+    loaded = service.get(SID)
+    assert loaded.text == "two pages of a half-written message" and loaded.revision == 1
+    saved = service.save(SID, loaded.revision, "new line")
+    assert not saved.replaced_unreadable
+    assert [entry for entry in caplog.records if entry.name == drafts.__name__] == []
+
+
+def test_reading_an_unreadable_draft_as_empty_logs_one_warning_per_launch(
+    service: DraftService, caplog: pytest.LogCaptureFixture
+) -> None:
+    service.save(SID, 0, "half-written message")
+    _seal_elsewhere(service, SID)
+    for _ in range(3):
+        assert service.get(SID).text == ""
+    warnings = [entry.getMessage() for entry in caplog.records if entry.name == drafts.__name__]
+    assert warnings == ["draft read as empty: an unsent draft this account cannot open"]
+
+
+def test_an_unreadable_draft_refuses_while_this_account_cannot_seal(
+    service: DraftService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service.save(SID, 0, "kept")
+    _seal_elsewhere(service, SID)
+    stored = _row(service, SID)
+
+    def failed(*args: Any, **kwargs: Any) -> None:
+        raise protection.ProtectionError()
+
+    monkeypatch.setattr(protection, "protect", failed)
+    for call in (lambda: service.get(SID), lambda: service.save(SID, 1, "new")):
+        with pytest.raises(DraftError) as refusal:
+            call()
+        assert refusal.value.code == "protection"
+    assert _row(service, SID) == stored

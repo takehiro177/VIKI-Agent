@@ -864,3 +864,116 @@ async def test_late_429_after_concurrent_500_retains_response_deadline_across_ru
             )
 
     await runtime_reenable_after_public_deadline("slack", make_http, clock, establish)
+
+
+class StalledStream(httpx2.AsyncByteStream):
+    """A response body that starts, then never delivers."""
+
+    def __init__(self, started: asyncio.Event) -> None:
+        self.started = started
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        self.started.set()
+        await asyncio.Event().wait()
+        yield b""
+
+    async def aclose(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize("stage", ["no-response", "body"])
+async def test_request_past_its_deadline_revokes_the_client(
+    api: Any, server: Server, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    from viki_agent.messaging import mattermost_http
+
+    started = asyncio.Event()
+    stall = False
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        if not stall:
+            return server(request)
+        if stage == "no-response":
+            started.set()
+            await asyncio.Event().wait()
+        return httpx2.Response(200, headers=server.headers, stream=StalledStream(started))
+
+    http = api.SlackHttp(CONFIG, transport=httpx2.MockTransport(handler))
+    try:
+        await ready(http)
+        monkeypatch.setattr(mattermost_http, "REQUEST_DEADLINE_S", 0.05)
+        stall = True
+        with pytest.raises(api.SlackHttpError, match="^slack_http_failed$"):
+            await http.send("hello")
+        assert started.is_set()
+        assert http.binding is None
+    finally:
+        await http.close()
+
+
+async def test_outside_cancel_during_the_body_read_keeps_the_client_usable(
+    api: Any, server: Server
+) -> None:
+    started = asyncio.Event()
+    stall = False
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        if stall:
+            return httpx2.Response(200, headers=server.headers, stream=StalledStream(started))
+        return server(request)
+
+    http = api.SlackHttp(CONFIG, transport=httpx2.MockTransport(handler))
+    failures: list[object] = []
+    http.set_failure_handler(lambda: failures.append(True))
+    try:
+        await ready(http)
+        stall = True
+        sending = asyncio.create_task(http.send("hello"))
+        await asyncio.wait_for(started.wait(), 5)
+        sending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sending
+        assert failures == [] and http.stop_reason is None
+        assert http.binding == BINDING
+        stall = False
+        await http.send("the stop line")
+        assert server.requests[-1].url.path.endswith("/chat.postMessage")
+    finally:
+        await http.close()
+
+
+@pytest.mark.parametrize("outside_cancel", [True, False])
+async def test_failure_report_says_whether_an_outside_cancel_ended_the_request(
+    server: Server, monkeypatch: pytest.MonkeyPatch, outside_cancel: bool
+) -> None:
+    from viki_agent.messaging import mattermost_http
+    from viki_agent.messaging.mattermost_http import FixedHttpError, FixedJsonHttp
+
+    started = asyncio.Event()
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers=server.headers, stream=StalledStream(started))
+
+    http = FixedJsonHttp(
+        "https://slack.com/api",
+        {"Authorization": "Bearer " + CONFIG.bot_token},
+        allowed=lambda method, path: True,
+        transport=httpx2.MockTransport(handler),
+    )
+    reported: list[FixedHttpError] = []
+    http.set_failure_callback(reported.append)
+    try:
+        if not outside_cancel:
+            monkeypatch.setattr(mattermost_http, "REQUEST_DEADLINE_S", 0.05)
+        calling = asyncio.create_task(http.request("POST", "/chat.postMessage", {"text": "x"}))
+        await asyncio.wait_for(started.wait(), 5)
+        if outside_cancel:
+            calling.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await calling
+        else:
+            with pytest.raises(FixedHttpError):
+                await calling
+        assert [error.cancelled for error in reported] == [outside_cancel]
+    finally:
+        await http.close()

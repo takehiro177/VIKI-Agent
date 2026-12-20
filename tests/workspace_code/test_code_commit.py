@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import sys
 from collections.abc import Awaitable, Sequence
 from pathlib import Path
 from typing import Any
@@ -204,6 +205,109 @@ async def test_a_change_after_the_review_is_stale_review(tmp_path: Path, move: s
 
     assert await _refused(_commit(rig, approval, head_oid=reviewed)) == "stale_review"
     assert _staged(rig.folder) == []
+
+
+@needs_git
+async def test_a_mode_staged_after_the_review_is_stale_review(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _git(rig.folder, "config", "core.filemode", "false")  # the index mode is the mode then
+    (rig.folder / "a.txt").write_text("approved\n", encoding="utf-8")
+    approval = _approval(rig, "a.txt")  # the owner reviews a content change
+    _git(rig.folder, "update-index", "--chmod=+x", "a.txt")  # then the mode changes
+    before = _head(rig.folder)
+
+    assert await _refused(_commit(rig, approval)) == "stale_review"
+    assert _head(rig.folder) == before
+    assert _git(rig.folder, "ls-files", "-s", "a.txt").split()[0] == "100755"  # nothing was added
+
+
+@needs_git
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows files have no exec bit to change")
+@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "new"])
+async def test_an_exec_bit_set_on_the_file_after_the_review_is_stale_review(
+    tmp_path: Path, tracked: bool
+) -> None:
+    rig = _rig(tmp_path)
+    _git(rig.folder, "config", "core.filemode", "true")
+    target = rig.folder / ("a.txt" if tracked else "n.txt")
+    target.write_text("approved\n", encoding="utf-8")
+    approval = _approval(rig, target.name)
+    target.chmod(0o755)
+    before = _head(rig.folder)
+
+    assert await _refused(_commit(rig, approval)) == "stale_review"
+    assert _head(rig.folder) == before
+    assert _staged(rig.folder) == []
+
+
+@needs_git
+async def test_a_mode_set_on_a_new_file_after_the_review_is_stale_review(tmp_path: Path) -> None:
+    """The review of a new file shows its content; the mode it is added with is part of what
+    the owner approved."""
+    rig = _rig(tmp_path)
+    _git(rig.folder, "config", "core.filemode", "false")
+    (rig.folder / "n.txt").write_bytes(b"#!/bin/sh\necho hi\n")
+    approval = _approval(rig, "n.txt")
+    _git(rig.folder, "add", "n.txt")
+    _git(rig.folder, "update-index", "--chmod=+x", "n.txt")
+    before = _head(rig.folder)
+
+    assert await _refused(_commit(rig, approval)) == "stale_review"
+    assert _head(rig.folder) == before
+    assert _git(rig.folder, "ls-files", "-s", "n.txt").split()[0] == "100755"
+
+
+@needs_git
+@pytest.mark.parametrize("change", ["autocrlf on", "eol attribute", "autocrlf off"])
+async def test_a_line_ending_setting_changed_after_the_review_is_stale_review(
+    tmp_path: Path, change: str
+) -> None:
+    """`add` stages the bytes after the path's line-ending conversion: a setting that changes
+    that conversion after the review changes what would be committed."""
+    rig = _rig(tmp_path)
+    folder = rig.folder
+    (folder / "a.txt").write_bytes(b"one\ntwo\n")
+    _git(folder, "add", "a.txt")
+    _git(folder, "commit", "-q", "-m", "lf")
+    if change == "autocrlf off":
+        _git(folder, "config", "core.autocrlf", "true")
+    (folder / "a.txt").write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    approval = _approval(rig, "a.txt")
+    before = _head(folder)
+
+    if change == "autocrlf on":
+        _git(folder, "config", "core.autocrlf", "true")
+    elif change == "eol attribute":
+        (folder / ".gitattributes").write_bytes(b"a.txt text eol=lf\n")
+    else:
+        _git(folder, "config", "core.autocrlf", "false")
+
+    assert await _refused(_commit(rig, approval)) == "stale_review"
+    assert _head(folder) == before
+    assert _staged(folder) == []
+
+
+@needs_git
+async def test_a_hook_that_changes_the_mode_of_an_approved_file_is_hook_changed(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    (rig.folder / "a.txt").write_text("approved\n", encoding="utf-8")
+    _hook(rig, "git update-index --chmod=+x a.txt")
+    result = await _commit(rig, _approval(rig, "a.txt"))
+    assert result == CommitResult(_head(rig.folder), ("a.txt",), ())
+    assert _git(rig.folder, "ls-tree", "HEAD", "a.txt").split()[0] == "100755"
+
+
+@needs_git
+async def test_a_new_and_a_deleted_file_still_commit_after_their_own_add(tmp_path: Path) -> None:
+    """The add changes a path's status record (untracked to added, unstaged to staged deletion):
+    the digest must not move with it."""
+    rig = _rig(tmp_path)
+    (rig.folder / "n.txt").write_text("new\n", encoding="utf-8")
+    (rig.folder / "dir" / "b.txt").unlink()
+    result = await _commit(rig, _approval(rig, "n.txt", "dir/b.txt"))
+    assert result == CommitResult(_head(rig.folder), (), ())
 
 
 @needs_git

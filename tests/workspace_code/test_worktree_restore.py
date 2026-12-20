@@ -239,6 +239,74 @@ async def test_a_branch_checked_out_elsewhere_refuses_and_changes_nothing(
 
 
 @needs_git
+@pytest.mark.parametrize("clash", ["viki", f"{BRANCH}/x"], ids=["its-folder", "inside-it"])
+async def test_a_branch_that_clashes_by_prefix_refuses_taken_and_changes_nothing(
+    tmp_path: Path, clash: str
+) -> None:
+    """The sweep's branch went by hand and a branch was made that is its folder, or lies in it:
+    Git cannot make the branch again, so the restore refuses `branch_exists` before the add."""
+    rig = _rig(tmp_path)
+    worktree, _ = await _swept(rig)
+    _git(rig.repo, "branch", "-q", "-D", BRANCH)
+    _git(rig.repo, "branch", "-q", clash)
+    before = _scene(rig, worktree)
+
+    assert await _refusal(rig, worktree.worktree_id) == "branch_exists"
+
+    assert _scene(rig, worktree) == before
+    assert rig.state(worktree.worktree_id) == "removed"
+
+
+@needs_git
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions: the Windows case")
+async def test_an_adopted_trees_folder_swapped_for_a_junction_refuses_before_the_add(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The adopted tree's path is admitted again under the lease, right before `worktree add`:
+    a folder above it swapped for a junction during the lease wait refuses `denied_location`,
+    the row goes back to `removed` and nothing is written through the junction."""
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    from tests.workspace_code.test_outside_adopt import _case
+    from tests.workspace_code.test_worktree_outside_remove import ARCHIVED, _remove
+    from viki_agent.vaults.vault_mutation import OrdinaryMutationRoot
+
+    case = _case(tmp_path)
+    project = case.home / "proj"
+    project.mkdir()
+    tree = case.tree(parent=project)
+    (tree / "a.txt").write_text("edited\n", encoding="utf-8")
+    assert await _remove(case, tree) == ARCHIVED
+    [row] = case.rows()
+    archive = _git(case.root, "rev-parse", f"{PREFIX}{row['worktree_id']}").strip()
+    elsewhere = tmp_path / "elsewhere"  # stands for a folder adoption would deny
+    elsewhere.mkdir()
+    real = case.service._lease  # pyright: ignore[reportPrivateUsage]
+
+    @asynccontextmanager
+    async def swap_then_lease(root: OrdinaryMutationRoot) -> AsyncIterator[None]:
+        os.rename(project, case.home / "proj-old")
+        make_junction(project, elsewhere)
+        async with real(root):
+            yield
+
+    monkeypatch.setattr(case.service, "_lease", swap_then_lease)
+    workspace = case.workspaces.get(case.workspace_id, kind="code")
+
+    with pytest.raises(WorktreeError) as refused:
+        await case.service.restore(
+            row["worktree_id"], workspace.policy_revision, workspace.root.physical_id
+        )
+
+    after = case.store.get_worktree(row["worktree_id"])
+    assert refused.value.code == "denied_location"
+    assert list(elsewhere.iterdir()) == []
+    assert after is not None and after["state"] == "removed"
+    assert _git(case.root, "rev-parse", f"{PREFIX}{row['worktree_id']}").strip() == archive
+
+
+@needs_git
 @pytest.mark.parametrize("ref", [False, True], ids=["no-ref", "plain-commit"])
 async def test_a_tree_removed_by_hand_has_no_archive_to_restore(tmp_path: Path, ref: bool) -> None:
     rig = _rig(tmp_path)
@@ -472,6 +540,130 @@ async def test_a_restore_cut_short_keeps_its_archive_through_recovery(
     assert _archive(rig, worktree.worktree_id) == archive
     listed = [found.worktree_id for found in rig.service.archives(rig.workspace_id)]
     assert listed == ([] if added else [worktree.worktree_id])
+
+
+class _Crash(BaseException):
+    """Stands in for the app's process ending (power loss, a kill) at one step of an act."""
+
+
+def _crash(*_args: object, **_kwargs: object) -> None:
+    raise _Crash
+
+
+WORK = "work only this tree holds\n"
+
+
+async def _crash_at(rig: Rig, monkeypatch: pytest.MonkeyPatch, step: str) -> Worktree:
+    """An idle dirty tree whose archive verdict the process stopped at `step`."""
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    (tree / "a.txt").write_text(WORK, encoding="utf-8")
+    _age(tree, PAST)
+    real_git = rig.git.git
+
+    def crashing_remove(root: Path, *args: str, timeout: float = 5.0, index: Path | None = None):
+        if ("worktree", "remove") in zip(args, args[1:], strict=False):
+            raise _Crash
+        if index is None:
+            return real_git(root, *args, timeout=timeout)
+        return real_git(root, *args, timeout=timeout, index=index)
+
+    with monkeypatch.context() as patch:
+        if step == "before-the-archive":
+            patch.setattr(worktree_archive, "save", _crash)
+        elif step == "after-the-archive":  # the last check before the rename aside
+            patch.setattr(worktrees, "has_process_inside", _crash)
+        elif step == "during-worktree-remove":
+            patch.setattr(rig.git, "git", crashing_remove)
+        elif step == "before-the-verdict":
+            patch.setattr(rig.service, "_removed", _crash)
+        else:  # "before-the-trash-delete": the verdict written, the lease released
+            patch.setattr(worktrees, "_delete_trash", _crash)
+        with pytest.raises(_Crash):
+            await rig.service.sweep()
+    return worktree
+
+
+async def _restored_work(rig: Rig, worktree: Worktree) -> str:
+    """The archive is offered for restore, and the restore brings the work back."""
+    assert [found.worktree_id for found in rig.service.archives(rig.workspace_id)] == [
+        worktree.worktree_id
+    ]
+    await _restore(rig, worktree.worktree_id)
+    return (Path(worktree.path) / "a.txt").read_text(encoding="utf-8")
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("step", "settled"),
+    [
+        ("before-the-archive", "kept"),
+        ("after-the-archive", "kept"),
+        ("during-worktree-remove", "removed"),
+        ("before-the-verdict", "removed"),
+        ("before-the-trash-delete", "removed"),
+    ],
+)
+async def test_an_archive_verdict_cut_short_at_any_step_leaves_the_work_findable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, settled: str
+) -> None:
+    """The next launch settles the row, and the sweep after it purges only what holds no work:
+    a tree never renamed stays in place, `kept` (its archive, if saved, kept with it); once the
+    tree was renamed aside the work is in the archive, so the row settles `removed` (a path Git
+    still lists is unregistered first) and the archive is listed and restorable."""
+    rig = _rig(tmp_path)
+    worktree = await _crash_at(rig, monkeypatch, step)
+    wid = worktree.worktree_id
+    tree = Path(worktree.path)
+
+    await rig.service.recover()  # the next launch
+    assert rig.state(wid) == settled
+    await rig.service.sweep()  # the next round's purge and retention
+
+    assert rig.state(wid) == settled
+    assert not os.path.lexists(tree.parent / f".trash-{wid}") or settled == "kept"
+    if settled == "kept":
+        assert (tree / "a.txt").read_text(encoding="utf-8") == WORK
+        assert root_key(worktree.path) in rig.listed()
+        assert (_archive(rig, wid) != "") == (step == "after-the-archive")
+    else:
+        assert root_key(worktree.path) not in rig.listed()
+        assert await _restored_work(rig, worktree) == WORK
+
+
+@needs_git
+async def test_a_crash_during_worktree_remove_that_git_still_refuses_keeps_the_renamed_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the launch cannot unregister the path either, the row stays `kept` and no purge
+    deletes the renamed tree beside its missing path; the owner's Remove then unregisters it,
+    and the archive is listed and restorable."""
+    rig = _rig(tmp_path)
+    worktree = await _crash_at(rig, monkeypatch, "during-worktree-remove")
+    wid = worktree.worktree_id
+    trash = Path(worktree.path).parent / f".trash-{wid}"
+    real_git = rig.git.git
+
+    def refusing(root: Path, *args: str, timeout: float = 5.0, index: Path | None = None):
+        if ("worktree", "remove") in zip(args, args[1:], strict=False):
+            raise RuntimeError("git worktree remove failed")
+        if index is None:
+            return real_git(root, *args, timeout=timeout)
+        return real_git(root, *args, timeout=timeout, index=index)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.git, "git", refusing)
+        await rig.service.recover()
+    assert rig.state(wid) == "kept"
+    await rig.service.sweep()
+    assert rig.state(wid) == "kept"
+    assert (trash / "a.txt").read_text(encoding="utf-8") == WORK
+    workspace = rig.workspaces.get(rig.workspace_id, kind="code")
+
+    removal = await rig.service.remove(wid, workspace.policy_revision, workspace.root.physical_id)
+
+    assert (removal.outcome, rig.state(wid)) == ("removed", "removed")
+    assert await _restored_work(rig, worktree) == WORK
 
 
 # ---- archives --------------------------------------------------------------------------

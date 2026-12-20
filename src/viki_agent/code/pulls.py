@@ -20,7 +20,8 @@ as a single read chooses it.
 Every field of `gh`'s JSON is checked before it leaves: a pull request whose number, state, draft
 flag, head commit or link is not usable is dropped, a comment whose link is not on its pull
 request's page is dropped, text loses its control and bidi characters and is cut with a visible
-marker, a check keeps only fields from fixed sets and a github.com link, and the merge fields
+marker, a check keeps only fields from fixed sets and a github.com link (one whose name is only
+hidden characters is `UNNAMED_CHECK`, so it still counts), and the merge fields
 (`mergeable`, `mergeStateStatus`, `baseRefName`) are one of a fixed set or null.
 
 `PullIndex` answers the merge proof's question about a branch: is there a merged pull request of
@@ -73,6 +74,8 @@ FAILED_CONCLUSIONS = frozenset(
 )
 PENDING_CONCLUSIONS = frozenset({"PENDING", "EXPECTED", "STALE"})
 MAX_CHECK_NAME_CHARS = 256
+# The name shown for a check whose own name is only hidden characters (`_check`).
+UNNAMED_CHECK = "(unnamed check)"
 MAX_LINK_CHARS = 2048
 MAX_COMMENTS = 200
 MAX_COMMENT_CHARS = 8000
@@ -237,7 +240,7 @@ class PullReader:
         repo = "/".join(target.repo)
         args = ["pr", "list", "--repo", repo, "--head", target.branch, "--state", "all"]
         args += ["--limit", str(MAX_PULLS), "--json", LIST_FIELDS]
-        found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS)
+        found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
         if not isinstance(found, list):
             raise CodeError("gh_invalid_output")
         pulls = (_pull(item, target.repo) for item in found[:MAX_PULLS])
@@ -247,10 +250,11 @@ class PullReader:
         if comments and chosen is not None:
             number = str(chosen.number)
             view = ["pr", "view", number, "--repo", repo, "--json", VIEW_FIELDS]
-            talk = self._gh.read(target.root, view, MAX_OUTPUT_CHARS)
+            talk = self._gh.read(target.root, view, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
             # GET only: `gh api` gets no method, field or input flag.
             api = ["api", f"repos/{repo}/pulls/{number}/comments", "--paginate"]
-            lines = _pages(self._gh.output(target.root, api, MAX_OUTPUT_CHARS))
+            out = self._gh.output(target.root, api, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
+            lines = _pages(out)
             read = _comments(talk, lines, chosen.url)
         elif comments:
             read = Comments((), (), (), cut=False)
@@ -514,7 +518,10 @@ def _newest(pull: Pull) -> tuple[bool, str, int]:
 
 def _pull(item: object, repo: tuple[str, str]) -> tuple[Pull, bool] | None:
     """The checked fields of one pull request from `gh`, with whether it comes from another
-    repository; None when a field it needs is not usable."""
+    repository; None when a field it needs is not usable. Its link must be a github.com pull
+    request page of its number; the owner and name in it may differ from `repo`, which `gh` was
+    asked about with `--repo`: a renamed or transferred repository answers with its new name."""
+    del repo  # asked of `gh`; the answer's links may name the repository's new home
     if not isinstance(item, dict):
         return None
     number, url = item.get("number"), item.get("url")
@@ -534,11 +541,7 @@ def _pull(item: object, repo: tuple[str, str]) -> tuple[Pull, bool] | None:
     ):
         return None
     link = _PULL_URL.fullmatch(url)
-    if link is None or (link[1].lower(), link[2].lower(), link[3]) != (
-        repo[0].lower(),
-        repo[1].lower(),
-        str(number),
-    ):
+    if link is None or link[3] != str(number):
         return None
     pull = Pull(
         number=number,
@@ -582,16 +585,21 @@ def _unsettled(check: Check) -> int:
 
 def _check(item: dict[str, Any]) -> Check | None:
     """A check run (`name`, `status`, `conclusion`, `detailsUrl`) or a commit status (`context`,
-    `state`, `targetUrl`) in one shape; None without a name."""
+    `state`, `targetUrl`) in one shape. A check whose name is empty once hidden characters are
+    removed is `UNNAMED_CHECK` when it has a status or a conclusion, so it still counts for the
+    merge gate and the window; with neither it is None."""
     name = _plain(item.get("name") or item.get("context"), MAX_CHECK_NAME_CHARS)
+    raw_status, raw_conclusion = item.get("status"), item.get("conclusion") or item.get("state")
     if not name:
-        return None
+        if not any(isinstance(value, str) and value for value in (raw_status, raw_conclusion)):
+            return None
+        name = UNNAMED_CHECK
     kind = _one_of(item.get("__typename"), frozenset(CHECK_KINDS))
     return Check(
         name=name,
         kind=None if kind is None else CHECK_KINDS[kind],
-        status=_one_of(item.get("status"), CHECK_STATUSES),
-        conclusion=_one_of(item.get("conclusion") or item.get("state"), CONCLUSIONS),
+        status=_one_of(raw_status, CHECK_STATUSES),
+        conclusion=_one_of(raw_conclusion, CONCLUSIONS),
         link=_github_link(item.get("detailsUrl") or item.get("targetUrl")),
     )
 

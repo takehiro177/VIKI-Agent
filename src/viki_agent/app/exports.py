@@ -90,13 +90,28 @@ def denied_destination(destination: Path, denied_roots: Sequence[Path]) -> bool:
     resolved. A denied root that is itself a junction (say `~/.codex` pointing at another
     drive) only matches a resolved destination through its own resolved spelling, and a root
     that does not exist still denies by its literal spelling: resolve() of a missing path is
-    just its absolute form."""
+    just its absolute form.
+
+    When `denied_roots` carries `protected_ids` (the launch's list does), the destination is
+    also denied when it or any folder above it has one of those physical ids, read as the
+    registry reads them (`st_dev:st_ino`): an id survives a move on the same drive. A folder
+    whose id cannot be read is denied; one that does not exist yet holds no id."""
     target = _prefix(destination)
     for root in denied_roots:
         spellings = {_prefix(root)}
         with contextlib.suppress(OSError):
             spellings.add(_prefix(root.resolve()))
         if any(target.startswith(prefix) for prefix in spellings):
+            return True
+    protected_ids = getattr(denied_roots, "protected_ids", ())
+    for level in (destination, *destination.parents) if protected_ids else ():
+        try:
+            info = os.stat(level)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+        if f"{info.st_dev}:{info.st_ino}" in protected_ids:
             return True
     return False
 

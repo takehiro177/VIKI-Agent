@@ -467,11 +467,11 @@ def test_version_one_migrates_once_and_preserves_a_valid_metadata_backup(tmp_pat
     assert AppState(legacy_path, Prefs()).prefs(SID).model == "updated-v2"
     assert list(tmp_path.glob("app.sqlite3.v1-backup-*.sqlite3")) == backups
     assert backups[0].read_bytes() == backup_bytes
-    # One open crossed every step: v1 jumps straight to 4, then one backup per step up to
-    # SCHEMA_VERSION.
+    # One open crossed every step (v1 jumps straight to 4, then one step per version) and made
+    # one backup, at the version it started from.
     assert sorted(
         int(path.name.split(".")[2].split("-")[0][1:]) for path in tmp_path.glob("*backup*")
-    ) == [1, *range(4, SCHEMA_VERSION)]
+    ) == [1]
 
 
 @pytest.mark.parametrize("statement", [storage._DRAFT_SCHEMA, "COMMIT"])
@@ -1891,29 +1891,22 @@ def test_schema_migration_backs_up_and_refuses_newer(tmp_path: Path) -> None:
     assert not list(newer.glob("*backup*"))
 
 
-def test_migration_chain_from_3_to_current_keeps_every_backup(tmp_path: Path) -> None:
+def _backup_versions(folder: Path) -> list[int]:
+    return sorted(
+        int(path.name.split(".v")[1].split("-")[0])
+        for path in folder.glob("app.sqlite3.v*-backup-*.sqlite3")
+    )
+
+
+def test_migration_chain_from_3_to_current_keeps_one_backup_at_the_starting_version(
+    tmp_path: Path,
+) -> None:
     database, draft, submitted = _version_three(tmp_path)
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID).model == "preserved-v3-model"
     (third,) = tmp_path.glob("app.sqlite3.v3-backup-*.sqlite3")
-    (fourth,) = tmp_path.glob("app.sqlite3.v4-backup-*.sqlite3")
-    (fifth,) = tmp_path.glob("app.sqlite3.v5-backup-*.sqlite3")
-    (sixth,) = tmp_path.glob("app.sqlite3.v6-backup-*.sqlite3")
-    (seventh,) = tmp_path.glob("app.sqlite3.v7-backup-*.sqlite3")
-    (eighth,) = tmp_path.glob("app.sqlite3.v8-backup-*.sqlite3")
-    (ninth,) = tmp_path.glob("app.sqlite3.v9-backup-*.sqlite3")
-    (tenth,) = tmp_path.glob("app.sqlite3.v10-backup-*.sqlite3")
-    for path, version in (
-        (third, 3),
-        (fourth, 4),
-        (fifth, 5),
-        (sixth, 6),
-        (seventh, 7),
-        (eighth, 8),
-        (ninth, 9),
-        (tenth, 10),
-        (database, SCHEMA_VERSION),
-    ):
+    assert _backup_versions(tmp_path) == [3]
+    for path, version in ((third, 3), (database, SCHEMA_VERSION)):
         with contextlib.closing(
             sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
         ) as connection:
@@ -1940,6 +1933,157 @@ def test_migration_chain_from_3_to_current_keeps_every_backup(tmp_path: Path) ->
             assert not connection.execute(
                 "SELECT 1 FROM sqlite_schema WHERE name=?", (table,)
             ).fetchone()
+
+
+def _upgrade_stopping_at(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: int) -> None:
+    """One start whose upgrade run fails at step `stop`, as a failing step would: the store is
+    left validated at that version."""
+    real_step = storage.SessionStore._migrate_step
+
+    def step(
+        self: storage.SessionStore, connection: sqlite3.Connection, version: int, **options: Any
+    ) -> None:
+        if version == stop:
+            raise sqlite3.OperationalError(f"synthetic failure at step {stop}")
+        real_step(self, connection, version, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.SessionStore, "_migrate_step", step)
+        with pytest.raises(StateError) as failure:
+            AppState(tmp_path / "state.json", Prefs())
+        assert failure.value.code == "unavailable"
+
+
+def test_an_upgrade_stopped_at_a_step_leaves_one_more_backup_at_that_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database, draft, _submitted = _version_three(tmp_path)
+    _upgrade_stopping_at(tmp_path, monkeypatch, 7)
+    with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as stopped:
+        assert stopped.execute("PRAGMA user_version").fetchone() == (7,)
+    assert _backup_versions(tmp_path) == [3]
+    # The next start is a new run: it backs up the store as the stopped run left it, once.
+    assert AppState(tmp_path / "state.json", Prefs()).prefs(SID).model == "preserved-v3-model"
+    assert _backup_versions(tmp_path) == [3, 7]
+    (seventh,) = tmp_path.glob("app.sqlite3.v7-backup-*.sqlite3")
+    with contextlib.closing(sqlite3.connect(f"{seventh.as_uri()}?mode=ro", uri=True)) as saved:
+        assert saved.execute("PRAGMA user_version").fetchone() == (7,)
+        assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+        assert saved.execute("SELECT body FROM drafts").fetchone() == (draft,)
+    with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as upgraded:
+        assert upgraded.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
+
+
+# Stage files only an upgrade's backup or a hot-journal copy makes; anything else is left alone.
+_STAGE_ORPHANS = (
+    ".viki-migration-k3j_x9a2.sqlite3",
+    ".viki-migration-k3j_x9a2.sqlite3-journal",
+    ".viki-migration-Q7.sqlite3-wal",
+    ".viki-migration-Q7.sqlite3-shm",
+)
+_NOT_STAGES = (
+    ".viki-migration-k3j_x9a2.sqlite3.bak",
+    ".viki-migration-.sqlite3",
+    ".viki-migration-a b.sqlite3",
+    "x.viki-migration-abc.sqlite3",
+    ".viki-state-abc123.sqlite3",
+    f"app.sqlite3.v4-backup-{OTHER}.sqlite3",
+    f"app.sqlite3.hot-journal-{OTHER}.sqlite3",
+    f"app.sqlite3.hot-journal-{OTHER}.sqlite3-journal",
+    "notes.txt",
+)
+
+
+def test_a_start_sweeps_only_orphan_migration_stage_files(tmp_path: Path) -> None:
+    AppState(tmp_path / "state.json", Prefs())
+    for name in (*_STAGE_ORPHANS, *_NOT_STAGES):
+        (tmp_path / name).write_bytes(b"synthetic " + name.encode())
+    (tmp_path / ".viki-migration-folder.sqlite3").mkdir()
+    # A second name for another file is never the app's own stage.
+    os.link(tmp_path / "notes.txt", tmp_path / ".viki-migration-linked.sqlite3")
+    with contextlib.suppress(OSError):  # Windows grants symlinks only with a privilege.
+        (tmp_path / ".viki-migration-symlink.sqlite3").symlink_to(tmp_path / "notes.txt")
+    before = {path.name: path.is_dir() for path in tmp_path.iterdir()}
+    kept = {name: (tmp_path / name).read_bytes() for name in _NOT_STAGES}
+    AppState(tmp_path / "state.json", Prefs())
+    after = {path.name: path.is_dir() for path in tmp_path.iterdir()}
+    assert after == {name: folder for name, folder in before.items() if name not in _STAGE_ORPHANS}
+    assert {name: (tmp_path / name).read_bytes() for name in _NOT_STAGES} == kept
+    # Running it again finds nothing to do.
+    AppState(tmp_path / "state.json", Prefs())
+    assert {path.name: path.is_dir() for path in tmp_path.iterdir()} == after
+
+
+def test_the_sweep_runs_only_under_the_write_reservation(tmp_path: Path) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    orphan = tmp_path / _STAGE_ORPHANS[0]
+    orphan.write_bytes(b"synthetic stage")
+    with contextlib.closing(sqlite3.connect(state.database_path, isolation_level=None)) as holder:
+        holder.execute("BEGIN IMMEDIATE")
+        # Another writer holds the reservation: the start still opens and leaves the file.
+        assert not AppState(tmp_path / "state.json", Prefs()).ours(SID)
+        assert orphan.read_bytes() == b"synthetic stage"
+        holder.execute("ROLLBACK")
+    AppState(tmp_path / "state.json", Prefs())
+    assert not orphan.exists()
+
+
+def test_a_published_backup_that_fails_its_second_validation_stops_the_upgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "app.sqlite3"
+    _version_one(database)
+    original = database.read_bytes()
+    rename = storage.osfs.rename_no_replace
+
+    def publish_another_version(source: Path, destination: Path) -> None:
+        rename(source, destination)
+        with destination.open("r+b") as published:  # Sound pages, another version's number.
+            published.seek(60)
+            published.write((SCHEMA_VERSION + 7).to_bytes(4, "big"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.osfs, "rename_no_replace", publish_another_version)
+        with pytest.raises(StateError) as failure:
+            AppState(tmp_path / "state.json", Prefs())
+    assert failure.value.code == "incompatible"
+    assert database.read_bytes() == original
+
+
+def test_an_existing_backup_name_is_refused_and_never_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "app.sqlite3"
+    _version_one(database)
+    original = database.read_bytes()
+    fixed = uuid.UUID("00000000-0000-4000-8000-0000000000b8")
+    existing = tmp_path / f"app.sqlite3.v1-backup-{fixed}.sqlite3"
+    existing.write_bytes(b"synthetic earlier backup")
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.uuid, "uuid4", lambda: fixed)
+        # A rename that would replace: the name check alone keeps the earlier file.
+        patch.setattr(storage.osfs, "rename_no_replace", os.replace)
+        with pytest.raises(StateError) as failure:
+            AppState(tmp_path / "state.json", Prefs())
+    assert failure.value.code == "unavailable"
+    assert existing.read_bytes() == b"synthetic earlier backup"
+    assert database.read_bytes() == original
+
+
+def test_a_store_failing_quick_check_at_open_answers_corrupt(tmp_path: Path) -> None:
+    path = AppState(tmp_path / "state.json", Prefs()).database_path
+    with contextlib.closing(sqlite3.connect(path)) as connection:
+        page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+        (root,) = connection.execute(
+            "SELECT rootpage FROM sqlite_schema WHERE name='settings'"
+        ).fetchone()
+    assert root > 1
+    with path.open("r+b") as damaged:  # One table page; the header and schema stay sound.
+        damaged.seek((root - 1) * page_size)
+        damaged.write(b"\x01")
+    with pytest.raises(StateError) as failure:
+        storage.SessionStore(path, lambda: {})
+    assert failure.value.code == "corrupt"
 
 
 def _build_schema_five(path: Path, objects: tuple[str, ...]) -> None:
@@ -2562,10 +2706,15 @@ def _current_counts(counts: dict[str, int]) -> dict[str, int]:
     return {table: count for table, count in counts.items() if table not in _DROPPED_AT_46}
 
 
-def test_schema_seven_migrates_to_eight_with_a_valid_backup(tmp_path: Path) -> None:
+def test_schema_seven_migrates_to_eight_with_a_valid_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     database = _version_seven(tmp_path)
     before = _schema_seven_counts(database)
     assert set(before.values()) == {1}
+    # Every row reaches 45, the queued turn included; only step 46 drops its table.
+    _upgrade_stopping_at(tmp_path, monkeypatch, 45)
+    assert _schema_seven_counts(database) == before
 
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID).model == "preserved-v7-model"
@@ -2580,8 +2729,8 @@ def test_schema_seven_migrates_to_eight_with_a_valid_backup(tmp_path: Path) -> N
             == []
         )
     assert _schema_seven_counts(backup) == before
-    # One open crosses step 8 and then step 9, each with its own backup.
-    assert len(list(tmp_path.glob("app.sqlite3.v8-backup-*.sqlite3"))) == 1
+    # Each run made one backup, at the version it started from.
+    assert _backup_versions(tmp_path) == [7, 45]
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
         assert [
@@ -2595,9 +2744,6 @@ def test_schema_seven_migrates_to_eight_with_a_valid_backup(tmp_path: Path) -> N
             for table in storage.ROUTINE_SCHEMAS
         )
     assert _schema_seven_counts(database) == _current_counts(before)
-    # Every row reached 45, the queued turn included; only step 46 dropped its table.
-    (last,) = tmp_path.glob("app.sqlite3.v45-backup-*.sqlite3")
-    assert _schema_seven_counts(last) == before
 
 
 @pytest.mark.parametrize(
@@ -2787,8 +2933,26 @@ _NINE_ROWS = {table: [(body, 2, len(body))] for table, body in _NINE_BODIES.item
 _NINE_ROWS_NOW = {table: rows for table, rows in _NINE_ROWS.items() if table not in _DROPPED_AT_46}
 
 
-def test_schema_nine_migrates_to_ten_with_a_valid_backup(tmp_path: Path) -> None:
+def test_schema_nine_migrates_to_ten_with_a_valid_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     database = _version_nine(tmp_path)
+    # The store as step 10 left it: every column of all three tables, the encrypted body
+    # included, came across unchanged under the new CHECK.
+    _upgrade_stopping_at(tmp_path, monkeypatch, 10)
+    with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as saved:
+        assert saved.execute("PRAGMA user_version").fetchone() == (10,)
+        assert _format_rows(saved) == _NINE_ROWS
+        assert [
+            row[0]
+            for row in saved.execute(
+                f"SELECT sql FROM sqlite_schema WHERE name IN ({_FORMAT_TABLES}) ORDER BY name"
+            )
+        ] == [
+            storage._COMMAND_SCHEMA_V10,
+            storage._DRAFT_SCHEMA_V10,
+            storage._QUEUED_TURN_SCHEMA_V10,
+        ]
 
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID).model == "preserved-v9-model"
@@ -2803,22 +2967,7 @@ def test_schema_nine_migrates_to_ten_with_a_valid_backup(tmp_path: Path) -> None
                 f"SELECT sql FROM sqlite_schema WHERE name IN ({_FORMAT_TABLES}) ORDER BY name"
             )
         ] == [storage._COMMAND_SCHEMA_V6, storage._DRAFT_SCHEMA_V6, storage._QUEUED_TURN_SCHEMA]
-    # The store as step 10 left it: every column of all three tables, the encrypted body
-    # included, came across unchanged under the new CHECK.
-    (tenth,) = tmp_path.glob("app.sqlite3.v10-backup-*.sqlite3")
-    with contextlib.closing(sqlite3.connect(f"{tenth.as_uri()}?mode=ro", uri=True)) as saved:
-        assert saved.execute("PRAGMA user_version").fetchone() == (10,)
-        assert _format_rows(saved) == _NINE_ROWS
-        assert [
-            row[0]
-            for row in saved.execute(
-                f"SELECT sql FROM sqlite_schema WHERE name IN ({_FORMAT_TABLES}) ORDER BY name"
-            )
-        ] == [
-            storage._COMMAND_SCHEMA_V10,
-            storage._DRAFT_SCHEMA_V10,
-            storage._QUEUED_TURN_SCHEMA_V10,
-        ]
+    assert _backup_versions(tmp_path) == [9, 10]
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
         # Step 46 dropped queued_turns; the other two keep every column.
@@ -3687,7 +3836,7 @@ def test_migrate_loop_is_bounded_instead_of_spinning_forever(
     database = tmp_path / "app.sqlite3"
     _version_one(database)
 
-    def stall(self: Any, connection: Any, version: int) -> None:
+    def stall(self: Any, connection: Any, version: int, **options: Any) -> None:
         pass  # never advances user_version, as a migration step that keeps failing would
 
     monkeypatch.setattr(storage.SessionStore, "_migrate_step", stall)
@@ -4246,6 +4395,531 @@ def test_reclaim_approvals_touches_one_scope(tmp_path: Path) -> None:
     )
     assert _choice_ids(state.database_path, _SCOPE) == [_choice(2)]
     assert _choice_ids(state.database_path, _OTHER_SCOPE) == [_choice(1), _choice(4)]
+
+
+def _send_id(index: int) -> str:
+    return f"00000000-0000-4000-b000-{index:012d}"
+
+
+def _chat(index: int) -> str:
+    return f"00000000-0000-4000-c000-{index:012d}"
+
+
+def _ms(index: int) -> str:
+    """A distinct fixed-width stamp per index, one millisecond apart."""
+    return (
+        f"2026-09-17T{index // 3_600_000:02d}:{index // 60_000 % 60:02d}:"
+        f"{index // 1000 % 60:02d}.{index % 1000:03d}Z"
+    )
+
+
+_SEND_REASONS = {"accepted": "", "dispatching": "", "unknown": "native_unconfirmed"}
+
+
+def _send(
+    index: int,
+    chat: int,
+    revision: int,
+    *,
+    scope: str = _SCOPE,
+    owner: str = DEAD,
+    created: int | None = None,
+    size: int = 1,
+    state: str = "unknown",
+    reason: str | None = None,
+) -> tuple[Any, ...]:
+    """One `commands` row: send `index` of chat `chat` at draft revision `revision`."""
+    stamp = _ms(index if created is None else created)
+    return (
+        scope,
+        _send_id(index),
+        _chat(chat),
+        OTHER,
+        _chat(chat),
+        revision,
+        "c" * 64,
+        owner,
+        state,
+        reason if reason is not None else _SEND_REASONS.get(state, "interrupted"),
+        b"x",
+        1,
+        size,
+        stamp,
+        stamp,
+    )
+
+
+def _seed_sends(database: Path, rows: list[tuple[Any, ...]]) -> None:
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        connection.executemany(f"INSERT INTO commands VALUES ({','.join('?' * 15)})", rows)
+        connection.commit()
+
+
+def _send_ids(database: Path, scope: str = _SCOPE) -> list[str]:
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        return [
+            row[0]
+            for row in connection.execute(
+                "SELECT command_id FROM commands WHERE scope=? ORDER BY command_id", (scope,)
+            )
+        ]
+
+
+def test_reclaim_commands_takes_the_oldest_rows_and_keeps_each_draft_s_newest(
+    tmp_path: Path,
+) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    # One chat, revisions 1 to 5 sent in that order; the ids run the other way, so ordering by
+    # id alone would take the newest sends first.
+    _seed_sends(
+        state.database_path,
+        [_send(10 - revision, 1, revision, created=revision) for revision in range(1, 6)],
+    )
+    store = state.store
+    assert (
+        store.reclaim_commands(_SCOPE, OURS, max_rows=4, max_bytes=1 << 20, incoming_bytes=1) == 2
+    )
+    assert _send_ids(state.database_path) == [_send_id(5), _send_id(6), _send_id(7)]
+    # Room for one more row: every older revision goes, the newest of the draft stays, so a
+    # window still holding it can never send that revision a second time.
+    assert (
+        store.reclaim_commands(_SCOPE, OURS, max_rows=2, max_bytes=1 << 20, incoming_bytes=1) == 2
+    )
+    assert _send_ids(state.database_path) == [_send_id(5)]
+    assert (
+        store.reclaim_commands(_SCOPE, OURS, max_rows=2, max_bytes=1 << 20, incoming_bytes=1) == 0
+    )
+
+
+def test_reclaim_commands_keeps_the_newest_row_of_each_source_draft(tmp_path: Path) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    rows = [_send(1, 1, 1), _send(2, 1, 2), _send(3, 2, 1)]
+    # Chat 1's second send came from another draft key: it is the newest of its own draft, and
+    # the oldest row of all, so a reclaim that grouped by chat alone would take it first.
+    other_draft = list(_send(4, 1, 1, created=0))
+    other_draft[4] = _chat(9)
+    _seed_sends(state.database_path, [*rows, tuple(other_draft)])
+    assert (
+        state.store.reclaim_commands(_SCOPE, OURS, max_rows=4, max_bytes=1 << 20, incoming_bytes=1)
+        == 1
+    )
+    assert _send_ids(state.database_path) == [_send_id(2), _send_id(3), _send_id(4)]
+
+
+def test_reclaim_commands_frees_bytes_as_well_as_rows(tmp_path: Path) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    _seed_sends(state.database_path, [_send(index, 1, index, size=100) for index in range(1, 6)])
+    # 500 stored bytes, 100 incoming, 400 allowed: two rows go, and the row quota frees none.
+    assert (
+        state.store.reclaim_commands(_SCOPE, OURS, max_rows=1000, max_bytes=400, incoming_bytes=100)
+        == 2
+    )
+    assert _send_ids(state.database_path) == [_send_id(3), _send_id(4), _send_id(5)]
+
+
+def _protect_bot_thread(connection: sqlite3.Connection, chat: str, send_id: str) -> None:
+    connection.execute("INSERT INTO bot_thread_sessions VALUES (?,?)", (_choice(90), chat))
+
+
+def _protect_bound_copy(connection: sqlite3.Connection, chat: str, send_id: str) -> None:
+    connection.execute(
+        "INSERT INTO bot_code_copies VALUES (?,?,?,?,NULL,'bound',?)",
+        (_choice(91), _choice(92), "0" * 8 + "-0000-4000-8000-" + "0" * 12, chat, _STAMP),
+    )
+    # A released copy is no longer read through the session: it protects nothing.
+    connection.execute(
+        "INSERT INTO bot_code_copies VALUES (?,?,?,?,NULL,'released',?)",
+        (_choice(93), _choice(92), "0" * 8 + "-0000-4000-8000-" + "0" * 12, _chat(2), _STAMP),
+    )
+
+
+def _protect_profile_binding(connection: sqlite3.Connection, chat: str, send_id: str) -> None:
+    _insert_profile_binding(connection, _chat(50))
+    connection.execute(
+        "UPDATE session_profile_bindings SET command_id=? WHERE session_id=?", (send_id, _chat(50))
+    )
+
+
+def _protect_profile_command(connection: sqlite3.Connection, chat: str, send_id: str) -> None:
+    connection.execute(
+        "INSERT INTO profile_commands VALUES (?,'create',?,?,NULL,NULL,?)",
+        (send_id, _choice(94), "a" * 64, _STAMP),
+    )
+
+
+def _protect_routine_command(connection: sqlite3.Connection, chat: str, send_id: str) -> None:
+    connection.execute(
+        "INSERT INTO routine_commands VALUES (?,'create',?,?,1,1,'draft',NULL,NULL,NULL,?)",
+        (send_id, _choice(95), "a" * 64, _STAMP),
+    )
+
+
+def _protect_setting_command(connection: sqlite3.Connection, chat: str, send_id: str) -> None:
+    connection.execute("INSERT INTO setting_commands VALUES (?,1,?,?)", (send_id, "a" * 64, _STAMP))
+
+
+def _protect_workspace_command(connection: sqlite3.Connection, chat: str, send_id: str) -> None:
+    row = _workspace(_choice(96), command_id=send_id, bootstrap="pending")
+    connection.execute(
+        f"INSERT INTO workspaces ({','.join(row)}) VALUES ({','.join('?' * len(row))})",
+        tuple(row.values()),
+    )
+
+
+def _protect_open_attempt(connection: sqlite3.Connection, chat: str, send_id: str) -> None:
+    # An earlier launch's attempt that start-up has not ended yet reads its send's state.
+    insert = "INSERT INTO task_attempts VALUES (?,'routine',?,?,?,?,?,?,?,NULL,NULL,NULL,?,NULL,?)"
+    connection.execute(
+        insert, (send_id, _choice(97), _SCOPE, _chat(60), DEAD, "running", None, "", _STAMP, None)
+    )
+    # The control row's attempt has ended: nothing reads its send any more.
+    connection.execute(
+        insert,
+        (_send_id(3), _choice(98), _SCOPE, _chat(61), DEAD, "done", "unknown", "", _STAMP, _STAMP),
+    )
+
+
+_SEND_PROTECTIONS = {
+    "bot_thread_member": _protect_bot_thread,
+    "bound_bot_code_copy": _protect_bound_copy,
+    "session_profile_binding": _protect_profile_binding,
+    "profile_command": _protect_profile_command,
+    "routine_command": _protect_routine_command,
+    "setting_command": _protect_setting_command,
+    "workspace_command": _protect_workspace_command,
+    "open_task_attempt": _protect_open_attempt,
+}
+
+
+@pytest.mark.parametrize("protection", sorted(_SEND_PROTECTIONS))
+def test_reclaim_commands_skips_a_row_another_reader_still_uses(
+    tmp_path: Path, protection: str
+) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    # Chat 1's first send is protected; chat 2's first send is the same in every other way.
+    # Both are older than their chat's newest send, which the reclaim always keeps.
+    _seed_sends(
+        state.database_path, [_send(1, 1, 1), _send(3, 2, 1), _send(5, 1, 2), _send(6, 2, 2)]
+    )
+    with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
+        _SEND_PROTECTIONS[protection](connection, _chat(1), _send_id(1))
+        connection.commit()
+    assert (
+        state.store.reclaim_commands(_SCOPE, OURS, max_rows=4, max_bytes=1 << 20, incoming_bytes=1)
+        == 1
+    )
+    assert _send_ids(state.database_path) == [_send_id(1), _send_id(5), _send_id(6)]
+
+
+def test_reclaim_commands_skips_this_launch_s_rows_and_rows_with_attachments(
+    tmp_path: Path,
+) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    _seed_sends(
+        state.database_path,
+        [
+            # This launch's row may be the receipt a tab still waits for.
+            _send(1, 1, 1, owner=OURS),
+            # An attachment's name and origin are read from its send after the file expires.
+            _send(2, 1, 2),
+            _send(3, 1, 3),
+            _send(4, 1, 4),
+        ],
+    )
+    asset = _asset(_SCOPE, 1)
+    state.store.put_asset(asset)
+    state.store.replace_asset_refs(
+        _SCOPE, "command", _send_id(2), ((asset["asset_id"], "attachment.0"),), _STAMP
+    )
+    assert (
+        state.store.reclaim_commands(_SCOPE, OURS, max_rows=4, max_bytes=1 << 20, incoming_bytes=1)
+        == 1
+    )
+    assert _send_ids(state.database_path) == [_send_id(1), _send_id(2), _send_id(4)]
+    assert state.store.asset_source_command(_SCOPE, asset["asset_id"]) is not None
+
+
+def test_reclaim_commands_touches_one_scope_and_refuses_a_malformed_owner(
+    tmp_path: Path,
+) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    # The other vault's sends are all older than this vault's, so a reclaim that read across
+    # vaults would take them first. Two of them reuse this vault's send ids, so a delete that
+    # matched on the id alone would take those.
+    _seed_sends(
+        state.database_path,
+        [
+            _send(1, 1, 1),
+            _send(2, 1, 2),
+            _send(3, 1, 1, scope=_OTHER_SCOPE, created=0),
+            _send(4, 1, 2, scope=_OTHER_SCOPE, created=0),
+            _send(1, 2, 1, scope=_OTHER_SCOPE, created=1),
+            _send(2, 2, 2, scope=_OTHER_SCOPE, created=1),
+        ],
+    )
+    with pytest.raises(StateError) as failure:
+        state.store.reclaim_commands(_SCOPE, "", max_rows=1, max_bytes=1, incoming_bytes=1)
+    assert failure.value.code == "invalid_input"
+    assert _count(state.database_path, "commands", _SCOPE) == 2
+    assert (
+        state.store.reclaim_commands(_SCOPE, OURS, max_rows=2, max_bytes=1 << 20, incoming_bytes=1)
+        == 1
+    )
+    assert _send_ids(state.database_path) == [_send_id(2)]
+    assert _send_ids(state.database_path, _OTHER_SCOPE) == [
+        _send_id(1),
+        _send_id(2),
+        _send_id(3),
+        _send_id(4),
+    ]
+
+
+def test_reclaim_commands_frees_room_in_a_full_vault_and_keeps_every_protected_row(
+    tmp_path: Path,
+) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    # 4,096 sends of an earlier launch: 1,024 chats of 4 revisions each, chat 0's sent first.
+    rows = [
+        _send(chat * 4 + revision, chat, revision + 1)
+        for chat in range(1024)
+        for revision in range(4)
+    ]
+    _seed_sends(state.database_path, rows)
+    with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
+        _protect_bot_thread(connection, _chat(0), _send_id(0))
+        connection.commit()
+    store = state.store
+    assert (
+        store.reclaim_commands(_SCOPE, OURS, max_rows=4096, max_bytes=1 << 30, incoming_bytes=1)
+        == 1
+    )
+    assert _count(state.database_path, "commands", _SCOPE) == 4095
+    assert _send_id(4) not in _send_ids(state.database_path)
+    # Room for every row that can leave: all of them go in one call, with no placeholder list.
+    assert store.reclaim_commands(
+        _SCOPE, OURS, max_rows=1028, max_bytes=1 << 30, incoming_bytes=1
+    ) == (1023 * 3 - 1)
+    kept = set(_send_ids(state.database_path))
+    assert {_send_id(index) for index in range(4)} <= kept
+    assert {_send_id(chat * 4 + 3) for chat in range(1024)} <= kept
+    assert len(kept) == 4 + 1023
+
+
+def test_reclaim_commands_answers_busy_like_every_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The lock is held on purpose and `busy` is the expected answer: do not wait for it.
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", 0)
+    state = AppState(tmp_path / "state.json", Prefs())
+    _seed_sends(state.database_path, [_send(1, 1, 1), _send(2, 1, 2)])
+    _seed_drafts(state.database_path, [_draft("k1", 1), _draft("k2", 2)])
+    with contextlib.closing(sqlite3.connect(state.database_path, isolation_level=None)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        for reclaim in (
+            lambda: state.store.reclaim_commands(
+                _SCOPE, OURS, max_rows=1, max_bytes=1 << 20, incoming_bytes=1
+            ),
+            lambda: state.store.reclaim_drafts(_SCOPE, max_keys=1),
+        ):
+            with pytest.raises(StateError) as failure:
+                reclaim()
+            assert failure.value.code == "busy"
+        writer.execute("ROLLBACK")
+    assert _count(state.database_path, "commands", _SCOPE) == 2
+    assert _count(state.database_path, "drafts", _SCOPE) == 2
+
+
+def test_reclaim_commands_deletes_nothing_unless_it_frees_enough_room(tmp_path: Path) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    # Three chats' newest sends hold nearly every byte; one chat has two small older sends.
+    _seed_sends(
+        state.database_path,
+        [
+            _send(1, 1, 1, size=10),
+            _send(2, 1, 2, size=10),
+            _send(3, 1, 3, size=10),
+            _send(4, 2, 1, size=400),
+            _send(5, 3, 1, size=400),
+            _send(6, 4, 1, size=400),
+        ],
+    )
+    everything = _send_ids(state.database_path)
+    store = state.store
+    # The two older sends cannot make room for 500 more bytes under 1,500: nothing goes.
+    assert (
+        store.reclaim_commands(_SCOPE, OURS, max_rows=100, max_bytes=1500, incoming_bytes=500) == 0
+    )
+    assert _send_ids(state.database_path) == everything
+    # The same holds for the row quota: four chats' newest rows alone fill four rows.
+    assert (
+        store.reclaim_commands(_SCOPE, OURS, max_rows=4, max_bytes=1 << 20, incoming_bytes=1) == 0
+    )
+    assert _send_ids(state.database_path) == everything
+    # With room that the older sends can make, they go.
+    assert (
+        store.reclaim_commands(_SCOPE, OURS, max_rows=100, max_bytes=1710, incoming_bytes=500) == 2
+    )
+    assert _send_ids(state.database_path) == [_send_id(3), _send_id(4), _send_id(5), _send_id(6)]
+
+
+@pytest.mark.parametrize(
+    ("state_name", "reason", "reclaimed"),
+    [
+        # Never handed to the model, or not known to be: the stored copy may be the only place
+        # its text remains, and the window's Send history offers Restore text for it.
+        ("accepted", "", False),
+        ("not_dispatched", "cancelled", False),
+        ("dispatching", "", False),
+        ("unknown", "cancelled", False),
+        ("unknown", "send_failed", False),
+        # The driver write returned: the model's own history holds the text.
+        ("unknown", "native_unconfirmed", True),
+    ],
+)
+def test_reclaim_commands_takes_only_a_send_known_to_have_reached_the_model(
+    tmp_path: Path, state_name: str, reason: str, reclaimed: bool
+) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    # Chat 1's first send is in the state under test; chat 2's is the same in every other way.
+    # Both are older than their chat's newest send, which the reclaim always keeps.
+    _seed_sends(
+        state.database_path,
+        [
+            _send(1, 1, 1, state=state_name, reason=reason),
+            _send(3, 2, 1),
+            _send(5, 1, 2),
+            _send(6, 2, 2),
+        ],
+    )
+    assert (
+        state.store.reclaim_commands(_SCOPE, OURS, max_rows=4, max_bytes=1 << 20, incoming_bytes=1)
+        == 1
+    )
+    expected = [3, 5, 6] if reclaimed else [1, 5, 6]
+    assert _send_ids(state.database_path) == [_send_id(index) for index in expected]
+
+
+def _draft(
+    key: str, saved: int, *, scope: str = _SCOPE, size: int = 0, format_value: int = 2
+) -> tuple[Any, ...]:
+    """One `drafts` row; `size` is its text byte count."""
+    return (scope, key, 3, b"x", format_value, size, _ms(saved))
+
+
+def _seed_drafts(database: Path, rows: list[tuple[Any, ...]]) -> None:
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        connection.executemany("INSERT INTO drafts VALUES (?,?,?,?,?,?,?)", rows)
+        connection.commit()
+
+
+def _draft_keys(database: Path, scope: str = _SCOPE) -> list[str]:
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        return [
+            row[0]
+            for row in connection.execute(
+                "SELECT key FROM drafts WHERE scope=? ORDER BY key", (scope,)
+            )
+        ]
+
+
+def test_reclaim_drafts_takes_the_oldest_empty_rows(tmp_path: Path) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    # Keys sort the other way from their save times: ordering by key would take the newest.
+    _seed_drafts(
+        state.database_path,
+        [_draft("k4", 1), _draft("k3", 2), _draft("k2", 3), _draft("k1", 4, format_value=1)],
+    )
+    assert state.store.reclaim_drafts(_SCOPE, max_keys=3) == 2
+    assert _draft_keys(state.database_path) == ["k1", "k2"]
+    assert state.store.reclaim_drafts(_SCOPE, max_keys=3) == 0
+
+
+def _keep_text(state: AppState, key: str) -> tuple[Any, ...]:
+    return _draft(key, 1, size=5)
+
+
+def _keep_excerpt(state: AppState, key: str) -> tuple[Any, ...]:
+    # A quoted excerpt alone counts no text bytes; format 3 is the row that holds one.
+    return _draft(key, 1, format_value=3)
+
+
+def _keep_attachment(state: AppState, key: str) -> tuple[Any, ...]:
+    return _draft(key, 1)
+
+
+def _keep_chat_with_sends(state: AppState, key: str) -> tuple[Any, ...]:
+    # The chat's send came from another draft key, so only the session names this key.
+    row = list(_send(1, 7, 1))
+    row[4] = _chat(10)
+    _seed_sends(state.database_path, [tuple(row)])
+    return _draft(key, 1)
+
+
+def _keep_source_draft(state: AppState, key: str) -> tuple[Any, ...]:
+    row = list(_send(1, 8, 1))
+    row[4] = key
+    _seed_sends(state.database_path, [tuple(row)])
+    return _draft(key, 1)
+
+
+_DRAFT_PROTECTIONS = {
+    "text": (_keep_text, "k-text"),
+    "excerpt": (_keep_excerpt, "k-excerpt"),
+    "attachment": (_keep_attachment, "k-attachment"),
+    # A chat that has sent keeps its revision floor: a draft restarting at revision 1 would
+    # find that chat's old send of revision 1 and answer its receipt instead of sending.
+    "chat_with_sends": (_keep_chat_with_sends, _chat(7)),
+    "source_draft_of_a_send": (_keep_source_draft, _chat(9)),
+}
+
+
+@pytest.mark.parametrize("protection", sorted(_DRAFT_PROTECTIONS))
+def test_reclaim_drafts_skips_a_row_that_is_not_empty_or_has_sent(
+    tmp_path: Path, protection: str
+) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    keep, key = _DRAFT_PROTECTIONS[protection]
+    _seed_drafts(state.database_path, [keep(state, key), _draft("k-control", 2)])
+    if protection == "attachment":
+        asset = _asset(_SCOPE, 1)
+        state.store.put_asset(asset)
+        state.store.replace_asset_refs(
+            _SCOPE, "draft", key, ((asset["asset_id"], "attachment.0"),), _STAMP
+        )
+    assert state.store.reclaim_drafts(_SCOPE, max_keys=1) == 1
+    assert _draft_keys(state.database_path) == [key]
+
+
+def test_reclaim_drafts_touches_one_scope(tmp_path: Path) -> None:
+    state = AppState(tmp_path / "state.json", Prefs())
+    _seed_drafts(
+        state.database_path,
+        [_draft("k1", 1), _draft("k2", 2), _draft("k1", 3, scope=_OTHER_SCOPE)],
+    )
+    assert state.store.reclaim_drafts(_SCOPE, max_keys=2) == 1
+    assert _draft_keys(state.database_path) == ["k2"]
+    assert _draft_keys(state.database_path, _OTHER_SCOPE) == ["k1"]
+
+
+def test_reclaim_commands_names_every_table_with_a_command_id_column(tmp_path: Path) -> None:
+    """A new table that keeps a send's id must join the reclaim's list, or it would lose rows."""
+    state = AppState(tmp_path / "state.json", Prefs())
+    with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
+        tables = [
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name<>'commands'"
+            )
+        ]
+        found = {
+            table
+            for table in tables
+            if any(
+                column[1] == "command_id"
+                for column in connection.execute(f"PRAGMA table_info({table})")
+            )
+        }
+    assert found == set(storage.SessionStore._COMMAND_ID_TABLES)
 
 
 def test_the_live_state_lists_match_the_services_that_own_them() -> None:

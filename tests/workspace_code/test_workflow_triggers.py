@@ -204,3 +204,20 @@ def test_reading_at_the_cap_is_fast() -> None:
         safe_triggers(sample)
         assert time.perf_counter() - started < 0.5
     assert safe_triggers(text)
+
+
+def test_a_long_run_of_spaces_in_a_tag_value_is_read_fast() -> None:
+    head = "on:\n  push:\n    tags: a"
+    text = head + " " * (MAX_BYTES - len(head) - 2) + "b\n"
+    assert len(text.encode()) <= MAX_BYTES
+    started = time.perf_counter()
+    safe_triggers(text)
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize(
+    ("value", "safe"),
+    [("v1  \t # note", True), ("# only a comment", False), ("  #x", False), ("a#b", True)],
+)
+def test_a_trailing_comment_is_cut_at_the_first_space_hash(value: str, safe: bool) -> None:
+    assert safe_triggers(f"on:\n  push:\n    tags: {value}\n") is safe

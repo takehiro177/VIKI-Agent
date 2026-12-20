@@ -12,6 +12,7 @@ import pytest
 from tests.app.test_workspaces import COMMAND, service_at, store_at
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent.catalog import RootLookup
+from viki_agent.code import session_roots
 from viki_agent.code.session_roots import (
     MSG_ROOT_MISSING,
     MSG_ROOT_UNTRUSTED,
@@ -472,3 +473,17 @@ def test_lookup_store_failures_answer_nothing_and_log_no_id(
             roots.transcript_roots()
     assert len(caplog.records) == 1
     assert all(SESSION not in record.getMessage() for record in caplog.records)
+
+
+async def test_transcript_roots_page_says_when_the_cap_cut_the_list(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace_id = env.code()
+    roots = env.roots
+    await roots.prepare(SESSION, workspace_id, None)
+    await roots.prepare(FORK, workspace_id, None)
+    whole, truncated = roots.transcript_roots_page()
+    assert len(whole) == 2 and not truncated
+    monkeypatch.setattr(session_roots, "MAX_ROOT_ROWS", 1)
+    cut, truncated = roots.transcript_roots_page()
+    assert len(cut) == 1 and truncated

@@ -8,6 +8,7 @@ import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -251,6 +252,54 @@ def test_skip_worktree_is_hidden(tmp_path: Path) -> None:
     facts = inspect(_code_git(tmp_path), tree)
 
     assert facts.hidden is True
+
+
+@needs_git
+def test_git_keep_reads_git_facts_in_its_order_and_sparse_entries_are_not_hidden(
+    tmp_path: Path,
+) -> None:
+    _, tree = _tree(tmp_path)
+    _write(tree, {"docs/b.txt": "beta\n"})
+    _commit(tree, "docs")
+    git = _code_git(tmp_path)
+    assert worktree_probe.git_keep(git, tree, detached=False) is None
+
+    _git(tree, "update-index", "--skip-worktree", "docs/b.txt")
+    (tree / "docs" / "b.txt").unlink()  # as a sparse checkout leaves it
+    assert worktree_probe.git_keep(git, tree, detached=False) is None
+
+    _git(tree, "checkout", "-q", "--detach")
+    _write(tree, {"a.txt": "detached\n"})
+    _commit(tree, "detached")
+    assert worktree_probe.git_keep(git, tree, detached=False) is None  # only asked detached
+    assert worktree_probe.git_keep(git, tree, detached=True) == "unpushed"
+
+    _git(tree, "update-ref", "refs/worktree/x", "HEAD")
+    assert worktree_probe.git_keep(git, tree, detached=True) == "worktree_refs"
+
+    _git(tree, "update-index", "--assume-unchanged", "a.txt")
+    assert worktree_probe.git_keep(git, tree, detached=True) == "hidden_changes"
+
+    marker = Path(_git(tree, "rev-parse", "--git-path", "CHERRY_PICK_HEAD").strip())
+    (marker if marker.is_absolute() else tree / marker).write_text("x\n", encoding="utf-8")
+    assert worktree_probe.git_keep(git, tree, detached=True) == "in_progress"
+
+
+@needs_git
+def test_git_keep_refuses_a_malformed_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, tree = _tree(tmp_path)
+    git = _code_git(tmp_path)
+    real = git.output
+
+    def odd(root: Path, *args: str, **kwargs: Any) -> str:
+        return "?x\0" if "-v" in args else real(root, *args, **kwargs)
+
+    monkeypatch.setattr(git, "output", odd)
+
+    with pytest.raises(ValueError):
+        worktree_probe.git_keep(git, tree, detached=False)
 
 
 @needs_git

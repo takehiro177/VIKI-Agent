@@ -261,3 +261,66 @@ def test_source_bound_refuses_before_large_temporary_expansion() -> None:
         assert tracemalloc.get_traced_memory()[1] < 64 << 10
     finally:
         tracemalloc.stop()
+
+
+FENCED_SHAPES = {
+    "prose then one block": 'Here it is:\n```json\n{"a": 1}\n```',
+    "one json block only": '```json\n{"a": 1}\n```',
+    "json block, prose": '```json\n{"a": 1}\n```\nDone.',
+    "python block, prose, block": "```python\nx = 1\n```\nThen:\n```\nrun\n```",
+    "json block, prose, block": '```json\n{"a": 1}\n```\nThen:\n```\nnpm start\n```',
+    "text block, inline code, text block": "```text\nA\n```\nSet `port`:\n```text\nB\n```",
+    "json block, prose with inline code, no fence": "```json\n{}\n```\nSet `x`.",
+    "uppercase tag, block": "```JSON\n{}\n```\nThen:\n```\nrun\n```",
+}
+
+
+@pytest.mark.parametrize("provider", ["slack", "discord"])
+def test_every_fenced_reply_shape_renders(provider: Provider) -> None:
+    from viki_agent.messaging.messaging_format import render
+
+    for name, text in FENCED_SHAPES.items():
+        for post in final_posts(text):
+            assert render(provider, post), name
+
+
+def test_a_long_reply_whose_middle_post_reopens_a_json_fence_renders() -> None:
+    from viki_agent.messaging.messaging_format import render
+
+    block = "x" * 11000
+    text = (
+        "Intro.\n```json\n"
+        + block
+        + "\n"
+        + block
+        + "\n```\nThen:\n```\n"
+        + block
+        + "\n"
+        + block
+        + "\n```"
+    )
+    posts = final_posts(text)
+    assert len(posts) > 2
+    for post in posts:
+        assert render("slack", post)
+
+
+@pytest.mark.parametrize("provider", ["slack", "discord"])
+def test_a_literal_post_renders_as_before(provider: Provider) -> None:
+    from viki_agent.messaging.messaging_format import render
+
+    assert render(provider, literal_json({"a": "x`y@z"})) == (
+        '```json\n{"a":"x\\u0060y\\u0040z"}\n```',
+    )
+    assert render(provider, literal_text("a`b")) == ("```text\na\\u0060b\n```",)
+
+
+@pytest.mark.parametrize("provider", ["slack", "discord"])
+def test_a_literal_shaped_post_holding_a_refused_character_keeps_the_chat_refusals(
+    provider: Provider,
+) -> None:
+    from viki_agent.messaging.messaging_format import render
+
+    for text in ("```text\nhi @everyone\n```", "```text\nsee <https://x.example>\n```"):
+        with pytest.raises(ValueError, match="messaging_render_invalid"):
+            render(provider, text)

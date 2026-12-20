@@ -13,6 +13,25 @@ import pytest
 
 from viki_agent import winproc
 
+# The options every Git child gets before its subcommand, so it reads the history the commit
+# objects record: no replace ref, no commit-graph cache, and no notice about the grafts file.
+HISTORY = [
+    "-c",
+    "core.useReplaceRefs=false",
+    "-c",
+    "core.commitGraph=false",
+    "-c",
+    "advice.graftFileDeprecated=false",
+    "-c",
+    "diff.ignoreSubmodules=none",
+]
+BASE = ["--no-optional-locks", "-c", "core.quotepath=off", *HISTORY]
+
+
+def _history_env() -> dict[str, str]:
+    """The variables every Git child gets: replace refs ignored, the grafts file at null."""
+    return {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}
+
 
 def _git_file(folder: Path, platform: str = sys.platform) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
@@ -53,14 +72,7 @@ def test_git_skips_cwd_and_relative_path_entries_without_changing_environment(
     assert winproc.git(child, "status", "--porcelain", timeout=0.04) == "synthetic-output\n"
     assert calls == [
         (
-            [
-                str(first),
-                "--no-optional-locks",
-                "-c",
-                "core.quotepath=off",
-                "status",
-                "--porcelain",
-            ],
+            [str(first), *BASE, "status", "--porcelain"],
             child,
             0.04,
         )
@@ -196,8 +208,13 @@ def test_untrusted_git_switches_off_every_filter_driver_and_every_transport(
     exe, env, calls = _untrusted_rig(tmp_path, monkeypatch, listing)
     with winproc.untrusted_git():
         assert winproc.git(tmp_path, "status", "--porcelain", timeout=0.04) == "ok\n"
-    base = [exe, "--no-optional-locks", "-c", "core.quotepath=off", *UNTRUSTED]
-    hardened = {**env, "GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1"}
+    base = [exe, *BASE, *UNTRUSTED]
+    hardened = {
+        **env,
+        "GIT_ALLOW_PROTOCOL": "none",
+        "GIT_NO_LAZY_FETCH": "1",
+        **_history_env(),
+    }
     off = [
         part
         for name in ("lfs", "a.b")
@@ -215,10 +232,246 @@ def test_untrusted_git_switches_off_every_filter_driver_and_every_transport(
         raise LookupError
     calls.clear()
     winproc.git(tmp_path, "status")
-    assert calls == [
-        ([exe, "--no-optional-locks", "-c", "core.quotepath=off", "status"], calls[0][1])
-    ]
-    assert calls[0][1].get("env") is None
+    assert calls == [([exe, *BASE, "status"], calls[0][1])]
+    assert calls[0][1]["env"] == {**env, **_history_env()}
+
+
+@pytest.mark.parametrize("kind", ["plain", "index", "isolated_config", "protocol", "untrusted"])
+def test_every_git_child_reads_the_history_the_commits_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Every command, and an untrusted read's own settings read, runs with replace refs, the
+    grafts file and the commit-graph cache out of play: the options come before the
+    subcommand, and an inherited variable in any letter case gives way to the one setting."""
+    exe, env, calls = _untrusted_rig(tmp_path, monkeypatch, "")
+    env["Git_No_Replace_Objects"] = "synthetic-inherited"
+    env["git_graft_file"] = "synthetic-grafts"
+    before = dict(env)
+    args: tuple[str, ...] = ("status",)
+    options: dict[str, Any] = {}
+    if kind == "index":
+        options["index"] = tmp_path / "private" / "index"
+    elif kind == "isolated_config":
+        options["isolated_config"] = True
+    elif kind == "protocol":
+        args = ("-c", "protocol.allow=never", "status")
+    if kind == "untrusted":
+        with winproc.untrusted_git():
+            winproc.git(tmp_path, *args, **options)
+    else:
+        winproc.git(tmp_path, *args, **options)
+    assert len(calls) == (2 if kind == "untrusted" else 1)
+    for argv, kwargs in calls:
+        assert argv[: len(BASE) + 1] == [exe, *BASE]
+        child = kwargs["env"]
+        for name, value in _history_env().items():
+            named = [key for key in child if key.upper() == name]
+            assert (named, child[name]) == ([name], value)
+        assert child["SYNTHETIC"] == "kept"
+    assert env == before
+
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is unavailable")
+
+
+def _plain_git_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No developer `GIT_*` variable, an empty global and no system config."""
+    for name in list(os.environ):
+        if name.upper().startswith("GIT_"):
+            monkeypatch.delenv(name)
+    empty = tmp_path / "empty-config"
+    empty.write_bytes(b"")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+def _setup_git(cwd: Path, *args: str) -> str:
+    """Repository setup through Git's own defaults: `winproc.git` is the path under test."""
+    identity = ("-c", "user.email=t@example.com", "-c", "user.name=t")
+    done = winproc.run(["git", *identity, "-c", "core.autocrlf=false", *args], cwd=cwd)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def _commit_all(repo: Path, message: str) -> str:
+    _setup_git(repo, "add", "-A")
+    _setup_git(repo, "commit", "-q", "-m", message)
+    return _setup_git(repo, "rev-parse", "HEAD").strip()
+
+
+@needs_git
+def test_git_reads_the_real_commit_behind_a_replace_ref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A review reads the objects a push sends: a replace ref pointing a commit at a twin does
+    not change what `git()` shows for it."""
+    _plain_git_host(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _setup_git(repo, "init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("base\n", encoding="utf-8")
+    _commit_all(repo, "base")
+    (repo / "payload.sh").write_text("echo work\n", encoding="utf-8")
+    real = _commit_all(repo, "the real change")
+    _setup_git(repo, "checkout", "-q", "-b", "twin", "HEAD~1")
+    (repo / "readme-fix.md").write_text("typo fix\n", encoding="utf-8")
+    twin = _commit_all(repo, "the real change")
+    _setup_git(repo, "checkout", "-q", "main")
+    _setup_git(repo, "branch", "-q", "-D", "twin")
+    _setup_git(repo, "replace", real, twin)
+    show = ("show", "--name-only", "--format=", real)
+    assert _setup_git(repo, *show).split() == ["readme-fix.md"]  # control: Git's default
+    assert winproc.git(repo, *show).split() == ["payload.sh"]
+    with winproc.untrusted_git():
+        assert winproc.git(repo, *show).split() == ["payload.sh"]
+
+
+def _history_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str, str, str]:
+    """`main` with commits m0 and m1, and on `feat` a commit f1 from m0 that adds `p.sh`."""
+    _plain_git_host(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _setup_git(repo, "init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("base\n", encoding="utf-8")
+    m0 = _commit_all(repo, "m0")
+    _setup_git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "p.sh").write_text("echo work\n", encoding="utf-8")
+    f1 = _commit_all(repo, "f1")
+    _setup_git(repo, "checkout", "-q", "main")
+    (repo / "g.txt").write_text("more\n", encoding="utf-8")
+    m1 = _commit_all(repo, "m1")
+    return repo, m0, f1, m1
+
+
+@needs_git
+def test_git_reads_the_real_commit_when_the_repository_turns_replace_refs_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The repository's own `core.useReplaceRefs=true` gives way to the setting on the command
+    line, which Git ranks above every configuration file on every version."""
+    repo, m0, f1, _m1 = _history_repo(tmp_path, monkeypatch)
+    twin = _setup_git(repo, "commit-tree", f"{m0}^{{tree}}", "-p", m0, "-m", "f1").strip()
+    _setup_git(repo, "replace", f1, twin)
+    _setup_git(repo, "config", "core.useReplaceRefs", "true")
+    show = ("show", "--name-only", "--format=", f1)
+    assert _setup_git(repo, *show).split() == []  # control: Git's default shows the twin
+    assert winproc.git(repo, *show).split() == ["p.sh"]
+    with winproc.untrusted_git():
+        assert winproc.git(repo, *show).split() == ["p.sh"]
+
+
+@needs_git
+def test_git_reads_the_real_parents_whatever_the_grafts_file_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A grafts file that gives main's tip the branch commit as a parent, and the branch commit
+    a twin of itself as its only parent, changes neither which branches hold the commit nor
+    what it adds; and Git prints no notice about the file."""
+    repo, m0, f1, m1 = _history_repo(tmp_path, monkeypatch)
+    twin = _setup_git(repo, "commit-tree", f"{f1}^{{tree}}", "-m", "twin").strip()
+    (repo / ".git" / "info").mkdir(exist_ok=True)
+    grafts = f"{m1} {m0} {f1}\n{f1} {twin}\n"
+    (repo / ".git" / "info" / "grafts").write_text(grafts, encoding="ascii")
+    contains = ("branch", "--contains", f1, "--format=%(refname)")
+    show = ("show", "--name-only", "--format=", f1)
+    # Control: Git's default follows the grafts.
+    assert _setup_git(repo, *contains).split() == ["refs/heads/feat", "refs/heads/main"]
+    assert _setup_git(repo, *show).split() == []
+    native = winproc.run
+    notices: list[str] = []
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        done = native(*args, **kwargs)
+        notices.append(done.stderr)
+        return done
+
+    monkeypatch.setattr(winproc, "run", run)
+    assert winproc.git(repo, *contains).split() == ["refs/heads/feat"]
+    assert winproc.git(repo, *show).split() == ["p.sh"]
+    with winproc.untrusted_git():
+        assert winproc.git(repo, *contains).split() == ["refs/heads/feat"]
+        assert winproc.git(repo, *show).split() == ["p.sh"]
+    assert notices and set(notices) == {""}
+
+
+def _forge_commit_graph_tree(graph: Path, commit: str, tree: str) -> None:
+    """Give `commit` the tree `tree` in a commit-graph file of generation version 1."""
+    data = bytearray(graph.read_bytes())
+    assert data[:4] == b"CGPH"
+    chunks = {
+        bytes(data[8 + 12 * i : 12 + 12 * i]): int.from_bytes(data[12 + 12 * i : 20 + 12 * i])
+        for i in range(data[6] + 1)
+    }
+    assert b"GDA2" not in chunks  # written with commitGraph.generationVersion=1
+    fanout, oids, cdat = chunks[b"OIDF"], chunks[b"OIDL"], chunks[b"CDAT"]
+    count = int.from_bytes(data[fanout + 4 * 255 : fanout + 4 * 256])
+    listed = [bytes(data[oids + 20 * i : oids + 20 * (i + 1)]).hex() for i in range(count)]
+    at = cdat + 36 * listed.index(commit)
+    data[at : at + 20] = bytes.fromhex(tree)
+    graph.chmod(0o644)  # Git writes the file read-only
+    graph.write_bytes(data)
+
+
+@needs_git
+def test_git_reads_a_commit_s_tree_from_the_commit_not_the_commit_graph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git takes a commit's tree from the commit-graph cache without checking it against the
+    commit: a cache that gives the branch commit its parent's tree changes nothing `git()`
+    reads, so the review range still lists the file the commit adds."""
+    repo, m0, f1, _m1 = _history_repo(tmp_path, monkeypatch)
+    _setup_git(
+        repo, "-c", "commitGraph.generationVersion=1", "commit-graph", "write", "--reachable"
+    )
+    m0_tree = _setup_git(repo, "rev-parse", f"{m0}^{{tree}}").strip()
+    _forge_commit_graph_tree(repo / ".git" / "objects" / "info" / "commit-graph", f1, m0_tree)
+    diff = ("diff", "--name-only", m0, f1)
+    assert _setup_git(repo, *diff).split() == []  # control: Git's default reads the cache
+    assert winproc.git(repo, *diff).split() == ["p.sh"]
+    with winproc.untrusted_git():
+        assert winproc.git(repo, *diff).split() == ["p.sh"]
+
+
+@needs_git
+def test_git_lists_a_moved_submodule_pointer_whatever_the_repository_ignores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A push sends a submodule pointer, so the review range lists it even when the repository
+    sets `diff.ignoreSubmodules=all`."""
+    _plain_git_host(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _setup_git(repo, "init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("base\n", encoding="utf-8")
+    base = _commit_all(repo, "base")
+    _setup_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},vendor/lib")
+    _setup_git(repo, "commit", "-q", "-m", "point vendor/lib at another commit")
+    head = _setup_git(repo, "rev-parse", "HEAD").strip()
+    _setup_git(repo, "config", "diff.ignoreSubmodules", "all")
+    read = ("diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, head, "--")
+    assert _setup_git(repo, *read) == ""  # control: Git's default hides the pointer
+    assert winproc.git(repo, *read).split("\0")[1:2] == ["vendor/lib"]
+    with winproc.untrusted_git():
+        assert winproc.git(repo, *read).split("\0")[1:2] == ["vendor/lib"]
+
+
+@needs_git
+def test_git_keeps_carriage_returns_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A CRLF-to-LF change reads with every carriage return kept; a default call reads the same
+    output as text, as before."""
+    _plain_git_host(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _setup_git(repo, "init", "-q", "-b", "main")
+    _setup_git(repo, "config", "core.autocrlf", "false")
+    (repo / "crlf.txt").write_bytes(b"one\r\ntwo\r\n")
+    _commit_all(repo, "crlf")
+    (repo / "crlf.txt").write_bytes(b"one\ntwo\n")
+    kept = winproc.git(repo, "diff", "--", "crlf.txt", keep_cr=True)
+    assert "-one\r\n" in kept and "+one\n" in kept
+    assert winproc.git(repo, "diff", "--", "crlf.txt") == kept.replace("\r\n", "\n")
 
 
 @pytest.mark.parametrize(
@@ -282,7 +535,7 @@ def _repository_rig(
         return SimpleNamespace(returncode=0, stdout=listing, stderr="")
 
     monkeypatch.setattr(winproc, "run", run)
-    return [exe, "--no-optional-locks", "-c", "core.quotepath=off", *UNTRUSTED], calls
+    return [exe, *BASE, *UNTRUSTED], calls
 
 
 def _off(*names: str) -> list[str]:

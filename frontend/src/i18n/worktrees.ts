@@ -51,10 +51,14 @@ export const catalog = defineCatalog({
     "worktrees.reason.changed": "It changed while VIKI checked it.",
     "worktrees.reason.in_use": "A program has a file or folder open inside it.",
     "worktrees.reason.git_refused": "Git refused to remove it.",
+    "worktrees.reason.protected_inside":
+      "A protected folder, such as a vault, is inside it. Move that folder out of the worktree, then try again.",
     "worktrees.refusal.no_archive": "This worktree has no archive to restore.",
     "worktrees.refusal.branch_moved":
       "Its branch has moved since the archive. Restore it with Git by hand.",
     "worktrees.refusal.branch_in_use": "Its branch is checked out in another worktree.",
+    "worktrees.refusal.restore_branch_exists":
+      "Another branch is in the way: it has the same name as this worktree's branch, or the two names can't both exist (like feat and feat/b). Rename or delete that branch with Git, then restore.",
     "worktrees.bot.copy": "Bot worktree: {bot} · {chat}",
     "worktrees.bot.thread_copy": "Bot thread copy: {thread}",
     "worktrees.bot.released": "Released",
@@ -165,6 +169,8 @@ export const catalog = defineCatalog({
       "It changed after the list was read; refresh and try again.",
     "worktrees.outside.reason.in_use": "A program has a file or folder open inside it.",
     "worktrees.outside.reason.pr_open": "Kept: its pull request is still open.",
+    "worktrees.outside.reason.protected_inside":
+      "A protected folder, such as a vault, is inside it. Move that folder out of the worktree, then try again.",
     "worktrees.outside.reason.unknown": "It was kept for a reason this version can't name.",
     "worktrees.outside.refusal.not_listed": "Git no longer lists this worktree.",
     "worktrees.outside.refusal.git_failed": "Git couldn't list the worktrees.",

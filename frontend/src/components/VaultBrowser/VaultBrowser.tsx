@@ -124,7 +124,20 @@ type Backlink = { source: string; line: number };
 type Commit = { short: string; date: string; subject: string };
 type History = { phase: "loading" | "ready" | "unknown" | "error"; commits: Commit[] };
 type Selection = { ref: string; workspaceId: string; api: VaultReadApi };
-type Draft = { mode: "create" | "edit"; ref: string; content: string };
+/** A note as it was read: the hash a save must be based on, and the text that hash names. */
+type Version = { sha256: string; source: string };
+/**
+ * `base` is the version an edit started from, or the one the owner last chose after a conflict;
+ * Save always sends its hash. `disk` is a newer version read after a conflict, shown beside the
+ * draft until the owner chooses what to do with it.
+ */
+type Draft = {
+  mode: "create" | "edit";
+  ref: string;
+  content: string;
+  base?: Version | undefined;
+  disk?: Version | undefined;
+};
 export interface VaultWriteContext {
   api: VaultWriteApi;
   policyRevision: number;
@@ -194,6 +207,7 @@ const CODE_COPY: Record<string, string> = {
   invalid_ref: "This note reference is invalid.",
   excluded_path: "This file cannot be edited in the app.",
   unsupported_filesystem: "This vault's drive does not support saving notes here.",
+  path_too_long: "This path is too long for Windows to open. Use a shorter note name or folder.",
   // The client's pre-send check in `write` (`validWrite`, vaultApi.ts) refuses exactly the
   // server's control-character class and more than 2 MiB before the request is sent.
   invalid_publication: "This note has a control character, or is more than 2 MiB.",
@@ -271,6 +285,36 @@ const excerptPanel: CSSProperties = {
   background: "var(--g1)",
 };
 const excerptPreview: CSSProperties = { maxHeight: "40vh", overflow: "auto" };
+// Copy for the note editor's guards: the version on disk after a conflict, the sentence when
+// writing stops being allowed under an open draft, and the control-character line.
+const EDITOR_COPY = {
+  diskVersion: "Disk version",
+  useDisk: "Use this version",
+  keepDraft: "Keep my draft",
+  readOnly: "This vault can't be edited right now. Your draft stays here.",
+  removeControl: "Remove them",
+  controlLine: (count: number) =>
+    `This note has ${count} invisible control ${count === 1 ? "character" : "characters"} (often from pasted terminal output). Remove them to save.`,
+};
+const editorRow: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: 12,
+  alignItems: "start",
+};
+const editorColumn: CSSProperties = { flex: "1 1 280px", minWidth: 0 };
+const diskText: CSSProperties = {
+  margin: "0 0 8px",
+  padding: "8px 12px",
+  maxHeight: "50vh",
+  overflow: "auto",
+  whiteSpace: "pre-wrap",
+  overflowWrap: "anywhere",
+  fontFamily: "var(--font-mono)",
+  background: "var(--s0)",
+  border: "1px solid var(--b1)",
+  borderRadius: 6,
+};
 // Copy for Propose, the protected vault's stand-in for Save. The codes are the ones
 // `createProposal` raises (decisionsApi.ts `DecisionsApiError`, src/viki_agent/vaults/proposals.py `ProposalError`); the
 // server's own message is never shown. Any other code, and any failure that is not a typed error,
@@ -599,12 +643,106 @@ function historyResult(raw: Record<string, unknown>): History {
 }
 
 // A <textarea> normalizes CRLF to LF on read, so a CRLF note's draft would otherwise
-// rewrite every line ending on save. True only when the base note holds CRLF and no bare LF.
+// rewrite every line ending on save. True only when the base note holds CRLF and no bare LF or
+// lone CR (a note with either keeps each line's own ending instead).
 function isCrlfOnly(source: string): boolean {
-  return source.includes("\r\n") && !source.replace(/\r\n/g, "").includes("\n");
+  const rest = source.replace(/\r\n/g, "");
+  return source.includes("\r\n") && !rest.includes("\n") && !rest.includes("\r");
 }
 
 const lf = (text: string): string => text.replace(/\r\n?/g, "\n");
+
+type Ending = "\r\n" | "\n" | "\r";
+
+// Splits a note into its lines and the ending after each; the last line has none.
+function splitLines(source: string): { lines: string[]; ends: string[] } {
+  const lines: string[] = [];
+  const ends: string[] = [];
+  let start = 0;
+  for (const match of source.matchAll(/\r\n|\r|\n/g)) {
+    const at = match.index ?? 0;
+    lines.push(source.slice(start, at));
+    ends.push(match[0]);
+    start = at + match[0].length;
+  }
+  lines.push(source.slice(start));
+  ends.push("");
+  return { lines, ends };
+}
+
+// A <textarea> hands back LF whatever the note held. On save, a line that is still as it was keeps
+// its own ending: the lines shared with the original at the start and at the end are matched, and
+// the lines in between take the original's most common ending (CRLF on a tie).
+export function withOriginalEndings(original: string, draft: string): string {
+  const text = lf(draft);
+  if (!original.includes("\r")) return text;
+  if (isCrlfOnly(original)) return text.replace(/\n/g, "\r\n");
+  const old = splitLines(original);
+  const lines = text.split("\n");
+  const shared = Math.min(old.lines.length, lines.length);
+  let head = 0;
+  while (head < shared && old.lines[head] === lines[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < shared - head &&
+    old.lines[old.lines.length - 1 - tail] === lines[lines.length - 1 - tail]
+  )
+    tail += 1;
+  const order: Ending[] = ["\r\n", "\n", "\r"];
+  let common: Ending = "\r\n";
+  let most = 0;
+  for (const ending of order) {
+    const count = old.ends.filter((end) => end === ending).length;
+    if (count > most) {
+      common = ending;
+      most = count;
+    }
+  }
+  const last = lines.length - 1;
+  const endings: string[] = [];
+  // Whether a line's ending was chosen here (the middle rule) rather than kept from the original.
+  const chosen: boolean[] = [];
+  lines.forEach((line, index) => {
+    if (index === last) {
+      endings.push("");
+      chosen.push(false);
+      return;
+    }
+    const kept =
+      index < head
+        ? old.ends[index]
+        : index >= lines.length - tail
+          ? old.ends[old.lines.length - (lines.length - index)]
+          : "";
+    let ending = kept || common;
+    // A lone CR before an empty line that ends in LF would read back as one CRLF and lose that
+    // line. The ending chosen here gives way; when both are the original's own, the blank line
+    // takes CRLF.
+    if (endings[index - 1] === "\r" && line === "" && ending === "\n") {
+      if (chosen[index - 1]) endings[index - 1] = "\r\n";
+      else ending = "\r\n";
+    }
+    endings.push(ending);
+    chosen.push(!kept);
+  });
+  return lines.map((line, index) => line + endings[index]).join("");
+}
+
+// The save route refuses these (src/viki_agent/vaults/vault_write_api.py `_CONTROL`), and so does
+// the client before it sends: every control character below U+0020 except tab, LF and CR.
+const isControlCode = (code: number): boolean =>
+  code < 32 && code !== 9 && code !== 10 && code !== 13;
+function controlCount(text: string): number {
+  let count = 0;
+  for (let at = 0; at < text.length; at += 1) if (isControlCode(text.charCodeAt(at))) count += 1;
+  return count;
+}
+function withoutControl(text: string): string {
+  let kept = "";
+  for (let at = 0; at < text.length; at += 1)
+    if (!isControlCode(text.charCodeAt(at))) kept += text[at];
+  return kept;
+}
 
 function message(error: unknown): string {
   const code = error instanceof Error ? error.message : "";
@@ -868,6 +1006,7 @@ export function VaultBrowser({
   const restoreFocus = useRef<VaultNavigationSnapshot | null>(null);
   const browserRef = useRef<HTMLElement>(null);
   const pendingWrites = useRef(new Set<symbol>());
+  const dirtyNow = useRef(false);
   const mounted = useRef(true);
   const [query, setQuery] = useState(location.current.query);
   const [rows, setRows] = useState<Row[]>([]);
@@ -885,6 +1024,8 @@ export function VaultBrowser({
   const [tag, setTag] = useState<string | null>(startTag ?? null);
   const [page, setPage] = useState(pageIndex(location.current.page));
   const [marks, setMarks] = useState<Marks | null>(null);
+  // True once a bookmark read failed: the star stays usable and reads again before it toggles.
+  const [marksFailed, setMarksFailed] = useState(false);
   const [markRefresh, setMarkRefresh] = useState(0);
   const [marking, setMarking] = useState(false);
   const [markError, setMarkError] = useState("");
@@ -906,6 +1047,8 @@ export function VaultBrowser({
     "idle" | "saving" | "checking" | "saved" | "recovery" | "error" | "stale"
   >("idle");
   const [saveMessage, setSaveMessage] = useState("");
+  // Saves still waiting for the server's answer: Cancel waits for them, whatever the scope is now.
+  const [savesInFlight, setSavesInFlight] = useState(0);
   const blockedWrites = useBlockedWrites(workspaceId);
   const listGeneration = useRef(0);
   const detailGeneration = useRef(0);
@@ -935,6 +1078,14 @@ export function VaultBrowser({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const noteListId = useId();
   const [focusHeading, setFocusHeading] = useState(false);
+  // After the disk pane's buttons leave, focus goes back to the draft.
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const [focusEditor, setFocusEditor] = useState(false);
+  useEffect(() => {
+    if (!focusEditor) return;
+    editorRef.current?.focus();
+    setFocusEditor(false);
+  }, [focusEditor]);
 
   // Entry focus is the view's own, as in every non-chat view.
   useEffect(() => {
@@ -1013,6 +1164,7 @@ export function VaultBrowser({
   useEffect(() => {
     void markRefresh;
     let live = true;
+    setMarksFailed(false);
     const controller = new AbortController();
     api.bookmarks(workspaceId, controller.signal).then(
       (raw) => {
@@ -1020,13 +1172,17 @@ export function VaultBrowser({
         try {
           const items = bookmarkItems(raw);
           setMarks({ api, workspaceId, refs: new Set(items.map((item) => item.ref)), items });
+          setMarksFailed(false);
           setMarkError("");
         } catch (error) {
+          setMarksFailed(true);
           setMarkError(bookmarkMessage(error));
         }
       },
       (error) => {
-        if (live) setMarkError(bookmarkMessage(error));
+        if (!live) return;
+        setMarksFailed(true);
+        setMarkError(bookmarkMessage(error));
       },
     );
     return () => {
@@ -1040,7 +1196,17 @@ export function VaultBrowser({
       api === currentScope.current.api && workspaceId === currentScope.current.workspaceId;
     setMarking(true);
     try {
-      if (marked) await api.removeBookmark(workspaceId, ref);
+      let isMarked = marked;
+      if (markedRefs === null) {
+        // The first read failed: read again, so the toggle acts on what the vault holds.
+        const items = bookmarkItems(await api.bookmarks(workspaceId));
+        if (!current()) return;
+        setMarks({ api, workspaceId, refs: new Set(items.map((item) => item.ref)), items });
+        setMarksFailed(false);
+        setMarkError("");
+        isMarked = items.some((item) => item.ref === ref);
+      }
+      if (isMarked) await api.removeBookmark(workspaceId, ref);
       else await api.addBookmark(workspaceId, ref);
       if (current()) setMarkRefresh((tick) => tick + 1);
     } catch (error) {
@@ -1053,28 +1219,20 @@ export function VaultBrowser({
   // The previous run's own identity, so this effect can tell a real change (clear the draft, as
   // before) from this effect's first run and a StrictMode re-invocation of it (same deps both
   // times) — neither of which must touch the draft the useState initializer above already seeded.
-  const previousIdentity = useRef<{
-    api: typeof api;
-    workspaceId: string;
-    writeApi: typeof writeApi;
-    writePolicyRevision: typeof writePolicyRevision;
-    writeRootPhysicalId: typeof writeRootPhysicalId;
-  } | null>(null);
+  // Only a change of vault or of the window's read client resets the view. A change of the write
+  // scope under it (policy revision, root id, write client) keeps the open note and the draft:
+  // Save then uses the new scope, or is disabled when writing is no longer allowed.
+  const previousIdentity = useRef<{ api: typeof api; workspaceId: string } | null>(null);
   useEffect(() => {
     const cleanup = () => {
       ++detailGeneration.current;
       detailController.current?.abort();
     };
-    const identity = { api, workspaceId, writeApi, writePolicyRevision, writeRootPhysicalId };
+    const identity = { api, workspaceId };
     const previous = previousIdentity.current;
     previousIdentity.current = identity;
     const changed =
-      previous !== null &&
-      (previous.api !== api ||
-        previous.workspaceId !== workspaceId ||
-        previous.writeApi !== writeApi ||
-        previous.writePolicyRevision !== writePolicyRevision ||
-        previous.writeRootPhysicalId !== writeRootPhysicalId);
+      previous !== null && (previous.api !== api || previous.workspaceId !== workspaceId);
     if (previous === null || !changed) return cleanup;
     currentScope.current = { api, workspaceId };
     ++detailGeneration.current;
@@ -1096,7 +1254,7 @@ export function VaultBrowser({
     setSaveMessage("");
     setRecoveryCount(0);
     return cleanup;
-  }, [api, workspaceId, writeApi, writePolicyRevision, writeRootPhysicalId]);
+  }, [api, workspaceId]);
 
   function open(ref: string): void {
     location.current = { ...location.current, ref };
@@ -1201,8 +1359,11 @@ export function VaultBrowser({
   // editor: no draft can save to the old ref.
   function noteChanged(): void {
     if (!mounted.current || currentMutationOwner.current !== mutationOwner) return;
-    noteTrail.current = [];
     refreshAfterOperation();
+    // An operation the owner dismissed can land after they started typing in the note. The lists
+    // are read again; the draft stays, and its Save says the note is gone.
+    if (dirtyNow.current) return;
+    noteTrail.current = [];
     closeNote();
     setFocusHeading(true);
   }
@@ -1220,14 +1381,17 @@ export function VaultBrowser({
       return;
     const editing = draft.mode === "edit" ? note : null;
     if (draft.mode === "edit" && (!editing || editing.ref !== draft.ref)) return;
+    if (controlCount(draft.content) > 0) return;
+    // The version the draft is based on, not the latest read: a conflict does not move it.
+    const base: Version | null = editing
+      ? (draft.base ?? { sha256: editing.sha256, source: editing.source })
+      : null;
     const release = beginPending();
+    setSavesInFlight((count) => count + 1);
     const mine = ++saveGeneration.current;
     setSaveState("saving");
     setSaveMessage("");
-    const content =
-      editing && isCrlfOnly(editing.source)
-        ? draft.content.replace(/\r?\n/g, "\r\n")
-        : draft.content;
+    const content = base ? withOriginalEndings(base.source, draft.content) : draft.content;
     try {
       const outcome =
         draft.mode === "create"
@@ -1244,7 +1408,7 @@ export function VaultBrowser({
               write.rootPhysicalId,
               draft.ref,
               content,
-              editing?.sha256 ?? "",
+              base?.sha256 ?? "",
             );
       // The lock is recorded even for a generation the user has already moved past (Cancel,
       // or another note), so an answer that arrives late still blocks the ref it names, the
@@ -1265,8 +1429,9 @@ export function VaultBrowser({
           return;
         }
         // The server discards the stage and journal row on every other conflict, so
-        // there is nothing pending to lock. Keep the draft; for an edit, re-read the note so a
-        // deliberate retry sends the current hash.
+        // there is nothing pending to lock. Keep the draft; for an edit, read the note again and
+        // show that version beside the draft. The draft stays based on the version it started
+        // from, so a Save before the owner chooses conflicts again instead of overwriting it.
         if (draft.mode === "create") {
           setSaveState("error");
           setSaveMessage("A note already exists at this path.");
@@ -1280,9 +1445,16 @@ export function VaultBrowser({
           const result = noteResult(raw, draft.ref);
           setNote(result.note);
           setNoteState(result.coverage);
+          const disk: Version = { sha256: result.note.sha256, source: result.note.source };
+          if (disk.sha256 !== base?.sha256)
+            setDraft((current) =>
+              current?.mode === "edit" && current.ref === draft.ref
+                ? { ...current, disk }
+                : current,
+            );
         } catch {
-          // Keep the draft and the conflict message; a retry still sends the stale hash
-          // until a read succeeds.
+          // Keep the draft and the conflict message; a retry still sends the hash the draft was
+          // based on, so it conflicts again.
         }
         if (mine === saveGeneration.current) setSaveState("error");
         return;
@@ -1331,6 +1503,7 @@ export function VaultBrowser({
         setSaveMessage("The note could not be saved. Your draft is still here.");
       }
     } finally {
+      setSavesInFlight((count) => count - 1);
       release();
     }
   }
@@ -1344,15 +1517,13 @@ export function VaultBrowser({
     const mine = ++saveGeneration.current;
     setSaveState("saving");
     setSaveMessage("");
-    const content = isCrlfOnly(editing.source)
-      ? draft.content.replace(/\r?\n/g, "\r\n")
-      : draft.content;
+    const content = withOriginalEndings(draft.base?.source ?? editing.source, draft.content);
     try {
       const outcome = await proposalApi.createProposal(
         workspaceId,
         draft.ref,
         content,
-        editing.sha256,
+        draft.base?.sha256 ?? editing.sha256,
       );
       if (mine !== saveGeneration.current) return;
       setDraft(null);
@@ -1366,6 +1537,22 @@ export function VaultBrowser({
     } finally {
       release();
     }
+  }
+
+  // After a conflict, the owner takes the version on disk as the draft or keeps the draft over it.
+  // Either way the draft is now based on the disk version, so the next Save sends that hash.
+  function resolveDisk(useDisk: boolean): void {
+    if (!draft?.disk || saveState === "saving" || saveState === "checking") return;
+    const disk = draft.disk;
+    setDraft({
+      ...draft,
+      content: useDisk ? disk.source : draft.content,
+      base: disk,
+      disk: undefined,
+    });
+    setSaveState("idle");
+    setSaveMessage("");
+    setFocusEditor(true);
   }
 
   async function refreshRecovery(): Promise<void> {
@@ -1405,8 +1592,26 @@ export function VaultBrowser({
     draft !== null &&
     (draft.mode === "create"
       ? draft.ref !== "" || draft.content !== ""
-      : lf(draft.content) !== lf(note?.source ?? draft.content));
+      : lf(draft.content) !== lf(draft.base?.source ?? note?.source ?? draft.content));
   useReportUnsavedWork("vault", dirty);
+  dirtyNow.current = dirty;
+  const draftText = draft?.content ?? "";
+  const draftControls = useMemo(() => controlCount(draftText), [draftText]);
+  // The line and button that explain, and fix, a draft the writer would refuse.
+  const controlNotice =
+    write && draft && draftControls > 0 ? (
+      <p>
+        {EDITOR_COPY.controlLine(draftControls)}{" "}
+        <button
+          type="button"
+          className="btn txt sm"
+          disabled={saveState === "saving"}
+          onClick={() => setDraft({ ...draft, content: withoutControl(draft.content) })}
+        >
+          {EDITOR_COPY.removeControl}
+        </button>
+      </p>
+    ) : null;
   function canLeave(origin?: HTMLElement): boolean {
     if (origin && (!origin.isConnected || origin.getAttribute("aria-modal") !== "true"))
       return false;
@@ -1419,7 +1624,8 @@ export function VaultBrowser({
       !Array.from(document.querySelectorAll('[aria-modal="true"]')).some(
         (modal) => !origin || (modal !== origin && !modal.contains(origin)),
       ) &&
-      !browserRef.current?.querySelector('[role="menu"]')
+      // The Note actions menu closes when another note opens; any other menu still blocks.
+      !browserRef.current?.querySelector('[role="menu"]:not([data-closes-on-leave])')
     );
   }
   const confirmDiscard = (origin?: HTMLElement): boolean =>
@@ -2085,9 +2291,13 @@ export function VaultBrowser({
           {draft.ref !== "" && !validWriteRef(draft.ref) ? (
             <p>{createDisabledReason(draft.ref)}</p>
           ) : null}
+          {controlNotice}
+          {write ? null : <p>{EDITOR_COPY.readOnly}</p>}
           <button
             type="button"
             disabled={
+              !write ||
+              draftControls > 0 ||
               saveState === "saving" ||
               saveState === "checking" ||
               saveState === "recovery" ||
@@ -2161,6 +2371,8 @@ export function VaultBrowser({
                     marks?.api === api && marks.workspaceId === workspaceId ? marks.items : []
                   }
                   inboxCount={visibleRows.filter((row) => row.ref.startsWith("00-inbox/")).length}
+                  inboxRefresh={overviewRefresh}
+                  onRemoveBookmark={(ref) => void toggleMark(ref, true)}
                   // The title button is no modal origin: `requestOpen` would refuse it (`canLeave`).
                   onOpen={(ref, kind) => {
                     requestOpen(ref, kind);
@@ -2434,7 +2646,7 @@ export function VaultBrowser({
                       aria-label={`${t(markedRefs?.has(note.ref) ? "vault.reader.remove_bookmark" : "vault.reader.bookmark")} ${note.ref}`}
                       aria-pressed={markedRefs?.has(note.ref) ?? false}
                       aria-describedby={`${noteListId}-bookmark-hint`}
-                      disabled={marking || markedRefs === null}
+                      disabled={marking || (markedRefs === null && !marksFailed)}
                       onClick={() => void toggleMark(note.ref, markedRefs?.has(note.ref) ?? false)}
                     >
                       <Icon name="star" size={14} />{" "}
@@ -2450,7 +2662,12 @@ export function VaultBrowser({
                           type="button"
                           onClick={() => {
                             if (draft?.mode === "create" && !confirmDiscard()) return;
-                            setDraft({ mode: "edit", ref: note.ref, content: note.source });
+                            setDraft({
+                              mode: "edit",
+                              ref: note.ref,
+                              content: note.source,
+                              base: { sha256: note.sha256, source: note.source },
+                            });
                             setSaveState("idle");
                             setSaveMessage("");
                             // Only Save takes a lock; a proposal has nothing to wait for.
@@ -2507,18 +2724,43 @@ export function VaultBrowser({
                 </header>
                 {editingThisNote ? (
                   <section aria-label="Note editor">
-                    <label>
-                      Markdown
-                      <textarea
-                        value={draft.content}
-                        readOnly={saveState === "saving"}
-                        onChange={(event) => setDraft({ ...draft, content: event.target.value })}
-                      />
-                    </label>
+                    <div style={draft.disk ? editorRow : undefined}>
+                      <label style={draft.disk ? editorColumn : undefined}>
+                        Markdown
+                        <textarea
+                          ref={editorRef}
+                          value={draft.content}
+                          readOnly={saveState === "saving"}
+                          onChange={(event) => setDraft({ ...draft, content: event.target.value })}
+                        />
+                      </label>
+                      {draft.disk ? (
+                        <section aria-label={EDITOR_COPY.diskVersion} style={editorColumn}>
+                          <h3>{EDITOR_COPY.diskVersion}</h3>
+                          <pre style={diskText}>{draft.disk.source}</pre>
+                          <button
+                            type="button"
+                            disabled={saveState === "saving" || saveState === "checking"}
+                            onClick={() => resolveDisk(true)}
+                          >
+                            {EDITOR_COPY.useDisk}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saveState === "saving" || saveState === "checking"}
+                            onClick={() => resolveDisk(false)}
+                          >
+                            {EDITOR_COPY.keepDraft}
+                          </button>
+                        </section>
+                      ) : null}
+                    </div>
+                    {controlNotice}
                     {write ? (
                       <button
                         type="button"
                         disabled={
+                          draftControls > 0 ||
                           saveState === "saving" ||
                           saveState === "checking" ||
                           saveState === "recovery" ||
@@ -2554,9 +2796,19 @@ export function VaultBrowser({
                           {PROPOSAL_COPY.propose}
                         </BusyLabel>
                       </button>
-                    ) : null}
+                    ) : (
+                      <>
+                        <p>{EDITOR_COPY.readOnly}</p>
+                        <button type="button" disabled>
+                          Save note
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
+                      // A save in flight writes the note whatever the view shows, so Cancel waits
+                      // for its answer; a proposal writes nothing and may be dropped.
+                      disabled={savesInFlight > 0}
                       onClick={() => {
                         ++saveGeneration.current;
                         setDraft(null);

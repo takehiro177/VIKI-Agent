@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Capture, CaptureListing, CapturesApi } from "../../clients/vaults/capturesApi";
 import { catalog } from "../../i18n/vault";
@@ -742,4 +742,49 @@ test("the real overview fades in on its own (.vo, not .vo-skel), none under redu
   const reduced = narrowBlock(css, "@media (prefers-reduced-motion: reduce)");
   expect(ruleIn(reduced, ".vo:not(.vo-skel)")).toMatch(/animation:\s*none/);
   expect(ruleIn(css, 'html[data-motion="reduce"] .vo:not(.vo-skel)')).toMatch(/animation:\s*none/);
+});
+
+// --- Stale bookmarks and inbox refresh ---------------------------------------------------------
+
+test("a bookmark whose note is gone has a Remove button that removes it", () => {
+  const onRemoveBookmark = vi.fn();
+  mount({
+    listing: [],
+    listingReady: true,
+    bookmarks: [{ ref: "notes/old-name.md", created_at: "2026-12-18T10:00:00.000Z" }],
+    onRemoveBookmark,
+  });
+  const block = screen.getByText("notes/old-name.md").closest("li") as HTMLElement;
+  fireEvent.click(within(block).getByRole("button", { name: /Remove bookmark/ }));
+  expect(onRemoveBookmark).toHaveBeenCalledWith("notes/old-name.md");
+});
+
+test("a stale bookmark shows no Remove button without a remove handler", () => {
+  mount({
+    listing: [],
+    listingReady: true,
+    bookmarks: [{ ref: "notes/old-name.md", created_at: "2026-12-18T10:00:00.000Z" }],
+  });
+  const block = screen.getByText("notes/old-name.md").closest("li") as HTMLElement;
+  expect(within(block).queryAllByRole("button")).toHaveLength(0);
+});
+
+test("the inbox is read again when the refresh key changes", () => {
+  const list = vi.fn(
+    () =>
+      new Promise<CaptureListing>(() => {
+        // Never resolves: only the number of reads is inspected.
+      }),
+  );
+  const api: CapturesApi = {
+    list,
+    run: vi.fn(async () => null),
+    suggest: vi.fn(async () => {
+      throw new Error("not used");
+    }),
+  };
+  const { rerender } = render(<VaultOverview {...baseProps({ captures: api, inboxRefresh: 0 })} />);
+  expect(list).toHaveBeenCalledTimes(1);
+  rerender(<VaultOverview {...baseProps({ captures: api, inboxRefresh: 1 })} />);
+  expect(list).toHaveBeenCalledTimes(2);
 });

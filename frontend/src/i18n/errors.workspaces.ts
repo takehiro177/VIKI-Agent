@@ -23,6 +23,20 @@ export const catalog = defineCatalog({
     "error.denied_location":
       "This location is not allowed for a vault (a temporary, system, cloud-synced or app folder).",
     "error.protected_overlap": "This folder lies inside, or contains, a protected vault.",
+    /* The three protected refusals below are filled from the server's `extra.name` (the
+     * protected vault's display name) and `extra.path` (its old path, or where it is now). */
+    "error.protected_unresolved":
+      "VIKI Agent can't tell whether this folder holds the protected vault {name}, which is no longer at {path}. Open that vault from where it is now. If you deleted it, make a folder at {path}, open it as a vault and confirm that it replaces the old one.",
+    "error.protected_recreated":
+      "A protected vault, {name}, was registered at this path, and the folder here now is a different one. If you moved that vault, open it from where it is now. If you deleted it, confirm that this folder takes its place and stays protected.",
+    "error.protected_moved":
+      "The protected vault {name} now lives at {path}. Open it from there, or move it back before you use this path.",
+    /* The same refusal (code `protected_moved`) when `extra.in_bin` is true: the window shows
+     * this row instead of `error.protected_moved`. */
+    "error.protected_moved_in_bin":
+      "The protected vault {name} is in the Recycle Bin. Restore it, or empty the Recycle Bin, then try again.",
+    "error.stale_inspection":
+      "This folder changed since you read its trust page. Read it again before you trust it.",
     "error.protected_root": "A protected vault's policy cannot be changed.",
     "error.unknown_workspace": "No such registration.",
     "error.destination_not_empty": "The destination already has content.",
@@ -65,6 +79,8 @@ export const catalog = defineCatalog({
 
     "error.not_removable": "Only projects can be removed from this list.",
     "error.worktrees_present": "This project still has worktrees. Remove them in Projects first.",
+    "error.project_busy":
+      "This project still has a running preview, check or terminal. Stop it, then remove the project.",
     "error.picker_unavailable": "This computer can't show a folder picker. Try again.",
     "error.vault_busy":
       "Finish active work and close other windows, terminals and previews, then try again.",

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,8 @@ from typing import Any
 import pytest
 
 from viki_agent import catalog as catalog_module
-from viki_agent.catalog import Catalog, project_dir
+from viki_agent import osfs
+from viki_agent.catalog import Catalog, _simple_hash, project_dir
 from viki_agent.conversations.conversation_search import ConversationSearch
 from viki_agent.events import ToolStarted
 
@@ -302,3 +304,128 @@ def test_a_deadline_mid_listing_is_partial_with_recorded_files_counted(
     assert {row.session_id for row in cut.sessions} == {recorded[0], recorded[1]}
     full = catalog.list_sessions(clock=lambda: 0.0)
     assert (full.state, len(full.sessions)) == ("ready", 5)
+
+
+class PagedRoots(Roots):
+    """A lookup whose roots page reports the cap cut the snapshot short."""
+
+    def __init__(self, roots: dict[str, Path], truncated: bool) -> None:
+        super().__init__(roots)
+        self.truncated = truncated
+
+    def transcript_roots_page(self) -> tuple[Mapping[str, Path], bool]:
+        return dict(self.roots), self.truncated
+
+
+def test_roots_cut_short_by_the_cap_make_the_listing_partial(home: Path) -> None:
+    result = _bound(home, PagedRoots({RECORDED: OTHER}, True)).list_sessions()
+
+    assert (result.state, result.reason) == ("partial", "scan_budget")
+    assert result.omitted >= 1
+    assert {row.session_id for row in result.sessions} == {ACTIVE, RECORDED}
+
+
+def test_roots_that_were_not_cut_short_leave_the_listing_ready(home: Path) -> None:
+    result = _bound(home, PagedRoots({RECORDED: OTHER}, False)).list_sessions()
+
+    assert (result.state, result.omitted) == ("ready", 0)
+
+
+def test_the_cap_with_the_real_roots_store_is_not_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from viki_agent.code import session_roots
+    from viki_agent.code.session_roots import SessionRoots
+    from viki_agent.state import AppState, Prefs
+
+    monkeypatch.setattr(session_roots, "MAX_ROOT_ROWS", 1)
+    monkeypatch.setattr(catalog_module, "MAX_ROOT_ROWS", 1)
+    store = AppState(tmp_path / "data" / "state.json", Prefs()).store
+    home, vault, code = tmp_path / "home", tmp_path / "vault", tmp_path / "code"
+    for folder in (home, vault, code):
+        folder.mkdir()
+    ids = [_uuid(9, 1), _uuid(9, 2)]
+    for day, sid in enumerate(ids, start=1):
+        store.put_session_root(
+            {
+                "session_id": sid,
+                "workspace_id": "00000000-0000-4000-8000-000000000101",
+                "worktree_id": None,
+                "display_root": str(code),
+                "created_at": f"2026-10-0{day}T00:00:00.000Z",
+            }
+        )
+        _write(home, code, sid, _turn(day, f"chat {day}", "reply", "x.py"))
+
+    class Lookup:
+        root_of = SessionRoots.root_of
+        roots_for = SessionRoots.roots_for
+        transcript_roots = SessionRoots.transcript_roots
+        transcript_roots_page = SessionRoots.transcript_roots_page
+
+        def __init__(self) -> None:
+            self._store = store
+
+    reader = Catalog(home, vault)
+    reader.bind_roots(Lookup())
+    listing = reader.list_sessions()
+
+    assert listing.state == "partial" and listing.reason == "scan_budget"
+    assert listing.omitted >= 1
+
+
+# Two long folders whose sanitized names share their first 200 characters (sibling worktrees).
+LONG_BASE = "/srv/work/" + "/".join(["trial-design-and-label-mechanics"] * 6)
+LONG_A = Path(LONG_BASE + "/worktree-a")
+LONG_B = Path(LONG_BASE + "/worktree-b")
+LONG_SID_A = "aaaaaaaa-1111-4111-8111-111111111111"
+LONG_SID_B = "bbbbbbbb-2222-4222-8222-222222222222"
+
+
+def _cli_folder(home: Path, root: Path, hash_text: str | None = None) -> Path:
+    """Claude Code's folder for a long path: 200 sanitized characters, "-", a hash."""
+    text = str(root)
+    sanitized = re.sub("[^a-zA-Z0-9]", "-", text)
+    return home / "projects" / f"{sanitized[:200]}-{hash_text or _simple_hash(text)}"
+
+
+def _write_long(folder: Path, session_id: str, seed: int, cwd: Path) -> None:
+    """A transcript in `folder` whose records name `cwd`, as Claude Code writes them."""
+    target = Path(osfs.long_path(folder))
+    target.mkdir(parents=True, exist_ok=True)
+    lines = [{**line, "cwd": str(cwd)} for line in _turn(seed, f"chat {seed}", "reply", "x.py")]
+    (target / f"{session_id}.jsonl").write_bytes(
+        "".join(json.dumps(line) + "\n" for line in lines).encode("utf-8")
+    )
+
+
+def test_a_long_folder_never_lists_a_sibling_projects_chats(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    assert len(re.sub("[^a-zA-Z0-9]", "-", str(LONG_A))) > 200
+    assert _cli_folder(home, LONG_A) != _cli_folder(home, LONG_B)
+    _write_long(_cli_folder(home, LONG_B), LONG_SID_B, 2, LONG_B)  # only B has chats so far
+    waiting = Catalog(home, LONG_A)
+
+    assert [row.session_id for row in waiting.list_sessions().sessions] == []
+    assert project_dir(home, LONG_A).name == _cli_folder(home, LONG_A).name
+
+    _write_long(_cli_folder(home, LONG_A), LONG_SID_A, 1, LONG_A)  # A's first chat
+
+    for reader in (waiting, Catalog(home, LONG_A)):
+        assert [row.session_id for row in reader.list_sessions().sessions] == [LONG_SID_A]
+
+
+def test_one_prefix_match_that_records_another_path_is_refused(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _write_long(_cli_folder(home, LONG_B), LONG_SID_B, 2, LONG_B)
+
+    assert project_dir(home, LONG_A).name == _cli_folder(home, LONG_A).name
+    assert project_dir(home, LONG_B).name == _cli_folder(home, LONG_B).name
+
+
+def test_two_prefix_matches_are_refused_even_when_both_record_the_path(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _write_long(_cli_folder(home, LONG_A, "zzzzzz"), LONG_SID_A, 1, LONG_A)
+    _write_long(_cli_folder(home, LONG_A, "yyyyyy"), LONG_SID_B, 2, LONG_A)
+
+    assert project_dir(home, LONG_A).name == _cli_folder(home, LONG_A).name

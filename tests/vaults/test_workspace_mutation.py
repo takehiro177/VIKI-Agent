@@ -517,6 +517,118 @@ def test_a_stale_code_revision_is_refused(tmp_path: Path) -> None:
         )
 
 
+# --- protected workspaces where their folders are now ------------------------------------------
+
+
+class _MovedProtected(_Workspaces):
+    """A reader whose protected rows' folders are where `now` says (None: nowhere found)."""
+
+    def __init__(
+        self, workspace: Workspace, *others: Workspace, now: dict[str, CanonicalRoot | None]
+    ) -> None:
+        super().__init__(workspace, *others)
+        self.now = now
+
+    def current_root(self, workspace: Workspace) -> CanonicalRoot | None:
+        return self.now.get(workspace.workspace_id, workspace.root)
+
+
+def _no_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "viki_agent.vaults.workspace_mutation.probe_identity",
+        lambda *_args, **_kwargs: _identity(),
+    )
+
+
+@pytest.mark.parametrize("where", ["inside", "around", "same"])
+def test_a_protected_vault_is_judged_where_its_folder_is_now(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """The stored key is where the protected vault was registered; the current key is where
+    the folder is now (a junction left at the old path leads there)."""
+    ordinary_root, elsewhere = tmp_path / "ordinary", tmp_path / "elsewhere"
+    ordinary_root.mkdir()
+    elsewhere.mkdir()
+    workspace = _workspace(ordinary_root)
+    protected = _workspace(elsewhere, policy="protected")
+    now = {"inside": ordinary_root / "Private", "around": tmp_path, "same": ordinary_root}[where]
+    moved = replace(protected.root, key=root_key(now), display=str(now))
+    _no_probe(monkeypatch)
+    snapshot = (workspace.workspace_id, workspace.policy_revision, workspace.root.physical_id)
+    with pytest.raises(MutationError, match="ordinary_workspace_required"):
+        _resolver(_MovedProtected(workspace, protected, now={protected.workspace_id: moved}))(
+            *snapshot
+        )
+    # Where the folder is now decides: the same rows with the vault still at its stored place
+    # admit the ordinary root.
+    assert _resolver(_Workspaces(workspace, protected))(*snapshot).workspace_id == (
+        workspace.workspace_id
+    )
+
+
+def test_the_root_carries_the_physical_id_of_every_protected_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The writer refuses any folder on a write's way that has one of these ids. A protected
+    row whose folder is found nowhere still counts by its stored id; an ordinary row never
+    does. Evidence about other workspaces, so equality ignores it."""
+    for name in ("ordinary", "vault", "code", "gone", "other"):
+        (tmp_path / name).mkdir()
+    workspace = _workspace(tmp_path / "ordinary")
+    protected_vault = _workspace(tmp_path / "vault", policy="protected")
+    protected_code = replace(_workspace(tmp_path / "code", policy="protected"), kind="code")
+    protected_gone = _workspace(tmp_path / "gone", policy="protected")
+    ordinary_other = _workspace(tmp_path / "other")
+    _no_probe(monkeypatch)
+    reader = _MovedProtected(
+        workspace,
+        protected_vault,
+        protected_code,
+        protected_gone,
+        ordinary_other,
+        now={protected_gone.workspace_id: None},
+    )
+
+    root = _resolver(reader)(
+        workspace.workspace_id, workspace.policy_revision, workspace.root.physical_id
+    )
+
+    assert root.protected_ids == {
+        protected_vault.root.physical_id,
+        protected_code.root.physical_id,
+        protected_gone.root.physical_id,
+    }
+    assert root == replace(root, protected_ids=frozenset())
+
+
+def test_a_vault_renamed_only_by_letter_case_still_resolves(tmp_path: Path) -> None:
+    """The folder keeps its key and physical id; only the spelling on disk changed, so a save
+    goes on working instead of answering `workspace_changed` for good."""
+    service = service_at(tmp_path)
+    resources = folder(tmp_path, "resources")
+    (resources / "welcome.en.md").write_text("# Welcome\n", encoding="utf-8")
+    bootstrap = VaultBootstrap(service, resources=resources, home=tmp_path / "home")
+    vault, created, _ = bootstrap.create(
+        COMMAND, "Notes", str(folder(tmp_path, "vaults")), None, "en", False
+    )
+    assert created
+    path = Path(vault.root.display)
+    respelled = path.with_name(path.name.swapcase())
+    path.rename(respelled)
+    if not path.exists() or {p.name for p in respelled.parent.iterdir()} != {respelled.name}:
+        pytest.skip("this volume tells names apart by letter case")
+
+    admitted = _resolver_over(service)(
+        vault.workspace_id, vault.policy_revision, vault.root.physical_id
+    )
+
+    assert (admitted.workspace_id, admitted.physical_id, admitted.canonical_key) == (
+        vault.workspace_id,
+        vault.root.physical_id,
+        vault.root.key,
+    )
+
+
 class _UnfilteredWorkspaces(_Workspaces):
     """A reader that ignores `kind`: the resolver must not rely on the reader's filter."""
 

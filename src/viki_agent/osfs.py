@@ -1,12 +1,14 @@
 """File primitives several modules need: a rename that never replaces its destination, a
 directory-fd-relative twin of it, a directory fsync, the final path of an open descriptor, the
-filesystem type of a path, a type-checked bounded read, and the create-exclusive private file.
-It starts no process."""
+filesystem type of a path, a type-checked bounded read, the create-exclusive private file, and
+the Windows path-length rules (the extended-length form, and whether a plain-path reader can
+open a path). It starts no process."""
 
 from __future__ import annotations
 
 import ctypes
 import errno
+import functools
 import os
 import re
 import stat
@@ -18,6 +20,59 @@ from typing import BinaryIO
 # The native no-replace rename reports these when the kernel or the filesystem lacks the flag.
 _UNSUPPORTED = frozenset({errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP})
 _ESCAPE = re.compile(r"\\([0-7]{3})")
+
+# The longest absolute path, in UTF-16 units, that a plain Win32 path opens while long paths are
+# off (MAX_PATH less its terminating null), and the longest folder Windows creates by a plain
+# path (MAX_PATH less 12, room for an 8.3 name, less the null).
+MAX_READABLE_FILE = 259
+MAX_READABLE_FOLDER = 247
+
+
+def long_path(path: str | os.PathLike[str]) -> str:
+    """`path` as an OS call takes it past MAX_PATH: on Windows its absolute `\\\\?\\` form
+    (`\\\\?\\UNC\\` for a UNC path; a `\\\\.\\` device path, or one already in the extended
+    form, as it is), so a long path lists and stats with long paths off; elsewhere the path as
+    it is."""
+    raw = os.fspath(path)
+    if sys.platform != "win32" or raw.startswith("\\\\?\\"):
+        return raw
+    full = os.path.abspath(raw)
+    if full.startswith("\\\\.\\"):
+        return full
+    if full.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + full[2:]
+    return "\\\\?\\" + full
+
+
+@functools.cache
+def max_path_applies() -> bool:
+    """Whether plain Win32 paths in this process stop at MAX_PATH: always False off Windows; on
+    Windows True unless both the system setting and this process's manifest enable long paths,
+    which `RtlAreLongPathsEnabled` reports together. A failed query counts as True. Read once per
+    process: the answer cannot change while the process runs."""
+    if sys.platform != "win32":
+        return False
+    try:
+        return not ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled()
+    except OSError, AttributeError:
+        return True
+
+
+def path_units(path: str | os.PathLike[str]) -> int:
+    """The length of `path`'s absolute spelling in UTF-16 code units, the unit MAX_PATH counts
+    (a character outside the Basic Multilingual Plane counts 2)."""
+    spelled = str(Path(path).absolute())
+    return len(spelled.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def readable_path(path: str | os.PathLike[str], *, folder: bool = False) -> bool:
+    """Whether a plain-path reader (the app's own readers, Explorer, most Windows programs) can
+    open `path` here, or, with `folder`, create it as a folder. Always True when long paths are
+    on, or off Windows."""
+    if not max_path_applies():
+        return True
+    return path_units(path) <= (MAX_READABLE_FOLDER if folder else MAX_READABLE_FILE)
+
 
 if sys.platform != "win32":
     import fcntl

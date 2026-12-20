@@ -11,28 +11,38 @@ purpose and pin, `set_detail` changes those two, and `done` finishes a tree its 
 with: the sweep's checks, act and lease at once (no idle window, cleanup setting ignored), the
 tree removed when proven merged, else archived with its branch kept, and refused for a pinned,
 live or Bot-copy one and while its pull request is open (`pr_open`). Removal runs `git worktree
-remove` (without `--force`) under the same lease, only when `git status` shows no change, and the
-branch stays. The cleanup sweep (`sweep`; `plan` is its dry run) decides each `ready` row by
-`worktree_rules` and acts at once under the same lease. A verdict a proof can change is decided
-again, before the lease and the row's `ready` to `removing` change, with the row's merge proof
-(`merge_proof.prove`: ancestor of a base, merge-tree giving the base's tree for a branch with no
-commit of its own, or a merged pull request with the same head from the run's `PrIndex`,
-fetched there and never under the lease): a clean tree proven merged is removed, an unproven
-one whose pull request is open is kept (`pr_open`). The sweep archives a tree with changes or
+remove` (without `--force`) under the same lease, only when `git status` shows no change and Git
+holds no work status does not show (`worktree_probe.git_keep`: hidden edits, per-worktree refs,
+an operation in progress, commits only a detached HEAD holds), and the branch stays; a kept
+removal leaves the row's `updated_at` as it was. The cleanup sweep (`sweep`; `plan` is its dry
+run) decides each `ready` row by `worktree_rules` and acts at once under the same lease. A
+verdict a proof can change is decided again, before the lease and the row's `ready` to
+`removing` change, with the row's merge proof (`merge_proof.prove`: ancestor of a base,
+merge-tree giving the base's tree for a branch with no commit of its own, or a merged pull
+request with the same head from the run's `PrIndex`, fetched there and never under the lease):
+a clean tree proven merged is removed, an unproven one whose pull request is open is kept
+(`pr_open`). The sweep archives a tree with changes or
 commits not proven merged (`worktree_archive`) and keeps its branch, renames the tree aside to
 `.trash-<worktree_id>` in the tree's own folder (the area, or the project folder of a work-home
 tree), unregisters it with `git worktree remove`, deletes the branch of a removed tree while it
 names the inspected HEAD, no other worktree has it checked out and a git proof's base still
 names the proven commit, a remote's copy of it or not, and deletes the renamed folder after the
 lease; one it could not delete is tried again at the start of every
-sweep, cleanup on or off (in a project folder only the trash of a row that folder holds). A
+sweep, cleanup on or off (in a project folder only the trash of a row that folder holds). An
+archived tree that Git refused to unregister and that could not be renamed back is unregistered
+at its now empty path, so its row is `removed` and its archive listed; when Git refuses that
+too, the row stays `kept` and no purge deletes its renamed folder until the owner's Remove. Each
+folder drops an archive past `ARCHIVE_DAYS` when its row is `removed`, past
+`ARCHIVE_DAYS_UNKNOWN` when this store has no row for it (another copy of the app made it), and
+never while its row is in another state. A
 work-home tree's scratch folder is moved into that trash once the tree is unregistered, so it is
 deleted with it and never archived, and stays where it is when it cannot be moved. A tree whose
 folder is gone is unregistered only past the same idle window, counted from its row's last change,
 and the sweep then keeps its scratch folder; `done` (Remove from list) deletes it. Nothing
 is renamed aside that Git's own `worktree remove` would refuse in place (`_git_would_refuse`), so
 a folder holding another repository at a path Git still lists, or a checked-out submodule, is
-kept. A pinned row
+kept; so is a tree that may hold a protected workspace's folder, such as a vault its owner moved
+inside (`_holds_protected`), before anything is archived or renamed. A pinned row
 and any row the app does not manage (an adopted one, a project folder that is not private) is
 kept. A Bot copy still bound to its chat or
 Bot thread is kept (`bot_chat`). A released one (`release_copies`, at the start of every sweep,
@@ -44,8 +54,8 @@ under the same lease with `git worktree add --no-checkout`, on its branch while 
 archived HEAD and no worktree has it checked out, or on that branch made again when the sweep
 deleted it, then checks the archive out into it; a work-home tree is restored only while the current
 work home names its project folder, and gets an empty private scratch folder again; an adopted tree
-is restored only while its path passes `ProjectService.admit_adopt` again, and has no scratch
-folder.
+is restored only while its path passes `ProjectService.admit_adopt` again, before the lease and
+under it right before the add, and has no scratch folder.
 `adopt` records a worktree Git lists that the app did not make as a `ready` row of origin
 `adopted`, after that admission and the checks under the lease (`WorktreeService.adopt`); it takes
 no place under the caps, no sweep manages it, and once the row is `removed` the
@@ -60,8 +70,10 @@ the new path. Every Git command in an adopted tree, in a removal or a restore to
 the repository's own admin folder for it, and none runs when that folder cannot be found. A launch
 reconciles rows a crash
 left in `creating` or `removing` against `git worktree list` (a restore cut short keeps its
-archive; a `remove_outside` row whose tree is in place with no archive is deleted) and deletes
-nothing on disk.
+archive; a `remove_outside` row whose tree is in place with no archive is deleted; a removal cut
+short after its archive was saved and its tree renamed aside is unregistered and `removed`, its
+archive listed) and deletes nothing on disk, except that `git worktree remove` on such a path that
+is missing drops Git's own admin folder for it.
 Git runs only in trusted folders and only through `CodeGit.git`, so `HARDENING` applies. Each
 phase opens one `CodeGit.operation` before its own catches (`_guarded`), so a folder whose Git
 settings no longer match its Bot-copy baseline refuses `git_settings_changed` rather than read as
@@ -81,7 +93,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from contextlib import ExitStack, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
@@ -108,12 +120,13 @@ from viki_agent.code.outside_worktrees import (
     _count,
     _exists,
     _heads,
+    _split_ignored,
     points_at,
     read_status,
 )
 from viki_agent.code.projects import SCRATCH_DIR, ProjectError
 from viki_agent.code.session_roots import SessionRoots
-from viki_agent.code.worktree_probe import has_process_inside, inspect
+from viki_agent.code.worktree_probe import _long, git_keep, has_process_inside, inspect
 from viki_agent.code.worktree_rules import ARCHIVE_DAYS, PROOF_REASONS, Decision, Facts, decide
 from viki_agent.code.worktree_rules import SWEEP_INTERVAL_S as SWEEP_INTERVAL_S  # for the launch
 from viki_agent.protection import (
@@ -133,6 +146,7 @@ from viki_agent.vaults.vault_mutation import (
     MutationCoordinator,
     MutationError,
     OrdinaryMutationRoot,
+    refuse_protected_folders,
 )
 from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
 from viki_agent.workspaces import (
@@ -141,6 +155,7 @@ from viki_agent.workspaces import (
     WorkspaceError,
     WorkspaceService,
     _under,
+    canonical_root,
     chain_has_reparse,
     root_key,
 )
@@ -149,6 +164,11 @@ MAX_WORKTREES = 32
 _UNCAPPED = 1 << 31  # `insert_worktree`'s limit for an adopted row: no cap counts it
 MAX_CHAT_WORKTREES = 16  # the most live `cli` rows, inside MAX_WORKTREES, so chats leave room
 MAX_ARCHIVES = 256  # the most `archives` answers, newest first
+# Days an archive whose row this store lacks is kept: another copy of the app (its own data
+# folder) on the same repository made it, or a data folder since reset did. Longer than the
+# `ARCHIVE_DAYS` of a `removed` row's archive, so no copy drops another's archive sooner than
+# that copy would itself.
+ARCHIVE_DAYS_UNKNOWN = 90
 ADD_TIMEOUT_S = 120.0
 REMOVE_TIMEOUT_S = 60.0
 LEASE_WAIT_S = 10.0
@@ -171,8 +191,19 @@ MAX_PURPOSE = 200
 _TRASH = re.compile(r"\.trash-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _NOT_NAME = re.compile(r"[^a-z0-9]+")
 _HEADS = "refs/heads/"
+# Git keeps a local branch as a file named for it, so on a file system that ignores case two
+# names that differ only in case clash too.
+_FOLD_CASE = sys.platform in ("win32", "darwin")
 OutsideReason = Literal[
-    "dirty", "git_refused", "unknown_state", "locked", "changed", "in_use", "unknown", "pr_open"
+    "dirty",
+    "git_refused",
+    "unknown_state",
+    "locked",
+    "changed",
+    "in_use",
+    "unknown",
+    "pr_open",
+    "protected_inside",
 ]
 # The class `classify` gave a tree that cannot be adopted, under the code `adopt` refuses with.
 _ADOPT_KIND_REFUSED = {
@@ -223,6 +254,7 @@ _OUTSIDE_KEPT: dict[str, OutsideReason] = {
     "git_refused": "git_refused",
     "large_untracked": "dirty",  # untracked files are changes too
     "pr_open": "pr_open",
+    "protected_inside": "protected_inside",
 }
 # A keep reason of `done`'s verdict under the name it is raised as; any other is raised as is.
 _DONE_REFUSED = {
@@ -296,11 +328,29 @@ class WorktreeView:
     card: CardLink | None = None
 
 
+# Why a Remove kept a tree: `dirty` (a change `git status` shows, counted in `changes`),
+# `git_refused`, `unknown_state` (Git's answer could not be read), work status does not show
+# (`worktree_probe.git_keep`: `hidden_changes`, `worktree_refs`, `in_progress`, `unpushed`),
+# `trash_left` (the `.trash-<id>` name beside the tree is still taken, so nothing was renamed), or
+# `protected_inside` (a protected folder, such as a vault, may be inside the tree).
+RemovalReason = Literal[
+    "dirty",
+    "git_refused",
+    "unknown_state",
+    "hidden_changes",
+    "worktree_refs",
+    "in_progress",
+    "unpushed",
+    "trash_left",
+    "protected_inside",
+]
+
+
 @dataclass(frozen=True)
 class Removal:
     worktree: Worktree  # with its state after the removal
     outcome: Literal["removed", "kept"]
-    reason: Literal["dirty", "git_refused", "unknown_state"] | None
+    reason: RemovalReason | None
     changes: int | None
 
 
@@ -477,6 +527,23 @@ def _adopt_names(branch: str) -> list[str]:
     return [name for name in [base, *(f"{base}-{n}" for n in range(2, 100))] if valid_name(name)]
 
 
+def _clashing(refs: str, branch: str) -> list[str]:
+    """The refs in `refs` (`for-each-ref --format=%(refname)` lines) that keep Git from making
+    the local branch `branch`: the branch itself, one that is a folder of its name (`viki/a` for
+    `viki/a/b`) or one in its folder (`viki/a/b/c`), compared case-folded where the file system
+    ignores case (`_FOLD_CASE`)."""
+    want = _HEADS + branch
+    fold: Callable[[str], str] = str.casefold if _FOLD_CASE else str
+    taken = fold(want)
+    return [
+        ref
+        for ref in refs.splitlines()
+        if (each := fold(ref)) == taken
+        or taken.startswith(each + "/")
+        or each.startswith(taken + "/")
+    ]
+
+
 def _removal_name(worktree_id: str) -> str:
     """The name of the row `remove_outside` records for a tree: `outside-` and the first 8
     characters of its id."""
@@ -564,36 +631,120 @@ def _open_folders(trash: Path) -> None:
             folders.extend(entry.path for entry in entries if entry.is_dir(follow_symlinks=False))
 
 
-def _delete_trash(trash: Path) -> None:
-    """Delete a tree the sweep renamed aside; a failure leaves it for the next sweep's purge."""
+def _delete_trash(trash: Path) -> bool:
+    """Delete a tree the sweep renamed aside, through its long form (`worktree_probe._long`),
+    so an entry past Windows' MAX_PATH goes too with long paths off; a failure leaves it for the
+    next sweep's purge. Answers whether `trash` is gone."""
     try:
-        _open_folders(trash)
-        shutil.rmtree(trash, onexc=_writable_again)
+        whole = _long(trash)
+        _open_folders(Path(whole))
+        shutil.rmtree(whole, onexc=_writable_again)
     except Exception as exc:  # OSError, or whatever the retry raised
         _LOGGER.warning("worktree: trash not deleted (%s)", type(exc).__name__)
+    return not os.path.lexists(trash)
+
+
+def _holds_renamed_tree(trash: Path) -> bool:
+    """Whether a `.git` is at the top level of `trash`: a tree renamed aside keeps the `.git`
+    file of a linked worktree, which a reclaim's leftover never has. One that cannot be read
+    counts as there."""
+    try:
+        (trash / ".git").lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def _holds_tree_pointer(trash: Path) -> bool:
+    """Whether the `.git` at the top level of `trash` is a file, as a linked worktree renamed
+    aside keeps it; a repository's `.git` folder (a vendored checkout a reclaim moved out) is
+    not one. One that cannot be read counts as one."""
+    try:
+        info = (trash / ".git").lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return not stat.S_ISDIR(info.st_mode)
+
+
+def _staged_paths(staged: str) -> list[str]:
+    """The paths of `ls-files -z --stage` output, each entry `<mode> <object> <stage>`, a tab and
+    the path."""
+    return [entry.partition("\t")[2] for entry in staged.split("\0") if "\t" in entry]
+
+
+def _paths_without_links(tree: Path, paths: Iterable[str]) -> list[str]:
+    """The `paths` (relative to `tree`, `/`-separated, as Git names them) that pass through no
+    link, junction or other reparse point: a delete of the tree never follows one, so nothing
+    behind it is in the tree. Each distinct folder on the way is looked at once, without
+    following it; a folder that is not there ends a path's look (the folder walk skips it too).
+    Raises the `OSError` of a look that fails otherwise, so the caller keeps the tree."""
+    linked: dict[str, bool] = {}
+    kept: list[str] = []
+    for path in paths:
+        prefix = ""
+        for part in path.split("/")[:-1]:
+            prefix = f"{prefix}/{part}" if prefix else part
+            if prefix not in linked:
+                try:
+                    info = os.lstat(_long(tree / prefix))
+                except FileNotFoundError, NotADirectoryError:
+                    linked[prefix] = False
+                else:
+                    linked[prefix] = stat.S_ISLNK(info.st_mode) or bool(
+                        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    )
+            if linked[prefix]:
+                break
+        else:
+            kept.append(path)
+    return kept
 
 
 def _same_path(one: Path, other: Path) -> bool:
     return os.path.normcase(os.path.realpath(one)) == os.path.normcase(os.path.realpath(other))
 
 
+def _admin_back(code_root: Path, tree: Path) -> Path | None:
+    """The admin folder `<tree>/.git` names when it is a file naming a folder in `code_root`'s
+    repository's `worktrees` folder whose `gitdir` names it back, else None (a folder there is
+    a repository of its own). Reads only those small files, never runs Git. Raises what
+    reading them raises."""
+    pointer = tree / ".git"
+    text = git_guard._pointer(pointer)
+    if not text.startswith("gitdir: "):
+        return None
+    admin = Path(tree, text.removeprefix("gitdir: "))
+    common = git_guard._discovered_common(code_root)
+    if common is None or not _same_path(admin.parent, common / "worktrees"):
+        return None
+    if not _same_path(Path(admin, git_guard._pointer(admin / "gitdir")), pointer):
+        return None
+    return admin
+
+
+def _points_back(code_root: Path, tree: Path) -> bool:
+    """Whether `<tree>/.git` points back at this repository's admin folder for it
+    (`_admin_back`), so a Git command run in `tree` reads that repository and nothing planted
+    at the path; any doubt is False. No Git runs."""
+    try:
+        return _admin_back(code_root, tree) is not None
+    except OSError, ValueError, CodeError:  # missing, a folder, unreadable, too long, not text
+        return False
+
+
 def _git_would_refuse(code_root: Path, tree: Path, staged: str) -> bool:
     """Whether Git's own `worktree remove`, run from `code_root`, would refuse `tree` in place,
     by the checks it skips for a tree renamed aside, or refuses it before it renames anything
-    (a lock): `<tree>/.git` is not a file naming an admin folder in this repository's
-    `worktrees` folder whose `gitdir` names it back (a folder there is a repository of its
-    own), that admin folder holds a `locked` file or submodules (`modules`), or a submodule
-    in `staged` (`ls-files --stage`) is checked out."""
-    pointer = tree / ".git"
+    (a lock): `<tree>/.git` does not point back (`_admin_back`), that admin folder holds a
+    `locked` file or submodules (`modules`), or a submodule in `staged` (`ls-files --stage`)
+    is checked out."""
     try:
-        text = git_guard._pointer(pointer)
-        if not text.startswith("gitdir: "):
-            return True
-        admin = Path(tree, text.removeprefix("gitdir: "))
-        common = git_guard._discovered_common(code_root)
-        if common is None or not _same_path(admin.parent, common / "worktrees"):
-            return True
-        if not _same_path(Path(admin, git_guard._pointer(admin / "gitdir")), pointer):
+        admin = _admin_back(code_root, tree)
+        if admin is None:
             return True
         if os.path.lexists(admin / "locked") or os.path.lexists(admin / "modules"):
             return True
@@ -776,13 +927,14 @@ class WorktreeService:
             raise WorktreeError("branch_exists")
 
     def _branch_refs(self, root: Path, branch: str) -> str:
+        """The local branches that keep Git from making `branch` (`_clashing`), one per line;
+        empty when it is free."""
         with self._guarded(root, fresh=True):  # the first Git call after the lease wait
             try:
-                return self._git.git(
-                    root, "for-each-ref", "--format=%(refname)", f"refs/heads/{branch}"
-                )
+                raw = self._git.git(root, "for-each-ref", "--format=%(refname)", "refs/heads")
             except Exception as exc:  # RuntimeError, or TimeoutExpired (TID251 bans naming it)
                 raise _git_failed("for-each-ref", exc) from None
+        return "".join(f"{ref}\n" for ref in _clashing(raw, branch))
 
     async def _add(self, root: Path, row: WorktreeRow, *, hooks: bool) -> Worktree:
         try:
@@ -840,16 +992,23 @@ class WorktreeService:
         root_physical_id: str,
         path: str,
         name: str | None = None,
+        *,
+        expect_branch: str | None = None,
+        expect_head: str | None = None,
     ) -> Worktree:
         """Record the worktree at `path` as a `ready` row of origin `adopted`, named `name` or
         for its branch (`_adopt_names`). Nothing on disk or in Git changes, and the row takes no
-        place under the caps and is never swept. Refuses, before any row: `invalid_name`, the
-        repository's own codes, `denied_location` (`ProjectService.admit_adopt`, then under the
-        lease the tree being a registered folder, one under `.claude/worktrees`, one in or around
-        a registration or a deny entry), `main_worktree`, `already_managed` (a row of any state,
-        a removed one too, holds the path), `not_listed` (Git does not list it for this
-        repository, it is gone, or its `.git` is not the pointer to the admin folder Git made
-        for it), `holds_base`, `detached_head`, `invalid_branch`, `name_taken`."""
+        place under the caps and is never swept. `expect_branch` (a branch name without
+        `refs/heads/`) and `expect_head` (a full object id) are what the caller showed for the
+        tree; under the lease, a tree on another branch or commit is refused. Refuses, before any
+        row: `invalid_name`, the repository's own codes, `denied_location`
+        (`ProjectService.admit_adopt`, then under the lease the tree being a registered folder,
+        one under `.claude/worktrees`, one in or around a registration or a deny entry),
+        `main_worktree`, `already_managed` (a row of any state, a removed one too, holds the
+        path), `not_listed` (Git does not list it for this repository, it is gone, or its `.git`
+        is not the pointer to the admin folder Git made for it), `holds_base`, `detached_head`,
+        `invalid_branch`, `adopt_changed` (its branch or HEAD is not the expected one),
+        `name_taken`."""
         if name is not None and not valid_name(name):
             raise WorktreeError("invalid_name")
         root = await asyncio.to_thread(
@@ -857,7 +1016,9 @@ class WorktreeService:
         )
         tree = await asyncio.to_thread(self._admit_tree, path, True)
         async with self._lease(root):
-            return await asyncio.to_thread(self._adopt_locked, root, tree, name)
+            return await asyncio.to_thread(
+                self._adopt_locked, root, tree, name, expect_branch, expect_head
+            )
 
     def _adopt_root(
         self, workspace_id: str, policy_revision: int, root_physical_id: str
@@ -878,14 +1039,26 @@ class WorktreeService:
         except ProjectError, WorkspaceError, OSError, ValueError:
             raise WorktreeError("denied_location") from None
 
-    def _adopt_locked(self, root: OrdinaryMutationRoot, tree: Path, name: str | None) -> Worktree:
-        """Under the lease: every check that reads Git or the store, then the row."""
+    def _adopt_locked(
+        self,
+        root: OrdinaryMutationRoot,
+        tree: Path,
+        name: str | None,
+        expect_branch: str | None = None,
+        expect_head: str | None = None,
+    ) -> Worktree:
+        """Under the lease: every check that reads Git or the store, then the row. The tree is on
+        its branch (`_adopt_branch`), so its HEAD is that branch's tip."""
         try:
             with self._guarded(root.path, fresh=True):
                 found = self._adopt_listed(root.path, tree)
                 branch, oid = self._adopt_branch(root.path, tree, found)
         except OSError, StateError:
             raise WorktreeError("unavailable") from None
+        if (expect_branch is not None and branch != expect_branch) or (
+            expect_head is not None and oid != expect_head
+        ):
+            raise WorktreeError("adopt_changed")
         stamp = now_iso()
         row: WorktreeRow = {
             "worktree_id": str(uuid.uuid4()),
@@ -1069,7 +1242,8 @@ class WorktreeService:
         chat, check, preview or terminal, or on POSIX a process inside), `has_chats` (a chat or
         transcript keyed to the old path), then on a fresh listing under the lease `not_listed`,
         `locked`, `submodule` (a submodule), `embedded_repo`, `in_progress` (a merge, rebase,
-        cherry-pick or revert under way) and `git_failed` (Git refused the move)."""
+        cherry-pick or revert under way), `name_taken` again (the destination exists right
+        before Git) and `git_failed` (Git refused the move)."""
         if not valid_name(name):
             raise WorktreeError("invalid_name")
         row, root, tree = await asyncio.to_thread(
@@ -1162,6 +1336,11 @@ class WorktreeService:
                     )  # fmt: skip
                 except StateError as exc:
                     raise WorktreeError(_MOVE_REFUSED.get(exc.code, "unavailable")) from None
+                # Git moves a tree into a folder that already exists, so the destination is
+                # checked free again right before it, under the lease.
+                if os.path.lexists(tree):
+                    self._move_put_back(row, before["name"])
+                    raise WorktreeError("name_taken")
                 try:
                     self._git.git(
                         code_root, "-c", "core.longpaths=true", "worktree", "move", row["path"],
@@ -1329,8 +1508,9 @@ class WorktreeService:
 
     def branch_free(self, root: Path, branch: str) -> bool:
         """Whether `create_named` of `branch` in the repository at `root` passes its branch check
-        now: no local branch of that name. A read under no lease, so a branch made after it is
-        still `branch_exists` at the create. Blocking; it writes nothing."""
+        now: no local branch of that name, or one that is a folder of it or in its folder
+        (`_clashing`). A read under no lease, so a branch made after it is still `branch_exists`
+        at the create. Blocking; it writes nothing."""
         return not self._branch_refs(root, branch).strip()
 
     def _prepare_named(
@@ -1647,12 +1827,10 @@ class WorktreeService:
             try:
                 async with self._lease(root):
                     entered = True
-                    removal, trash = await asyncio.to_thread(
-                        self._settle_removal, root.path, row, read
-                    )
+                    removal, trash = await asyncio.to_thread(self._settle_removal, root, row, read)
             except BaseException:
                 if not entered:
-                    await asyncio.to_thread(self._put_back, worktree_id, read)
+                    await asyncio.to_thread(self._put_back, row, read)
                 raise
             if trash is not None:
                 await asyncio.to_thread(_delete_trash, trash)
@@ -1688,7 +1866,7 @@ class WorktreeService:
         return row, root
 
     def _settle_removal(
-        self, code_root: Path, row: WorktreeRow, read: str
+        self, root: OrdinaryMutationRoot, row: WorktreeRow, read: str
     ) -> tuple[Removal, Path | None]:
         """Under the lease: keep a worktree with any change in the state `read` it had before
         this removal (a `kept` one, such as a half-restored tree, stays `kept`, so no sweep
@@ -1697,28 +1875,40 @@ class WorktreeService:
         # POSIX can remove an open cwd. Recheck after the lease wait, before reading or
         # changing Git state, and keep the row's original state when a process entered meanwhile.
         if sys.platform != "win32" and has_process_inside(Path(row["path"])):
-            self._put_back(row["worktree_id"], read)
+            self._put_back(row, read)
             raise WorktreeError("worktree_in_use")
         try:
-            with self._guarded(code_root, fresh=True):
-                return self._settle_guarded_removal(code_root, row, read)
+            with self._guarded(root.path, fresh=True):
+                return self._settle_guarded_removal(root, row, read)
         except WorktreeError as exc:
             if exc.code == "git_settings_changed":  # nothing changed: the row goes back
-                self._put_back(row["worktree_id"], read)
+                self._put_back(row, read)
             raise
 
     def _settle_guarded_removal(
-        self, code_root: Path, row: WorktreeRow, read: str
+        self, root: OrdinaryMutationRoot, row: WorktreeRow, read: str
     ) -> tuple[Removal, Path | None]:
         """An adopted tree, which the app did not make, has its `status` pinned to the
         repository's own admin folder for it (`_adopted_pin`); one whose admin folder cannot be
-        found is kept as it was (`unknown_state`), no Git run in it. A present tree is renamed
-        aside before Git unregisters it (`_remove_aside`), so Git deletes nothing in place; the
-        checks Git then skips run first (`_git_would_refuse`). Answers the removal and the
-        folder to delete once the lease is released."""
+        found is kept as it was (`unknown_state`), no Git run in it. Any other tree whose `.git`
+        does not point back at this repository's admin folder for it (`_points_back`) is kept
+        `git_refused` before any Git runs there. A present tree is renamed aside before Git
+        unregisters it (`_remove_aside`), so Git deletes nothing in place: what Git's own
+        clean check would see is read first, from Git's answers alone (no walk of the tree):
+        `status` with long paths on (`dirty`), then the work status does not show
+        (`worktree_probe.git_keep`); a fact that cannot be read keeps the tree
+        (`unknown_state`). A tree that may hold a protected workspace's folder, judged on its
+        ignored and tracked paths (`_holds_protected`; an untracked one is already `dirty`), is
+        kept `protected_inside`, so the owner can be told to move it out. Then the checks Git
+        skips for a renamed tree
+        (`_git_would_refuse`), and a `.trash-<id>` that is still there keeps it (`trash_left`),
+        nothing renamed. Answers the removal and the folder to delete once the lease is
+        released."""
+        code_root = root.path
         tree = Path(row["path"])
         if tree.exists(follow_symlinks=False):
-            self._drop_leftover_trash(row)  # first: the status read stays last before the rename
+            # First: the status read stays last before the rename.
+            self._drop_leftover_trash(row, code_root)
             for attempt in range(REMOVE_ATTEMPTS):  # a refused rename looks again from the start
                 if attempt:
                     _pause(REMOVE_RETRY_S)
@@ -1726,21 +1916,38 @@ class WorktreeService:
                 with self._adopted_pin(code_root, row) as pin:
                     if pin == "no_admin":
                         return self._finish(row, read, "kept", "unknown_state", None), None
+                    if pin == "unpinned" and not _points_back(code_root, tree):
+                        _LOGGER.warning("worktree: git not run: the tree is not this repository's")
+                        return self._finish(row, "kept", "kept", "git_refused", None), None
                     with self._guarded(tree) as found:
                         try:
-                            staged = self._git.git(tree, "ls-files", "-z", "--stage")
-                            # Last before the rename: Git does not check a renamed tree is clean.
-                            raw = self._git.git(
-                                tree, "status", "--porcelain=v2", "-z", "--untracked-files=normal"
+                            staged = self._git.git(
+                                tree, *worktree_archive.LONG_PATHS, "ls-files", "-z", "--stage"
                             )
+                            # Last before the rename: Git does not check a renamed tree is clean.
+                            # Its ignored entries are read for the protected-folder check only.
+                            raw, ignored = _split_ignored(
+                                self._git.git(
+                                    tree, *worktree_archive.LONG_PATHS, "status",
+                                    "--porcelain=v2", "-z", "--branch",
+                                    "--untracked-files=normal", "--ignored=matching",
+                                )
+                            )  # fmt: skip
                             changes = parse_status_v2(raw)
-                        except Exception as exc:  # ValueError, RuntimeError or TimeoutExpired
-                            _git_failed("ls-files or status", exc)  # (TID251 bans naming it)
+                            hidden = None
+                            if not changes.entries:
+                                hidden = git_keep(self._git, tree, detached=changes.detached)
+                        except Exception as exc:  # ValueError, RuntimeError, CodeError or
+                            _git_failed("ls-files or status", exc)  # TimeoutExpired (TID251)
                             return self._finish(row, "kept", "kept", "unknown_state", None), None
                     if pin == "unpinned":  # a pin's options name the tree's admin folder
                         options = found  # a Bot copy's keep its programs off in Git's run too
                 if changes.entries:
                     return self._finish(row, read, "kept", "dirty", len(changes.entries)), None
+                if hidden is not None:
+                    return self._finish(row, read, "kept", hidden, None), None
+                if self._holds_protected(root, tree, [*ignored, *_staged_paths(staged)]):
+                    return self._finish(row, read, "kept", "protected_inside", None), None
                 if _git_would_refuse(code_root, tree, staged):
                     _LOGGER.warning(
                         "worktree: git worktree remove not run: Git would refuse the tree"
@@ -1752,8 +1959,10 @@ class WorktreeService:
             else:
                 # ponytail: a program outside the app holding the folder reads as "a chat runs
                 # there" too; give it words of its own if that misleads.
-                self._put_back(row["worktree_id"], read)
+                self._put_back(row, read)
                 raise WorktreeError("worktree_in_use")
+            if moved == "trash_left":  # nothing renamed: the row goes back as it was
+                return self._finish(row, read, "kept", "trash_left", None), None
             if moved != "removed":  # a tree Git refused, renamed back or not, stays `kept`
                 return self._finish(row, "kept", "kept", "git_refused", None), None
             removal = self._finish(row, "removed", "removed", None, None)
@@ -1770,18 +1979,80 @@ class WorktreeService:
         # Else the folder is gone and its registration pruned: `worktree remove` would refuse.
         return self._finish(row, "removed", "removed", None, None), self._trash_scratch(row, None)
 
-    def _drop_leftover_trash(self, row: WorktreeRow) -> None:
+    def _drop_leftover_trash(self, row: WorktreeRow, code_root: Path | None = None) -> None:
         """Before the tree's look, delete the `.trash-<id>` an earlier act left beside the present
         tree when its delete failed (a reclaim's, say), only where the next sweep's purge would
         delete it in any row state: a plain folder beside a tree in the private area or in a
         managed work-home folder (`_area_trash`, `_home_trash`). A removal that then keeps the
         tree (`dirty`, `git_refused`) has only done the purge's work early. Any other stays, and
-        the rename refuses as before. This removal holds the id in `_removing`, so no purge
-        races it."""
+        the rename refuses as before (`trash_left`). So does one that holds a renamed tree
+        (`_holds_renamed_tree`), and, when `code_root` is given, the trash of a row with an
+        archive ref there: the work may be only in that folder. With `code_root`, while the
+        tree points back (`_points_back`), only a `.git` file holds it (`_holds_tree_pointer`),
+        as the purge decides (`_holds_work`). This removal holds the id in `_removing`, so no
+        purge races it."""
         tree = Path(row["path"])
         trash = tree.parent / f".trash-{row['worktree_id']}"
-        if _plain_path(trash) and (tree.parent == self._area or self._standing(row)[0]):
-            _delete_trash(trash)
+        if not (_plain_path(trash) and (tree.parent == self._area or self._standing(row)[0])):
+            return
+        if code_root is not None and _points_back(code_root, tree):
+            if not _holds_tree_pointer(trash):
+                _delete_trash(trash)
+            return
+        if _holds_renamed_tree(trash):
+            return
+        if code_root is not None:
+            try:
+                archived = worktree_archive.list_archives(self._git, code_root)
+            except worktree_archive.ArchiveError:
+                return  # logged there; what cannot be read stays
+            if any(archive.worktree_id == row["worktree_id"] for archive in archived):
+                return
+        _delete_trash(trash)
+
+    def _holds_protected(
+        self, root: OrdinaryMutationRoot, tree: Path, paths: Iterable[str]
+    ) -> bool:
+        """Under the lease, before a tree is archived or renamed aside to be deleted: whether a
+        protected workspace's folder (a vault moved inside it, say) may be in `tree`. The code
+        folder is admitted again, for the protected folders' ids as they are now, and the folder
+        walk (`refuse_protected_folders`) starts at the tree's own folder and judges every
+        folder on the way to `paths` (relative, as Git lists the tree's untracked, ignored and
+        tracked paths), except those that pass through a link or junction (`_paths_without_links`):
+        deleting a tree never follows one, so what lies behind it is not in the tree. Git lists
+        an ignored folder as one path, which the walk does not open, so a protected folder is
+        also looked for by where the system now finds it (`protected_places`), under the tree.
+        Where the system cannot say where a folder moved (it can only by file id, on Windows),
+        that second look finds nothing, and a protected folder below an ignored folder is not
+        seen. Any doubt is True: a protected folder, one the walk cannot judge, a changed
+        admission or a tree that is no longer a plain local folder."""
+        try:
+            current = self._resolve_root(
+                root.workspace_id, root.policy_revision, root.physical_id, kind="code"
+            )
+            if current != root:
+                raise MutationError("workspace_changed")
+            found = canonical_root(str(tree), deny=())
+            refuse_protected_folders(
+                replace(
+                    current,
+                    path=Path(found.display),
+                    canonical_key=found.key,
+                    physical_id=found.physical_id,
+                ),
+                _paths_without_links(tree, paths),
+            )
+            for place in self._workspaces.protected_places():
+                key = place.current_key
+                if key is not None and (key == found.key or _under(key, found.key)):
+                    raise MutationError("ordinary_workspace_required")
+        except MutationError as exc:
+            _LOGGER.warning("worktree: kept a tree that may hold a protected folder (%s)", exc.code)
+            return True
+        except WorkspaceError, OSError:
+            _LOGGER.warning("worktree: kept a tree that may hold a protected folder (unreadable)")
+            return True
+        return False
 
     @contextmanager
     def _adopted_pin(
@@ -1834,10 +2105,13 @@ class WorktreeService:
         row: WorktreeRow,
         state: str,
         outcome: Literal["removed", "kept"],
-        reason: Literal["dirty", "git_refused", "unknown_state"] | None,
+        reason: RemovalReason | None,
         changes: int | None,
     ) -> Removal:
-        stamp = now_iso()
+        """Settle a row this removal moved to `removing`. A kept tree changed in nothing this
+        removal did, so its row keeps the `updated_at` it had before (`row`, read before the
+        claim): its setup and its idle clock stand. Only a removed one is stamped now."""
+        stamp = now_iso() if outcome == "removed" else row["updated_at"]
         try:
             self._store.update_worktree_state(row["worktree_id"], "removing", state, stamp)
         except StateError as exc:
@@ -1847,9 +2121,15 @@ class WorktreeService:
         worktree = Worktree.from_row({**row, "state": state, "updated_at": stamp})
         return Removal(worktree, outcome, reason, changes)
 
-    def _put_back(self, worktree_id: str, state: str) -> None:
+    def _put_back(self, row: WorktreeRow, state: str) -> None:
+        """Put a row a removal or an act moved to `removing`, and then did not remove, back to
+        `state` with the `updated_at` it had before the claim (`row`, read before it), so a
+        refused or kept removal neither restarts its setup (`worktree_ready`) nor its idle
+        clock."""
         try:
-            self._store.update_worktree_state(worktree_id, "removing", state, now_iso())
+            self._store.update_worktree_state(
+                row["worktree_id"], "removing", state, row["updated_at"]
+            )
         except StateError as exc:
             _LOGGER.warning("worktree: refused removal not put back (%s)", exc.code)
 
@@ -1982,8 +2262,9 @@ class WorktreeService:
                 if found.kind == "missing":
                     return self._forget(code_root, found.entry, head), None
                 return self._outside_act(
-                    code_root, root.workspace_id, found, head, ignored_count, worktree_id, main, prs
-                )
+                    code_root, root.workspace_id, found, head, ignored_count, worktree_id, main,
+                    prs, admitted=root,
+                )  # fmt: skip
         except OSError, StateError:
             raise WorktreeError("unavailable") from None
 
@@ -2033,9 +2314,12 @@ class WorktreeService:
         worktree_id: str,
         main: str | None,
         prs: PrIndex,
+        *,
+        admitted: OrdinaryMutationRoot,
     ) -> tuple[OutsideRemoval, Path | None]:
         """A present tree: the checks that need no row, then its `removing` row, the unlock,
-        the full look and the act, all pinned to its admin folder on this thread."""
+        the full look and the act, all pinned to its admin folder on this thread. `admitted` is
+        the code folder's admission, for the act's protected-folder check."""
         entry = found.entry
         tree = Path(entry.path)
         ref = entry.branch or ""
@@ -2071,7 +2355,7 @@ class WorktreeService:
                 decision = Decision(worktree_id, "keep", "git_refused", None, None, None)
             else:
                 decision, trash, ignored = self._outside_decide(
-                    code_root, row, tree, admin, ignored_count, main, prs
+                    code_root, row, tree, admin, ignored_count, main, prs, admitted=admitted
                 )
         except BaseException:
             self._outside_settle(code_root, row, relock)
@@ -2091,6 +2375,8 @@ class WorktreeService:
         listed: int | None,
         main: str | None,
         prs: PrIndex,
+        *,
+        admitted: OrdinaryMutationRoot,
     ) -> tuple[Decision, Path | None, int | None]:
         """Inside the pin: the full look, the verdict of a tree its owner is done with, the
         count of ignored entries that would go with the folder (None when unreadable), and the
@@ -2153,8 +2439,9 @@ class WorktreeService:
                     return keep, None, ignored
                 archive = decision.action == "archive"
                 decision, trash = self._act_checked(
-                    code_root, row, decision, facts, archive, back=None, proof=proof
-                )
+                    code_root, row, decision, facts, archive, back=None, proof=proof,
+                    admitted=admitted,
+                )  # fmt: skip
                 return decision, trash, ignored
         except CodeError as exc:
             _LOGGER.warning("worktree: outside removal kept a tree (%s)", exc.code)
@@ -2318,10 +2605,11 @@ class WorktreeService:
 
     async def recover(self) -> None:
         """Settle rows a crash left in `creating` or `removing`, deleting or moving nothing on
-        disk but the empty scratch folder of a work-home `creating` row it deletes. The launch
-        awaits this, so it releases no Bot copy: a release may wait on `gh` for a pull request,
-        and the first sweep, started right after it, releases copies first. Logs, never
-        raises."""
+        disk but the empty scratch folder of a work-home `creating` row it deletes, and Git's
+        admin folder for a missing path that `git worktree remove` unregisters (`_reconcile`).
+        The launch awaits this, so it releases no Bot copy: a release may wait on `gh` for a
+        pull request, and the first sweep, started right after it, releases copies first. Logs,
+        never raises."""
         try:
             await asyncio.to_thread(self._recover)
         except Exception as exc:
@@ -2366,7 +2654,11 @@ class WorktreeService:
         self, code_root: Path, row: WorktreeRow, entry: WorktreeEntry | None, archive: str | None
     ) -> None:
         """Settle one row a crash left `creating` or `removing`. `archive` is the commit its
-        archive ref names, None without one."""
+        archive ref names, None without one. A `removing` row whose tree is gone from its path
+        but that has an archive was cut short after its tree was renamed aside, so its work is
+        in the archive: a path Git still lists is unregistered (`_unregister_missing`) and the
+        row settles `removed`, its archive listed for restore; one Git keeps listing stays
+        `kept`, and the purge leaves its renamed tree (`_purge_trash`)."""
         present = Path(row["path"]).exists(follow_symlinks=False)
         try:
             if row["state"] == "creating" and archive is not None:
@@ -2399,6 +2691,9 @@ class WorktreeService:
                     self._store.delete_worktree(row["worktree_id"], expected_state="removing")
                     return
                 state = "kept"
+            elif row["state"] == "removing" and not present and archive is not None:
+                unregistered = entry is None or self._unregister_missing(code_root, row)
+                state = "removed" if unregistered else "kept"
             elif entry is not None or present:
                 state = "kept"
             else:
@@ -2545,7 +2840,10 @@ class WorktreeService:
     ) -> tuple[Decision, Facts | None, Proof | None]:
         """One row's cleanup verdict: the cheap checks first, `worktree_probe.inspect` in a
         thread only when the decision order still needs it, and not at all for a row the app
-        does not manage or its owner pinned. A gone folder that Git still lists
+        does not manage or its owner pinned, nor for a present tree whose `.git` does not point
+        back at this repository's admin folder for it (`_points_back`): no Git runs there, so
+        nothing another repository planted at the path runs, and it reads `unknown`. A gone
+        folder that Git still lists
         on a detached HEAD or on another branch than the row's keeps `branch_changed`: that
         HEAD and its reflog live only in the registration `missing` would remove, and it keeps
         that reason inside its idle window too. A gone folder's idle clock is the row's
@@ -2572,7 +2870,12 @@ class WorktreeService:
                     present = True  # the path did not resolve: stop here, so `decide` reads unknown
                 elif not locked:
                     present = path.exists(follow_symlinks=False)
-                    if present:
+                    root = folder.root
+                    if present and (
+                        root is None or not await asyncio.to_thread(_points_back, root.path, path)
+                    ):  # no Git in a tree that is not this repository's: `decide` reads unknown
+                        _LOGGER.warning("worktree: skipped a row (not_this_repository)")
+                    elif present:
                         try:
                             facts = await asyncio.to_thread(inspect, self._git, path)
                         except CodeError as exc:  # its settings changed: `decide` reads unknown
@@ -2889,12 +3192,61 @@ class WorktreeService:
         a folder to, but could not delete: every one in the private area, and beside each
         work-home tree the sweep manages the one named for that row (`_home_trash`). A link, a
         junction or any other name stays as it is, and so does the folder of a removal still
-        under way."""
+        under way. So does the folder of a `kept` or `removing` row that may hold the only copy
+        of its work (`_holds_work`): its path is empty, or the folder holds a renamed tree, or
+        the row has an archive ref (a rename back that failed, a crash), until the owner's
+        Remove settles the row; what a reclaim left, with none of those, is deleted. When the
+        rows cannot be read, nothing is deleted this round."""
         found = [*self._area_trash(), *self._home_trash(), *self._adopted_trash()]
+        if not found:
+            return
+        try:
+            rows = self._store.worktrees_in_states(("kept", "removing"))
+        except StateError as exc:
+            _LOGGER.warning("worktree: trash not purged (%s)", exc.code)
+            return
+        by_id = {row["worktree_id"]: row for row in rows}
+        archived: dict[str, frozenset[str] | None] = {}
         for trash in found:
+            worktree_id = trash.name.removeprefix(".trash-")
+            row = by_id.get(worktree_id)
             # Another task's act renames its folder back when `git worktree remove` refuses.
-            if trash.name.removeprefix(".trash-") not in self._removing:
-                _delete_trash(trash)
+            if worktree_id in self._removing or (
+                row is not None and self._holds_work(row, trash, archived)
+            ):
+                continue
+            _delete_trash(trash)
+
+    def _holds_work(
+        self, row: WorktreeRow, trash: Path, archived: dict[str, frozenset[str] | None]
+    ) -> bool:
+        """Whether the `.trash-<id>` of a `kept` or `removing` row may hold the only copy of its
+        work: its path is empty, or the folder holds a renamed tree (`_holds_renamed_tree`), or
+        the row has an archive ref. `archived` caches each folder's archive ids; one that cannot
+        be read holds everything. While the row's own tree is at its path (`_points_back`), the
+        folder cannot be that tree renamed aside: only a `.git` file at its top level holds it
+        (`_holds_tree_pointer`), and what a reclaim left is freed."""
+        if not os.path.lexists(row["path"]):
+            return True
+        workspace_id = row["workspace_id"]
+        try:
+            code_root: Path | None = self._git.repository(workspace_id)
+        except CodeError:
+            code_root = None
+        if code_root is not None and _points_back(code_root, Path(row["path"])):
+            return _holds_tree_pointer(trash)
+        if _holds_renamed_tree(trash):
+            return True
+        if workspace_id not in archived:
+            try:
+                root = self._git.repository(workspace_id)
+                with self._guarded(root):
+                    found = worktree_archive.list_archives(self._git, root)
+                archived[workspace_id] = frozenset(archive.worktree_id for archive in found)
+            except CodeError, WorktreeError, worktree_archive.ArchiveError:
+                archived[workspace_id] = None  # logged there; unreadable
+        ids = archived[workspace_id]
+        return ids is None or row["worktree_id"] in ids
 
     def _area_trash(self) -> list[Path]:
         try:
@@ -3030,18 +3382,18 @@ class WorktreeService:
                     keep_branch = decision.action == "archive"
                     # The sweep keeps a gone tree's scratch; `done` (finishing) deletes it.
                     decision, trash = await asyncio.to_thread(
-                        self._act, root.path, row, decision, facts, keep_branch, proof,
+                        self._act, root, row, decision, facts, keep_branch, proof,
                         not finishing,
                     )  # fmt: skip
             except WorktreeError as exc:
                 if entered:
                     raise
-                await asyncio.to_thread(self._put_back, worktree_id, "ready")
+                await asyncio.to_thread(self._put_back, row, "ready")
                 reason = "busy" if exc.code == "vault_locked" else "unknown"
                 return replace(decision, action="keep", reason=reason)
             except BaseException:
                 if not entered:
-                    await asyncio.to_thread(self._put_back, worktree_id, "ready")
+                    await asyncio.to_thread(self._put_back, row, "ready")
                 raise
         finally:
             self._roots.unblock(worktree_id)
@@ -3052,7 +3404,7 @@ class WorktreeService:
 
     def _act(
         self,
-        code_root: Path,
+        root: OrdinaryMutationRoot,
         row: WorktreeRow,
         decision: Decision,
         facts: Facts | None,
@@ -3066,10 +3418,10 @@ class WorktreeService:
         match the folder's baseline, checked again after the lease wait, or met by the tree's
         own look before anything is renamed, put the row back and keep it `unknown`."""
         try:
-            with self._guarded(code_root, fresh=True):
+            with self._guarded(root.path, fresh=True):
                 return self._act_checked(
-                    code_root, row, decision, facts, keep_branch, proof=proof,
-                    keep_scratch=keep_scratch,
+                    root.path, row, decision, facts, keep_branch, proof=proof,
+                    keep_scratch=keep_scratch, admitted=root,
                 )  # fmt: skip
         except WorktreeError as exc:  # a settings refusal, raised before any rename or removal
             _LOGGER.warning("worktree: sweep skipped a row (%s)", exc.code)
@@ -3085,18 +3437,29 @@ class WorktreeService:
         back: str | None = "ready",
         proof: Proof | None = None,
         keep_scratch: bool = False,
+        *,
+        admitted: OrdinaryMutationRoot,
     ) -> tuple[Decision, Path | None]:
         """`back` is the state a kept row returns to (`_kept`); a rename Git refused that could
-        not be undone leaves it `kept` whatever `back` says. Without `keep_branch` the branch
+        not be undone leaves it `kept` whatever `back` says, unless this act saved an archive
+        and the empty path is then unregistered (`_unregister_missing`): the row is `removed`,
+        as for any archive. Without `keep_branch` the branch
         goes only with a `proof` that proves it merged (`_delete_proven`). `keep_scratch` keeps
         a gone work-home tree's scratch folder (`_remove_missing`).
 
         Once renamed aside, the tree is missing to Git, which then checks nothing about it, so
         a tree Git would refuse in place (`_git_would_refuse`: its `.git` does not point back at
         this repository's admin folder for it, a lock, submodules) is kept `unknown` before the
-        rename and before any archive is saved, so a kept tree leaves no archive ref. Its staged
-        listing is read as every other command here runs in the tree: pinned to its admin folder
-        on the outside path, whose caller holds the pin."""
+        rename and before any archive is saved, so a kept tree leaves no archive ref; a `.git`
+        that does not point back keeps it before any Git runs in the tree at all
+        (`_points_back`). Its staged listing is read as every other command here runs in the
+        tree: pinned to its admin folder on the outside path, whose caller holds the pin. A tree
+        that may hold a protected workspace's folder (`_holds_protected`, on the untracked and
+        ignored paths of the fresh look and the staged paths, `admitted` being the code folder's
+        admission) is kept `protected_inside` before any archive is saved or anything renamed. Right
+        before the rename, a reclaim's leftover `.trash-<id>` is deleted where the purge would
+        delete it (`_drop_leftover_trash`); one still there keeps the tree `in_use` (logged as
+        `trash_left`), and a rename refused by a short reader is tried `REMOVE_ATTEMPTS` times."""
         # The verdict read the pin before the row moved to `removing`; a pin set since lands
         # here, and `set_worktree_detail` refuses any later one.
         # Likewise a Bot copy bound since the verdict read it released (a reopened Kanban card's
@@ -3115,12 +3478,14 @@ class WorktreeService:
         if decision.reason == "missing":
             return self._remove_missing(code_root, row, decision, keep_scratch=keep_scratch)
         tree = Path(row["path"])
+        if not _points_back(code_root, tree):  # before any Git in the tree
+            _LOGGER.warning("worktree: sweep kept a tree: it is not this repository's")
+            return self._kept(row, decision, "unknown", back), None
         head = facts.head if facts is not None else None
-        if (
-            facts is None
-            or head is None
-            or not self._unchanged(tree, row, facts, clean=decision.action == "remove")
-        ):
+        if facts is None or head is None:
+            return self._kept(row, decision, "changed", back), None
+        listed = self._fresh_look(tree, row, facts, clean=decision.action == "remove")
+        if listed is None:
             return self._kept(row, decision, "changed", back), None
         try:
             staged = self._git.output(tree, "ls-files", "-z", "--stage")
@@ -3131,6 +3496,8 @@ class WorktreeService:
         if _git_would_refuse(code_root, tree, staged):
             _LOGGER.warning("worktree: sweep kept a tree: Git would refuse it")
             return self._kept(row, decision, "unknown", back), None
+        if self._holds_protected(admitted, tree, [*listed, *_staged_paths(staged)]):
+            return self._kept(row, decision, "protected_inside", back), None
         if decision.action == "archive":
             try:
                 snap = worktree_archive.snapshot(self._git, tree)
@@ -3145,15 +3512,24 @@ class WorktreeService:
                 return self._kept(row, decision, "git_refused", back), None
         if has_process_inside(tree):
             return self._kept(row, decision, "in_use", back), None
+        self._drop_leftover_trash(row)  # a reclaim's leftover would take the trash name
         try:
             with _hooks_off() as hooks:  # made before the rename, so its failure renames nothing
-                moved, trash = self._remove_aside(code_root, row, hooks)
+                moved, trash = self._remove_aside(code_root, row, hooks, REMOVE_ATTEMPTS)
         except WorktreeError as exc:  # `_hooks_off` made no folder
             _git_failed("worktree remove", exc)
             return self._kept(row, decision, "git_refused", back), None
+        if moved == "trash_left":
+            _LOGGER.warning("worktree: sweep kept a tree (trash_left)")
+            return self._kept(row, decision, "in_use", back), None
         if moved == "in_use":
             return self._kept(row, decision, "in_use", back), None
-        if moved == "stuck":
+        # A tree renamed aside that could not be renamed back: an archive this act saved holds
+        # its work, so the missing path is unregistered and the row settles as any archived one,
+        # its archive listed for restore. Else it stays `kept`, the renamed tree beside it.
+        if moved == "stuck" and (
+            decision.action != "archive" or not self._unregister_missing(code_root, row)
+        ):
             return self._kept(row, decision, "git_refused", "kept"), None
         if moved == "git_refused":
             return self._kept(row, decision, "git_refused", back), None
@@ -3164,19 +3540,29 @@ class WorktreeService:
         return decision, trash
 
     def _remove_aside(
-        self, code_root: Path, row: WorktreeRow, options: tuple[str, ...]
-    ) -> tuple[Literal["removed", "in_use", "git_refused", "stuck"], Path]:
+        self, code_root: Path, row: WorktreeRow, options: tuple[str, ...], attempts: int = 1
+    ) -> tuple[Literal["removed", "in_use", "git_refused", "stuck", "trash_left"], Path]:
         """Under the lease, spawns blocked: rename the row's tree to `.trash-<id>` beside it,
         then `git worktree remove` its path, which Git unregisters without entering the folder.
-        `in_use`: the rename was refused (on Windows while a process has its cwd or an open file
-        inside) and nothing changed. `git_refused`: Git refused and the tree is renamed back;
-        `stuck` when that rename failed too (logged). Answers the renamed folder too, to delete
-        after the lease only when `removed`."""
+        `trash_left`: that name is still taken (an earlier delete left it), so nothing is
+        renamed. `in_use`: the rename was refused `attempts` times, `REMOVE_RETRY_S` apart (on
+        Windows while a process has its cwd or an open file inside, as a short Git read in the
+        tree does for a moment), and nothing changed. `git_refused`: Git refused and the tree
+        is renamed back; `stuck` when that rename failed too (logged). Answers the renamed
+        folder too, to delete after the lease only when `removed`."""
         tree = Path(row["path"])
         trash = tree.parent / f".trash-{row['worktree_id']}"  # beside the tree, in its folder
-        try:
-            os.rename(tree, trash)
-        except OSError:
+        if os.path.lexists(trash):
+            return "trash_left", trash
+        for attempt in range(attempts):
+            if attempt:
+                _pause(REMOVE_RETRY_S)
+            try:
+                os.rename(tree, trash)
+                break
+            except OSError:
+                continue
+        else:
             return "in_use", trash
         try:
             self._git.git(
@@ -3220,6 +3606,17 @@ class WorktreeService:
         `keep_scratch` (the sweep), which leaves the scratch folder where it is."""
         if Path(row["path"]).exists(follow_symlinks=False):
             return self._kept(row, decision, "changed"), None
+        if not self._unregister_missing(code_root, row):
+            return self._kept(row, decision, "git_refused"), None
+        self._removed(row["worktree_id"])
+        return decision, None if keep_scratch else self._trash_scratch(row, None)
+
+    def _unregister_missing(self, code_root: Path, row: WorktreeRow) -> bool:
+        """Drop Git's record of the row's tree, whose folder is gone from its path, with `git
+        worktree remove` and the hooks off, while Git still lists it (`_still_listed`). True
+        once Git no longer lists it; False while something is at the path or Git refused."""
+        if Path(row["path"]).exists(follow_symlinks=False):
+            return False
         if self._still_listed(code_root, row):
             try:
                 with _hooks_off() as hooks:
@@ -3229,23 +3626,27 @@ class WorktreeService:
                     )  # fmt: skip
             except Exception as exc:  # RuntimeError, TimeoutExpired (TID251) or `_hooks_off`'s
                 _git_failed("worktree remove", exc)
-                return self._kept(row, decision, "git_refused"), None
-        self._removed(row["worktree_id"])
-        return decision, None if keep_scratch else self._trash_scratch(row, None)
+                return False
+        return True
 
-    def _unchanged(self, tree: Path, row: WorktreeRow, facts: Facts, *, clean: bool) -> bool:
-        """Whether a fresh look still matches the inspection: the inspected HEAD on the row's
-        branch, no status path (none at all when `clean`) and none of the per-worktree `HEAD`,
-        `index` and `logs/HEAD` newer than the inspected activity."""
+    def _fresh_look(
+        self, tree: Path, row: WorktreeRow, facts: Facts, *, clean: bool
+    ) -> list[str] | None:
+        """None unless a fresh look still matches the inspection: the inspected HEAD on the
+        row's branch, no status path (none at all when `clean`) and none of the per-worktree
+        `HEAD`, `index` and `logs/HEAD` newer than the inspected activity. Else the paths that
+        look listed, every status path and ignored entry (`--ignored=matching`: an ignored folder
+        is one entry), for the protected-folder check."""
         if facts.activity is None:
-            return False
+            return None
         try:
-            headers, records = status_records(
+            raw, ignored = _split_ignored(
                 self._git.output(
                     tree, *worktree_archive.LONG_PATHS, "status", "--porcelain=v2", "-z",
-                    "--branch", "--untracked-files=all",
+                    "--branch", "--untracked-files=all", "--ignored=matching",
                 )
             )  # fmt: skip
+            headers, records = status_records(raw)
             found = self._git.output(
                 tree, "rev-parse", "--git-path", "HEAD", "--git-path", "index",
                 "--git-path", "logs/HEAD",
@@ -3253,34 +3654,35 @@ class WorktreeService:
         except CodeError as exc:
             if exc.code == "git_settings_changed":
                 raise  # `_act` keeps the row `unknown` and logs the code
-            return False
+            return None
         except ValueError:
-            return False
+            return None
         if (
             headers.get("branch.oid") != facts.head
             or headers.get("branch.head") != row["branch"]
             or (clean and records)
             or len(found) != 3
         ):
-            return False
+            return None
         for path in [*(tree / record.path for record in records), *(tree / name for name in found)]:
             try:
                 moment = datetime.fromtimestamp(path.lstat().st_mtime, tz=UTC)
             except FileNotFoundError:
                 continue  # a deleted file, or no reflog
             except OSError:
-                return False
+                return None
             if moment > facts.activity:
-                return False
-        return True
+                return None
+        return [*(record.path for record in records), *ignored]
 
     def _kept(
         self, row: WorktreeRow, decision: Decision, reason: str, state: str | None = "ready"
     ) -> Decision:
         """Put a row this sweep moved to `removing` back to `state` (None: leave it `removing`,
-        for the caller to settle), and keep it for `reason`."""
+        for the caller to settle), with the `updated_at` it had (`_put_back`), and keep it for
+        `reason`."""
         if state is not None:
-            self._put_back(row["worktree_id"], state)
+            self._put_back(row, state)
         return replace(decision, action="keep", reason=reason)
 
     def _removed(self, worktree_id: str) -> None:
@@ -3292,7 +3694,10 @@ class WorktreeService:
 
     async def _retain(self, folder: _Folder) -> None:
         """Under the folder's lease, drop each archive older than `ARCHIVE_DAYS` whose row is
-        `removed` or absent; a refused lease leaves them for the next sweep."""
+        `removed`, or older than `ARCHIVE_DAYS_UNKNOWN` whose row this store lacks (another copy
+        of the app on the same repository made it, or a data folder since reset); an archive
+        whose row is in any other state stays. A refused lease leaves them for the next
+        sweep."""
         if folder.root is None:
             return
         try:
@@ -3307,17 +3712,22 @@ class WorktreeService:
             self._drop_expired_checked(code_root)
 
     def _drop_expired_checked(self, code_root: Path) -> None:
-        cutoff = self._now() - timedelta(days=ARCHIVE_DAYS)
+        now = self._now()
+        cutoff = now - timedelta(days=ARCHIVE_DAYS)
+        unknown_cutoff = now - timedelta(days=ARCHIVE_DAYS_UNKNOWN)
         try:
             archives = worktree_archive.list_archives(self._git, code_root)
         except worktree_archive.ArchiveError:
             return  # logged there
         for archive in archives:
-            if datetime.fromisoformat(archive.archived_at) >= cutoff:
+            archived_at = datetime.fromisoformat(archive.archived_at)
+            if archived_at >= cutoff:
                 continue
             try:
                 row = self._store.get_worktree(archive.worktree_id)
             except StateError:
+                continue
+            if row is None and archived_at >= unknown_cutoff:
                 continue
             if row is not None and row["state"] != "removed":
                 continue
@@ -3464,6 +3874,16 @@ class WorktreeService:
         except WorktreeError:
             self._settle_revived(worktree_id, "removed")
             raise
+        if self._adopted(worktree_id):
+            # Admitted again under the lease, right before the add (`admit_adopt` checks the
+            # path's folders for links strictly): a folder above it swapped for a junction or a
+            # link during the lease wait refuses `denied_location`, as `_restore_target` does.
+            try:
+                self._admit_tree(row["path"], False)
+            except WorktreeError:
+                self._settle_revived(worktree_id, "removed")
+                self._unmake(made)
+                raise
         try:
             with _hooks_off() as hooks:
                 self._git.git(
@@ -3549,12 +3969,22 @@ class WorktreeService:
         """`worktree add --no-checkout`'s arguments for the row's tree: its branch made again at
         `head` when it is gone, else the branch itself while it names `head` and no worktree,
         the main folder included, has it checked out. Refuses `worktree_busy` while anything
-        sits at the path, `branch_in_use` while a worktree has the branch checked out, else
-        `branch_moved` when it names another commit."""
+        sits at the path, `branch_exists` while the branch is gone but another one keeps Git
+        from making it again (`_clashing`: a folder of its name, one in its folder),
+        `branch_in_use` while a worktree has the branch checked out, else `branch_moved` when it
+        names another commit."""
         path, branch = row["path"], row["branch"]
         if os.path.lexists(path):
             raise WorktreeError("worktree_busy")
         try:
+            taken = _clashing(
+                self._git.output(code_root, "for-each-ref", "--format=%(refname)", "refs/heads"),
+                branch,
+            )
+            if not taken:
+                return ("-b", branch, path, head)
+            if _HEADS + branch not in taken:
+                raise WorktreeError("branch_exists")
             raw = self._git.output(
                 code_root,
                 "for-each-ref",
@@ -3564,7 +3994,7 @@ class WorktreeService:
         except CodeError as exc:
             raise WorktreeError(exc.code) from None
         if not raw:
-            return ("-b", branch, path, head)
+            raise WorktreeError("git_failed")  # gone between the two reads, under the lease
         current, _, holder = raw.removesuffix("\n").partition("\0")
         if not _OID.fullmatch(current) or "\n" in holder:
             raise WorktreeError("git_failed")

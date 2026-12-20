@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import shutil
 import sys
@@ -22,9 +23,11 @@ import pytest
 
 from viki_agent.conversations.turn_parts import parse_excerpt_part
 from viki_agent.domain import CanonicalRoot
+from viki_agent.messaging.bot_records import AppRecords
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
 from viki_agent.vaults import memory as memory_module
+from viki_agent.vaults import vault_knowledge_api
 from viki_agent.vaults.memory import (
     Corrected,
     InvalidMemory,
@@ -598,8 +601,9 @@ async def test_a_correction_cut_between_its_saves_is_offered_to_finish(harness: 
     assert cut.code == "target_busy"
     assert harness.parsed(old).fields.status == "approved"
     listed = harness.service.list(harness.wid)
+    # The old record's approval was withdrawn before its save: only the replacement is used.
     assert {item.fields.id: (item.state, item.superseded_by) for item in listed.items} == {
-        old: ("active", new),
+        old: ("pending", new),
         new: ("active", None),
     }
 
@@ -614,6 +618,298 @@ async def test_a_correction_cut_between_its_saves_is_offered_to_finish(harness: 
     assert {item.fields.id: (item.state, item.superseded_by) for item in listed.items} == {
         old: ("retired", None),
         new: ("active", None),
+    }
+
+
+async def test_a_retired_record_whose_old_bytes_come_back_stays_withdrawn(
+    harness: Harness,
+) -> None:
+    """Retiring withdraws this device's approval for good: a Git revert or a sync tool that puts
+    the approved bytes back gets a record awaiting approval, never an active one."""
+    memory_id, revision = harness.record(status="candidate")
+    await harness.service.approve(harness.wid, memory_id, revision, *harness.admission())
+    approved_bytes = harness.path(memory_id).read_bytes()
+    approved_revision = harness.service.list(harness.wid).items[0].sha256
+    assert harness.states() == {memory_id: "active"}
+
+    await harness.service.retire(harness.wid, memory_id, approved_revision, *harness.admission())
+    assert harness.states() == {memory_id: "retired"}
+
+    harness.path(memory_id).write_bytes(approved_bytes)
+
+    assert harness.states() == {memory_id: "pending"}
+
+
+async def test_a_corrected_record_whose_old_bytes_come_back_leaves_one_active(
+    harness: Harness,
+) -> None:
+    memory_id, revision = harness.record(status="candidate")
+    await harness.service.approve(harness.wid, memory_id, revision, *harness.admission())
+    approved_bytes = harness.path(memory_id).read_bytes()
+    approved_revision = harness.service.list(harness.wid).items[0].sha256
+
+    corrected = await harness.service.correct(
+        harness.wid,
+        memory_id,
+        approved_revision,
+        "Prefers green tea in the morning",
+        *harness.admission(),
+    )
+    new_id = corrected.record.memory_id
+    assert harness.states() == {memory_id: "retired", new_id: "active"}
+
+    harness.path(memory_id).write_bytes(approved_bytes)
+
+    assert harness.states() == {memory_id: "pending", new_id: "active"}
+
+
+async def test_a_retire_whose_save_fails_leaves_the_record_awaiting_approval(
+    harness: Harness,
+) -> None:
+    """The approval is withdrawn before the file is saved, so a save that fails leaves the record
+    unused (pending) rather than active; Retire again finishes it."""
+    memory_id, revision = harness.record(status="candidate")
+    await harness.service.approve(harness.wid, memory_id, revision, *harness.admission())
+    approved_revision = harness.service.list(harness.wid).items[0].sha256
+    harness.saves.fail_at = len(harness.saves.refs) + 1
+
+    refused = await _code(
+        harness.service.retire(harness.wid, memory_id, approved_revision, *harness.admission())
+    )
+
+    assert refused.code == "target_busy"
+    assert harness.parsed(memory_id).fields.status == "approved"
+    assert harness.states() == {memory_id: "pending"}
+    harness.saves.fail_at = None
+    retired = await harness.service.retire(
+        harness.wid, memory_id, approved_revision, *harness.admission()
+    )
+    assert isinstance(retired, Written)
+    assert harness.states() == {memory_id: "retired"}
+
+
+async def test_a_correction_with_a_saved_replacement_refuses_another(harness: Harness) -> None:
+    """A correction cut between its two saves, then Apply pressed again: the second Correct names
+    the saved replacement instead of making a second one, and nothing is written."""
+    old, revision = harness.record(status="approved")
+    await harness.service.approve(harness.wid, old, revision, *harness.admission())
+    harness.saves.fail_at = 2
+    cut = await _code(
+        harness.service.correct(harness.wid, old, revision, "Correction", *harness.admission())
+    )
+    first = cast(str, cut.extra["replacement_id"])
+    harness.saves.fail_at = None
+    harness.saves.refs.clear()
+    before = tree(harness.root)
+
+    refused = await _code(
+        harness.service.correct(harness.wid, old, revision, "Correction", *harness.admission())
+    )
+
+    assert (refused.code, refused.extra) == ("already_corrected", {"replacement_id": first})
+    assert harness.saves.refs == [] and tree(harness.root) == before
+    listed = harness.service.list(harness.wid)
+    assert [item.fields.id for item in listed.items if item.state == "active"] == [first]
+
+
+async def _two_corrections_at_once(harness: Harness) -> None:
+    old, revision = harness.record(status="candidate")
+    await harness.service.approve(harness.wid, old, revision, *harness.admission())
+    revision = harness.service.list(harness.wid).items[0].sha256
+
+    outcomes = await asyncio.gather(
+        harness.service.correct(
+            harness.wid, old, revision, "From window one", *harness.admission()
+        ),
+        harness.service.correct(
+            harness.wid, old, revision, "From window two", *harness.admission()
+        ),
+        return_exceptions=True,
+    )
+
+    saved = [o for o in outcomes if isinstance(o, Corrected)]
+    refused = [o for o in outcomes if isinstance(o, MemoryServiceError)]
+    assert len(saved) == 1 and len(refused) == 1, outcomes
+    # The record the slower call named is now retired, so its revision is simply out of date.
+    assert refused[0].code == "stale_revision"
+    states = harness.states()
+    assert states[old] == "retired"
+    assert [memory_id for memory_id, state in states.items() if state == "active"] == [
+        saved[0].record.memory_id
+    ]
+    assert len(states) == 2
+
+
+async def test_two_corrections_at_once_leave_one_active_replacement(harness: Harness) -> None:
+    await _two_corrections_at_once(harness)
+
+
+async def test_two_corrections_at_once_with_a_slow_save_leave_one_active_replacement(
+    harness: Harness,
+) -> None:
+    inner = harness.saves.inner.save
+
+    async def slow(*args: Any, **kwargs: Any) -> PublicationOutcome:
+        await asyncio.sleep(0.05)
+        return await inner(*args, **kwargs)
+
+    harness.saves.inner.save = slow  # type: ignore[method-assign]
+
+    await _two_corrections_at_once(harness)
+
+
+async def test_corrections_of_different_records_do_not_wait_for_each_other(
+    harness: Harness,
+) -> None:
+    first, first_revision = harness.record(status="approved")
+    second, second_revision = harness.record(status="approved")
+    await harness.service.approve(harness.wid, first, first_revision, *harness.admission())
+    await harness.service.approve(harness.wid, second, second_revision, *harness.admission())
+
+    outcomes = await asyncio.gather(
+        harness.service.correct(
+            harness.wid, first, first_revision, "First, corrected", *harness.admission()
+        ),
+        harness.service.correct(
+            harness.wid, second, second_revision, "Second, corrected", *harness.admission()
+        ),
+    )
+
+    assert all(isinstance(outcome, Corrected) for outcome in outcomes)
+    assert sorted(harness.states().values()) == ["active", "active", "retired", "retired"]
+
+
+async def test_a_correction_on_an_old_revision_after_a_finished_correction_is_stale(
+    harness: Harness,
+) -> None:
+    """The finished correction is approved and live: nothing is left to approve or retire, so
+    the answer is that the record changed, and nothing more is written."""
+    old, revision = harness.record(status="candidate")
+    await harness.service.approve(harness.wid, old, revision, *harness.admission())
+    revision = harness.service.list(harness.wid).items[0].sha256
+    done = await harness.service.correct(
+        harness.wid, old, revision, "Finished elsewhere", *harness.admission()
+    )
+    harness.saves.refs.clear()
+
+    refused = await _code(
+        harness.service.correct(harness.wid, old, revision, "Typed words", *harness.admission())
+    )
+
+    assert refused.code == "stale_revision"
+    assert harness.saves.refs == []
+    assert harness.states() == {old: "retired", done.record.memory_id: "active"}
+
+
+async def test_a_correction_while_the_replacement_waits_for_approval_is_already_corrected(
+    harness: Harness,
+) -> None:
+    old, revision = harness.record(status="approved")
+    await harness.service.approve(harness.wid, old, revision, *harness.admission())
+    waiting = str(uuid.uuid4())
+    harness.write(
+        f"memory/{waiting}.md",
+        compose(
+            Fields(waiting, "owner", "vault", "approved", CREATED, supersedes=old), CLAIM
+        ).encode("utf-8"),
+    )
+    assert harness.states()[waiting] == "pending"
+
+    refused = await _code(
+        harness.service.correct(harness.wid, old, revision, "Typed words", *harness.admission())
+    )
+
+    assert (refused.code, refused.extra) == ("already_corrected", {"replacement_id": waiting})
+
+
+async def _approve_between_the_withdrawal_and_the_retire_save(
+    harness: Harness, memory_id: str, revision: str
+) -> None:
+    """Pause the save that retires the record and let an Approve of its old bytes land first."""
+    ref = f"memory/{memory_id}.md"
+    inner = harness.saves.inner.save
+    fired = False
+
+    async def save(*args: Any, **kwargs: Any) -> PublicationOutcome:
+        nonlocal fired
+        if args[3] == ref and kwargs.get("expected_sha256") is not None and not fired:
+            fired = True
+            await harness.service.approve(harness.wid, memory_id, revision, *harness.admission())
+        return await inner(*args, **kwargs)
+
+    harness.saves.inner.save = save  # type: ignore[method-assign]
+
+
+async def test_an_approve_between_the_withdrawal_and_a_correction_save_leaves_one_active(
+    harness: Harness,
+) -> None:
+    old, revision = harness.record(status="candidate")
+    await harness.service.approve(harness.wid, old, revision, *harness.admission())
+    approved_bytes = harness.path(old).read_bytes()
+    revision = harness.service.list(harness.wid).items[0].sha256
+    await _approve_between_the_withdrawal_and_the_retire_save(harness, old, revision)
+
+    done = await harness.service.correct(
+        harness.wid, old, revision, "Correction", *harness.admission()
+    )
+
+    harness.path(old).write_bytes(approved_bytes)
+    assert harness.states() == {old: "pending", done.record.memory_id: "active"}
+
+
+async def test_an_approve_between_the_withdrawal_and_a_retire_save_leaves_it_pending(
+    harness: Harness,
+) -> None:
+    old, revision = harness.record(status="candidate")
+    await harness.service.approve(harness.wid, old, revision, *harness.admission())
+    approved_bytes = harness.path(old).read_bytes()
+    revision = harness.service.list(harness.wid).items[0].sha256
+    await _approve_between_the_withdrawal_and_the_retire_save(harness, old, revision)
+
+    await harness.service.retire(harness.wid, old, revision, *harness.admission())
+
+    assert harness.states() == {old: "retired"}
+    harness.path(old).write_bytes(approved_bytes)
+    assert harness.states() == {old: "pending"}
+
+
+async def test_app_records_withdraw_their_own_approval_on_retire(harness: Harness) -> None:
+    """`AppRecords` keeps its approvals under its own key; retiring withdraws that approval too."""
+    records = AppRecords(
+        cast(WorkspaceService, harness.spaces),
+        harness.store,
+        harness.vault,
+        cast(VaultPublicationService, harness.saves),
+        harness.proposals,
+        lease_wait_s=LEASE_WAIT_S,
+        wall=lambda: NOON,
+    )
+    memory_id, revision = harness.record(status="candidate")
+    await records.approve(harness.wid, memory_id, revision, *harness.admission())
+    approved_bytes = harness.path(memory_id).read_bytes()
+    approved_revision = records.list(harness.wid).items[0].sha256
+
+    await records.retire(harness.wid, memory_id, approved_revision, *harness.admission())
+    harness.path(memory_id).write_bytes(approved_bytes)
+
+    assert {item.fields.id: item.state for item in records.list(harness.wid).items} == {
+        memory_id: "pending"
+    }
+
+
+def test_a_saved_correction_and_a_too_long_path_answer_their_own_status() -> None:
+    replacement = str(uuid.uuid4())
+    corrected = vault_knowledge_api._failure(
+        MemoryServiceError("already_corrected", replacement_id=replacement)
+    )
+    too_long = vault_knowledge_api._failure(MemoryServiceError("path_too_long"))
+
+    assert corrected.status_code == 409
+    assert json.loads(bytes(corrected.body))["error"]["replacement_id"] == replacement
+    assert too_long.status_code == 400
+    assert json.loads(bytes(too_long.body))["error"] == {
+        "code": "path_too_long",
+        "message": "This path is too long for Windows to open. Use a shorter file name or folder.",
     }
 
 

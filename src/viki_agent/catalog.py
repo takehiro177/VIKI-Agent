@@ -160,6 +160,7 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Any, Literal, Protocol
 
+from viki_agent import osfs
 from viki_agent.conversations.artifacts import MAX_ARTIFACT_PATH_BYTES, MAX_ARTIFACT_PATH_CHARS
 from viki_agent.drivers.claude.mapper import _SUBAGENT_TOOLS, HistoryMedia, Mapper
 from viki_agent.events import (
@@ -247,6 +248,7 @@ MAX_ROOT_ROWS = 4096
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 # The CLI's project-folder naming rule: every non-alphanumeric character becomes "-".
 _SANITIZE_RE = re.compile(r"[^a-zA-Z0-9]")
+_MAX_SANITIZED = 200
 # Entry types that carry a uuid/parentUuid chain link (ported from the SDK's
 # _TRANSCRIPT_ENTRY_TYPES).
 _CHAIN_TYPES = frozenset({"user", "assistant", "progress", "system", "attachment"})
@@ -322,6 +324,100 @@ class RootLookup(Protocol):
 
     def transcript_roots(self) -> Mapping[str, Path]: ...
 
+    # A lookup may also offer `transcript_roots_page() -> (roots, truncated)`: whether the
+    # snapshot was cut short by the cap. Without it the snapshot counts as whole.
+
+
+def _simple_hash(text: str) -> str:
+    """The Claude Code CLI's 32-bit string hash in base 36: the suffix of a long folder's name."""
+    value = 0
+    for char in text:
+        value = ((value << 5) - value + ord(char)) & 0xFFFFFFFF
+    if value >= 0x80000000:
+        value -= 0x100000000
+    value = abs(value)
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    out = ""
+    while value:
+        value, rest = divmod(value, 36)
+        out = digits[rest] + out
+    return out or "0"
+
+
+_CWD_PEEK_BYTES = 64 * 1024  # how much of a transcript's start is read to find its `cwd`
+_CWD_PEEK_FILES = 3  # how many transcripts of a folder are tried
+
+
+def _first_cwd(path: str) -> str | None:
+    """The `cwd` of the first record of a transcript that has one, from its first 64 KiB."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(_CWD_PEEK_BYTES)
+    except OSError:
+        return None
+    for line in head.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and isinstance(record.get("cwd"), str):
+            return record["cwd"]
+    return None
+
+
+def _same_path(left: str, right: str) -> bool:
+    return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(right))
+
+
+def _records_path(folder: Path, text: str) -> bool:
+    """Whether a transcript in `folder` records `text` as its working folder."""
+    seen = 0
+    try:
+        with os.scandir(osfs.long_path(folder)) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".jsonl") or not entry.is_file():
+                    continue
+                cwd = _first_cwd(osfs.long_path(folder / entry.name))
+                if cwd is not None:
+                    return _same_path(cwd, text)
+                seen += 1
+                if seen >= _CWD_PEEK_FILES:
+                    break
+    except OSError:
+        return False
+    return False
+
+
+def _long_project_dir(claude_home: Path, text: str, sanitized: str) -> Path:
+    """The folder Claude Code writes for a path whose sanitized name passes 200 characters:
+    `<first 200 characters>-<hash>`. The exact name is the CLI's own and wins when it exists.
+    Otherwise (a CLI that hashes differently) a folder under `projects/` starting with
+    `<first 200 characters>-` counts only if it is the only one and one of its transcripts
+    records this path as its working folder: sibling projects share that prefix. Else the exact
+    name, whose folder may not exist before the first chat."""
+    projects = claude_home / "projects"
+    prefix = sanitized[:_MAX_SANITIZED] + "-"
+    exact = projects / (prefix + _simple_hash(text))
+    if not _is_dir(exact):
+        matches: list[Path] = []
+        try:
+            with os.scandir(osfs.long_path(projects)) as entries:
+                for entry in entries:
+                    if entry.name.startswith(prefix) and entry.is_dir():
+                        matches.append(projects / entry.name)
+        except OSError:
+            matches = []
+        if len(matches) == 1 and _records_path(matches[0], text):
+            return Path(osfs.long_path(matches[0]))
+    return Path(osfs.long_path(exact))
+
+
+def _is_dir(path: Path) -> bool:
+    try:
+        return os.path.isdir(osfs.long_path(path))
+    except OSError:
+        return False
+
 
 def project_dir(claude_home: Path, vault: Path) -> Path:
     """The folder holding the vault's transcripts."""
@@ -334,7 +430,9 @@ def project_dir(claude_home: Path, vault: Path) -> Path:
         if sys.platform == "darwin":
             text = unicodedata.normalize("NFC", text)
     sanitized = _SANITIZE_RE.sub("-", text)
-    return claude_home / "projects" / sanitized
+    if len(sanitized) <= _MAX_SANITIZED:
+        return claude_home / "projects" / sanitized
+    return _long_project_dir(claude_home, text, sanitized)
 
 
 # --- reading and parsing (shared by history, sessions and search) --------------------------------
@@ -991,16 +1089,25 @@ class Catalog:
         root = self._roots.root_of(session_id) if self._roots is not None else None
         return self.vault if root is None else root
 
-    def _recorded_roots(self) -> Mapping[str, Path] | None:
-        """One snapshot of the recorded roots, or None when the lookup fails: the listing then
-        answers `error` and carries the vault's own rows only (see the module docstring)."""
+    def _recorded_roots_page(self) -> tuple[Mapping[str, Path] | None, bool]:
+        """One snapshot of the recorded roots and whether the cap cut it short. The roots are
+        None when the lookup fails: the listing then answers `error` and carries the vault's
+        own rows only (see the module docstring)."""
         if self._roots is None:
-            return {}
+            return {}, False
         try:
-            return self._roots.transcript_roots()
+            page = getattr(self._roots, "transcript_roots_page", None)
+            if page is not None:
+                roots, truncated = page()
+                return roots, bool(truncated)
+            return self._roots.transcript_roots(), False
         except Exception as exc:
             log.warning("session roots unreadable: %s", type(exc).__name__)
-            return None
+            return None, False
+
+    def _recorded_roots(self) -> Mapping[str, Path] | None:
+        """The roots of `_recorded_roots_page`, for callers that do not report a cut."""
+        return self._recorded_roots_page()[0]
 
     def history_mapper(self, root: Path | None = None) -> Mapper:
         """Use the same launch-bound history grammar for paging and searched windows."""
@@ -1391,7 +1498,7 @@ class Catalog:
         # Then each session VIKI recorded in another folder, from that folder's project in each
         # home; an unrecorded transcript there is never listed. The id guard is defense in depth,
         # since a recorded id becomes a path.
-        roots = self._recorded_roots()
+        roots, truncated = self._recorded_roots_page()
         for home in self.homes:
             vault_project = project_dir(home, self.vault)
             folders: dict[Path, Path] = {}
@@ -1454,11 +1561,15 @@ class Catalog:
         # something omitted would show an incomplete list as if it were the whole one. Only
         # `error` above is free of the rule, because it shows no count at all.
         omitted = overdue + unreadable
+        if truncated:
+            # Recorded sessions beyond the cap were never looked for: an unknown count is never
+            # zero, and a `ready` list would let the window drop labels of chats it cannot see.
+            omitted = max(omitted, 1)
         if omitted == 0:
             return SessionsResult(sessions=rows, state="ready")
         # The deadline wins when both happened: it is the one the next listing will fix by
         # itself, and it says something the user can act on (wait, or look at fewer sessions).
-        reason = "time_budget" if overdue else "read_failed"
+        reason = "time_budget" if overdue else "scan_budget" if truncated else "read_failed"
         return SessionsResult(sessions=rows, state="partial", reason=reason, omitted=omitted)
 
     def _search_transcript(

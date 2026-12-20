@@ -82,18 +82,30 @@ class WorkspaceMutationResolver:
         workspace = self._get(workspace_id, kind)
         self._require_expected(workspace, policy_revision, physical_id)
         current = self._workspaces.current_root(workspace)
-        if current is None or current != workspace.root:
+        # The same folder by key and physical id: a rename that changes only the letter case
+        # on disk changes the display spelling, not the folder.
+        if (
+            current is None
+            or current.key != workspace.root.key
+            or current.physical_id != workspace.root.physical_id
+        ):
             raise MutationError("workspace_changed")
 
         live_identity = probe_identity(current, git_available=self._git_available())
         protected_instructions: set[tuple[str, str]] = set()
+        protected_ids: set[str] = set()
         for other in self._workspaces.list(kind=None):  # a protected code folder binds too
             if other.policy != "protected" or other.workspace_id == workspace_id:
                 continue
+            # Where the protected folder is now (a junction at its stored path leads there),
+            # beside where it was registered; None when its stored path no longer leads to it.
+            other_current = self._workspaces.current_root(other)
+            keys = (
+                [other.root.key] if other_current is None else [other.root.key, other_current.key]
+            )
             if (
                 current.physical_id == other.root.physical_id
-                or current.key == other.root.key
-                or _overlaps(current.key, other.root.key)
+                or any(current.key == key or _overlaps(current.key, key) for key in keys)
                 or workspace.identity.inherits_from == other.workspace_id
                 or _shares_identity(workspace.identity, other.identity)
                 or _shares_identity(live_identity, other.identity)
@@ -101,6 +113,10 @@ class WorkspaceMutationResolver:
                 raise MutationError("ordinary_workspace_required")
             # The hashes `_shares_identity` compares by name, for a save about to change one.
             protected_instructions.update(other.identity.instruction_hashes.items())
+            # The ids every write's folder walk refuses: a protected folder moved inside this
+            # root, which no path comparison sees, is still known by its physical id
+            # (`current_root` answers only a folder with that same id).
+            protected_ids.add(other.root.physical_id)
 
         latest = self._get(workspace_id, kind)
         if (
@@ -112,7 +128,11 @@ class WorkspaceMutationResolver:
             root = OrdinaryMutationRoot.from_trusted_code_folder(latest)
         else:
             root = OrdinaryMutationRoot.from_admitted_workspace(latest)
-        return replace(root, protected_instructions=frozenset(protected_instructions))
+        return replace(
+            root,
+            protected_instructions=frozenset(protected_instructions),
+            protected_ids=frozenset(protected_ids),
+        )
 
     def _get(self, workspace_id: str, kind: RowKind | None) -> Workspace:
         try:

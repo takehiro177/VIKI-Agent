@@ -268,6 +268,141 @@ describe("MemoryPanel actions in an ordinary vault", () => {
     );
   });
 
+  // The server saves the replacement first, then retires the old record, and refuses a second
+  // replacement with `already_corrected`. So a refusal leaves the dialog open with the typed
+  // text, and only that answer (or an answer that is not a server refusal) closes it.
+  it.each(["vault_locked", "workspace_changed", "invalid_transition", "target_busy"])(
+    "a correction refused as %s keeps the dialog and the typed text, and reloads the list",
+    async (code) => {
+      const memories = vi.fn(async () => listing([item()]));
+      const patchMemory = vi.fn(async () => {
+        throw new KnowledgeError(code);
+      });
+      mount(fakeApi({ memories, patchMemory }));
+      await screen.findByText(STATE_EXPLANATION.candidate);
+      click("Correct");
+      type("New content", "edited claim text");
+      click("Apply");
+      await waitFor(() => expect(memories).toHaveBeenCalledTimes(2));
+      expect(patchMemory).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe(
+        "edited claim text",
+      );
+      expect(screen.getByRole("alert").textContent).toMatch(/\S/);
+    },
+  );
+
+  it("a correction that fails with something other than a refusal closes the dialog", async () => {
+    const memories = vi.fn(async () => listing([item()]));
+    const patchMemory = vi.fn(async () => {
+      throw new Error("connection dropped");
+    });
+    mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.candidate);
+    click("Correct");
+    click("Apply");
+    await waitFor(() => expect(memories).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Couldn't complete the action");
+  });
+
+  it("a correction on an old revision of a record that is now retired keeps the dialog, the text and the changed-record words", async () => {
+    const NEW_ID = "00000000-0000-4000-8000-0000000000bb";
+    const memories = vi
+      .fn()
+      .mockResolvedValueOnce(listing([item({ state: "active", fields: { status: "approved" } })]))
+      .mockResolvedValue(
+        listing([
+          item({ state: "retired", fields: { status: "retired", retired_by: NEW_ID } }),
+          item({
+            state: "active",
+            ref: "memory/b.md",
+            fields: { id: NEW_ID, status: "approved", supersedes: ID },
+          }),
+        ]),
+      );
+    const patchMemory = vi.fn(async () => {
+      throw new KnowledgeError("stale_revision");
+    });
+    mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.active);
+    click("Correct");
+    type("New content", "edited claim text");
+    click("Apply");
+    expect(await screen.findByText(/This memory has changed/)).toBeTruthy();
+    await waitFor(() => expect(memories).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe(
+      "edited claim text",
+    );
+    expect(screen.queryByText(/Approve or retire that correction/)).toBeNull();
+  });
+
+  it("a correction refused as already saved that this device does not show says to approve or retire it", async () => {
+    const memories = vi.fn(async () =>
+      listing([item({ state: "active", fields: { status: "approved" } })]),
+    );
+    const patchMemory = vi.fn(async () => {
+      throw new KnowledgeError("already_corrected");
+    });
+    mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.active);
+    click("Correct");
+    click("Apply");
+    expect(
+      await screen.findByText(
+        "This memory already has a saved correction. Approve or retire that correction first.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finish correction" })).toBeNull();
+    expect(screen.queryByText(/Use Finish correction/)).toBeNull();
+  });
+
+  it("a correction refused as already saved points to Finish correction", async () => {
+    const NEW_ID = "00000000-0000-4000-8000-0000000000bb";
+    const memories = vi
+      .fn()
+      .mockResolvedValueOnce(listing([item({ state: "active", fields: { status: "approved" } })]))
+      .mockResolvedValue(
+        listing([
+          item({ state: "pending", superseded_by: NEW_ID, fields: { status: "approved" } }),
+        ]),
+      );
+    const patchMemory = vi.fn(async () => {
+      throw new KnowledgeError("already_corrected");
+    });
+    mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.active);
+    click("Correct");
+    click("Apply");
+    expect(
+      await screen.findByText(
+        "This memory already has a saved correction. Use Finish correction to complete it.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Finish correction" })).toBeTruthy();
+  });
+
+  it("a correction refused before any save keeps the dialog and the typed text", async () => {
+    const memories = vi.fn(async () => listing([item()]));
+    const patchMemory = vi.fn(async () => {
+      throw new KnowledgeError("invalid_input");
+    });
+    mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.candidate);
+    click("Correct");
+    type("New content", "edited claim text");
+    click("Apply");
+    expect(await screen.findByText("The memory's content isn't valid.")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe(
+      "edited claim text",
+    );
+  });
+
   it("no narrow action for a vault-scoped record", async () => {
     mount(fakeApi());
     await screen.findByText(STATE_EXPLANATION.candidate);

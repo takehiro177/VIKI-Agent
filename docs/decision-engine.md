@@ -659,8 +659,10 @@ The **What leaves this computer** row shows a sample for each sharing level. Eve
   **Titles and short excerpts (up to 200 characters)** (the default) or
   **Titles and sections (up to 2,000 characters)**.
 - **Never send:** add a folder ending in `/` or a tag starting with `#` (one written inline counts
-  too). VIKI leaves anything under such a folder or tag out before anything is sent. It also tells
-  you from how many of today's requests it held something back.
+  too). VIKI checks the whole inbox note, even beyond the excerpt. In a tasks file, one such
+  tag holds back every task in that file. A tag in a project overview also holds back its goal
+  and the offer to plan it. VIKI leaves excluded items out of the request and tells you how
+  many of today's requests it held something back from.
 - **See the last state sent:** select it to read the exact text, in **Context & loadout**'s
   **Decision** tab.
 

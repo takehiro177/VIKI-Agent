@@ -58,6 +58,7 @@ class _Run:
 
     check_id: str
     worktree_id: str | None
+    workspace_id: str
     done: asyncio.Event = field(default_factory=asyncio.Event)  # set once it leaves the live set
     buffer: OutputBuffer = field(default_factory=OutputBuffer)
     # Guards the flags below, and keeps a kill_tree from racing the supervisor's release.
@@ -133,7 +134,7 @@ class CheckRunner:
         if worktree_id is not None and self._roots.blocked(worktree_id):
             raise CodeRunError("worktree_not_ready")
         run_id = str(uuid.uuid4())
-        run = self._live[run_id] = _Run(check_id, worktree_id)
+        run = self._live[run_id] = _Run(check_id, worktree_id, check["workspace_id"])
         try:
             row, shell, started = await asyncio.to_thread(
                 self._launch, run_id, check, worktree_id, command
@@ -355,6 +356,11 @@ class CheckRunner:
     def in_worktree(self, worktree_id: str) -> bool:
         """Whether a live or reserved run uses the worktree (the removal's `in_use`)."""
         return any(run.worktree_id == worktree_id for run in self._live.values())
+
+    def in_workspace(self, workspace_id: str) -> bool:
+        """Whether a live or reserved run belongs to the project, in its main folder or any of
+        its worktrees: the removal guard's `WorkspaceService.add_live_check` asks it."""
+        return any(run.workspace_id == workspace_id for run in self._live.values())
 
     async def recover(self) -> int:
         """End every run a previous launch left `running` as `interrupted`; the count."""

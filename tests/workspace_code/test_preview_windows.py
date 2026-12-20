@@ -221,6 +221,18 @@ async def test_close_owner_kills_only_that_owners_windows(
     assert windows.count == 1
 
 
+async def test_has_owner_is_true_only_while_that_owners_window_is_open(
+    windows: PreviewWindows, spawn: Spawner
+) -> None:
+    closed = asyncio.Event()
+    assert not windows.has_owner("p1")
+    await _open(windows, owner="p1", closed=closed)
+    assert windows.has_owner("p1") and not windows.has_owner("p2")
+    windows.close_owner("p1")
+    await asyncio.wait_for(closed.wait(), HANG_GUARD_S)
+    assert not windows.has_owner("p1")
+
+
 async def test_close_all_kills_waits_closes_the_proxy_and_sweeps(
     windows: PreviewWindows, spawn: Spawner
 ) -> None:

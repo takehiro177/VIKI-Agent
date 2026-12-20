@@ -45,6 +45,10 @@ export interface VaultOverviewProps {
   listingPartial?: boolean;
   bookmarks?: readonly VaultBookmark[];
   inboxCount: number;
+  /** Changes after a note operation, so the inbox section reads the captures again. */
+  inboxRefresh?: number;
+  /** Removes a bookmark; the row of a note that is gone offers it. */
+  onRemoveBookmark?: (ref: string) => void;
   onOpen: (ref: string, kind: "recent" | "map", origin: HTMLElement) => void;
   onOpenCard?: (ref: string, kind: NoteCardKind, origin: HTMLElement) => void;
   onTag?: (tag: string) => void;
@@ -132,6 +136,7 @@ function InboxSection({
   captures,
   workspaceId,
   inboxCount,
+  inboxRefresh,
   today,
   onBrowse,
   onTriage,
@@ -139,6 +144,7 @@ function InboxSection({
   captures: CapturesApi | undefined;
   workspaceId: string;
   inboxCount: number;
+  inboxRefresh: number | undefined;
   today: Date;
   onBrowse: (folder: string) => void;
   onTriage: (() => void) | undefined;
@@ -150,6 +156,8 @@ function InboxSection({
 
   useEffect(() => {
     if (!captures) return;
+    // A new refresh key reads the captures again after a note operation.
+    void inboxRefresh;
     let active = true;
     setPhase("loading");
     const controller = new AbortController();
@@ -169,7 +177,7 @@ function InboxSection({
       active = false;
       controller.abort();
     };
-  }, [captures, workspaceId]);
+  }, [captures, workspaceId, inboxRefresh]);
 
   const newest = useMemo(
     () =>
@@ -467,6 +475,7 @@ function BookmarksSection({
   listingPartial,
   overviewRows,
   onOpenCard,
+  onRemoveBookmark,
 }: {
   bookmarks: readonly VaultBookmark[];
   listingByRef: ReadonlyMap<string, VaultEntry>;
@@ -474,6 +483,7 @@ function BookmarksSection({
   listingPartial: boolean;
   overviewRows: readonly OverviewNote[];
   onOpenCard: (ref: string, kind: NoteCardKind, origin: HTMLElement) => void;
+  onRemoveBookmark: ((ref: string) => void) | undefined;
 }) {
   const newest = bookmarks
     .filter((item) => Number.isFinite(Date.parse(item.created_at)))
@@ -499,6 +509,16 @@ function BookmarksSection({
                   <p className="vo-meta">
                     {listingPartial ? t("vault.bookmark.partial") : t("vault.bookmark.missing")}
                   </p>
+                  {onRemoveBookmark ? (
+                    <button
+                      type="button"
+                      className="btn txt sm"
+                      aria-label={`${t("vault.reader.remove_bookmark")} ${item.ref}`}
+                      onClick={() => onRemoveBookmark(item.ref)}
+                    >
+                      {t("vault.reader.remove_bookmark")}
+                    </button>
+                  ) : null}
                 </li>
               );
             }
@@ -596,6 +616,8 @@ export function VaultOverview({
   listingPartial = false,
   bookmarks = [],
   inboxCount,
+  inboxRefresh,
+  onRemoveBookmark,
   onOpen,
   onOpenCard,
   onTag,
@@ -693,6 +715,7 @@ export function VaultOverview({
             captures={captures}
             workspaceId={workspaceId}
             inboxCount={inboxCount}
+            inboxRefresh={inboxRefresh}
             today={today}
             onBrowse={onBrowse}
             onTriage={onTriage}
@@ -710,6 +733,7 @@ export function VaultOverview({
             listingPartial={listingPartial}
             overviewRows={shownOverview.notes}
             onOpenCard={openCard}
+            onRemoveBookmark={onRemoveBookmark}
           />
           <GrowthSection growth={growth} partial={shownOverview.partial} />
           <TopicsSection

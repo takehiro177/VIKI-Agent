@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from viki_agent import osfs
 from viki_agent.domain import CanonicalRoot, RootIdentity, Workspace
 from viki_agent.vaults import vault_mutation as native
 from viki_agent.vaults.vault_mutation import (
@@ -208,6 +209,25 @@ async def test_a_code_root_keeps_the_two_mib_cap_for_an_image_name(tmp_path: Pat
             )
     assert caught.value.code == "invalid_content"
     assert list(tmp_path.iterdir()) == []
+
+
+async def test_a_code_save_past_the_plain_path_limit_refuses_before_its_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With Windows' plain-path limit in force, a code file the editor could never open again
+    is refused `path_too_long`; one unit shorter is written."""
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+    root, publication = _code_root(tmp_path), VaultPublication()
+    base = osfs.path_units(root.path) + 1
+    too_long, fits = "x" * (260 - base) + ".py", "x" * (259 - base - 3) + ".py"
+    async with MutationCoordinator().lease(root, (too_long, fits)) as lease:
+        with pytest.raises(MutationError) as caught:
+            publication.stage(lease, root, too_long, publication.reserve(), b"x = 1\n")
+        assert caught.value.code == "path_too_long"
+        assert list(tmp_path.iterdir()) == []
+        staged = publication.stage(lease, root, fits, publication.reserve(), b"x = 1\n")
+        assert publication.publish_create(lease, staged).ref == fits
+    assert [path.name for path in tmp_path.iterdir()] == [fits]
 
 
 async def test_a_code_root_answers_no_attachment_hash(tmp_path: Path) -> None:

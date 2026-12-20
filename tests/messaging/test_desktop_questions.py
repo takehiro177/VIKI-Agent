@@ -447,7 +447,7 @@ async def test_runner_refusal_on_an_own_question_still_disarms(
     nonce = await rig.nonce(driver, question=True)
 
     async def refuse(_value: ChoiceInput) -> Any:
-        raise ApprovalError("already_decided")
+        raise ApprovalError("invalid_choice")
 
     monkeypatch.setattr(rig.approvals, "decide", refuse)
     rig.post(f"!viki answer {nonce} Synthetic Other")

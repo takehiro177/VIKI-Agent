@@ -389,24 +389,62 @@ describe("the main button", () => {
 });
 
 describe("Clean up and Remove from list", () => {
+  const dialog = () => screen.getByRole("alertdialog");
+  const inDialog = (name: string) =>
+    fireEvent.click(within(dialog()).getByRole("button", { name }));
+  /** Clean up asks first; this presses it and answers Clean up. */
+  const cleanUp = () => {
+    click("Clean up");
+    inDialog("Clean up");
+  };
+
+  test("Clean up asks first, naming the worktree, its branch and the ignored files", async () => {
+    const { done } = setup({ row: rowOf(facts({ merged: true })) });
+    await settle();
+    click("Clean up");
+    expect(done).not.toHaveBeenCalled();
+    expect(dialog().getAttribute("aria-label")).toBe("Clean up fix-login?");
+    expect(dialog().textContent).toContain(
+      "This deletes the worktree's folder, including git-ignored files such as .env and build output. When its work is proven merged, its local branch viki/fix-login is deleted too; otherwise its work is archived and the branch stays.",
+    );
+    expect(document.activeElement).toBe(within(dialog()).getByRole("button", { name: "Cancel" }));
+    inDialog("Cancel");
+    await settle();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(done).not.toHaveBeenCalled();
+  });
+
   test("Clean up calls done and says what became of the tree", async () => {
     const onFinished = vi.fn();
     const { done } = setup({ row: rowOf(facts({ merged: true })), onFinished });
     await settle();
-    click("Clean up");
+    cleanUp();
     await settle();
     expect(done).toHaveBeenCalledWith(T);
-    expect(screen.getByText("The worktree is removed.")).toBeTruthy();
+    expect(screen.getByText("The worktree and its ignored files are removed.")).toBeTruthy();
     expect(onFinished).toHaveBeenCalledWith(decision());
   });
 
-  test("an archived answer says its work is archived and its branch is kept", async () => {
+  test("an archived answer says its work is archived, its branch is kept and ignored files went", async () => {
     const { done } = setup({ row: rowOf(facts({ merged: true })) });
     done.mockResolvedValueOnce(decision({ action: "archive", reason: "not_merged" }));
     await settle();
-    click("Clean up");
+    cleanUp();
     await settle();
-    expect(screen.getByText("Its work is archived and its branch is kept.")).toBeTruthy();
+    expect(
+      screen.getByText("Its work is archived and its branch is kept. Ignored files were deleted."),
+    ).toBeTruthy();
+  });
+
+  test("a protected folder inside the tree keeps it, in words that say how to go on", async () => {
+    const { done } = setup({ row: rowOf(facts({ merged: true })) });
+    done.mockResolvedValueOnce(decision({ action: "keep", reason: "protected_inside" }));
+    await settle();
+    cleanUp();
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Kept the worktree: a protected folder, such as a vault, is inside it. Move that folder out of the worktree, then try again.",
+    );
   });
 
   test("Remove from list on a missing folder calls done too", async () => {
@@ -422,7 +460,7 @@ describe("Clean up and Remove from list", () => {
     const { done } = setup({ row: rowOf(facts({ merged: true })), onFinished });
     done.mockResolvedValueOnce(decision({ action: "keep", reason: "pr_open" }));
     await settle();
-    click("Clean up");
+    cleanUp();
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("Its pull request is still open.");
     expect(onFinished).not.toHaveBeenCalled();
@@ -432,7 +470,7 @@ describe("Clean up and Remove from list", () => {
     const { done } = setup({ row: rowOf(facts({ merged: true })) });
     done.mockRejectedValueOnce(new RootsApiError("worktree_in_use"));
     await settle();
-    click("Clean up");
+    cleanUp();
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("A session, check or preview is using it.");
   });
@@ -441,7 +479,7 @@ describe("Clean up and Remove from list", () => {
     const { done } = setup({ row: rowOf(facts({ merged: true })) });
     done.mockRejectedValueOnce(new RootsApiError("unavailable"));
     await settle();
-    click("Clean up");
+    cleanUp();
     await settle();
     expect(screen.getByRole("alert").textContent).toMatch(/could not/i);
     expect((screen.getByRole("button", { name: "Clean up" }) as HTMLButtonElement).disabled).toBe(
@@ -454,7 +492,7 @@ describe("Clean up and Remove from list", () => {
     const { done } = setup({ row: rowOf(facts({ merged: true })) });
     done.mockImplementationOnce(() => new Promise<DecisionJson>((r) => (resolve = r)));
     await settle();
-    click("Clean up");
+    cleanUp();
     const busy = screen.getByRole("button", { name: "Cleaning up…" }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
     fireEvent.click(busy);
@@ -1435,6 +1473,24 @@ describe("pull request actions", () => {
       expect(props.onPrChanged).toHaveBeenCalledWith(W);
     });
 
+    test("a merge whose worktree is kept for a protected folder says the worktree stays once", async () => {
+      const { merge } = setup({ row: rowOf(prFactsOf(prPull())) }, SYNCED);
+      merge.mockResolvedValueOnce({
+        outcome: "merged",
+        number: 41,
+        cleanup: decision({ action: "keep", reason: "protected_inside" }),
+      } as never);
+      await settle();
+      click("Merge #41");
+      inDialog("Merge #41");
+      await settle();
+      expect(
+        statusText(
+          "Merged PR #41. The worktree stays: A protected folder, such as a vault, is inside it. Move that folder out of the worktree, then try again.",
+        ),
+      ).toBeTruthy();
+    });
+
     test("a merge with no cleanup answer points to Clean up", async () => {
       const { merge } = merging();
       merge.mockResolvedValueOnce({ outcome: "merged", number: 41, cleanup: null } as never);
@@ -1778,6 +1834,37 @@ describe("pull request actions", () => {
       expect(alertText()).toBe("That did not work. Try again.");
     });
 
+    const FOLDER = "This folder changed. Reopen the project and try again.";
+    const GIT = "Git could not do this. Try again later.";
+    const MAY = "GitHub may have finished it. Refresh to see whether it went through.";
+    const SETTINGS = en["worktrees.refusal.git_settings_changed"];
+    const BRANCH =
+      "VIKI Agent can't use this branch name. Rename the branch with Git, then try again.";
+    const NOT_REPO =
+      "This folder is not the top folder of a Git repository. Add the repository's top folder as a project, then try again.";
+    test.each([
+      ["root_unavailable", FOLDER],
+      ["unknown_workspace", FOLDER],
+      ["vault_locked", FOLDER],
+      ["git_settings_changed", SETTINGS],
+      ["git_failed", GIT],
+      ["git_unavailable", GIT],
+      ["not_repository", NOT_REPO],
+      ["unsupported_branch", BRANCH],
+      ["gh_invalid_output", MAY],
+      ["merge_unconfirmed", MAY],
+    ])(
+      "%s on a pull request write has its own words, not the generic line",
+      async (code, words) => {
+        const { ready } = setup({ row: rowOf(prFactsOf(prPull({ draft: true }))) }, SYNCED);
+        ready.mockRejectedValueOnce(new PrActionsApiError(code));
+        await settle();
+        click("Mark ready for review");
+        await settle();
+        expect(alertText()).toBe(words);
+      },
+    );
+
     const MAYBE = "GitHub may have finished it. Refresh to see whether it went through.";
     test.each([
       ["gh_failed", new PrActionsApiError("gh_failed")],
@@ -2108,5 +2195,39 @@ describe("pull request actions", () => {
     click("Push 2 commits");
     await settle();
     expect(props.onPrChanged).toHaveBeenCalledWith(W);
+  });
+});
+
+describe("leaving the page while a write runs", () => {
+  test("a Merge that finishes after the page is gone does not call onFinished", async () => {
+    const onFinished = vi.fn();
+    const { merge, unmount } = setup({ row: rowOf(prFactsOf(prPull())), onFinished }, SYNCED);
+    let resolve: (value: unknown) => void = () => {};
+    merge.mockReturnValueOnce(new Promise((r) => (resolve = r)) as never);
+    await settle();
+    click("Merge #41");
+    inDialog("Merge #41");
+    await settle();
+    unmount();
+    await act(async () => {
+      resolve({ outcome: "merged", number: 41, cleanup: decision() });
+    });
+    expect(onFinished).not.toHaveBeenCalled();
+  });
+
+  test("a Clean up that finishes after the page is gone does not call onFinished", async () => {
+    const onFinished = vi.fn();
+    const { done, unmount } = setup({ row: rowOf(facts({ merged: true })), onFinished });
+    let resolve: (value: DecisionJson) => void = () => {};
+    done.mockReturnValueOnce(new Promise<DecisionJson>((r) => (resolve = r)));
+    await settle();
+    click("Clean up");
+    inDialog("Clean up");
+    await settle();
+    unmount();
+    await act(async () => {
+      resolve(decision());
+    });
+    expect(onFinished).not.toHaveBeenCalled();
   });
 });

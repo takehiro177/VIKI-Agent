@@ -176,10 +176,72 @@ def test_the_child_env_turns_off_the_current_directory_search(
         raise OSError("recorded")
 
     monkeypatch.setattr(winproc.subprocess, "Popen", fake_popen)
-    given = {_NO_CWD_SEARCH: "", "Path": r"C:\bin", "VIKI_E03": "x"}
+    given = {_NO_CWD_SEARCH: "", "Path": r"C:\bin;.", "VIKI_E03": "x"}
     with pytest.raises(OSError, match="recorded"):
         winproc.start_shell("echo a", cwd=tmp_path, env=given)
-    assert seen == {"Path": r"C:\bin", "VIKI_E03": "x", "NoDefaultCurrentDirectoryInExePath": "1"}
+    # PATH keeps its absolute entries under one name.
+    assert seen == {"PATH": r"C:\bin", "VIKI_E03": "x", "NoDefaultCurrentDirectoryInExePath": "1"}
+
+
+def _env_with_path(prefix: str) -> dict[str, str]:
+    env = {k: v for k, v in _owner_env().items() if k.upper() != "PATH"}
+    env["PATH"] = prefix + os.pathsep + str(winproc.system_dir())
+    return env
+
+
+@windows_only
+@pytest.mark.parametrize("entry", [".", r"node_modules\.bin", r".\tools"])
+def test_a_relative_path_entry_cannot_answer_for_a_bare_name(tmp_path: Path, entry: str) -> None:
+    project = tmp_path / "project"
+    folder = project / entry
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "hostname.bat").write_text("@echo PLANTED\n", encoding="ascii")
+    run = winproc.start_shell("hostname", cwd=project, env=_env_with_path(entry))
+    try:
+        assert [line.lower() for line in _lines(run)] == [socket.gethostname().lower()]
+    finally:
+        run.release()
+
+
+@windows_only
+def test_absolute_path_keeps_only_entries_with_a_drive_or_server() -> None:
+    value = os.pathsep.join(
+        [
+            ".",
+            r"node_modules\.bin",
+            r' "C:\Program Files\nodejs" ',
+            r"\tools",
+            r"C:relative",
+            "",
+            r"C:\bin",
+            r"\\server\share\bin",
+            r"C:\bin",
+        ]
+    )
+    assert winproc.absolute_path(value) == os.pathsep.join(
+        [r"C:\Program Files\nodejs", r"C:\bin", r"\\server\share\bin", r"C:\bin"]
+    )
+    for empty in (None, "", r".;tools"):
+        assert winproc.absolute_path(empty) == str(winproc.system_dir())
+
+
+@windows_only
+def test_a_quoted_path_entry_that_holds_a_semicolon_stays_one_entry(tmp_path: Path) -> None:
+    """cmd.exe reads a quoted run of PATH as one entry, its `;` included: the rebuilt PATH keeps
+    it as one entry, quoted again, so a check still finds the program cmd.exe would find."""
+    folder = tmp_path / "tools;x"
+    folder.mkdir()
+    (folder / "viki_quoted_tool.bat").write_text("@echo FOUND\r\n", encoding="ascii")
+    value = f'"{folder}"{os.pathsep}{winproc.system_dir()}'
+    assert winproc.absolute_path(value) == value
+    mixed = r'C:\a;" C:\b;c ";x;"C:\d";"\\server\share;s";"rel;ative"'
+    assert winproc.absolute_path(mixed) == r'C:\a;"C:\b;c";C:\d;"\\server\share;s"'
+    env = {k: v for k, v in _owner_env().items() if k.upper() != "PATH"} | {"PATH": value}
+    run = winproc.start_shell("viki_quoted_tool", cwd=tmp_path, env=env)
+    try:
+        assert _lines(run) == ["FOUND"]
+    finally:
+        run.release()
 
 
 @windows_only

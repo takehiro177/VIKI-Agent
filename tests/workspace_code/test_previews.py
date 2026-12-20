@@ -49,6 +49,7 @@ def windows(monkeypatch: pytest.MonkeyPatch) -> None:
 class FakeWindows:
     opened: list[dict[str, Any]] = field(default_factory=list)
     closed: list[str] = field(default_factory=list)
+    held: set[str] = field(default_factory=set)  # the owners with a window that is still open
 
     async def open(
         self,
@@ -59,9 +60,14 @@ class FakeWindows:
         on_closed: Callable[[], None] | None = None,
     ) -> None:
         self.opened.append({"url": url, "allow": allow, "owner": owner})
+        self.held.add(owner)
 
     def close_owner(self, owner: str) -> None:
         self.closed.append(owner)
+        self.held.discard(owner)
+
+    def has_owner(self, owner: str) -> bool:
+        return owner in self.held
 
 
 @dataclass
@@ -614,6 +620,115 @@ async def test_in_worktree_follows_a_live_preview(tmp_path: Path) -> None:
     await service.stop(preview.preview_id)
     await _ended(service, preview.preview_id)
     assert not service.in_worktree(WORKTREE)
+
+
+@pytest.mark.usefixtures("windows")
+async def test_in_workspace_follows_a_live_preview_of_the_project(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.worktree()
+    service = rig.service(start=rig.fake(), listeners=_none)
+    assert not service.in_workspace(rig.workspace_id)
+    preview = await service.start(rig.workspace_id, WORKTREE, PING, 5000)  # in a worktree of it
+    assert service.in_workspace(rig.workspace_id) and not service.in_workspace(UNKNOWN)
+    await service.stop(preview.preview_id)
+    await _ended(service, preview.preview_id)
+    assert not service.in_workspace(rig.workspace_id)
+
+
+@pytest.mark.usefixtures("windows")
+async def test_an_open_window_closes_when_a_foreign_program_takes_its_port(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    table: set[int] = set()
+    service = rig.service(start=rig.fake(), listeners=lambda _p: frozenset(table))
+    preview = await service.start(rig.workspace_id, None, PING, 5000)
+    wrapper = rig.starts[0]  # the wrapper stays alive while its dev server dies
+    table.add(20)
+    wrapper.job.members.add(20)
+    await service.open(preview.preview_id)
+    table.discard(20)
+    wrapper.job.members.discard(20)
+    table.add(99)  # another program binds the port
+    try:
+        view = await _view(service, rig, preview.preview_id)
+        assert view.state == "port_taken"
+        assert rig.windows.closed == [preview.preview_id]
+    finally:
+        await service.close()
+
+
+@pytest.mark.usefixtures("windows")
+async def test_a_watcher_closes_an_open_window_without_anyone_listing_previews(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert previews.WINDOW_WATCH_S == 2.0
+    monkeypatch.setattr(previews, "WINDOW_WATCH_S", 0.05)
+    rig = _rig(tmp_path)
+    table: set[int] = set()
+    service = rig.service(start=rig.fake(), listeners=lambda _p: frozenset(table))
+    preview = await service.start(rig.workspace_id, None, PING, 5000)
+    wrapper = rig.starts[0]
+    table.add(20)
+    wrapper.job.members.add(20)
+    await service.open(preview.preview_id)
+    table.discard(20)
+    wrapper.job.members.discard(20)
+    table.add(99)
+    try:
+        async with asyncio.timeout(3):
+            while preview.preview_id not in rig.windows.closed:
+                await asyncio.sleep(0.02)
+        await asyncio.sleep(0.2)
+        assert rig.windows.closed == [preview.preview_id]  # closed once; the watcher then ends
+    finally:
+        await service.close()
+    assert not service._watchers
+
+
+@pytest.mark.usefixtures("windows")
+async def test_a_watcher_leaves_a_window_open_while_its_port_is_the_previews(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(previews, "WINDOW_WATCH_S", 0.05)
+    rig = _rig(tmp_path)
+    service = rig.service(start=rig.fake(), listeners=_none)
+    preview = await service.start(rig.workspace_id, None, PING, 5000)
+    rig.starts[0].job.members.add(20)
+    service._listeners = lambda _p: frozenset({20})
+    await service.open(preview.preview_id)
+    await asyncio.sleep(0.3)
+    assert rig.windows.closed == [] and rig.windows.held == {preview.preview_id}
+    await service.close()
+    assert not service._watchers
+
+
+@pytest.mark.usefixtures("windows")
+async def test_a_dev_servers_reload_keeps_its_window_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(previews, "WINDOW_WATCH_S", 0.02)
+    rig = _rig(tmp_path)
+    table: set[int] = set()
+    service = rig.service(start=rig.fake(), listeners=lambda _p: frozenset(table))
+    preview = await service.start(rig.workspace_id, None, PING, 5000)
+    job = rig.starts[0].job
+    table.add(20)
+    job.members.add(20)
+    await service.open(preview.preview_id)
+    try:
+        table.discard(20)  # the dev server restarts: the port has no listener for a while
+        job.members.discard(20)
+        await asyncio.sleep(0.2)
+        assert (await _view(service, rig, preview.preview_id)).state == "starting"
+        table.add(21)  # the restarted server, still in the preview's Job
+        job.members.add(21)
+        await asyncio.sleep(0.2)
+        view = await _view(service, rig, preview.preview_id)
+        assert view.state == "listening"
+        assert rig.windows.closed == [] and rig.windows.held == {preview.preview_id}
+    finally:
+        await service.close()
 
 
 @pytest.mark.usefixtures("windows")

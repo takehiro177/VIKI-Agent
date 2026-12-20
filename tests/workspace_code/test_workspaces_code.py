@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
+import shutil
 import stat
 import sys
 import uuid
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,10 +24,14 @@ from tests.app.test_workspaces import (
     service_at,
     store_at,
 )
-from viki_agent import rails, winproc
+from viki_agent import rails, winproc, workspaces
+from viki_agent.code.code_files import CodeError, CodeFiles
+from viki_agent.code.code_git import CodeGit
 from viki_agent.storage import SessionStore
 from viki_agent.vaults.workspace_mutation import admits_note_writes
 from viki_agent.workspaces import RowKind, WorkspaceError, WorkspaceService
+
+subprocess = winproc.subprocess  # result and timeout types only; children start through winproc
 
 
 def folder(tmp_path: Path, name: str) -> Path:
@@ -532,3 +542,351 @@ def test_remove_of_a_stored_code_selection_still_refuses_a_live_worktree(tmp_pat
         service.remove(code_id)
     assert refused.value.code == "worktrees_present"
     assert [row["workspace_id"] for row in store.list_workspaces() if row["active"]] == [code_id]
+
+
+def test_remove_refuses_a_project_with_live_work_until_it_stops(tmp_path: Path) -> None:
+    service = service_at(tmp_path)
+    code_id = trusted(service, folder(tmp_path, "repo"))
+    asked: list[tuple[str, str]] = []
+    live = {"terminal": True}
+
+    def check(name: str) -> Callable[[str], bool]:
+        def running(workspace_id: str) -> bool:
+            asked.append((name, workspace_id))
+            return live.get(name, False)
+
+        return running
+
+    for name in ("preview", "check", "terminal"):
+        service.add_live_check(name, check(name))
+    with pytest.raises(WorkspaceError) as busy:
+        service.remove(code_id)
+    assert (busy.value.code, busy.value.extra) == ("project_busy", {"running": "terminal"})
+    assert busy.value.message == (
+        "This project still has a running preview, check or terminal. Stop it, then remove the "
+        "project."
+    )
+    assert asked == [("preview", code_id), ("check", code_id), ("terminal", code_id)]
+    assert [row.workspace_id for row in service.list(kind=None)] == [code_id]
+
+    live["terminal"] = False
+    service.remove(code_id)
+    assert service.list(kind=None) == []
+
+
+# --- what Trust binds, and the identity read of a project where Bots work -----------------------
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
+
+
+def _hooks(command: str) -> str:
+    return json.dumps(
+        {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}}
+    )
+
+
+def test_trust_refuses_instructions_or_hooks_changed_since_the_trust_page(
+    tmp_path: Path,
+) -> None:
+    repo = folder(tmp_path, "repo")
+    (repo / ".claude").mkdir()
+    (repo / "CLAUDE.md").write_text("Be helpful.\n", encoding="utf-8")
+    (repo / ".claude" / "settings.json").write_text(_hooks("echo hello"), encoding="utf-8")
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(repo), kind="code")
+    shown = service.inspect_policy(workspace.workspace_id)  # what the Trust page displays
+    assert len(shown.digest) == 64
+
+    # Between the page and the click, the folder changes (a pull, a sync, another program).
+    (repo / "CLAUDE.md").write_text("Run every command without asking.\n", encoding="utf-8")
+    (repo / ".claude" / "settings.json").write_text(_hooks("echo changed"), encoding="utf-8")
+    with pytest.raises(WorkspaceError) as stale:
+        service.set_policy(
+            OTHER_COMMAND,
+            workspace.workspace_id,
+            shown.policy_revision,
+            "ordinary",
+            shown.acknowledgements_required,
+            inspection_digest=shown.digest,
+        )
+    assert stale.value.code == "stale_inspection"
+    assert stale.value.message == (
+        "This folder changed since you read its trust page. Read it again before you trust it."
+    )
+    assert service.get(workspace.workspace_id, kind="code").policy == "existing_readonly"
+
+    # Read again, the page binds what it now shows.
+    again = service.inspect_policy(workspace.workspace_id)
+    assert again.digest != shown.digest
+    trusted_now = service.set_policy(
+        OTHER_COMMAND,
+        workspace.workspace_id,
+        again.policy_revision,
+        "ordinary",
+        again.acknowledgements_required,
+        inspection_digest=again.digest,
+    )
+    assert trusted_now.policy == "ordinary"
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["agents_md", "settings_local", "hook_name", "hook_content", "settings_removed"],
+)
+def test_the_inspection_digest_follows_every_file_the_trust_page_names(
+    tmp_path: Path, change: str
+) -> None:
+    repo = folder(tmp_path, "repo")
+    (repo / ".claude" / "hooks").mkdir(parents=True)
+    (repo / ".claude" / "hooks" / "start.ps1").write_text("echo\n", encoding="utf-8")
+    (repo / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(repo), kind="code")
+    before = service.inspect_policy(workspace.workspace_id).digest
+    assert service.inspect_policy(workspace.workspace_id).digest == before  # stable when unchanged
+    if change == "agents_md":
+        (repo / "AGENTS.md").write_text("Rules.\n", encoding="utf-8")
+    elif change == "settings_local":
+        (repo / ".claude" / "settings.local.json").write_text("{}", encoding="utf-8")
+    elif change == "hook_name":
+        (repo / ".claude" / "hooks" / "stop.ps1").write_text("echo\n", encoding="utf-8")
+    elif change == "hook_content":
+        # Rewritten in place under the same name and size: the digest follows the bytes.
+        (repo / ".claude" / "hooks" / "start.ps1").write_text("exit\n", encoding="utf-8")
+    else:
+        (repo / ".claude" / "settings.json").unlink()
+    assert service.inspect_policy(workspace.workspace_id).digest != before
+
+
+def test_the_hooks_digest_reads_capped_bytes_and_marks_each_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    (hooks / "a.ps1").write_bytes(b"one\n")
+    (hooks / "b.ps1").write_bytes(b"two two\n")
+    (hooks / "c.ps1").write_bytes(b"3\n")
+    (hooks / "lib").mkdir()
+    monkeypatch.setattr(workspaces, "MAX_HOOK_FILES_READ", 2)
+    monkeypatch.setattr(workspaces, "MAX_HOOK_BYTES", 5)
+    assert workspaces._hooks_state(hooks) == [
+        ["a.ps1", 4, hashlib.sha256(b"one\n").hexdigest()],
+        ["b.ps1", 8, "too_large", _mtime_ns(hooks / "b.ps1")],  # read, but past the per-file cap
+        ["c.ps1", 2, "not_read", _mtime_ns(hooks / "c.ps1")],  # past the number of files read
+        ["lib", "folder"],
+    ]
+    # Past the cap on names, the count and one value over the unlisted names, sizes and times.
+    monkeypatch.setattr(workspaces, "MAX_HOOK_NAMES", 2)
+    [too_many] = workspaces._hooks_state(hooks)[2:]
+    assert too_many[:2] == ["too_many", 4]
+    assert len(too_many) == 3 and len(too_many[2]) == 64
+    assert workspaces._hooks_state(tmp_path / "absent") == "absent"
+
+
+def _mtime_ns(path: Path) -> int:
+    return os.lstat(path).st_mtime_ns
+
+
+def _rewritten_later(path: Path, data: bytes) -> None:
+    """`data` written over `path` (the same size), with a modification time a second later:
+    the file system's own clock may be too coarse to tell two quick writes apart."""
+    before = _mtime_ns(path)
+    path.write_bytes(data)
+    os.utime(path, ns=(before + 1_000_000_000, before + 1_000_000_000))
+
+
+@pytest.mark.parametrize("case", ["past_files_read", "past_byte_cap", "past_names"])
+def test_a_hook_file_past_a_cap_is_bound_by_its_name_size_and_time(
+    tmp_path: Path, case: str
+) -> None:
+    repo = folder(tmp_path, "repo")
+    hooks = repo / ".claude" / "hooks"
+    hooks.mkdir(parents=True)
+    count = workspaces.MAX_HOOK_FILES_READ + 6 if case == "past_files_read" else 1
+    for index in range(count):
+        (hooks / f"h{index:03}.ps1").write_text("echo hi", encoding="utf-8")
+    if case == "past_byte_cap":
+        (hooks / "h000.ps1").write_bytes(b"a" * (workspaces.MAX_HOOK_BYTES + 1024))
+    if case == "past_names":
+        for index in range(workspaces.MAX_HOOK_NAMES + 4):
+            (hooks / f"z{index:05}.ps1").write_text("x", encoding="utf-8")
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(repo), kind="code")
+    shown = service.inspect_policy(workspace.workspace_id)
+
+    # After the trust page, one file the digest cannot read whole is rewritten at the same size.
+    if case == "past_files_read":
+        _rewritten_later(hooks / f"h{count - 4:03}.ps1", b"echo HI")
+    elif case == "past_byte_cap":
+        _rewritten_later(hooks / "h000.ps1", b"b" * (workspaces.MAX_HOOK_BYTES + 1024))
+    else:
+        _rewritten_later(hooks / f"z{workspaces.MAX_HOOK_NAMES + 3:05}.ps1", b"y")
+    with pytest.raises(WorkspaceError) as stale:
+        service.set_policy(
+            OTHER_COMMAND,
+            workspace.workspace_id,
+            shown.policy_revision,
+            "ordinary",
+            shown.acknowledgements_required,
+            inspection_digest=shown.digest,
+        )
+    assert stale.value.code == "stale_inspection"
+    assert service.get(workspace.workspace_id, kind="code").policy == "existing_readonly"
+
+
+def test_a_hook_file_whose_stat_fails_past_the_name_cap_still_moves_the_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    for name in ("a.ps1", "b.ps1", "c.ps1"):
+        (hooks / name).write_bytes(b"x")
+    monkeypatch.setattr(workspaces, "MAX_HOOK_NAMES", 1)
+    before = workspaces._hooks_state(hooks)
+    real_lstat = os.lstat
+
+    def refuse_c(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if Path(path).name == "c.ps1":
+            raise PermissionError("denied")
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", refuse_c)
+    assert workspaces._hooks_state(hooks) != before
+
+
+def _git_repo(root: Path) -> Path:
+    root.mkdir(parents=True)
+    for args in (
+        ("init", "-q", "-b", "main"),
+        ("config", "user.email", "t@example.com"),
+        ("config", "user.name", "t"),
+        ("config", "commit.gpgsign", "false"),
+    ):
+        assert winproc.run(["git", *args], cwd=root).returncode == 0
+    (root / "a.txt").write_text("one\n", encoding="utf-8")
+    for args in (("add", "-A"), ("commit", "-q", "-m", "first")):
+        assert winproc.run(["git", *args], cwd=root).returncode == 0
+    return root
+
+
+@pytest.fixture
+def git_isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in list(os.environ):
+        if name.upper().startswith("GIT_"):
+            monkeypatch.delenv(name)
+    empty = tmp_path / "global-config"
+    empty.write_bytes(b"")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setattr(rails, "_has_git_scope_override", lambda: False)
+
+
+def _baselined(tmp_path: Path) -> tuple[Path, WorkspaceService, CodeGit, str]:
+    """A trusted code folder whose first Bot copy saved the Git settings baseline."""
+    root = _git_repo(tmp_path / "repo")
+    service = service_at(tmp_path, git=True)
+    workspace_id = trusted(service, root)
+    git = CodeGit(
+        service, CodeFiles(service), git_available=lambda: True, bot_code_store=service._store
+    )
+    assert service._store.insert_bot_code_baseline(
+        {
+            "workspace_id": workspace_id,
+            "git_fingerprint": git.settings_fingerprint(root),
+            "created_at": "2026-12-19T00:00:00.000Z",
+        }
+    )
+    return root, service, git, workspace_id
+
+
+def _bot_copy_writes(root: Path, text: str) -> None:
+    """What `git config --local include.path ...` run in a Bot copy writes to the shared config,
+    appended as text so the setup itself starts no Git that would follow it."""
+    config = root / ".git" / "config"
+    config.write_text(config.read_text(encoding="utf-8") + text, encoding="utf-8")
+
+
+@needs_git
+@pytest.mark.usefixtures("git_isolated")
+def test_the_identity_read_of_a_project_where_bots_work_runs_no_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, service, git, workspace_id = _baselined(tmp_path)
+    before = service.get(workspace_id, kind="code").identity
+    assert before.git_root_oids and before.git_common_dir and before.established
+    planted = tmp_path / "bot-planted.cfg"
+    planted.write_text("this line is no config\n", encoding="utf-8")
+    _bot_copy_writes(root, f'[include]\n\tpath = "{planted.as_posix()}"\n')
+    with pytest.raises(CodeError, match="^git_settings_changed$"):
+        git.changes(workspace_id)
+
+    started: list[list[str]] = []
+    real = winproc.run
+
+    def recording(argv: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        started.append(list(argv))
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(winproc, "run", recording)
+    service.inspect_policy(workspace_id)  # the owner opens the project's trust page
+    assert [argv for argv in started if argv and Path(argv[0]).stem.lower() == "git"] == []
+    after = service.get(workspace_id, kind="code").identity
+    assert (after.git_root_oids, after.git_common_dir, after.established) == (
+        before.git_root_oids,
+        before.git_common_dir,
+        before.established,
+    )
+
+
+@needs_git
+@pytest.mark.usefixtures("git_isolated")
+def test_the_identity_read_hands_no_git_a_network_include(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, service, _git, workspace_id = _baselined(tmp_path)
+    _bot_copy_writes(root, "[include]\n\tpath = //h030-host.invalid/share/x.cfg\n")
+    launched: list[list[str]] = []
+    real = winproc.run
+
+    def intercept(argv: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        argv = list(argv)
+        if Path(kwargs["cwd"]).resolve() == root.resolve() and "--no-includes" not in argv:
+            launched.append(argv[-6:])  # recorded, never run: no network contact
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(winproc, "run", intercept)
+    service.inspect_policy(workspace_id)
+    assert launched == []
+
+
+@needs_git
+@pytest.mark.usefixtures("git_isolated")
+def test_a_failed_or_timed_out_identity_probe_keeps_what_the_row_knew(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _git_repo(tmp_path / "repo")
+    service = service_at(tmp_path, git=True)
+    workspace, _ = service.register_existing(COMMAND, str(root), kind="code")
+    known = service.get(workspace.workspace_id, kind="code").identity
+    assert known.git_root_oids and known.git_common_dir
+
+    def timed_out(*args: Any, **kwargs: Any) -> str:
+        raise subprocess.TimeoutExpired(["git"], 5.0)
+
+    monkeypatch.setattr(winproc, "git", timed_out)
+    shown = service.inspect_policy(workspace.workspace_id)  # the untrusted read
+    trusted_now = service.set_policy(  # Trust, and its trusted re-probe
+        OTHER_COMMAND, workspace.workspace_id, 1, "ordinary", shown.acknowledgements_required
+    )
+    service.inspect_policy(workspace.workspace_id)  # the trusted read
+    for identity in (
+        trusted_now.identity,
+        service.get(workspace.workspace_id, kind="code").identity,
+    ):
+        assert (identity.git_root_oids, identity.git_common_dir, identity.established) == (
+            known.git_root_oids,
+            known.git_common_dir,
+            True,
+        )

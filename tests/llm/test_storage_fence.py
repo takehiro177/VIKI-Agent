@@ -13,6 +13,7 @@ from tests.persistence.test_storage import (
     _after_step_49,
     _after_steps_50_to_55,
     _downgrade_bot_code,
+    _upgrade_stopping_at,
 )
 from tests.persistence.test_storage_bot_memory import version_36
 from tests.persistence.test_storage_schema_proposals import _every_row
@@ -45,10 +46,14 @@ def test_pre_connection_reader_refuses_new_route_semantics_before_sqlite(
     assert state.database_path.read_bytes() == before
 
 
-def test_upgrade_from_36_keeps_all_rows_and_a_verified_backup(tmp_path: Path) -> None:
+def test_upgrade_from_36_keeps_all_rows_and_a_verified_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = version_36(tmp_path)
     with contextlib.closing(sqlite3.connect(path)) as sql:
         before = _every_row(sql)
+    # A first run stopped at 37 leaves a v37 backup: the store as step 36 made it.
+    _upgrade_stopping_at(tmp_path, monkeypatch, 37)
     migrated = AppState(tmp_path / "state.json", Prefs())
     assert storage.SCHEMA_VERSION == 55
     with migrated.store._connection() as sql:

@@ -46,7 +46,8 @@ export interface RecoveryEntry {
 }
 export interface StuckOperation {
   operation_id: string;
-  kind: OperationKind;
+  /** "unreadable" is a record the server could not read: no paths, only Discard record. */
+  kind: OperationKind | "unreadable";
   state: string;
   paths: string[];
 }
@@ -268,7 +269,7 @@ export function createVaultOpsApi(token: string, fetchImpl: typeof fetch = fetch
           return (
             !!item &&
             uuid(item.operation_id) &&
-            oneOf(KINDS, item.kind) &&
+            (oneOf(KINDS, item.kind) || item.kind === "unreadable") &&
             text(item.state) &&
             textList(item.paths, 8)
           );

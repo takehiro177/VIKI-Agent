@@ -171,6 +171,11 @@ default in **Settings › Chat › Claude Code permissions** or leave it to Clau
 A profile chat keeps its profile's mode. When Claude Code runs agents, select their
 count in the header to see their runs in the VIKI panel.
 
+When Claude Code asks for permission, the card shows the command options, web address,
+skill arguments or workflow script. VIKI Agent refuses a request if its card text exceeds
+16,000 characters. This can happen with an MCP call with a 20 KB body, a long Workflow
+script or a long WebFetch prompt. Ask Claude Code to split the request.
+
 ### Choose Codex permissions
 
 Set the default for new ordinary chats in **Settings › Chat › Codex permissions**. This applies
@@ -861,7 +866,8 @@ can supply the comparison when the command is unavailable. If neither source is 
 the review says so and continues. The check does not apply changes or mark them reviewed.
 
 If interrupted starter setup cannot resume because its files or setup details changed, choose
-**Cancel** and start a new setup.
+**Cancel**. VIKI Agent removes only files it wrote that you haven't changed. Anything else
+stays in the folder. Choose **Open existing** to open it or pick another folder for a new setup.
 
 **Other vaults** lists every vault you have registered besides the active one. It also lists
 **Chat only**, unless that is already active. Each row's **Use this vault** switches to it.
@@ -924,7 +930,10 @@ The note text and the path for a new note are read-only while the app creates, s
 the note.
 
 - **Creating:** review the path and content before creating.
-- **Saving:** if the note changed elsewhere first, saving stops and your draft stays.
+- **Saving:** if the note changed elsewhere first, saving stops and your draft stays. When the
+  editor can read the changed note, it shows the version on disk beside your draft. Choose
+  **Use this version** or **Keep my draft**. Remove any invisible control characters the
+  editor flags before saving.
 - **Archive:** moves a note under `archive/`. Use Move to put it back.
 - **Delete:** creates a recovery item when capacity permits. You can restore that deleted note for
   30 days while the item is available.
@@ -984,8 +993,8 @@ Select a project's name, then **Settings**. It holds:
   change, it waits for your **Apply**. **Remove from list…** also drops it.
 - **Claude account:** new chats in this project run on the account chosen here, unless the chat or
   its Bot chooses another.
-- **Remove from list…** asks you to confirm and
-  leaves nothing on disk changed.
+- **Remove from list…** asks you to confirm and leaves the files on disk unchanged.
+  Stop any running preview, check or terminal in the project first.
 
 > [!WARNING]
 > Trust a project only if you are willing to run its project commands with your account's rights.
@@ -1113,6 +1122,10 @@ On a worktree's page the main button follows its state:
 - **Pull** when the branch's remote copy is ahead, **Sync** when it is both ahead and behind (pull,
   then push), and **Push {n} commits** ("Push 1 commit") when only your side is ahead.
 
+In **Review**, **Push {branch} to {remote}** names the destination. If Git's
+`branch.<name>.pushRemote` or `remote.pushDefault` sends pushes to a different remote
+from the one the branch fetches from, push from a terminal. VIKI Agent can't push that branch.
+
 **⋯ More** also has **Update from base** at any time, and **Abort merge…** while a merge is stopped.
 Abort asks first ("This stops the merge and returns the worktree to how it was before. Nothing from
 the base is kept."), and it covers merges only; a rebase, cherry-pick or revert is finished in a chat
@@ -1199,9 +1212,13 @@ the first project's worktree only. Up to 8 projects at once: the one you chose a
 
 #### Clean up and Remove from list
 
-**Clean up** on a merged worktree removes it with its local branch; when the proof does not hold at
-that moment, it archives the worktree for 30 days with its branch kept. The page says "The
-worktree is removed." or "Its work is archived and its branch is kept." **Remove from list** on a
+On the worktree page, **Clean up** asks you to confirm and says that ignored files go with
+the worktree.
+If the work is still proven merged, it removes the worktree and its local branch. Otherwise it
+archives the work for 30 days and keeps the branch. The page says "The worktree and its ignored
+files are removed." or "Its work is archived and its branch is kept. Ignored files were deleted."
+
+**Remove from list** on a
 missing worktree drops the record of a folder that is gone at once, keeps its branch and deletes
 any scratch folder. The cleanup sweep drops such a record by itself only once the worktree has
 been idle for 24 hours since its record last changed (72 hours for one you named), and it keeps
@@ -1209,7 +1226,10 @@ the scratch folder. On a project whose folder
 is gone, use **Remove from list…** on its **Settings** tab. **Remove worktree…** deletes the worktree's
 folder, including ignored files such as build output, and keeps the branch and its commits; it
 refuses when files are changed or new, when a chat runs there, or while a closing chat or another
-program has the folder open.
+program has the folder open. It also keeps the worktree when files are hidden from Git with
+assume-unchanged or skip-worktree, when a merge or rebase is in progress, when it has per-worktree
+refs, when commits exist only on a detached HEAD, or when a folder from an earlier removal is
+still beside it.
 
 #### In a chat and on Kanban
 
@@ -1355,6 +1375,8 @@ and every 6 hours.
 - **Archived for 30 days, its branch kept:** any other worktree: one with uncommitted changes, or
   a clean one whose work is not proven merged ("Its commits aren't proven merged; its branch
   stays."), pushed or not. The sweep never deletes the branch of an archived worktree.
+  If another copy of VIKI Agent made the archive using a separate data folder, this copy
+  keeps it for 90 days.
 - **The worktree's branch:** deleted with a proven-merged worktree even when a remote has a branch
   of that name, since the merge is on the base branch. It is never deleted while another worktree
   has it checked out, and VIKI Agent never deletes a branch on a remote.
@@ -1549,21 +1571,13 @@ project list` shows them.
     to you. **Auto** lets Codex review them. Workers don't inherit **Full access**.
     [Worker safeguards](security.md#worker-chats) differ by agent.
   - Open **Decision › Running chats** to open or stop a worker. **Stop all** ends them all.
-- **Upgrade:** the first start with this version moves the database to schema 49 and leaves a
-  backup beside it, `app.sqlite3.v48-backup-<id>.sqlite3`. An older VIKI Agent refuses the
-  upgraded database; going back means restoring the backup, which loses what changed since. It
-  also drops every worker's record, so after going back don't reopen worker chats: they would
-  start as ordinary chats, with a `viki-agent` key.
-- **Upgrade, lesson scores:** the first start with this version moves the database to schema 50
-  and leaves a backup beside it, `app.sqlite3.v49-backup-<id>.sqlite3`. An older VIKI Agent
-  refuses the upgraded database; going back means restoring the backup, which loses what changed
-  since.
-- **Upgrade, actions:** the first start with this version moves the database to schema 51 and
-  leaves a backup beside it, `app.sqlite3.v50-backup-<id>.sqlite3`. An older VIKI Agent refuses the
-  upgraded database; going back means restoring the backup, which loses what changed since.
-- **Upgrade, saved actions:** the first start with this version moves the database to schema 55
-  and leaves a backup beside it, `app.sqlite3.v54-backup-<id>.sqlite3`. An older VIKI Agent refuses
-  the upgraded database; going back means restoring the backup, which loses what changed since.
+- An upgrade leaves one [backup](troubleshooting.md#read-only-recovery-window) at the database
+  version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
+  actions and 55 added saved actions. An older VIKI Agent refuses a newer database. Restoring
+  the backup loses changes made since the upgrade.
+- Going back to a version before schema 49 also drops every worker's record. Don't reopen worker
+  chats there. They would start as ordinary chats with a `viki-agent` key.
+
 ### Bot worktrees in the Worktrees tab
 
 When VIKI archives a Bot worktree, it appears under **Archived worktrees**. After you select **Restore**, the restored

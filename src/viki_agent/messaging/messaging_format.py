@@ -164,7 +164,12 @@ def render(provider: Provider, formatted: str) -> tuple[str, ...]:
     limit = 4000 if provider == "slack" else 2000
     prefix = "```json\n" if formatted.startswith("```json\n") else "```text\n"
     source = formatted.removesuffix(_SHORTENED)
-    if not source.startswith(prefix) or not source.endswith("\n```"):
+    literal = (
+        source.startswith(prefix)
+        and source.endswith("\n```")
+        and not any(char in source[len(prefix) : -4] for char in "`@<>&")
+    )
+    if not literal:
         events = _chat_events(formatted, provider)
         parts = _split_chat(events, provider, limit)
         if len(parts) == 1:
@@ -173,8 +178,6 @@ def render(provider: Provider, formatted: str) -> tuple[str, ...]:
         parts = _split_chat(events, provider, budget)
         return tuple(f"Part {index} of {len(parts)}\n{part}" for index, part in enumerate(parts, 1))
     body = source[len(prefix) : -4]
-    if any(char in body for char in "`@<>&"):
-        raise ValueError("messaging_render_invalid")
     if source != formatted:
         body += _SHORTENED
     complete = prefix + body + "\n```"

@@ -135,6 +135,13 @@ function backslashesBefore(text: string, index: number): number {
   return count;
 }
 
+// An alias that reads as an address (`https://…`, `mailto:…`, `www.…`) would show one place and
+// open another, so a note link shows the note's name instead.
+function looksLikeAddress(label: string): boolean {
+  const text = label.trim();
+  return /^[a-z][a-z0-9+.-]*:/i.test(text) || /^www\./i.test(text);
+}
+
 /** Rewrites each `[[name(#heading)?(|alias)?]]` into a markdown link the Markdown component
  * turns into a button (when `linkable` says the target resolves) or the alias/name alone
  * otherwise, escaped for safe plain-text rendering. Leaves untouched: an embed (`[[` preceded by
@@ -173,8 +180,9 @@ export function linkWikilinks(text: string, linkable: (target: string) => boolea
       const alias = match[2];
       const label = (alias ?? name).trim();
       const target = wikiTarget(name);
+      const linkLabel = alias !== undefined && looksLikeAddress(alias) ? target : label;
       result += linkable(target)
-        ? `[${escapeLinkLabel(label)}](${NOTE_LINK_PREFIX}${encodeTarget(target)})`
+        ? `[${escapeLinkLabel(linkLabel)}](${NOTE_LINK_PREFIX}${encodeTarget(target)})`
         : escapePlainLabel(label);
     }
     lastIndex = matchEnd;

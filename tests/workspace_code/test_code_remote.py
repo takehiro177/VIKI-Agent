@@ -98,6 +98,72 @@ def test_select_remote_configured_but_missing_is_unsupported(tmp_path: Path) -> 
 
 
 @needs_git
+@pytest.mark.parametrize("setting", ["remote.pushDefault", "branch.main.pushRemote"])
+def test_select_remote_refuses_a_branch_that_pushes_to_another_remote(
+    tmp_path: Path, setting: str
+) -> None:
+    """Git pushes `main` to its `pushRemote`, else `pushDefault`, whatever it fetches from: the
+    remote shown is where Push sends, so a branch that pushes elsewhere is unsupported."""
+    root, origin, git = _committed(tmp_path)
+    _git(root, "push", "-q", "-u", "origin", "main")  # the usual: main tracks origin/main
+    fork = _bare(tmp_path / "fork")
+    _git(root, "remote", "add", "fork", str(fork))
+    _git(root, "config", setting, "fork")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "two")
+    _git(root, "push", "-q")  # where Git itself pushes the branch
+    head = _head(root)
+    assert _git(fork, "rev-parse", "main").strip() == head
+    assert _git(origin, "rev-parse", "main").strip() != head
+
+    assert select_remote(git, root, "main") == (None, "unsupported")
+
+
+@needs_git
+def test_select_remote_refuses_a_push_default_that_differs_from_the_branch_remote(
+    tmp_path: Path,
+) -> None:
+    root, _, git = _committed(tmp_path)
+    other = _bare(tmp_path / "o")
+    fork = _bare(tmp_path / "fork")
+    _git(root, "remote", "add", "upstream", str(other))
+    _git(root, "remote", "add", "fork", str(fork))
+    _git(root, "config", "branch.main.remote", "upstream")
+    _git(root, "config", "remote.pushDefault", "fork")
+    assert select_remote(git, root, "main") == (None, "unsupported")
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"remote.pushDefault": "origin"},
+        {"branch.main.pushRemote": "origin"},
+        # `pushRemote` outranks `pushDefault`: Git pushes to origin.
+        {"branch.main.pushRemote": "origin", "remote.pushDefault": "fork"},
+    ],
+)
+def test_select_remote_accepts_a_push_remote_that_is_the_fetch_remote(
+    tmp_path: Path, settings: dict[str, str]
+) -> None:
+    root, bare, git = _committed(tmp_path)
+    _git(root, "remote", "add", "fork", str(_bare(tmp_path / "fork")))
+    for key, value in settings.items():
+        _git(root, "config", key, value)
+    assert select_remote(git, root, "main") == (Remote("origin", str(bare)), "ready")
+
+
+@needs_git
+@pytest.mark.parametrize("setting", ["remote.pushDefault", "branch.main.pushRemote"])
+@pytest.mark.parametrize("value", ["", "-x", "https://example.test/o/r.git"])
+def test_select_remote_refuses_a_push_remote_that_is_not_a_remote_name(
+    tmp_path: Path, setting: str, value: str
+) -> None:
+    root, _, git = _committed(tmp_path)
+    _git(root, "config", setting, value)
+    assert select_remote(git, root, "main") == (None, "unsupported")
+
+
+@needs_git
 @pytest.mark.parametrize(
     "name", [".", "https://example.test/o/r.git", f"git{AT}example.test:o/r", "-x"]
 )

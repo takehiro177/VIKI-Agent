@@ -33,14 +33,23 @@ retained backups.</li>
 <li>Inspect the reported cause.</li>
 </ol>
 <p>An older build may not open data upgraded by a newer one.</p>
-<ul class="label-list">
-<li><strong class="label-term">Rolling back</strong><div class="label-body">if you need to roll back, return to the matching build or a complete cold
-backup. Changes made after that backup will be absent.</div></li>
-<li><strong class="label-term">Upgrade backups</strong><div class="label-body">each upgrade step also leaves a verified copy of the database as it was,
-<code>app.sqlite3.v&lt;N&gt;-backup-&lt;id&gt;.sqlite3</code>, in the app-data folder. See
-<a href="security.html#sharing-diagnostics-and-backups">Sharing diagnostics and backups</a> for restoring
-one.</div></li>
+<ul>
+<li><strong>Rolling back:</strong> if you need to roll back, return to the matching build or a complete cold
+backup. Changes made after that backup will be absent.</li>
+<li>Each upgrade leaves one verified copy of the database in the app-data folder.
+In <code>app.sqlite3.v&lt;N&gt;-backup-&lt;id&gt;.sqlite3</code>, <code>&lt;N&gt;</code> is the version the upgrade started from.
+VIKI Agent keeps these copies, including the copies earlier versions made at each step.
+Once the app works, you can delete the ones you no longer need.</li>
+<li>If a crash or forced shutdown interrupts an upgrade, VIKI Agent rolls back the unfinished
+change on its next start and finishes the upgrade. It keeps the state at the interruption
+in <code>app.sqlite3.hot-journal-&lt;id&gt;.sqlite3</code> and its <code>-journal</code> file for recovery help.
+You can delete both once the app works. Do not use either file to replace the database.</li>
 </ul>
+<p>Before you <a href="security.html#sharing-diagnostics-and-backups">restore a backup</a> in place of
+<code>app.sqlite3</code>, close VIKI Agent and move any <code>app.sqlite3-journal</code> file out of that folder.
+If VIKI Agent then says the store needs recovery and <code>app.sqlite3-journal</code> is still beside
+the database, close VIKI Agent, move that file out of the folder and start again. Your
+restored copy is unchanged.</p>
 <h3 id="updating-a-source-checkout">Updating a source checkout</h3>
 <p>Closing the last window alone can leave a turn running. Before updating a source checkout:</p>
 <ol>

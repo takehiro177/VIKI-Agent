@@ -213,7 +213,7 @@ _SAVE_RENAMES = {
 _SAVE_STATUS = {
     code: status
     for status, codes in {
-        400: "invalid_path invalid_query invalid_body invalid_content disconnected",
+        400: "invalid_path invalid_query invalid_body invalid_content disconnected path_too_long",
         403: "forbidden_origin private_path",
         404: "unknown_workspace",
         408: "intake_timeout",
@@ -234,6 +234,9 @@ _SAVE_MESSAGES = {
     "invalid_body": "Check what you're saving.",
     "invalid_content": "This content can't be saved.",
     "disconnected": "The connection was interrupted. Try again.",
+    "path_too_long": (
+        "This path is too long for Windows to open. Use a shorter file name or folder."
+    ),
     "forbidden_origin": "This window can't save that.",
     "private_path": _NOT_SAVABLE,
     "unsafe_target": _NOT_SAVABLE,

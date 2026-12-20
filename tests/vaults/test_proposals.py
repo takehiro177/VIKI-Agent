@@ -457,6 +457,63 @@ def test_the_states_are_re_derived_from_the_note_on_every_call(harness: Harness)
     assert unknown["state"] == "unknown" and unknown["attention"] is False
 
 
+@pytest.mark.parametrize(
+    "written",
+    [SECRET[:-1], SECRET + "\n", SECRET.replace("\n", "\r\n"), SECRET[:-1].replace("\n", "\r\n")],
+    ids=["one_line_break_less", "one_line_break_more", "crlf", "crlf_one_line_break_less"],
+)
+def test_a_note_written_from_the_handoff_reads_applied(harness: Harness, written: str) -> None:
+    """The note holds the proposed text with one final line break more or less, or CRLF ends."""
+    item = harness.create()
+    harness.service.handoff(cast(str, item["id"]))
+
+    harness.note("notes/a.md", written)
+
+    assert harness.service.detail(cast(str, item["id"]))["state"] == "applied"
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        SECRET.replace("take a", "take  a"),
+        SECRET.replace("\n", " \n"),
+        SECRET.replace("take a", "take\ta"),
+        SECRET.replace("\n", "\r"),
+        SECRET + "\r",
+    ],
+    ids=[
+        "extra_inner_space",
+        "trailing_spaces",
+        "tab",
+        "lone_carriage_returns",
+        "final_carriage_return",
+    ],
+)
+def test_a_note_that_differs_by_more_than_line_endings_reads_stale(
+    harness: Harness, written: str
+) -> None:
+    """Only line endings and one final line break may differ from the proposed text: a space
+    added inside or at the end of a line, a tab or a lone carriage return is another text."""
+    item = harness.create()
+    harness.service.handoff(cast(str, item["id"]))
+
+    harness.note("notes/a.md", written)
+
+    assert harness.service.detail(cast(str, item["id"]))["state"] == "stale"
+
+
+def test_a_note_still_at_its_base_or_further_off_does_not_read_applied(harness: Harness) -> None:
+    """The base check comes first: a proposal that only drops the final line break of its base
+    is open while the note is the base. Two line breaks more is another text."""
+    item = harness.create(text=BASE_TEXT[:-1])
+    proposal_id = cast(str, item["id"])
+    assert harness.service.detail(proposal_id)["state"] == "open"
+
+    other = harness.create("notes/b.md")
+    harness.note("notes/b.md", SECRET + "\n\n")
+    assert harness.service.detail(cast(str, other["id"]))["state"] == "stale"
+
+
 def test_a_handoff_refuses_every_state_it_may_not_record(harness: Harness) -> None:
     item = harness.create()
     proposal_id = cast(str, item["id"])

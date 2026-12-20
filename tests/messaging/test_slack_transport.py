@@ -466,7 +466,7 @@ async def test_cancelled_ack_does_not_yield(api: Any) -> None:
     await iterator.aclose()
 
 
-async def test_ack_deadline_and_dedup_cap_stop(api: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_ack_deadline_stops(api: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(api, "ACK_DEADLINE_S", 0.01)
     rig = Rig(api, [HELLO])
     iterator, pending = await rig.live()
@@ -476,14 +476,50 @@ async def test_ack_deadline_and_dedup_cap_stop(api: Any, monkeypatch: pytest.Mon
         await asyncio.wait_for(pending, 0.05)
     assert rig.socket.closed
     await iterator.aclose()
-    monkeypatch.setattr(api, "_DEDUP_LIMIT", 1)
+
+
+def test_dedup_window_drops_the_oldest_key_and_never_raises(
+    api: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api, "_DEDUP_LIMIT", 2)
+    seen: dict[str, None] = {}
+    assert api._remember(seen, "a") and api._remember(seen, "b")
+    assert not api._remember(seen, "a")
+    assert api._remember(seen, "c") and list(seen) == ["b", "c"]
+    assert api._remember(seen, "a") and list(seen) == ["c", "a"]
+
+
+async def test_repeated_envelope_is_dropped_inside_the_window_and_read_after_it(
+    api: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One envelope keeps three keys, so a limit of three holds exactly one envelope.
+    monkeypatch.setattr(api, "_DEDUP_LIMIT", 3)
     rig = Rig(api, [HELLO])
     iterator, pending = await rig.live()
-    rig.socket.put(envelope())
-    with pytest.raises(api.SlackTransportError):
-        await asyncio.wait_for(pending, 0.05)
-    assert len(rig.socket.sent) == 1 and rig.socket.closed
-    await iterator.aclose()
+    for number in (1, 1, 2, 1):
+        rig.socket.put(envelope(number))
+    try:
+        first = await asyncio.wait_for(pending, 5)
+        second = await asyncio.wait_for(anext(iterator), 5)
+        third = await asyncio.wait_for(anext(iterator), 5)
+        assert [post.id[-6:] for post in (first, second, third)] == ["000001", "000002", "000001"]
+        assert not rig.socket.closed
+    finally:
+        await iterator.aclose()
+
+
+@pytest.mark.parametrize("strangers", [100, 2048])
+async def test_other_members_messages_do_not_end_the_owner_stream(api: Any, strangers: int) -> None:
+    rig = Rig(api, [HELLO])
+    iterator, pending = await rig.live()
+    for number in range(1, strangers + 1):
+        rig.socket.put(envelope(number, user="U99999999", channel="D99999999"))
+    rig.socket.put(envelope(strangers + 1))
+    try:
+        post = await asyncio.wait_for(pending, 5)
+        assert post.id.endswith(f"{strangers + 1:06d}")
+    finally:
+        await iterator.aclose()
 
 
 async def test_quiet_logger_does_not_emit_ticket(

@@ -101,9 +101,9 @@ When it can't be made, the row says why and offers **Retry** and **Dismiss**:
 A name or branch with characters outside those rules is refused with the rule's words.
 
 ## Clean up and Remove from list
-**Clean up** on a merged worktree removes it with its local branch when its work is proven merged; otherwise it archives it for 30 days with its branch kept. The page then says **The worktree is removed.** or **Its work is archived and its branch is kept.** Restore an archived one from its project's **Worktrees** tab.
+**Clean up** on a merged worktree asks first. The card names the worktree and says that its folder goes, git-ignored files such as `.env` and build output included. It then removes it with its local branch when its work is proven merged; otherwise it archives it for 30 days with its branch kept. The page then says **The worktree and its ignored files are removed.** or **Its work is archived and its branch is kept. Ignored files were deleted.** Restore an archived one from its project's **Worktrees** tab.
 **Remove from list** on a missing worktree does the same for the record of a folder that is gone. On a project whose folder is gone, remove it from the project's **Settings** tab; nothing on disk changes.
-**Remove worktree…** in **⋯ More** deletes the worktree's folder, including ignored files such as build output; the branch and its commits stay. It refuses when files are changed or new (commit or discard them first), or when a chat runs there.
+**Remove worktree…** in **⋯ More** deletes the worktree's folder, including ignored files such as build output; the branch and its commits stay. It refuses when files are changed or new (commit or discard them first), or when a chat runs there. It also keeps the worktree, and says why, when files are hidden from Git with assume-unchanged or skip-worktree, when commits exist only on a detached HEAD, when Git state only this worktree has (such as a bisect) is present, when a merge, rebase, cherry-pick or revert is in progress, or when a protected folder such as a vault is inside it.
 
 ## Storage
 **Storage** in the Projects header opens the Storage panel: the work home's size against an optional budget (**Work home budget (GB)** in Settings), the free space, and a **Size** for each worktree. New worktrees are refused under 5 GB free.

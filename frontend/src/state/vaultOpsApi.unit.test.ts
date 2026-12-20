@@ -237,6 +237,22 @@ describe("vault operations API", () => {
     };
     const { api, fetcher } = apiWith(() => json({ entries: [entry], stuck: [stuck] }));
     await expect(api.recovery(ID)).resolves.toEqual({ entries: [entry], stuck: [stuck] });
+    // A row the server could not read is listed by id alone, as kind "unreadable".
+    const unreadable = {
+      operation_id: COMMAND,
+      kind: "unreadable",
+      state: "unreadable",
+      paths: [],
+    };
+    const { api: withUnreadable } = apiWith(() => json({ entries: [], stuck: [unreadable] }));
+    await expect(withUnreadable.recovery(ID)).resolves.toEqual({
+      entries: [],
+      stuck: [unreadable],
+    });
+    // "unreadable" is a stuck row's kind only: an operation request and a plan never take it.
+    await expect(
+      api.preview(ID, { ...request, kind: "unreadable" as never }),
+    ).rejects.toMatchObject({ code: "invalid_operation" });
     expect(sent(fetcher).route).toBe(`/api/v2/vaults/${ID}/recovery`);
     expect(sent(fetcher).init.method).toBe("GET");
     for (const body of [

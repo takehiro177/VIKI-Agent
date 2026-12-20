@@ -1212,3 +1212,229 @@ async def test_reconcile_leaves_a_diverged_row_and_blocks_an_unadmitted_one_alon
     ]
     assert "secret" not in caplog.text
     assert (env.vault / "m.md").read_bytes() == b"changed elsewhere"
+
+
+async def test_an_edit_by_another_writer_after_the_copy_is_a_conflict_not_a_blocked_vault(
+    tmp_path: Path,
+) -> None:
+    env = _env(tmp_path)
+    note = env.vault / "n.md"
+    note.write_bytes(b"seen")
+    (env.vault / "other.md").write_bytes(b"other")
+    # Obsidian (or a Bot) saves the note in place after the copy is kept, before the remove.
+    env.launch(_Faulty(before_remove=lambda: note.write_bytes(b"typed meanwhile")))
+
+    outcome = await env.apply("delete", ref="n.md", expected=_sha(b"seen"))
+
+    assert note.read_bytes() == b"typed meanwhile"  # nothing of ours changed
+    assert (outcome.status, outcome.reason, env.rows()) == ("conflict", "conflict", [])
+    # The copy the delete kept is dropped, and the vault takes writes again.
+    assert env.entries() == []
+    env.launch()
+    assert (await env.apply("delete", ref="other.md")).status == "done"
+
+
+async def test_an_edit_by_another_writer_before_a_move_is_a_conflict_not_a_blocked_vault(
+    tmp_path: Path,
+) -> None:
+    env = _env(tmp_path)
+    note = env.vault / "n.md"
+    note.write_bytes(b"seen")
+    env.launch(_Faulty(before_move=lambda: note.write_bytes(b"typed meanwhile")))
+
+    outcome = await env.apply("rename", ref="n.md", to="m.md", expected=_sha(b"seen"))
+
+    assert _tree(env.vault) == [("n.md", b"typed meanwhile")]  # nothing moved
+    assert (outcome.status, outcome.reason, env.rows()) == ("conflict", "conflict", [])
+    env.launch()
+    assert (await env.apply("rename", ref="n.md", to="m.md")).status == "done"
+
+
+async def test_a_conflict_from_a_move_that_did_happen_is_still_done(tmp_path: Path) -> None:
+    # The step's own state outranks the code: a rename that landed is `done`, not `conflict`.
+    def move_then_conflict() -> None:
+        raise MutationError("conflict")
+
+    env = _env(tmp_path, _Faulty(after_move=move_then_conflict))
+    (env.vault / "n.md").write_bytes(b"note")
+
+    outcome = await env.apply("rename", ref="n.md", to="m.md", expected=_sha(b"note"))
+
+    assert (outcome.status, outcome.reason) == ("done", None)
+    assert _tree(env.vault) == [("m.md", b"note")]
+    assert env.rows() == []
+
+
+@pytest.fixture
+def paths_stop_at_max(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The platform whose plain-path readers stop at MAX_PATH, on every operating system."""
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+
+
+@pytest.mark.parametrize("kind", ["rename", "move", "archive"])
+async def test_a_destination_past_max_path_is_refused_by_preview_and_apply(
+    tmp_path: Path, paths_stop_at_max: None, kind: str
+) -> None:
+    env = _env(tmp_path)
+    (env.vault / "n.md").write_bytes(b"my note")
+    # Each part passes the ref grammar, but the absolute path passes 259 characters.
+    to = ("archive/" if kind == "archive" else "") + "f" * 120 + "/" + "g" * 130 + ".md"
+    before = _tree(env.vault)
+
+    plan = await env.preview(kind, ref="n.md", to=to)
+    await _refused("path_too_long", env.apply(kind, ref="n.md", to=to))
+
+    assert (plan.refusal, plan.steps) == ("path_too_long", ())
+    assert _tree(env.vault) == before  # the note stayed at its old name, no folder was made
+    assert env.rows() == []
+    # A later move to a short name still works.
+    assert (await env.apply(kind, ref="n.md", to="archive/m.md")).status == "done"
+
+
+async def test_a_name_that_fits_but_whose_new_folder_does_not_is_refused_at_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = _env(tmp_path)
+    (env.vault / "n.md").write_bytes(b"my note")
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+    # The note's own path fits (the file limit); the folder to create passes the folder limit.
+    monkeypatch.setattr(osfs, "MAX_READABLE_FOLDER", osfs.path_units(env.vault / "d") - 1)
+
+    plan = await env.preview("move", ref="n.md", to="d/n.md")
+    await _refused("path_too_long", env.apply("move", ref="n.md", to="d/n.md"))
+
+    assert plan.refusal == "path_too_long"
+    assert _tree(env.vault) == [("n.md", b"my note")]  # no folder was made
+
+
+async def test_a_restore_is_judged_by_the_notes_own_path_not_its_hidden_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = _env(tmp_path)
+    (env.vault / "n.md").write_bytes(b"note")
+    await env.apply("delete", ref="n.md")
+    [entry] = env.entries()
+    # The note's own path fits; the longer stage name beside it would not.
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+    monkeypatch.setattr(osfs, "MAX_READABLE_FILE", osfs.path_units(env.vault / "n.md") + 5)
+
+    plan = await env.preview("restore", recovery_id=entry.recovery_id, to="n.md")
+    assert plan.refusal is None
+    assert (await env.apply("restore", recovery_id=entry.recovery_id, to="n.md")).status == "done"
+    assert _tree(env.vault) == [("n.md", b"note")]
+
+
+def _pad_folder(base: Path, units: int) -> str:
+    """A vault-relative folder whose absolute path is exactly `units` long."""
+    need = units - osfs.path_units(base) - 1
+    parts: list[str] = []
+    while need > 0:
+        take = min(need, 100)
+        if need - take == 1:
+            take -= 1
+        parts.append("d" * take)
+        need -= take + 1
+    assert osfs.path_units(base.joinpath(*parts)) == units
+    return "/".join(parts)
+
+
+@pytest.mark.skipif(not osfs.max_path_applies(), reason="needs long paths off")
+async def test_a_note_deleted_from_a_deep_folder_is_restored_to_its_own_place(
+    tmp_path: Path,
+) -> None:
+    env = _env(tmp_path)
+    folder = _pad_folder(env.vault, 230)
+    os.makedirs(env.vault.joinpath(*folder.split("/")))
+    ref = f"{folder}/meeting.md"
+    note = env.vault.joinpath(*ref.split("/"))
+    note.write_bytes(b"deep note")
+    assert osfs.readable_path(note)
+    assert (await env.apply("delete", ref=ref)).status == "done"
+    [entry] = env.entries()
+
+    plan = await env.preview("restore", recovery_id=entry.recovery_id, to=ref)
+    assert plan.refusal is None
+    assert (await env.apply("restore", recovery_id=entry.recovery_id, to=ref)).status == "done"
+
+    assert note.read_bytes() == b"deep note"
+    assert env.rows() == []
+
+
+_CORRUPT_STEPS = (
+    '[{"n":0,"action":"remove","ref":"a//n.md","to":null,"pre":null,"post":null,"preimage":null}]'
+)
+
+
+def _insert_corrupt(env: _Env, workspace_id: str, operation_id: str) -> None:
+    with env.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO vault_operations VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                operation_id,
+                workspace_id,
+                "1:2",
+                7,
+                "delete",
+                "a" * 64,
+                _CORRUPT_STEPS,
+                "recovery_required",
+                "2026-10-02T00:00:00.000Z",
+                "2026-10-02T00:00:00.000Z",
+            ),
+        )
+
+
+async def test_one_unreadable_row_holds_only_its_own_vault_and_can_be_forgotten(
+    tmp_path: Path,
+) -> None:
+    env = _env(tmp_path)
+    other = _root(tmp_path / "other")
+    env.roots[other.workspace_id] = other
+    (env.vault / "n.md").write_bytes(b"note")
+    (other.path / "o.md").write_bytes(b"theirs")
+    corrupt = str(uuid.uuid4())
+    _insert_corrupt(env, other.workspace_id, corrupt)
+
+    # This vault is not touched by the other's bad row.
+    assert (await env.apply("delete", ref="n.md")).status == "done"
+    assert await env.service.stuck(env.root.workspace_id) == []
+    # The vault that owns the row refuses writes and shows the row as unreadable.
+    with pytest.raises(PublicationError) as caught:
+        await asyncio.to_thread(env.service.require_writable, other.workspace_id)
+    assert caught.value.code == "vault_recovery_required"
+    await _refused("vault_recovery_required", env.apply("delete", ref="o.md", root=other))
+    assert await env.service.stuck(other.workspace_id) == [
+        StuckOperation(corrupt, "unreadable", "unreadable", ())
+    ]
+
+    assert await env.service.forget(corrupt) == ForgottenOperation(corrupt, (), False)
+
+    assert await env.service.stuck(other.workspace_id) == []
+    assert (await env.apply("delete", ref="o.md", root=other)).status == "done"
+    await _refused("unknown_operation", env.service.forget(corrupt))
+
+
+async def test_reconcile_decides_the_readable_rows_beside_an_unreadable_one(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    env = _env(tmp_path, _Faulty(after_move=_raise(_Crash())))
+    (env.vault / "n.md").write_bytes(b"note")
+    command = str(uuid.uuid4())
+    with pytest.raises(_Crash):
+        await env.apply("rename", ref="n.md", to="m.md", command_id=command)
+    corrupt = str(uuid.uuid4())
+    _insert_corrupt(env, str(uuid.uuid4()), corrupt)
+
+    env.launch()
+    with caplog.at_level(logging.WARNING, logger="viki_agent.vaults.vault_lifecycle"):
+        outcomes = await env.service.reconcile()
+
+    assert [(item.operation_id, item.status) for item in outcomes] == [(command, "done")]
+    assert [record.getMessage() for record in caplog.records] == [
+        f"vault operation {corrupt} unreadable"
+    ]
+    with env.store._connection() as connection:
+        left = [row[0] for row in connection.execute("SELECT operation_id FROM vault_operations")]
+    assert left == [
+        corrupt
+    ]  # the readable row is decided; the unreadable one waits to be forgotten

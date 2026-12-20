@@ -4,6 +4,8 @@ It wires the transport (frames), the SDK control glue (initialize, permissions, 
 and the mapper (frames → events), and adds what the protocol needs on top:
 
 - permission, plan and question cards, keyed by tool_use_id and answered through `respond()`;
+  a tool card shows the request's own arguments (`card_text`), and a request whose card cannot
+  show it whole is refused without one;
 - a layered stop: `interrupt` once the CLI is inside the turn (an earlier interrupt may be
   acknowledged without cancelling, so it waits and close keeps stdin open for it),
   then kill the tree — if the interrupt is not acknowledged, or if the CLI never enters the turn;
@@ -41,7 +43,7 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -77,6 +79,10 @@ from viki_agent.drivers.claude.mapper import (
     CARD_REST_LIMIT,
     Mapper,
     MapperOverflow,
+    _argument_text,
+    _arguments,
+    _vault_relative,
+    _workflow_description,
     tool_question,
     tool_row,
 )
@@ -199,6 +205,28 @@ MSG_STOP_KILLED = (
 )
 MSG_INTERNAL = "Part of the received data couldn't be processed."
 MSG_COMMAND_LIMIT = "This command is too long to review. Ask for a shorter command."
+MSG_REQUEST_LIMIT = (
+    "This request is too long to show in full on its approval card, so it was refused. "
+    "Ask for a shorter one."
+)
+# A permission card's text (`summary`), in characters: the card's scrolling box holds it. A request
+# whose text cannot be shown whole within it gets no card and is refused (MSG_REQUEST_LIMIT); a
+# content tool's `file_change` preview is cut here instead, since its target (the path) is whole.
+CARD_TEXT_LIMIT = 16_000
+MSG_REQUEST_DEPTH = (
+    "This request is nested too deeply to show in full on its approval card, so it was refused. "
+    "Ask for a flatter one."
+)
+# How many levels a card's arguments may nest and still be shown whole; a deeper (or cyclic)
+# request is refused (MSG_REQUEST_DEPTH).
+CARD_DEPTH_LIMIT = 32
+# A content tool's `file_change` preview, in bytes of the ASCII JSON the window receives (a
+# character outside ASCII costs six), so a full table of pending cards fits the session's budget.
+FILE_CHANGE_BYTES = 16 << 10
+ADDRESS_WARNING = (
+    "Check the address: a part before @ or a backslash can hide which site this goes to."
+)
+NO_ADDRESS = "(no address)"
 MSG_STOP_AT_DRAFT = (
     "Stopped: this routine runs unattended and stops before any step that needs the owner's "
     "confirmation. Do not take this step or work around it. Finish now with a draft of the work "
@@ -540,6 +568,230 @@ def _permission_json(tool: str, tool_input: dict[str, Any]) -> str | None:
         return encoded if len(encoded) <= MAX_PERMISSION_BYTES else None
     except ValueError, TypeError, RecursionError:
         return None
+
+
+class _CardTooLong(Exception):
+    """The request's card text cannot be shown whole: `_can_use_tool` refuses it, no card."""
+
+    message = MSG_REQUEST_LIMIT
+
+
+class _CardTooDeep(_CardTooLong):
+    """The request's arguments nest past CARD_DEPTH_LIMIT (or in a cycle)."""
+
+    message = MSG_REQUEST_DEPTH
+
+
+# Tools whose card names the target and carries the content in the `file_change` preview; the
+# keys those two show (any other key goes on the card's arguments line).
+CONTENT_KEYS: dict[str, tuple[str, ...]] = {
+    "Write": ("file_path", "content"),
+    "Edit": ("file_path", "old_string", "new_string", "replace_all"),
+    "MultiEdit": ("file_path", "edits"),
+    "NotebookEdit": ("notebook_path", "new_source", "cell_id", "cell_type", "edit_mode"),
+}
+# Tools whose card's first line is their permission row; the keys that row shows.
+ROW_KEYS: dict[str, tuple[str, ...]] = {
+    "Read": ("file_path",),
+    "Grep": ("pattern", "path"),
+    "Glob": ("pattern", "path"),
+    "WebSearch": ("query",),
+}
+# Every argument takes at least five characters of card text (`"": 0`), so a request with more
+# arguments than this can never be shown whole.
+MAX_CARD_ARGUMENTS = CARD_TEXT_LIMIT // 5
+_AUTHORITY_END = re.compile(r"[/?#]")
+_QUERY_START = re.compile(r"[?#]")
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+# What a web address parser removes before reading an address: tabs and line breaks anywhere,
+# and leading control characters and spaces.
+_ADDRESS_DROPS = str.maketrans("", "", "\t\n\r")
+_ADDRESS_LEAD = "".join(map(chr, range(0x21)))
+
+
+def _shown(value: Any, limit: int) -> str:
+    """`value` as one line of JSON (`json.dumps(value, ensure_ascii=False)`), built in one pass
+    that reads no further than `limit` characters and CARD_DEPTH_LIMIT levels: past the first it
+    raises `_CardTooLong`, past the second (or in a cycle) `_CardTooDeep`."""
+    text, whole = _argument_text(value, limit, CARD_DEPTH_LIMIT, limit)
+    # A value cut for length always leaves a text past `limit`, so a short partial text is one
+    # cut for depth.
+    if len(text) > limit:
+        raise _CardTooLong
+    if not whole:
+        raise _CardTooDeep
+    return text
+
+
+def _value(value: Any) -> str:
+    """A value a card shows as given: a string itself, anything else as its JSON. One past the
+    card's whole text is refused before any further work on it."""
+    if not isinstance(value, str):
+        return _shown(value, CARD_TEXT_LIMIT)
+    if len(value) > CARD_TEXT_LIMIT:
+        raise _CardTooLong
+    return value
+
+
+def _others(tool_input: Mapping[str, Any], shown: Sequence[str], limit: int) -> str:
+    """Every argument a card's earlier lines do not show, in the input's own order."""
+    rest = {k: v for k, v in tool_input.items() if k not in shown}
+    return _shown(rest, limit) if rest else ""
+
+
+def _spelled_out(text: str) -> str:
+    """`text` with every character outside printable ASCII written as its code point."""
+    return "".join(
+        char
+        if "!" <= char <= "~"
+        else f"\\u{ord(char):04x}"
+        if ord(char) <= 0xFFFF
+        else f"\\U{ord(char):08x}"
+        for char in text
+    )
+
+
+def _address_lines(url: str) -> list[str]:
+    """A web address exactly as given, then what a reader may need to see about it: a part
+    before the host that can hide where it goes, and any letter that only looks like ASCII."""
+    lines = [url or NO_ADDRESS]
+    # The host part as a fetcher reads it: tabs and line breaks dropped, a backslash taken as a
+    # slash, and any number of slashes after the scheme. Any backslash before the query warns.
+    read = url.translate(_ADDRESS_DROPS).lstrip(_ADDRESS_LEAD).replace("\\", "/")
+    scheme = _SCHEME.match(read)
+    authority = _AUTHORITY_END.split(read[scheme.end() if scheme else 0 :].lstrip("/"), 1)[0]
+    if "@" in authority or "\\" in _QUERY_START.split(url, maxsplit=1)[0]:
+        lines.append(ADDRESS_WARNING)
+    if any(not "!" <= char <= "~" for char in url):
+        lines.append("Characters: " + _spelled_out(url))
+    return lines
+
+
+def _replacement(edit: Mapping[str, Any]) -> Iterator[str]:
+    if edit.get("replace_all"):
+        yield "Every occurrence\n"
+    yield from ("Replace:\n", _text(edit.get("old_string", "")), "\nWith:\n")
+    yield _text(edit.get("new_string", ""))
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else str(value)
+
+
+def _change_parts(tool: str, tool_input: Mapping[str, Any]) -> Iterator[str]:
+    """What a content tool writes, in parts that are never joined whole."""
+    if tool == "Write":
+        yield _text(tool_input.get("content", ""))
+    elif tool == "Edit":
+        yield from _replacement(tool_input)
+    elif tool == "MultiEdit":
+        edits = tool_input.get("edits")
+        if not isinstance(edits, list):
+            yield _arguments({"edits": edits}, CARD_TEXT_LIMIT)
+            return
+        for n, edit in enumerate(cast(list[object], edits)):
+            if n:
+                yield "\n\n"
+            if isinstance(edit, Mapping):
+                yield from _replacement(cast(Mapping[str, Any], edit))
+            else:
+                yield str(edit)
+    else:  # NotebookEdit
+        cell = {k: v for k, v in tool_input.items() if k in ("cell_id", "cell_type", "edit_mode")}
+        if cell:
+            yield f"{_arguments(cell, CARD_TEXT_LIMIT)}\n"
+        yield _text(tool_input.get("new_source", ""))
+
+
+def _cut_change(head: str, kept: int, total: int) -> str:
+    return f"{head[:kept]}\n… ({total - kept} more characters)"
+
+
+def _file_change(tool: str, tool_input: Mapping[str, Any]) -> str:
+    """What a content tool writes: whole when it fits CARD_TEXT_LIMIT characters and
+    FILE_CHANGE_BYTES of ASCII JSON, else cut to fit both, ending with the count it leaves out."""
+    parts: list[str] = []
+    room = CARD_TEXT_LIMIT
+    total = 0
+    for part in _change_parts(tool, tool_input):
+        total += len(part)
+        if room > 0:
+            parts.append(part[:room])
+            room -= len(parts[-1])
+    head = "".join(parts)
+    if total == len(head) and len(json.dumps(head)) <= FILE_CHANGE_BYTES:
+        return head
+    # The longest beginning that fits with its ending; the size grows with what is kept.
+    low, high = 0, len(head)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(json.dumps(_cut_change(head, middle, total))) <= FILE_CHANGE_BYTES:
+            low = middle
+        else:
+            high = middle - 1
+    return _cut_change(head, low, total)
+
+
+def card_text(tool: str, tool_input: dict[str, Any], vault: str) -> tuple[str, str | None]:
+    """A tool permission card's `summary` and `file_change`, from the request's own arguments.
+
+    The summary is the text the owner allows: values appear as the agent gave them, never
+    parsed or shortened, and every argument appears once (a content tool's content in
+    `file_change`; a shell's `description`, which only labels the command, is left out). Raises
+    `_CardTooLong` when that text cannot be shown whole: over CARD_TEXT_LIMIT, or nested past
+    CARD_DEPTH_LIMIT (`_CardTooDeep`).
+    """
+    if len(tool_input) > MAX_CARD_ARGUMENTS:
+        raise _CardTooLong
+    if tool in SHELL_TOOLS:
+        lines = [
+            str(tool_input.get("command", "")),
+            _others(tool_input, ("command", "description"), CARD_REST_LIMIT),
+        ]
+    elif tool == "WebFetch":
+        url = _value(tool_input.get("url", ""))
+        lines = [*_address_lines(url), _others(tool_input, ("url",), CARD_TEXT_LIMIT)]
+    elif tool == "Skill":
+        skill = tool_input.get("skill")
+        named = isinstance(skill, str)
+        lines = [
+            _value(skill) if named else "",
+            _others(tool_input, ("skill",) if named else (), CARD_TEXT_LIMIT),
+        ]
+    elif tool == "Workflow":
+        script = tool_input.get("script")
+        verbatim = isinstance(script, str)
+        lines = [
+            _workflow_description(tool_input),
+            _value(script) if verbatim else "",
+            _others(tool_input, ("script",) if verbatim else (), CARD_TEXT_LIMIT),
+        ]
+    elif tool in CONTENT_KEYS:
+        path = tool_input.get("notebook_path" if tool == "NotebookEdit" else "file_path", "")
+        lines = [
+            _vault_relative(_value(path), vault),
+            _others(tool_input, CONTENT_KEYS[tool], CARD_TEXT_LIMIT),
+        ]
+    elif tool in ROW_KEYS:
+        for key in ROW_KEYS[tool]:
+            value = tool_input.get(key)
+            # Past this even a path under the vault leaves a row too long to fit (not read).
+            if (
+                isinstance(value, str | list | dict)
+                and len(value) > CARD_REST_LIMIT + len(vault) + 1
+            ):
+                raise _CardTooLong
+        row = tool_row(tool, tool_input, vault, limit=CARD_REST_LIMIT)
+        if row.rest != tool_row(tool, tool_input, vault, limit=CARD_TEXT_LIMIT + 1).rest:
+            raise _CardTooLong  # the row had to be cut
+        shown = ROW_KEYS[tool] if tool_input.get("path") else ROW_KEYS[tool][:1]
+        lines = [row.rest, _others(tool_input, shown, CARD_TEXT_LIMIT)]
+    else:  # MCP and any tool this module has no grammar for
+        lines = [_shown(tool_input, CARD_TEXT_LIMIT) if tool_input else ""]
+    summary = "\n".join(line for line in lines if line)
+    if len(summary) > CARD_TEXT_LIMIT:
+        raise _CardTooLong
+    return summary, _file_change(tool, tool_input) if tool in CONTENT_KEYS else None
 
 
 class ClaudeDriver:
@@ -1005,9 +1257,13 @@ class ClaudeDriver:
         plan or default is answered by a status frame carrying permissionMode, and "manual"
         while already in default sends none; the capture run on CLI 2.1.332 (SDK 0.2.189)
         switched to default, manual, auto and plan the same way. The mode and the stored prefs
-        follow that frame.
+        follow that frame. The owner's pick is also what an approved plan hands back to, even
+        before that frame arrives ("manual" is the CLI's name for default).
         """
         await self._control.set_permission_mode(mode)
+        picked = "default" if mode == "manual" else mode
+        if picked in RESTORE_MODES:
+            self._mode_before_plan = picked
 
     async def close(self) -> None:
         """End the process gracefully; claude flushes its transcript first."""
@@ -1540,14 +1796,20 @@ class ClaudeDriver:
         return int(percent) if isinstance(percent, int | float) else None
 
     def _note_mode(self, mode: str) -> None:
-        if mode == "plan" and self._mode != "plan":
+        """Every reported mode an approved plan may hand back to becomes the one it hands back
+        to, so an approval never returns to a wider mode than the latest."""
+        if mode in RESTORE_MODES:
+            self._mode_before_plan = mode
+        elif mode == "plan" and self._mode != "plan":
             self._mode_before_plan = self._mode if self._mode in RESTORE_MODES else "default"
         self._mode = mode
 
     def _on_exit(self, stderr: str) -> None:
         self.alive = False
-        # The key dies with its process even when a cancelled close never reached
-        # _close_control, which _closing then keeps the pump from calling.
+        # The key and the model gateway route die with their process even when a cancelled
+        # close never reached _close_control, which _closing then keeps the pump from calling.
+        if self._config.llm_route is not None:
+            self._config.llm_route.revoke()
         if self._config.agent_grant is not None:
             self._config.agent_grant.revoke()
         # EXIT comes after the transport reaped the tree, so the temp folder can go too; off the
@@ -1579,7 +1841,8 @@ class ClaudeDriver:
     async def _can_use_tool(
         self, tool: str, tool_input: dict[str, Any], ctx: ToolPermissionContext
     ) -> PermissionResult:
-        tool_use_id = ctx.tool_use_id or ""
+        # A request with no tool-use id gets its own, so no two cards ever share a key.
+        tool_use_id = ctx.tool_use_id or f"viki-card-{uuid.uuid4()}"
         if self._overflowed or self._closing:
             return PermissionResultDeny(message="The session is ending after an intake failure.")
         if tool_use_id in self._cards:
@@ -1598,8 +1861,16 @@ class ClaudeDriver:
                 Error(code="bad_request", message=MSG_COMMAND_LIMIT, recoverable=False)
             )
             return PermissionResultDeny(message=MSG_COMMAND_LIMIT)
+        try:
+            card = self._card(tool, tool_input, ctx, tool_use_id)
+        except _CardTooLong as refusal:
+            # As for an over-long command: no card offers Allow for a request shown in part.
+            self._enqueue_card(RequestCancelled(tool_use_id=tool_use_id))
+            self._enqueue_card(
+                Error(code="bad_request", message=refusal.message, recoverable=False)
+            )
+            return PermissionResultDeny(message=refusal.message)
         details = _permission_json(tool, tool_input)
-        card = self._card(tool, tool_input, ctx)
         future: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
         self._cards[tool_use_id] = future
         self._card_meta[tool_use_id] = (ctx.agent_id or None, _utc_stamp())
@@ -1641,9 +1912,15 @@ class ClaudeDriver:
         return self._decide(card, tool_input, answer)
 
     def _card(
-        self, tool: str, tool_input: dict[str, Any], ctx: ToolPermissionContext
+        self,
+        tool: str,
+        tool_input: dict[str, Any],
+        ctx: ToolPermissionContext,
+        tool_use_id: str | None = None,
     ) -> QuestionAsked | PermissionRequested:
-        tool_use_id = ctx.tool_use_id or ""
+        """The card for one request. Raises `_CardTooLong` for a tool card whose text cannot
+        be shown whole (`card_text`)."""
+        tool_use_id = tool_use_id or ctx.tool_use_id or ""
         agent = self._agents.get(ctx.agent_id or "", "subagent") if ctx.agent_id else ""
         if tool == "AskUserQuestion" and not agent:
             return QuestionAsked(tool_use_id=tool_use_id, questions=_questions(tool_input))
@@ -1652,23 +1929,14 @@ class ClaudeDriver:
             return PermissionRequested(
                 tool_use_id=tool_use_id, kind="plan", tool=tool, summary="", agent=agent, plan=plan
             )
-        # Shell commands keep their original whitespace and quotes; _can_use_tool refuses
-        # one that cannot fit in full. Other tools retain the larger permission-card row.
-        row = tool_row(tool, tool_input, str(self._cwd), limit=CARD_REST_LIMIT)
+        # The card draws the tool's name itself, in its own colour; the summary is the request.
+        summary, file_change = card_text(tool, tool_input, str(self._cwd))
         return PermissionRequested(
             tool_use_id=tool_use_id,
             kind="tool",
             tool=tool,
-            # The card draws the tool's name itself, in its own colour (a `WebFetch`
-            # span, then the domain). Repeating `head` when it IS the tool name printed it
-            # twice — "WebFetch WebFetch example.com". A shell's full command stays verbatim.
-            summary=(
-                str(tool_input.get("command", ""))
-                if tool in ("Bash", "PowerShell")
-                else row.rest
-                if row.head == tool
-                else f"{row.head} {row.rest}".strip()
-            ),
+            summary=summary,
+            file_change=file_change,
             question=tool_question(tool),
             reason=ctx.decision_reason or ctx.title or "",
             agent=agent,
@@ -1690,6 +1958,9 @@ class ClaudeDriver:
         if card.kind == "plan":
             if not allowed:
                 return PermissionResultDeny(message="The owner wants to keep planning.")
+            if self._mode != "plan":
+                # The owner picked another mode while the card waited: that pick stands.
+                return PermissionResultAllow()
             mode = cast(PermissionMode, self._mode_before_plan)  # one of RESTORE_MODES
             restore = PermissionUpdate(type="setMode", mode=mode, destination="session")
             return PermissionResultAllow(updated_permissions=[restore])

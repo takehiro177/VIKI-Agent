@@ -34,6 +34,8 @@ from tests.workspace_code.test_issues import (
     STDERR,
     TOKEN,
     Done,
+    _admin,
+    _assert_pinned,
     _gh,
 )
 from tests.workspace_code.test_roots_api import (
@@ -48,7 +50,7 @@ from tests.workspace_code.test_roots_api import (
 )
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import winproc
-from viki_agent.code import pulls
+from viki_agent.code import pr_actions, pulls
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.issues import GH_TIMEOUT_S, MAX_GH_RUNS, GhCli, IssueReader
 from viki_agent.code.pulls import (
@@ -415,6 +417,26 @@ def test_comments_add_a_pr_view_and_a_get_only_gh_api_read(tmp_path: Path) -> No
     }
 
 
+def test_every_read_of_a_pull_request_with_comments_runs_on_the_verified_git_directory(
+    tmp_path: Path,
+) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out([_pr(7, headRefOid=setup.head)]),
+        _talk([_review()], [_comment()]),
+        _out([_line()]),
+    )
+    setup.pull(comments=True)
+    assert [call["argv"][1:3] for call in setup.run.calls] == [
+        ["pr", "list"],
+        ["pr", "view"],
+        ["api", f"repos/{REPO}/pulls/7/comments"],
+    ]
+    admin = _admin(setup.rig.root)
+    for call in setup.run.calls:
+        _assert_pinned(call, admin, setup.rig.root)
+
+
 def test_line_comments_from_every_page_are_read(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     pages = json.dumps([_line("one")]) + json.dumps([_line("two")]) + "\n" + json.dumps([])
@@ -569,11 +591,68 @@ def test_checks_keep_fixed_fields_and_github_links_only(tmp_path: Path) -> None:
             "link": None,
         },
         {"name": "odd[31m", "kind": None, "status": None, "conclusion": None, "link": None},
+        # A check with a status and no name still counts, under a name of its own.
+        {
+            "name": "(unnamed check)",
+            "kind": "check_run",
+            "status": "COMPLETED",
+            "conclusion": None,
+            "link": None,
+        },
+        {
+            "name": "(unnamed check)",
+            "kind": "check_run",
+            "status": "COMPLETED",
+            "conclusion": None,
+            "link": None,
+        },
         {"name": "user", "kind": None, "status": None, "conclusion": None, "link": None},
         {"name": "port", "kind": None, "status": None, "conclusion": None, "link": None},
         {"name": "space", "kind": None, "status": None, "conclusion": None, "link": None},
         {"name": "host", "kind": None, "status": None, "conclusion": None, "link": None},
     ]
+
+
+HIDDEN_NAMES = ("​", "‮⁦", "\x1b", "", None)
+
+
+@pytest.mark.parametrize("name", HIDDEN_NAMES)
+def test_a_failed_check_with_a_hidden_name_still_blocks_the_merge_gate(name: object) -> None:
+    item = _pr(
+        7,
+        reviewDecision=None,
+        mergeStateStatus="UNSTABLE",
+        statusCheckRollup=[
+            {
+                "__typename": "CheckRun",
+                "name": name,
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+                "detailsUrl": f"https://github.com/{REPO}/actions/runs/1",
+            }
+        ],
+    )
+    found = pulls._pull(item, ("octo", "repo"))
+    assert found is not None
+    pull, _cross = found
+    [check] = pull.checks
+    assert (check.name, check.conclusion) == ("(unnamed check)", "FAILURE")
+    # GitHub reports a failed check: the Merge gate reads it as failed, whatever its name.
+    assert not pr_actions._merge_ready(pull)
+
+
+def test_a_commit_status_with_a_hidden_context_still_counts() -> None:
+    rollup = [{"__typename": "StatusContext", "context": "⁠", "state": "PENDING"}]
+    found = pulls._pull(_pr(7, statusCheckRollup=rollup), ("octo", "repo"))
+    assert found is not None
+    assert [(c.name, c.conclusion) for c in found[0].checks] == [("(unnamed check)", "PENDING")]
+    assert not pr_actions._merge_ready(found[0])
+
+
+def test_an_item_with_no_name_status_or_conclusion_is_still_dropped() -> None:
+    rollup = [{"__typename": "CheckRun", "name": "​"}, {"__typename": "CheckRun"}]
+    found = pulls._pull(_pr(7, statusCheckRollup=rollup), ("octo", "repo"))
+    assert found is not None and found[0].checks == ()
 
 
 def test_at_most_a_hundred_checks_are_kept(tmp_path: Path) -> None:
@@ -609,7 +688,7 @@ def test_each_pull_request_field_is_checked(tmp_path: Path) -> None:
     good = _pr(7, updatedAt="2026-11-01T00:00:00Z")
     items = [
         good,
-        _pr(20, url="https://github.com/octo/other/pull/20"),
+        _pr(20, url="https://gist.github.com/octo/repo/pull/20"),
         _pr(21, url=f"https://github.com/{REPO}/pull/22"),
         _pr(22, url=f"https://github.com/{REPO}/issues/22"),
         _pr(23, url=f"http://github.com/{REPO}/pull/23"),
@@ -630,6 +709,30 @@ def test_each_pull_request_field_is_checked(tmp_path: Path) -> None:
     setup.answer(_out(items))
     found = setup.pull()
     assert (found.pull.number, found.others) == (7, ())
+
+
+def test_a_renamed_or_moved_repository_keeps_its_pull_requests(tmp_path: Path) -> None:
+    # The local remote keeps the old name (GitHub redirects it); `gh --repo` answers with the
+    # new name's links. The host and the number in the link are still checked.
+    moved = "https://github.com/new-owner/new-name/pull"
+    item = {
+        "number": 7,
+        "title": "Fix",
+        "url": f"{moved}/7",
+        "state": "OPEN",
+        "isDraft": False,
+        "headRefOid": "0123456789abcdef0123456789abcdef01234567",
+        "headRefName": "viki/x",
+        "baseRefName": "main",
+        "isCrossRepository": False,
+    }
+    assert pulls._pull(item, ("old-owner", "old-name")) is not None
+    assert pulls._pull({**item, "url": f"{moved}/8"}, ("old-owner", "old-name")) is None
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, url=f"{moved}/7", headRefOid=setup.head)]))
+    found = setup.pull()
+    assert (found.pull.number, found.pull.url, found.head_matches) == (7, f"{moved}/7", True)
+    assert setup.run.calls[0]["argv"][4] == REPO
 
 
 def test_text_is_bounded_and_loses_control_and_reordering_characters(tmp_path: Path) -> None:
@@ -1264,7 +1367,7 @@ def test_each_row_picks_its_pull_request_as_a_single_read_does(tmp_path: Path) -
             _pr(9, headRefName="feat/a", updatedAt="2026-11-25T00:00:00Z"),
             _pr(5, state="MERGED", headRefName="feat/a", headRefOid=setup.head),
             _pr(6, headRefName="feat/a", isCrossRepository=True),
-            _pr(30, headRefName="feat/a", url="https://github.com/octo/other/pull/30"),
+            _pr(30, headRefName="feat/a", url="https://gist.github.com/octo/repo/pull/30"),
             _pr(31, headRefName="feat/a", state="DRAFT"),
         )
     )

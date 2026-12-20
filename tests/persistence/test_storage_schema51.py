@@ -13,7 +13,11 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _STAMP, _downgrade_codex_sessions
+from tests.persistence.test_storage import (
+    _STAMP,
+    _downgrade_codex_sessions,
+    _upgrade_stopping_at,
+)
 from tests.persistence.test_storage_schema46 import _id
 from tests.persistence.test_storage_schema50 import _every_row, _read
 from viki_agent import storage
@@ -57,10 +61,12 @@ def test_the_decision_action_fence_is_step_51() -> None:
     assert storage.BOT_LESSON_SCORE_SCHEMA_STEP in storage._RECOGNISED_VERSIONS
 
 
-def test_v50_store_upgrades_with_backup(tmp_path: Path) -> None:
+def test_v50_store_upgrades_with_backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Step 51 moves no row and adds no table, beside a v50 backup that validates."""
     database = _v50_store(tmp_path)
     before = _read(database)
+    # A first run stopped at 51 leaves a v51 backup: the store as step 51 made it.
+    _upgrade_stopping_at(tmp_path, monkeypatch, 51)
     assert [row[2] for row in before["decision_items"]] == ["act_chat_left_unopened"]
 
     store = AppState(tmp_path / "state.json", Prefs()).store
@@ -84,6 +90,7 @@ def test_a_v50_build_refuses_v51_and_restores_from_backup(
     header, before SQLite opens it, and leaves it unchanged; the backup opens under it."""
     database = _v50_store(tmp_path)
     before = _read(database)
+    _upgrade_stopping_at(tmp_path, monkeypatch, 51)
     store = AppState(tmp_path / "state.json", Prefs()).store
     (backup,) = tmp_path.glob("app.sqlite3.v50-backup-*.sqlite3")
     (after_step_51,) = tmp_path.glob("app.sqlite3.v51-backup-*.sqlite3")

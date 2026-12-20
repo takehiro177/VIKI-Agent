@@ -259,11 +259,10 @@ def test_an_older_starter_refuses_resume_before_identity_or_rendering(
     assert pending is not None and pending.bootstrap == "pending"
     destination = Path(pending.root.display)
     # An older set, planted generically: its manifest lists a file this build does not ship,
-    # whose bytes are on disk, and a folder this build does not make sits there empty.
+    # whose bytes are on disk: the folders above it are the app's too, so the cancel removes them.
     retired = destination / ".claude/skills/retired/SKILL.md"
     retired.parent.mkdir()
     retired.write_bytes(b"# A retired skill\n")
-    (destination / "retired").mkdir()
     manifest = destination / MANIFEST
     document = json.loads(manifest.read_text(encoding="utf-8"))
     document["starter"]["version"] = STARTER_VERSION - 1
@@ -398,12 +397,13 @@ def test_a_resume_refuses_changed_missing_files_and_still_cancels(
 def test_a_write_that_fails_after_its_file_exists_leaves_no_partial_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A full disk mid-write (ENOSPC) still creates Home.md before it fails: `_write_once` must
-    undo that create, so no half-written file sits on disk for a retry to mistake as finished
-    work or for a cancel to refuse as the user's own edit."""
+    """A full disk mid-write (ENOSPC) fails after the first file past the manifest was created:
+    `_write_once` must undo that create, so no half-written file sits on disk for a retry to
+    mistake as finished work or for a cancel to keep as the user's own edit."""
     service = service_at(tmp_path)
     bootstrap = bootstrap_at(tmp_path, service)
     real_open = osfs.open_new_private
+    opened: list[Path] = []
 
     class HalfThenFullDisk:
         """Wraps the real handle for one target: writes half its bytes, then ENOSPC."""
@@ -424,7 +424,9 @@ def test_a_write_that_fails_after_its_file_exists_leaves_no_partial_file(
 
     def failing_open(path: Path) -> Any:
         handle = real_open(path)
-        return HalfThenFullDisk(handle) if path.name == "Home.md" else handle
+        opened.append(Path(path))
+        # The manifest is the first file written; the second is the first starter file.
+        return HalfThenFullDisk(handle) if len(opened) == 2 else handle
 
     monkeypatch.setattr(osfs, "open_new_private", failing_open)
     with pytest.raises(WorkspaceError) as failed:
@@ -433,12 +435,12 @@ def test_a_write_that_fails_after_its_file_exists_leaves_no_partial_file(
     monkeypatch.undo()
 
     destination = tmp_path / "home" / "VIKI" / "Vaults" / "Vault"
-    assert not (destination / "Home.md").exists()
+    assert tree(destination)[0] == {MANIFEST}
     pending = service.by_command(COMMAND)
     assert pending is not None and pending.bootstrap == "pending"
 
-    # A half-written file left behind would fail its manifest hash and refuse the cancel as an
-    # edited file; gone, the cancel clears the whole starter and the row with it.
+    # A half-written file left behind would fail its manifest hash and keep the whole tree as
+    # an edited file would; gone, the cancel clears the whole starter and the row with it.
     bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
     assert destination.is_dir() and list(destination.iterdir()) == []
     assert service.list() == []
@@ -555,8 +557,9 @@ def test_a_starter_inside_a_protected_root_writes_nothing(tmp_path: Path) -> Non
 def test_cancel_removes_only_the_starter_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Files first, then folders deepest first, then the manifest: a cancel stopped midway
-    keeps its row and its manifest, and a retry finishes it. The destination stays."""
+    """Files first, then folders deepest first, then the manifest. A folder that cannot be
+    removed stops the removal and still releases the row: what is left is the app's own
+    unchanged set, and the folder opens as an existing vault. The destination stays."""
     service, bootstrap, pending = _pending(tmp_path, monkeypatch)
     destination = Path(pending.root.display)
     real_rmdir = Path.rmdir
@@ -567,16 +570,40 @@ def test_cancel_removes_only_the_starter_files(
         real_rmdir(path)
 
     monkeypatch.setattr(Path, "rmdir", in_use)
-    with pytest.raises(WorkspaceError) as stopped:
-        bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert stopped.value.code == "not_app_created"
+    bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
     monkeypatch.undo()
     assert tree(destination) == ({MANIFEST}, {".claude", ".viki"})
-    assert service.by_command(COMMAND) is not None
-
-    bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert destination.is_dir() and list(destination.iterdir()) == []
     assert service.list() == []
+    opened, created = service.register_existing(str(uuid.uuid4()), str(destination))
+    assert created is True and opened.bootstrap != "pending"
+
+
+@pytest.mark.parametrize("name", ["system/memory/user.md", "AGENTS.md", "Home.md"])
+def test_a_file_that_cannot_be_deleted_still_releases_the_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """An unchanged starter file that is read-only or open in another app stops the removal
+    at that file. The row is released anyway, so the folder is never stuck: the file stays
+    with its bytes, what else is left is the app's unchanged set, and Open existing works."""
+    service, bootstrap, pending = _pending(tmp_path, monkeypatch)
+    destination = Path(pending.root.display)
+    stuck = destination / name
+    kept = stuck.read_bytes()
+    real_unlink = Path.unlink
+
+    def locked(path: Path, missing_ok: bool = False) -> None:
+        if path == stuck:
+            raise PermissionError("synthetic: read-only or open in another app")
+        real_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
+    monkeypatch.undo()
+    assert stuck.read_bytes() == kept
+    assert service.list() == []
+    assert service.by_command(COMMAND) is None
+    opened, created = service.register_existing(str(uuid.uuid4()), str(destination))
+    assert created is True and opened.bootstrap != "pending"
 
 
 def test_a_refused_completion_undoes_the_starter_and_keeps_its_code(
@@ -614,11 +641,12 @@ def test_a_refused_completion_undoes_the_starter_and_keeps_its_code(
         "AGENTS.md",  # a starter file the user edited: its bytes no longer match the manifest
     ],
 )
-def test_a_foreign_entry_anywhere_refuses_the_cancel(
+def test_a_foreign_entry_anywhere_keeps_every_file_and_releases_the_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, planted: str
 ) -> None:
     """Below the top level too: one file the manifest does not list, or one edited starter file,
-    and the cancel removes nothing and keeps the row."""
+    and the cancel removes nothing, unchanged starter files included, and releases the row so
+    the folder can be opened as an existing vault."""
     service, bootstrap, pending = _pending(tmp_path, monkeypatch)
     destination = Path(pending.root.display)
     entry = destination / planted
@@ -630,88 +658,94 @@ def test_a_foreign_entry_anywhere_refuses_the_cancel(
         entry.write_text("the owner's own file\n", encoding="utf-8")
     before = tree(destination), snapshot(destination)
 
-    with pytest.raises(WorkspaceError) as refused:
-        bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert refused.value.code == "not_app_created"
-    assert (tree(destination), snapshot(destination)) == before
-    assert service.by_command(COMMAND) is not None
-
-    # The control: without that one entry, the same tree is the app's own and it goes.
-    if pristine is not None:
-        entry.write_bytes(pristine)
-    else:
-        while entry.relative_to(destination).as_posix() not in folders():
-            if entry.is_dir():
-                entry.rmdir()
-            else:
-                entry.unlink()
-            entry = entry.parent
     bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert list(destination.iterdir()) == [] and service.list() == []
+    assert (tree(destination), snapshot(destination)) == before
+    assert service.list() == []
+    opened, created = service.register_existing(str(uuid.uuid4()), str(destination))
+    assert created is True and opened.bootstrap != "pending"
 
 
 @pytest.mark.parametrize(("template", "linked"), [("viki", ".claude/skills"), ("blank", ".viki")])
-def test_a_link_in_the_tree_refuses_the_cancel(
+def test_a_link_in_the_tree_refuses_the_resume_and_the_cancel_keeps_everything(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     template: Literal["blank", "viki"],
     linked: str,
 ) -> None:
     """A link below the destination, in a starter or in a blank vault's `.viki`, refuses the
-    resume and the cancel alike, and its target keeps every byte; without the link the same
-    tree is cancelled."""
+    resume; the cancel deletes nothing, on either side of the link, and releases the row."""
     service, bootstrap, pending = _pending(tmp_path, monkeypatch, template)
     destination = Path(pending.root.display)
     away = tmp_path / "away"
     (destination / linked).rename(away)
     _link(destination / linked, away)
     before = tree(away), snapshot(away)
+    beside = sorted(p.name for p in destination.iterdir())
 
     with pytest.raises(WorkspaceError) as resumed:
         bootstrap.create(COMMAND, "Vault", None, None, "en", True, template=template)
     assert resumed.value.code == "not_app_created"
-    with pytest.raises(WorkspaceError) as refused:
-        bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert refused.value.code == "not_app_created"
-    assert (tree(away), snapshot(away)) == before
-    assert service.by_command(COMMAND) is not None
-
-    (destination / linked).unlink()  # the link itself; its target is untouched
-    away.rename(destination / linked)
     bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert list(destination.iterdir()) == [] and service.list() == []
+    assert (tree(away), snapshot(away)) == before
+    assert sorted(p.name for p in destination.iterdir()) == beside
+    assert (destination / linked).exists()
+    assert service.list() == []
 
 
-def test_cancel_removes_an_extra_listed_file_and_an_empty_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("edited", [False, True])
+def test_cancel_removes_an_extra_listed_file_and_its_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: bool
 ) -> None:
     """The setup's own manifest decides what the cancel removes: a file it lists that this build
-    does not ship goes, as does an empty folder; edited, that file refuses the cancel."""
+    does not ship goes, with the folders above it; edited, that file keeps the whole tree."""
     service, bootstrap, pending = _pending(tmp_path, monkeypatch)
     destination = Path(pending.root.display)
     extra = destination / "extra/notes/listed.md"
     extra.parent.mkdir(parents=True)
     extra.write_bytes(b"listed by the manifest\n")
-    (destination / "empty").mkdir()
     manifest = destination / MANIFEST
     document = json.loads(manifest.read_text(encoding="utf-8"))
     document["starter"]["files"]["extra/notes/listed.md"] = hashlib.sha256(
         extra.read_bytes()
     ).hexdigest()
     manifest.write_text(json.dumps(document), encoding="utf-8")
-
-    extra.write_bytes(b"listed by the manifest, then edited\n")
+    if edited:
+        extra.write_bytes(b"listed by the manifest, then edited\n")
     before = tree(destination), snapshot(destination)
-    with pytest.raises(WorkspaceError) as refused:
-        bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert refused.value.code == "not_app_created"
-    assert (tree(destination), snapshot(destination)) == before
-    assert service.by_command(COMMAND) is not None
 
-    extra.write_bytes(b"listed by the manifest\n")
     bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert destination.is_dir() and list(destination.iterdir()) == []
+    if edited:
+        assert (tree(destination), snapshot(destination)) == before
+    else:
+        assert destination.is_dir() and list(destination.iterdir()) == []
     assert service.list() == []
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "My Projects",  # one the user added
+        ".obsidian",  # a note app's settings folder, alone
+        "30-knowledge/My Folder",  # inside a folder the starter makes
+        "empty",  # also what an older starter version's empty folder looks like now
+    ],
+)
+def test_an_empty_folder_the_starter_does_not_make_keeps_every_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    """A folder that is neither one the starter makes nor above a file its manifest lists is
+    not the app's, even empty: the cancel keeps every file and that folder, and releases the row.
+    An older starter version's unlisted empty folder therefore keeps the tree too, the safe side."""
+    service, bootstrap, pending = _pending(tmp_path, monkeypatch)
+    destination = Path(pending.root.display)
+    (destination / folder).mkdir()
+    before = tree(destination), snapshot(destination)
+
+    bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
+    assert (tree(destination), snapshot(destination)) == before
+    assert service.list() == []
+    opened, created = service.register_existing(str(uuid.uuid4()), str(destination))
+    assert created is True and opened.bootstrap != "pending"
 
 
 @pytest.mark.parametrize(
@@ -745,15 +779,19 @@ def test_a_listed_name_the_disk_cannot_hold_is_skipped_by_the_cancel(
     assert service.list() == []
 
 
-def test_a_listed_name_that_is_a_folder_refuses_the_cancel(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("as_folder", [True, False])
+def test_a_listed_name_that_is_a_folder_keeps_every_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_folder: bool
 ) -> None:
-    """A listed name that is on disk but is not a regular file, here an empty folder, refuses the
-    cancel before anything is deleted; as a file with the recorded bytes, it goes."""
+    """A listed name that is on disk but is not a regular file, here an empty folder, keeps the
+    whole tree and releases the row; as a file with the recorded bytes, it goes."""
     service, bootstrap, pending = _pending(tmp_path, monkeypatch)
     destination = Path(pending.root.display)
     listed = destination / "listed.md"
-    listed.mkdir()
+    if as_folder:
+        listed.mkdir()
+    else:
+        listed.write_bytes(b"listed by the manifest\n")
     manifest = destination / MANIFEST
     document = json.loads(manifest.read_text(encoding="utf-8"))
     document["starter"]["files"]["listed.md"] = hashlib.sha256(
@@ -762,16 +800,11 @@ def test_a_listed_name_that_is_a_folder_refuses_the_cancel(
     manifest.write_text(json.dumps(document), encoding="utf-8")
     before = tree(destination), snapshot(destination)
 
-    with pytest.raises(WorkspaceError) as refused:
-        bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert refused.value.code == "not_app_created"
-    assert (tree(destination), snapshot(destination)) == before
-    assert service.by_command(COMMAND) is not None
-
-    listed.rmdir()
-    listed.write_bytes(b"listed by the manifest\n")
     bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert destination.is_dir() and list(destination.iterdir()) == []
+    if as_folder:
+        assert (tree(destination), snapshot(destination)) == before
+    else:
+        assert destination.is_dir() and list(destination.iterdir()) == []
     assert service.list() == []
 
 
@@ -779,11 +812,11 @@ def test_a_listed_name_that_is_a_folder_refuses_the_cancel(
     "name",
     ["../keep.md", "absolute", "C:/x.md", "a\\b.md", "./Welcome.md", "a//b.md"],
 )
-def test_a_manifest_name_that_could_leave_the_folder_refuses_the_cancel(
+def test_a_manifest_name_that_could_leave_the_folder_keeps_every_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     """Every manifest name is checked before the first deletion: one that could reach outside
-    the folder, or spell a listed name a second way, refuses the whole cancel."""
+    the folder, or spell a listed name a second way, keeps the whole tree; the row goes."""
     service, bootstrap, pending = _pending(tmp_path, monkeypatch)
     destination = Path(pending.root.display)
     keep = destination.parent / "keep.md"
@@ -798,13 +831,10 @@ def test_a_manifest_name_that_could_leave_the_folder_refuses_the_cancel(
     manifest.write_text(json.dumps(document), encoding="utf-8")
     before = tree(destination), snapshot(destination)
 
-    with pytest.raises(WorkspaceError) as refused:
-        bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert refused.value.code == "not_app_created"
+    bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
     assert (tree(destination), snapshot(destination)) == before
     assert keep.read_text(encoding="utf-8") == "the owner's note beside the vault\n"
-    pending_again = service.by_command(COMMAND)
-    assert pending_again is not None and pending_again.bootstrap == "pending"
+    assert service.list() == []
 
 
 def test_a_viki_retry_of_a_failed_blank_reservation_finishes_blank(
@@ -918,5 +948,80 @@ def test_a_viki_retry_that_fails_again_still_cancels_cleanly(
 
     destination = Path(pending.root.display)
     bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
+    assert destination.is_dir() and list(destination.iterdir()) == []
+    assert service.list() == []
+
+
+class _Killed(BaseException):
+    """Stands in for the process dying: no `except OSError` handler runs."""
+
+
+def _temporary_files(root: Path) -> list[str]:
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob(".viki-bootstrap-*.tmp"))
+
+
+def _kill_mid_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> tuple[WorkspaceService, Path]:
+    """A starter creation killed inside one file's write: right after the first file past the
+    manifest is created (`create`), or after its bytes are written, before it takes its name
+    (`rename`)."""
+    store = store_at(tmp_path)
+    real_open = osfs.open_new_private
+    real_rename = osfs.rename_no_replace
+    opened: list[Path] = []
+
+    def dying_open(path: Any) -> Any:
+        writer = real_open(path)
+        opened.append(Path(path))
+        if step == "create" and len(opened) == 2:
+            writer.close()  # the OS closes it when the process dies
+            raise _Killed()
+        return writer
+
+    def dying_rename(source: Any, target: Any) -> None:
+        if Path(target).name == "AGENTS.md":
+            raise _Killed()
+        real_rename(source, target)
+
+    monkeypatch.setattr(osfs, "open_new_private", dying_open)
+    monkeypatch.setattr(osfs, "rename_no_replace", dying_rename)
+    first = VaultBootstrap(service_at(tmp_path, store), resources=RESOURCES, home=tmp_path / "home")
+    with pytest.raises(_Killed):
+        first.create(COMMAND, "Vault", None, None, "en", True, template="viki")
+    monkeypatch.undo()
+    return service_at(tmp_path, store), tmp_path / "home" / "VIKI" / "Vaults" / "Vault"
+
+
+@pytest.mark.parametrize("step", ["create", "rename"])
+def test_a_starter_killed_mid_file_never_leaves_an_empty_file_and_the_resume_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    service, destination = _kill_mid_file(tmp_path, monkeypatch, step)
+    # Under its own name a file is complete; only a temporary name may hold a partial write.
+    named = tree(destination)[0] - set(_temporary_files(destination))
+    assert named and all((destination / name).stat().st_size > 0 for name in named)
+    assert len(_temporary_files(destination)) == 1
+
+    second = VaultBootstrap(service, resources=RESOURCES, home=tmp_path / "home")
+    workspace, created, _ = second.create(COMMAND, "Vault", None, None, "en", True, template="viki")
+    assert workspace.bootstrap == "complete" and created is True
+    recorded = json.loads((destination / MANIFEST).read_text(encoding="utf-8"))["starter"]["files"]
+    for name, digest in recorded.items():
+        data = (destination / name).read_bytes()
+        assert data and hashlib.sha256(data).hexdigest() == digest, name
+    assert _temporary_files(destination) == []
+
+
+@pytest.mark.parametrize("step", ["create", "rename"])
+def test_a_starter_killed_mid_file_cancels_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    service, destination = _kill_mid_file(tmp_path, monkeypatch, step)
+    pending = service.by_command(COMMAND)
+    assert pending is not None and pending.bootstrap == "pending"
+    VaultBootstrap(service, resources=RESOURCES, home=tmp_path / "home").cancel(
+        OTHER_COMMAND, pending.workspace_id
+    )
     assert destination.is_dir() and list(destination.iterdir()) == []
     assert service.list() == []

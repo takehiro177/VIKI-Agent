@@ -320,6 +320,11 @@ class SessionRoots:
         rows = self._store.session_root_paths(session_ids)
         return {session_id: Path(root) for session_id, root in rows.items()}
 
+    def transcript_roots_page(self) -> tuple[dict[str, Path], bool]:
+        """`transcript_roots` and whether the cap left recorded sessions out."""
+        rows, truncated = self._store.list_session_roots(MAX_ROOT_ROWS)
+        return {row["session_id"]: Path(row["display_root"]) for row in rows}, truncated
+
     def transcript_roots(self) -> dict[str, Path]:
         """Every recorded session's id to its cwd, for the catalog's listing and search.
         Raises StateError on an unreadable store: the catalog is what decides what that means

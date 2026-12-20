@@ -820,6 +820,9 @@ class VaultPublicationService:
         self._require_writable(root.workspace_id)
         if root.kind == "vault" and is_bot_memory_ref(ref):
             raise PublicationError("excluded_path")
+        # A name too long for a plain-path reader refuses `path_too_long` here, before any row,
+        # folder or stage; `ensure_folders` and `stage` check again under their own walks.
+        self._native.require_readable(root, ref)
         try:
             row = self._journal.reserve(
                 root,
@@ -1358,8 +1361,8 @@ class VaultPublicationService:
     def _require_same_root(self, root: OrdinaryMutationRoot) -> None:
         # The resolver answers a vault; an instructions root is that vault under another grammar.
         expected = replace(root, kind="vault") if root.kind == "instructions" else root
-        if (
-            self._resolve_checked(root.workspace_id, root.policy_revision, root.physical_id)
-            != expected
-        ):
+        current = self._resolve_checked(root.workspace_id, root.policy_revision, root.physical_id)
+        # The walk judges `root`'s protected ids: a folder made protected since it was resolved
+        # (and maybe moved inside it) refuses, so no write goes by the older list.
+        if current != expected or not current.protected_ids <= root.protected_ids:
             raise PublicationError("workspace_changed")

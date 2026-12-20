@@ -6,12 +6,14 @@ own helper.
 
 from __future__ import annotations
 
+import functools
 import os
 import shutil
 import sys
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -19,7 +21,7 @@ import pytest
 from tests.workspace_code.test_check_runs import WORKTREE, Rig, _rig, _settled
 from tests.workspace_code.test_code_git import _commit, _git, _repo, _setup, needs_git
 from tests.workspace_code.test_projects import link
-from viki_agent.code import code_checks, worktree_ready
+from viki_agent.code import code_checks, worktree_ready, worktrees
 from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.code_checks import CodeRunError
 from viki_agent.code.code_files import CodeError
@@ -30,6 +32,8 @@ from viki_agent.code.worktree_ready import (
     copy_included,
     include_list,
 )
+from viki_agent.code.worktree_rules import Decision
+from viki_agent.code.worktrees import WorktreeService
 from viki_agent.session import now_iso
 from viki_agent.storage import CheckRow
 
@@ -579,6 +583,35 @@ async def test_state_ignores_a_run_from_before_the_tree_last_became_ready(tmp_pa
     assert ready.state(rig.workspace_id, WORKTREE) == "none"
     await runner.start(check_id, WORKTREE)
     await _settled(runner, check_id)
+    assert ready.state(rig.workspace_id, WORKTREE) == "passed"
+
+
+@windows_only
+async def test_a_kept_removal_keeps_the_passed_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A removal claims the row, keeps the tree (dirty, refused by Git, changed) and puts the
+    row back: nothing about the tree's files changed, so its setup still counts."""
+    rig = _rig(tmp_path)
+    rig.worktree()
+    check_id = _flagged(rig, "echo ran> setup-ran.txt")
+    runner = rig.runner()
+    ready = _ready(rig, runner)
+    await runner.start(check_id, WORKTREE)
+    await _settled(runner, check_id)
+    assert ready.state(rig.workspace_id, WORKTREE) == "passed"
+    later = "2999-01-01T00:00:00.000Z"  # an injected clock: the removal comes after the run
+    monkeypatch.setattr(worktrees, "now_iso", lambda: later)
+    row = rig.store.get_worktree(WORKTREE)  # as the removal read it, before it claimed it
+    assert row is not None
+    rig.store.update_worktree_state(WORKTREE, "ready", "removing", later)
+    service: Any = SimpleNamespace(_store=rig.store)
+    service._put_back = functools.partial(WorktreeService._put_back, service)
+    keep = Decision(WORKTREE, "remove", "merged", None, None, None)
+
+    WorktreeService._kept(service, row, keep, "changed")  # pyright: ignore[reportPrivateUsage]
+
+    assert rig.store.get_worktree(WORKTREE) == row
     assert ready.state(rig.workspace_id, WORKTREE) == "passed"
 
 

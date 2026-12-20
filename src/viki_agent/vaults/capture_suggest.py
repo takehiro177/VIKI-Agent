@@ -293,8 +293,23 @@ class CaptureSuggester:
         listing: CaptureListing,
         deadline: float,
     ) -> tuple[str | None, int, int]:
-        """(failure reason, or None for done; suggested; rejected). A done run stores its map."""
-        if not await session.send(build_prompt(listing)):
+        """(failure reason, or None for done; suggested; rejected). A done run stores its map.
+        The one `deadline` covers sending the prompt too: a send still pending at the deadline,
+        or when the session closes, is cancelled and the turn interrupted."""
+        send = asyncio.ensure_future(session.send(build_prompt(listing)))
+        try:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    await _sent(send, session, turn)
+            except TimeoutError:
+                await _drop(send, session)
+                return "deadline", 0, 0
+            if not send.done():  # the session closed while the prompt was being sent
+                await _drop(send, session)
+                return _closed(turn), 0, 0
+        finally:
+            send.cancel()  # a no-op once it is done; ends it if this task is cancelled
+        if not send.result():
             return turn.error or "not_sent", 0, 0
         while True:
             turn.wake.clear()
@@ -311,9 +326,7 @@ class CaptureSuggester:
                     await session.interrupt()
                 return "deadline", 0, 0
         if turn.status != "success":
-            # Closed before the turn ended: by the app when the browser left, else on request.
-            closed = "app_closed" if turn.closed == "browser_gone" else "cancelled"
-            return turn.error or turn.status or closed, 0, 0
+            return turn.error or turn.status or _closed(turn), 0, 0
         parsed = parse_reply(turn.text, listing, stamp(self._wall()))
         if not parsed or not parsed[0]:
             return "no_suggestions", 0, parsed[1] if parsed else 0
@@ -348,6 +361,37 @@ class CaptureSuggester:
             suggested=suggested,
             rejected=rejected,
         )
+
+
+async def _sent(send: asyncio.Future[bool | None], session: _Session, turn: _Turn) -> None:
+    """Wait until the send finishes or the session closes, denying any card meanwhile."""
+    while True:
+        turn.wake.clear()
+        if turn.card:
+            turn.card = False
+            session.deny_pending()
+        if send.done() or turn.closed is not None:
+            return
+        wake = asyncio.ensure_future(turn.wake.wait())
+        try:
+            await asyncio.wait((send, wake), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            wake.cancel()
+
+
+async def _drop(send: asyncio.Future[bool | None], session: _Session) -> None:
+    """Cancel a pending send, wait for it to end, then attempt to interrupt the turn."""
+    send.cancel()
+    await asyncio.wait((send,))
+    if not send.cancelled():
+        send.exception()  # read, so a send that failed as it was cancelled logs nothing
+    with contextlib.suppress(Exception):
+        await session.interrupt()
+
+
+def _closed(turn: _Turn) -> str:
+    """Closed before the turn ended: by the app when the browser left, else on request."""
+    return "app_closed" if turn.closed == "browser_gone" else "cancelled"
 
 
 def _decode(

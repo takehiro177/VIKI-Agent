@@ -396,6 +396,24 @@ test("remove parses the outcome", async () => {
     );
 });
 
+test.each([
+  "hidden_changes",
+  "worktree_refs",
+  "in_progress",
+  "unpushed",
+  "trash_left",
+  "protected_inside",
+])("remove accepts the keep reason %s", async (reason) => {
+  const kept = { worktree: tree({ state: "kept" }), outcome: "kept", reason, changes: null };
+  const body = { policy_revision: 3, root_physical_id: "p" };
+  expect(await createRootsApi("t", reply(kept)).remove(T, body)).toEqual(kept);
+});
+
+test("a cleanup decision may keep a worktree for a protected folder inside it", async () => {
+  const kept = decision({ action: "keep", reason: "protected_inside" });
+  expect(await createRootsApi("t", reply({ decision: kept })).done?.(T)).toEqual(kept);
+});
+
 test("archives sends a Bearer GET and parses enabled plus rows", async () => {
   const fetchImpl = reply({
     enabled: true,

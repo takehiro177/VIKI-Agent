@@ -15,7 +15,7 @@ import logging
 import os
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -708,6 +708,42 @@ async def test_a_merge_that_landed_in_another_base_answers_merged_with_no_cleanu
     assert records == ["merged into a base other than the one shown: pr_changed"]
 
 
+@pytest.mark.parametrize(
+    "after",
+    [
+        pytest.param(Done(stdout="not json"), id="unreadable-reread"),
+        pytest.param(Done(stdout="x" * ((1 << 20) + 1)), id="oversized-reread"),
+        pytest.param(Done(returncode=4), id="signed-out-reread"),
+        pytest.param(Done(returncode=1, stderr=STDERR), id="failed-reread"),
+    ],
+)
+async def test_a_merge_whose_result_cannot_be_read_is_merge_unconfirmed(
+    rig: Rig, caplog: pytest.LogCaptureFixture, after: Done
+) -> None:
+    caplog.set_level(logging.WARNING)
+    # The read before (open, mergeable), the merge itself (exit 0: it was sent), the read after.
+    rig.answer(_out([rig.pr(41)]), Done(stdout=""), after)
+    assert await _refused(rig.merge()) == "merge_unconfirmed"
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"], ["pr", "merge"], ["pr", "list"]]
+    assert rig.finish.calls == []  # the sweep settles the worktree later
+    assert STDERR not in caplog.text
+
+
+async def test_a_timeout_reading_a_sent_merge_is_merge_unconfirmed(rig: Rig) -> None:
+    rig.answer(_out([rig.pr(41)]), Done(stdout=""))
+    reads: list[int] = []
+
+    def during(argv: list[str]) -> None:
+        if argv[1:3] == ["pr", "list"]:
+            reads.append(1)
+            if len(reads) == 2:
+                raise Expired
+
+    rig.run.during = during
+    assert await _refused(rig.merge()) == "merge_unconfirmed"
+    assert rig.finish.calls == []
+
+
 async def test_a_merge_still_open_on_another_base_is_gh_failed(rig: Rig) -> None:
     rig.answer(_out([rig.pr(41)]), Done(stdout=""), _out([rig.pr(41, baseRefName="release-1")]))
     assert await _refused(rig.merge(base="main")) == "gh_failed"
@@ -796,14 +832,100 @@ async def test_create_still_refuses_a_card_copy(rig: Rig, monkeypatch: pytest.Mo
     assert rig.run.calls == []
 
 
-async def _create_card(rig: Rig, title: object = TITLE, base: object = "main") -> Created:
+async def _create_card(
+    rig: Rig,
+    title: object = TITLE,
+    base: object = "main",
+    before_create: Callable[[], None] | None = None,
+) -> Created:
     return await rig.actions.create_card(
         rig.worktree_id,
         *rig.admission(),
         rig.head,
         title,  # type: ignore[arg-type]  # a body's field, checked by the service
         base,  # type: ignore[arg-type]  # a body's field, checked by the service
+        before_create=before_create,
     )
+
+
+async def test_create_card_calls_before_create_once_right_before_gh_pr_create(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _card_copy(rig, monkeypatch)
+    rig.answer(_out([]), _url())
+    seen: list[tuple[list[list[str]], bool]] = []
+    runs = rig.gh._runs
+
+    def before_create() -> None:
+        # Inside the write's `gh` slot: of the two, only one is still free.
+        first, second = runs.acquire(blocking=False), runs.acquire(blocking=False)
+        for taken in (first, second):
+            if taken:
+                runs.release()
+        seen.append(([argv[:2] for argv in rig.argvs()], first and not second))
+
+    assert await _create_card(rig, before_create=before_create) == Created(41, f"{PULL}/41")
+    assert seen == [([["pr", "list"]], True)]
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"], ["pr", "create"]]
+
+
+async def test_create_card_runs_before_create_after_the_push_and_open_checks(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _card_copy(rig, monkeypatch)
+    calls: list[int] = []
+    rig.answer(_out([rig.pr(40, headRefOid="b" * 40)]))
+    assert await _refused(_create_card(rig, before_create=lambda: calls.append(1))) == "pr_exists"
+    rig.head = rig.commit("later\n")
+    rig.answer(_out([]))
+    assert await _refused(_create_card(rig, before_create=lambda: calls.append(1))) == "not_pushed"
+    assert calls == []
+
+
+async def test_a_refusal_from_before_create_stops_gh_pr_create(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _card_copy(rig, monkeypatch)
+    rig.answer(_out([]), _url())
+    calls: list[int] = []
+
+    def card_busy() -> None:
+        calls.append(1)
+        raise CodeError("card_busy")
+
+    assert await _refused(_create_card(rig, before_create=card_busy)) == "card_busy"
+    assert calls == [1]
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
+    # The slot and the worktree are free again.
+    rig.answer(_out([]), _url())
+    assert await _create_card(rig) == Created(41, f"{PULL}/41")
+
+
+def _admin(path: Path) -> Path:
+    return Path(os.path.realpath(_git(path, "rev-parse", "--absolute-git-dir").strip()))
+
+
+async def test_every_write_and_its_reads_run_gh_on_the_worktrees_verified_git_directory(
+    rig: Rig,
+) -> None:
+    rig.environ["GIT_DIR"] = str(rig.code.folder / ".git")
+    rig.environ["git_work_tree"] = str(rig.code.folder)
+    rig.answer(_out([]), _url())
+    await rig.create()
+    rig.answer(_out([rig.pr(41, isDraft=True)]), Done(stdout=""))
+    await rig.ready()
+    rig.answer(_out([rig.pr(41)]), Done(stdout=""), _out([rig.pr(41, state="MERGED")]))
+    await rig.merge()
+    rig.answer(_out([]))
+    await rig.actions.refuse_open_pull(rig.code.workspace_id, rig.worktree_id, rig.head)
+    await rig.actions.refuse_any_pull(rig.code.workspace_id, rig.worktree_id, rig.head)
+    assert len(rig.run.calls) == 9
+    admin, root = _admin(rig.path), Path(os.path.realpath(rig.path))
+    for call in rig.run.calls:
+        keys = [key for key in call["env"] if key.upper() in ("GIT_DIR", "GIT_WORK_TREE")]
+        assert sorted(keys) == ["GIT_DIR", "GIT_WORK_TREE"]
+        assert Path(os.path.realpath(call["env"]["GIT_DIR"])) == admin
+        assert Path(os.path.realpath(call["env"]["GIT_WORK_TREE"])) == root
 
 
 async def test_create_card_opens_a_card_copys_draft_with_its_exact_argv(

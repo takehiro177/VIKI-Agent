@@ -41,6 +41,7 @@ from viki_agent.automation.brief import (
 )
 from viki_agent.decision_loop.contracts import DecisionSettings
 from viki_agent.decision_loop.detectors import Observation, detect
+from viki_agent.decision_loop.engine import owner_of
 from viki_agent.decision_loop.state import BuiltState, History, Now, Owner, build_state
 from viki_agent.domain import CanonicalRoot
 from viki_agent.vaults.vault import Note, ScanResult, VaultError, VaultService
@@ -972,11 +973,13 @@ def test_task_overview_is_read_once_per_project_and_only_for_kept_items(
 # --- the tags under a never-send tag rule (detect, then build_state) --------------------------
 
 
-def built_under(facts: VaultFacts, *never_send: str) -> dict[str, BuiltState]:
+def built_under(
+    facts: VaultFacts, *never_send: str, send_level: str = "excerpts"
+) -> dict[str, BuiltState]:
     """Each candidate `detect` finds in `facts`, by type, as `build_state` builds it under
-    these never-send entries."""
+    these never-send entries (at the default send level unless `send_level` says otherwise)."""
     now = datetime(2026, 10, 9, 9, 0, tzinfo=UTC)
-    settings = DecisionSettings(never_send=never_send)
+    settings = DecisionSettings(never_send=never_send, send_level=send_level)
     obs = Observation(WID, "vault", facts, (), (), None, ())
     moment = Now(None, False, False, now, 0)
     return {
@@ -1015,7 +1018,224 @@ def test_an_unreadable_overview_still_blocks_its_task_under_a_tag_rule(tmp_path:
     assert built_under(facts, "health/")["tasks_due"].blocked is False
 
 
+# --- a Never send tag written anywhere in a capture holds the capture --------------------------
+
+_CAPTURE_HEAD = "---\ncaptured: 2026-10-01T00:00:00+00:00\n---\n"
+
+
+def _capture(vault: Path, name: str, body: str, head: str = _CAPTURE_HEAD) -> None:
+    write(vault / "00-inbox" / name, head + body)
+
+
+def test_an_inline_tag_below_the_excerpt_cut_holds_the_capture(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    body = "Medical result: biopsy came back, discuss with Dr K. " + "detail " * 330
+    assert len(body) > INBOX_EXCERPT_CHARS
+    _capture(vault, "a.md", body + "\n\n#private\n")
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert facts.inbox.items[0].tags == ("private",)
+    assert len(facts.inbox.items[0].excerpt) == INBOX_EXCERPT_CHARS  # the excerpt is not widened
+    for send_level in ("excerpts", "sections"):
+        built = built_under(facts, "#private", send_level=send_level)["inbox"]
+        assert (built.blocked, "biopsy" in str(built.state)) == (True, False)
+
+
+def test_a_capture_under_the_excerpt_cut_is_held_as_before(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    body = "Medical result: biopsy came back, discuss with Dr K. " + "detail " * 200
+    assert len(body) < INBOX_EXCERPT_CHARS
+    _capture(vault, "a.md", body + "\n\n#private\n")
+    built = built_under(read_vault_facts(service(vault), WID, TODAY), "#private")["inbox"]
+    assert (built.blocked, "biopsy" in str(built.state)) == (True, False)
+
+
+def test_a_tag_at_the_end_of_a_capture_of_the_largest_size_holds_it(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    tail = "\n#private\n"
+    filler = "x " * ((MAX_INBOX_NOTE_BYTES - len(_CAPTURE_HEAD) - len(tail)) // 2)
+    text = _CAPTURE_HEAD + filler + tail
+    write(vault / "00-inbox" / "a.md", text)
+    assert (vault / "00-inbox" / "a.md").stat().st_size <= MAX_INBOX_NOTE_BYTES
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert [item.tags for item in facts.inbox.items] == [("private",)]
+    assert built_under(facts, "#private")["inbox"].blocked is True
+
+
+def test_inline_tags_join_the_frontmatter_tags_once_each_and_nested_tags_count(
+    tmp_path: Path,
+) -> None:
+    vault = tmp_path / "vault"
+    head = "---\ncaptured: 2026-10-01T00:00:00+00:00\ntags: [Work]\n---\n"
+    _capture(vault, "a.md", "start\n" * 600 + "#Health/mood and #work and #health/mood\n", head)
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert [item.tags for item in facts.inbox.items] == [("work", "health/mood")]
+    assert built_under(facts, "#health")["inbox"].blocked is True
+
+
+def test_a_hash_that_is_no_tag_below_the_cut_does_not_hold_a_capture(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    _capture(vault, "a.md", "start\n" * 600 + "C# notes, mail#private, #privateish, #2026\n")
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert [item.tags for item in facts.inbox.items] == [("privateish",)]
+    built = built_under(facts, "#private")["inbox"]
+    assert (built.blocked, built.held_back) == (False, 0)
+
+
+def test_a_capture_with_an_unclosed_frontmatter_has_unknown_tags_and_is_held(
+    tmp_path: Path,
+) -> None:
+    vault = tmp_path / "vault"
+    write(
+        vault / "00-inbox" / "a.md",
+        "---\ncaptured: 2026-10-01T00:00:00+00:00\n" + "start\n" * 600 + "#private\n",
+    )
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert [(item.tags, item.excerpt) for item in facts.inbox.items] == [(None, "")]
+    built = built_under(facts, "#private")["inbox"]
+    assert (built.blocked, "start" in str(built.state)) == (True, False)
+
+
+def test_a_capture_whose_tags_cannot_be_read_is_held_under_a_tag_rule(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    head = "---\ncaptured: 2026-10-01T00:00:00+00:00\ntags: [c++]\n---\n"
+    _capture(vault, "a.md", "private detail\n", head)
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert [item.tags for item in facts.inbox.items] == [None]
+    assert built_under(facts, "#private")["inbox"].blocked is True
+    assert built_under(facts, "health/")["inbox"].blocked is False  # a folder rule needs no tags
+
+
+def test_a_capture_over_the_size_cap_is_never_read_and_never_an_item(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    _capture(vault, "huge.md", "x " * (MAX_INBOX_NOTE_BYTES // 2) + "\n#private\n")
+    reader = service(vault)
+    calls = spy_reads(reader, monkeypatch)
+    facts = read_vault_facts(reader, WID, TODAY)
+    assert calls == []
+    assert facts.inbox.items == ()
+    assert "x x x" not in str(built_under(facts, "#private")["inbox"].state)
+
+
+def test_a_capture_that_grew_past_the_size_cap_after_the_scan_is_not_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    _capture(vault, "a.md", "private detail " * 6000 + "\n#private\n")
+    reader = service(vault)
+    scanned = reader.scan(WID)
+    assert scanned.entries[0].bytes > MAX_INBOX_NOTE_BYTES
+    stale = dataclasses.replace(
+        scanned, entries=tuple(dataclasses.replace(e, bytes=100) for e in scanned.entries)
+    )
+    monkeypatch.setattr(reader, "scan", lambda workspace_id: stale)
+    facts = read_vault_facts(reader, WID, TODAY)
+    assert facts.inbox.items == ()
+    # Not even with no Never send rule at all: the capture's text is never put in a request.
+    assert "private detail" not in str(built_under(facts)["inbox"].state)
+
+
+def test_a_capture_that_cannot_be_decoded_or_read_is_never_an_item(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "vault"
+    (vault / "00-inbox").mkdir(parents=True)
+    (vault / "00-inbox" / "a-bad.md").write_bytes(b"\xff\xfe not utf-8 at all #private")
+    _capture(vault, "b-fails.md", "private detail\n")
+    reader = service(vault)
+    original = reader.read
+
+    def failing(workspace_id: str, ref: str) -> Note:
+        if ref.endswith("b-fails.md"):
+            raise VaultError("read_failed")
+        return original(workspace_id, ref)
+
+    monkeypatch.setattr(reader, "read", failing)
+    facts = read_vault_facts(reader, WID, TODAY)
+    assert (facts.inbox.items, facts.inbox.partial) == ((), True)
+    assert "private detail" not in str(built_under(facts)["inbox"].state)
+
+
+# --- a Never send tag written anywhere in a tasks file holds every task of it ----------------
+
+
+def _tasks_under(vault: Path, *never_send: str) -> BuiltState:
+    return built_under(read_vault_facts(service(vault), WID, TODAY), *never_send)["tasks_due"]
+
+
+def test_a_tag_on_another_line_of_a_tasks_file_holds_its_task(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write(
+        vault / "10-projects" / "alpha" / "tasks.md",
+        "#private\n\n- [ ] Pay the divorce lawyer 📅 2026-10-09\n",
+    )
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert [item.tags for item in facts.tasks.items] == [("private",)]
+    built = _tasks_under(vault, "#private")
+    assert "divorce" not in str(built.state), (built.blocked, built.held_back)
+
+
+def test_a_tag_at_the_top_of_a_tasks_file_holds_every_task_at_the_default_level(
+    tmp_path: Path,
+) -> None:
+    vault = tmp_path / "vault"
+    write(
+        vault / "10-projects" / "alpha" / "tasks.md",
+        "---\ntags: [Work]\n---\n#private\n\n- [ ] Pay the divorce lawyer 📅 2026-10-09\n"
+        "- [ ] Call the bank 📅 2026-10-10\n",
+    )
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert [item.tags for item in facts.tasks.items] == [("work", "private")] * 2
+    sent = str(_tasks_under(vault, "#private").state)
+    assert "divorce" not in sent and "bank" not in sent
+
+
+def test_a_tasks_file_without_the_tag_sends_its_tasks(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write(
+        vault / "10-projects" / "alpha" / "tasks.md",
+        "- [ ] Pay the lawyer 📅 2026-10-09 #privateish\n",
+    )
+    assert "lawyer" in str(_tasks_under(vault, "#private").state)
+
+
+def test_a_tasks_file_whose_tags_cannot_be_read_is_held_under_a_tag_rule(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write(
+        vault / "10-projects" / "alpha" / "tasks.md",
+        "---\ntags: [c++]\n---\n- [ ] Pay the lawyer 📅 2026-10-09\n",
+    )
+    facts = read_vault_facts(service(vault), WID, TODAY)
+    assert [item.tags for item in facts.tasks.items] == [None]
+    assert "lawyer" not in str(_tasks_under(vault, "#private").state)
+
+
 # --- read_goals -----------------------------------------------------------------------------
+
+
+def test_a_tag_in_a_project_overview_body_is_one_of_its_goal_tags(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    write(
+        vault / "10-projects" / "kestrel" / "kestrel.md",
+        '---\ntype: project\nstatus: active\ntitle: "Kestrel diagnosis plan"\n---\n'
+        "## Summary\nTreatment options.\n\n#private\n",
+    )
+    _capture(vault, "a.md", "plain capture\n")
+    reader = service(vault)
+    goals = read_goals(reader, WID, reader.scan(WID))
+    assert [g.tags for g in goals] == [("private",)]
+    # What a Decision request carries: the goal's title is held back under the tag rule.
+    settings = DecisionSettings(never_send=("#private",))
+    now = datetime(2026, 10, 9, 9, 0, tzinfo=UTC)
+    facts = read_vault_facts(reader, WID, TODAY)
+    obs = Observation(WID, "vault", facts, goals, (), None, ())
+    candidates = detect(obs, settings, (), now)
+    assert candidates
+    for candidate in candidates:
+        moment = Now(None, False, False, now, 0)
+        built = build_state(candidate, owner_of(obs), moment, History(), settings)
+        assert "Kestrel" not in str(built.state)
 
 
 def test_read_goals_keeps_only_active_projects_with_title_and_tags(tmp_path: Path) -> None:

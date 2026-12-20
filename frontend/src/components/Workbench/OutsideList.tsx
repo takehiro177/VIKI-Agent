@@ -27,6 +27,7 @@ const REASON_KEY: Record<OutsideReason, Key> = {
   changed: "worktrees.outside.reason.changed",
   in_use: "worktrees.outside.reason.in_use",
   pr_open: "worktrees.outside.reason.pr_open",
+  protected_inside: "worktrees.outside.reason.protected_inside",
   unknown: "worktrees.outside.reason.unknown",
 };
 

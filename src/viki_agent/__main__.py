@@ -1326,6 +1326,12 @@ def _app_version() -> str:
         return ""
 
 
+class _DeniedRoots(list[Path]):
+    """The deny list, carrying every protected row's physical id for `denied_destination`."""
+
+    protected_ids: frozenset[str] = frozenset()
+
+
 def _denied_roots(
     cfg: config.Config,
     spaces: WorkspaceService,
@@ -1333,21 +1339,33 @@ def _denied_roots(
     claude_homes: Sequence[Path] = (),
 ) -> Callable[[], list[Path]]:
     """The folders an export, a backup or a restore never writes into, read when called.
-    `claude_homes` are the extra Claude accounts' homes."""
-    return lambda: [
-        cfg.data_dir,
-        # `~/.claude` stays a provider home when CLAUDE_CONFIG_DIR moves `claude_home` elsewhere.
-        Path.home() / ".claude",
-        cfg.claude_home,
-        *claude_homes,
-        Path.home() / ".codex",
-        # The working directory this launch actually serves. A `VIKI_VAULT` override of an
-        # unregistered folder is an ephemeral workspace and never a row, so the listing below
-        # cannot see it — and without this an export could be written into the live vault the
-        # session is running in.
-        active.cwd,
-        *(Path(w.root.display) for w in spaces.list(kind=None)),
-    ]
+    `claude_homes` are the extra Claude accounts' homes. A protected vault counts where it was
+    registered, where its folder is now and by its folder id, so one moved elsewhere on its
+    drive is still never written, even where the system cannot say where it went."""
+
+    def roots() -> list[Path]:
+        places = spaces.protected_places()
+        denied = _DeniedRoots(
+            [
+                cfg.data_dir,
+                # `~/.claude` stays a provider home when CLAUDE_CONFIG_DIR moves `claude_home`.
+                Path.home() / ".claude",
+                cfg.claude_home,
+                *claude_homes,
+                Path.home() / ".codex",
+                # The working directory this launch actually serves. A `VIKI_VAULT` override of
+                # an unregistered folder is an ephemeral workspace and never a row, so the
+                # listing below cannot see it — and without this an export could be written
+                # into the live vault the session is running in.
+                active.cwd,
+                *(Path(w.root.display) for w in spaces.list(kind=None)),
+                *(Path(p.current_display) for p in places if p.current_display),
+            ]
+        )
+        denied.protected_ids = frozenset(p.physical_id for p in places)
+        return denied
+
+    return roots
 
 
 def _data_services(

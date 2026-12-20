@@ -294,6 +294,124 @@ def test_a_corrupt_row_is_refused_and_holds_its_workspace(tmp_path: Path) -> Non
     journal.plan(_id(3), _root(OTHER_WS), "delete", (_remove("z.md"),), REQUEST)
 
 
+_BAD_STEPS = (
+    '[{"n":0,"action":"remove","ref":"a//n.md","to":null,"pre":null,"post":null,"preimage":null}]'
+)
+
+
+def _insert_row(journal: OperationJournal, operation_id: str, workspace: str, steps: str) -> None:
+    with cast(Any, journal)._store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO vault_operations VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                operation_id,
+                workspace,
+                "1:2",
+                7,
+                "delete",
+                REQUEST,
+                steps,
+                "applying",
+                "2026-10-02T00:00:00.000Z",
+                "2026-10-02T00:00:00.000Z",
+            ),
+        )
+
+
+def test_scan_answers_the_readable_rows_and_the_ids_of_unreadable_ones(tmp_path: Path) -> None:
+    journal = _journal(tmp_path)
+    journal.plan(_id(1), _root(), "delete", (_remove("a.md"),), REQUEST)
+    _insert_row(journal, _id(2), WS, _BAD_STEPS)
+    journal.plan(_id(3), _root(OTHER_WS), "delete", (_remove("b.md"),), OTHER_REQUEST)
+    _insert_row(journal, _id(4), OTHER_WS, "not json")
+
+    rows, unreadable = journal.scan(WS)
+    assert ([row.operation_id for row in rows], unreadable) == ([_id(1)], [_id(2)])
+    rows, unreadable = journal.scan(OTHER_WS)
+    assert ([row.operation_id for row in rows], unreadable) == ([_id(3)], [_id(4)])
+    rows, unreadable = journal.scan(None)
+    assert ([row.operation_id for row in rows], unreadable) == ([_id(1), _id(3)], [_id(2), _id(4)])
+    assert journal.scan("00000000-0000-4000-8000-0000000000a9") == ([], [])
+    # `list_pending` keeps refusing the whole list, for the callers that rely on that.
+    with pytest.raises(PublicationError) as failure:
+        journal.list_pending()
+    assert failure.value.code == "journal_corrupt"
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        '[{"n":0,"action":[],"ref":"n.md","to":null,"pre":null,"post":null,"preimage":null}]',
+        '[{"n":0,"action":{},"ref":"n.md","to":null,"pre":null,"post":null,"preimage":null}]',
+        '[{"n":0,"action":"remove","ref":"n.md","to":null,"pre":null,"post":null,"preimage":[]}]',
+        '{"n":0}',
+        '"xx"',
+    ],
+)
+def test_a_row_of_any_damaged_shape_is_unreadable_and_stays_in_its_own_vault(
+    tmp_path: Path, steps: str
+) -> None:
+    journal = _journal(tmp_path)
+    journal.plan(_id(1), _root(OTHER_WS), "delete", (_remove("b.md"),), OTHER_REQUEST)
+    _insert_row(journal, _id(2), WS, steps)
+
+    rows, unreadable = journal.scan(OTHER_WS)
+    assert ([row.operation_id for row in rows], unreadable) == ([_id(1)], [])
+    rows, unreadable = journal.scan(WS)
+    assert ([row.operation_id for row in rows], unreadable) == ([], [_id(2)])
+    journal.delete_unparsed(_id(2))
+
+
+def test_scan_refuses_past_the_row_bound_like_list_pending(tmp_path: Path) -> None:
+    journal = _journal(tmp_path)
+    for n in range(MAX_LIVE_OPERATIONS + 1):
+        _insert_row(journal, _id(n + 1), WS, _BAD_STEPS)
+    with _refusal("journal_corrupt"):
+        journal.scan(WS)
+
+
+def test_delete_unparsed_removes_one_row_by_id_whatever_its_state(tmp_path: Path) -> None:
+    journal = _journal(tmp_path)
+    journal.plan(_id(1), _root(), "delete", (_remove("a.md"),), REQUEST)
+    _insert_row(journal, _id(2), WS, _BAD_STEPS)
+
+    journal.delete_unparsed(_id(2))
+
+    assert [row.operation_id for row in journal.list_pending()] == [_id(1)]
+    with _refusal("recovery_required"):
+        journal.delete_unparsed(_id(2))
+
+
+def test_a_sweep_with_an_unreadable_row_removes_nothing_and_still_answers(
+    tmp_path: Path,
+) -> None:
+    store, root = _recovery(tmp_path)
+    expired = store.put(WS, "deleted", "old.md", b"old")
+    fileless = store.put(WS, "deleted", "gone.md", b"gone")
+    kept = store.put(WS, "deleted", "kept.md", b"kept")
+    with cast(Any, store)._store._connection(write=True) as connection:
+        connection.execute(
+            "UPDATE vault_recovery SET expires_at=? WHERE recovery_id IN (?,?)",
+            ("2026-01-01T00:00:00.000Z", expired.recovery_id, fileless.recovery_id),
+        )
+    (root / f"{fileless.recovery_id}.bin").unlink()
+    (root / "stray.tmp").write_bytes(b"no row")
+    journal = OperationJournal(cast(Any, store)._store)
+    _insert_row(journal, _id(9), WS, _BAD_STEPS)
+    before = sorted(os.listdir(root))
+
+    # The unreadable row may name an expired copy, so every entry and file stays this round.
+    swept = store.sweep(datetime.now(UTC))
+    assert [e.recovery_id for e in swept] == [expired.recovery_id, kept.recovery_id]
+    assert sorted(os.listdir(root)) == before
+    assert len(_rows(store)) == 3
+
+    # Once the unreadable row is forgotten, the next sweep removes what has expired.
+    journal.delete_unparsed(_id(9))
+    assert store.sweep(datetime.now(UTC)) == [kept]
+    assert os.listdir(root) == [f"{kept.recovery_id}.bin"]
+
+
 # ---------------------------------------------------------------- the private recovery store
 
 

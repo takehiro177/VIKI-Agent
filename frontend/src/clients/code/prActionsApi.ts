@@ -37,6 +37,7 @@ export const PR_ACTION_REFUSALS = [
   "worktree_moved",
   "gh_timeout",
   "gh_failed",
+  "merge_unconfirmed",
   "overloaded",
   "unknown_worktree",
   "invalid_body",

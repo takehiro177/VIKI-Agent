@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -12,6 +13,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from viki_agent.domain import CanonicalRoot
+from viki_agent.vaults import vault_api
 from viki_agent.vaults.vault import Excerpt, ScanResult, VaultService
 from viki_agent.vaults.vault_api import vault_routes
 from viki_agent.vaults.vault_git import Commit, NoteHistory
@@ -186,6 +188,28 @@ async def test_a_slow_history_read_answers_429_only_for_history_and_leaves_entri
         assert not workers
         # Both permits came back: a new history read is admitted.
         assert (await client.get(HISTORY, headers=AUTH)).status_code == 200
+
+
+async def test_a_metadata_body_that_never_arrives_answers_408_and_frees_its_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(vault_api, "INTAKE_S", 0.05)
+
+    async def stalled() -> AsyncIterator[bytes]:
+        await asyncio.sleep(3)
+        yield b"{}"
+
+    workers: set[asyncio.Task[object]] = set()
+    transport = httpx.ASGITransport(app=_app(VaultService(cast(WorkspaceService, None)), workers))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        for _ in range(2):
+            response = await asyncio.wait_for(
+                client.post("/api/v2/vaults/w/metadata", headers=AUTH, content=stalled()), 2
+            )
+            assert response.status_code == 408
+            assert response.json()["error"]["code"] == "intake_timeout"
+            await asyncio.sleep(0)
+            assert not workers
 
 
 async def test_four_request_admission_is_shielded_and_tracked() -> None:

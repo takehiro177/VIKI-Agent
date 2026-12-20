@@ -28,6 +28,13 @@
 - **Connectors.** Search Codex skills by name and description, see their source and check which servers have connected.
 - **Worktree cleanup.** A worktree whose folder you deleted leaves the list a day after its last change, or three days for a branch you named, and its scratch folder stays. Cleanup leaves a folder alone when it is no longer that worktree.
 
+- **Approval cards.** Claude Code shows the full web address, command options, skill arguments or workflow script when it asks for permission.
+- **Never send.** A tag anywhere in a tasks file holds back every task in it, and a tag in a project overview holds back its goal and plan offer.
+- **Bot requests.** If you answer on the desktop and in Slack, Discord or Mattermost at the same time, VIKI Agent keeps the first answer and the bot stays on.
+- **Review.** Refresh updates the open diff, and the Push button names the remote.
+- **Editing notes.** If another app changes your note, you can compare the version on disk with your draft.
+- **Database upgrades.** VIKI Agent makes one backup per upgrade and finishes an interrupted upgrade on the next start.
+
 ## VIKI Agent 0.2.0
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.

@@ -2,6 +2,8 @@
 
 The initial database is built beside its destination, closed and published without replacing
 an existing file. Failed/interrupted imports leave the original JSON available for recovery.
+A start rolls back a write a crash left half done only after copying the store and its journal
+aside, and an upgrade run keeps one validated backup, at the version it starts from.
 Checks reject existing redirected paths; they do not sandbox a hostile same-user process
 that replaces filesystem entries concurrently.
 """
@@ -12,7 +14,9 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import logging
 import os
+import re
 import sqlite3
 import stat
 import sys
@@ -23,7 +27,7 @@ import uuid
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, TypedDict, cast
+from typing import Any, BinaryIO, Literal, TypedDict, cast
 
 from viki_agent import osfs, protection
 from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
@@ -870,6 +874,12 @@ _SKILL_PROPOSAL_CHANGEABLE = frozenset(
 _LIVE_COMMANDS = ("accepted", "dispatching")
 _LIVE_APPROVALS = ("recorded", "delivering")
 _SIDECARS = ("-journal", "-wal", "-shm")
+# Every rollback journal SQLite writes starts with these eight bytes (its pager's journal magic).
+_JOURNAL_MAGIC = b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7"
+# A stage file of an upgrade's backup or of a hot-journal copy (tempfile names), with sidecars.
+_STAGE_NAME = re.compile(r"\.viki-migration-[A-Za-z0-9_]+\.sqlite3(?:-journal|-wal|-shm)?")
+_COPY_CHUNK = 1 << 20
+_log = logging.getLogger(__name__)
 _MESSAGES = {
     "busy": "The app store is busy. Close the other app that has it open, then try again.",
     "not_found": "Record not found.",
@@ -1157,6 +1167,16 @@ def check_file(path: Path) -> bool:
     return exists
 
 
+def _copy_to(read: Callable[[int, int], bytes], target: BinaryIO) -> None:
+    """Copy everything `read(size, offset)` yields into `target`, then make it durable."""
+    offset = 0
+    while chunk := read(_COPY_CHUNK, offset):
+        target.write(chunk)
+        offset += len(chunk)
+    target.flush()
+    os.fsync(target.fileno())
+
+
 # A Bot session's owner and kind, by the rule Bot usage applies (`bot_usage._SESSIONS`): a routine
 # run, then a Bot-thread seat, then the Bot's current chat, else a task thread.
 BOT_SESSION = (
@@ -1260,16 +1280,183 @@ class SessionStore:
                     # Existing destinations are never chmod'd; draft admission checks their ACLs.
                     protection.create_private_directory(self.path.parent)
                 self._create(records)
-            with self._connection(versions=_RECOGNISED_VERSIONS) as connection:
-                if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-                    raise StateError("corrupt")
-                version = connection.execute("PRAGMA user_version").fetchone()[0]
+            try:
+                version = self._checked_version()
+            except StateError as exc:
+                # SQLite's answer for a hot journal: a write killed after its pages reached the
+                # file. Roll it back once, carefully, then validate exactly as before.
+                if exc.code != "recovery_required":
+                    raise
+                self._roll_back_hot_journal()
+                version = self._checked_version()
             if version < SCHEMA_VERSION:
                 self._migrate()
+            self._sweep_stages()
         except OSError as exc:
             raise _error(exc) from None
         except protection.ProtectionError:
             raise StateError("unavailable") from None
+
+    def _checked_version(self) -> int:
+        """The store's version, read-only, after its header, schema and pages all check out."""
+        with self._connection(versions=_RECOGNISED_VERSIONS) as connection:
+            if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise StateError("corrupt")
+            return connection.execute("PRAGMA user_version").fetchone()[0]
+
+    def _roll_back_hot_journal(self) -> None:
+        """Roll back a write a crash left half done (SQLite's hot journal), keeping the store
+        and its journal as the crash left them beside it first.
+
+        It acts only on a journal SQLite wrote, beside a store whose header this build accepts
+        and with no WAL files. The playback is first proven on a staged copy of both files: a
+        copy that fails a full integrity check leaves the store and its journal in place, so
+        every start refuses it as before. Then both files are copied under stage names, made
+        durable, and published as `<store>.hot-journal-<id>.sqlite3` and its `-journal` without
+        replacing anything (named so SQLite sees the copy's journal as hot if someone opens the
+        copy). Only then does one read-write open run `BEGIN IMMEDIATE`, which plays the journal
+        back and takes the write reservation. SQLite treats a journal as hot only while no
+        connection holds that reservation, so a live writer's journal is never played back. A
+        refusal, or a failure before `BEGIN IMMEDIATE`, leaves the store and its journal
+        untouched, and the start answers as before. The kept pair is never restored or deleted
+        by the app. A kill at any point leaves nothing new, stage files the next successful
+        start's sweep removes, or whole published copies.
+        """
+        journal = Path(f"{self.path}-journal")
+        stages: list[Path] = []
+        try:
+            if not (self._check_paths() and check_file(journal)):
+                return
+            if check_file(Path(f"{self.path}-wal")) or check_file(Path(f"{self.path}-shm")):
+                return
+            with contextlib.ExitStack() as held:
+                if sys.platform == "win32":
+                    handle = held.enter_context(self.path.open("rb"))
+
+                    def read(size: int, offset: int) -> bytes:
+                        handle.seek(offset)
+                        return handle.read(size)
+                else:
+                    # Closing another descriptor on the store would drop SQLite's own locks.
+                    fd = held.enter_context(_header_descriptor(self.path))
+                    if not os.path.samestat(os.fstat(fd), os.lstat(self.path)):
+                        return
+
+                    def read(size: int, offset: int) -> bytes:
+                        return os.pread(fd, size, offset)
+
+                header = read(100, 0)
+                if (
+                    len(header) != 100
+                    or header[:16] != b"SQLite format 3\x00"
+                    or int.from_bytes(header[68:72], "big") != APPLICATION_ID
+                    or int.from_bytes(header[60:64], "big") not in _RECOGNISED_VERSIONS
+                    or header[18:20] != b"\x01\x01"
+                ):
+                    return
+                with journal.open("rb") as source:
+                    if source.read(len(_JOURNAL_MAGIC)) != _JOURNAL_MAGIC:
+                        return
+                before = [os.stat(path) for path in (self.path, journal)]
+                # SQLite ties a journal to no store file, and the quick check skips index
+                # content: only a full check of a played-back copy shows a journal that would
+                # mix two states. The copy goes before the kept pair is made, so at most one
+                # extra store copy exists at a time.
+                proof = self._stage_pair(read, journal, stages)
+                try:
+                    with contextlib.closing(sqlite3.connect(proof, isolation_level=None)) as copy:
+                        # Its first read plays the copy's journal back into the copy.
+                        sound = copy.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+                except sqlite3.Error:
+                    sound = False
+                for leftover in stages:
+                    leftover.unlink(missing_ok=True)
+                if not sound:
+                    _log.warning(
+                        "store: an interrupted write was left in place: "
+                        "its rollback failed a check on a copy"
+                    )
+                    return
+                stage = self._stage_pair(read, journal, stages)
+            after = [os.stat(path) for path in (self.path, journal)]
+            if [(s.st_size, s.st_mtime_ns) for s in before] != [
+                (s.st_size, s.st_mtime_ns) for s in after
+            ]:
+                return  # Someone else changed the files meanwhile; this copy may not be whole.
+            aside = self.path.with_name(f"{self.path.name}.hot-journal-{uuid.uuid4()}.sqlite3")
+            osfs.rename_no_replace(f"{stage}-journal", f"{aside}-journal")
+            osfs.rename_no_replace(stage, aside)
+            osfs.fsync_dir(self.path.parent)
+            if not self._check_paths():
+                return
+            with contextlib.closing(
+                sqlite3.connect(
+                    f"{self.path.as_uri()}?mode=rw",
+                    uri=True,
+                    timeout=BUSY_TIMEOUT_S,
+                    isolation_level=None,
+                )
+            ) as connection:
+                # The first statement to read the store plays a hot journal back (a playback
+                # always syncs unless synchronous is OFF), so it is this one, which also takes
+                # the write reservation. Any statement that reads the schema, a synchronous
+                # pragma included, would play it back outside the reservation.
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute("ROLLBACK")
+        except OSError, sqlite3.Error, StateError:
+            return  # Busy (a live writer) or refused: the start answers as it did before.
+        finally:
+            for leftover in stages:
+                with contextlib.suppress(OSError):
+                    leftover.unlink(missing_ok=True)
+        if not journal.exists():
+            _log.warning("store: rolled back an interrupted write")
+
+    def _stage_pair(
+        self, read: Callable[[int, int], bytes], journal: Path, stages: list[Path]
+    ) -> Path:
+        """Copy the store, through `read`, and its journal to a new durable stage pair named so
+        SQLite sees the copy's journal as hot for the copy; both names go into `stages` first."""
+        descriptor, name = tempfile.mkstemp(
+            prefix=".viki-migration-", suffix=".sqlite3", dir=self.path.parent
+        )
+        stage = Path(name)
+        stages.extend((stage, Path(f"{stage}-journal")))
+        with os.fdopen(descriptor, "wb") as target:
+            _copy_to(read, target)
+        with (
+            journal.open("rb") as source,
+            osfs.open_new_private(f"{stage}-journal") as target,
+        ):
+            _copy_to(lambda size, _offset: source.read(size), target)
+        return stage
+
+    def _sweep_stages(self) -> None:
+        """Delete the stage files a killed upgrade or recovery left in the data folder.
+
+        A `.viki-migration-*` stage exists only while `_backup` runs, inside an upgrade step's
+        write reservation, or while a start copies a hot journal aside, and then only as a copy
+        of files still in place or already published. So while this start holds the write
+        reservation, each one is a leftover and never the only copy of anything. Regular files
+        only, never through a link; a busy store leaves them for a later start.
+        """
+        if not self._stage_names():
+            return
+        with contextlib.suppress(StateError), self._connection(write=True):
+            for name in self._stage_names():
+                stage = self.path.parent / name
+                try:
+                    if check_file(stage):
+                        stage.unlink()
+                except OSError, StateError:
+                    continue
+
+    def _stage_names(self) -> list[str]:
+        try:
+            with os.scandir(self.path.parent) as entries:
+                return [entry.name for entry in entries if _STAGE_NAME.fullmatch(entry.name)]
+        except OSError:
+            return []
 
     def _check_paths(self) -> bool:
         exists = check_file(self.path)
@@ -1711,17 +1898,23 @@ class SessionStore:
     def _migrate(self) -> None:
         # Bounded to every step one call can cross: anything below 4 reaches 4 in one step, then
         # one step per version up to SCHEMA_VERSION, plus the final confirmation. Each step is its
-        # own reserved transaction with its own validated backup, so an interruption between them
-        # leaves a store that validates at the version its newest backup names.
+        # own reserved transaction; the run's first step makes the one validated backup, at the
+        # version the run starts from. A run stopped between steps leaves a store that validates
+        # at the last version it reached, and the next start's run backs that version up once.
+        # The rollback notes at each step below name the backup a run starting there leaves.
+        backup = True
         for _ in range(SCHEMA_VERSION - 2):
             with self._connection(write=True, versions=_RECOGNISED_VERSIONS) as connection:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
                 if version == SCHEMA_VERSION:
                     return  # A concurrent constructor already migrated the validated store.
-                self._migrate_step(connection, version)
+                self._migrate_step(connection, version, backup=backup)
+            backup = False
         raise StateError("corrupt")
 
-    def _migrate_step(self, connection: sqlite3.Connection, version: int) -> None:
+    def _migrate_step(
+        self, connection: sqlite3.Connection, version: int, *, backup: bool = True
+    ) -> None:
         # The writer reservation excludes other migrations and preference commits. Readers
         # can still inspect v1 while a separate read-only connection makes its backup. Each table
         # is counted from the version that adds it until the step that drops it.
@@ -1745,7 +1938,8 @@ class SessionStore:
             )
             if since <= version and (until is None or version + 1 < until)
         }
-        self._backup(version)
+        if backup:
+            self._backup(version)
         if version < 4:
             if version == 1:
                 connection.execute(_DRAFT_SCHEMA)
@@ -2579,6 +2773,50 @@ class SessionStore:
                 )
         return candidate
 
+    # An empty draft row nothing else depends on. Not text (`text_bytes`), not a quoted excerpt
+    # (format 3, which counts no text bytes), not an attachment (a draft-owned asset reference).
+    # Not the key of a chat or a source draft that has sent, in any scope: a send is found again
+    # by (session, source draft, revision), so a chat that has sent keeps its revision floor; a
+    # draft restarting at revision 1 would match that chat's old send of revision 1 and answer
+    # its receipt instead of sending.
+    _RECLAIMABLE_DRAFT = (
+        "d.text_bytes=0 AND d.format<>3 AND NOT EXISTS (SELECT 1 FROM asset_refs r "
+        "WHERE r.scope=d.scope AND r.owner_kind='draft' AND r.owner_id=d.key) "
+        "AND d.key NOT IN (SELECT session_id FROM commands "
+        "UNION ALL SELECT source_draft_id FROM commands)"
+    )
+
+    def reclaim_drafts(self, scope: str, *, max_keys: int) -> int:
+        """Delete the oldest empty draft rows of `scope` (`saved_at`, then `key`) until fewer than
+        `max_keys` rows remain. Returns how many were deleted; fewer when not enough are empty.
+
+        Only rows `_RECLAIMABLE_DRAFT` admits go. The read, the walk and the delete share one
+        `BEGIN IMMEDIATE`, as in `reclaim_approvals`, and the delete re-derives the same prefix
+        with one `LIMIT` subquery, never a list of placeholders.
+        """
+        with self._connection(write=True) as connection:
+            observed = connection.execute(
+                f"SELECT {self._RECLAIMABLE_DRAFT} FROM drafts d WHERE d.scope=? "
+                "ORDER BY d.saved_at, d.key",
+                (scope,),
+            ).fetchall()
+            rows = len(observed)
+            take = 0
+            for (eligible,) in observed:
+                if rows < max_keys:
+                    break
+                if eligible:
+                    rows -= 1
+                    take += 1
+            if not take:
+                return 0
+            return connection.execute(
+                "DELETE FROM drafts WHERE scope=? AND key IN (SELECT d.key FROM drafts d "
+                f"WHERE d.scope=? AND {self._RECLAIMABLE_DRAFT} "
+                "ORDER BY d.saved_at, d.key LIMIT ?)",
+                (scope, scope, take),
+            ).rowcount
+
     @staticmethod
     def _asset_rows(
         connection: sqlite3.Connection,
@@ -3165,6 +3403,99 @@ class SessionStore:
                     (row["state"], row["reason"], row["updated_at"], scope, command_id),
                 )
         return row
+
+    # Every other table with a `command_id` column in the current schema (pinned by a test).
+    # `task_flows` had one too; step 46 dropped it.
+    _COMMAND_ID_TABLES = (
+        "profile_commands",
+        "routine_commands",
+        "session_profile_bindings",
+        "setting_commands",
+        "workspaces",
+    )
+    # A send row no other reader still uses, with `:owner` the current launch.
+    _RECLAIMABLE_COMMAND = (
+        # Written by an earlier launch: only one launch holds the store, so an earlier launch's
+        # turns can never finish, and none of its tabs is waiting.
+        "c.owner<>:owner "
+        # Only a send the app knows reached the model: the driver write returned
+        # (`unknown` / `native_unconfirmed`). Every other state or reason may hold text that
+        # exists only here (Send history → Restore text).
+        "AND c.state='unknown' AND c.reason='native_unconfirmed' "
+        # Not the newest send of its (session, source draft): a window open across a restart may
+        # still hold that draft revision, and it must find this receipt, never send it again.
+        "AND EXISTS (SELECT 1 FROM commands newer WHERE newer.scope=c.scope "
+        "AND newer.session_id=c.session_id AND newer.source_draft_id=c.source_draft_id "
+        "AND newer.draft_revision>c.draft_revision) "
+        # Bot thread groups and bound Bot code copies read their sessions' sends.
+        "AND c.session_id NOT IN (SELECT session_id FROM bot_thread_sessions) "
+        "AND c.session_id NOT IN (SELECT session_id FROM bot_code_copies "
+        "WHERE state='bound' AND session_id IS NOT NULL) "
+        # A routine attempt not yet ended reads its send (`attempt_id` is the send's id) when
+        # the next start-up ends it.
+        "AND c.command_id NOT IN (SELECT attempt_id FROM task_attempts WHERE state<>'done') "
+        + "".join(
+            f"AND c.command_id NOT IN (SELECT command_id FROM {table} "
+            "WHERE command_id IS NOT NULL) "
+            for table in _COMMAND_ID_TABLES
+        )
+        # An attachment's name and origin are read from its send after the file expires.
+        + "AND NOT EXISTS (SELECT 1 FROM asset_refs r WHERE r.scope=c.scope "
+        "AND r.owner_kind='command' AND r.owner_id=c.command_id)"
+    )
+
+    def reclaim_commands(
+        self, scope: str, owner: str, *, max_rows: int, max_bytes: int, incoming_bytes: int
+    ) -> int:
+        """Delete the oldest send rows of `scope` (`created_at`, then `command_id`) that no other
+        reader still uses, until one more send of `incoming_bytes` text bytes fits: fewer than
+        `max_rows` rows and at most `max_bytes` text bytes. Returns how many were deleted. When
+        every eligible row together would still leave no room, it deletes nothing and returns 0:
+        history is never given up for a send that is refused anyway.
+
+        A row is eligible only when every rule of `_RECLAIMABLE_COMMAND` holds: written by an
+        earlier launch (`owner<>?`); in state `unknown` with reason `native_unconfirmed` (the
+        send is known to have reached the model; any other state or reason may hold text that
+        exists only here); not the newest row of its (session,
+        source draft); its session in no Bot thread group (`bot_thread_sessions`) and no bound
+        Bot code copy (`bot_code_copies`); its id not the `attempt_id` of an unended
+        `task_attempts` row and not a `command_id` of `profile_commands`, `routine_commands`,
+        `session_profile_bindings`, `setting_commands` or `workspaces`; and no `asset_refs` row
+        of owner kind `command` names it. A deleted row therefore never has asset references to
+        leave behind.
+
+        The read, the walk and the delete share one `BEGIN IMMEDIATE`, as in
+        `reclaim_approvals`: the set cannot change under the walk, and the delete re-derives the
+        same eligible prefix in the same total order with one `LIMIT` subquery, never a list of
+        placeholders. The quotas and the incoming size come from the caller.
+        """
+        if len(owner) != 36:
+            raise StateError("invalid_input")
+        with self._connection(write=True) as connection:
+            # One pass carries the scope totals and each row's eligibility.
+            observed = connection.execute(
+                f"SELECT c.text_bytes, ({self._RECLAIMABLE_COMMAND}) FROM commands c "
+                "WHERE c.scope=:scope ORDER BY c.created_at, c.command_id",
+                {"scope": scope, "owner": owner},
+            ).fetchall()
+            rows = len(observed)
+            total = sum(size for size, _ in observed)
+            take = 0
+            for size, eligible in observed:
+                if rows < max_rows and total + incoming_bytes <= max_bytes:
+                    break
+                if eligible:
+                    rows -= 1
+                    total -= size
+                    take += 1
+            if not take or rows >= max_rows or total + incoming_bytes > max_bytes:
+                return 0
+            return connection.execute(
+                "DELETE FROM commands WHERE scope=:scope AND command_id IN ("
+                "SELECT c.command_id FROM commands c WHERE c.scope=:scope "
+                f"AND {self._RECLAIMABLE_COMMAND} ORDER BY c.created_at, c.command_id LIMIT :take)",
+                {"scope": scope, "owner": owner, "take": take},
+            ).rowcount
 
     @staticmethod
     def _get_approval(

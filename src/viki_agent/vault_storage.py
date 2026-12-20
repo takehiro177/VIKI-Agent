@@ -2,20 +2,24 @@
 the "viki" starter set (`starter.py`) under a manifest that names it.
 
 Every other path in the app is read-only toward a vault. This module writes only inside a
-leaf it creates itself, under a parent that passed the deny set, and it can undo exactly what
-it wrote. Creation installs no hooks and needs no Git, CLI or login; the starter copies only
-the app's own resources.
+leaf it creates itself, under a parent that passed the deny set. A cancel removes what it
+wrote only while every entry in the folder is the app's and unchanged; otherwise it keeps
+every file and only forgets the reservation. Creation installs no hooks and needs no Git, CLI
+or login; the starter copies only the app's own resources.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import re
 import sys
 import unicodedata
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -51,10 +55,26 @@ MAX_NAME_CHARS = 64
 _ILLEGAL = '<>:"/\\|?*'
 _MANIFEST_DIR = ".viki"
 _MAX_MANIFEST_BYTES = 64 * 1024
+# Each file is written under this name beside its target, then renamed into place. A name of
+# this shape is always the app's own unfinished write: a resume and a cancel remove it.
+_TEMPORARY = re.compile(r"\.viki-bootstrap-[0-9a-f-]{36}\.tmp")
 # The two steps a killed process can stop between. They are named here so a test can make
 # one fail without patching `os.mkdir` or `json.dumps` for every other caller in the process.
 _mkdir = os.mkdir
 _dumps = json.dumps
+
+
+@dataclass(frozen=True)
+class _CancelPlan:
+    """What a cancel removes: `files` the app wrote and nobody changed, then `folders` (deepest
+    first, each only if empty), then the manifest when `manifest`. With `keep_all`, none of
+    them. `temporary` names the app's own unfinished writes, removed in every case."""
+
+    files: tuple[str, ...]
+    folders: tuple[str, ...]
+    temporary: tuple[str, ...]
+    manifest: bool
+    keep_all: bool
 
 
 def _now() -> str:
@@ -230,7 +250,14 @@ class VaultBootstrap:
             return completed, True, self._present(destination)
 
     def cancel(self, command_id: str, workspace_id: str) -> None:
-        """Undo a bootstrap: only the app's own artifacts, and only while nothing else is there.
+        """Undo a bootstrap: forget the reservation, and remove the app's own files only when
+        every entry in the folder is one the app wrote and still holds what it wrote.
+
+        Anything else in the folder (an edited file, a file or folder the app never wrote, a
+        link) keeps every file, the app's unchanged ones included, so the folder stays whole
+        for Open existing; the reservation is released either way. A file that cannot be
+        deleted (read-only, or open in another app) stops the removal and stays, with what the
+        app wrote after it; the reservation is released then too.
 
         `command_id` names the cancelling command, not the creating one: a stale reservation
         is cancelled by the window that met it, which carries its own id.
@@ -244,46 +271,171 @@ class VaultBootstrap:
             ):
                 raise WorkspaceError("not_app_created")
             destination = Path(workspace.root.display)
-            # A manifest was written only when this registration reserved a portable id, so a
-            # `.viki` folder beside a row without one belongs to someone else.
-            portable = workspace.portable_id is not None
             if destination.is_dir():
-                section = self._starter_section(destination) if portable else None
-                files: tuple[str, ...] = WELCOME_FILES
-                emptied: tuple[str, ...] = ()
-                if section is None:
-                    self._require_app_created(destination, portable=portable)
-                else:
-                    # The setup's own manifest names what it wrote, whichever starter version
-                    # wrote it; every check runs before the first deletion. Only the listed files
-                    # the walk found are deleted, so a listed name no file can have (`a?b.md` on
-                    # Windows, `<listed file>/x`) is skipped rather than failing midway.
-                    listed = self._manifest_files(section)
-                    walked, files = self._require_app_created(
-                        destination, portable=portable, starter_files=listed
-                    )
-                    self._require_unedited(destination, section["files"], listed)
-                    emptied = tuple(  # deepest first
-                        sorted(walked, key=lambda name: (name.count("/"), name), reverse=True)
-                    )
-                try:
-                    for name in files:
+                plan = self._cancel_plan(destination, workspace.portable_id)
+                for name in plan.temporary:
+                    # The app's own unfinished writes, by name: never the user's.
+                    with contextlib.suppress(OSError):
                         (destination / name).unlink(missing_ok=True)
-                    for name in emptied:
-                        if (destination / name).is_dir():
-                            (destination / name).rmdir()
-                    # The manifest goes last: a cancel stopped midway still names the starter, so
-                    # its retry walks the same set.
-                    manifest = destination / _MANIFEST_DIR
-                    if portable and manifest.is_dir():
-                        (manifest / "vault.json").unlink(missing_ok=True)
-                        manifest.rmdir()
-                except OSError:
-                    # What went stays gone; the row stays pending for a retry.
-                    raise WorkspaceError("not_app_created") from None
+                if not plan.keep_all:
+                    # A file that cannot be deleted (read-only, or open in another app) stops
+                    # the removal. What is left is the app's own unchanged files and that one,
+                    # so the row is released below all the same: the folder opens as an
+                    # existing vault and is never stuck behind a retry that cannot succeed.
+                    with contextlib.suppress(OSError):
+                        for name in plan.files:
+                            (destination / name).unlink(missing_ok=True)
+                        for name in plan.folders:
+                            if (destination / name).is_dir():
+                                (destination / name).rmdir()
+                        # The manifest goes last, so what is left still names its set.
+                        manifest = destination / _MANIFEST_DIR
+                        if plan.manifest and manifest.is_dir():
+                            (manifest / "vault.json").unlink(missing_ok=True)
+                            manifest.rmdir()
                 # The destination folder itself may have existed empty before the bootstrap, so
                 # it stays; only what the app wrote is removed.
             self._workspaces.remove_pending(workspace_id)
+
+    def _cancel_plan(self, destination: Path, portable_id: str | None) -> _CancelPlan:
+        """What a cancel may remove, decided before anything is removed.
+
+        A file counts as the app's only when it is one the app writes and still holds what the
+        app wrote: the welcome note's exact text, a plain manifest of the app's shape naming
+        this reservation's id, or a starter file whose bytes match the digest its manifest
+        recorded (under a starter manifest naming this id). The walk never descends through a
+        link or reparse point. Any other entry, or anything that cannot be read, keeps all.
+        """
+        keep = _CancelPlan((), (), (), manifest=False, keep_all=True)
+        # A manifest was written only when this registration reserved a portable id, so a
+        # `.viki` folder beside a row without one belongs to someone else.
+        portable = portable_id is not None
+        document = self._manifest_document(destination, follow_symlinks=False) if portable else None
+        section = document.get("starter") if document is not None else None
+        starter = False
+        recorded: dict[str, Any] = {}
+        known_files: set[str] = set(WELCOME_FILES)
+        known_folders: set[str] = set()
+        if (
+            document is not None
+            and isinstance(section, dict)
+            and section.get("name") == STARTER_NAME
+        ):
+            starter = True
+            if document.get("vault_id") != portable_id:
+                return keep
+            try:
+                # The setup's own manifest names what it wrote, whichever starter version
+                # wrote it. Only the listed files the walk finds are removed, so a listed name
+                # no file can have (`a?b.md` on Windows, `<listed file>/x`) is skipped.
+                listed = self._manifest_files(section)
+            except WorkspaceError:
+                return keep
+            recorded = section["files"]
+            known_files = {MANIFEST, *listed}
+            # A folder is the app's when this build's starter makes it or a listed file sits
+            # below it (an older version's folder). Any other, even empty, is the user's.
+            known_folders = {
+                *folders(),
+                *(
+                    "/".join(segments[:depth])
+                    for segments in (name.split("/")[:-1] for name in known_files)
+                    for depth in range(1, len(segments) + 1)
+                ),
+            }
+        elif portable:
+            known_files.add(MANIFEST)
+            known_folders.add(_MANIFEST_DIR)
+        walked: list[str] = []
+        found: list[str] = []
+        temporary: list[str] = []
+        has_manifest = False
+        keep_all = False
+        try:
+            if chain_has_reparse(destination):
+                return keep
+            unvisited = [destination]
+            while unvisited:
+                for entry in unvisited.pop().iterdir():
+                    name = entry.relative_to(destination).as_posix()
+                    if chain_has_reparse(entry):
+                        keep_all = True
+                    elif entry.is_dir():
+                        if name in known_folders:
+                            unvisited.append(entry)
+                            if name != _MANIFEST_DIR:
+                                walked.append(name)
+                        else:
+                            keep_all = True
+                    elif entry.is_file() and _TEMPORARY.fullmatch(entry.name):
+                        temporary.append(name)
+                    elif entry.is_file() and name in known_files:
+                        if name == MANIFEST:
+                            has_manifest = True
+                        else:
+                            found.append(name)
+                    else:
+                        keep_all = True
+            if not keep_all:
+                if starter:
+                    # A listed name on disk as a folder is not the file the app wrote.
+                    if known_files & set(walked):
+                        keep_all = True
+                    for name in found:
+                        data = osfs.read_regular(
+                            destination / name, MAX_INSTRUCTION_BYTES, follow_symlinks=False
+                        )
+                        # A file past the bound reads truncated, so its digest never matches.
+                        if hashlib.sha256(data).hexdigest() != recorded.get(name):
+                            keep_all = True
+                else:
+                    keep_all = not self._blank_unchanged(
+                        destination, found, has_manifest, document, portable_id
+                    )
+        except OSError:
+            keep_all = True
+        if keep_all:
+            return _CancelPlan((), (), tuple(temporary), manifest=False, keep_all=True)
+        folders_deepest_first = tuple(
+            sorted(walked, key=lambda name: (name.count("/"), name), reverse=True)
+        )
+        return _CancelPlan(
+            tuple(found),
+            folders_deepest_first,
+            tuple(temporary),
+            manifest=portable,
+            keep_all=False,
+        )
+
+    def _blank_unchanged(
+        self,
+        destination: Path,
+        found: list[str],
+        has_manifest: bool,
+        document: dict[str, Any] | None,
+        portable_id: str | None,
+    ) -> bool:
+        """True when the blank set on disk is exactly what the app wrote: the welcome note holds
+        the text it was written from, and a manifest, if there, has the app's four keys, its
+        schema and this reservation's id (its `created_at` cannot be written again to compare)."""
+        if found:
+            with (self._resources / "welcome.en.md").open("r", encoding="utf-8") as reader:
+                expected = reader.read().encode("utf-8")
+            for name in found:
+                data = osfs.read_regular(
+                    destination / name, len(expected) + 1, follow_symlinks=False
+                )
+                if data != expected:
+                    return False
+        if not has_manifest:
+            return True
+        return (
+            document is not None
+            and set(document) == {"schema", "vault_id", "name", "created_at"}
+            and type(document["schema"]) is int
+            and document["schema"] == MANIFEST_SCHEMA
+            and document["vault_id"] == portable_id
+        )
 
     def starter_plan(self, workspace_id: str) -> dict[str, object]:
         """The starter update plan for `workspace_id`'s vault: `starter_update.plan` against
@@ -374,6 +526,8 @@ class VaultBootstrap:
             if starter:
                 section = self._starter_section(destination)
                 names = () if section is None else self._manifest_files(section)
+            # A write stopped before its rename left a temporary file: the app's, not the user's.
+            self._sweep_temporary(destination, (*WELCOME_FILES, MANIFEST, *FILES, *(names or ())))
             self._require_app_created(destination, portable=portable_metadata, starter_files=names)
         try:
             if starter:
@@ -478,24 +632,52 @@ class VaultBootstrap:
 
     @staticmethod
     def _write_once(path: Path, text: str) -> None:
-        """Create the file or leave it alone: a resumed bootstrap never rewrites its own work.
+        """Create the file whole or leave it alone: a resumed bootstrap never rewrites its own
+        work, and a file under its own name is always complete.
 
-        Creating the file and writing its bytes are two separate steps, so a failure in the
-        second one (a full disk mid-write) can undo the first: the file this call just created
-        is unlinked and the error re-raised, so it never sits on disk half written for a resume
-        to adopt as finished work or a cancel to refuse as the user's own edit. A hard kill
-        between the two steps is not covered here and can still leave an empty file behind.
+        The bytes go to a temporary name beside the target (`_TEMPORARY`), are flushed to the
+        drive, and only then take the target's name with a rename that never replaces. A
+        process stopped at any point leaves either the complete file or a temporary one, which
+        the resume and the cancel remove. An existing target is left alone, and a failed write
+        removes its temporary file and re-raises.
         """
-        try:
-            writer = osfs.open_new_private(path)
-        except FileExistsError:
+        if os.path.lexists(path):
             return
+        temporary = path.with_name(f".viki-bootstrap-{uuid.uuid4()}.tmp")
+        writer = osfs.open_new_private(temporary)
         try:
             with writer:
                 writer.write(text.encode("utf-8"))
+                writer.flush()
+                os.fsync(writer.fileno())
+            osfs.rename_no_replace(temporary, path)
+        except FileExistsError:
+            temporary.unlink(missing_ok=True)
         except OSError:
-            path.unlink(missing_ok=True)
+            temporary.unlink(missing_ok=True)
             raise
+
+    @staticmethod
+    def _sweep_temporary(destination: Path, targets: tuple[str, ...]) -> None:
+        """Remove the app's own unfinished writes (`_TEMPORARY`) from the folders it writes
+        into: the destination, `.viki` and the folder of each target. A folder that is a link
+        or reparse point is not entered; an entry that cannot be removed stays, and the tree
+        check that follows judges it."""
+        names = {"", _MANIFEST_DIR, *(Path(target).parent.as_posix() for target in targets)}
+        for name in sorted(names):
+            folder = destination / name if name not in ("", ".") else destination
+            try:
+                if not folder.is_dir() or chain_has_reparse(folder):
+                    continue
+                for entry in folder.iterdir():
+                    if (
+                        _TEMPORARY.fullmatch(entry.name)
+                        and not entry.is_symlink()
+                        and entry.is_file()
+                    ):
+                        entry.unlink(missing_ok=True)
+            except OSError:
+                continue
 
     @staticmethod
     def _require_app_created(
@@ -540,30 +722,10 @@ class VaultBootstrap:
         return tuple(walked), tuple(found)
 
     @staticmethod
-    def _require_unedited(
-        destination: Path, recorded: dict[str, Any], names: tuple[str, ...]
-    ) -> None:
-        """Each listed file still on disk must hold the bytes its manifest fingerprinted: one
-        edited since is the user's now, so the cancel removes nothing. A listed name that is
-        there but not a regular file refuses too."""
-        try:
-            for name in names:
-                path = destination / name
-                if path.is_file():
-                    # A file past the bound reads truncated, so its digest never matches.
-                    data = osfs.read_regular(path, MAX_INSTRUCTION_BYTES, follow_symlinks=False)
-                    if hashlib.sha256(data).hexdigest() != recorded.get(name):
-                        raise WorkspaceError("not_app_created")
-                elif path.exists():
-                    raise WorkspaceError("not_app_created")
-        except OSError:
-            raise WorkspaceError("not_app_created") from None
-
-    @staticmethod
     def _manifest_files(section: dict[str, Any]) -> tuple[str, ...]:
         """The names a starter manifest lists, each a plain relative POSIX path inside the
         folder: no `\\`, `:` or NUL, no leading `/`, and no empty, `.` or `..` segment. Any
-        other name refuses the whole set, so nothing is deleted on its say-so."""
+        other name refuses the whole set, so a cancel deletes nothing on its say-so."""
         files = section.get("files")
         if not isinstance(files, dict):
             raise WorkspaceError("not_app_created")

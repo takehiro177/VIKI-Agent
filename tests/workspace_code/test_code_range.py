@@ -702,6 +702,45 @@ def test_a_link_in_the_range_is_not_reviewable_text(tmp_path: Path) -> None:
 
 
 @needs_git
+def test_a_range_lists_its_paths_in_git_order_whatever_the_order_file(tmp_path: Path) -> None:
+    root = _repo(tmp_path / "r")
+    (root / "keep.txt").write_text("k\n", encoding="utf-8")
+    base = _commit_all(root, "base")
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (root / name).write_text("x\n", encoding="utf-8")
+    head = _commit_all(root, "three")
+    (root / "order").write_text("c.txt\nb.txt\n", encoding="utf-8")
+    _git(root, "config", "diff.orderFile", "order")
+
+    found, _ = range_paths(_code_git(tmp_path), root, base, head)
+
+    assert [entry.path for entry in found] == ["a.txt", "b.txt", "c.txt"]
+
+
+@needs_git
+def test_a_range_runs_no_diff_program_or_conversion_filter(tmp_path: Path) -> None:
+    root = _repo(tmp_path / "r")
+    (root / "a.txt").write_text("a\n", encoding="utf-8")
+    base = _commit_all(root, "base")
+    (root / "a.txt").write_text("a2\n", encoding="utf-8")
+    head = _commit_all(root, "change")
+    markers = {name: tmp_path / f"{name}-ran" for name in ("external", "textconv")}
+    with (root / ".git" / "config").open("a", encoding="utf-8") as config:
+        for section, name in (("diff", "external"), ('diff "marker"', "textconv")):
+            config.write(f"[{section}]\n\t{name} = \"echo ran > '{markers[name].as_posix()}'\"\n")
+    (root / ".gitattributes").write_text("* diff=marker\n", encoding="utf-8")
+
+    found, _ = range_paths(_code_git(tmp_path), root, base, head)
+
+    assert [(p.path, p.kind, p.added, p.deleted) for p in found] == [("a.txt", "text", 1, 1)]
+    assert [name for name, marker in markers.items() if marker.exists()] == []
+    # Each hook is live: Git without the flags runs it.
+    winproc.git(root, "diff", base, head)
+    winproc.git(root, "diff", "--no-ext-diff", base, head)
+    assert [name for name, marker in markers.items() if not marker.exists()] == []
+
+
+@needs_git
 def test_a_range_caps_its_paths_at_500(tmp_path: Path) -> None:
     root = _repo(tmp_path / "r")
     (root / "first.txt").write_text("f\n", encoding="utf-8")
@@ -769,7 +808,8 @@ def test_integration_of_a_head_behind_the_folder(tmp_path: Path) -> None:
     assert (result.merge_base, result.fast_forward) == (c0, False)
     assert (result.ahead, result.behind) == (0, 1)
     assert result.commits == ()
-    assert [(p.path, p.change) for p in result.paths] == [("b.txt", "deleted")]
+    assert result.paths == ()  # the branch changed nothing: b.txt is the folder's own change
+    assert result.paths_truncated is False
 
 
 @needs_git
@@ -785,7 +825,28 @@ def test_integration_of_diverged_histories(tmp_path: Path) -> None:
     assert (result.merge_base, result.fast_forward) == (c0, False)
     assert (result.ahead, result.behind) == (1, 1)
     assert [commit.subject for commit in result.commits] == ["side"]
-    assert {(p.path, p.change) for p in result.paths} == {("b.txt", "deleted"), ("s.txt", "added")}
+    assert [(p.path, p.change) for p in result.paths] == [("s.txt", "added")]
+
+
+@needs_git
+def test_integration_of_a_branch_behind_its_target_lists_only_the_branchs_own_paths(
+    tmp_path: Path,
+) -> None:
+    """The target gained commits after the branch was cut: what the target changed since is not
+    what integrating the branch brings, so none of its paths is listed."""
+    git, root, c0 = _folder_with_history(tmp_path)
+    _git(root, "switch", "-q", "-c", "side", c0)
+    (root / "a.txt").write_text("a changed on the branch\n", encoding="utf-8")
+    tip = _commit_all(root, "side")
+    _git(root, "switch", "-q", "main")
+    (root / "later.txt").write_text("later\n", encoding="utf-8")
+    (root / "b.txt").write_text("b changed on main\n", encoding="utf-8")
+    _commit_all(root, "main moves on")
+
+    result = integration(git, root, tip)
+
+    assert (result.ahead, result.behind) == (1, 2)
+    assert [(p.path, p.change) for p in result.paths] == [("a.txt", "modified")]
 
 
 @needs_git

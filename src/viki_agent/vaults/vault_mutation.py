@@ -7,6 +7,12 @@ rename checks the file's identity before and its identity and bytes after, and m
 mismatch, except another program's file at a note's name, which stays.  Durable replacement
 orchestration lives above this module so it can checkpoint between the individually verified
 steps exposed here.
+
+Handle-relative opens have no MAX_PATH limit, but the app's readers and other programs open
+plain paths.  Where plain paths stop at MAX_PATH (Windows with long paths off), every write
+destination (a staged file's final name, a move's destination and each folder a write creates)
+must stay within `osfs.readable_path`, or the write refuses `path_too_long` before it creates,
+renames or writes anything, so the app never writes a note where it cannot read it back.
 """
 
 from __future__ import annotations
@@ -88,6 +94,11 @@ class OrdinaryMutationRoot:
     # root one of them. Evidence about other workspaces, not this root's identity, so equality and
     # hashing ignore it.
     protected_instructions: frozenset[tuple[str, str]] = field(default=frozenset(), compare=False)
+    # The physical ids (`st_dev:st_ino`) of every protected workspace's folder, as the resolver
+    # read them: every folder walk refuses `ordinary_workspace_required` at a folder that has
+    # one, so a protected vault moved inside this root is never written, whatever its path.
+    # Evidence about other workspaces, like `protected_instructions`.
+    protected_ids: frozenset[str] = field(default=frozenset(), compare=False)
 
     @classmethod
     def from_admitted_workspace(cls, workspace: Workspace) -> OrdinaryMutationRoot:
@@ -329,6 +340,12 @@ class VaultPublication:
             f"{BACKUP_PREFIX}{operation_id}{STAGE_SUFFIX}",
         )
 
+    def require_readable(self, root: OrdinaryMutationRoot, ref: str) -> None:
+        """Refuse `path_too_long` when a write of `ref` would land where a plain-path reader
+        cannot open it: the check `stage` makes, for a caller to make before it records anything
+        (a journal row, a folder)."""
+        _require_readable(root, _create_grammar(root)(ref))
+
     def stage(
         self,
         lease: MutationLease,
@@ -342,6 +359,8 @@ class VaultPublication:
         _validate_reservation(reservation)
         if type(content) is not bytes or len(content) > cap:
             raise MutationError("invalid_content")
+        # The stage becomes this name, by create or replace: check it before the stage exists.
+        _require_readable(root, parts)
         with _guard_parent(root, parts[:-1]) as (_parent, parent_handle):
             try:
                 handle = _create_relative_stage(parent_handle, reservation.stage_name)
@@ -431,15 +450,16 @@ class VaultPublication:
                     # A case-insensitive volume opens `Agents.md` for `AGENTS.md`, and the
                     # replace would respell it: only the exact name on disk is replaced. Off
                     # Windows the folder's own listing is asked too, since the kernel's path
-                    # for a descriptor may carry the lookup's spelling.
-                    if staged.root.kind == "instructions" and (
-                        _final_leaf(target_handle) != parts[-1]
-                        or (
-                            sys.platform != "win32"
-                            and not _listed_as(parent_handle, target_handle, parts[-1])
-                        )
+                    # for a descriptor may carry the lookup's spelling. An instruction file
+                    # keeps its own refusal; any other note or file renamed by letter case
+                    # since it was read (another program's rename) is a conflict.
+                    if _final_leaf(target_handle) != parts[-1] or (
+                        sys.platform != "win32"
+                        and not _listed_as(parent_handle, target_handle, parts[-1])
                     ):
-                        raise MutationError("excluded_path", stage_retained=True)
+                        if staged.root.kind == "instructions":
+                            raise MutationError("excluded_path", stage_retained=True)
+                        raise MutationError("conflict", stage_retained=True)
                     if old.sha256 != expected_sha256:
                         raise MutationError("conflict", stage_retained=True)
                     _carry_mode(stage_handle, target_handle)
@@ -500,6 +520,7 @@ class VaultPublication:
         _refuse_instructions(root)
         source_parts = lease.require_target(root, source_ref)
         dest_parts = lease.require_target(root, dest_ref)
+        _require_readable(root, dest_parts)
         with _guard_parents(root, source_parts[:-1], dest_parts[:-1]) as (
             (source_parent, source_parent_handle),
             (dest_parent, dest_parent_handle),
@@ -577,7 +598,10 @@ class VaultPublication:
         A component is created only where it is absent, and the whole chain is then reopened
         handle-relative, so a file, link or reparse point at a component refuses `unsafe_parent`
         and an alias refuses `excluded_path`.  A created folder is not removed again: an empty
-        folder is not data loss, and the caller reports it in the operation's outcome.
+        folder is not data loss, and the caller reports it in the operation's outcome.  A chain
+        whose deepest folder is missing and too long for a plain-path folder create refuses
+        `path_too_long` before the first folder is made; folders already there are walked as
+        they are.
         """
 
         _refuse_instructions(root)
@@ -593,6 +617,12 @@ class VaultPublication:
                 or _posix_cannot_hold(part)
             ):
                 raise MutationError("invalid_ref")
+        # Each folder is longer than the one above it, so the deepest is the one to check, and
+        # only when some folder of the chain is missing (this call would create the deepest).
+        if not osfs.readable_path(
+            root.path.joinpath(*parent_parts), folder=True
+        ) and not _chain_exists(root, parent_parts):
+            raise MutationError("path_too_long")
         created: list[str] = []
         for depth in range(len(parent_parts)):
             chain = parent_parts[: depth + 1]
@@ -767,6 +797,86 @@ def _refuse_instructions(root: OrdinaryMutationRoot) -> None:
     """An instructions root only replaces its file in place: no create, move, remove or folder."""
     if root.kind == "instructions":
         raise MutationError("invalid_ref")
+
+
+def _require_readable(
+    root: OrdinaryMutationRoot, parts: tuple[str, ...], *, folder: bool = False
+) -> None:
+    """Refuse `path_too_long` for a destination a plain-path reader could not open (a folder:
+    could not create), so no write lands where the app cannot read it back."""
+    if not osfs.readable_path(root.path.joinpath(*parts), folder=folder):
+        raise MutationError("path_too_long")
+
+
+def _chain_exists(root: OrdinaryMutationRoot, parts: tuple[str, ...]) -> bool:
+    """Whether every folder of the chain is already there, read through the same handle walk
+    a write takes; a link, file or alias on the way still refuses as that walk does."""
+    try:
+        with _guard_parent(root, parts, missing_code="missing_folder"):
+            return True
+    except MutationError as exc:
+        if exc.code == "missing_folder":
+            return False
+        raise
+
+
+def refuse_protected_folders(root: OrdinaryMutationRoot, paths: Iterable[str]) -> None:
+    """For a writer that does not take the handle walk, such as a Git merge: refuse
+    `ordinary_workspace_required` when a folder that already exists on the way to one of `paths`
+    (relative, `/`-separated, as Git names them) is a protected workspace's folder.
+
+    The root is opened and judged by the writer's own walk (`_guard_parent`), then every distinct
+    folder on the way to the paths is opened once, top-down, relative to its parent's handle, by
+    the step that walk takes for each folder: it judges the folder by the id read from its own
+    open handle against `root.protected_ids`. A folder that does not exist yet ends that branch,
+    and so does a plain file where a folder will go (the writer replaces it; a file holds no
+    folder). Any other refusal of that step (a link or junction on the way, a folder it cannot
+    open) and an `OSError` reading a folder's id is raised as the walk raises it, so the caller
+    refuses what the walk cannot judge.
+    """
+    tree: dict[str, dict[str, Any]] = {}
+    for path in paths:
+        node = tree
+        for part in path.split("/")[:-1]:
+            node = node.setdefault(part, {})
+    if sys.platform == "win32":
+        open_folder = _open_directory_relative
+    else:
+        open_folder = _open_directory_at
+    with _guard_parent(root, ()) as (top, top_handle):
+        # Depth-first with an explicit stack: one open handle per level, closed on the way out.
+        stack = [(top, top_handle, iter(tree.items()), False)]
+        try:
+            while stack:
+                folder, handle, children, owned = stack[-1]
+                entry = next(children, None)
+                if entry is None:
+                    stack.pop()
+                    if owned:
+                        _CloseHandle(handle)
+                    continue
+                name, below = entry
+                try:
+                    child = open_folder(handle, name, "missing_folder", root.protected_ids)
+                except MutationError as exc:
+                    if exc.code == "missing_folder" or (
+                        exc.code == "unsafe_parent" and _is_plain_file(folder / name)
+                    ):
+                        continue
+                    raise
+                stack.append((folder / name, child, iter(below.items()), True))
+        finally:
+            for _folder, handle, _children, owned in stack:
+                if owned:
+                    _CloseHandle(handle)
+
+
+def _is_plain_file(path: Path) -> bool:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and not _is_reparse(info)
 
 
 def _write_parts(ref: str) -> tuple[str, ...]:
@@ -1366,7 +1476,13 @@ if sys.platform == "win32":
             disposition=_FILE_CREATE,
         )
 
-    def _open_directory_relative(parent_handle: int, name: str, missing_code: str) -> int:
+    def _open_directory_relative(
+        parent_handle: int,
+        name: str,
+        missing_code: str,
+        protected: frozenset[str] = frozenset(),
+    ) -> int:
+        """Open a folder under the handle; a folder whose id is in `protected` refuses."""
         handle: int | None = None
         try:
             handle = _open_relative(
@@ -1380,6 +1496,8 @@ if sys.platform == "win32":
             info = _handle_info(handle)
             if not info.directory or info.reparse:
                 raise MutationError("unsafe_parent")
+            if info.fingerprint.physical_id in protected:
+                raise MutationError("ordinary_workspace_required")
             return handle
         except BaseException:
             if handle is not None:
@@ -1688,10 +1806,16 @@ if sys.platform == "win32":
                 or root_info.reparse
             ):
                 raise MutationError("stale_root")
+            # Each folder's id is the one read from its own open handle, never looked up again
+            # by path, so the folder judged is the folder the write goes through.
+            if root_info.fingerprint.physical_id in root.protected_ids:
+                raise MutationError("ordinary_workspace_required")
             for part in parent_parts:
                 _validate_leaf(part)
                 current /= part
-                handles.append(_open_directory_relative(handles[-1], part, missing_code))
+                handles.append(
+                    _open_directory_relative(handles[-1], part, missing_code, root.protected_ids)
+                )
             # A short name opens another directory than the one the name check saw.
             if not same_final_path(handles[-1], str(current)):
                 raise MutationError("excluded_path")
@@ -1818,7 +1942,10 @@ else:
             raise
         return FileHandle(fd, parent_fd, name)
 
-    def _open_directory_at(parent_fd: int, name: str, missing_code: str) -> int:
+    def _open_directory_at(
+        parent_fd: int, name: str, missing_code: str, protected: frozenset[str] = frozenset()
+    ) -> int:
+        """Open a folder under the descriptor; a folder whose id is in `protected` refuses."""
         _validate_leaf(name)
         try:
             fd = os.open(name, _DIRECTORY_FLAGS, dir_fd=parent_fd)
@@ -1828,8 +1955,11 @@ else:
             # A link (ELOOP), a file (ENOTDIR) or a folder this account cannot open.
             raise MutationError("unsafe_parent") from exc
         try:
-            if os.fstat(fd).st_dev != os.fstat(parent_fd).st_dev:
+            info = os.fstat(fd)
+            if info.st_dev != os.fstat(parent_fd).st_dev:
                 raise MutationError("unsafe_parent")  # a mount point
+            if _physical_id(info) in protected:
+                raise MutationError("ordinary_workspace_required")
         except BaseException:
             os.close(fd)
             raise
@@ -2117,10 +2247,16 @@ else:
             root_info = os.fstat(handles[0])
             if _physical_id(root_info) != root.physical_id or not stat.S_ISDIR(root_info.st_mode):
                 raise MutationError("stale_root")
+            # Each folder's id is the one read from its own open descriptor, never looked up
+            # again by path, so the folder judged is the folder the write goes through.
+            if _physical_id(root_info) in root.protected_ids:
+                raise MutationError("ordinary_workspace_required")
             for part in parent_parts:
                 _validate_leaf(part)
                 current /= part
-                handles.append(_open_directory_at(handles[-1], part, missing_code))
+                handles.append(
+                    _open_directory_at(handles[-1], part, missing_code, root.protected_ids)
+                )
                 # macOS opens `.CLAUDE` (or another case or normalization spelling) as `.claude`,
                 # so the name on disk is judged too, as `vault._refuse_alias` does.
                 if sys.platform == "darwin" and excluded_part(

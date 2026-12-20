@@ -279,6 +279,10 @@ class DiscordHttp:
     def _http_failed(self, error: FixedHttpError) -> None:
         # FixedJsonHttp's failure callback fires inside request(), before _request's own
         # except clause sees the error, so the reason must be recorded here to beat disarm.
+        if error.cancelled:
+            # The bridge is stopping, not the service failing: keep the binding so the
+            # farewell line can still post.
+            return
         if error.status_code == 401:
             self.record_failure("token_rejected")
         elif error.unanswered:
@@ -586,7 +590,8 @@ class DiscordHttp:
             },
         )
         confirmed = _message(value, binding.channel_id, binding.bot_user_id, bot=True, flags=4)
-        if confirmed is None or confirmed["content"] != part:
+        # Discord may trim the ends of a post's text; any other difference is a refusal.
+        if confirmed is None or confirmed["content"].strip() != part.strip():
             raise DiscordHttpError("discord_post_invalid")
 
     async def close(self) -> None:

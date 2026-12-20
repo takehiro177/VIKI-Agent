@@ -54,6 +54,10 @@ BOMS = (
 )
 
 
+# UTF-32 LE, UTF-32 BE: files the editor cannot save back in their own encoding.
+UTF32_BOMS = (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")
+
+
 class CodeError(Exception):
     """A safe reader error: only `.code`, never a path."""
 
@@ -151,6 +155,8 @@ def _newline(text: str) -> str:
 
 def _preview(ref: str, data: bytes) -> FileText:
     digest = hashlib.sha256(data).hexdigest()
+    if data.startswith(UTF32_BOMS):  # UTF-32 LE starts with UTF-16 LE's two bytes
+        return FileText(ref, len(data), digest, None, None, None, "unsupported_encoding")
     encoding, codec, body = "utf-8", "utf-8", data
     for bom, name, bom_codec in BOMS:
         if data.startswith(bom):

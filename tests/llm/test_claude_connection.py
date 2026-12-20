@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -7,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from tests.conversations.test_session import _login, _readiness
+from tests.conversations.test_session import _login, _readiness, eventually
 from tests.llm.test_connections import FORM
 from tests.test_driver_limits import Events
 from tests.test_driver_reports import initialize
@@ -154,3 +155,51 @@ async def test_a_custom_turn_does_not_establish_subscription_login(tmp_path: Pat
     finally:
         await actor.close()
     assert not gateway._routes
+
+
+async def test_a_process_exit_revokes_the_gateway_route(tmp_path: Path) -> None:
+    """A close cancelled while it waits never reaches the driver's close; the process's exit
+    alone must still end its gateway credential, as it ends the chat's agent key."""
+    row = parse_connection(FORM)
+    state = AppState(tmp_path / "state.json", Prefs())
+    settings = SettingsService(
+        state.store, provider_defaults=Prefs, on_chat_defaults=state.set_defaults
+    )
+    connections = Connections(settings)
+    connections.write(0, [row])
+    settings.patch(str(uuid.uuid4()), 1, {"chat.default_model": row.ref})
+    gateway = Gateway()
+    readiness = _readiness()
+    readiness.observe_version("2.1.281")
+    spawner = FakeSpawner([*initialize(account={}), user_in()])  # the CLI never picks it up
+    manager = SessionManager(
+        config=DriverConfig(
+            cli=("claude.exe",),
+            vault=tmp_path,
+            env={},
+            spawner=spawner,
+            grace_s=0.05,
+            poll_s=0.05,
+            control_timeout_s=0.05,
+        ),
+        state=state,
+        claude_home=tmp_path / "home",
+        readiness=readiness,
+    )
+    manager.bind_model_connections(connections, gateway)
+    actor = manager.create(SID)
+    assert await actor.send("hello")
+    driver = actor._driver
+    assert isinstance(driver, ClaudeDriver) and driver.busy
+    [route_id] = list(gateway._routes)
+    closing = asyncio.create_task(actor.close())
+    await eventually(lambda: driver._closing)
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+    spawner.children[0].process.exit(0)
+    try:
+        await eventually(lambda: not driver.alive)
+        assert route_id not in gateway._routes
+    finally:
+        await driver.close()

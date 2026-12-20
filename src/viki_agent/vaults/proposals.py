@@ -107,7 +107,10 @@ class ProposalService:
         ):
             raise ProposalError("invalid_request")
         self._check_ref(ref)
-        proposed = proposed_text.encode("utf-8")
+        try:
+            proposed = proposed_text.encode("utf-8")
+        except UnicodeEncodeError:  # a lone surrogate, which no UTF-8 note can hold
+            raise ProposalError("invalid_request") from None
         if len(proposed) > MAX_PROPOSAL_BYTES:
             raise ProposalError("too_large", limit=MAX_PROPOSAL_BYTES)
         note, failure = self._note(workspace_id, ref)
@@ -256,6 +259,8 @@ class ProposalService:
 
     @staticmethod
     def _state(row: ProposalRow, note: Note | None, failure: ProposalState | None) -> ProposalState:
+        """A note equal to its base waits; one that holds the proposed text, also with CRLF line
+        ends or with one final line break more or less, is applied."""
         if note is None:
             # A new note's proposal waits on the note's absence, as an edit's waits on its base.
             if failure == "source_missing" and row["base_sha256"] is None:
@@ -265,6 +270,8 @@ class ProposalService:
             return "applied"
         if note.sha256 == row["base_sha256"]:
             return "handed" if row["handed_at"] else "open"
+        if row["proposed_sha256"] in _written_sha256s(note.source):
+            return "applied"
         return "stale"
 
     @staticmethod
@@ -318,6 +325,18 @@ def _no_entry(probe: Callable[[], object]) -> bool:
     except FileNotFoundError:
         return True
     return False
+
+
+def _written_sha256s(source: str) -> frozenset[str]:
+    """The hashes of a note's text with each CRLF turned to LF, as it is and with one final line
+    break added or removed: the ways a hand-off can write the proposed text."""
+    lf = "\n".join(source.split("\r\n"))
+    variants = {lf, lf + "\n"}
+    if lf.endswith("\n"):
+        variants.add(lf[:-1])
+    return frozenset(
+        hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest() for value in variants
+    )
 
 
 def _is_sha256(value: object) -> bool:

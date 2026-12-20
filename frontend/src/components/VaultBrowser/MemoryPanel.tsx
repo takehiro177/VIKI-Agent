@@ -27,7 +27,11 @@ export const MEMORY_COPY: Record<string, string> = {
   vault_recovery_required:
     "This vault needs recovery. Memory actions aren't available until recovery finishes.",
   unsupported_filesystem: "Memory actions aren't available on this vault's drive.",
+  already_corrected: "This memory already has a saved correction.",
 };
+// What to do next depends on whether this list offers Finish correction for the record.
+const FINISH_IT = "Use Finish correction to complete it.";
+const APPROVE_OR_RETIRE_IT = "Approve or retire that correction first.";
 const GENERIC = "Couldn't complete the action. Check the vault's status.";
 
 const STATE_LABEL: Record<MemoryState | "invalid", string> = {
@@ -68,6 +72,13 @@ const refusalText = (failure: unknown): string =>
   failure instanceof KnowledgeError ? (MEMORY_COPY[failure.code] ?? GENERIC) : GENERIC;
 const isStale = (failure: unknown): boolean =>
   failure instanceof KnowledgeError && failure.code === "stale_revision";
+// The server refuses a second replacement of a record with `already_corrected`
+// (`src/viki_agent/vaults/memory.py` correct), so Apply may stay ready after any other refusal.
+// A correction closes its dialog only on that answer or on a failure that is not a refusal.
+const closesCorrection = (failure: unknown): boolean =>
+  !(failure instanceof KnowledgeError) || failure.code === "already_corrected";
+const alreadySaved = (failure: unknown): boolean =>
+  failure instanceof KnowledgeError && failure.code === "already_corrected";
 
 // An approved record that is not an inference only has its hash recorded (`src/viki_agent/vaults/memory.py` approve).
 const recordsHashOnly = (item: MemoryItem): boolean =>
@@ -104,6 +115,13 @@ function whatItWrites(action: Action, item: MemoryItem): string {
   }
 }
 
+// A refusal that closed its dialog. `savedCorrection`: the record already has a replacement.
+interface Refusal {
+  memoryId: string;
+  text: string;
+  savedCorrection: boolean;
+}
+
 interface Revision {
   policyRevision: number;
   rootPhysicalId: string;
@@ -119,6 +137,7 @@ function ConfirmDialog({
   onPending,
   onClose,
   onStale,
+  onRefused,
   restoreFocus,
 }: {
   api: VaultKnowledgeApi;
@@ -130,6 +149,7 @@ function ConfirmDialog({
   onPending?: () => () => void;
   onClose: () => void;
   onStale: () => void;
+  onRefused: (refusal: Refusal) => void;
   restoreFocus: () => HTMLElement | null;
 }): ReactElement {
   const [claim, setClaim] = useState(item.claim);
@@ -171,7 +191,18 @@ function ConfirmDialog({
       onDone();
       onClose();
     } catch (failure) {
-      if (isStale(failure)) onStale();
+      // A refused correction may have saved its replacement before the refusal: reload, so the
+      // list shows it, and keep the typed text unless the refusal says one is saved.
+      if (action === "correct" || isStale(failure)) onStale();
+      if (action === "correct" && closesCorrection(failure)) {
+        onRefused({
+          memoryId: item.fields.id,
+          text: refusalText(failure),
+          savedCorrection: alreadySaved(failure),
+        });
+        if (live.current) onClose();
+        return;
+      }
       if (live.current) setError(refusalText(failure));
     } finally {
       release?.();
@@ -398,6 +429,8 @@ export function MemoryPanel({
 }: MemoryPanelProps): ReactElement {
   const [listing, setListing] = useState<MemoryListing | null>(null);
   const [error, setError] = useState("");
+  // A refusal that closed its dialog; a reload keeps it, the next action clears it.
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [pending, setPending] = useState<{ item: MemoryItem; action: Action } | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const live = useRef(true);
@@ -426,11 +459,20 @@ export function MemoryPanel({
     void load();
     onDone();
   };
+  // Point to Finish correction only while this list shows that button for the record.
+  const refusalMessage = (): string => {
+    if (!refusal) return "";
+    if (!refusal.savedCorrection) return refusal.text;
+    const record = listing?.items.find((entry) => entry.fields.id === refusal.memoryId);
+    const finishShown = record !== undefined && actionsFor(record).includes("finish_correction");
+    return `${refusal.text} ${finishShown ? FINISH_IT : APPROVE_OR_RETIRE_IT}`;
+  };
 
   return (
     <section className="memory-panel" aria-label="Memory">
       <h2>Memory</h2>
       {error ? <p role="alert">{error}</p> : null}
+      {refusal ? <p role="alert">{refusalMessage()}</p> : null}
       {listing?.partial ? (
         <p role="status">The list is partial. Not everything has been loaded yet.</p>
       ) : null}
@@ -461,6 +503,7 @@ export function MemoryPanel({
                     className="btn txt sm"
                     onClick={(event) => {
                       trigger.current = event.currentTarget;
+                      setRefusal(null);
                       setPending({ item, action });
                     }}
                   >
@@ -502,6 +545,7 @@ export function MemoryPanel({
           {...(onPending ? { onPending } : {})}
           onClose={() => setPending(null)}
           onStale={() => void load()}
+          onRefused={setRefusal}
           restoreFocus={() => trigger.current}
         />
       ) : null}

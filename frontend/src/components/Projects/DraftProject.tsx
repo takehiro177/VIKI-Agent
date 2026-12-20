@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import { type RootsApi, RootsApiError } from "../../clients/code/rootsApi";
+import { t } from "../../i18n/t";
 import { noteRoot, noteWorktree } from "../../state/sessionRoots";
 import { shareable } from "../../state/sharedProjects";
 import "./DraftProject.css";
@@ -126,7 +127,7 @@ export function DraftProject({
         <option value="">{current}</option>
         {changed && (
           <option value="unavailable" disabled>
-            Project changed — choose again
+            {t("projects.draft.changed")}
           </option>
         )}
         {options.map((folder) => (

@@ -26,6 +26,7 @@ export const OPERATION_COPY: Record<string, string> = {
   recovery_full: "Recovery storage is full. This note can't be deleted.",
   recovery_unavailable: "Recovery storage isn't available. This note can't be deleted.",
   unsupported_filesystem: "This vault's drive doesn't support note actions.",
+  path_too_long: "This path is too long for Windows to open. Use a shorter note name or folder.",
   unsafe_target: "The app can't safely act on this note or its destination.",
   read_only_target: "This note is read-only. Clear Read-only in its Properties, then try again.",
   folder_create_failed: "Couldn't create the destination folder.",
@@ -167,13 +168,15 @@ function OperationDialog({
     try {
       const outcome = await api.apply(workspaceId, body, command.current.id);
       command.current = null;
-      if (!live.current) return;
+      // The operation ran whether or not the dialog is still open, so the view is told either
+      // way; only this dialog's own state waits on `live`.
       if (outcome.status === "done") {
         onDone();
-        onClose();
+        if (live.current) onClose();
         return;
       }
       onRefresh?.();
+      if (!live.current) return;
       if (outcome.status === "conflict") setError(refusalText("conflict"));
       else if (outcome.status === "recovery_required") setError(STOPPED);
       else setError(refusalText(outcome.reason ?? ""));
@@ -273,6 +276,7 @@ export function NoteActions(props: NoteActionsProps): ReactElement | null {
         <div
           className="note-actions-menu menu-panel"
           role="menu"
+          data-closes-on-leave
           tabIndex={-1}
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;

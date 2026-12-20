@@ -1164,7 +1164,16 @@ class VaultService:
         index = _Index(scan.entries, self._platform)
         target_key = index.key(target_ref)
         if target_key not in index.exact:
-            raise VaultError("missing_note")
+            if not scan.partial_reasons:
+                raise VaultError("missing_note")
+            # The stopped scan may simply not have reached an existing note: it has no backlinks
+            # the scan can show, and the answer says the list is partial.
+            try:
+                self._read_root(root, target_ref)
+            except VaultError:
+                raise VaultError("missing_note") from None
+            ordered = _reason_tuple(set(scan.partial_reasons))
+            return BacklinkResult((), True, ordered, 0, scan.omitted)
         reasons = set(scan.partial_reasons)
         omitted = scan.omitted
         consumed = 0

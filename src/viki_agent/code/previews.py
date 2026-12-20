@@ -40,6 +40,7 @@ RESERVED_PORTS = frozenset({config.PORT})
 MAX_LIVE_PREVIEWS = 2
 MAX_ENDED_KEPT = 4
 SETTLE_WAIT_S = 5.0
+WINDOW_WATCH_S = 2.0  # how often an open window's port is checked; read at call time
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -119,6 +120,8 @@ class PreviewService:
         self._listeners = listeners  # None: winproc.tcp_listeners, looked up at call time
         # Every preview by id, oldest first, reserved ones included; touched only on the loop.
         self._previews: dict[str, _Preview] = {}
+        # One watcher per preview that has an open window, by preview id; touched only on the loop.
+        self._watchers: dict[str, asyncio.Task[None]] = {}
         self._closing = False
 
     async def start(
@@ -211,6 +214,8 @@ class PreviewService:
         preview.ended_at = now_iso()
         preview.done.set()
         self._windows.close_owner(preview.preview_id)
+        if (watcher := self._watchers.pop(preview.preview_id, None)) is not None:
+            watcher.cancel()
         ended = [p.preview_id for p in self._previews.values() if p.ended_at is not None]
         for old in ended[:-MAX_ENDED_KEPT]:
             del self._previews[old]
@@ -236,7 +241,36 @@ class PreviewService:
             state, listener_pid = await asyncio.to_thread(self._observe, preview, preview.shell)
         if preview.ended_at is not None:  # also when it ended during the observation
             state, listener_pid = preview.state, None
+        elif state == "port_taken" and self._windows.has_owner(preview.preview_id):
+            # Another program holds the port: its window would show that program. A port with
+            # no listener (a dev server reloading) keeps the window.
+            self._windows.close_owner(preview.preview_id)
         return self._view(preview, state, listener_pid)
+
+    async def _watch(self, preview: _Preview) -> None:
+        """While the preview has an open window, look at its port every `WINDOW_WATCH_S`; each
+        look closes the window when the port is no longer the preview's."""
+        try:
+            while preview.ended_at is None and self._windows.has_owner(preview.preview_id):
+                await asyncio.sleep(WINDOW_WATCH_S)
+                if preview.ended_at is not None or not self._windows.has_owner(preview.preview_id):
+                    break
+                try:
+                    await self._observed(preview)
+                except Exception as exc:
+                    _LOGGER.warning("previews: watch failed (%s)", type(exc).__name__)
+        finally:
+            if self._watchers.get(preview.preview_id) is asyncio.current_task():
+                del self._watchers[preview.preview_id]
+
+    def _watch_window(self, preview: _Preview) -> None:
+        if (
+            preview.ended_at is None
+            and not self._closing
+            and preview.preview_id not in self._watchers
+            and self._windows.has_owner(preview.preview_id)
+        ):
+            self._watchers[preview.preview_id] = asyncio.create_task(self._watch(preview))
 
     @staticmethod
     def _view(preview: _Preview, state: str, listener_pid: int | None) -> PreviewView:
@@ -286,6 +320,8 @@ class PreviewService:
         )
         if preview.ended_at is not None:  # it ended while the window opened: the settle missed it
             self._windows.close_owner(preview_id)
+        else:
+            self._watch_window(preview)
 
     async def stop(self, preview_id: str) -> PreviewView:
         _supported()
@@ -318,9 +354,20 @@ class PreviewService:
             p.worktree_id == worktree_id and p.ended_at is None for p in self._previews.values()
         )
 
+    def in_workspace(self, workspace_id: str) -> bool:
+        """Whether a live or reserved preview belongs to the project, in its main folder or any
+        of its worktrees: the removal guard's `WorkspaceService.add_live_check` asks it, and it
+        answers on every OS."""
+        return any(
+            p.workspace_id == workspace_id and p.ended_at is None for p in self._previews.values()
+        )
+
     async def close(self) -> None:
         """Kill every live preview's tree and wait, at most `SETTLE_WAIT_S`, for each to end."""
         self._closing = True
+        for watcher in self._watchers.values():
+            watcher.cancel()
+        self._watchers.clear()
         live = [p for p in self._previews.values() if p.ended_at is None]
         for preview in live:
             _stop(preview)

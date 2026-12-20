@@ -97,7 +97,8 @@ const copy = {
   firstCommits: "Only the first 50 commits are listed.",
   integrated: (target: string, oid: string) => `Integrated: ${target} is now at ${oid}.`,
   push: "Push",
-  pushBranch: (branch: string) => `Push ${branch}`,
+  pushBranch: (branch: string, remote: string | null) =>
+    remote === null ? `Push ${branch}` : `Push ${branch} to ${remote}`,
   pushing: "Pushing…",
   seen: (remote: string, oid: string) => `Remote ${remote}; last fetched at ${oid}`,
   unseen: (remote: string) => `Remote ${remote}; not on the remote when last fetched`,
@@ -273,6 +274,8 @@ export function PushPanel({
   const [phase, setPhase] = useState<PushPhase>("idle");
   const [message, setMessage] = useState("");
   const [refusal, setRefusal] = useState<string | null>(null);
+  /** The head the last push sent: Check again asks about it, whatever the review shows by then. */
+  const [pushedHead, setPushedHead] = useState<string | null>(null);
   const rootId = folder.root_physical_id;
   const reason = !rootId ? copy.noRoot : null;
   const remoteLine =
@@ -288,6 +291,7 @@ export function PushPanel({
 
   function landed(remoteName: string) {
     setPhase("idle");
+    setPushedHead(null);
     setMessage(copy.pushed(branch, remoteName));
     onDone();
   }
@@ -298,6 +302,7 @@ export function PushPanel({
     setPhase("pushing");
     setMessage("");
     setRefusal(null);
+    setPushedHead(headOid);
     try {
       const answer = await api.push(folder.workspace_id, {
         policy_revision: folder.policy_revision,
@@ -314,24 +319,26 @@ export function PushPanel({
       }
     } catch (error) {
       setPhase("idle");
+      setPushedHead(null);
       setRefusal(codeOf(error));
     }
   }
 
   async function check() {
-    if (phase !== "unknown" || !remote) return;
+    if (phase !== "unknown" || !remote || pushedHead === null) return;
     setPhase("checking");
     setRefusal(null);
     try {
       const answer = await api.check(folder.workspace_id, {
         remote,
         branch,
-        head_oid: headOid,
+        head_oid: pushedHead,
       });
       if (answer.outcome === "pushed") {
         landed(remote);
       } else {
         setPhase("idle");
+        setPushedHead(null);
         setMessage(copy.notPushed);
       }
     } catch (error) {
@@ -350,7 +357,7 @@ export function PushPanel({
         disabled={phase !== "idle" || reason !== null || remoteState !== "ready" || !remote}
         onClick={() => void push()}
       >
-        {phase === "pushing" ? copy.pushing : copy.pushBranch(branch)}
+        {phase === "pushing" ? copy.pushing : copy.pushBranch(branch, remote)}
       </button>
       {phase === "unknown" || phase === "checking" ? (
         <button
