@@ -12,7 +12,7 @@ import json
 import threading
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -27,16 +27,33 @@ from tests.decision_loop.test_engine import (
     TODAY,
     drafting,
     observation,
+    task,
 )
-from tests.decision_loop.test_engine_picture import Detect, FakeChats, PictureRig, chat
+from tests.decision_loop.test_engine_picture import (
+    CARD,
+    FOLDER,
+    Detect,
+    FakeChats,
+    PictureRig,
+    chat,
+)
+from viki_agent.automation.kanban import KanbanRead
 from viki_agent.decision_loop import detectors, ideas
-from viki_agent.decision_loop.contracts import Candidate, DecisionSettings, MissionRecord
+from viki_agent.decision_loop.card_reads import CardReads
+from viki_agent.decision_loop.contracts import (
+    Candidate,
+    CheckFolder,
+    CheckLook,
+    DecisionSettings,
+    MissionRecord,
+)
 from viki_agent.decision_loop.detectors import Observation, seat_candidates
 from viki_agent.decision_loop.engine import DecisionLoopEngine, IdeaInputs
 from viki_agent.decision_loop.ideas import Idea
 from viki_agent.decision_loop.key_store import DecisionKeyStore
 from viki_agent.decision_loop.picture import ChatFacts, Picture
 from viki_agent.decision_loop.seats import SeatPlan, SeatReport, SeatWorking
+from viki_agent.decision_loop.sight import Sight
 
 CHAT = "00000000-0000-4000-8000-0000000000f1"
 ROUTINE = "00000000-0000-4000-8000-0000000000f2"
@@ -107,6 +124,7 @@ class IdeaRig(PictureRig):
             plan_reading=lambda: self.reading,
             seats=self.seats,
             chats=self.chats,
+            sight=self.sight,
             ideas=self.ideas,
         )
 
@@ -197,6 +215,54 @@ async def test_a_muted_report_does_not_hide_chat_failed(rig: IdeaRig) -> None:
     }
     assert levels["seat_report"] == "silent"
     assert levels["act_chat_failed"] not in (None, "silent")
+
+
+async def test_a_card_item_serves_its_question_until_muted(rig: IdeaRig) -> None:
+    rig.keys.save(KEY)
+    host = rig.ideas = FakeIdeas()
+    blocked = replace(CARD, status="blocked")
+    rig.observation = replace(rig.observation, kanban=KanbanRead((blocked,), (), True))
+    question = "Which database should the card use?"
+    sight = Sight(cards=CardReads(lambda _s, _r: f"## Needs you\n{question}\n"))
+    rig.rebuild(FakeChats(), sight=sight)
+
+    await rig.engine.recheck()
+    assert open_types(rig) == ["card_needs_you"]
+    _, inputs, now = host.considered[-1]
+    digest = ideas.build_digest(inputs.picture, inputs.served, inputs.open_types, _never, now)
+    assert digest.ids == {}
+    assert digest.excerpts == ()
+
+    rig.store.mute(SCOPE, "card_needs_you", rig.clock.wall())
+    rig.clock.advance(60.0)
+    await rig.engine.recheck()
+    _, inputs, now = host.considered[-1]
+    digest = ideas.build_digest(inputs.picture, inputs.served, inputs.open_types, _never, now)
+    assert [(line.kind, line.key) for line in digest.ids.values()] == [("card", blocked.ref)]
+    assert digest.excerpts == (question,)
+
+
+async def test_a_task_and_a_failed_check_serve_their_picture_lines(rig: IdeaRig) -> None:
+    host = rig.ideas = FakeIdeas()
+    overdue = replace(task("Renew", TODAY - timedelta(days=1)), line=7)
+    folder = CheckFolder(FOLDER, "Project", "a" * 40, "waiting", ("unit",))
+    rig.observation = replace(observation(), checks=CheckLook((folder,)))
+    rig.rebuild(FakeChats())
+    await rig.engine.recheck()
+    assert open_types(rig) == ["commit_checks"]
+
+    rig.clock.advance(60.0)
+    failed = replace(folder, phase="failed", pending=())
+    rig.observation = replace(observation(overdue), checks=CheckLook((failed,)))
+    await rig.engine.recheck()
+    assert {"tasks_due", "commit_checks"} <= set(open_types(rig))
+    _, inputs, now = host.considered[-1]
+    assert {line.kind for line in inputs.picture.lines} == {"task", "check"}
+    # These lines normally have no start time. Age them so overlap alone decides eligibility.
+    lines = tuple(replace(line, since=now - timedelta(hours=1)) for line in inputs.picture.lines)
+    picture = replace(inputs.picture, lines=lines)
+    assert len(ideas.build_digest(picture, (), inputs.open_types, _never, now).ids) == 2
+    assert not ideas.build_digest(picture, inputs.served, inputs.open_types, _never, now).ids
 
 
 async def test_a_halted_pass_hands_the_host_nothing(

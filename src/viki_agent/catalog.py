@@ -419,8 +419,8 @@ def _is_dir(path: Path) -> bool:
         return False
 
 
-def project_dir(claude_home: Path, vault: Path) -> Path:
-    """The folder holding the vault's transcripts."""
+def _project_name(vault: Path) -> tuple[str, str]:
+    """The CLI's spelling of the root and its sanitized project name before shortening."""
     text = str(vault)
     if sys.platform != "win32" and os.path.isabs(text):
         # The SDK's rule: resolve symlinks first. macOS then NFC-normalizes, matching the CLI's
@@ -429,7 +429,12 @@ def project_dir(claude_home: Path, vault: Path) -> Path:
         text = os.path.realpath(text)
         if sys.platform == "darwin":
             text = unicodedata.normalize("NFC", text)
-    sanitized = _SANITIZE_RE.sub("-", text)
+    return text, _SANITIZE_RE.sub("-", text)
+
+
+def project_dir(claude_home: Path, vault: Path) -> Path:
+    """The folder holding the vault's transcripts."""
+    text, sanitized = _project_name(vault)
     if len(sanitized) <= _MAX_SANITIZED:
         return claude_home / "projects" / sanitized
     return _long_project_dir(claude_home, text, sanitized)
@@ -1083,6 +1088,44 @@ class Catalog:
     def bind_roots(self, roots: RootLookup) -> None:
         """Read each session VIKI recorded in another folder from that folder's project."""
         self._roots = roots
+
+    def has_transcript_for_cleanup(self, session_id: str) -> bool:
+        """Check every home before clearing an archive mark. Let lookup and file errors
+        reach the caller. Only a missing file is evidence that the transcript is gone."""
+        if not _UUID_RE.match(session_id):
+            return True
+        # Unlike root_of, roots_for propagates a failed read instead of falling back to
+        # the vault. That fallback could make a project chat look like a missing chat.
+        roots = self._roots.roots_for([session_id]) if self._roots is not None else {}
+        _, name = _project_name(roots.get(session_id, self.vault))
+
+        def present(folder: Path) -> bool:
+            try:
+                (folder / f"{session_id}.jsonl").lstat()
+            except FileNotFoundError:
+                return False
+            return True
+
+        for home in self.homes:
+            projects = Path(osfs.long_path(home / "projects"))
+            if len(name) <= _MAX_SANITIZED:
+                if present(projects / name):
+                    return True
+                continue
+            # For a long name, a different CLI hash can appear after the last listing.
+            # Check only this id, without reading any sibling project's transcript.
+            prefix = os.path.normcase(name[:_MAX_SANITIZED] + "-")
+            try:
+                entries = os.scandir(projects)
+            except FileNotFoundError:
+                continue
+            with entries:
+                for entry in entries:
+                    if os.path.normcase(entry.name).startswith(prefix) and present(
+                        projects / entry.name
+                    ):
+                        return True
+        return False
 
     def root_for(self, session_id: str) -> Path:
         """The folder `session_id` ran in: its recorded root, else the vault."""

@@ -535,16 +535,83 @@ test("PrivacyRow accepts a tag starting with # too", async () => {
   );
 });
 
-test("PrivacyRow's Add stays disabled for an entry that is not a folder or a tag", () => {
-  render(<PrivacyRow {...baseProps({ values: { "decision.never_send": "[]" } })} />);
-  fireEvent.change(screen.getByLabelText("Never send"), { target: { value: "not-a-folder" } });
+test.each([
+  ["/Private/", "Start a folder with its name, not with /."],
+  ["Private//x/", "A folder path can't have an empty part or .."],
+  ["../x/", "A folder path can't have an empty part or .."],
+  ["Private/../Other/", "A folder path can't have an empty part or .."],
+  ["#my tag", "A tag can't contain spaces."],
+  ["# tag", "A tag can't contain spaces."],
+  ["#health ", "A tag can't contain spaces."],
+  ["not-a-folder", "Enter a folder ending with / or a tag starting with #."],
+  ["Private\u007f/", "Remove control characters from this entry."],
+  [`#${"\u{1F512}".repeat(128)}`, "That entry is too long."],
+  ["#", "Enter a tag name after #."],
+  ["#123", "A tag can't contain only numbers."],
+  ["#\uff11\uff12", "A tag can't contain only numbers."],
+  ["#one.two", "Use letters, numbers, symbols, _, - or / in a tag."],
+  ["#one\uff0etwo", "Use letters, numbers, symbols, _, - or / in a tag."],
+] as const)("PrivacyRow explains why Add is disabled for %s", (value, reason) => {
+  const patch = vi.fn();
+  render(<PrivacyRow {...baseProps({ patch })} />);
+  const input = screen.getByLabelText("Never send");
+  fireEvent.change(input, { target: { value } });
+  const add = screen.getByRole("button", { name: "Add" }) as HTMLButtonElement;
+  expect(add.disabled).toBe(true);
+  expect(screen.getByText(reason)).toBeTruthy();
+  fireEvent.click(add);
+  expect(patch).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "" } });
+  expect(screen.queryByText(reason)).toBeNull();
+});
+
+test.each([
+  "Private/Notes/",
+  "#My Folder/",
+  "#\uff21Bc/Project_1-2",
+  "#a+b",
+  "#work\u{1F4CC}/notes",
+  "#\u{1F469}\u200d\u{1F4BB}",
+  `#${"\u{1F512}".repeat(127)}`,
+])("PrivacyRow saves a supported folder or inline tag %s", async (value) => {
+  const patch = vi.fn().mockResolvedValue(undefined);
+  render(<PrivacyRow {...baseProps({ patch })} />);
+  fireEvent.change(screen.getByLabelText("Never send"), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(patch).toHaveBeenCalledWith({ "decision.never_send": JSON.stringify([value]) });
+  await waitFor(() =>
+    expect((screen.getByLabelText("Never send") as HTMLInputElement).value).toBe(""),
+  );
+});
+
+test("PrivacyRow counts the normalized spelling before enforcing the entry limit", () => {
+  const patch = vi.fn().mockResolvedValue(undefined);
+  render(<PrivacyRow {...baseProps({ patch })} />);
+  const value = `#${"e\u0301".repeat(127)}`;
+  fireEvent.change(screen.getByLabelText("Never send"), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(patch).toHaveBeenCalledWith({
+    "decision.never_send": JSON.stringify([value.normalize("NFC")]),
+  });
+});
+
+test("PrivacyRow checks the size of the serialized list before adding a folder", () => {
+  const list = Array.from({ length: 31 }, (_, i) => `${String(i).padStart(127, "a")}/`);
+  render(
+    <PrivacyRow {...baseProps({ values: { "decision.never_send": JSON.stringify(list) } })} />,
+  );
+  fireEvent.change(screen.getByLabelText("Never send"), {
+    target: { value: `${'"'.repeat(127)}/` },
+  });
   expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText("That entry is too long.")).toBeTruthy();
 });
 
 test("PrivacyRow's Add ignores a duplicate entry", () => {
   render(<PrivacyRow {...baseProps({ values: { "decision.never_send": '["x/"]' } })} />);
   fireEvent.change(screen.getByLabelText("Never send"), { target: { value: "x/" } });
   expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText("That entry is already on the list.")).toBeTruthy();
 });
 
 test("PrivacyRow caps the list at 32 entries", () => {
@@ -572,7 +639,12 @@ test("PrivacyRow's damaged never_send: shows the warning, starts the editor empt
   );
   expect(screen.getByText(/Your never-send list could not be read\./)).toBeTruthy();
   expect(screen.queryByRole("listitem")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Never send"), { target: { value: "#123" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(patch).not.toHaveBeenCalled();
+  expect(screen.getByText("A tag can't contain only numbers.")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Never send"), { target: { value: "proj/" } });
+  expect(screen.queryByText("A tag can't contain only numbers.")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await waitFor(() => expect(patch).toHaveBeenCalledWith({ "decision.never_send": '["proj/"]' }));
 });

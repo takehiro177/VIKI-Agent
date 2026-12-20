@@ -8,6 +8,7 @@ import {
   deriveArchiveId,
   exportConversationArchive,
   exportConversationMarkdown,
+  parseReadOnlyArchive,
   parseReadOnlyArchiveJson,
   quoteTurn,
   type ReadOnlyConversationArchive,
@@ -169,6 +170,34 @@ function imageArchive(images: number): Record<string, unknown> {
     media: ids.map((asset_id) => ({ asset_id, unavailable: true })),
   };
 }
+
+test("turns can share an asset id only when their attachment records agree", () => {
+  const image = {
+    asset_id: "00000000-0000-4000-8000-000000000001",
+    media_type: "image/png",
+    byte_size: 3,
+    width: 10,
+    height: 10,
+    name: "one.png",
+    modified_at: null,
+    source: "picker",
+  };
+  const { name, ...metadata } = image;
+  const second = { name, ...metadata };
+  const wire = {
+    ...imageArchive(1),
+    turns: [
+      { turn_id: "t1", role: "user", text: "a", attachments: [image] },
+      { turn_id: "t2", role: "user", text: "b", attachments: [second] },
+    ],
+  };
+  expect(parseReadOnlyArchive(wire).turns).toHaveLength(2);
+  second.name = "two.png";
+  expect(() => parseReadOnlyArchive(wire)).toThrow(ArchiveParseError);
+  second.name = image.name;
+  second.byte_size = 300;
+  expect(() => parseReadOnlyArchive(wire)).toThrow(ArchiveParseError);
+});
 
 test("an archive may hold one media entry per image it references, past ten", () => {
   const parsed = parseReadOnlyArchiveJson(JSON.stringify(imageArchive(11)));

@@ -122,9 +122,7 @@ export function useAgentDrafts(
     },
     choose(key: string, agent: ChatAgent): void {
       setChoices((current) => new Map(current).set(key, agent));
-      if (agent !== "codex") {
-        forgetModel(key);
-      } else {
+      if (agent === "codex") {
         setCodex((current) => (current.has(key) ? current : new Map(current).set(key, defaults)));
       }
     },

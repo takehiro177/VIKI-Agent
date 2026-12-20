@@ -23,6 +23,8 @@
 import type { SocketClient } from "./socket";
 import type { AgentRow, TerminalFrame, TerminalRow } from "./terminalProtocol";
 
+const MAX_ABANDONED_STARTS = 16;
+
 export interface TerminalsSnapshot {
   ready: boolean;
   supported: boolean;
@@ -168,6 +170,15 @@ export function createTerminals(
   let generation: string | null = null;
   let seq = -1;
   const pending = new Map<string, (frame: TerminalFrame | null) => void>();
+  const abandoned = new Set<string>();
+
+  function abandonStart(requestId: string): void {
+    abandoned.add(requestId);
+    if (abandoned.size > MAX_ABANDONED_STARTS) {
+      const oldest = abandoned.values().next().value;
+      if (oldest !== undefined) abandoned.delete(oldest);
+    }
+  }
 
   function commit(patch: Partial<TerminalsSnapshot>): void {
     snapshot = { ...snapshot, ...patch };
@@ -181,6 +192,7 @@ export function createTerminals(
     send: (requestId: string) => boolean,
     onFrame: (frame: TerminalFrame) => T,
     unavailable: T,
+    onTimeout?: (requestId: string) => void,
   ): Promise<T> {
     const requestId = crypto.randomUUID();
     return new Promise<T>((resolve) => {
@@ -192,7 +204,10 @@ export function createTerminals(
         clearTimeout(timer);
         resolve(value);
       };
-      const timer = setTimeout(() => settle(unavailable), timeoutMs);
+      const timer = setTimeout(() => {
+        onTimeout?.(requestId);
+        settle(unavailable);
+      }, timeoutMs);
       pending.set(requestId, (frame) => settle(frame ? onFrame(frame) : unavailable));
       if (!send(requestId)) settle(unavailable);
     });
@@ -224,6 +239,16 @@ export function createTerminals(
         windowsBuild: frame.data.windows_build,
         rows: frame.data.terminals,
       });
+      return;
+    }
+    // The window gave up on this start. Its reply can still arrive after the user retries.
+    if (
+      (frame.type === "terminal.started" || frame.type === "terminal.refused") &&
+      abandoned.delete(frame.request_id)
+    ) {
+      if (frame.type === "terminal.started") {
+        client.send({ type: "terminal.close", terminal_id: frame.data.terminal_id });
+      }
       return;
     }
     pending.get(frame.request_id)?.(frame);
@@ -260,6 +285,7 @@ export function createTerminals(
           return UNAVAILABLE;
         },
         UNAVAILABLE,
+        abandonStart,
       );
     },
     close(terminalId) {

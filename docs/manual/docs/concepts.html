@@ -45,7 +45,8 @@ as a card for a specialist.</p>
 <p>Both paths produce a new run chat, separate from the Bot&#x27;s regular conversation. See
 <a href="bots.html#choose-chat-chief-or-a-specialist">Chat, Chief or a specialist</a> for the entry points
 and a worked example.</p>
-<p>A card can also start by itself, with no routine. See <a href="bots.html#kanban">Kanban</a>.</p>
+<p>Kanban can start a code card when you turn on <strong>Bots work on their own</strong> for its project.
+For a vault card, choose <strong>Start</strong> yourself the first time. See <a href="bots.html#kanban">Kanban</a>.</p>
 <h3 id="jevs-part-in-decision">JEV&#x27;s part in Decision</h3>
 <ul class="label-list">
 <li><strong class="label-term">JEV</strong><div class="label-body">receives the state VIKI permits it to see and returns probabilities, scores and
@@ -82,7 +83,7 @@ within the authority you have chosen.</p>
 <p>The Work stage starts these, with the required grant and activity limits:</p>
 <ul>
 <li>a chat for an eligible due task;</li>
-<li>a Bot&#x27;s tested routine when one of your cards waits for its seat;</li>
+<li>a Bot&#x27;s tested routine when an approved card waits for its seat;</li>
 <li>plan-mode looks at trusted projects&#x27; day-old changes;</li>
 <li>plan-mode second looks at the chat you have open;</li>
 <li>plan-mode plans for stalled projects and overdue tasks;</li>
@@ -208,9 +209,10 @@ limits.</div></li>
 <strong>Only when a card is waiting</strong>, under <strong>Start Bots&#x27; work</strong>.</li>
 <li>Outside the loop, the Checker launcher starts the Checker on a card set to review and the
 card&#x27;s Bot after a FAIL (<a href="security.html#the-checker-launcher">The Checker launcher</a>), and the
-card starter starts a never-started <code>todo</code> card, two at a time, in a project you switched on or
-in a vault whose Bots work on their own, which is the default
-(<a href="security.html#the-card-starter">The card starter</a>).</li>
+<a href="security.html#the-card-starter">card starter</a> can run two cards at a time. New code cards
+follow the project switch. A vault card waits for your first <strong>Start</strong>, even if a chat or
+a Bot wrote it. Ops, checks and fixes need that approval too, unless the card already
+has a project worktree to use.</li>
 <li>Messaging connections and Bot routine notices have separate controls.</li>
 </ul>
 <p>See the <a href="decision-engine.html">Decision guide</a>.</p>
@@ -406,15 +408,17 @@ appropriate.</div></li>
 history and notification behavior.</p>
 <p>A routine can also wait for work and stop short of acting:</p>
 <ul class="label-list">
-<li><strong class="label-term">Only when a card is waiting</strong><div class="label-body">with this setting, a daily or weekly routine skips a
-scheduled time when no <code>todo</code> card in its vault&#x27;s <code>kanban/</code> folder is tagged for its seat. The
-time is recorded as <strong>Skipped</strong> and no chat starts.</div></li>
+<li><strong class="label-term">Only when a card is waiting</strong><div class="label-body">a daily or weekly routine looks for approved <code>todo</code> cards
+tagged for its seat in the vault&#x27;s <code>kanban/</code> folder. A complete check with no match records
+<strong>Skipped</strong>. An incomplete check can start one run without a named card.</div></li>
 <li><strong class="label-term">Stop at a draft</strong><div class="label-body">with this setting, a run&#x27;s permission and plan requests are denied at
 once, so Claude finishes with a draft. A run that then completes is recorded as
 <strong>Stopped for your decision</strong>.</div></li>
 </ul>
-<p>With <strong>Start Bots&#x27; work</strong> in <strong>What VIKI may do</strong>, VIKI can also start such a routine when one of
-your cards waits for its seat. See <a href="bots.html#a-team-using-kanban">A team using Kanban</a>.</p>
+<p>Between scheduled times, <strong>Start Bots&#x27; work</strong> in <strong>What VIKI may do</strong> controls these routines.
+<strong>Ask first</strong> offers <strong>Start</strong> for a waiting card. <strong>Allowed</strong> can start the routine on its
+own for a card with recorded approval. Choose <strong>Start</strong> on a vault card in Kanban to approve
+that path. See <a href="bots.html#a-team-using-kanban">A team using Kanban</a>.</p>
 <h3 id="a-bot-gives-repeated-work-a-place-to-return-to">A Bot gives repeated work a place to return to</h3>
 <p>A Bot links an agent profile and a persistent vault to one reopenable conversation
 and the routines owned by that pair. It provides a place to check:</p>

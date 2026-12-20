@@ -117,7 +117,17 @@ export function CaptureTriage({
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useModalFocus({ active: true, dialogRef, initialFocusRef: closeRef, onDismiss: onClose });
-  const [fileRefused, setFileRefused] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const check = useRef<AbortController | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a different vault or selection cancels its pending handoff
+  useEffect(() => {
+    setChecking(false);
+    return () => {
+      check.current?.abort();
+      check.current = null;
+    };
+  }, [api, workspaceId, choices]);
 
   const { listing, loading, error, starting, startError, reload, suggest } = useCaptureListing(
     api,
@@ -136,11 +146,13 @@ export function CaptureTriage({
   }, [listing]);
 
   function setChoice(ref: string, next: TriageChoice | null): void {
+    setFileError(null);
     const rest = choices.filter((choice) => choice.ref !== ref);
     onChoices(next ? [...rest, next] : rest);
   }
 
   function acceptAll(suggestable: readonly (Capture & { suggestion: CaptureSuggestion })[]): void {
+    setFileError(null);
     const additions: TriageChoice[] = suggestable.map((capture) => ({
       ref: capture.ref,
       revision: capture.revision,
@@ -151,12 +163,37 @@ export function CaptureTriage({
     onChoices([...choices, ...additions]);
   }
 
-  function handleFile(chosen: readonly TriageChoice[]): void {
+  async function handleFile(chosen: readonly TriageChoice[]): Promise<void> {
+    if (check.current) return;
+    const controller = new AbortController();
+    check.current = controller;
+    setChecking(true);
+    setFileError(null);
+    let current: CaptureListing;
+    try {
+      current = await api.list(workspaceId, controller.signal);
+    } catch {
+      if (!controller.signal.aborted) setFileError("Could not check the captures. Try again.");
+      return;
+    } finally {
+      if (check.current === controller) {
+        check.current = null;
+        setChecking(false);
+      }
+    }
+    if (controller.signal.aborted) return;
+    const kept = pruneChoices(choices, current.captures);
+    if (kept !== choices) {
+      onChoices(kept);
+      setFileError("A capture changed since you chose. Check the choices and file again.");
+      reload();
+      return;
+    }
     if (onFile(captureHandoffText(chosen))) {
       onChoices([]);
       onClose();
     } else {
-      setFileRefused(true);
+      setFileError("The draft did not open. Nothing was sent.");
     }
   }
 
@@ -300,13 +337,13 @@ export function CaptureTriage({
               <button
                 type="button"
                 className="btn alt sm"
-                disabled={chosenInOrder.length === 0}
-                onClick={() => handleFile(chosenInOrder)}
+                disabled={checking || chosenInOrder.length === 0}
+                onClick={() => void handleFile(chosenInOrder)}
               >
                 {`File ${chosenInOrder.length} with VIKI`}
               </button>
             </div>
-            {fileRefused ? <p role="alert">The draft did not open. Nothing was sent.</p> : null}
+            {fileError ? <p role="alert">{fileError}</p> : null}
             <p className="capture-triage-note">
               Your choices stay until you file them or reload this window.
             </p>

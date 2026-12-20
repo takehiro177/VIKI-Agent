@@ -121,7 +121,8 @@ settings document. Older versions with a fixed limit of 8 keep the setting witho
 
 **Tasks at once per Bot** in **Settings › Chat**, 5 by default and any whole number from 1 to 10,
 caps two things. A routine set to **Only when a card is waiting** keeps at most that many runs
-open, one per waiting card, whether its schedule, VIKI or your **Start** starts them. A list sent
+open, one per eligible waiting card. Scheduled runs for a card and runs VIKI starts on its
+own need approval for that card path. You can also start a run from Decision. A list sent
 as task threads, or a Kanban answer to a Bot whose main chat is busy, opens threads only while the
 Bot has room: the setting less its chats with a reply running and its open routine runs. Ordinary
 sends and **New task thread** are not limited. Across every Bot, at most 10 routine runs go at
@@ -217,10 +218,10 @@ Whether your own installation updates itself depends on how it was installed:
 - **WinGet, Homebrew and Linux package-manager installs:** update through their package manager
   (`winget upgrade Anthropic.ClaudeCode`, `brew upgrade claude-code`).
 
-When Claude Code updates itself, you can keep using an existing Bot or profile chat.
-Before the next turn, VIKI Agent checks the profile against the new version and what Claude Code
-reports at startup. If the new version cannot run the profile, the chat tells you. A new chat
-uses the current version.
+When Claude Code updates to a newer 2.x version, you can continue an existing Bot or profile
+chat. The next time Claude Code starts for that chat, VIKI Agent checks the profile against
+the new version and what Claude Code reports at startup. If the new version cannot run the
+profile, the chat tells you before sending your message. A new chat uses the current version.
 
 Settings › Providers flags a version older than the tested range.
 

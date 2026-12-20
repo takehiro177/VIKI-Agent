@@ -142,6 +142,7 @@ export function DoRow({
     setError(null);
     try {
       await patch(changes);
+      onRefresh();
     } catch {
       setError("Could not save that change. Try again.");
     } finally {
@@ -721,6 +722,7 @@ export function HowRow({
     try {
       await api.report("unwatched", "page");
       setReported(true);
+      onRefresh();
     } catch {
       setError("Could not send that report. Try again.");
     } finally {

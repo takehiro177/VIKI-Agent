@@ -162,7 +162,7 @@ the project goals it receives.</p>
 <li>the relevant vault policy and limits allow the start.</li>
 </ul>
 <p>The grant table under <a href="#what-viki-may-do">What VIKI may do</a> lists the defaults and controls.</p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="Examples of proactive work table"><table><thead><tr><th>Situation</th><th>Setup</th><th>What VIKI can do without a new request</th><th>What you review</th></tr></thead><tbody><tr><td>You asked Chief for a research comparison and a <code>todo</code> card waits for Research</td><td>One tested, enabled Research routine set to <strong>Only when a card is waiting</strong>; <strong>Start Bots&#x27; work</strong> is <strong>Allowed</strong></td><td>Start that routine after its local eligibility checks, in a fresh Claude Code chat</td><td>The run&#x27;s chat, sources and resulting card; <strong>Ask first</strong> offers <strong>Start</strong> instead</td></tr><tr><td>Your active project has had no note changes for two weeks</td><td><strong>Plan next steps for my projects</strong> is <strong>Allowed</strong></td><td>Start a plan-mode chat proposing three next actions</td><td>The plan, before allowing it to proceed</td></tr><tr><td>Four inbox captures have no suggested destination, and their newest change is ten minutes old and newer than the last suggestion run</td><td><strong>Inbox</strong> is watched; <strong>Suggest destinations for my inbox</strong> is <strong>Allowed</strong>, with no sharing exclusion blocking the run</td><td>Start the read-only suggestion run</td><td>Suggested destinations in inbox triage; the run moves no note</td></tr><tr><td>A trusted project has stayed at a new commit for ten minutes</td><td>You previously ran its saved checks there; <strong>Run my saved checks</strong> is <strong>Allowed</strong></td><td>Run the eligible saved checks on that commit</td><td>The check results; these are your commands and can change files or use the network</td></tr><tr><td>A card becomes blocked or ready for review</td><td><strong>Kanban</strong> is watched</td><td>Surface the card in the launcher with <strong>Open card</strong></td><td>The decision it needs or the result to accept; this notification alone starts no specialist</td></tr></tbody></table></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Examples of proactive work table"><table><thead><tr><th>Situation</th><th>Setup</th><th>What VIKI can do without a new request</th><th>What you review</th></tr></thead><tbody><tr><td>You asked Chief for a research comparison and an approved <code>todo</code> card waits for Research</td><td>One tested, enabled Research routine set to <strong>Only when a card is waiting</strong>; <strong>Start Bots&#x27; work</strong> is <strong>Allowed</strong></td><td>Start that routine after its local eligibility checks, in a fresh Claude Code chat</td><td>The run&#x27;s chat, sources and resulting card; <strong>Ask first</strong> offers <strong>Start</strong> instead</td></tr><tr><td>Your active project has had no note changes for two weeks</td><td><strong>Plan next steps for my projects</strong> is <strong>Allowed</strong></td><td>Start a plan-mode chat proposing three next actions</td><td>The plan, before allowing it to proceed</td></tr><tr><td>Four inbox captures have no suggested destination, and their newest change is ten minutes old and newer than the last suggestion run</td><td><strong>Inbox</strong> is watched; <strong>Suggest destinations for my inbox</strong> is <strong>Allowed</strong>, with no sharing exclusion blocking the run</td><td>Start the read-only suggestion run</td><td>Suggested destinations in inbox triage; the run moves no note</td></tr><tr><td>A trusted project has stayed at a new commit for ten minutes</td><td>You previously ran its saved checks there; <strong>Run my saved checks</strong> is <strong>Allowed</strong></td><td>Run the eligible saved checks on that commit</td><td>The check results; these are your commands and can change files or use the network</td></tr><tr><td>A card becomes blocked or ready for review</td><td><strong>Kanban</strong> is watched</td><td>Surface the card in the launcher with <strong>Open card</strong></td><td>The decision it needs or the result to accept; this notification alone starts no specialist</td></tr></tbody></table></div>
 <p>For a fixed-time daily standup, use an Ops routine that runs <code>/standup</code>. That is scheduled
 automation: it needs an awake host and an open window, but does not need JEV to decide that the time
 has arrived. <a href="bots.html#from-a-card-to-automatic-work">Bots</a> explains the difference between scheduled
@@ -703,10 +703,11 @@ holds that start.</div></li>
 </ul>
 <p><strong>Under Decision, VIKI starts a Bot only through its own tested routine, under Start Bots&#x27; work.
 Outside Decision, the Checker launcher starts the Checker on a card set to review and the card&#x27;s
-Bot after a FAIL (<a href="security.html#the-checker-launcher">The Checker launcher</a>), and the card starter
-starts a never-started <code>todo</code> card, two at a time, in a project you switched on or in a vault
-whose Bots work on their own, which is the default
-(<a href="security.html#the-card-starter">The card starter</a>). In the same projects the card publisher
+Bot after a FAIL (<a href="security.html#the-checker-launcher">The Checker launcher</a>).
+The <a href="security.html#the-card-starter">card starter</a> can run two cards at once. It can start a
+new code card in a project you switched on. A vault card waits for your first Start, including
+when a chat or Bot wrote it. Ops, checks and fixes also need your approval unless the card
+already has a project worktree to use. In projects you switched on, the card publisher
 pushes a card&#x27;s checked commit and opens its draft pull request after the Checker passes it
 (<a href="security.html#pull-request-writes-from-the-window">Automatic Card Publish</a>). Stop all holds the card starter for one
 check interval and interrupts the cards that started by themselves; the plan-usage pause holds it;
@@ -772,13 +773,17 @@ of these hold:</p>
 <li>that seat has exactly one enabled routine set to <strong>Only when a card is waiting</strong>, tested at its
 current version.</li>
 </ul>
-<p>Then <strong>Allowed</strong> starts one run per counted card, the oldest change first, up to <strong>Tasks at once
-per Bot</strong> and the day&#x27;s limit; <strong>Ask first</strong>&#x27;s <strong>Start</strong> starts one run per waiting <code>todo</code> card of
-the seat, up to the same two limits.</p>
+<p><strong>Allowed</strong> counts only cards with recorded approval for that path in this vault. Choose
+<strong>Start</strong> on a vault card in Kanban to record it. The project switch and handoffs do not give
+that approval. VIKI starts one run per counted card, the oldest change first, up to <strong>Tasks
+at once per Bot</strong> and the day&#x27;s limit.</p>
+<p>With <strong>Ask first</strong>, choosing <strong>Start</strong> in Decision can run the seat&#x27;s waiting <code>todo</code> cards
+once, up to the same limits. It leaves their approval for future runs unchanged.</p>
 <ul class="label-list">
 <li><strong class="label-term">Your cards</strong><div class="label-body">a card counts as yours when it last changed outside every routine run and every
-chat VIKI started. A card written during one gets <strong>Start</strong> instead, unless
-<strong>Let seats hand work to each other</strong> is on (off by default).</div></li>
+chat VIKI started. A card written during one can get a <strong>Start</strong> offer. <strong>Let seats hand
+work to each other</strong> lets VIKI include such cards in automatic runs if already approved.
+That setting starts off.</div></li>
 <li><strong class="label-term">After a run</strong><div class="label-body">VIKI starts the seat again once every run it started together has ended, and only
 when one of its cards that is not <code>todo</code> changed during those runs, or when you add or change one
 of its <code>todo</code> cards.</div></li>

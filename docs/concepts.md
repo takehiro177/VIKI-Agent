@@ -99,7 +99,8 @@ Both paths produce a new run chat, separate from the Bot's regular conversation.
 [Chat, Chief or a specialist](bots.md#choose-chat-chief-or-a-specialist) for the entry points
 and a worked example.
 
-A card can also start by itself, with no routine. See [Kanban](bots.md#kanban).
+Kanban can start a code card when you turn on **Bots work on their own** for its project.
+For a vault card, choose **Start** yourself the first time. See [Kanban](bots.md#kanban).
 
 ### JEV's part in Decision
 
@@ -148,7 +149,7 @@ The Propose stage offers:
 The Work stage starts these, with the required grant and activity limits:
 
 - a chat for an eligible due task;
-- a Bot's tested routine when one of your cards waits for its seat;
+- a Bot's tested routine when an approved card waits for its seat;
 - plan-mode looks at trusted projects' day-old changes;
 - plan-mode second looks at the chat you have open;
 - plan-mode plans for stalled projects and overdue tasks;
@@ -285,9 +286,10 @@ The loop reaches you inside the app.
   **Only when a card is waiting**, under **Start Bots' work**.
 - Outside the loop, the Checker launcher starts the Checker on a card set to review and the
   card's Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the
-  card starter starts a never-started `todo` card, two at a time, in a project you switched on or
-  in a vault whose Bots work on their own, which is the default
-  ([The card starter](security.md#the-card-starter)).
+  [card starter](security.md#the-card-starter) can run two cards at a time. New code cards
+  follow the project switch. A vault card waits for your first **Start**, even if a chat or
+  a Bot wrote it. Ops, checks and fixes need that approval too, unless the card already
+  has a project worktree to use.
 - Messaging connections and Bot routine notices have separate controls.
 
 See the [Decision guide](decision-engine.md).
@@ -532,15 +534,17 @@ history and notification behavior.
 
 A routine can also wait for work and stop short of acting:
 
-- **Only when a card is waiting:** with this setting, a daily or weekly routine skips a
-  scheduled time when no `todo` card in its vault's `kanban/` folder is tagged for its seat. The
-  time is recorded as **Skipped** and no chat starts.
+- **Only when a card is waiting:** a daily or weekly routine looks for approved `todo` cards
+  tagged for its seat in the vault's `kanban/` folder. A complete check with no match records
+  **Skipped**. An incomplete check can start one run without a named card.
 - **Stop at a draft:** with this setting, a run's permission and plan requests are denied at
   once, so Claude finishes with a draft. A run that then completes is recorded as
   **Stopped for your decision**.
 
-With **Start Bots' work** in **What VIKI may do**, VIKI can also start such a routine when one of
-your cards waits for its seat. See [A team using Kanban](bots.md#a-team-using-kanban).
+Between scheduled times, **Start Bots' work** in **What VIKI may do** controls these routines.
+**Ask first** offers **Start** for a waiting card. **Allowed** can start the routine on its
+own for a card with recorded approval. Choose **Start** on a vault card in Kanban to approve
+that path. See [A team using Kanban](bots.md#a-team-using-kanban).
 
 ### A Bot gives repeated work a place to return to
 

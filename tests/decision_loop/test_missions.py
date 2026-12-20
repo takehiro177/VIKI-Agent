@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Iterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -76,6 +76,7 @@ from viki_agent.events import (
 )
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
+from viki_agent.vaults.vault import VaultService
 
 SCOPE = "00000000-0000-4000-8000-0000000000a1"
 OTHER = "00000000-0000-4000-8000-0000000000b2"
@@ -238,6 +239,7 @@ class Rig:
         *,
         host: FakeHost | None = None,
         clock: FakeClock | None = None,
+        reader: VaultService | None = None,
     ) -> None:
         self.store = store
         self.host = host or FakeHost()
@@ -246,7 +248,7 @@ class Rig:
         self.root_answer = True
         self.root_error: Exception | None = None
         self.service = MissionService(
-            store, self.host, self.read, wall=self.clock.wall, roots=self.roots
+            store, self.host, self.read, wall=self.clock.wall, roots=self.roots, reader=reader
         )
 
     def read(self) -> DecisionSettings:
@@ -583,6 +585,24 @@ async def test_two_open_missions_or_one_for_the_item_are_busy(rig: Rig) -> None:
     assert len(rig.service.running()) == MAX_RUNNING_MISSIONS
     assert (await rig.end(first)).state == "done"
     assert (await rig.start(3)).state == "running"
+
+
+async def test_a_start_waiting_on_the_lock_rereads_the_settings(rig: Rig) -> None:
+    waiting = asyncio.Event()
+
+    class StartLock(asyncio.Lock):
+        async def acquire(self) -> Literal[True]:
+            if self.locked():
+                waiting.set()
+            return await super().acquire()
+
+    lock = rig.service._lock = StartLock()
+    async with lock:
+        start = asyncio.create_task(rig.start(by_owner=False))
+        await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
+        rig.values["decision.enabled"] = False
+    await refused("off", start)
+    assert rig.host.calls == [] and rows(rig.store) == []
 
 
 async def test_concurrent_starts_take_the_last_slot_once(rig: Rig) -> None:

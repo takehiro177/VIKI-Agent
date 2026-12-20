@@ -79,7 +79,7 @@ _KEEP = (
 )
 _ITEM_COLUMNS = (
     "item_key,episode_id,candidate,level,state,timing,defer_until,created_at,shown_at,"
-    "answers,state_hash"
+    "answers,state_hash,updated_at"
 )
 _CALL_COLUMNS = (
     "call_id,created_at,item_key,episode_id,session_id,model,outcome,failure,latency_ms,"
@@ -392,6 +392,7 @@ def _record(
         shown_at,
         answers,
         state_hash,
+        updated_at,
     ) = row
     return ItemRecord(
         item_key=key,
@@ -408,6 +409,7 @@ def _record(
         answers_json=answers,
         state_hash=state_hash,
         body=body,
+        updated_at=updated_at,
     )
 
 

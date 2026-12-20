@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CodexProviderApi, CodexStatus } from "../clients/app/codexProviderApi";
 import { CodexAccountCard } from "../components/Settings/CodexAccount";
@@ -77,5 +77,25 @@ test.each(["immediate", "polled", "cancel"])(
       });
     }
     expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+test.each(["disabled", "replaced", "active"])(
+  "an aborted status read only clears its own busy state when %s",
+  async (change) => {
+    const hanging = (): CodexProviderApi => ({
+      status: () => new Promise(() => {}),
+      limits: vi.fn(),
+      startLogin: vi.fn(),
+      cancelLogin: vi.fn(),
+    });
+    const { result, rerender } = renderHook(
+      ({ api, active }: { api: CodexProviderApi | undefined; active: boolean }) =>
+        useCodexProvider(api, active),
+      { initialProps: { api: hanging() as CodexProviderApi | undefined, active: true } },
+    );
+    expect(result.current.busy).toBe(true);
+    rerender({ api: change === "disabled" ? undefined : hanging(), active: change === "active" });
+    expect(result.current.busy).toBe(change === "active");
   },
 );

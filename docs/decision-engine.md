@@ -192,7 +192,7 @@ The grant table under [What VIKI may do](#what-viki-may-do) lists the defaults a
 
 | Situation | Setup | What VIKI can do without a new request | What you review |
 |---|---|---|---|
-| You asked Chief for a research comparison and a `todo` card waits for Research | One tested, enabled Research routine set to **Only when a card is waiting**; **Start Bots' work** is **Allowed** | Start that routine after its local eligibility checks, in a fresh Claude Code chat | The run's chat, sources and resulting card; **Ask first** offers **Start** instead |
+| You asked Chief for a research comparison and an approved `todo` card waits for Research | One tested, enabled Research routine set to **Only when a card is waiting**; **Start Bots' work** is **Allowed** | Start that routine after its local eligibility checks, in a fresh Claude Code chat | The run's chat, sources and resulting card; **Ask first** offers **Start** instead |
 | Your active project has had no note changes for two weeks | **Plan next steps for my projects** is **Allowed** | Start a plan-mode chat proposing three next actions | The plan, before allowing it to proceed |
 | Four inbox captures have no suggested destination, and their newest change is ten minutes old and newer than the last suggestion run | **Inbox** is watched; **Suggest destinations for my inbox** is **Allowed**, with no sharing exclusion blocking the run | Start the read-only suggestion run | Suggested destinations in inbox triage; the run moves no note |
 | A trusted project has stayed at a new commit for ten minutes | You previously ran its saved checks there; **Run my saved checks** is **Allowed** | Run the eligible saved checks on that commit | The check results; these are your commands and can change files or use the network |
@@ -820,10 +820,11 @@ none of its own while one is open, so one stays free for yours.
 
 **Under Decision, VIKI starts a Bot only through its own tested routine, under Start Bots' work.
 Outside Decision, the Checker launcher starts the Checker on a card set to review and the card's
-Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)), and the card starter
-starts a never-started `todo` card, two at a time, in a project you switched on or in a vault
-whose Bots work on their own, which is the default
-([The card starter](security.md#the-card-starter)). In the same projects the card publisher
+Bot after a FAIL ([The Checker launcher](security.md#the-checker-launcher)).
+The [card starter](security.md#the-card-starter) can run two cards at once. It can start a
+new code card in a project you switched on. A vault card waits for your first Start, including
+when a chat or Bot wrote it. Ops, checks and fixes also need your approval unless the card
+already has a project worktree to use. In projects you switched on, the card publisher
 pushes a card's checked commit and opens its draft pull request after the Checker passes it
 ([Automatic Card Publish](security.md#pull-request-writes-from-the-window)). Stop all holds the card starter for one
 check interval and interrupts the cards that started by themselves; the plan-usage pause holds it;
@@ -896,13 +897,18 @@ of these hold:
 - that seat has exactly one enabled routine set to **Only when a card is waiting**, tested at its
   current version.
 
-Then **Allowed** starts one run per counted card, the oldest change first, up to **Tasks at once
-per Bot** and the day's limit; **Ask first**'s **Start** starts one run per waiting `todo` card of
-the seat, up to the same two limits.
+**Allowed** counts only cards with recorded approval for that path in this vault. Choose
+**Start** on a vault card in Kanban to record it. The project switch and handoffs do not give
+that approval. VIKI starts one run per counted card, the oldest change first, up to **Tasks
+at once per Bot** and the day's limit.
+
+With **Ask first**, choosing **Start** in Decision can run the seat's waiting `todo` cards
+once, up to the same limits. It leaves their approval for future runs unchanged.
 
 - **Your cards:** a card counts as yours when it last changed outside every routine run and every
-  chat VIKI started. A card written during one gets **Start** instead, unless
-  **Let seats hand work to each other** is on (off by default).
+  chat VIKI started. A card written during one can get a **Start** offer. **Let seats hand
+  work to each other** lets VIKI include such cards in automatic runs if already approved.
+  That setting starts off.
 - **After a run:** VIKI starts the seat again once every run it started together has ended, and only
   when one of its cards that is not `todo` changed during those runs, or when you add or change one
   of its `todo` cards.

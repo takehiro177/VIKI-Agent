@@ -35,6 +35,27 @@
 - **Editing notes.** If another app changes your note, you can compare the version on disk with your draft.
 - **Database upgrades.** VIKI Agent makes one backup per upgrade and finishes an interrupted upgrade on the next start.
 
+- **Starting vault cards.** Choose Start on Kanban the first time a chat or Bot writes a card without a project tag, then Bots can carry it forward.
+- **Bot profiles.** Before you archive a profile, see which Bots use it and how many routines it affects.
+- **New Bots.** A notice tells you when a chat adds a Bot.
+- **Shared Bot threads.** Each vault can keep up to 20 shared threads.
+- **Permission changes.** If you send while the mode changes, your message waits for the change and stays in the box if it fails.
+- **Fork drafts.** Return to a fork to finish the first message you were writing, even after opening another chat.
+- **Links in replies.** When the words on a link name a different site, the reply shows where the link goes.
+- **Voice.** Start dictation again after cancelling, or press Esc to close the first hands-free notice.
+- **Settings.** Reset keeps your safety choices, and you can compare them before importing other settings.
+
+- **Removing worktrees.** Clean up asks first, explains what happens to ignored files and keeps worktrees with hidden edits or unfinished Git operations.
+- **Project removal.** Stop a running preview, check or terminal before removing its project.
+- **Archived copies.** Projects shows saved copies in local time and tells you when to make room for another archive.
+- **Terminal tabs.** A hidden terminal reconnects when you return after a lost connection.
+- **Long folder names.** Find and reopen chats in vaults and projects with long paths.
+- **Vault setup.** Cancelling an interrupted setup keeps files you added or edited.
+- **File changes.** If another app edits a note during a move, rename or deletion, VIKI Agent asks you to check the change.
+- **Memory.** Corrections and retirements stay in effect when a sync brings back earlier text.
+- **Decision.** A saved action starts one plan per item, and suggestions you have seen stay quiet when a chat finishes.
+- **Window recovery.** If the window stops displaying your chats after an unexpected error, you can choose Reload window.
+
 ## VIKI Agent 0.2.0
 
 Bots that learn only what you approve, a Vault and Kanban that are easier to read, and more chats at once.

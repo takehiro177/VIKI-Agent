@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createAssetsApi, uploadName } from "./assetsApi";
+import { AssetsApiError, createAssetsApi, uploadName } from "./assetsApi";
 
 function stubUploadResponse(status: number, responseText: string): void {
   class FakeXHR {
@@ -387,6 +387,27 @@ test("provider attachment capabilities authenticate and reject unsafe or malform
   );
   await expect(unsafe.capabilities?.()).rejects.toMatchObject({ code: "invalid_response" });
 });
+
+test.each([
+  [429, "overloaded", "overloaded"],
+  [408, "intake_timeout", "intake_timeout"],
+  [401, "unauthorized", "unauthorized"],
+  [413, "too_large", "too_large"],
+  [422, "no_text", "no_text"],
+  [429, "capacity", "no_text"],
+  [400, "overloaded", "no_text"],
+] as const)(
+  "document text keeps only matching refusal codes for %i %s",
+  async (status, code, expected) => {
+    const api = createAssetsApi("secret", async () =>
+      Response.json({ error: { code, message: "Server detail" } }, { status }),
+    );
+    const file = new File(["file"], "notes.pdf", { type: "application/pdf" });
+    const error = await api.documentText?.(file).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(AssetsApiError);
+    expect(error).toMatchObject({ status, code: expected });
+  },
+);
 
 test("extracting a document requests text without uploading an image asset", async () => {
   const request = vi.fn(async () => Response.json({ text: "Review this" }));

@@ -1297,7 +1297,7 @@ async def test_the_code_reader_and_the_look_root_reach_the_engine(
     assert reads
     (item,) = items
     assert [(a["type"], a["label"]) for a in item["actions"]] == [
-        ("open_code", "Open in Code"),
+        ("open_code", "Open project"),
         ("start_prepare", "Take a look"),
     ]
     assert item["actions"][0]["workspace_id"] == folder_id

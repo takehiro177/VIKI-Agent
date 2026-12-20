@@ -281,7 +281,7 @@ import { StoragePanel, type StorageRowName } from "./components/Projects/Storage
 import { WorktreeChip } from "./components/Projects/WorktreeChip";
 import { baseBranch } from "./components/Projects/WorktreeFacts";
 import { WorktreePage } from "./components/Projects/WorktreePage";
-import { refusalText } from "./components/Projects/WorktreeTable";
+import { outcomeWords, refusalText } from "./components/Projects/WorktreeTable";
 import { RecoveryView } from "./components/Recovery/RecoveryView";
 import { AgentRuns } from "./components/RightRail/AgentRuns";
 import { BetweenChats } from "./components/RightRail/BetweenChats";
@@ -468,6 +468,7 @@ import {
   rememberChoice,
   type ViewInput,
 } from "./state/explorerViews";
+import * as forkDrafts from "./state/forkDrafts";
 import { observeGit } from "./state/git";
 import { liveSessionIds, maxLiveFrom } from "./state/live";
 import {
@@ -481,6 +482,7 @@ import {
   orderLiveNow,
   type Pin,
 } from "./state/liveNow";
+import { createModePicks } from "./state/modePicks";
 import {
   commitBack,
   type NavigationContext,
@@ -555,6 +557,7 @@ import {
 } from "./state/rows";
 import { groupRuns, runElapsed, runKey } from "./state/runGroups";
 import { useCardArrivals, useRunNotifications } from "./state/runNotifications";
+import { rememberSent } from "./state/sentExcerpts";
 import {
   codexTaskTitle,
   isArchiveOnly,
@@ -1540,7 +1543,7 @@ function DecisionLauncher({
   function handleAction(action: ItemAction, item: ItemView): Promise<void> | undefined {
     onNotice(null);
     if (action.type === "start_prepare" || action.type === "start_run") {
-      void api
+      return api
         .startMission(item.item_key, action.type === "start_prepare" ? "prepare" : "run")
         .then(
           () => {
@@ -1549,7 +1552,6 @@ function DecisionLauncher({
           },
           (error: unknown) => onNotice(startRefusal(error)),
         );
-      return;
     }
     if (item.candidate === "skill_suggest" && action.type === "draft_chat") {
       return onDraftSkill(action).then((inserted) => {
@@ -2567,6 +2569,11 @@ export function App({
   // worktree whose Remove worktree… card is open.
   const [projectsNote, setProjectsNote] = useState<{ text: string; alert: boolean } | null>(null);
   const [removing, setRemoving] = useState<WorktreeJson | null>(null);
+  const [cleanUp, setCleanUp] = useState<{
+    worktreeId: string;
+    name: string;
+    branch: string | null;
+  } | null>(null);
   // The card line: a count added to Kanban's change count, so a publish or its refresh reads the
   // cards again, and the check launcher's last `ungranted` refusal per card, keyed by vault and
   // ref, shown under that card until a later check of it is claimed.
@@ -2843,12 +2850,16 @@ export function App({
   // Armed by the row menu's Fork or a BlockedCard's Continue in a fork: the session to fork from.
   // Arming creates an independent editor; its first send admits the fork target before
   // saving and submitting the exact text through the durable service.
-  const [forkArmedFrom, setForkArmedFrom] = useState<string | null>(null);
-  const [lastForkEditorId, setLastForkEditorId] = useState<string | null>(null);
+  const [forks, setForks] = forkDrafts.useForkDrafts();
+  const forkArmedFrom = forks.armed;
   // Empty panes have a null session id, which also matches a disarmed fork's source.
-  const forkEditorId = forkArmedFrom === null ? null : lastForkEditorId;
+  const forkEditorId = forkArmedFrom === null ? null : (forks.editors.get(forkArmedFrom) ?? null);
   const currentForkEditor = useRef(forkEditorId);
   currentForkEditor.current = forkEditorId;
+  function hasForkContent(key: string): boolean {
+    const draft = editors.getSnapshot().editors[key];
+    return Boolean(draft?.text || draft?.attachments.length || excerptsByEditor[key]?.length);
+  }
   // Each session's profile binding, as far as this window knows it: bound (the identity it runs
   // as, or null only when the server's answer omits it), "unbound" (the inspection answered 404
   // `not_found`, or this window minted the id for a plain chat), or no entry while unknown (no
@@ -2920,6 +2931,7 @@ export function App({
   // A draft can become an open session before its first mode is confirmed.
   const firstModes = useRef(new Map<string, { generation: string | null; mode: string }>());
   const [modePending, setModePending] = useState<ReadonlySet<string>>(() => new Set());
+  const [modePicks] = useState(createModePicks);
   // Editor keys whose task split (BotTaskSplit) is still starting its threads: that composer
   // holds Send, as while it submits, until the chain ends, whatever the window shows meanwhile.
   const [splitting, setSplitting] = useState<ReadonlySet<string>>(new Set());
@@ -4386,6 +4398,10 @@ export function App({
     updatePanes((l) =>
       terminalOf(l, tab) === row.terminal_id ? rebindTerminal(l, tab, result.terminalId) : l,
     );
+    if (terminalOf(newestPanes.current, tab) !== result.terminalId) {
+      terminals.close(result.terminalId);
+      return null;
+    }
     terminals.close(row.terminal_id);
     return result;
   }
@@ -4644,13 +4660,16 @@ export function App({
     else placeChat(own.id, id, zone);
     return true;
   }
-  /** Closes every tab in pane `groupId`; their chats keep running. The selected chat's tab
-   * goes last, so the focus leaves the pane once, for the chat it lands on. */
+  /** Pinned tabs keep their pane. Close the selected chat's tab last so focus moves once.
+   * The chats keep running. */
   function closePane(groupId: string): void {
-    const closing = paneGroups(newestPanes.current).find((group) => group.id === groupId);
+    const layout = newestPanes.current;
+    const group = paneGroups(layout).find((group) => group.id === groupId);
+    if (!group) return;
+    const closing = group.tabs.filter((tab) => !layout.pinned.includes(tab));
     const selected = selectedTab;
-    for (const tab of closing?.tabs ?? []) if (tab !== selected) closeChatTab(tab);
-    if (selected !== null && closing?.tabs.includes(selected)) closeChatTab(selected);
+    for (const tab of closing) if (tab !== selected) closeChatTab(tab);
+    if (selected !== null && closing.includes(selected)) closeChatTab(selected);
   }
   /** A tab's actions: split it right or down, move it to any other pane, close its pane, or open a chat in a new window; a terminal tab ends its terminal instead
    * (`endTerminal`, whose tab goes once the list drops it), and has no window of its own, nor
@@ -4788,11 +4807,19 @@ export function App({
   /** `key` defaults to the chat on screen's own editor; a launcher draft_chat action passes the
    * target chat's id instead, since selecting that chat (showLauncherChat) only takes effect
    * next render, too late for this render's own `editorKey` to have moved onto it yet. */
-  function appendToDraft(given: string, key: string = editorKey): void {
+  async function appendToDraft(given: string, key: string = editorKey): Promise<boolean> {
+    if (!allowEditor(key)) return false;
+    await editors.ensure(key);
+    // A suggestion can be clicked while the user's own edit is still waiting for autosave.
+    const loaded = editors.getSnapshot().editors[key];
+    if (loaded?.status === "saving" && !loaded.pendingCommand && !loaded.submitting)
+      await editors.flush(key);
     const current = editors.getSnapshot().editors[key];
-    const text = `${current?.text ? `${current.text}\n\n` : ""}${given}\n\n`;
+    if (current?.status !== "saved" || current.pendingCommand || current.submitting) return false;
+    const text = `${current.text ? `${current.text}\n\n` : ""}${given}\n\n`;
     editors.edit(key, text, text.length, text.length);
-    focusedMessageBox()?.focus();
+    if (currentComposerTarget.current.key === key) focusedMessageBox()?.focus();
+    return true;
   }
 
   const git =
@@ -5393,11 +5420,11 @@ export function App({
   }
   // One main-chat request in flight per (client, vault); the effect's cleanup aborts it when
   // either changes and on unmount.
-  const mainChatRequest = useRef<AbortController | null>(null);
+  const mainChatRequest = useRef<{ botId: string; controller: AbortController } | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new client or vault drops the request
   useEffect(
     () => () => {
-      mainChatRequest.current?.abort();
+      mainChatRequest.current?.controller.abort();
       mainChatRequest.current = null;
     },
     [botsApi, teamVaultId],
@@ -5411,6 +5438,12 @@ export function App({
   function openBotMainChat(bot: BotRow, modalOrigin?: HTMLElement): void {
     const api = botsApi;
     if (!api) return;
+    const pending = mainChatRequest.current;
+    if (pending) {
+      if (pending.botId === bot.bot_id) return;
+      pending.controller.abort();
+      mainChatRequest.current = null;
+    }
     if (tree.bots.find((node) => node.bot.bot_id === bot.bot_id)?.status.state === "unavailable") {
       showBot(bot.bot_id, modalOrigin);
       return;
@@ -5420,9 +5453,8 @@ export function App({
         openSession(bot.chat_session_id, true);
       return;
     }
-    if (mainChatRequest.current) return;
     const controller = new AbortController();
-    mainChatRequest.current = controller;
+    mainChatRequest.current = { botId: bot.bot_id, controller };
     const clickedFrom = selectedId;
     api
       .chat(bot, controller.signal)
@@ -5453,7 +5485,7 @@ export function App({
         } else open.showBot(bot.bot_id, origin);
       })
       .finally(() => {
-        if (mainChatRequest.current === controller) mainChatRequest.current = null;
+        if (mainChatRequest.current?.controller === controller) mainChatRequest.current = null;
       });
   }
   // Live now's pin: the chat on screen keeps the place it had in the render before it came on
@@ -6046,7 +6078,7 @@ export function App({
     if (existingOnly || chatUsesCodex(sessionId)) viki.actions.openExistingSession(sessionId);
     else viki.actions.openSession(sessionId);
     select(sessionId);
-    setForkArmedFrom(null);
+    setForks((current) => forkDrafts.showSource(current, sessionId, hasForkContent));
   }
 
   /** The run list's Jump: the run's own chat first when it is not the one on screen, then its
@@ -6246,6 +6278,9 @@ export function App({
       }));
   };
 
+  const currentArchivedIds = useRef(archivedIds);
+  currentArchivedIds.current = archivedIds;
+
   /** Review's Send to chat: `text` goes into the chosen chat's unsent draft after what is already
    * there, or into a new chat rooted in the worktree (the Issues tab's start). An existing chat's
    * draft is checked as a Bot's request is before it joins it: loaded, saved, no send pending,
@@ -6256,15 +6291,19 @@ export function App({
       return startSessionInRef.current(target, text);
     }
     const sessionId = target.session_id;
-    if (currentNavigation.current.view !== "projects" || !editors.capacityAvailable(sessionId))
-      return "unavailable";
+    // An archive can start and finish while the draft loads.
+    const unavailable = () =>
+      !sessionStart.current.mounted ||
+      currentNavigation.current.view !== "projects" ||
+      archivingNow.current.has(sessionId) ||
+      currentArchivedIds.current.has(sessionId);
+    if (unavailable() || !editors.capacityAvailable(sessionId)) return "unavailable";
     try {
       await editors.ensure(sessionId);
     } catch {
       return "unavailable";
     }
-    if (!sessionStart.current.mounted || currentNavigation.current.view !== "projects")
-      return "unavailable";
+    if (unavailable()) return "unavailable";
     const draft = editors.getSnapshot().editors[sessionId];
     if (draft?.status !== "saved" || draft.pendingCommand) return "draft_busy";
     const joined = `${draft.text}${draft.text ? "\n\n" : ""}${text}`;
@@ -7464,13 +7503,16 @@ export function App({
   function armFork(sourceId: string): void {
     if (!CHAT_CAPABILITIES[chatAgentOf(sourceId)].fork) return;
     setDrawer(null);
-    const forkId = crypto.randomUUID();
-    if (!allowEditor(forkId)) return;
-    // The server refuses to fork a profile session (profile_locked), so a fork is always plain.
-    handleUnboundSession(forkId);
+    const existing = forks.editors.get(sourceId);
+    const kept = forkDrafts.prune(forks, (id) => id === existing || hasForkContent(id));
+    const fork = forkDrafts.armFork(kept, sourceId, () => crypto.randomUUID());
+    if (fork.minted) {
+      if (!allowEditor(fork.editorId)) return;
+      // The server refuses to fork a profile session (profile_locked), so a fork is always plain.
+      handleUnboundSession(fork.editorId);
+    }
     openSession(sourceId);
-    setLastForkEditorId(forkId);
-    setForkArmedFrom(sourceId);
+    setForks(fork.state);
   }
 
   /** Opens `text` in a NEW editor, keeping the current one. False when this window has no editor
@@ -7523,7 +7565,7 @@ export function App({
       explicit && mintedRef.current.has(key) && (codexWorkspaceReady || layout.drafts?.[key]);
     if (!tab) emptyPaneEditors.current.set(group, key);
     setNewEditorId(key);
-    setForkArmedFrom(null);
+    setForks(forkDrafts.disarm);
     select(null, tab ? key : undefined);
   }
 
@@ -7823,10 +7865,7 @@ export function App({
         return false;
       }
     }
-    if (
-      excerptParts.length > 0 &&
-      sentExcerpts.current.size + pendingExcerptEditors.current.size >= 64
-    ) {
+    if (excerptParts.length > 0 && pendingExcerptEditors.current.size >= 64) {
       setSendRefusal(
         "Check send history to confirm earlier excerpt sends before sending another excerpt. The text stays in this box.",
       );
@@ -7849,6 +7888,13 @@ export function App({
     sendingKeys.current.add(key);
     if (excerptParts.length > 0) pendingExcerptEditors.current.add(key);
     try {
+      if (id !== null) {
+        const pick = modePicks.wait(id);
+        if (pick && !(await pick)) {
+          setSendRefusal(t("chat.agent.mode_failed"));
+          return false;
+        }
+      }
       let target: { session_id: string; generation: string } | null;
       if (forkArmedFrom && forkEditorId && key === forkEditorId) {
         target = null;
@@ -7871,8 +7917,12 @@ export function App({
         }
         if (target) {
           startedHereRef.current.add(key);
+          setForks((current) =>
+            current.editors.get(forkArmedFrom) === key
+              ? forkDrafts.sent(current, forkArmedFrom)
+              : current,
+          );
           if (currentForkEditor.current === key && selectionRef.current === forkArmedFrom) {
-            setForkArmedFrom(null);
             select(key);
           }
         }
@@ -7989,7 +8039,10 @@ export function App({
         if (archivedIds.has(target.session_id))
           void metadata.update(target.session_id, { archived: false });
         if (excerptParts.length > 0)
-          sentExcerpts.current.set(receipt.command_id, { editorKey: key, parts: excerptParts });
+          rememberSent(sentExcerpts.current, receipt.command_id, {
+            editorKey: key,
+            parts: excerptParts,
+          });
         setEditorExcerpts(key, (parts) => parts.filter((part) => !excerptParts.includes(part)));
         settleExcerpts(receipt);
       }
@@ -8249,7 +8302,7 @@ export function App({
         // showLauncherChat's own select() is about to move: see appendToDraft's own note.
         if (action.session_id && action.text) {
           showLauncherChat(action.session_id, origin);
-          appendToDraft(action.text, action.session_id);
+          void appendToDraft(action.text, action.session_id);
         }
         return;
       case "draft_new":
@@ -9103,22 +9156,29 @@ export function App({
     }
     putCheckNote(null);
     waitForStart(bot.workspace_id, ref, false);
-    const result = await startTaskThreads(
-      {
-        launch: profileLaunchApi,
-        actions: viki.actions,
-        editors,
-        onPrepared: (preview) => {
-          handleProfileSession(preview.session_id, preview.identity ?? null);
-          markBotSession(preview.session_id, preview.profile_id);
+    try {
+      const result = await startTaskThreads(
+        {
+          launch: profileLaunchApi,
+          actions: viki.actions,
+          editors,
+          onPrepared: (preview) => {
+            handleProfileSession(preview.session_id, preview.identity ?? null);
+            markBotSession(preview.session_id, preview.profile_id);
+          },
         },
-      },
-      bot,
-      [text],
-      signal,
-      [sessionId],
-    );
-    return result.started.length > 0 ? "started" : "failed";
+        bot,
+        [text],
+        signal,
+        [sessionId],
+      );
+      if (result.started.length > 0) return "started";
+    } catch {}
+    // Give back the claim even when the runner has already cancelled its signal.
+    try {
+      await cardLineApi?.unclaim(bot.workspace_id, { ref, session_id: sessionId });
+    } catch {}
+    return "failed";
   }
 
   /** The Projects row of card `ref`'s worktree in vault `vaultId` that is a Bot copy made for that
@@ -9669,9 +9729,18 @@ export function App({
       });
   }
 
+  function finishWorktree(worktreeId: string): void {
+    const row = projectRowOf(worktreeId);
+    setCleanUp({
+      worktreeId,
+      name: row?.name || row?.branch || t("projects.table.worktree"),
+      branch: row?.branch ?? null,
+    });
+  }
+
   /** Clean up and Remove from list: `done` removes merged work, else archives it; a kept reason
    * or a refusal is said in words above the view. */
-  async function finishWorktree(worktreeId: string): Promise<void> {
+  async function runFinishWorktree(worktreeId: string): Promise<void> {
     if (!rootsApi?.done) return;
     setProjectsNote(null);
     let note: { text: string; alert: boolean };
@@ -9766,16 +9835,7 @@ export function App({
       });
       noteWorktree(removal.worktree);
       removed = removal.outcome === "removed";
-      note =
-        removal.outcome === "removed"
-          ? { text: tf("projects.remove.removed", { branch: worktree.branch }), alert: false }
-          : {
-              text:
-                removal.reason === "dirty" && removal.changes !== null
-                  ? tf("projects.remove.dirty", { count: removal.changes })
-                  : t("projects.remove.git_refused"),
-              alert: true,
-            };
+      note = { text: outcomeWords(worktree, removal), alert: !removed };
     } catch (error) {
       note = {
         text: refusalText(error instanceof RootsApiError ? error.code : "unavailable"),
@@ -10575,6 +10635,20 @@ export function App({
               onAdded={() => shellStore.afterMutation(["capabilities", "workspaces"])}
               onTrust={(workspaceId) => openProjectTrust(workspaceId)}
               onClose={() => setAddingProject(false)}
+            />
+          ) : null}
+          {cleanUp ? (
+            <ConfirmDialog
+              label={tf("projects.cleanup.title", { name: cleanUp.name })}
+              body={tf("projects.cleanup.body", { branch: cleanUp.branch ?? "" })}
+              confirmLabel={t("projects.cleanup.confirm")}
+              destructive
+              irreversible
+              onConfirm={() => {
+                setCleanUp(null);
+                void runFinishWorktree(cleanUp.worktreeId);
+              }}
+              onCancel={() => setCleanUp(null)}
             />
           ) : null}
           {removing ? (
@@ -12448,10 +12522,7 @@ export function App({
       !composerTargetMatches(id, id)
     )
       return false;
-    if (chatAgentOf(id) === "claude") {
-      appendToDraft(action.text, id);
-      return true;
-    }
+    if (chatAgentOf(id) === "claude") return appendToDraft(action.text, id);
     if (!skillTarget || !nativeAssetsApi || !activeWorkspaceId) return false;
     skillLookup.current?.abort();
     const controller = new AbortController();
@@ -13711,7 +13782,11 @@ export function App({
             setSendRefusals((current) => ({ ...current, [id ?? key]: null }));
           } else if (id !== null && (codex || firstModes.current.has(id))) {
             void changeChatPermission(id, mode);
-          } else if (id !== null) void viki.actions.setMode(id, mode);
+          } else if (id !== null) {
+            if (trailView?.synced && !trailView.closed)
+              modePicks.start(id, () => confirmMode(viki, id, mode));
+            else void viki.actions.setMode(id, mode);
+          }
         }}
         {...(tools ? { tools } : {})}
       >

@@ -2,7 +2,8 @@
  * usePresence: reports this window's presence to POST /api/v2/decision/presence (the exact
  * `PresenceBody`). It posts on a
  * change to any of its inputs (debounced 1 s) and again every 15 s while the tab is visible;
- * nothing is ever posted while hidden, and becoming visible posts once right away. `typing`
+ * hiding posts immediately with focused and typing false, then scheduled posts are skipped
+ * until the tab is visible again. Becoming visible posts once right away. `typing`
  * tracks a document-wide `input` event: true the instant one fires, held for 3 s after the last
  * one, then false — the event's target and value are never read, only that one occurred.
  *
@@ -215,7 +216,7 @@ export function usePresence(
       });
   }, []);
 
-  /** The single gate for "no posts while hidden": every scheduled send (debounce, heartbeat)
+  /** The single gate for scheduled sends while hidden: every debounce and heartbeat
    * routes through this, so only the dedicated visibility handler below ever posts directly. */
   const postIfVisible = useCallback(
     (body: PresenceBody): void => {
@@ -262,13 +263,18 @@ export function usePresence(
     scheduleDebounced();
   }, [options, typing, scheduleDebounced]);
 
-  // The 15 s heartbeat while visible, plus one immediate post the moment the tab becomes visible.
+  // The 15 s heartbeat while visible, plus an immediate post on each visibility change.
   useEffect(() => {
     const heartbeat = setInterval(() => {
       postIfVisible(buildBody(optionsRef.current, typingRef.current));
     }, HEARTBEAT_MS);
     function onVisibilityChange(): void {
-      if (document.visibilityState === "visible") {
+      // The immediate post includes every change awaiting the debounce.
+      if (debounceTimer.current !== null) clearTimeout(debounceTimer.current);
+      debounceTimer.current = null;
+      if (document.visibilityState === "hidden") {
+        send(buildBody({ ...optionsRef.current, focused: false }, false));
+      } else {
         send(buildBody(optionsRef.current, typingRef.current));
       }
     }

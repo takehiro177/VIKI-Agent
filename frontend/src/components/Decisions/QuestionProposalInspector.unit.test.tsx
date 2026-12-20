@@ -242,9 +242,27 @@ test("Approve calls actProposal with no reason and reports changed", async () =>
   expect(onChanged).toHaveBeenCalledOnce();
 });
 
+test("Approve reports success and keeps the wording when the refresh fails", async () => {
+  const { actFn, proposalFn, onChanged } = setup(proposalView({ proposed_text: "New wording" }));
+  await settled();
+  actFn.mockResolvedValue(questionItem({ state: "approved" }));
+  proposalFn.mockRejectedValueOnce(new Error("network"));
+  fireEvent.click(button("Approve"));
+  await settled();
+  expect(actFn).toHaveBeenCalledOnce();
+  expect(screen.queryByText("Couldn't do that. Try again.")).toBeNull();
+  expect(onChanged).toHaveBeenCalledOnce();
+  expect(onChanged.mock.invocationCallOrder[0]).toBeLessThan(
+    proposalFn.mock.invocationCallOrder[1] ?? 0,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Done. Couldn't refresh this view.");
+  expect(screen.getByText("New wording")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+});
+
 test("a failed action shows a status message", async () => {
   const proposal = questionItem({ state: "open" });
-  const { actFn } = setup(proposalView({ proposal }), "w1");
+  const { actFn, proposalFn, onChanged } = setup(proposalView({ proposal }), "w1");
   actFn.mockRejectedValue(new DecisionLoopApiError("not_applicable", 409));
   await settled();
   fireEvent.click(button("Approve"));
@@ -252,4 +270,6 @@ test("a failed action shows a status message", async () => {
   expect(screen.getByRole("status").textContent).toBe(
     "This proposal changed since you opened it. Close and reopen it before acting again.",
   );
+  expect(onChanged).not.toHaveBeenCalled();
+  expect(proposalFn).toHaveBeenCalledOnce();
 });

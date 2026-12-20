@@ -431,6 +431,26 @@ def test_failure_at_each_native_open_and_fstat_closes_successful_descriptors(
         assert budget.read_bytes == sum(actual for _, actual in native_io)
 
 
+def test_a_new_folder_beside_the_vault_keeps_the_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, native_io: list[tuple[int, int]]
+) -> None:
+    root = tmp_path / "vault"
+    root.mkdir()
+    (root / "n.md").write_bytes(b"note")
+    vault, read = service(root), module.os.read
+
+    def read_then_add_sibling(fd, amount):
+        chunk = read(fd, amount)
+        (tmp_path / "other").mkdir()
+        return chunk
+
+    monkeypatch.setattr(module.os, "read", read_then_add_sibling)
+    budget = module._PrefixBudget(1.0, clock=lambda: 0.0)
+    assert vault._read_prefix(vault._root("w"), "n.md", budget) == (b"note", True)
+    assert budget.read_bytes == 4
+    assert native_io == [(4, 4)]
+
+
 def test_unrelated_directory_file_mutation_does_not_change_identity_stamp(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, native_io: list[tuple[int, int]]
 ) -> None:
