@@ -144,6 +144,7 @@ class Windows:
     def __init__(self, *, broken: bool = False) -> None:
         self.admission_lock = asyncio.Lock()
         self.count = 0
+        self.closing = False
         self.broken = broken
         self.ready: Callable[[], Awaitable[None]] | None = None
 
@@ -954,9 +955,11 @@ async def test_the_seat_host_reaches_the_engine_the_page_and_the_card_watch(
     wakes: list[str] = []
 
     class Recording(server.SeatHost):
-        def facts(self, workspace_id: str, since: Any, day: str) -> Any:
+        def facts(
+            self, workspace_id: str, since: Any, day: str, todo_refs: tuple[str, ...] = ()
+        ) -> Any:
             facts_calls.append(workspace_id)
-            return super().facts(workspace_id, since, day)
+            return super().facts(workspace_id, since, day, todo_refs)
 
     original_wake = DecisionLoopEngine.wake
 

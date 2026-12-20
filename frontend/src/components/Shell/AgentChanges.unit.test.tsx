@@ -6,7 +6,7 @@ import {
   AgentChangesApiError,
   type RoutineAddedNotice,
 } from "../../clients/app/agentChangesApi";
-import type { RoutinesApi } from "../../clients/automation/routinesApi";
+import { type RoutinesApi, RoutinesApiError } from "../../clients/automation/routinesApi";
 import { AgentChanges } from "./AgentChanges";
 
 afterEach(() => {
@@ -469,6 +469,101 @@ test("a decide failure shows role=alert and re-enables the row", async () => {
   expect(apply.disabled).toBe(false);
 });
 
+test("a failed Apply stays visible when the next poll drops the request", async () => {
+  vi.useFakeTimers();
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce({ seq: 1, changes: [WORKTREE], notices: [] })
+    .mockResolvedValue({ seq: 1, changes: [], notices: [] });
+  const decide = vi
+    .fn()
+    .mockRejectedValue(new AgentChangesApiError("unavailable", "Couldn't apply the change."));
+  render(<AgentChanges api={{ list, decide }} titleOf={() => "Chat"} onChanged={vi.fn()} />);
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await settled();
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't apply the change.");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.getByRole("alert").textContent).toContain("Couldn't apply the change.");
+  expect(screen.getByText("The change did not apply.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(decide).toHaveBeenCalledTimes(1);
+});
+
+test("an Apply already decided in another window does not claim the change failed", async () => {
+  vi.useFakeTimers();
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce({ seq: 0, changes: [SETTING], notices: [] })
+    .mockResolvedValue({ seq: 1, changes: [], notices: [] });
+  const decide = vi
+    .fn()
+    .mockRejectedValue(new AgentChangesApiError("not_pending", "That change was already decided."));
+  render(<AgentChanges api={{ list, decide }} titleOf={() => "Chat"} onChanged={vi.fn()} />);
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await settled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.getByRole("alert").textContent).toBe("That change was already decided.");
+  expect(screen.queryByText("The change did not apply.")).toBeNull();
+});
+
+test("a poll that drops an applying card waits for its result before reporting failure", async () => {
+  vi.useFakeTimers();
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce({ seq: 1, changes: [SETTING], notices: [] })
+    .mockResolvedValue({ seq: 1, changes: [], notices: [] });
+  let finish!: (value: { state: string }) => void;
+  const decide = vi.fn(
+    () =>
+      new Promise<{ state: string }>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const onChanged = vi.fn();
+  render(<AgentChanges api={{ list, decide }} titleOf={() => "Chat"} onChanged={onChanged} />);
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => {
+    finish({ state: "failed" });
+  });
+  expect(screen.getByRole("alert").textContent).toContain("The change did not apply.");
+  expect(onChanged).not.toHaveBeenCalled();
+});
+
+test("a network failure uses plain words until the next action on that same card", async () => {
+  const list = vi.fn().mockResolvedValue({ seq: 1, changes: [WORKTREE, SETTING], notices: [] });
+  const decide = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValue({ state: "rejected" });
+  render(<AgentChanges api={{ list, decide }} titleOf={() => "Chat"} onChanged={vi.fn()} />);
+  await settled();
+  const [apply] = screen.getAllByRole("button", { name: "Apply" });
+  const [, reject] = screen.getAllByRole("button", { name: "Reject" });
+  if (!apply || !reject) throw new Error("Missing controls");
+  fireEvent.click(apply);
+  await settled();
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't finish this. Try again.");
+  fireEvent.click(reject);
+  await settled();
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't finish this. Try again.");
+  fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+  await settled();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("a not_found from list stops further polling", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   const list = vi
@@ -767,6 +862,39 @@ function noticeCard(
   return { routinesApi, decide, onRoutinesChanged };
 }
 
+test("a chat-added Bot has only Dismiss and its own announcement", async () => {
+  const bot = {
+    kind: "bot_added",
+    change_id: "b1",
+    session_id: "s1",
+    summary: { bot_id: "bot", name: "Review helper", profile_id: "p1", workspace_id: "w1" },
+  };
+  const list = vi.fn().mockResolvedValue({ seq: 1, changes: [], notices: [bot] });
+  const decide = vi.fn().mockResolvedValue({ state: "dismissed" });
+  render(<AgentChanges api={{ list, decide }} titleOf={() => "Chat"} onChanged={vi.fn()} />);
+  await settled();
+  expect(screen.getByText("A chat added a Bot: Review helper")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("1 Bot was added by a chat.");
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await settled();
+  expect(decide).toHaveBeenCalledWith("b1", "dismiss");
+  expect(screen.queryByText(/Review helper/)).toBeNull();
+});
+
+test("Pause of a vanished notice leaves the routine unchanged", async () => {
+  const { routinesApi } = noticeCard(
+    "enabled",
+    true,
+    vi.fn().mockRejectedValue(new AgentChangesApiError("not_found", "No change has that id.")),
+  );
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await settled();
+  expect(screen.queryByText(/Paused/)).toBeNull();
+  expect(routinesApi.setState).not.toHaveBeenCalled();
+});
+
 test("a routine notice shows its sentence, schedule, profile, vault, Bot line and whole prompt", async () => {
   noticeCard("enabled", true);
   await settled();
@@ -815,18 +943,27 @@ test("a failed read after the stop shows the alert, no Paused note, and keeps Pa
   fireEvent.click(screen.getByRole("button", { name: "Pause" }));
   await settled();
   expect(decide).toHaveBeenCalledWith("n1", "stop");
-  expect(screen.getByRole("alert").textContent).toBe("offline");
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't finish this. Try again.");
   expect(screen.queryByText(PAUSED)).toBeNull();
   expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
 });
 
 test("a failed pause after the stop shows the alert, no Paused note, and keeps Pause", async () => {
+  vi.useFakeTimers();
   const { routinesApi } = noticeCard("enabled", true);
-  routinesApi.setState.mockRejectedValue(new Error("conflict"));
+  routinesApi.setState.mockRejectedValue(new RoutinesApiError(409, "conflict"));
   await settled();
   fireEvent.click(screen.getByRole("button", { name: "Pause" }));
   await settled();
-  expect(screen.getByRole("alert").textContent).toBe("conflict");
+  expect(screen.getByRole("alert").textContent).toBe(
+    "It was changed elsewhere. Reload and try again.",
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.getByRole("alert").textContent).toBe(
+    "It was changed elsewhere. Reload and try again.",
+  );
   expect(screen.queryByText(PAUSED)).toBeNull();
   expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
 });
@@ -890,7 +1027,7 @@ test("a failed notice request shows the alert and keeps the card", async () => {
   await settled();
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   await settled();
-  expect(screen.getByRole("alert").textContent).toBe("not_pending");
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't finish this. Try again.");
   expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
 });
 

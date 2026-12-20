@@ -217,6 +217,11 @@ Whether your own installation updates itself depends on how it was installed:
 - **WinGet, Homebrew and Linux package-manager installs:** update through their package manager
   (`winget upgrade Anthropic.ClaudeCode`, `brew upgrade claude-code`).
 
+When Claude Code updates itself, you can keep using an existing Bot or profile chat.
+Before the next turn, VIKI Agent checks the profile against the new version and what Claude Code
+reports at startup. If the new version cannot run the profile, the chat tells you. A new chat
+uses the current version.
+
 Settings › Providers flags a version older than the tested range.
 
 For setup and the source-checkout commands, see [Getting started](getting-started.md). For the

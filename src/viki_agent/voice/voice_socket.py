@@ -1,10 +1,9 @@
 """The /ws/voice session: one dictation capture per connection, one connection app-wide.
 
-SecurityMiddleware refuses a foreign Host or Origin before the app. Eight connections at most wait
-unauthenticated; a ninth closes 1013 before accept. The endpoint accepts, runs
-the main socket's first-message authentication and only then takes the one slot, so a connection
-that has not authenticated never holds the slot and never learns that a capture is running. A
-busy slot closes 1013 after accept, so the browser sees the code. The client sends `begin`, PCM
+SecurityMiddleware refuses a foreign Host or Origin before the app. The main socket's first-message
+authentication bounds pending connections on both routes. Only authenticated connections can take
+the capture slot. A new connection waits for a disconnected capture to finish cleaning up, but an
+active capture closes the newcomer with 1013. The client sends `begin`, PCM
 s16le frames, then `end` or `cancel`; the server streams the engine's results and closes 1000
 after the capture's done, cancelled or error. `heard` goes only to a connection opened with
 `?heard=1`: a window that does not ask (an older frontend) closes its socket on a message it does
@@ -37,9 +36,9 @@ MAX_TEXT_BYTES = 1024
 MAX_AUDIO_BYTES = 16_384
 RECEIVE_GAP_S = 10.0
 SOCKET_WRITE_TIMEOUT_S = 5.0
+PREEMPT_WAIT_S = 2.0
 NORMAL = 1000
 BUSY = 1013
-MAX_UNAUTHENTICATED = 8  # the main socket's limit applies before authentication too
 BAD_MESSAGE = 4400
 IDLE = 4408
 
@@ -120,6 +119,9 @@ class _Session:
         self._accepting = False  # audio is taken: no end, cancel or stopping yet
         self._heard = self._loop.time()
         self._ending_since = 0.0
+        self._last_result = 0.0
+        self.closing = asyncio.Event()
+        self._wait_for_end = anyio.CancelScope()
         self._receiving: asyncio.Task[Message] | None = None
         self._next_result: asyncio.Task[VoiceResult] | None = None
 
@@ -130,6 +132,7 @@ class _Session:
         except TimeoutError:
             return IDLE
         finally:
+            self.closing.set()
             # Shielded against one cancel: that handler still cancels its capture, so the next begin
             # is free. A second native task.cancel(), as at shutdown, is not stopped by the shield.
             with anyio.CancelScope(shield=True):
@@ -145,8 +148,11 @@ class _Session:
                 if self._next_result is None:
                     self._next_result = asyncio.ensure_future(self._service.results().get())
                 waits.append(self._next_result)
-            timeout = max(0.0, self._deadline() - self._loop.time())
+            deadline = self._deadline()
+            timeout = max(0.0, deadline - self._loop.time())
             await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            if self._open and not self._accepting and self._loop.time() >= deadline:
+                return await self._expired()
             next_result = self._next_result
             if next_result is not None and next_result.done():
                 self._next_result = None
@@ -163,7 +169,10 @@ class _Session:
     def _deadline(self) -> float:
         if self._capture is None or self._accepting:
             return self._heard + self._receive_gap_s
-        return self._ending_since + self._final_timeout_s
+        return min(
+            self._last_result + self._final_timeout_s,
+            self._ending_since + 4 * self._final_timeout_s,
+        )
 
     async def _expired(self) -> int:
         if self._capture is None or self._accepting:
@@ -176,6 +185,8 @@ class _Session:
 
     async def _forward(self, result: VoiceResult) -> int | None:
         assert self._capture is not None
+        if not self._accepting:
+            self._last_result = self._loop.time()
         if result.kind == "heard" and not self._sends_heard:
             return None
         await self._send(_message(self._capture, result))
@@ -251,7 +262,7 @@ class _Session:
 
     def _stop_accepting(self) -> None:
         self._accepting = False
-        self._ending_since = self._loop.time()
+        self._ending_since = self._last_result = self._loop.time()
 
     def _finish(self) -> None:
         self._open = False
@@ -274,19 +285,22 @@ class _Session:
             self._finish()
         await _cancel(self._next_result)
 
+    def abort_now(self) -> None:
+        """Let teardown abort the engine without cancelling the cleanup itself."""
+        self._wait_for_end.cancel()
+
     async def _ended(self) -> bool:
-        """Whether the capture's done, cancelled or error arrives within final_timeout_s."""
-        try:
-            async with asyncio.timeout(self._final_timeout_s):
-                while True:
-                    if self._next_result is None:
-                        self._next_result = asyncio.ensure_future(self._service.results().get())
-                    result = await self._next_result
-                    self._next_result = None
-                    if result.kind in _TERMINAL:
-                        return True
-        except TimeoutError:
-            return False
+        """Whether a terminal result arrives before timeout or a waiting capture takes priority."""
+        self._wait_for_end.deadline = self._loop.time() + self._final_timeout_s
+        with self._wait_for_end:
+            while True:
+                if self._next_result is None:
+                    self._next_result = asyncio.ensure_future(self._service.results().get())
+                result = await self._next_result
+                self._next_result = None
+                if result.kind in _TERMINAL:
+                    return True
+        return False
 
 
 def voice_socket_route(
@@ -297,33 +311,44 @@ def voice_socket_route(
     final_timeout_s: float = voice_engine.FINAL_TIMEOUT_S,
 ) -> WebSocketRoute:
     slot = anyio.CapacityLimiter(1)
-    unauthenticated = anyio.CapacityLimiter(MAX_UNAUTHENTICATED)
+    holder: _Session | None = None
 
-    async def endpoint(websocket: WebSocket) -> None:
-        try:
-            unauthenticated.acquire_nowait()
-        except anyio.WouldBlock:
-            await websocket.close(code=BUSY)
-            return
-        try:
-            await websocket.accept()
-            authenticated = await authenticate(websocket)
-        finally:
-            unauthenticated.release()
-        if not authenticated:
-            return
+    async def take_slot() -> bool:
         try:
             slot.acquire_nowait()
+            return True
         except anyio.WouldBlock:
+            previous = holder
+        if previous is None or not previous.closing.is_set():
+            return False
+        with anyio.move_on_after(PREEMPT_WAIT_S):
+            await slot.acquire()
+            return True
+        if holder is not previous:
+            return False  # another capture already took the slot
+        previous.abort_now()
+        with anyio.move_on_after(PREEMPT_WAIT_S):
+            await slot.acquire()
+            return True
+        return False
+
+    async def endpoint(websocket: WebSocket) -> None:
+        nonlocal holder
+        await websocket.accept()
+        if not await authenticate(websocket):
+            return
+        if not await take_slot():
             await websocket.close(code=BUSY)
             return
         # The one query this route reads; ASGI lets a websocket scope leave the key out.
         sends_heard = websocket.scope.get("query_string", b"") == b"heard=1"
         try:
-            code = await _Session(
+            holder = _Session(
                 service, websocket, receive_gap_s, final_timeout_s, sends_heard=sends_heard
-            ).run()
+            )
+            code = await holder.run()
         finally:
+            holder = None
             slot.release()
         if code in (BAD_MESSAGE, IDLE):
             logger.warning("voice socket closed: %d", code)

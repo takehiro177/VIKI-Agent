@@ -562,6 +562,51 @@ def test_claim_run_refuses_a_fix_whose_review_key_is_someone_elses_check(
 # --- capped: MAX_FIXES holds across the whole card ---
 
 
+def test_pruning_keeps_the_fix_limit_across_different_reviews(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        workspace = bot["workspace_id"]
+        checker = _bot(connection, workspace_id=workspace)
+        for index, letter in enumerate("ab"):
+            key = letter * 64
+            _ended_check(connection, checker, key, now=_at(index * 3))
+            run, replay = card_claims.claim_run(
+                connection,
+                bot_id=bot["bot_id"],
+                session_id=_id(),
+                ref=_REF,
+                kind="fix",
+                review_key=key,
+                now=_at(index * 3 + 1),
+            )
+            assert not replay
+            assert card_runs.set_live(connection, run, False, _at(index * 3 + 2))
+        _ended_check(connection, checker, "c" * 64, now=_at(6))
+        for index in range(card_runs.MAX_CARD_RUNS):
+            run = card_runs.bind_routine(
+                connection,
+                session_id=_id(),
+                workspace_id=workspace,
+                profile_id=checker["profile_id"],
+                ref=f"kanban/Other {index}.md",
+                now=_at(10 + index),
+            )
+            assert run and card_runs.set_live(connection, run, False, _at(10 + index))
+
+        assert card_runs.rows_for_bot(connection, bot["bot_id"])[0]["fixes"] == 2
+        with pytest.raises(card_runs.CardRunError) as refused:
+            card_claims.claim_run(
+                connection,
+                bot_id=bot["bot_id"],
+                session_id=_id(),
+                ref=_REF,
+                kind="fix",
+                review_key="c" * 64,
+                now=_at(300),
+            )
+        assert refused.value.code == "capped"
+
+
 def test_claim_run_caps_fixes_even_once_the_first_two_have_ended(store: SessionStore) -> None:
     """MAX_FIXES holds for the whole card across every review key, not per key: the window
     client (P9) also rejects a Bot row whose `fixes` reads at the cap, but this is the
@@ -938,7 +983,8 @@ def test_claim_run_maps_a_review_index_conflict_to_checked(
 # --- prune and workspace scoping ---
 
 
-def test_claim_run_prunes_the_workspace_after_claiming(store: SessionStore) -> None:
+@pytest.mark.parametrize("kind", ["thread", "routine"])
+def test_claim_run_prunes_the_workspace_after_claiming(store: SessionStore, kind: str) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
         for i in range(card_runs.MAX_CARD_RUNS):
@@ -946,7 +992,8 @@ def test_claim_run_prunes_the_workspace_after_claiming(store: SessionStore) -> N
                 connection,
                 workspace_id=bot["workspace_id"],
                 card_key=f"{i:064x}",
-                kind="routine",
+                kind=kind,
+                thread_id=_id() if kind == "thread" else None,
                 state="ended",
                 ended_at=_at(i),
             )
@@ -963,7 +1010,8 @@ def test_claim_run_prunes_the_workspace_after_claiming(store: SessionStore) -> N
         (count,) = connection.execute(
             "SELECT count(*) FROM card_runs WHERE workspace_id=?", (bot["workspace_id"],)
         ).fetchone()
-    assert count == card_runs.MAX_CARD_RUNS
+    # A thread is prunable. Each routine is its card's only record of a start.
+    assert count == card_runs.MAX_CARD_RUNS + (kind == "routine")
 
 
 def test_claim_run_scopes_the_card_to_the_bots_own_workspace(store: SessionStore) -> None:

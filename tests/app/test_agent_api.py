@@ -86,14 +86,19 @@ def ident() -> str:
 
 
 class StubRunner:
-    """`run_now` and `store.summaries` alone. Each run is recorded with what `scheduler_ready`
-    answered, and waits for `gate` when one is set."""
+    """Record runs with what `scheduler_ready` answered, and stops by attempt id.
+    A run waits for `gate` when one is set."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, int, bool]] = []
+        self.stopped: list[str] = []
         self.summaries: dict[str, dict[str, Any]] = {}
         self.store = SimpleNamespace(summaries=lambda: self.summaries)
         self.gate: asyncio.Event | None = None
+
+    def request_stop(self, attempt_ids: list[str]) -> int:
+        self.stopped.extend(attempt_ids)
+        return len(attempt_ids)
 
     async def run_now(
         self,
@@ -102,6 +107,7 @@ class StubRunner:
         expected_revision: int,
         *,
         scheduler_ready: Callable[[], bool],
+        start_allowed: asyncio.Future[bool] | None = None,
     ) -> tuple[Attempt, bool]:
         self.calls.append((routine_id, command_id, expected_revision, scheduler_ready()))
         if self.gate is not None:
@@ -471,8 +477,35 @@ def test_status_and_settings_leave_out_the_sealed_connections(rig: Rig) -> None:
     view = settings.json()
     assert view["values"] == {"appearance.theme": "dark"}
     assert view["effective"]["appearance.theme"] == "dark"
-    assert set(view["keys"]) == set(view["effective"]) == set(KEYS) - {"chat.llm_connections"}
+    assert set(view["keys"]) == set(KEYS) - {"chat.llm_connections"}
+    assert set(view["effective"]) == set(view["keys"]) - {"decision.never_send"}
     assert view["revision"] == status.json()["settings_revision"] == 1
+
+
+def test_chat_settings_and_status_show_never_send_counts_only(rig: Rig) -> None:
+    entries = ["clients/acme-merger/", "private-archive/", "#pending-contract", "#both/"]
+    stored = json.dumps(entries, separators=(",", ":"))
+    rig.settings.patch(ident(), 0, {"decision.never_send": stored})
+    for operation in ("settings", "status"):
+        response = rig.send("GET", operation)
+        assert response.status_code == 200
+        assert all(entry not in response.text for entry in entries)
+        assert response.json()["never_send"] == {"folders": 3, "tags": 2}
+    assert rig.settings.read().effective["decision.never_send"] == stored
+
+
+def test_an_unreadable_never_send_list_has_unknown_counts(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.settings.patch(ident(), 0, {"appearance.theme": "dark"})
+    row = rig.state.store.get_settings()
+    assert row is not None
+    row["document"] = json.dumps({"decision.never_send": "private-archive/"})
+    monkeypatch.setattr(rig.state.store, "get_settings", lambda: row)
+    for operation in ("settings", "status"):
+        response = rig.send("GET", operation)
+        assert response.status_code == 200 and "private-archive" not in response.text
+        assert response.json()["never_send"] is None
 
 
 def test_a_credential_key_gets_403_and_stores_nothing(rig: Rig) -> None:
@@ -761,6 +794,7 @@ def test_status_names_the_chat_and_what_its_commands_can_target(rig: Rig) -> Non
             "the projects."
         ),
         "settings_revision": 0,
+        "never_send": {"folders": 0, "tags": 0},
         "workspaces": [
             {
                 "workspace_id": rig.workspace_id,
@@ -805,6 +839,9 @@ def test_a_bot_is_created_and_journaled(rig: Rig) -> None:
         ("bots.create", body["bot_id"])
     ]
     assert code(rig.send("POST", "bots", {**body, "bot_id": ident()})) == (409, "conflict")
+    [notice] = rig.client.get("/api/v2/agent-changes", headers=WINDOW).json()["notices"]
+    assert notice["kind"] == "bot_added" and notice["session_id"] == SESSION
+    assert notice["summary"] == {**view, "name": "Review helper"}
 
 
 def test_a_bot_for_a_profile_that_runs_routines_gets_409_and_nothing_is_made(rig: Rig) -> None:

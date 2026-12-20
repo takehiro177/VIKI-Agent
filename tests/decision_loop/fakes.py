@@ -10,6 +10,7 @@ import asyncio
 import math
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -331,9 +332,12 @@ class FakeSeatHost:
         self.refuse = refuse
         self.open = 0
 
-    def facts(self, workspace_id: str, since: datetime | None, day: str) -> SeatFacts:
+    def facts(
+        self, workspace_id: str, since: datetime | None, day: str, todo_refs: tuple[str, ...] = ()
+    ) -> SeatFacts:
         self.calls.append(("facts", workspace_id, since, day))
-        return self.seat_facts
+        # Engine fixtures model cards that already have their first Start.
+        return replace(self.seat_facts, approved_refs=frozenset(todo_refs))
 
     def team(self, day: str, since: datetime | None) -> SeatTeam:
         self.calls.append(("team", day, since))

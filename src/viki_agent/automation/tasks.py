@@ -14,10 +14,11 @@ import json
 import logging
 import sqlite3
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import (
     MAX_INTEGER,
     MAX_RECEIPTS,
@@ -27,6 +28,7 @@ from viki_agent.automation.routines import (
     RoutineService,
     _uuid,
     card_line,
+    frozen_revision,
     record_tested,
     stamp,
 )
@@ -68,6 +70,7 @@ class Observation:
     open_cards: set[str] = field(default_factory=set)
     questions: set[str] = field(default_factory=set)  # the open cards that are questions
     rate_limited: bool = False
+    turn_started: bool = False
     turn: str | None = None
     error: str | None = None
     closed: str | None = None
@@ -93,6 +96,8 @@ class Observation:
         elif etype == "rate_limit":
             if data.get("status") == "rejected":
                 self.rate_limited = True
+        elif etype == "turn.started":
+            self.turn_started = True
         elif etype == "turn.done":
             if self.turn is None:
                 self.turn = data.get("status")
@@ -227,17 +232,36 @@ class TaskStore:
             return "run_active"
         return "busy" if total >= slots else None
 
+    @staticmethod
+    def approved_cards(
+        connection: sqlite3.Connection,
+        workspace_id: str,
+        cards: Sequence[tuple[str, str]],
+    ) -> list[tuple[str, str]]:
+        """Only cards with the owner's Start, in waiting order, checked inside the claim."""
+        return [
+            (ref, key)
+            for ref, key in cards
+            if key == card_key(workspace_id, ref)
+            and connection.execute(
+                "SELECT 1 FROM card_approvals WHERE workspace_id=? AND card_key=?",
+                (workspace_id, key),
+            ).fetchone()
+            is not None
+        ]
+
     def card_room(
         self,
         connection: sqlite3.Connection,
         routine_id: str,
         keys: Sequence[str],
         *,
+        workspace_id: str,
         places: int,
         slots: int = MAX_ACTIVE,
     ) -> tuple[tuple[int, ...], Literal["run_active", "busy"] | None]:
         """The indexes of the card `keys` a batch of `routine_id` runs may claim now, in order,
-        and None; or no index and the refusal. One read, in the caller's write transaction.
+        and None; or no index and the refusal. Both reads use the caller's write transaction.
 
         A key an open run stores is held, unless that run is manual; a key's repeat is not free
         either. `run_active` while the routine has an open run bound to no card (a manual run,
@@ -253,6 +277,11 @@ class TaskStore:
         if any(kind == "manual" or key is None for kind, key in own) or len(own) >= places:
             return (), "run_active"
         held = {key for _routine, kind, key in rows if kind != "manual" and key is not None}
+        # A live Bot run holds its card without taking a routine slot.
+        live = connection.execute(
+            "SELECT card_key FROM card_runs WHERE workspace_id=? AND state='live'", (workspace_id,)
+        )
+        held.update(key for (key,) in live)
         free: list[int] = []
         for index, key in enumerate(keys):
             if key not in held:
@@ -364,6 +393,21 @@ class TaskStore:
             "INSERT INTO routine_occurrences VALUES (?,?,'schedule',?,NULL,NULL,?,'skipped',?,?)",
             (str(uuid.uuid4()), routine_id, scheduled_for, revision, reason, now),
         )
+
+    @staticmethod
+    def can_rewind(connection: sqlite3.Connection, routine_id: str, since: str) -> bool:
+        """Do retained occurrences still cover every decision from `since`?
+
+        Pruning removes the oldest closed occurrences first. Up to MAX_ACTIVE older open
+        runs can be kept out of order, so leave that much margin before the retention cap.
+        Include manual runs too, since they compete for the same history.
+        """
+        count, recent = connection.execute(
+            "SELECT count(*), count(*) FILTER (WHERE COALESCE(scheduled_for,recorded_at)>=?) "
+            "FROM routine_occurrences WHERE routine_id=?",
+            (since, routine_id),
+        ).fetchone()
+        return count < MAX_OCCURRENCES or recent < max(1, MAX_OCCURRENCES - MAX_ACTIVE)
 
     def prune(self, connection: sqlite3.Connection, routine_id: str) -> None:
         (count,) = connection.execute(
@@ -503,8 +547,18 @@ class TaskStore:
             # The (ref, key) of each run to claim: one bound to no card, unless cards are given.
             runs: Sequence[tuple[str | None, str | None]] = ((None, None),)
             if cards:
+                workspace_id = frozen_revision(connection, routine_id, revision)["workspace_id"]
+                if request_hash is not None:
+                    cards = self.approved_cards(connection, workspace_id, cards)
+                    if not cards:
+                        raise RoutineError("not_ready")
                 taken, busy = self.card_room(
-                    connection, routine_id, [key for _ref, key in cards], places=places, slots=slots
+                    connection,
+                    routine_id,
+                    [key for _ref, key in cards],
+                    workspace_id=workspace_id,
+                    places=places,
+                    slots=slots,
                 )
                 runs = [cards[index] for index in taken]
             else:
@@ -754,6 +808,7 @@ class TaskRunner:
         self._admission_lock = admission_lock if admission_lock is not None else asyncio.Lock()
         self._runs: dict[asyncio.Task[None], Observation] = {}
         self._attempts: dict[asyncio.Task[None], Attempt] = {}
+        self._stop_requested: set[str] = set()
         self._watch: Callable[[], None] | None = None
         self._closing = False
 
@@ -761,21 +816,42 @@ class TaskRunner:
     def available(self) -> bool:
         return self.prepare is not None
 
-    def start(self, attempt: Attempt) -> None:
+    def start(self, attempt: Attempt, *, start_allowed: asyncio.Future[bool] | None = None) -> None:
         if self._closing:
             return  # it stays claimed, which the next launch's reconcile reads as never sent
         seen = Observation()
-        task = asyncio.create_task(self._run(attempt, seen))
+        run = (
+            self._run(attempt, seen)
+            if start_allowed is None
+            else self._run(attempt, seen, start_allowed)
+        )
+        task = asyncio.create_task(run)
         self._runs[task] = seen
         self._attempts[task] = attempt
 
         def done(run: asyncio.Task[None]) -> None:
             del self._runs[run]
             del self._attempts[run]
+            self._stop_requested.discard(attempt.attempt_id)
             if not run.cancelled() and run.exception() is not None:
                 logger.warning("routine run failed")  # never the exception: it may hold text
 
         task.add_done_callback(done)
+
+    def request_stop(self, attempt_ids: Iterable[str]) -> int:
+        """Mark open attempts on the event loop. Count each new stop before the first turn
+        starts, including while the command is opening its driver. Busy chats need an interrupt."""
+        requested = set(attempt_ids) - self._stop_requested
+        stopped = 0
+        for task, attempt in self._attempts.items():
+            if attempt.attempt_id not in requested or task.done() or task.cancelling():
+                continue
+            seen = self._runs[task]
+            if not seen.ended.is_set():
+                self._stop_requested.add(attempt.attempt_id)
+                if not seen.turn_started:
+                    stopped += 1
+        return stopped
 
     async def run_now(
         self,
@@ -784,6 +860,7 @@ class TaskRunner:
         expected_revision: int,
         *,
         scheduler_ready: Callable[[], bool] = lambda: True,
+        start_allowed: asyncio.Future[bool] | None = None,
     ) -> tuple[Attempt, bool]:
         receipt = await storage_call(
             lambda: self.store.lookup_manual(routine_id, command_id, expected_revision)
@@ -803,7 +880,12 @@ class TaskRunner:
             def claimed(result: tuple[Attempt, bool]) -> None:
                 attempt, created = result
                 if created:
-                    self.start(attempt)  # register before cancellation propagates and unlocks
+                    # Register under the lock even when the calling chat must first
+                    # recheck a Stop or Pause on the now-committed claim.
+                    if start_allowed is None:
+                        self.start(attempt)
+                    else:
+                        self.start(attempt, start_allowed=start_allowed)
 
             return await storage_call(
                 lambda: self.store.claim_manual(routine_id, command_id, expected_revision, now),
@@ -900,7 +982,9 @@ class TaskRunner:
         if cancelled:
             raise asyncio.CancelledError
 
-    async def _run(self, attempt: Attempt, seen: Observation) -> None:
+    async def _run(
+        self, attempt: Attempt, seen: Observation, start_allowed: asyncio.Future[bool] | None = None
+    ) -> None:
         attempt_id, session_id = attempt.attempt_id, attempt.session_id
         unsubscribe: Callable[[], None] | None = None
         bot_unsubscribe: Callable[[], None] | None = None
@@ -911,7 +995,7 @@ class TaskRunner:
         accepted_at: str | None = None
         deadline_at = float("inf")
         ended_at: float | None = None
-        deadline_refused = False
+        deadline_refused = stop_refused = False
         retained: tuple[Outcome, str] | None = None
         retained_seen: Observation | None = None
         running_marked = close_attempted = close_finished = False
@@ -944,6 +1028,11 @@ class TaskRunner:
             when = accepted_at
             if running_marked or when is None:
                 return
+            # Acceptance precedes the driver's admission check. A confirmed stop before the
+            # send leaves dispatched_at empty so this attempt releases its place for the day.
+            if stop_refused and seen.finished == "not_dispatched":
+                running_marked = True
+                return
 
             def marked(_changed: bool) -> None:
                 nonlocal running_marked
@@ -971,6 +1060,8 @@ class TaskRunner:
         async def settled_outcome(
             snapshot: Observation, *, closing: bool
         ) -> tuple[Outcome, str] | None:
+            if stop_refused and not closing and snapshot.finished == "not_dispatched":
+                return "cancelled", "stopped"
             mapped = outcome(snapshot, deadline=False, closing=closing)
             # An observed end is sufficient even if reset has removed its command row.
             if mapped is not None and (
@@ -995,6 +1086,12 @@ class TaskRunner:
             nonlocal unsubscribe, prepared, dispatching, leftover, submitted
             nonlocal bot_unsubscribe, bot_observer
             nonlocal accepted_at, deadline_at, retained, retained_seen
+            # Only chat-originated tests have a second admission decision. A cancelled
+            # runner must not cancel the route's future while it is finishing the read.
+            if start_allowed is not None and not await asyncio.shield(start_allowed):
+                return "cancelled", "stopped"
+            if attempt_id in self._stop_requested:
+                return "cancelled", "stopped"
             try:
                 document = await asyncio.to_thread(
                     self.routines.frozen, attempt.routine_id, attempt.revision
@@ -1152,6 +1249,8 @@ class TaskRunner:
             leftover = saved.revision
             if self.clock.monotonic() >= deadline_at:
                 return "expired", "deadline"
+            if attempt_id in self._stop_requested:
+                return "cancelled", "stopped"
             profile_revision = result["profile_revision"]
             if not await storage_call(
                 lambda: self.store.mark_dispatching(attempt_id, profile_id, profile_revision)
@@ -1163,11 +1262,12 @@ class TaskRunner:
             refused = False
 
             def admitted() -> bool:
-                nonlocal refused, deadline_refused
+                nonlocal refused, deadline_refused, stop_refused
                 ok = self.attended() and not self._closing
                 refused = refused or not ok
                 deadline_refused = deadline_refused or self.clock.monotonic() >= deadline_at
-                return ok and not deadline_refused
+                stop_refused = attempt_id in self._stop_requested
+                return ok and not deadline_refused and not stop_refused
 
             try:
                 submitted = CommandInput(
@@ -1175,6 +1275,8 @@ class TaskRunner:
                 )
                 if self.clock.monotonic() >= deadline_at:
                     return "expired", "deadline"
+                if attempt_id in self._stop_requested:
+                    return "cancelled", "stopped"
                 _record, created = await self.commands.submit(
                     submitted,
                     admitted=admitted,
@@ -1187,6 +1289,8 @@ class TaskRunner:
                     return "expired", "deadline"
                 if err.code == "closing" or refused:
                     return "cancelled", "app_closed"
+                if stop_refused:
+                    return "cancelled", "stopped"
                 return "failed", err.code
             if not created:
                 submitted = None  # this receipt belongs to another submission

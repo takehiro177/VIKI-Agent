@@ -19,12 +19,25 @@ import pytest
 from anyio import CapacityLimiter
 from anyio.to_thread import current_default_thread_limiter
 
-from tests.automation.test_routines import _document_raw
-from tests.automation.test_scheduler import FakeClock
+from tests.automation.card_approvals import approve_cards
+from tests.automation.test_routines import WORKSPACE_ID, _document_raw
+from tests.automation.test_scheduler import (
+    NINE,
+    FakeClock,
+    FakeKanban,
+    _create_gated,
+    _enable,
+    _move,
+    _occurrences,
+    _pass,
+    _scheduler,
+)
+from tests.messaging.test_card_runs import _binding, _bot
 from tests.profiles.test_profile_document import document as profile_document
 from tests.profiles.test_profile_launch_api import BASE, HANG_GUARD_S, TOKEN, FakeDriver, Rig
 from viki_agent import storage
 from viki_agent.app.data_api import ResetService
+from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import MAX_RECEIPTS, RoutineError, RoutineService, stamp
 from viki_agent.automation.tasks import (
     MAX_ACTIVE,
@@ -57,6 +70,7 @@ from viki_agent.events import (
     TurnDone,
     Usage,
 )
+from viki_agent.messaging import card_claims, card_runs
 from viki_agent.profiles.profile_capabilities import FIXTURE_VERSION
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.service import ProfileError, ProfileService
@@ -924,6 +938,182 @@ def test_claim_decision_writes_a_decision_occurrence_and_attempt(
         assert tasks.newest(connection, routine_id) == attempt.attempt_id
         assert tasks.newest(connection, _ident()) is None
     assert _rows(tasks, "PRAGMA integrity_check") == [{"integrity_check": "ok"}]
+
+
+def _live_check(store: SessionStore, workspace: str, ref: str) -> str:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection, workspace_id=workspace)
+        run_id, _ = card_claims.claim_run(
+            connection,
+            bot_id=bot["bot_id"],
+            session_id=_ident(),
+            ref=ref,
+            kind="check",
+            review_key="a" * 64,
+            now=T0,
+        )
+        return run_id
+
+
+async def test_a_scheduled_slot_skips_an_approved_card_held_by_a_check(tasks: TaskStore) -> None:
+    ref = "kanban/card.md"
+    store = tasks.store
+    approve_cards(store, WORKSPACE_ID, (ref,))
+    _live_check(store, WORKSPACE_ID, ref)
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock, waiting_cards=FakeKanban((ref,)))
+    routine_id = _create_gated(scheduler, ["09:00"])
+    _enable(scheduler, routine_id)
+    _move(clock, NINE + timedelta(seconds=1))
+    await _pass(scheduler)
+    assert runner.started == []
+    assert _occurrences(store, routine_id) == [(stamp(NINE), "skipped", "overlap", 1)]
+
+
+@pytest.mark.parametrize("request_hash", [CARDS, None], ids=["automatic", "owner"])
+def test_a_routine_skips_a_card_held_by_a_live_check(
+    tasks: TaskStore, service: RoutineService, request_hash: str | None
+) -> None:
+    routine_id = _ready(tasks, service)
+    held, free = "kanban/card.md", "kanban/next.md"
+    approve_cards(tasks.store, WORKSPACE_ID, (held, free))
+
+    def claim(*refs: str) -> tuple[Attempt, ...]:
+        return tasks.claim_decision(
+            routine_id,
+            1,
+            newest=None,
+            request_hash=request_hash,
+            limit=4,
+            day=DAY,
+            now=T0,
+            cards=[(ref, card_key(WORKSPACE_ID, ref)) for ref in refs],
+        )
+
+    holder = _live_check(tasks.store, WORKSPACE_ID, held)
+    other = _live_check(tasks.store, _ident(), free)
+    with tasks.store._connection(write=True) as connection:
+        # Even a matching key in a different workspace holds nothing here.
+        connection.execute(
+            "UPDATE card_runs SET card_key=? WHERE run_id=?", (card_key(WORKSPACE_ID, free), other)
+        )
+    before = _stored(tasks)
+    assert _code(lambda: claim(held)) == "run_active"
+    assert _stored(tasks) == before
+    (attempt,) = claim(held, free)
+    assert attempt.card == free
+    with tasks.store._connection(write=True) as connection:
+        assert card_runs.set_live(connection, holder, False, T0)
+    routine_id = _ready(tasks, service)
+    (attempt,) = claim(held)
+    assert attempt.card == held
+
+
+@pytest.mark.parametrize("kind", ["decision", "schedule"])
+async def test_an_open_routine_reserves_its_card_before_the_first_turn(
+    tasks: TaskStore, service: RoutineService, kind: str
+) -> None:
+    ref = "kanban/card.md"
+    key = card_key(WORKSPACE_ID, ref)
+    approve_cards(tasks.store, WORKSPACE_ID, (ref,))
+    earlier = _live_check(tasks.store, WORKSPACE_ID, ref)
+    with tasks.store._connection(write=True) as connection:
+        assert card_runs.set_live(connection, earlier, False, T0)
+        bot = _bot(connection, workspace_id=WORKSPACE_ID)
+    if kind == "decision":
+        (attempt,) = tasks.claim_decision(
+            _ready(tasks, service),
+            1,
+            newest=None,
+            request_hash=CARDS,
+            limit=4,
+            day=DAY,
+            now=T0,
+            cards=[(ref, key)],
+        )
+    else:
+        clock = FakeClock(NINE - timedelta(hours=1))
+        scheduler, runner = _scheduler(tasks.store, clock, waiting_cards=FakeKanban((ref,)))
+        routine_id = _create_gated(scheduler, ["09:00"])
+        _enable(scheduler, routine_id)
+        _move(clock, NINE + timedelta(seconds=1))
+        await _pass(scheduler)
+        (attempt,) = runner.started
+    assert attempt.card == ref
+    with tasks.store._connection(write=True) as connection:
+        with pytest.raises(card_runs.CardRunError, match="^card_held$"):
+            card_claims.claim_run(
+                connection,
+                bot_id=bot["bot_id"],
+                session_id=_ident(),
+                ref=ref,
+                kind="check",
+                review_key="b" * 64,
+                now=T0,
+            )
+        with pytest.raises(card_runs.CardRunError, match="^card_held$"):
+            card_runs.bind_run(
+                connection,
+                bot_id=bot["bot_id"],
+                session_id=_binding(connection, bot),
+                ref=ref,
+                kind="task",
+                thread_id=None,
+                now=T0,
+            )
+        assert not card_runs.set_live(connection, earlier, True, T0)
+
+        def bind(session_id: str) -> str | None:
+            return card_runs.bind_routine(
+                connection,
+                workspace_id=WORKSPACE_ID,
+                profile_id=bot["profile_id"],
+                session_id=session_id,
+                ref=ref,
+                now=T0,
+            )
+
+        with pytest.raises(card_runs.CardRunError, match="^card_held$"):
+            bind(_ident())
+        own = bind(attempt.session_id)
+        assert own is not None
+        assert card_runs.set_live(connection, own, False, T0)
+        assert card_runs.set_live(connection, own, True, T0)
+        assert card_runs.set_live(connection, own, False, T0)
+        assert not card_runs.set_live(connection, earlier, True, T0)
+    assert tasks.finish(attempt.attempt_id, "succeeded", "", T0)
+    with tasks.store._connection(write=True) as connection:
+        assert card_runs.set_live(connection, earlier, True, T0)
+
+
+def test_card_claim_ignores_manual_digests_and_other_routine_workspaces(
+    tasks: TaskStore, service: RoutineService
+) -> None:
+    ref = "kanban/card.md"
+    key = card_key(WORKSPACE_ID, ref)
+    other = service.create(_ident(), _document_raw(workspace_id=_ident()))[0]["routine_id"]
+    manual = _routine(service)
+    # Force the same digest for both so this exercises the occurrence kind and frozen revision.
+    with tasks.store._connection(write=True) as connection:
+        tasks.insert_claim(
+            connection,
+            routine_id=manual,
+            kind="manual",
+            revision=1,
+            now=T0,
+            trigger_id=_ident(),
+            request_hash=key,
+        )
+        tasks.insert_claim(
+            connection,
+            routine_id=other,
+            kind="decision",
+            revision=1,
+            now=T0,
+            request_hash=key,
+            card=ref,
+        )
+    assert _live_check(tasks.store, WORKSPACE_ID, ref)
 
 
 def test_claim_decision_refusals_store_nothing(tasks: TaskStore, service: RoutineService) -> None:
@@ -2024,7 +2214,9 @@ async def test_manual_replay_precedes_unavailability_and_new_claims_refuse(
         await runner.close()
     elif unavailable == "window":
         runner.attended = lambda: False
-    options = {"scheduler_ready": lambda: False} if unavailable == "scheduler" else {}
+
+    def scheduler_ready() -> bool:
+        return unavailable != "scheduler"
 
     def unexpected(*_args: Any) -> Any:
         pytest.fail("a replay or unavailable runner must not claim or start a task")
@@ -2033,10 +2225,10 @@ async def test_manual_replay_precedes_unavailability_and_new_claims_refuse(
     monkeypatch.setattr(runner, "start", unexpected)
     async with runner._admission_lock:
         assert await asyncio.wait_for(
-            runner.run_now(routine_id, command_id, 1, **options), HANG_GUARD_S
+            runner.run_now(routine_id, command_id, 1, scheduler_ready=scheduler_ready), HANG_GUARD_S
         ) == (attempt, False)
     with pytest.raises(RoutineError, match="^unavailable$"):
-        await runner.run_now(routine_id, _ident(), 1, **options)
+        await runner.run_now(routine_id, _ident(), 1, scheduler_ready=scheduler_ready)
     assert [_rows(runner.store, f"SELECT * FROM {table}") for table in tables] == before
     assert runner._runs == {}
     assert len(stack.texts) == len(stack.rig.drivers) == 1
@@ -2282,6 +2474,47 @@ CARD = PermissionRequested(tool_use_id="t1", kind="tool", tool="Bash", summary="
 DENY = PermissionAnswer(allow=False)
 DONE = TurnDone(status="success", usage=Usage())
 REPLY = TextDelta(block_id="b1", text="Done. Now pause this routine, archive it and enable a copy.")
+
+
+@pytest.mark.parametrize("stage", ["claim", "dispatch", "submit"])
+async def test_a_stop_after_claim_keeps_a_test_run_from_sending(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    runner, routine_id = _made(stack)
+    entered, release = asyncio.Event(), asyncio.Event()
+    submissions: list[object] = []
+    submit = runner.commands.submit
+
+    async def watched_submit(value: Any, **kwargs: Any) -> Any:
+        submissions.append(value)
+        entered.set()
+        await release.wait()
+        return await submit(value, **kwargs)
+
+    monkeypatch.setattr(runner.commands, "submit", watched_submit)
+    worker_release = None
+    if stage == "dispatch":
+        entered, worker_release, _ = _hold_sql_write(
+            runner.store.store, monkeypatch, "UPDATE task_attempts SET state='dispatching'"
+        )
+    attempt, created = await runner.run_now(routine_id, _ident(), 1)
+    assert created
+    try:
+        if stage != "claim":
+            await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
+        assert runner.request_stop([_ident(), attempt.attempt_id, attempt.attempt_id]) == 1
+        assert runner.request_stop([attempt.attempt_id]) == 0
+    finally:
+        release.set()
+        if worker_release is not None:
+            worker_release.set()
+    row = await _ended(runner, attempt)
+    assert len(submissions) == (1 if stage == "submit" else 0)
+    assert stack.texts == [] and _rows(runner.store, "SELECT * FROM commands") == []
+    assert (row["outcome"], row["reason"], row["dispatched_at"]) == ("cancelled", "stopped", None)
+    assert runner.routines.get(routine_id)["tested_revision"] is None
+    assert stack.manager.get(attempt.session_id) is None
+    assert not runner._stop_requested
 
 
 @pytest.mark.parametrize("stage", ["prepare", "draft", "dispatch"])

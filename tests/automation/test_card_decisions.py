@@ -11,6 +11,8 @@ from collections.abc import Sequence
 
 import pytest
 
+from tests.automation.card_approvals import approve_cards
+from tests.automation.test_routines import WORKSPACE_ID
 from tests.automation.test_tasks import (
     CARDS,
     DAY,
@@ -29,14 +31,13 @@ from tests.automation.test_tasks import (
 from tests.automation.test_tasks import service as service_fixture
 from tests.automation.test_tasks import stack as stack_fixture
 from tests.automation.test_tasks import tasks as tasks_fixture
-from viki_agent.automation.routines import RoutineService
+from viki_agent.automation.kanban import card_key
+from viki_agent.automation.routines import RoutineError, RoutineService
 from viki_agent.automation.tasks import MAX_ACTIVE, VIKI_SHARE, Attempt, TaskStore
 
 service = service_fixture
 stack = stack_fixture
 tasks = tasks_fixture
-
-WORKSPACE_ID = "77777777-7777-4777-8777-7777777777ab"
 
 
 def _card(name: str) -> tuple[str, str]:
@@ -76,9 +77,25 @@ def _start(
     )
 
 
+def test_automatic_decision_requires_approval_of_each_card_before_claiming(
+    tasks: TaskStore, service: RoutineService
+) -> None:
+    routine_id = _ready(tasks, service)
+    with pytest.raises(RoutineError) as refusal:
+        _start(tasks, routine_id, CARDS_WAITING)
+    assert refusal.value.code == "not_ready"
+    assert not _rows(tasks, "SELECT * FROM task_attempts")
+    with tasks.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO card_approvals VALUES (?,?,?)", (WORKSPACE_ID, CARDS_WAITING[2][1], T0)
+        )
+    assert _refs(_start(tasks, routine_id, CARDS_WAITING)) == [CARDS_WAITING[2][0]]
+
+
 def test_three_cards_claim_three_decision_runs_in_one_transaction(
     tasks: TaskStore, service: RoutineService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    approve_cards(tasks.store, WORKSPACE_ID, (ref for ref, _key in CARDS_WAITING))
     routine_id = _ready(tasks, service)
     cards = CARDS_WAITING[:3]
     prune = tasks.prune
@@ -126,6 +143,9 @@ async def test_run_decision_starts_each_run_of_the_batch_it_claims(
 ) -> None:
     runner, routine_id = _made(stack)
     _enabled(runner, routine_id)
+    wid = stack.rig.workspace_id
+    cards = [(ref, card_key(wid, ref)) for ref, _key in CARDS_WAITING]
+    approve_cards(runner.store.store, wid, (ref for ref, _key in cards))
     started: list[Attempt] = []
     monkeypatch.setattr(runner, "start", started.append)
     attempts = await runner.run_decision(
@@ -135,7 +155,7 @@ async def test_run_decision_starts_each_run_of_the_batch_it_claims(
         request_hash=CARDS,
         limit=4,
         day=DAY,
-        cards=CARDS_WAITING,
+        cards=cards,
         places=2,
     )
     assert _refs(attempts) == [ref for ref, _key in CARDS_WAITING[:2]]  # the routine's two places
@@ -145,6 +165,7 @@ async def test_run_decision_starts_each_run_of_the_batch_it_claims(
 def test_a_batch_takes_only_the_runs_the_day_has_left(
     tasks: TaskStore, service: RoutineService
 ) -> None:
+    approve_cards(tasks.store, WORKSPACE_ID, (ref for ref, _key in CARDS_WAITING))
     first, second = _ready(tasks, service), _ready(tasks, service)
     assert _refs(_start(tasks, first, CARDS_WAITING[:3], limit=2)) == [
         CARDS_WAITING[0][0],
@@ -160,6 +181,7 @@ def test_a_batch_takes_only_the_runs_the_day_has_left(
 def test_a_card_another_open_run_holds_is_skipped(
     tasks: TaskStore, service: RoutineService
 ) -> None:
+    approve_cards(tasks.store, WORKSPACE_ID, (ref for ref, _key in CARDS_WAITING))
     holder, routine_id, late = (_ready(tasks, service) for _ in range(3))
     (held,) = _start(tasks, holder, CARDS_WAITING[1:2])
     assert _refs(_start(tasks, routine_id, CARDS_WAITING[:3])) == [
@@ -193,6 +215,7 @@ def test_vikis_own_start_stops_at_its_share_of_the_slots(
 ) -> None:
     """VIKI's own start takes cards only up to `VIKI_SHARE` runs open across the app, so a
     scheduled slot finds room; the user's Start still finds the slots past it."""
+    approve_cards(tasks.store, WORKSPACE_ID, (ref for ref, _key in CARDS_WAITING))
     routine_id, late = _ready(tasks, service), _ready(tasks, service)
     tasks.claim_manual(_routine(service), _ident(), 1, T0)  # a run of any kind counts
     taken = _start(tasks, routine_id, CARDS_WAITING)

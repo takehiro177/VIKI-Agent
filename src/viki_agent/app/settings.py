@@ -495,6 +495,32 @@ KEYS: Mapping[str, SettingSpec] = {
     ),
 }
 
+# Reset preserves limits on agents, Bots, routines, Decision and what leaves this computer.
+# Import requires an explicit choice before changing any of them.
+SAFETY_KEYS = frozenset(
+    {
+        "chat.default_mode",
+        "chat.codex_mode",
+        "chat.worker_mode",
+        "privacy.hide_previews",
+        "decision.never_send",
+        "decision.send_level",
+        "decision.daily_cap_usd",
+        "decision.plan_brake",
+        "decision.ideas",
+        "decision.learning",
+        "decision.team.handoffs",
+        "routines.paused",
+        "bots.manual_vaults",
+        "bots.mcp_off",
+        "bots.max_tasks",
+        "bots.auto_reflect",
+        "bots.auto_dream",
+        "bots.auto_projects",
+        *(key for key in KEYS if key.startswith(("decision.grant.", "decision.limit."))),
+    }
+)
+
 # Keys an earlier version stored and this one no longer has: `locale.language` chose the UI
 # language, and the UI is English only; `code.folder_groups` held saved groups of code folders.
 # A stored document or a settings export may still carry
@@ -1142,7 +1168,7 @@ def _override(values: Mapping[str, object] | None, key: str) -> object | None:
 def forget_codex_bots(connection: sqlite3.Connection, bot_ids: set[str], now: str) -> None:
     """Clear stale Bot choices in the caller's transaction, keeping patch receipts."""
     values, read_only, _reason = _parse_row(SessionStore._get_settings(connection))
-    if read_only or values is None:
+    if values is None:
         raise SettingsError("read_only")
     changed = False
     if "bots.codex" in values:
@@ -1165,6 +1191,8 @@ def forget_codex_bots(connection: sqlite3.Connection, bot_ids: set[str], now: st
             changed = True
     if not changed:
         return
+    if read_only:
+        raise SettingsError("read_only")
     connection.execute(
         "UPDATE settings SET revision=revision+1,document=?,updated_at=? WHERE scope='app'",
         (_serialize(values), now),
@@ -1519,8 +1547,8 @@ class SettingsService:
             current: SettingsRow | None, existing: CommandReceipt | None
         ) -> tuple[SettingsRow, str]:
             nonlocal committed
-            _values, read_only, _reason = _parse_row(current)
-            if read_only:
+            values, read_only, _reason = _parse_row(current)
+            if read_only or values is None:
                 raise SettingsError("read_only")
             if existing is not None:
                 if existing["patch_hash"] != _RESET_PATCH_HASH:
@@ -1529,13 +1557,14 @@ class SettingsService:
                     return current, _RESET_PATCH_HASH
                 # An orphan receipt: falls through to a fresh (empty) apply, same as patch().
             revision = current["revision"] if current is not None else 0
-            if current is not None and current["document"] == "{}":
-                return current, _RESET_PATCH_HASH  # already empty: no-op, receipt still recorded
+            kept = _serialize({key: value for key, value in values.items() if key in SAFETY_KEYS})
+            if current is not None and current["document"] == kept:
+                return current, _RESET_PATCH_HASH  # no-op, receipt still recorded
             committed = True
             return {
                 "version": SETTINGS_VERSION,
                 "revision": revision + 1,
-                "document": "{}",
+                "document": kept,
                 "updated_at": _now(),
             }, _RESET_PATCH_HASH
 

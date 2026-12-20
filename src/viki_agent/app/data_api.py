@@ -146,7 +146,18 @@ class LocationsService:
             for path in self._data_dir.glob(f"{db_path.name}.v*-backup-*.sqlite3")
             if path.is_file()
         ]
+        # Each pre-recovery database and its journal are one backup. Count both files' bytes.
+        recovered = [
+            path
+            for path in self._data_dir.glob(f"{db_path.name}.hot-journal-*.sqlite3")
+            if path.is_file() and not path.is_symlink()
+        ]
+        backups.extend(recovered)
         backups_size = sum(path.stat().st_size for path in backups)
+        for db in recovered:
+            journal = db.with_name(db.name + "-journal")
+            if journal.is_file() and not journal.is_symlink():
+                backups_size += journal.stat().st_size
         logs_size, _ = _measure(logs_dir, timeout_s=budget)
         edge_size, edge_partial = _measure(edge_dir, timeout_s=budget)
         scratch_size, _ = _measure(scratch_dir, timeout_s=budget)
@@ -266,7 +277,10 @@ class ResetService:
         scope = draft_scope(active.cwd)
         results: dict[str, dict[str, object]] = {}
         for category in categories:
-            results[category] = self._reset_one(category, command_id, scope)
+            try:
+                results[category] = self._reset_one(category, command_id, scope)
+            except (StateError, SettingsError) as exc:
+                results[category] = {"status": "refused", "reason": exc.code, "count": 0}
             if category == "commands" and results[category]["count"] and on_commands_committed:
                 on_commands_committed()
         return {"scope_of": active.workspace.workspace_id, "results": results}
@@ -281,10 +295,7 @@ class ResetService:
             count, partial = self._clear_scratch()
             return {"status": "partial" if partial else "done", "count": count}
         if category == "settings":
-            try:
-                self._settings_reset(command_id)
-            except SettingsError as exc:
-                return {"status": "refused", "reason": exc.code, "count": 0}
+            self._settings_reset(command_id)
             return {"status": "done", "count": 1}
         if category in ("drafts", "commands", "approvals"):
             # What each table keeps is the store's rule, not this service's: `commands` keeps the

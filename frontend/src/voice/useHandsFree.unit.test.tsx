@@ -1147,6 +1147,15 @@ describe("the engine preflight, and a session where it goes down", () => {
     expect(fake.acted).toEqual(["warm"]);
   });
 
+  test("engine pack: Enter warms an installed voice during an add-on download", async () => {
+    const fake = fakePack("installing");
+    fake.status.installed = true;
+    const t = withVoicebox({ engine: "pack", pack: fake.services, voices: [] });
+    await t.enter();
+    expect(t.phase()).toBe("listening");
+    expect(fake.acted).toEqual(["warm"]);
+  });
+
   test("engine pack: a rejected warm is ignored", async () => {
     const fake = fakePack("ready");
     fake.services.api.act = () => Promise.reject(new Error("boom"));
@@ -1344,6 +1353,24 @@ test.each([...ENTRY_BLOCKS, "hidden"] as const)(
     expect(t.hook.result.current.state.noticeOpen).toBe(false);
   },
 );
+
+test("Escape closes the first-use notice before the app handles it", async () => {
+  const t = setup({}, false);
+  await t.enter();
+  expect(t.hook.result.current.state.noticeOpen).toBe(true);
+  const onKeyDown = vi.fn();
+  window.addEventListener("keydown", onKeyDown);
+  try {
+    expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
+    expect(t.hook.result.current.state.noticeOpen).toBe(false);
+    expect(t.phase()).toBe("off");
+    expect(onKeyDown).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener("keydown", onKeyDown);
+  }
+});
 
 test("ordinary idle notice confirmation starts listening", async () => {
   const t = setup({}, false);

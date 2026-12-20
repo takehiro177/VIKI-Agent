@@ -377,6 +377,8 @@ export const catalog = defineCatalog({
     "settings.persona.draft.add_send": "Draft adding it in a new chat",
     "settings.persona.draft.sent":
       "Drafted in a new chat editor. Send it there to ask Claude Code to edit AGENTS.md under its own permissions.",
+    "settings.persona.editor.proposal_dirty":
+      "Save or discard your changes to AGENTS.md first, then open the update again.",
     "settings.persona.editor.proposal_stale":
       "AGENTS.md changed since the update was checked. Read it again first.",
 
@@ -399,6 +401,7 @@ export const catalog = defineCatalog({
     "settings.starter.drafted": "Drafted in a new chat. Send it to apply the update.",
     "settings.starter.no_room": "No room for another chat draft. Close one and try again.",
     "settings.starter.open_agents": "Open AGENTS.md with the update",
-    "settings.starter.agents_status": "AGENTS.md below now shows the update. Check it, then Save.",
+    "settings.starter.agents_status":
+      "Check the AGENTS.md editor below for changes or a warning before saving.",
   },
 });

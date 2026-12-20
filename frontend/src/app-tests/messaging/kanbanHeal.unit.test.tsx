@@ -5,7 +5,7 @@
  * Ops claim back; no Ops seat means no delivery; a run its owner stopped is neither retried nor
  * delivered. Built on the rig `kanbanLine.unit.test.tsx` shares (`kanbanHarness.tsx`).
  */
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { CardLineApiError } from "../../clients/code/cardLineApi";
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
@@ -21,6 +21,7 @@ import { FAKE_WORKSPACE_ID } from "../../testShell";
 import {
   CODE_ID,
   checker,
+  click,
   ENGINEER,
   mount,
   openKanban,
@@ -120,6 +121,31 @@ test.each([
   },
   TEST_HANG_GUARD_MS,
 );
+
+test("a retry awaiting owner approval stays in Needs you without a delivery to Ops", async () => {
+  const mounted = mount({
+    bots: [stoppedEngineer(), checker(), opsBot],
+    todoStatus: "working",
+    tags: PLAIN,
+  });
+  const { line, launch } = mounted;
+  openThreads(mounted);
+  line.start.mockRejectedValueOnce(new CardLineApiError("auto_unapproved"));
+  await openKanban();
+  await until(() => expect(line.start).toHaveBeenCalledTimes(1));
+  await until(() => {
+    expect(screen.getByRole("article", { name: "Start me" }).textContent).toContain(
+      "This card needs your first Start before a Bot can work on it automatically.",
+    );
+  });
+  expect(line.ops).not.toHaveBeenCalled();
+  expect(launch.prepare).not.toHaveBeenCalled();
+  const article = within(screen.getByRole("article", { name: "Start me" }));
+  await click(article.getByRole("button", { name: "Start" }));
+  await pump();
+  expect(line.start).toHaveBeenCalledTimes(2);
+  expect(line.ops).not.toHaveBeenCalled();
+});
 
 test.each([
   ["retry_used", "stalled"],

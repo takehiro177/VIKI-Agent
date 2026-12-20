@@ -118,6 +118,15 @@ export interface RoutineAddedNotice {
   stopped: boolean;
 }
 
+export interface BotAddedNotice {
+  change_id: string;
+  session_id: string;
+  kind: "bot_added";
+  summary: { bot_id: string; name: string; profile_id: string; workspace_id: string };
+}
+
+export type AgentNotice = RoutineAddedNotice | BotAddedNotice;
+
 /** The server's typed `{code, message}`; "unavailable" when the answer carries neither. */
 export class AgentChangesApiError extends Error {
   constructor(
@@ -131,7 +140,7 @@ export class AgentChangesApiError extends Error {
 export interface AgentChangesApi {
   list(
     signal?: AbortSignal,
-  ): Promise<{ seq: number; changes: AgentChange[]; notices: RoutineAddedNotice[] }>;
+  ): Promise<{ seq: number; changes: AgentChange[]; notices: AgentNotice[] }>;
   decide(id: string, decision: "apply" | "reject" | "dismiss" | "stop"): Promise<{ state: string }>;
 }
 
@@ -295,13 +304,22 @@ function parseChange(value: unknown): AgentChange | null {
 }
 
 /** Dropped (null) like an unknown change: a malformed notice must not hide the others. */
-function parseNotice(value: unknown): RoutineAddedNotice | null {
+function parseNotice(value: unknown): AgentNotice | null {
   const row = record(value);
-  if (!row || !str(row.change_id) || !str(row.session_id) || row.kind !== "routine_added")
-    return null;
+  if (!row || !str(row.change_id) || !str(row.session_id)) return null;
   const summary = record(row.summary);
-  if (!summary || !str(summary.routine_id) || !str(summary.name) || !str(summary.prompt))
-    return null;
+  if (!summary || !str(summary.name)) return null;
+  if (row.kind === "bot_added") {
+    const { bot_id, name, profile_id, workspace_id } = summary;
+    if (!str(bot_id) || !str(profile_id) || !str(workspace_id)) return null;
+    return {
+      change_id: row.change_id,
+      session_id: row.session_id,
+      kind: "bot_added",
+      summary: { bot_id, name, profile_id, workspace_id },
+    };
+  }
+  if (row.kind !== "routine_added" || !str(summary.routine_id) || !str(summary.prompt)) return null;
   const schedule = parseSchedule(summary.schedule);
   const profile = parseProfile(summary.profile);
   const workspace = parseWorkspace(summary.workspace);
@@ -379,7 +397,7 @@ export function createAgentChangesApi(
         if (parsed) changes.push(parsed);
       }
       // An older server sends no `notices`.
-      const notices: RoutineAddedNotice[] = [];
+      const notices: AgentNotice[] = [];
       for (const raw of Array.isArray(answer.notices) ? answer.notices : []) {
         const parsed = parseNotice(raw);
         if (parsed) notices.push(parsed);

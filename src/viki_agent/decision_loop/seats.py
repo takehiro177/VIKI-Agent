@@ -217,7 +217,8 @@ def plan(
     - two enabled routines claim it: held `two_routines`, under the lowest routine id;
     - its routine has an open run: nothing;
     - neither a start (a counted `todo` card, counted being every `todo` card with handoffs on
-      and the user's otherwise, and progress over the routine's current runs and the counted
+      and the user's otherwise, filtered under Allowed to cards already started by the owner,
+      and progress over the routine's current runs and the counted
       cards; under Allowed, once the user stopped one of those runs, a counted card changed
       since the last of them finished) nor a handoff offer (handoffs off, no user's card,
       progress over every `todo` card): nothing;
@@ -313,6 +314,10 @@ def plan(
             continue
         owned = [card for card in todo if owners(card, facts)]
         counted = todo if settings.team_handoffs else owned
+        if settings.grant_team == "allowed":
+            # A card awaiting its first Start cannot supply progress, use the last place
+            # or block an approved card on this or a later seat. Ask still offers Start.
+            counted = [card for card in counted if card.ref in facts.approved_refs]
         start = bool(counted) and progress(current, cards, counted)
         if any(run.reason == "stopped" for run in current) and settings.grant_team == "allowed":
             # The user's Stop holds VIKI's own start: what those runs moved is not progress, a

@@ -3322,9 +3322,11 @@ async def test_seat_starts_follow_settings_changed_during_the_cycle(
     rig.values["decision.grant.team"] = "allowed"
     facts = rig.seats.facts
 
-    def changing(workspace_id: str, since: datetime | None, day: str) -> SeatFacts:
+    def changing(
+        workspace_id: str, since: datetime | None, day: str, todo_refs: tuple[str, ...] = ()
+    ) -> SeatFacts:
         rig.values.update(change)
-        return facts(workspace_id, since, day)
+        return facts(workspace_id, since, day, todo_refs)
 
     rig.seats.facts = changing  # type: ignore[method-assign]
     await rig.engine.recheck()

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { type BotRow, type BotsApi, BotsApiError } from "../../clients/messaging/botsApi";
 import { t } from "../../i18n/t";
+import type { BotRowsState } from "../Bots/useBotRows";
 
 export function ProfileBotLink({
   api,
+  team,
+  refresh,
   profileId,
   revision,
   workspaceId,
@@ -11,42 +14,32 @@ export function ProfileBotLink({
   onOpen,
 }: {
   api: BotsApi;
+  team: BotRowsState;
+  refresh(): void;
   profileId: string;
   revision: number;
   workspaceId: string;
   disabled: boolean;
   onOpen(botId: string): void;
 }) {
-  const [bots, setBots] = useState<readonly BotRow[] | null>(null);
+  const bots = team.state === "ready" ? team.bots : null;
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [reload, setReload] = useState(0);
   const action = useRef<AbortController | null>(null);
   const command = useRef<string | null>(null);
   const key = `${profileId}:${revision}:${workspaceId}`;
   const current = useRef(key);
   current.current = key;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: key cancels actions on identity changes; reload is an explicit read
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a different profile cancels the pending action
   useEffect(() => {
-    const controller = new AbortController();
-    setBots(null);
     setError(false);
     setBusy(false);
-    api.list(controller.signal).then(
-      (value) => {
-        if (!controller.signal.aborted) setBots(value.bots);
-      },
-      () => {
-        if (!controller.signal.aborted) setError(true);
-      },
-    );
     return () => {
-      controller.abort();
       action.current?.abort();
       action.current = null;
       command.current = null;
     };
-  }, [api, key, reload]);
+  }, [api, key]);
   const existing = bots?.find(
     (bot) => bot.profile_id === profileId && bot.workspace_id === workspaceId,
   );
@@ -95,14 +88,17 @@ export function ProfileBotLink({
       >
         {t(existing ? "bots.profile.open" : "bots.profile.add")}
       </button>
-      {error ? (
+      {error || team.state === "error" ? (
         <p role="alert">
           {t("bots.profile.failed")}{" "}
           <button
             type="button"
             className="btn txt sm"
             disabled={busy || disabled}
-            onClick={() => setReload((value) => value + 1)}
+            onClick={() => {
+              setError(false);
+              refresh();
+            }}
           >
             {t("common.button.refresh")}
           </button>

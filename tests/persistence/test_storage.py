@@ -950,6 +950,7 @@ _CURRENT_SCHEMA_NAMES = sorted(
         *storage.BOT_LESSON_SCORE_SCHEMAS,
         "codex_sessions",
         *storage.DECISION_SAVED_SCHEMAS,
+        "card_approvals",
     ]
 )
 _ROUTINE_TABLES = ",".join(f"'{name}'" for name in storage.ROUTINE_SCHEMAS)
@@ -1615,7 +1616,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 55
+    assert SCHEMA_VERSION == 56
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1635,7 +1636,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (55,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (56,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
@@ -2241,6 +2242,7 @@ _SCHEMA_SEVEN_TABLES = sorted(
             for name in _CURRENT_SCHEMA_NAMES
             if name not in storage.PROJECT_SCHEMAS
             and name not in {"workspaces_active", "task_attempts_active", "codex_sessions"}
+            and name != "card_approvals"
             and name not in storage.ROUTINE_SCHEMAS
             and name not in storage.BOOKMARK_SCHEMAS
             and name not in storage.DECISION_SCHEMAS
@@ -2344,7 +2346,9 @@ _V46_CHECK_COLUMNS = "check_id,workspace_id,body,timeout_s,created_at"
 
 
 def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
-    """Undo step 54 on a current fixture, leaving older fixtures untouched."""
+    """Undo steps 54 through 56 on a current fixture, leaving older fixtures untouched."""
+    connection.execute("DROP TABLE IF EXISTS card_approvals")
+    connection.execute("DROP TABLE IF EXISTS decision_saved_actions")
     if any(
         row[1] == "inherited_only"
         for row in connection.execute("PRAGMA table_info(bot_session_taint)")
@@ -2353,8 +2357,7 @@ def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_codex_sessions(connection: sqlite3.Connection) -> None:
-    """Undo steps 52 through 55 so a fixture validates at 51."""
-    connection.execute("DROP TABLE IF EXISTS decision_saved_actions")
+    """Undo steps 52 through 56 so a fixture validates at 51."""
     _downgrade_taint_origin(connection)
     connection.execute("DROP TABLE IF EXISTS codex_sessions")
 
@@ -2465,9 +2468,15 @@ def _after_step_49(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     return {**before, "worker_chats": []}
 
 
-def _after_steps_50_to_55(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
-    """Steps 50 through 55 add empty lesson score, Codex and saved action tables."""
-    return {**before, "bot_lesson_scores": [], "codex_sessions": [], "decision_saved_actions": []}
+def _after_steps_50_to_56(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """These fixtures have no prior card runs, so step 56 adds an empty approvals table."""
+    return {
+        **before,
+        "bot_lesson_scores": [],
+        "codex_sessions": [],
+        "decision_saved_actions": [],
+        "card_approvals": [],
+    }
 
 
 def _downgrade_bot_code(connection: sqlite3.Connection) -> None:

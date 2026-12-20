@@ -1,16 +1,17 @@
-"""The /ws/voice session over a real VoiceService and tests/fake_voice_worker.py.
+"""The /ws/voice session with a fake worker and in-process cancellation controls.
 
 A minimal app: SecurityMiddleware, this route, and a stub `authenticate` that reads one message.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import anyio
 import pytest
@@ -30,13 +31,15 @@ from tests.voice.test_voice_engine import (
     pins,  # noqa: F401 (autouse: the fake's modes as pinned models)
 )
 from tests.voice.test_voice_service import Factory
+from tests.voice.test_voice_socket_deadline import Service, Wire
+from tests.voice.test_voice_socket_deadline import authenticate as admit
 from viki_agent.server import SecurityMiddleware
-from viki_agent.voice import voice_engine
+from viki_agent.voice import voice_engine, voice_socket
+from viki_agent.voice.voice_engine import VoiceResult
 from viki_agent.voice.voice_service import VoiceService
 from viki_agent.voice.voice_socket import (
     MAX_AUDIO_BYTES,
     MAX_TEXT_BYTES,
-    MAX_UNAUTHENTICATED,
     voice_socket_route,
 )
 
@@ -245,42 +248,137 @@ def test_unauthenticated_connection_does_not_hold_the_slot(tmp_path: Path) -> No
         assert until_closed(waiting) == ([], 4401)  # refused by authenticate, never 1013
 
 
-def open_unauthenticated(
-    client: TestClient, stack: contextlib.ExitStack, count: int
-) -> list[WebSocketTestSession]:
-    return [stack.enter_context(connect(client)) for _ in range(count)]
+class DelayedCancel(Service):
+    def __init__(self) -> None:
+        super().__init__()
+        self.cancelling = asyncio.Event()
+        self.aborts = 0
+
+    async def cancel(self, capture_id: str) -> None:
+        if capture_id == CAPTURE:
+            self.cancelling.set()
+        else:
+            await super().cancel(capture_id)
+
+    async def abort(self) -> None:
+        self.aborts += 1
 
 
-def refused_before_accept(client: TestClient) -> int:
-    with pytest.raises(WebSocketDisconnect) as refused, connect(client):
-        pass
-    return refused.value.code
+@pytest.mark.parametrize("stalled", [False, True])
+async def test_restart_waits_for_disconnected_capture_then_aborts_only_if_stalled(
+    monkeypatch: pytest.MonkeyPatch, stalled: bool
+) -> None:
+    if stalled:
+        monkeypatch.setattr(voice_socket, "PREEMPT_WAIT_S", 0.25)
+    service = DelayedCancel()
+    first = Wire(commands=("begin",), capture_id=CAPTURE)
+    first.incoming.put_nowait({"type": "websocket.disconnect"})
+    second = Wire(capture_id=OTHER)
+    admitted = asyncio.Event()
+
+    async def shared_admission(ws: WebSocket) -> bool:
+        assert await admit(ws)
+        if ws is second.socket:
+            admitted.set()
+        return True
+
+    route = voice_socket_route(cast(VoiceService, service), authenticate=shared_admission)
+    async with asyncio.timeout(HANG_GUARD_S):
+        closing = asyncio.create_task(route.endpoint(first.socket))
+        try:
+            await service.cancelling.wait()
+            restart = asyncio.create_task(route.endpoint(second.socket))
+            await admitted.wait()
+            if not stalled:
+                service.queue.put_nowait(VoiceResult("cancelled", CAPTURE))
+            await restart
+            assert second.attempts[-1]["code"] == 1000
+            assert [json.loads(m["text"])["type"] for m in second.attempts[1:-1]] == [
+                "capturing",
+                "cancelled",
+            ]
+        finally:
+            if not closing.done():
+                service.queue.put_nowait(VoiceResult("cancelled", CAPTURE))
+            await closing
+    assert service.aborts == int(stalled)
+    assert service.begins == service.finishes == 2
 
 
-def test_a_ninth_unauthenticated_connection_is_refused_1013(tmp_path: Path) -> None:
-    with running(tmp_path) as (client, _), contextlib.ExitStack() as stack:
-        open_unauthenticated(client, stack, MAX_UNAUTHENTICATED)
-        assert refused_before_accept(client) == 1013
+async def test_a_connected_client_waiting_for_cancel_keeps_the_slot() -> None:
+    service = DelayedCancel()
+    first = Wire(capture_id=CAPTURE)
+    refused = Wire()
+    busy = Wire()
+
+    async def shared_admission(ws: WebSocket) -> bool:
+        assert await admit(ws)
+        if ws is refused.socket:
+            await ws.close(code=4406)
+            return False
+        return True
+
+    route = voice_socket_route(cast(VoiceService, service), authenticate=shared_admission)
+    async with asyncio.timeout(HANG_GUARD_S):
+        active = asyncio.create_task(route.endpoint(first.socket))
+        try:
+            await service.cancelling.wait()
+            await route.endpoint(refused.socket)
+            assert refused.attempts[-1]["code"] == 4406
+            await route.endpoint(busy.socket)
+            assert busy.attempts[-1]["code"] == 1013
+            assert service.open and service.aborts == 0
+        finally:
+            service.queue.put_nowait(VoiceResult("cancelled", CAPTURE))
+            await active
+    assert service.begins == service.finishes == 1
 
 
-def test_authenticating_frees_a_pre_auth_place(tmp_path: Path) -> None:
-    install_model(tmp_path, "fake-ok")
-    with running(tmp_path) as (client, _), contextlib.ExitStack() as stack:
-        first, *_ = open_unauthenticated(client, stack, MAX_UNAUTHENTICATED)
-        assert refused_before_accept(client) == 1013
-        begin(first)  # authenticated: its place is free, the capture slot is taken
-        with connect(client) as accepted:  # accepted, then refused by the one-capture slot
-            accepted.send_json(AUTH)
-            assert until_closed(accepted) == ([], 1013)
+async def test_cancelled_and_timed_out_restarts_leave_the_slot_reusable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(voice_socket, "PREEMPT_WAIT_S", FAST)
+    release = asyncio.Event()
 
+    class SlowAbort(DelayedCancel):
+        async def abort(self) -> None:
+            await super().abort()
+            await release.wait()
 
-def test_an_authenticated_capture_holds_no_pre_auth_place(tmp_path: Path) -> None:
-    install_model(tmp_path, "fake-ok")
-    with running(tmp_path) as (client, _), connect(client) as capture:
-        begin(capture)
-        with contextlib.ExitStack() as stack:
-            open_unauthenticated(client, stack, MAX_UNAUTHENTICATED)  # none is refused
-            assert refused_before_accept(client) == 1013
+    service = SlowAbort()
+    first = Wire(commands=("begin",), capture_id=CAPTURE)
+    first.incoming.put_nowait({"type": "websocket.disconnect"})
+    abandoned = Wire(capture_id=OTHER)
+    admitted = asyncio.Event()
+
+    async def shared_admission(ws: WebSocket) -> bool:
+        assert await admit(ws)
+        if ws is abandoned.socket:
+            admitted.set()
+        return True
+
+    route = voice_socket_route(cast(VoiceService, service), authenticate=shared_admission)
+    async with asyncio.timeout(HANG_GUARD_S):
+        closing = asyncio.create_task(route.endpoint(first.socket))
+        try:
+            await service.cancelling.wait()
+            waiting = asyncio.create_task(route.endpoint(abandoned.socket))
+            await admitted.wait()
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+            assert service.aborts == 0
+            retry = Wire(capture_id=OTHER)
+            await route.endpoint(retry.socket)
+            assert retry.attempts[-1]["code"] == 1013
+            assert service.aborts == 1 and service.begins == 1
+        finally:
+            release.set()
+            await closing
+        next_press = Wire(capture_id=OTHER)
+        await route.endpoint(next_press.socket)
+    assert next_press.attempts[-1]["code"] == 1000
+    assert service.begins == service.finishes == 2
 
 
 def test_a_foreign_origin_is_refused_before_accept(tmp_path: Path) -> None:

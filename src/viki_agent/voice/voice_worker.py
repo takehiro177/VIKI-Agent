@@ -6,9 +6,10 @@ cwd ``<data>/voice``; compiled, that is instead the installed binary's own
 protocol lines only and points
 fd 1 at stderr, so native engine output never reaches the channel. An audit hook then refuses,
 on the Python side and before the engine is imported: sockets; process creation; file creation,
-writes, truncation, renames, links, deletions, folder creation and attribute changes; SQLite
+writes, copies, truncation, renames, links, deletions, folder creation and attribute changes; SQLite
 connections; and registry writes. Native code, and anything that reaches the OS without an audit
-event, is not covered. The engine (pywhispercpp and numpy) is imported only inside
+event, is not covered. Named pipes, named shared memory and os.kill are outside its scope.
+The engine (pywhispercpp and numpy) is imported only inside
 ``_load_recognizer``; every other import is stdlib or a stdlib-only module of this package.
 """
 
@@ -39,7 +40,7 @@ from viki_agent.voice.voice_stream import (
 )
 
 # Besides every "socket.*" event and the write-open check in `_audit`, exactly these events are
-# refused: network requests, process creation, deletions, renames, links, folder creation,
+# refused: network requests, process creation, copies, deletions, renames, links, folder creation,
 # truncation, attribute changes, SQLite connections and registry writes.
 _REFUSED_EVENTS = frozenset(
     {
@@ -55,6 +56,7 @@ _REFUSED_EVENTS = frozenset(
         "pty.spawn",
         "_winapi.CreateProcess",  # multiprocessing on Windows starts children without Popen
         "_winapi.CreateFile",
+        "_winapi.CopyFile2",
         "_winapi.CreateJunction",
         "os.remove",
         "os.rename",
@@ -71,6 +73,10 @@ _REFUSED_EVENTS = frozenset(
         "os.utime",
         "shutil.rmtree",
         "shutil.move",
+        "shutil.copyfile",
+        "shutil.copymode",
+        "shutil.copystat",
+        "shutil.chown",
         "sqlite3.connect",
         "winreg.CreateKey",
         "winreg.SetValue",

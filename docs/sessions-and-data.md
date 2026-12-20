@@ -175,15 +175,29 @@ The Data view's vault backup copies a vault's notes, not every file in it.
 - **Import settings:** previews and validates settings values. It does not import transcripts,
   vault notes or routines.
 
-An import preview applies only to the settings as they were when you made it. If settings change
-before Apply, make a new preview and select the values again. Reloading settings alone does not
-renew the earlier import preview.
+The preview shows the current and incoming values side by side. Check each safety setting you
+want to change. Those boxes start empty. You can still apply the preview after changing an
+unrelated setting such as the pane layout. If a value you selected has changed, make a new
+preview. VIKI Agent never imports saved model connections or other credentials.
+
+The backup total in **Data locations** includes upgrade backups and the database and journal
+copies kept after an interrupted update. See [Troubleshooting](troubleshooting.md) before
+using a backup.
 
 ### Reset
 
-**Reset** requires typing `RESET` and acts only on selected app categories: settings, drafts,
-send history, approval records, chat-only scratch files and the browser profile.
+Choose the categories to reset and type `RESET` to confirm. The result lists each category
+separately. A refusal for one category leaves any completed resets in effect.
 
+- **Settings** removes saved model connections and their API keys and resets other preferences
+  to their defaults. It keeps permission modes, Never send rules, the send level, hidden
+  previews, Decision permissions and limits, and paused routines. It also keeps Bot task limits,
+  automatic learning and project choices, the vaults where Bots ask first, and disabled MCP
+  servers.
+- **Send history** removes affected Bot thread groupings and releases the Bot worktree of
+  each chat whose send history it deletes. A shared thread's worktree is released when none
+  of its chats retains send history, even when automatic cleanup is off.
+- You can also clear drafts, approval records and chat-only scratch files.
 - **Refusals:** the running browser profile is refused, and a scratch folder in use is refused.
 - **Retained items:** an in-flight submission or an answer recorded during this launch can be
   retained, so the result may say **partial**.

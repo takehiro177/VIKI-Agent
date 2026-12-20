@@ -144,11 +144,11 @@ export function InstructionEditor({
     return () => report.current(false);
   }, [dirty]);
 
-  // `base` and `busy` as of the moment `proposal` last changed, and `warn` itself: read through
+  // Draft state as of the moment `proposal` last changed, and `warn` itself: read through
   // refs inside the effect below, not listed as its dependencies, so a save finishing, the base
   // changing or a re-render that redefines `warn` does not re-fire it.
-  const atProposal = useRef({ base, busy });
-  atProposal.current = { base, busy };
+  const atProposal = useRef({ base, busy, dirty });
+  atProposal.current = { base, busy, dirty };
   const warnRef = useRef(warn);
   warnRef.current = warn;
   const handledProposal = useRef<InstructionEditorProps["proposal"]>(undefined);
@@ -157,6 +157,10 @@ export function InstructionEditor({
     handledProposal.current = proposal;
     const { base: currentBase, busy: currentBusy } = atProposal.current;
     if (currentBase === null || currentBusy) return;
+    if (atProposal.current.dirty) {
+      warnRef.current("settings.persona.editor.proposal_dirty");
+      return;
+    }
     if (proposal.sha256 !== currentBase.sha256) {
       warnRef.current("settings.persona.editor.proposal_stale");
       return;

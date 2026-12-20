@@ -206,11 +206,23 @@ def test_buffered_responses_items_are_not_repeatedly_scanned(stage: str) -> None
     assert visits <= 2 * (count + 1)
 
 
-def test_chat_tool_name_fragments_do_not_recopy_growing_prefixes() -> None:
+@pytest.mark.parametrize("later", ["Read", "Other"])
+def test_chat_tool_keeps_the_first_nonempty_name(later: str) -> None:
     adapter = ReplyStream("synthetic", "chat_completions")
-    name = "a" * 4096
+    for name, arguments in [("", ""), ("Read", "{"), (later, "}")]:
+        call = {"index": 0, "id": "call_0", "function": {"name": name, "arguments": arguments}}
+        list(adapter.accept({"choices": [{"delta": {"tool_calls": [call]}}]}))
+    list(adapter.accept({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}))
+    assert blocks(list(adapter.finish())) == [
+        {"type": "tool_use", "id": "call_0", "name": "Read", "input": {}}
+    ]
+
+
+def test_chat_repeated_tool_names_do_not_accumulate_copies() -> None:
+    adapter = ReplyStream("synthetic", "chat_completions")
+    name = "a" * 32
     Counted.copied = 0
-    for start in range(0, len(name), 32):
+    for _ in range(128):
         list(
             adapter.accept(
                 {
@@ -221,7 +233,7 @@ def test_chat_tool_name_fragments_do_not_recopy_growing_prefixes() -> None:
                                     {
                                         "index": 0,
                                         "id": "call_0",
-                                        "function": {"name": Counted(name[start : start + 32])},
+                                        "function": {"name": Counted(name)},
                                     }
                                 ]
                             }

@@ -155,6 +155,7 @@ export function BotUsage({ api, onOpenSession }: BotUsageProps) {
   const [failed, setFailed] = useState(false);
   const [tableShown, setTableShown] = useState(false);
   const [traced, setTraced] = useState<TracedState | null>(null);
+  const [traceFailed, setTraceFailed] = useState(false);
   const traceRequestRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -193,6 +194,8 @@ export function BotUsage({ api, onOpenSession }: BotUsageProps) {
     traceRequestRef.current?.abort();
     const controller = new AbortController();
     traceRequestRef.current = controller;
+    setTraceFailed(false);
+    setTraced(null);
     api.trace(sessionId, controller.signal).then(
       (trace) => {
         // Dropped if a later click replaced this call's controller (by identity, not just
@@ -204,9 +207,7 @@ export function BotUsage({ api, onOpenSession }: BotUsageProps) {
         setTraced({ trace, botName, opener });
       },
       () => {
-        // Leave the dashboard as is: a failed trace fetch has no Spec'd UI of its own, and
-        // nothing was showing yet for this click to replace. Also covers a call superseded by a
-        // later click (its own controller was aborted above) and one dropped by an unmount.
+        if (traceRequestRef.current === controller) setTraceFailed(true);
       },
     );
   }
@@ -343,6 +344,7 @@ export function BotUsage({ api, onOpenSession }: BotUsageProps) {
           ) : null}
 
           <UsageTables summary={summary} onTrace={handleTrace} onOpen={onOpenSession} />
+          {traceFailed ? <p role="alert">{t("botUsage.trace.error")}</p> : null}
           {traced ? (
             <UsageTrace trace={traced.trace} botName={traced.botName} onClose={closeTrace} />
           ) : null}

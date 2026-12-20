@@ -329,6 +329,38 @@ function frame<K extends keyof EventMap>(seq: number, type: K, data: EventMap[K]
   } as Envelope;
 }
 
+test("a Codex draft shows the notify fix on account check and blocked Enter", async () => {
+  let status: CodexStatus = {
+    state: "unavailable",
+    models: [],
+    login_pending: false,
+    reason: "notify",
+    config_path: "/data/codex/config.toml",
+  };
+  const { container, durable } = mount({ ...readyProvider(), status: async () => status });
+  await screen.findByRole("button", { name: "Agent: Claude Code" });
+  fireEvent.click(screen.getByText("New session"));
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+  const check = await screen.findByRole<HTMLButtonElement>("button", { name: "Check Codex" });
+  await waitFor(() => expect(check.disabled).toBe(false));
+  const box = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(box, { target: { value: "Review my notes" } });
+  const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
+  expect(send.disabled).toBe(true);
+  fireEvent.keyDown(box, { key: "Enter" });
+  const message =
+    "Codex can't start: its settings file in VIKI Agent's data folder names a program to run after each turn. Remove the notify line from /data/codex/config.toml, then try again.";
+  expect(container.querySelector(".composer-blocked")?.textContent).toBe(message);
+  expect(container.querySelector(".history-note")?.textContent).toContain(message);
+  expect(durable.submissions).toHaveLength(0);
+  status = { state: "ready", models: MODELS, login_pending: false };
+  fireEvent.click(check);
+  await waitFor(() => expect(send.disabled).toBe(false));
+  expect(screen.queryByText(message)).toBeNull();
+  expect(durable.submissions).toHaveLength(0);
+});
+
 test("a Codex draft uses the selected model's effort choices even when Claude is unavailable", async () => {
   let status: CodexStatus = { state: "signed_out", models: [], login_pending: false };
   const startLogin = vi.fn(async () => {

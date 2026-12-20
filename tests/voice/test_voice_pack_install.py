@@ -182,6 +182,7 @@ async def test_install_spawns_the_setup_child_and_reports_progress(tmp_path: Pat
         status = await _poll_status(installer, lambda s: s["progress"] is not None)
         assert status == {
             "state": "installing",
+            "installed": False,
             "reason": None,
             "error": None,
             "progress": {"step": "server", "done": 1, "total": 4},
@@ -682,6 +683,7 @@ async def test_a_gpu_free_installer_never_probes_and_spawns_its_action(
         status = await _poll_status(installer, lambda s: s["progress"] is not None)
         assert status == {
             "state": "installing",
+            "installed": False,
             "reason": None,
             "error": None,
             "progress": {"step": "model", "done": 1, "total": 2},

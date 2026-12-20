@@ -486,7 +486,12 @@ test("R1: a busy wake of a code card claims its run through Start, then opens th
 
   expect(line.start).toHaveBeenCalledTimes(1);
   const body = line.start.mock.calls[0]?.[1];
-  expect(body).toEqual({ ref: TODO_REF, bot_id: ENGINEER, session_id: expect.any(String) });
+  expect(body).toEqual({
+    ref: TODO_REF,
+    bot_id: ENGINEER,
+    session_id: expect.any(String),
+    wake: true,
+  });
   expect(launch.prepare.mock.calls[0]?.[2]).toBe(body?.session_id);
   expect(line.start.mock.invocationCallOrder[0]).toBeLessThan(
     launch.prepare.mock.invocationCallOrder[0] ?? 0,
@@ -550,6 +555,142 @@ test.each(["card_changed", "vault_not_ordinary", "untrusted"])(
 );
 
 const PLAIN = ["owner/engineer"];
+
+const WAIT_FOR_START =
+  "This card needs your first Start before a Bot can work on it automatically.";
+
+test.each(["start", "check"])(
+  "a plain card awaiting its first Start appears in Needs you after %s",
+  async (route) => {
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    const mounted = mount({ tags: PLAIN });
+    const { line, launch, durable } = mounted;
+    openThreads(mounted);
+    if (route === "start") {
+      line.start.mockRejectedValueOnce(new CardLineApiError("auto_unapproved"));
+      line.check.mockRejectedValue(new Error("no dry run"));
+    } else {
+      line.start.mockRejectedValueOnce(new CardLineApiError("auto_held"));
+      line.check.mockImplementation(async (_vault, cards) =>
+        cards.map(() =>
+          line.start.mock.calls.some(([, body]) => !body.auto) ? null : "auto_unapproved",
+        ),
+      );
+    }
+    await openKanban();
+    await waitFor(() => expect(line.check).toHaveBeenCalled());
+    await settled();
+    expect(line.start).toHaveBeenCalledTimes(1);
+    expect(line.start.mock.calls[0]?.[1].auto).toBe(true);
+    expect(launch.prepare).not.toHaveBeenCalled();
+    if (route === "start") expect(retryTimer(timeouts)).toBeUndefined();
+    const needs = within(screen.getByRole("region", { name: /^Needs you/ }));
+    expect(icons().getByRole("button", { name: "Kanban, 2 need you" })).toBeTruthy();
+    expect(needs.getByText(WAIT_FOR_START)).toBeTruthy();
+    expect(needs.getByRole("heading", { name: /^Needs you · 2/ })).toBeTruthy();
+    expect(tileOf(TODO_REF).getByText(WAIT_FOR_START)).toBeTruthy();
+    await click(needs.getByRole("button", { name: "Start" }));
+    expect(line.start).toHaveBeenCalledTimes(2);
+    expect(line.start.mock.calls[1]?.[1]).toEqual({
+      ref: TODO_REF,
+      bot_id: ENGINEER,
+      session_id: expect.any(String),
+    });
+    expect(sentText(durable)).toHaveLength(1);
+    expect(screen.queryByText(WAIT_FOR_START)).toBeNull();
+    expect(icons().getByRole("button", { name: "Kanban, 1 need you" })).toBeTruthy();
+  },
+);
+
+test("the Checker waits for an owner start without retrying a refused review", async () => {
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  const { bots, launch } = mount({
+    tags: PLAIN,
+    bots: [engineer, checker([])],
+    check: "",
+    manualVaults: [FAKE_WORKSPACE_ID],
+  });
+  bots.cardRun.mockRejectedValue(new BotsApiError(409, "auto_unapproved"));
+  await openKanban();
+  await waitFor(() => expect(bots.cardRun).toHaveBeenCalledTimes(1));
+  await settled();
+  expect(launch.prepare).not.toHaveBeenCalled();
+  expect(retryTimer(timeouts)).toBeUndefined();
+  const review = within(screen.getByRole("article", { name: "Fix login" }));
+  expect(review.getByText(/To do.*Start/)).toBeTruthy();
+  expect(review.queryByText(t("kanban.needs.check_eligible"))).toBeNull();
+});
+
+/** Keep the same card and handoff while the owner changes the status in the note. */
+function changeStatus(vault: ReturnType<typeof mount>["vault"], ref: string, initial: string) {
+  let status = initial;
+  if (!vault.metadata) throw new Error("Expected metadata");
+  const metadata = vi.mocked(vault.metadata).getMockImplementation();
+  const note = vi.mocked(vault.note).getMockImplementation();
+  if (!metadata || !note) throw new Error("Expected vault reads");
+  vi.mocked(vault.metadata).mockImplementation(async (...args) => {
+    const batch = await metadata(...args);
+    for (const item of batch.items)
+      if (item.ref === ref && item.display_metadata) item.display_metadata.status = status;
+    return batch;
+  });
+  vi.mocked(vault.note).mockImplementation(async (...args) => {
+    const response = await note(...args);
+    if (args[1] === ref) {
+      const card = response.note as { source: string };
+      card.source = card.source.replace(`status: ${initial}`, `status: ${status}`);
+    }
+    return response;
+  });
+  return (next: string) => {
+    status = next;
+  };
+}
+
+test("the Checker can take the same handoff after the owner's Start", async () => {
+  const mounted = mount({
+    tags: PLAIN,
+    bots: [engineer, checker([])],
+    check: "",
+    manualVaults: [FAKE_WORKSPACE_ID],
+  });
+  const { vault, bots, socket, line, durable } = mounted;
+  openThreads(mounted);
+  const status = changeStatus(vault, REVIEW_REF, "review");
+  const refresh = async (seq: number) => {
+    await act(async () =>
+      socket.receive({
+        v: 2,
+        type: "kanban.changed",
+        session_id: "",
+        generation: GENERATION,
+        request_id: "",
+        seq,
+        data: { workspace_id: FAKE_WORKSPACE_ID },
+      }),
+    );
+    await settled();
+  };
+  bots.cardRun.mockRejectedValueOnce(new BotsApiError(409, "auto_unapproved"));
+  await openKanban();
+  await waitFor(() => expect(bots.cardRun).toHaveBeenCalledTimes(1));
+  await refresh(1);
+  expect(tileOf(REVIEW_REF).getByText(/To do.*Start/)).toBeTruthy();
+  expect(bots.cardRun).toHaveBeenCalledTimes(1);
+  status("todo");
+  await refresh(2);
+  await click(tileOf(REVIEW_REF).getByRole("button", { name: "Start" }));
+  expect(line.start).toHaveBeenCalledTimes(1);
+  expect(sentText(durable)).toHaveLength(1);
+  status("review");
+  await refresh(3);
+  await refresh(4);
+  expect(bots.cardRun).toHaveBeenCalledTimes(2);
+  for (const [, body] of bots.cardRun.mock.calls) {
+    expect(body).toMatchObject({ ref: REVIEW_REF, kind: "check", review_key: sha(LINE) });
+  }
+  expect(sentText(durable)).toHaveLength(2);
+});
 
 test("a plain card's Start claims the run, then opens the thread under that id", async () => {
   const { line, launch } = mount({ tags: PLAIN, manualVaults: [FAKE_WORKSPACE_ID] });
@@ -686,9 +827,60 @@ test("a busy wake of a plain card claims its run through Start first, with no la
   await waitFor(() => expect(launch.prepare).toHaveBeenCalledTimes(1));
 
   const body = line.start.mock.calls[0]?.[1];
-  expect(body).toEqual({ ref: TODO_REF, bot_id: ENGINEER, session_id: expect.any(String) });
+  expect(body).toEqual({
+    ref: TODO_REF,
+    bot_id: ENGINEER,
+    session_id: expect.any(String),
+    wake: true,
+  });
   expect(launch.prepare.mock.calls[0]?.[2]).toBe(body?.session_id);
   expect(bots.cardRun).not.toHaveBeenCalled();
+});
+
+test("a busy wake saves the answer and leaves the first Start to the owner", async () => {
+  const mounted = mount({ todoStatus: "blocked", tags: PLAIN, manualVaults: [FAKE_WORKSPACE_ID] });
+  const { vault, bots, socket, line, launch } = mounted;
+  const status = changeStatus(vault, TODO_REF, "blocked");
+  line.start.mockRejectedValueOnce(new CardLineApiError("auto_unapproved"));
+  await engineerBusy(socket);
+  await openKanban();
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  await click(await screen.findByRole("button", { name: "A · Ship now" }));
+  const finish = await waitFor(() => {
+    const call = timeouts.mock.calls.find((args) => args[1] === UNDO_MS);
+    expect(call).toBeTruthy();
+    return call?.[0] as () => void;
+  });
+  expect(vault.saveNote).toHaveBeenCalledWith(
+    FAKE_WORKSPACE_ID,
+    expect.anything(),
+    expect.anything(),
+    TODO_REF,
+    expect.stringContaining("A. Ship now"),
+    expect.anything(),
+  );
+  status("todo");
+  await act(async () => finish());
+  await settled();
+  expect(line.start.mock.calls[0]?.[1]).toEqual({
+    ref: TODO_REF,
+    bot_id: ENGINEER,
+    session_id: expect.any(String),
+    wake: true,
+  });
+  expect(vault.saveNote).toHaveBeenCalledTimes(1);
+  expect(bots.cardRun).not.toHaveBeenCalled();
+  expect(launch.prepare).not.toHaveBeenCalled();
+  expect(screen.getByText("Saved your answer on Start me.")).toBeTruthy();
+  const article = within(screen.getByRole("article", { name: "Start me" }));
+  expect(article.getByText(WAIT_FOR_START)).toBeTruthy();
+  await click(article.getByRole("button", { name: "Start" }));
+  expect(line.start.mock.calls[1]?.[1]).toEqual({
+    ref: TODO_REF,
+    bot_id: ENGINEER,
+    session_id: expect.any(String),
+  });
+  expect(launch.prepare).toHaveBeenCalledTimes(1);
 });
 
 test("a Resume that goes through resumeCard (a card with two project tags) claims the run first, with no late bind", async () => {
@@ -715,7 +907,12 @@ test("a Resume that goes through resumeCard (a card with two project tags) claim
 
   expect(line.start).toHaveBeenCalledTimes(1);
   const body = line.start.mock.calls[0]?.[1];
-  expect(body).toEqual({ ref: TODO_REF, bot_id: ENGINEER, session_id: expect.any(String) });
+  expect(body).toEqual({
+    ref: TODO_REF,
+    bot_id: ENGINEER,
+    session_id: expect.any(String),
+    wake: true,
+  });
   expect(launch.prepare.mock.calls[0]?.[2]).toBe(body?.session_id);
   expect(bots.cardRun).not.toHaveBeenCalled();
   // The fake launch API's prepare refuses, so the claimed thread never starts: the claim goes back.

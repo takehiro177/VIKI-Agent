@@ -2108,12 +2108,40 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       expect(within(cardOf("kanban/a.md")).getByRole("button", { name: "Start" })).toBeTruthy();
     });
 
-    it("yields to the card's own click note", async () => {
+    it.each(["unavailable", "launch_blocked"])(
+      "a ready claim cannot erase a chat launch failure (%s)",
+      async (code) => {
+        const onStartCard = vi.fn().mockRejectedValue(new CardLineApiError(code, "launch"));
+        const onCheckStarts = vi.fn().mockResolvedValue([null]);
+        setup(cardsApi({ "kanban/a.md": ["todo", TAGS] }), {
+          botsApi: withProjects([engineer()]),
+          onStartCard,
+          onCheckStarts,
+        });
+        const tile = await waitFor(() => cardOf("kanban/a.md"));
+        await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(1));
+        fireEvent.click(within(tile).getByRole("button", { name: "Start" }));
+        await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(2));
+        await act(async () => {});
+        expect((await within(tile).findByRole("alert")).textContent).toBe(
+          code === "unavailable"
+            ? t("kanban.refusal.unavailable")
+            : t("kanban.refusal.launch_blocked"),
+        );
+      },
+    );
+
+    it("yields to a Start refusal until the next dry run answers", async () => {
       const onStartCard = vi.fn().mockRejectedValue(new CardLineApiError("card_held"));
+      const next = deferred<(string | null)[]>();
+      const onCheckStarts = vi
+        .fn()
+        .mockResolvedValueOnce(["model_unlisted"])
+        .mockReturnValue(next.promise);
       setup(cardsApi({ "kanban/a.md": ["todo", TAGS] }), {
         botsApi: withProjects([engineer()]),
         onStartCard,
-        onCheckStarts: vi.fn().mockResolvedValue(["model_unlisted"]),
+        onCheckStarts,
       });
       const tile = await waitFor(() => cardOf("kanban/a.md"));
       await within(tile).findByText(WORDS);
@@ -2122,6 +2150,12 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
         t("kanban.refusal.card_held"),
       );
       expect(within(tile).queryByText(WORDS)).toBeNull();
+      await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        next.resolve(["model_unlisted"]);
+      });
+      await within(tile).findByText(WORDS);
+      expect(within(tile).queryByRole("alert")).toBeNull();
     });
 
     it.each([
@@ -2512,6 +2546,47 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       fireEvent.click(await publishButton());
       return screen.findByRole("alertdialog");
     }
+
+    it("allows another Publish when the card being confirmed leaves the board", async () => {
+      const h = handlers();
+      const bot = checker();
+      const run = bot.card_runs?.[0];
+      if (!run) throw new Error("Missing review");
+      const other = "kanban/s.md";
+      let refs = [run.ref, other];
+      const api: Api = {
+        ...reviewApi(),
+        entries: async () => ({
+          entries: refs.map((ref) => ({ ref, modified: Date.parse(run.started_at) / 1000 })),
+          partial: false,
+          partial_reasons: [],
+        }),
+        metadata: async (_, asked) =>
+          batchOf(
+            asked.map((ref) =>
+              item(ref, { status: "review", tags: ["owner/engineer", "project/viki"] }),
+            ),
+          ),
+      };
+      const { rerender, props } = setup(api, {
+        botsApi: botsOf([{ ...bot, card_runs: [run, { ...run, ref: other }] }]),
+        ...h.props,
+      });
+      fireEvent.click(await publishButton());
+      await screen.findByRole("alertdialog");
+      refs = [other];
+      rerender(<KanbanView {...props} changes={1} />);
+      await waitFor(() => expect(screen.queryByText(run.ref)).toBeNull());
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      const publish = await within(cardOf(other)).findByRole<HTMLButtonElement>("button", {
+        name: "Publish",
+      });
+      expect(publish.disabled).toBe(false);
+      fireEvent.click(publish);
+      await screen.findByRole("alertdialog");
+      expect(h.readPublish).toHaveBeenCalledTimes(2);
+      expect(h.onPublishCard).not.toHaveBeenCalled();
+    });
 
     it("offers Publish and says a publish is waiting on a passed review card with a card copy", async () => {
       const h = handlers();

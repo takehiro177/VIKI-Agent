@@ -6,13 +6,15 @@ import asyncio
 import io
 import json
 import logging
+import socket
 import threading
 import wave
 from collections.abc import Mapping
+from unittest.mock import Mock
 
 import pytest
 
-from viki_agent.voice import voicebox
+from viki_agent.voice import voicebox, voicebox_http
 from viki_agent.voice.voicebox import Voicebox
 from viki_agent.voice.voicebox_http import (
     MAX_JSON_BYTES,
@@ -237,6 +239,45 @@ async def test_speech_maps_each_answer_to_its_code(answer: Answer, code: str) ->
 
 
 # --- the gate -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("phase", ["connect", "getresponse"])
+async def test_cancel_interrupts_the_http_socket(
+    phase: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    closed = threading.Event()
+
+    def hold() -> None:
+        entered.set()
+        assert release.wait(HANG_GUARD_S)
+        if phase == "getresponse":
+            raise OSError
+
+    connection = Mock()
+    connection.close.side_effect = closed.set
+    connection.getresponse.return_value.read1.return_value = b""
+    getattr(connection, phase).side_effect = hold
+    sock = Mock()
+    sock.shutdown.side_effect = lambda how: release.set()
+    monkeypatch.setattr(voicebox_http.http.client, "HTTPConnection", lambda *a, **kw: connection)
+    monkeypatch.setattr(voicebox_http, "_DeadlineSocket", lambda *a: sock)
+    box = Voicebox(lambda: SETTINGS)
+    task = asyncio.create_task(box.speech("First.", "en"))
+    try:
+        assert await asyncio.to_thread(entered.wait, HANG_GUARD_S)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        if phase == "connect":
+            release.set()
+        assert await asyncio.to_thread(closed.wait, HANG_GUARD_S)
+        sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
+        if phase == "connect":
+            connection.request.assert_not_called()
+    finally:
+        release.set()
 
 
 async def test_a_second_speech_waits_for_the_first() -> None:

@@ -16,7 +16,7 @@ from tests.persistence.test_storage import (
     _after_step_46,
     _after_step_48,
     _after_step_49,
-    _after_steps_50_to_55,
+    _after_steps_50_to_56,
     _backup_versions,
     _downgrade_bot_code,
 )
@@ -280,7 +280,7 @@ def _crashed_upgrade(tmp_path: Path, step: int) -> tuple[dict[str, list[Any]], b
 
 
 def _upgraded_rows(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
-    return _after_steps_50_to_55(_after_step_49(_after_step_48(_after_step_46(before))))
+    return _after_steps_50_to_56(_after_step_49(_after_step_48(_after_step_46(before))))
 
 
 def _aside_pairs(folder: Path) -> list[tuple[bytes, bytes | None]]:
@@ -938,7 +938,7 @@ def test_v40_migration_survives_real_process_death(tmp_path: Path, checkpoint: s
         assert ("launch_origin" in columns) == (version == 40)
     recovered = AppState(recovery / "state.json", Prefs())
     with recovered.store._connection() as connection:
-        assert _legacy_rows(connection) == _after_steps_50_to_55(
+        assert _legacy_rows(connection) == _after_steps_50_to_56(
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
         assert connection.execute(

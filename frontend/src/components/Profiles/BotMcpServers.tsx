@@ -21,7 +21,7 @@ import {
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
 import type { McpServersApi } from "../../clients/conversations/mcpServersApi";
-import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import type { BotsApi } from "../../clients/messaging/botsApi";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n/t";
 import {
@@ -32,6 +32,7 @@ import {
   withBotMcpOff,
   withServerOff,
 } from "../Bots/botMcpOff";
+import type { BotRowsState } from "../Bots/useBotRows";
 import "./BotMcpServers.css";
 import { type BotMcpRow, botMcpStateText, claudeCodeRows } from "./botMcpRows";
 
@@ -95,6 +96,8 @@ function errorCode(error: unknown): string | null {
 
 export function BotMcpServers({
   bots,
+  team,
+  refresh,
   profileId,
   workspaceId,
   inventoryApi,
@@ -107,6 +110,8 @@ export function BotMcpServers({
   renderOwn,
 }: {
   bots: BotsApi;
+  team: BotRowsState;
+  refresh(): void;
   profileId: string;
   workspaceId: string;
   inventoryApi?: InventoryApi;
@@ -121,9 +126,12 @@ export function BotMcpServers({
   renderOwn?: (live: BotMcpLive) => ReactNode;
 }): ReactElement | null {
   const id = useId();
-  const scope = `${profileId}:${workspaceId}`;
+  const bot =
+    team.state === "ready"
+      ? team.bots.find((row) => row.profile_id === profileId && row.workspace_id === workspaceId)
+      : undefined;
+  const scope = `${profileId}:${workspaceId}:${bot?.bot_id}:${bot?.chat_session_id}`;
   const [owner, setOwner] = useState({ bots, inventoryApi, mcpServersApi, scope });
-  const [bot, setBot] = useState<BotRow | null>(null);
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [checking, setChecking] = useState(false);
   const [pending, setPending] = useState<Change | null>(null);
@@ -132,9 +140,6 @@ export function BotMcpServers({
   // The polite live region's text: what a save is doing, then that it ended well; empty on a
   // failure, which speaks through its own alert.
   const [announce, setAnnounce] = useState<Key | null>(null);
-  // The Bots read failed (not aborted); `reload` asks for it again.
-  const [botsFailed, setBotsFailed] = useState(false);
-  const [reload, setReload] = useState(0);
   const reading = useRef<AbortController | null>(null);
   // A save cannot be aborted; its answer counts only while the generation it started in lasts.
   const generation = useRef(0);
@@ -149,14 +154,12 @@ export function BotMcpServers({
     reading.current = null;
     generation.current += 1;
     setOwner({ bots, inventoryApi, mcpServersApi, scope });
-    setBot(null);
     setRead({ kind: "loading" });
     setChecking(false);
     setPending(null);
     setFailure(null);
     setCopied(null);
     setAnnounce(null);
-    setBotsFailed(false);
   }
   useEffect(
     () => () => {
@@ -165,25 +168,6 @@ export function BotMcpServers({
     },
     [],
   );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a changed Bot is read again from its scope
-  useEffect(() => {
-    const controller = new AbortController();
-    bots.list(controller.signal).then(
-      (list) => {
-        if (controller.signal.aborted) return;
-        setBot(
-          list.bots.find(
-            (row) => row.profile_id === profileId && row.workspace_id === workspaceId,
-          ) ?? null,
-        );
-      },
-      () => {
-        if (!controller.signal.aborted) setBotsFailed(true);
-      },
-    );
-    return () => controller.abort();
-  }, [bots, scope, reload]);
 
   const sessionId = bot?.chat_session_id;
   const load = useCallback(
@@ -225,20 +209,13 @@ export function BotMcpServers({
   if (!bot) {
     // Not back yet, or read fine with no Bot for this profile and workspace: nothing is drawn. The
     // section is per Bot; Agents › Profiles shows a profile's servers. Only a failed read says so.
-    if (!botsFailed) return null;
+    if (team.state !== "error") return null;
     return (
       <section className="bot-mcp" aria-labelledby={`${id}-title`}>
         <h3 id={`${id}-title`}>{t("mcp.bot.title")}</h3>
         <p role="alert" className="bot-mcp-error">
           {t("mcp.bot.unread")}{" "}
-          <button
-            type="button"
-            className="btn txt sm"
-            onClick={() => {
-              setBotsFailed(false);
-              setReload((value) => value + 1);
-            }}
-          >
+          <button type="button" className="btn txt sm" onClick={refresh}>
             {t("mcp.bot.try_again")}
           </button>
         </p>

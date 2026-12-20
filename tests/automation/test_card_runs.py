@@ -93,7 +93,9 @@ def _room(
     tasks: TaskStore, routine_id: str, keys: tuple[str, ...] = KEYS, *, places: int = 5
 ) -> tuple[tuple[int, ...], str | None]:
     with tasks.store._connection(write=True) as connection:
-        return tasks.card_room(connection, routine_id, keys, places=places)
+        return tasks.card_room(
+            connection, routine_id, keys, workspace_id=WORKSPACE_ID, places=places
+        )
 
 
 def test_card_room_gives_the_free_cards_in_order_up_to_the_places(

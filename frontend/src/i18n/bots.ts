@@ -295,6 +295,10 @@ export const catalog = defineCatalog({
     "bots.learning.undo": "Undo",
     "bots.learning.why": "Why: {why}",
     "bots.learning.replaces": "Replaces: {claim}",
+    "bots.learning.retire": "Retire this: {claim}",
+    "bots.learning.stale":
+      "Nothing was applied: this proposal's target changed. It moved to Recently decided.",
+    "bots.learning.removed_bot": "(from a removed Bot)",
     "bots.learning.evidence": "From earlier work",
     "bots.learning.recent": "Recently decided",
     "bots.learning.records": "What {name} knows",

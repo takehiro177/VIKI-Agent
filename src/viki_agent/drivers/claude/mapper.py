@@ -55,7 +55,7 @@ from viki_agent.turn_input import IMAGE_MEDIA_TYPES, Attachment
 FRAME_ERROR_MESSAGE = "Some of the received data could not be read."
 
 _SUBAGENT_TOOLS = ("Agent", "Task", "Workflow")
-_PATH_TOOLS = ("Read", "Edit", "Write")
+_PATH_TOOLS = ("Read", "Edit", "MultiEdit", "Write")
 _SUBAGENT_STATUSES = ("completed", "failed", "stopped")
 
 # The model group is anchored on the reason that follows it, not on "]": the user's own models
@@ -208,6 +208,7 @@ ARGUMENTS_SHORTENED = "(arguments shortened to fit) "
 # in any fixture is a 203-character hook message), so the cut only ever fires on text that could
 # never have read as a row anyway.
 FREE_TEXT_LIMIT = 2000
+MAX_ROUTING_LINE = 4096
 # Incomplete live routing candidates share this hard budget, independent of history clipping.
 MAX_ROUTING_CHARS = 64 << 10
 
@@ -1245,9 +1246,12 @@ class Mapper:
             prefix_length = len(chunk) if first_newline == -1 else first_newline
             # Only the candidate prefix shares the pending budget. Resolve it before
             # scanning the original chunk's tail, which has its own frame admission cap.
-            if self._held_chars + prefix_length > MAX_ROUTING_CHARS:
+            if len(held) + prefix_length > MAX_ROUTING_LINE:
+                emitted.append(held)
+                at_line_start = False
+            elif self._held_chars + prefix_length > MAX_ROUTING_CHARS:
                 raise MapperOverflow
-            if first_newline == -1:
+            elif first_newline == -1:
                 buf = held + chunk
             else:
                 line = held + chunk[:first_newline]
@@ -1258,13 +1262,15 @@ class Mapper:
         self._held_chars -= len(held)
         while (nl := buf.find("\n", start)) != -1:
             line = buf[start:nl]
-            is_routing = at_line_start and _ROUTING_RE.fullmatch(line)
+            is_routing = (
+                at_line_start and len(line) <= MAX_ROUTING_LINE and _ROUTING_RE.fullmatch(line)
+            )
             if not is_routing:
                 emitted.append(buf[start : nl + 1])
             start = nl + 1
             at_line_start = True  # right after a real newline is always a line start
         remainder = buf[start:]
-        if at_line_start and remainder.startswith("▸"):
+        if at_line_start and len(remainder) <= MAX_ROUTING_LINE and remainder.startswith("▸"):
             if self._held_chars + len(remainder) > MAX_ROUTING_CHARS:
                 raise MapperOverflow
             self._held[block_id] = remainder
@@ -1280,7 +1286,7 @@ class Mapper:
         registered: `_route_delta` merely suppresses it from the live delta stream."""
         kept: list[str] = []
         for line in text.split("\n"):
-            match = _ROUTING_RE.fullmatch(line)
+            match = _ROUTING_RE.fullmatch(line) if len(line) <= MAX_ROUTING_LINE else None
             if match:
                 self._queue_reason(match["agent"], match["reason"])
             else:

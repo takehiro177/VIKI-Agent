@@ -4,12 +4,11 @@
  * `SettingRow`s; `voiceOptions` gives those rows the options that are installed.
  *
  * When `DictationApi.setup` exists, the panel also offers to install whichever `IN_APP_MODELS`
- * row is not yet installed: a sized Install button (replacing the `setup_needed` script line),
+ * row is not yet installed: a sized Install button,
  * a progress bar and Cancel while one downloads, and Resume or Try again on a paused or failed
  * download — the same shape as the natural-voices pack card (`VoiceEngineField.tsx`). A row that
  * finishes installing calls `onRefresh` so the caller re-reads `GET /api/v2/voice`, and a non-
  * `small-q8_0` model also calls `onChooseModel` so dictation switches to the model just installed.
- * Without `api.setup`, every line keeps today's script-command wording.
  */
 
 import { type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
@@ -25,8 +24,6 @@ import {
 } from "./dictationTypes";
 import "../components/Settings/VoiceEngineField.css";
 
-const SETUP = "uv run python scripts/voice_setup.py";
-const CPU_SETUP = `${SETUP} --model small-q8_0 --backend cpu`;
 const SMALL_MODEL = "small-q8_0";
 
 const WORDS = {
@@ -34,13 +31,13 @@ const WORDS = {
   unread: "The dictation state could not be read.",
   setupUnread: "The dictation install state could not be read.",
   ready: "Ready",
-  setup: "Speech files are not installed. Run:",
-  setupInstall: "Speech files are not installed.",
-  backend: "The files for the selected CPU or GPU are missing. Run:",
+  setup: "Speech files are not installed.",
+  installHint: "Install a dictation model below.",
+  backend: "The files for the selected CPU or GPU are missing.",
   engine: "Speech recognition is not available on this computer.",
   fallback: "Running on the CPU because the GPU failed:",
   retry: "Try GPU again",
-  cpuModel: "No small model is installed for the CPU. To add one, run:",
+  cpuModel: "No small model is installed for the CPU.",
   slow: "On the laptop used for measurement, this model takes about 10 seconds on the CPU to turn a short sentence into text, and shows no words until you stop speaking.",
   unavailableLanguage: "The saved language is not available for this model, so Auto is used.",
   language: "Dictation language:",
@@ -112,7 +109,7 @@ export function voiceOptions(
   return undefined;
 }
 
-function stateLine(status: VoiceStatus, scriptFallback: boolean): ReactElement {
+function stateLine(status: VoiceStatus, canInstall: boolean): ReactElement {
   if (status.state === "ready")
     return (
       <>
@@ -120,12 +117,8 @@ function stateLine(status: VoiceStatus, scriptFallback: boolean): ReactElement {
       </>
     );
   if (status.state === "engine_unavailable") return <>{WORDS.engine}</>;
-  if (status.state === "setup_needed" && !scriptFallback) return <>{WORDS.setupInstall}</>;
-  return (
-    <>
-      {status.state === "setup_needed" ? WORDS.setup : WORDS.backend} <code>{SETUP}</code>
-    </>
-  );
+  const missing = status.state === "setup_needed" ? WORDS.setup : WORDS.backend;
+  return <>{canInstall ? `${missing} ${WORDS.installHint}` : missing}</>;
 }
 
 function languageName(code: string): string {
@@ -339,6 +332,8 @@ export function DictationSettingsPanel({
   const installableRows =
     setup === null ? [] : setup.models.filter((row) => row.state !== "installed");
 
+  const canInstall =
+    !!api.setup && !setupReadError && installableRows.some((row) => row.state === "not_installed");
   return (
     <div className="settings-row" data-setting-key="voice.status">
       <div className="settings-row-label">
@@ -349,7 +344,7 @@ export function DictationSettingsPanel({
           error && <p className="settings-error">{WORDS.unread}</p>
         ) : (
           <>
-            <p>{stateLine(status, api.setup === undefined || setupReadError)}</p>
+            <p>{stateLine(status, canInstall)}</p>
             {setupReadError && (
               <p className="settings-error">
                 {WORDS.setupUnread}{" "}
@@ -376,11 +371,7 @@ export function DictationSettingsPanel({
                 </button>
               </p>
             )}
-            {status.backend !== "cpu" && status.cpu_model === null && (
-              <p>
-                {WORDS.cpuModel} <code>{CPU_SETUP}</code>
-              </p>
-            )}
+            {status.backend !== "cpu" && status.cpu_model === null && <p>{WORDS.cpuModel}</p>}
             {status.slow_on_cpu && <p>{WORDS.slow}</p>}
             <p>
               {status.language_unavailable

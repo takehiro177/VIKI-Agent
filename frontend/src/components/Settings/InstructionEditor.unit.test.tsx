@@ -789,3 +789,18 @@ test("only the editor calls saveInstruction, in source outside the tests", () =>
     "state/vaultApi.ts": 2,
   });
 });
+
+test("an arriving starter update leaves an unsaved draft intact until reopened", () => {
+  const props = proposalProps();
+  const proposal = { text: "# Proposed", sha256: SHA_READ };
+  const { rerender } = render(<InstructionEditor {...props} proposal={null} />);
+  type("# Unsaved draft");
+  rerender(<InstructionEditor {...props} proposal={proposal} />);
+  expect(textarea().value).toBe("# Unsaved draft");
+  expect(alertText()).toContain("Save or discard your changes");
+  type("# A\nB\nC");
+  rerender(<InstructionEditor {...props} proposal={proposal} />);
+  expect(textarea().value).toBe("# A\nB\nC");
+  rerender(<InstructionEditor {...props} proposal={{ ...proposal }} />);
+  expect(textarea().value).toBe("# Proposed");
+});

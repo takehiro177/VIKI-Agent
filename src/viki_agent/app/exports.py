@@ -360,6 +360,7 @@ class ExportService:
                             "Exports cannot be written inside a vault, the app data folder, "
                             "~/.claude or ~/.codex.",
                         )
+                    stage = resolved / f".{name}.{uuid.uuid4().hex[:16]}.part"
                     opener: Callable[[str, int], int] | None = None
                     if sys.platform == "win32":
                         # Deny rename/reparse replacement of every ancestor through close.
@@ -377,15 +378,40 @@ class ExportService:
                         def open_relative(_path: str, flags: int) -> int:
                             if root_key(osfs.final_path(directory)) != root_key(resolved):
                                 raise OSError("export destination changed")
-                            return os.open(name, flags | os.O_NOFOLLOW, dir_fd=directory)
+                            return os.open(
+                                stage.name, flags | os.O_NOFOLLOW, 0o600, dir_fd=directory
+                            )
 
                         opener = open_relative
-                    with open(target, "xb", opener=opener) as handle:
-                        if sys.platform != "win32" and root_key(
-                            osfs.final_path(directory)
-                        ) != root_key(resolved):
-                            raise OSError("export destination changed")
-                        handle.write(data)
+                    # Only a complete, closed file can become visible under the requested name.
+                    # Never replace a previous export, including one created during the write.
+                    staged = False
+                    try:
+                        with open(stage, "xb", opener=opener) as handle:
+                            staged = True
+                            if handle.write(data) != len(data):
+                                raise OSError("incomplete export")
+                            handle.flush()
+                        if sys.platform == "win32":
+                            os.rename(stage, target)
+                            staged = False
+                        else:
+                            if root_key(osfs.final_path(directory)) != root_key(resolved):
+                                raise OSError("export destination changed")
+                            os.link(
+                                stage.name,
+                                name,
+                                src_dir_fd=directory,
+                                dst_dir_fd=directory,
+                                follow_symlinks=False,
+                            )
+                    finally:
+                        if staged:
+                            with contextlib.suppress(FileNotFoundError):
+                                if sys.platform == "win32":
+                                    stage.unlink()
+                                else:
+                                    os.unlink(stage.name, dir_fd=directory)
             except FileExistsError:
                 raise ExportError("exists", "A file already exists at that path.") from None
             except OSError, VaultError:

@@ -413,3 +413,44 @@ test("Work home saves a native folder selection and resets to the inherited fold
   fireEvent.click(screen.getByRole("button", { name: "Reset" }));
   expect(onChange).toHaveBeenLastCalledWith("code.work_home", null);
 });
+
+test.each(["Enter", "blur"])(
+  "Work home keeps a typed draft until %s while the picker is unavailable",
+  (save) => {
+    const onChange = vi.fn();
+    const pick = vi.fn();
+    function form(available: boolean) {
+      return (
+        <FolderPickerContext.Provider
+          value={{ status: { available, multiple: false, reason: null }, pick }}
+        >
+          <SettingRow
+            settingKey="code.work_home"
+            spec={DOCUMENT.keys["identity.display_name"] as KeySpec}
+            value=""
+            source="setting"
+            readOnlyNoticeId={null}
+            status={null}
+            error={null}
+            onChange={onChange}
+          />
+        </FolderPickerContext.Provider>
+      );
+    }
+    const { rerender } = render(form(false));
+    const input = screen.getByLabelText("Work home") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "D" } });
+    expect(input.value).toBe("D");
+    expect(onChange).not.toHaveBeenCalled();
+    // The async picker status can arrive while the owner is still typing.
+    rerender(form(true));
+    expect(screen.getByLabelText("Work home")).toBe(input);
+    fireEvent.change(input, { target: { value: "D:/work" } });
+    expect(onChange).not.toHaveBeenCalled();
+    if (save === "Enter") fireEvent.keyDown(input, { key: "Enter" });
+    else fireEvent.blur(input);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("code.work_home", "D:/work");
+    expect(pick).not.toHaveBeenCalled();
+  },
+);

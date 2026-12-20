@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import {
@@ -10,6 +11,7 @@ import {
 } from "../../clients/conversations/inventoryApi";
 import type { McpServersApi } from "../../clients/conversations/mcpServersApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import { useBotRows } from "../Bots/useBotRows";
 import { type BotMcpLive, type BotMcpOffStore, BotMcpServers } from "./BotMcpServers";
 
 const BOT = "00000000-0000-4000-8000-000000000001";
@@ -125,7 +127,14 @@ function store(overrides: Partial<BotMcpOffStore> = {}) {
   };
 }
 
-type Props = Parameters<typeof BotMcpServers>[0];
+type Props = Omit<Parameters<typeof BotMcpServers>[0], "team" | "refresh">;
+
+function WithRoster(props: Props) {
+  const [reload, setReload] = useState(0);
+  const team = useBotRows(props.bots, `${props.profileId}:${props.workspaceId}:${reload}`, "clear");
+  return <BotMcpServers {...props} team={team} refresh={() => setReload((n) => n + 1)} />;
+}
+
 function props(overrides: Partial<Props> = {}): Props {
   return {
     bots: fakeBots(),
@@ -142,13 +151,13 @@ function props(overrides: Partial<Props> = {}): Props {
 
 async function show(overrides: Partial<Props> = {}) {
   const all = props(overrides);
-  const view = render(<BotMcpServers {...all} />);
+  const view = render(<WithRoster {...all} />);
   await settle();
   return {
     ...view,
     all,
     again: async (next: Partial<Props>) => {
-      view.rerender(<BotMcpServers {...all} {...next} />);
+      view.rerender(<WithRoster {...all} {...next} />);
       await settle();
     },
   };
@@ -695,7 +704,7 @@ describe("BotMcpServers reading", () => {
   it("reads again without reconnect when no client is given", async () => {
     const inventoryApi = fakeInventory([server("c-fail", "failed")]);
     const { mcpServersApi: _client, ...rest } = props({ inventoryApi });
-    render(<BotMcpServers {...rest} />);
+    render(<WithRoster {...rest} />);
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await settle();

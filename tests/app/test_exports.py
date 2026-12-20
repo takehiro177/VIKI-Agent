@@ -739,7 +739,7 @@ def test_concurrent_writes_keep_one_command_receipt(
     @contextmanager
     def paused_open(path, mode="r", *args, **kwargs):
         with builtins.open(path, mode, *args, **kwargs) as handle:
-            if mode == "xb" and Path(path).name == "settings.json":
+            if mode == "xb" and Path(path).match(".settings.json.*.part"):
                 entered.set()
                 assert release.wait(HANG_GUARD_S)
             yield handle
@@ -764,7 +764,7 @@ def test_concurrent_writes_keep_one_command_receipt(
         try:
             assert entered.wait(HANG_GUARD_S)
             two = workers.submit(write_second)
-            assert started.wait(0.05)
+            assert started.wait(HANG_GUARD_S)
             assert not finished.wait(0.05)
         finally:
             release.set()
@@ -817,3 +817,34 @@ def test_export_does_not_follow_a_destination_replaced_during_create(
     except ExportError as refused:
         assert refused.code == "unavailable"
     assert not list(denied.rglob("settings.json"))
+
+
+@pytest.mark.parametrize("kind", ["settings", "diagnostics"])
+def test_failed_export_leaves_no_partial_file_and_the_same_preview_can_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    svc = service(tmp_path)
+    folder = tmp_path / "output"
+    folder.mkdir()
+    preview = svc.preview(kind, None)
+    original = builtins.open
+
+    @contextmanager
+    def interrupted(path, mode="r", *args, **kwargs):
+        with original(path, mode, *args, **kwargs) as stream:
+
+            def fail(data):
+                stream.write(data[:3])
+                raise OSError("interrupted")
+
+            yield SimpleNamespace(write=fail)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exports, "open", interrupted, raising=False)
+        with pytest.raises(ExportError) as error:
+            write(svc, preview.preview_id, str(folder))
+        assert error.value.code == "unavailable"
+    assert not list(folder.iterdir())
+    result = write(svc, preview.preview_id, str(folder))
+    assert Path(result.path).read_bytes() == content_text(preview).encode()
+    assert list(folder.iterdir()) == [Path(result.path)]

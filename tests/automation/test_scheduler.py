@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.automation.card_approvals import approve_cards
 from tests.automation.test_brief import service as vault_service
 from tests.automation.test_routines import WORKSPACE_ID, _daily_schedule, _document_raw, _ident
 from viki_agent.app.settings import SettingsService
@@ -2289,6 +2290,33 @@ class FakeKanban:
 CARDS = ("kanban/a.md", "kanban/b.md", "kanban/c.md")
 
 
+@pytest.mark.parametrize("approved", [False, True])
+async def test_a_slot_ignores_new_cards_until_the_owner_starts_them(
+    store: SessionStore, approved: bool
+) -> None:
+    kanban = FakeKanban(CARDS)
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
+    routine_id = _create_gated(scheduler, ["09:00"])
+    _enable(scheduler, routine_id)
+    with store._connection(write=True) as connection:
+        # A row for a different vault cannot approve this vault's first card.
+        connection.execute(
+            "INSERT INTO card_approvals VALUES (?,?,?)",
+            (_ident(), card_key(WORKSPACE_ID, CARDS[0]), stamp(NINE)),
+        )
+        if approved:
+            connection.execute(
+                "INSERT INTO card_approvals VALUES (?,?,?)",
+                (WORKSPACE_ID, card_key(WORKSPACE_ID, CARDS[1]), stamp(NINE)),
+            )
+    _move(clock, NINE + timedelta(seconds=1))
+    await _pass(scheduler)
+    assert [attempt.card for attempt in runner.started] == ([CARDS[1]] if approved else [])
+    if not approved:
+        assert _occurrences(store, routine_id) == [(stamp(NINE), "skipped", "no_card", 1)]
+
+
 async def test_a_due_slot_without_a_card_is_skipped_no_card_and_starts_nothing(
     store: SessionStore,
 ) -> None:
@@ -2309,6 +2337,7 @@ async def test_a_due_slot_without_a_card_is_skipped_no_card_and_starts_nothing(
 async def test_a_waiting_or_undecided_kanban_claims_the_slot(
     store: SessionStore, answer: tuple[str, ...] | None
 ) -> None:
+    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban(answer)
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
@@ -2348,6 +2377,7 @@ async def test_an_ungated_routine_and_missed_or_paused_slots_read_no_kanban(
 
 
 async def test_overlap_and_busy_outrank_no_card(store: SessionStore) -> None:
+    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban(CARDS[:1])
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
@@ -2392,6 +2422,7 @@ def _hashes(store: SessionStore, routine_id: str) -> list[str | None]:
 async def test_a_card_slot_starts_one_run_per_waiting_card(store: SessionStore) -> None:
     """Five places (the default) and three waiting cards: three runs claimed in the slot's one
     transaction, a millisecond apart, each bound to its card by key, and all started."""
+    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban(CARDS)
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, settings=_settings(store), waiting_cards=kanban)
@@ -2422,6 +2453,7 @@ async def test_a_card_slot_binds_only_the_nameable_ref_among_waiting_cards(
 ) -> None:
     # The unnameable ref sorts first, so a places cap of 1 (the default without settings) would
     # take it alone if the filter did not first drop it.
+    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban((UNNAMEABLE, CARDS[0]))
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, waiting_cards=kanban)
@@ -2454,6 +2486,7 @@ async def test_a_slot_with_only_an_unnameable_card_runs_one_unbound_run(
 async def test_a_card_slot_claims_no_more_runs_than_the_bots_max_tasks(
     store: SessionStore,
 ) -> None:
+    approve_cards(store, WORKSPACE_ID, CARDS)
     settings = _settings(store)
     _max_tasks(settings, 2)
     clock = FakeClock(NINE - timedelta(hours=1))
@@ -2472,6 +2505,7 @@ async def test_a_card_slot_claims_no_more_runs_than_the_bots_max_tasks(
 async def test_a_card_an_open_run_holds_is_skipped_and_held_cards_alone_are_overlap(
     store: SessionStore,
 ) -> None:
+    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban(CARDS[:1])
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, settings=_settings(store), waiting_cards=kanban)
@@ -2501,6 +2535,7 @@ async def test_a_card_an_open_run_holds_is_skipped_and_held_cards_alone_are_over
 async def test_an_unread_kanban_runs_one_unbound_run_and_then_overlaps_while_it_is_open(
     store: SessionStore, later: tuple[str, ...] | None
 ) -> None:
+    approve_cards(store, WORKSPACE_ID, CARDS)
     kanban = FakeKanban(None)
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(store, clock, settings=_settings(store), waiting_cards=kanban)
@@ -2522,6 +2557,7 @@ async def test_an_unread_kanban_runs_one_unbound_run_and_then_overlaps_while_it_
 async def test_a_card_slot_is_busy_while_the_apps_runs_fill_every_slot(
     store: SessionStore,
 ) -> None:
+    approve_cards(store, WORKSPACE_ID, CARDS)
     clock = FakeClock(NINE - timedelta(hours=1))
     scheduler, runner = _scheduler(
         store, clock, settings=_settings(store), waiting_cards=FakeKanban(CARDS)
@@ -2808,3 +2844,70 @@ async def test_over_a_real_listing_a_note_changed_while_the_last_run_went_on_cou
     await _pass(scheduler)
     reason = "no_change" if state == "skipped" else ""
     assert _occurrences(store, routine_id)[-1] == (stamp(TEN), state, reason, 1)
+
+
+async def test_a_corrected_clock_decides_the_current_slot_once(store: SessionStore) -> None:
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock)
+    routine_id = _create(scheduler, ["09:00"])
+    _enable(scheduler, routine_id)
+    await _pass(scheduler)
+    _move(clock, NINE + timedelta(days=30, seconds=1))
+    await _pass(scheduler)
+    assert runner.store.finish(runner.started[0].attempt_id, "succeeded", "", stamp(clock.wall()))
+    _move(clock, NINE + timedelta(days=1, seconds=1))
+    await _pass(scheduler)
+    await _pass(scheduler)
+    real_slot = stamp(NINE + timedelta(days=1))
+    assert [row[1] for row in _occurrences(store, routine_id) if row[0] == real_slot] == ["claimed"]
+
+
+async def test_a_clock_corrected_before_the_slot_still_records_the_next_miss(
+    store: SessionStore,
+) -> None:
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock)
+    routine_id = _create(scheduler, ["09:00"])
+    _enable(scheduler, routine_id)
+    _move(clock, NINE + timedelta(days=30, seconds=1))
+    await _pass(scheduler)
+    assert runner.store.finish(runner.started[0].attempt_id, "succeeded", "", stamp(clock.wall()))
+    due = NINE + timedelta(days=1)
+    _move(clock, due - timedelta(seconds=59))
+    assert await _pass(scheduler) == due
+    _move(clock, due + timedelta(minutes=6, seconds=1))
+    await _pass(scheduler)
+    assert (stamp(due), "skipped", "missed", 1) in _occurrences(store, routine_id)
+    assert len(runner.started) == 1
+
+
+async def test_a_clock_correction_never_restarts_a_pruned_completion(store: SessionStore) -> None:
+    clock = FakeClock(NINE - timedelta(hours=1))
+    scheduler, runner = _scheduler(store, clock)
+    routine_id = _create(scheduler, ["09:00"])
+    _enable(scheduler, routine_id)
+    _move(clock, NINE + timedelta(seconds=1))
+    await _pass(scheduler)
+    assert runner.store.finish(runner.started[0].attempt_id, "succeeded", "", stamp(clock.wall()))
+    with store._connection(write=True) as connection:
+        for day in range(1, MAX_OCCURRENCES + 1):
+            slot = stamp(NINE + timedelta(days=day))
+            runner.store.insert_skip(
+                connection,
+                routine_id=routine_id,
+                scheduled_for=slot,
+                revision=1,
+                reason="missed",
+                now=slot,
+            )
+        connection.execute(
+            "UPDATE routines SET last_slot=? WHERE routine_id=?",
+            (stamp(NINE + timedelta(days=MAX_OCCURRENCES)), routine_id),
+        )
+        runner.store.prune(connection, routine_id)
+    assert all(row[0] != stamp(NINE) for row in _occurrences(store, routine_id))
+    _move(clock, NINE + timedelta(seconds=2))
+    await _pass(scheduler)
+    await _pass(scheduler)
+    assert len(runner.started) == 1
+    assert all(row[0] != stamp(NINE) for row in _occurrences(store, routine_id))

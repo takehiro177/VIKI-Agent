@@ -168,6 +168,7 @@ if sys.platform == "win32":
 
     _S_OK, _S_FALSE = 0, 1
     _CANCELLED = 0x800704C7  # HRESULT_FROM_WIN32(ERROR_CANCELLED): the user closed the dialog
+    _RPC_E_CHANGED_MODE = 0x80010106
     _COINIT_APARTMENTTHREADED = 0x2
     _COINIT_DISABLE_OLE1DDE = 0x4
     _CLSCTX_INPROC_SERVER = 0x1
@@ -239,10 +240,11 @@ if sys.platform == "win32":
 
     @contextmanager
     def _apartment() -> Iterator[None]:
-        """The calling thread in a single-threaded apartment, as the dialog needs, until the
-        block ends. A thread already in the multithreaded one (RPC_E_CHANGED_MODE), or any
-        other refusal, raises PickerError "failed" and keeps its COM state as it was."""
+        """Use the calling thread's COM apartment, balancing only our own initialization."""
         hr = _CoInitializeEx(None, _COINIT_APARTMENTTHREADED | _COINIT_DISABLE_OLE1DDE)
+        if hr & 0xFFFFFFFF == _RPC_E_CHANGED_MODE:
+            yield
+            return
         if hr not in (_S_OK, _S_FALSE):
             raise PickerError("failed")
         try:

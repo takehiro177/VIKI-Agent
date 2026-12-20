@@ -28,7 +28,15 @@
  */
 import type { BotCardRun, BotRow } from "../../clients/messaging/botsApi";
 import { checkPassed } from "./cardChecks";
-import { type CardRead, cardWaits, handOffSeat, handoffKeyText, waitsLine } from "./kanbanBody";
+import {
+  type CardRead,
+  cardsByName,
+  cardWaits,
+  handOffSeat,
+  handoffKeyText,
+  nameOf,
+  waitsLine,
+} from "./kanbanBody";
 import {
   cardRuns,
   type KanbanCard,
@@ -96,7 +104,7 @@ export async function keyedSession(vaultId: string, ref: string, key: string): P
 export interface WaitContext {
   workspaceId: string;
   bots: readonly BotRow[];
-  cards: ReadonlyMap<string, KanbanCard>;
+  cards: ReadonlyMap<string, KanbanCard | null>;
   archive: ReadonlyMap<string, ArchivedCard>;
   bodies: ReadonlyMap<string, CardRead>;
   hashes: ReadonlyMap<string, string>;
@@ -109,10 +117,7 @@ export interface WaitState {
   card: string | null;
 }
 
-/** A card's name: its file name without the folder and `.md`. */
-export function nameOf(ref: string): string {
-  return ref.slice(ref.lastIndexOf("/") + 1).replace(/\.md$/, "");
-}
+export { nameOf };
 
 export function waitContext(
   input: Pick<
@@ -120,8 +125,7 @@ export function waitContext(
     "workspaceId" | "bots" | "lanes" | "listing" | "bodies" | "archive" | "hashes"
   >,
 ): WaitContext {
-  const cards = new Map<string, KanbanCard>();
-  for (const lane of input.lanes) for (const card of lane.cards) cards.set(nameOf(card.ref), card);
+  const cards = cardsByName(input.lanes.flatMap((lane) => lane.cards));
   return {
     workspaceId: input.workspaceId,
     bots: input.bots,
@@ -143,6 +147,7 @@ function reviewPassed(card: KanbanCard, ctx: WaitContext): boolean {
 
 function nameState(name: string, ctx: WaitContext): WaitState["state"] {
   const card = ctx.cards.get(name);
+  if (card === null) return "waiting";
   if (card) {
     if (card.status === "done") return "met";
     if (card.status === "cancelled") return "dead";
@@ -213,6 +218,7 @@ export interface StartActionsInput {
   /** Whether this vault is switched to Bots work on their own: a plain card (no project tag) starts
    * only then. */
   autoVault?: boolean | undefined;
+  awaitingStart?: ReadonlySet<string> | undefined;
   /** Attempt ids to pass over before the cap is applied (starts this window has seen refused or
    * fail, and attempts that answered busy on this read), so they do not hold one of its slots. */
   skip?: ReadonlySet<string> | undefined;
@@ -281,7 +287,7 @@ export function startActions(input: StartActionsInput): StartAction[] {
     const target = startTarget(card, bots, workspaceId);
     if (target?.kind !== "start") continue;
     if (card.project === undefined) {
-      if (autoVault !== true) continue;
+      if (autoVault !== true || input.awaitingStart?.has(card.ref)) continue;
     } else {
       const project = projects.get(card.project);
       if (project === undefined || !autoIds.has(project)) continue;
