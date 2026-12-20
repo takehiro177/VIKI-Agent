@@ -325,12 +325,12 @@ def test_only_approved_cards_use_the_available_places(
     newer = _seat_card(approved, "todo", -10)
     if later_seat:
         newer = replace(newer, tags=("owner/writing",))
-    board = kanban.KanbanRead((_seat_card(older, "todo", -15), newer), (), True)
-    facts = rig.host.facts(WORKSPACE_ID, seats.cards_since(board), DAY, (older, approved))
+    listing = kanban.KanbanRead((_seat_card(older, "todo", -15), newer), (), True)
+    facts = rig.host.facts(WORKSPACE_ID, seats.cards_since(listing), DAY, (older, approved))
     assert facts.approved_refs == {approved}
     settings = replace(TEAM_HANDOFFS, limit_team=daily)
     plan = seats.plan(
-        board,
+        listing,
         replace(facts, places=places),
         (),
         settings,
@@ -341,7 +341,7 @@ def test_only_approved_cards_use_the_available_places(
     assert [(start.routine_id, start.refs) for start in plan.starts] == [(eligible, (approved,))]
     assert plan.holds == ()
     ask = seats.plan(
-        board,
+        listing,
         facts,
         (),
         replace(settings, grant_team="ask"),

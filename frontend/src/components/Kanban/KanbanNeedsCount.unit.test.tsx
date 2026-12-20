@@ -97,7 +97,7 @@ function fixtureApi() {
 }
 
 describe("KanbanNeedsCount", () => {
-  it("keeps the badge and board in agreement when a working card ages by a day", async () => {
+  it("keeps the badge and Kanban view in agreement when a working card ages by a day", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const start = MODIFIED_S * 1000;
