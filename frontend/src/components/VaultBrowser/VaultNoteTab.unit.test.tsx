@@ -4,7 +4,11 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, test, vi } from "vitest";
 import { VaultNoteTab } from "./VaultNoteTab";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const W = "00000000-0000-4000-8000-000000000001";
 const SHA = "a".repeat(64);
@@ -157,4 +161,173 @@ test("leaving the tab aborts its read", async () => {
   expect(signal?.aborted).toBe(false);
   cleanup();
   expect(signal?.aborted).toBe(true);
+});
+
+const ref = "ideas/plan.md";
+const props = { workspaceId: W, ref, onOpenUrl: vi.fn(), onOpenNote: vi.fn(), onEdit: vi.fn() };
+const large = () => new Error("note_too_large");
+const tail = (text: string, version = "v1") => ({
+  text,
+  size: 3_000_000,
+  start: 2_000_000,
+  end: 3_000_000,
+  reason: null,
+  version,
+});
+
+test("returning to the visible tab refreshes a note saved elsewhere", async () => {
+  const note = vi
+    .fn()
+    .mockResolvedValueOnce(answer(ref, "Old words."))
+    .mockResolvedValue(answer(ref, "New words."));
+  const api = { note };
+  const view = render(<VaultNoteTab {...props} api={api} />);
+  await settled();
+  expect(screen.getByText("Old words.")).toBeTruthy();
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  view.rerender(<VaultNoteTab {...props} api={api} />);
+  await settled();
+  expect(screen.queryByText("Old words.")).toBeNull();
+  expect(screen.getByText("New words.")).toBeTruthy();
+  expect(note).toHaveBeenCalledTimes(2);
+});
+
+test("the open tab checks versions without reading idle content or polling hidden notes", async () => {
+  vi.useFakeTimers();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const note = vi
+    .fn()
+    .mockResolvedValueOnce({ ...answer(ref, "Original."), version: "v1" })
+    .mockRejectedValueOnce(large())
+    .mockResolvedValue({ ...answer(ref, "Small again."), version: "v3" });
+  const noteVersion = vi.fn().mockResolvedValue("v1");
+  const notePage = vi.fn().mockResolvedValue(tail("Large now.", "v2"));
+  render(<VaultNoteTab {...props} api={{ note, noteVersion, notePage }} />);
+  await settled();
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(noteVersion).toHaveBeenCalledWith(W, ref, expect.any(AbortSignal));
+  expect(note).toHaveBeenCalledOnce();
+  visibility.mockReturnValue("hidden");
+  noteVersion.mockClear().mockResolvedValue("v2");
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(noteVersion).not.toHaveBeenCalled();
+  visibility.mockReturnValue("visible");
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  await settled();
+  expect(screen.getByText("Large now.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(notePage).toHaveBeenCalledOnce();
+  noteVersion.mockResolvedValue("v3");
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(screen.queryByText("Large now.")).toBeNull();
+  expect(screen.getByText("Small again.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+  expect(note).toHaveBeenCalledTimes(3);
+});
+
+test("an oversized preview pages as literal text and keeps the tab on navigation", async () => {
+  const note = vi.fn().mockRejectedValue(large());
+  const notePage = vi
+    .fn()
+    .mockResolvedValueOnce(tail("[[link]] <b>literal</b>"))
+    .mockResolvedValueOnce({ ...tail("Older words."), start: 1_000_000, end: 2_000_000 });
+  const keep = vi.fn();
+  render(<VaultNoteTab {...props} api={{ note, notePage }} onKeep={keep} />);
+  await settled();
+  expect(notePage).toHaveBeenCalledWith(W, ref, undefined, expect.any(AbortSignal));
+  expect(screen.getByText("[[link]] <b>literal</b>", { selector: "pre" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Quote" })).toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Older" })));
+  expect(keep).toHaveBeenCalledOnce();
+  expect(notePage).toHaveBeenLastCalledWith(W, ref, 2_000_000, expect.any(AbortSignal));
+  expect(screen.getByText("Older words.")).toBeTruthy();
+});
+
+test("a changed stamp on Older restarts from the newest page, even for the same size", async () => {
+  const note = vi.fn().mockRejectedValue(large());
+  const notePage = vi
+    .fn()
+    .mockResolvedValueOnce(tail("Old tail."))
+    .mockResolvedValueOnce({ ...tail("Wrong offset.", "v2"), start: 1_000_000, end: 2_000_000 })
+    .mockResolvedValueOnce(tail("New tail.", "v2"));
+  render(<VaultNoteTab {...props} api={{ note, notePage }} />);
+  await settled();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Older" })));
+  await settled();
+  expect(screen.getByText("New tail.")).toBeTruthy();
+  expect(screen.queryByText("Wrong offset.")).toBeNull();
+  expect(notePage).toHaveBeenLastCalledWith(W, ref, undefined, expect.any(AbortSignal));
+  expect((screen.getByRole("button", { name: "Newer" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("switching workspaces cancels a pending page even when the note ref stays the same", async () => {
+  const note = vi
+    .fn()
+    .mockRejectedValueOnce(large())
+    .mockResolvedValueOnce(answer(ref, "Another workspace."));
+  const pending = Promise.withResolvers<ReturnType<typeof tail>>();
+  const notePage = vi.fn().mockReturnValue(pending.promise);
+  const api = { note, notePage };
+  const view = render(<VaultNoteTab {...props} api={api} />);
+  await settled();
+  const signal = notePage.mock.calls[0]?.[3];
+  view.rerender(<VaultNoteTab {...props} api={api} workspaceId="other" />);
+  await settled();
+  expect(signal.aborted).toBe(true);
+  await act(async () => pending.resolve(tail("Old tab.")));
+  expect(screen.getByText("Another workspace.")).toBeTruthy();
+  expect(screen.queryByText("Old tab.")).toBeNull();
+});
+
+test("a busy or unreadable note cannot fall through to paging", async () => {
+  const notePage = vi.fn();
+  const note = vi.fn().mockRejectedValue(new Error("target_busy"));
+  render(<VaultNoteTab {...props} api={{ note, notePage }} />);
+  await settled();
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(notePage).not.toHaveBeenCalled();
+});
+
+test("a busy version check keeps the text, and a denied re-open clears it", async () => {
+  const note = vi
+    .fn()
+    .mockResolvedValueOnce({ ...answer(ref, "Visible."), version: "v1" })
+    .mockRejectedValueOnce(new Error("forbidden"));
+  const noteVersion = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("overloaded"))
+    .mockRejectedValueOnce(new Error("forbidden"));
+  render(<VaultNoteTab {...props} api={{ note, noteVersion }} />);
+  await settled();
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(screen.getByText("Visible.")).toBeTruthy();
+  expect(note).toHaveBeenCalledOnce();
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(screen.queryByText("Visible.")).toBeNull();
+  expect(screen.getByRole("alert")).toBeTruthy();
+});
+
+test("a slow stamp answer cannot refresh a different tab or run a second check", async () => {
+  vi.useFakeTimers();
+  const pending = Promise.withResolvers<string>();
+  const noteVersion = vi.fn().mockReturnValue(pending.promise);
+  const note = vi
+    .fn()
+    .mockResolvedValueOnce({ ...answer(ref, "First."), version: "v1" })
+    .mockResolvedValueOnce({ ...answer("other.md", "Second."), version: "v2" });
+  const api = { note, noteVersion };
+  const view = render(<VaultNoteTab {...props} api={api} />);
+  await settled();
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(noteVersion).toHaveBeenCalledOnce();
+  view.rerender(<VaultNoteTab {...props} api={api} ref="other.md" />);
+  expect(noteVersion.mock.calls[0]?.[2].aborted).toBe(true);
+  await act(async () => pending.resolve("v3"));
+  expect(note).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Second.")).toBeTruthy();
 });

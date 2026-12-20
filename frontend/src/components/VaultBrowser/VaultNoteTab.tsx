@@ -1,19 +1,25 @@
 /**
- * A vault note drawn as a file tab: its title and its body, read once when the tab mounts. It is a
- * reader, not an editor: Edit hands the note to the Vault view, where saving, its conflict and its
- * recovery handling live (`VaultBrowser`).
+ * A vault note drawn as a file tab. Edit hands a whole note to the Vault view, where saving,
+ * conflicts and recovery live. An oversized note opens as read-only pages.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { VaultReadApi } from "../../state/vaultApi";
 import { MAX_MARKDOWN_BYTES, Markdown } from "../Conversation/Markdown";
 import { Loading } from "../Loading/Loading";
 import { readerBody } from "./readerBody";
-import { displayTitle, type Note, noteResult } from "./VaultBrowser";
+import {
+  canPageNote,
+  displayTitle,
+  type Note,
+  noteResult,
+  PagedNote,
+  useNoteRefresh,
+} from "./VaultBrowser";
 import { linkWikilinks } from "./wikilinks";
 import "./VaultBrowser.css";
 
 export interface VaultNoteTabProps {
-  api: Pick<VaultReadApi, "note">;
+  api: Pick<VaultReadApi, "note" | "notePage" | "noteVersion">;
   workspaceId: string;
   ref: string;
   onOpenUrl: (url: string) => void;
@@ -24,9 +30,24 @@ export interface VaultNoteTabProps {
   onKeep?: () => void;
 }
 
-type Read = { phase: "loading" } | { phase: "error" } | { phase: "ready"; note: Note };
+type Read =
+  | { phase: "loading" }
+  | { phase: "error" }
+  | { phase: "large" }
+  | { phase: "ready"; note: Note };
 
-export function VaultNoteTab({
+export function VaultNoteTab(props: VaultNoteTabProps) {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <NoteTab
+      key={JSON.stringify([props.workspaceId, props.ref, attempt])}
+      {...props}
+      refresh={() => setAttempt((n) => n + 1)}
+    />
+  );
+}
+
+function NoteTab({
   api,
   workspaceId,
   ref,
@@ -34,10 +55,9 @@ export function VaultNoteTab({
   onOpenNote,
   onEdit,
   onKeep,
-}: VaultNoteTabProps) {
+  refresh,
+}: VaultNoteTabProps & { refresh: () => void }) {
   const [read, setRead] = useState<Read>({ phase: "loading" });
-  const [attempt, setAttempt] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is Retry's only way to read again.
   useEffect(() => {
     const controller = new AbortController();
     setRead({ phase: "loading" });
@@ -50,14 +70,16 @@ export function VaultNoteTab({
           setRead({ phase: "error" });
         }
       },
-      () => {
-        if (!controller.signal.aborted) setRead({ phase: "error" });
+      (error: unknown) => {
+        if (!controller.signal.aborted)
+          setRead({ phase: canPageNote(api, ref, error) ? "large" : "error" });
       },
     );
     return () => controller.abort();
-  }, [api, workspaceId, ref, attempt]);
+  }, [api, workspaceId, ref]);
 
   const note = read.phase === "ready" ? read.note : null;
+  useNoteRefresh(api, workspaceId, note ? ref : null, note?.version, refresh);
   const title = note ? (note.displayMetadata?.display_title ?? displayTitle(note)) : ref;
   // As the Vault view's reader builds it: the body's own first line drops when it repeats the
   // title above it, and a wikilink is a button only where the server resolved it.
@@ -100,9 +122,11 @@ export function VaultNoteTab({
               </button>
             </>
           )}
-          <button type="button" className="btn txt sm" onClick={() => onEdit(ref)}>
-            Edit
-          </button>
+          {read.phase !== "large" && (
+            <button type="button" className="btn txt sm" onClick={() => onEdit(ref)}>
+              Edit
+            </button>
+          )}
         </div>
       </header>
       <div className="code-preview-content">
@@ -110,10 +134,19 @@ export function VaultNoteTab({
         {read.phase === "error" && (
           <>
             <p role="alert">This note could not be read.</p>
-            <button type="button" className="btn txt sm" onClick={() => setAttempt((n) => n + 1)}>
+            <button type="button" className="btn txt sm" onClick={refresh}>
               Retry
             </button>
           </>
+        )}
+        {read.phase === "large" && (
+          <PagedNote
+            api={api}
+            workspaceId={workspaceId}
+            noteRef={ref}
+            onChange={refresh}
+            {...(onKeep ? { onKeep } : {})}
+          />
         )}
         {note && (
           <div className="vault-note-content">

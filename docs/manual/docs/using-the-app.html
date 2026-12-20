@@ -853,6 +853,9 @@ cards keep their order until you select <strong>Show latest</strong>.</p>
 <p><strong>Bookmarks</strong> shows the five newest saved exact paths. A moved or renamed note can appear missing,
 and the bookmark does not follow it. <strong>Related</strong> shows resolved or ambiguous links and backlinks
 with exact paths; missing links remain text and are not matched to another note.</p>
+<p>Open a note over 2 MiB in the Vault view or a file tab to
+<a href="#read-large-files-and-notes">read it in pages</a>. An open note tab checks for
+changes while it is visible and when you return to the window.</p>
 <h3 id="edit-notes">Edit notes</h3>
 <p>In an ordinary vault that VIKI Agent created and finished setting up, you can create,
 edit, save, rename, move, archive and delete notes.
@@ -1680,6 +1683,19 @@ preview open.</div></li>
 <p>Browsing does not change the active vault.</p>
 <p>Python, JavaScript and TypeScript (including JSX and TSX), and JSON use syntax colors in the
 preview and editor. Other file types and large or costly previews can stay plain text.</p>
+<h3 id="read-large-files-and-notes">Read large files and notes</h3>
+<p>Open a project text file over 1 MiB or a vault note over 2 MiB to read the last part first.
+For a changed project file, select <strong>File</strong> if you see the diff. Use <strong>Older</strong> to move
+toward the beginning and <strong>Newer</strong> to return toward the end. The byte range shows your
+position in the file. Changing pages keeps a preview tab open.</p>
+<p>Each page holds up to 1 MiB of plain text. A line may continue on the next page.
+Pages are read-only. They have no editor, Markdown preview or <strong>Quote in chat</strong>.
+Use an external editor to change the file. The reader supports UTF-8 text.
+Other encodings can show replacement characters. Binary files and files identified as
+UTF-16 or UTF-32 cannot be read in pages.</p>
+<p>The reader opens the current file for each page. If someone is editing the file,
+different pages can show different versions. Choose <strong>Reload</strong> if the reader reports
+a change, or close and reopen the file to see the latest page.</p>
 <h3 id="edit-code">Edit code</h3>
 <p>Use the pencil <strong>Edit</strong> button to edit a supported text file in a trusted, ordinary project.
 If <strong>Edit</strong> is unavailable, check the file or folder&#x27;s message.</p>

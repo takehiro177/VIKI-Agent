@@ -8,7 +8,8 @@ import {
   type CodeDiff,
   type CodeFile,
 } from "../../clients/code/codeApi";
-import { dirtyRefs, dropBuffer } from "../../state/codeBuffers";
+import type { TextPage } from "../../clients/textPage";
+import { dirtyRefs, dropBuffer, getBuffer, noteSaved, putBuffer } from "../../state/codeBuffers";
 import { CodePreview, type CodePreviewProps } from "./CodePreview";
 import {
   type CodeOpenRequest,
@@ -25,7 +26,7 @@ vi.mock("./codemirror", async (importOriginal) => ({
 }));
 
 type HarnessProps = Pick<CodeSidebarProps, "api" | "folders" | "activeId"> &
-  Pick<CodePreviewProps, "onQuote" | "fontSize" | "lineWrap">;
+  Pick<CodePreviewProps, "onQuote" | "fontSize" | "lineWrap" | "onKeep">;
 
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
@@ -450,6 +451,109 @@ test.each(["binary", "too_large", "unsupported_encoding"] as const)(
     expect(props.api.save).not.toHaveBeenCalled();
   },
 );
+
+const large = file("a.ts", "", {
+  size: 2_000_000,
+  text: null,
+  reason: "too_large",
+  sha256: null,
+  encoding: null,
+  newline: null,
+});
+const tail: TextPage = {
+  size: large.size,
+  start: 951_424,
+  end: large.size,
+  text: "last page",
+  reason: null,
+};
+
+test("paging a large file keeps the tab and leaves the draft and save actions alone", async () => {
+  const draft = {
+    workspaceId: A,
+    ref: "a.ts",
+    base: { text: "first", sha256: "a".repeat(64), encoding: "utf-8", newline: "none" },
+    text: "unsaved",
+  } as const;
+  const onKeep = vi.fn();
+  const filePage = vi.fn<NonNullable<CodeApi["filePage"]>>(async (_id, _path, before) =>
+    before === undefined ? tail : { ...tail, start: 0, end: before, text: "first page" },
+  );
+  const { props } = setup({ file: vi.fn().mockResolvedValue(large), filePage }, { onKeep });
+  await openFile();
+  const viewer = within(content());
+  expect(viewer.getByText("last page")).toBeTruthy();
+  expect(filePage).toHaveBeenCalledWith(A, "a.ts", undefined, expect.any(AbortSignal));
+  expect(onKeep).not.toHaveBeenCalled();
+  act(() => putBuffer(draft));
+  expect(viewer.getByText(/Unsaved changes are kept/)).toBeTruthy();
+  expect(viewer.queryByRole("button", { name: /Edit|Save|Quote/ })).toBeNull();
+  fireEvent.click(viewer.getByRole("button", { name: "Older" }));
+  await settle();
+  expect(filePage).toHaveBeenLastCalledWith(A, "a.ts", tail.start, expect.any(AbortSignal));
+  expect(viewer.getByText("first page")).toBeTruthy();
+  expect(onKeep).toHaveBeenCalledTimes(1);
+  expect(getBuffer(A, "a.ts")).toEqual(draft);
+  expect(props.onQuote).not.toHaveBeenCalled();
+  expect(props.api.save).not.toHaveBeenCalled();
+});
+
+test("a late page cannot replace the same path in another folder", async () => {
+  const pending = deferred<TextPage>();
+  const filePage = vi.fn<NonNullable<CodeApi["filePage"]>>(async (id) =>
+    id === A ? pending.promise : tail,
+  );
+  setup({ file: vi.fn().mockResolvedValue(large), filePage });
+  await openFile();
+  selectFolder(B);
+  await openFile();
+  expect(filePage.mock.calls[0]?.[3]?.aborted).toBe(true);
+  expect(filePage).toHaveBeenLastCalledWith(B, "a.ts", undefined, expect.any(AbortSignal));
+  pending.resolve({ ...tail, text: "stale page" });
+  await settle();
+  expect(within(content()).getByText("last page")).toBeTruthy();
+  expect(screen.queryByText("stale page")).toBeNull();
+});
+
+test("a save in another pane refreshes a page only while the file is still large", async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(large)
+    .mockResolvedValueOnce(large)
+    .mockResolvedValue(file("a.ts", "small"));
+  const filePage = vi
+    .fn()
+    .mockResolvedValueOnce(tail)
+    .mockResolvedValue({ ...tail, text: "updated" });
+  setup({ file: read, filePage });
+  await openFile();
+  expect(within(content()).getByText("last page")).toBeTruthy();
+  await act(async () => noteSaved(A, "a.ts"));
+  expect(within(content()).getByText("updated")).toBeTruthy();
+  await act(async () => noteSaved(A, "a.ts"));
+  expect(fileTexts(content())).toEqual(["small"]);
+  expect(filePage).toHaveBeenCalledTimes(2);
+});
+
+test("only the File view pages a large change and a refresh can return to editable text", async () => {
+  const filePage = vi.fn().mockResolvedValue(tail);
+  const read = vi.fn().mockResolvedValueOnce(large).mockResolvedValue(file("a.ts", "small"));
+  setup({ file: read, filePage });
+  await openChange();
+  expect(within(content()).getByText("+current diff")).toBeTruthy();
+  expect(filePage).not.toHaveBeenCalled();
+  fireEvent.click(within(content()).getByRole("button", { name: "File" }));
+  await settle();
+  expect(within(content()).getByText("last page")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await settle();
+  fireEvent.click(within(content()).getByRole("button", { name: "File" }));
+  await settle();
+  expect(fileTexts(content())).toEqual(["small"]);
+  expect(within(content()).getByRole("button", { name: "Edit" })).toBeTruthy();
+  expect(within(content()).getByRole("button", { name: "Quote in chat" })).toBeTruthy();
+  expect(filePage).toHaveBeenCalledTimes(1);
+});
 
 test("trust and no-diff refusals retain the existing viewer wording", async () => {
   const { props, rerender } = setup(

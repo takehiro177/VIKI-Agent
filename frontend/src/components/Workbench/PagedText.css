@@ -1,0 +1,31 @@
+.paged-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.paged-text .code-file-actions {
+  flex: none;
+}
+
+.paged-text-body {
+  min-height: 0;
+  max-height: 80vh;
+  overflow: auto;
+}
+
+.paged-text-body pre {
+  margin: 0;
+  padding: 8px 12px;
+  font: inherit;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.code-preview[data-wrap] .paged-text-body pre,
+.workbench[data-wrap] .paged-text-body pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
