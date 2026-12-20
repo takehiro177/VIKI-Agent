@@ -507,7 +507,9 @@ test("a 101 KiB .md file is refused outright, never offered as a document", asyn
     await flush();
   });
   expect(screen.queryByRole("button", { name: "Insert into message" })).toBeNull();
-  expect(screen.getByRole("alert").textContent).toContain("big.md");
+  expect(screen.getByRole("alert").textContent).toContain(
+    '"big.md" is a text file over 100 KB. Paste the part you need into the message.',
+  );
 });
 
 test("a count overflow refuses only the extra image, by name", async () => {
@@ -796,6 +798,32 @@ test.each(["report.pdf", "plan.docx", "deck.pptx"])(
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveProperty("value", "A proposal");
     expect(api.upload).not.toHaveBeenCalled();
     expect(api.capabilities).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  [429, "overloaded", `Couldn't read "notes.pdf" right now. Wait a moment and try again.`],
+  [408, "intake_timeout", `Couldn't read "notes.pdf" right now. Wait a moment and try again.`],
+  [401, "unauthorized", `Couldn't read "notes.pdf". Open VIKI Agent again, then retry.`],
+  [413, "too_large", '"notes.pdf" is too large to read as a document.'],
+  [422, "no_text", 'Could not read "notes.pdf". Try a text export or a smaller document.'],
+] as const)(
+  "document refusal %i %s gives the next step and keeps the draft",
+  async (status, code, message) => {
+    const api: AssetsApi = {
+      upload: vi.fn(),
+      read: vi.fn(),
+      documentText: vi.fn().mockRejectedValue(new AssetsApiError(status, code)),
+    };
+    const { container } = render(<ControlledParent api={api} />);
+    const input = container.querySelector("input[type=file]") as HTMLInputElement;
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Keep me" } });
+    fireEvent.change(input, { target: { files: [new File(["file"], "notes.pdf")] } });
+    fireEvent.click(screen.getByRole("button", { name: "Insert into message" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(message);
+    expect(box).toHaveProperty("value", "Keep me");
+    expect(screen.queryByRole("button", { name: "Insert into message" })).toBeNull();
   },
 );
 

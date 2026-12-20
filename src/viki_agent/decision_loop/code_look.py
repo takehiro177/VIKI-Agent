@@ -14,8 +14,8 @@ lists), then the rest, each oldest read first. The cost: with more trusted folde
 an interval, a folder's item can close until its next read.
 
 Git keeps no time for a working-tree change, so the fact is the newest stat time of the tracked
-and unmerged changes. Untracked, deleted and submodule entries carry no time. A private
-path, a truncated or unreadable status, a path that resolves outside the folder, or any failure
+and unmerged changes. Private, untracked, deleted and submodule entries carry no time.
+A truncated or unreadable status, a path that resolves outside the folder, or any failure
 reads unknown: the folder is not answered and the failure names `code_partial`. A folder that is
 not a repository's top level is a fact, not a failure.
 
@@ -52,7 +52,7 @@ _NOT_A_REPOSITORY = ("not_repository", "not_repository_root")
 
 
 class _Unreadable(Exception):
-    """A status that cannot give every change's time: truncated, not ready or a private path."""
+    """A truncated status or one that is not ready."""
 
 
 @dataclass(frozen=True)
@@ -139,7 +139,7 @@ class CodeLookReader:
             if entry.kind not in ("tracked", "unmerged") or "D" in (entry.index, entry.worktree):
                 continue
             if entry.private:
-                raise _Unreadable
+                continue
             _, target = resolve_path_at(Path(root.display), entry.path)
             times.append(target.stat().st_mtime)
         return datetime.fromtimestamp(max(times), UTC) if times else None

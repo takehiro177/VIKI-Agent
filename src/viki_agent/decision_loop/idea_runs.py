@@ -416,26 +416,39 @@ class IdeaRuns:
     ) -> tuple[str, tuple[ideas.Idea, ...], Counter[str]]:
         """(why the reply was dropped whole, "" when it was read; the ideas kept; the drops)."""
         deadline = asyncio.get_running_loop().time() + self._deadline_s
-        if not await session.send(run.digest.text):
-            return turn.error or "not_sent", (), Counter()
-        while True:
-            turn.wake.clear()
-            if turn.card:
-                turn.card = False
-                session.deny_pending()
-            if turn.tool or run.stopping:
-                with contextlib.suppress(Exception):
-                    await session.interrupt()
-                return ("tool_used" if turn.tool else "stopped"), (), Counter()
-            if turn.status is not None or turn.closed is not None:
-                break
-            try:
-                async with asyncio.timeout_at(deadline):
-                    await turn.wake.wait()
-            except TimeoutError:
-                with contextlib.suppress(Exception):
-                    await session.interrupt()
-                return "deadline", (), Counter()
+        # A reply or Stop all can arrive while the driver is still sending the digest.
+        send = asyncio.ensure_future(session.send(run.digest.text))
+        send.add_done_callback(lambda _: turn.wake.set())
+        reason = ""
+        try:
+            while True:
+                turn.wake.clear()
+                if send.done() and not send.result():
+                    return turn.error or "not_sent", (), Counter()
+                if turn.card:
+                    turn.card = False
+                    session.deny_pending()
+                if turn.tool or run.stopping:
+                    reason = "tool_used" if turn.tool else "stopped"
+                    break
+                if send.done() and (turn.status is not None or turn.closed is not None):
+                    break
+                try:
+                    async with asyncio.timeout_at(deadline):
+                        await turn.wake.wait()
+                except TimeoutError:
+                    reason = "deadline"
+                    break
+        finally:
+            if not send.done():
+                send.cancel()
+                await asyncio.gather(send, return_exceptions=True)
+            elif not send.cancelled():
+                send.exception()  # a send failure can race the deadline or shutdown
+        if reason:
+            with contextlib.suppress(Exception):
+                await session.interrupt()
+            return reason, (), Counter()
         if turn.status != "success":
             reason = turn.error or ("cancelled" if turn.status == "cancelled" else "error")
             return reason, (), Counter()

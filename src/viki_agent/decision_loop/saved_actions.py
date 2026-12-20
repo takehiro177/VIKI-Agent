@@ -49,10 +49,10 @@ _STEP_WORDS = {step_type: word for word, step_type in _STEP_TYPES.items()}
 # which will word saved items). The open label is the line kind's own open action's.
 _OPEN_LABELS = {
     "chat": "Open chat",
-    "terminal": "Open in Code",
-    "pull": "Open in Code",
-    "worktree": "Open in Code",
-    "check": "Open in Code",
+    "terminal": "Open project",
+    "pull": "Open project",
+    "worktree": "Open project",
+    "check": "Open project",
     "card": "Open note",
     "task": "Open note",
 }

@@ -271,6 +271,8 @@ export const catalog = defineCatalog({
     "decision_page.data.kind.proposals.meaning":
       "Question wordings and vault changes VIKI proposed for your approval.",
     "decision_page.data.kind.proposals.count": "{wordings} wordings · {changes} vault changes",
+    "decision_page.data.proposals.meter.wordings": "{n} proposed wordings",
+    "decision_page.data.proposals.meter.changes": "{n} proposed vault changes",
     "decision_page.data.kind.proposals.limit":
       "Up to {wordings} wordings and {changes} vault changes",
     "decision_page.data.kind.proposals.kept":
@@ -403,6 +405,7 @@ export const catalog = defineCatalog({
     "decision_page.data.confirm.suggestions": "Delete {n} suggestions?",
     "decision_page.data.confirm.suggestions_matching": "Delete all {n} matching suggestions?",
     "decision_page.data.confirm.calls": "Delete {n} model calls?",
+    "decision_page.data.confirm.topic": "Topic: {topic}",
     "decision_page.data.confirm.body.decisions": "Decisions whose suggestion is still open stay.",
     "decision_page.data.confirm.body.suggestions":
       "Open suggestions, and ones a chat VIKI started holds, stay.",

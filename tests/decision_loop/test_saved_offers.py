@@ -551,7 +551,7 @@ def test_a_planless_item_asks_first_and_shows_no_by_itself(
         record["when"]
         == "A terminal that exited with an error, after about half an hour or longer."
     )
-    assert record["buttons"] == [{"type": "open_line", "label": "Open in Code", "text": None}]
+    assert record["buttons"] == [{"type": "open_line", "label": "Open project", "text": None}]
 
 
 def test_the_items_record_is_the_row_an_approval_inserts(

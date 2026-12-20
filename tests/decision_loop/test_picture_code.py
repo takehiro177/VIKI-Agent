@@ -118,7 +118,7 @@ def test_the_top_worktree_flag_follows_the_order() -> None:
 
 
 def test_worktree_lines_carry_their_numbers_action_source_and_time() -> None:
-    expected = contracts.ActionSpec("open_code", "Open in Code", False, workspace_id="code-a")
+    expected = contracts.ActionSpec("open_code", "Open project", False, workspace_id="code-a")
     (conflict,) = lines_of(healths(health(conflicts=2)))
     assert conflict == picture.PictureLine(
         "worktree", "w1", "conflict", "feat-a", None, "git", expected, count=2
@@ -146,7 +146,7 @@ def test_a_worktree_line_opens_its_own_folder() -> None:
     other = links_with(tree("w2", "feat-b", workspace_id="code-b"))
     (line,) = lines_of(healths(health(conflicts=1), "w2"), other)
     assert line.action == contracts.ActionSpec(
-        "open_code", "Open in Code", False, workspace_id="code-b"
+        "open_code", "Open project", False, workspace_id="code-b"
     )
 
 
@@ -240,7 +240,7 @@ def test_a_pull_line_carries_its_title_number_counts_worktree_action_and_time() 
         "Neutral title",
         UPDATED,
         "github",
-        contracts.ActionSpec("open_code", "Open in Code", False, workspace_id="code-a"),
+        contracts.ActionSpec("open_code", "Open project", False, workspace_id="code-a"),
         worktree="feat-a",
         count=2,
         total=5,
