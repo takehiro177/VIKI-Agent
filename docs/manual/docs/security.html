@@ -34,14 +34,15 @@ VIKI Agent&#x27;s data folder. Reopening a Codex chat uses its existing thread.<
 In ordinary chats, VIKI asks Codex to check the working folder&#x27;s applicable <code>AGENTS.md</code>
 instructions and keeps local Codex project configuration untrusted.
 If signing in again fails, VIKI shows a sign-in error. <strong>Ready</strong> can still refer to the previous account.</p>
-<p><strong>Full access</strong> is the default for ordinary Codex chats and Codex Bot chats, including in
-protected and read-only vaults, chats without a folder, projects and worktrees.
+<p><strong>Full access</strong> is the default for ordinary Codex chats, including in protected and
+read-only vaults, chats without a folder, projects and worktrees. <a href="#bots-and-routine-results">Codex Bot chats</a>
+start in <strong>Full access</strong> with VIKI Agent&#x27;s Bot checks on.
 With Full access, commands can access the network, local services and files outside the
 selected folders with your account&#x27;s permissions.
 Codex can make changes without an approval prompt. VIKI&#x27;s vault policy and recovery journal
 apply to saves made by VIKI itself. They do not restrict or record Codex&#x27;s own file writes.
 <a href="#worker-chats">Codex workers</a> use a separate permission setting and can&#x27;t select Full access.</p>
-<p>Under <strong>Settings › Chat › Codex permissions</strong>, choose <strong>Ask for approval</strong> or <strong>Approve
+<p>For ordinary chats, under <strong>Settings › Chat › Codex permissions</strong>, choose <strong>Ask for approval</strong> or <strong>Approve
 for me</strong> to run commands in a sandbox with network access off. Both choices
 allow writes in the working folder and shared projects. For extra access, <strong>Ask for approval</strong>
 sends requests to you and <strong>Approve for me</strong> uses Codex&#x27;s own reviewer. An approved command
@@ -705,7 +706,8 @@ a project switched to <strong>Bots work on their own</strong>, the app&#x27;s ow
 <strong>Automatic Card Publish</strong> in
 <a href="#pull-request-writes-from-the-window">Pull request writes from the window</a>). The instruction not to push is
 a request to the model. Every Claude Code Bot session, including a routine run, also has
-a push guard. This is a
+a push guard. <a href="#bots-and-routine-results">Codex Bots</a> use the same checks in <strong>Full access</strong>
+and <strong>Ask for approval</strong>. For Claude Code, the guard is a
 <code>PreToolUse</code> hook that runs before each tool call whose input has a <code>command</code>
 (<code>messaging/push_guard.py</code>, <code>messaging/shell_paths.py</code>). It reads only the command&#x27;s text, and
 it refuses what it recognises: <code>git push</code> in the spellings it recognises (<code>git -C &lt;dir&gt; push</code>,
@@ -754,8 +756,8 @@ branch, so protect other important branches on GitHub too.</p>
 <li><strong class="label-term">VIKI Agent&#x27;s data folder</strong><div class="label-body">
 <p>the data folder (<code>&lt;data&gt;</code>: <code>%LOCALAPPDATA%\viki-agent</code> on Windows,
 <code>~/Library/Application Support/viki-agent</code> on macOS, <code>$XDG_DATA_HOME/viki-agent</code> on Linux)
-holds the app&#x27;s database and settings. In every Claude Code Bot session, a shell command
-that names it is refused with &quot;Shell commands can&#x27;t touch VIKI Agent&#x27;s data folder. Say in your reply what should
+holds the app&#x27;s database and settings. In every Claude Code Bot session and in the two
+<a href="#bots-and-routine-results">checked Codex Bot modes</a>, a shell command that names it is refused with &quot;Shell commands can&#x27;t touch VIKI Agent&#x27;s data folder. Say in your reply what should
 change.&quot;, and a file-tool write in it is refused with &quot;Bots can&#x27;t write in VIKI Agent&#x27;s data
 folder. Say in your reply what should change.&quot; (<code>messaging/bot_fence.py</code>). Without this, an auto
 session could change the settings that turn auto on. <code>&lt;data&gt;/session-tmp/</code>, where each Claude
@@ -1396,9 +1398,11 @@ folders or command network access by default. Local edits can proceed without a 
 permissions</strong> to remain <strong>Auto</strong> for further turns. The chat&#x27;s permission menu is locked.
 The app checks for an empty MCP server list on start and resume. It asks Codex to turn off
 subagents. Claude Code hooks don&#x27;t run in Codex. VIKI Agent checks command approval requests
-it receives for pushes and GitHub writes it recognises. It can&#x27;t check commands Codex
-approves internally. Review requests carefully because an approved command can run outside
-the sandbox.</p>
+it receives for pushes and GitHub writes it recognises. If Codex reports that its own
+reviewer has started reviewing a command the push guard would refuse, VIKI Agent asks
+Codex to stop the turn. Stopping a turn cannot undo a command. Review requests carefully
+because an approved command can run outside the sandbox. A Codex worker cannot start
+if VIKI Agent finds a Codex rules file or cannot check the rules folder.</p>
 </div></li>
 <li><strong class="label-term">Claude Code workers</strong><div class="label-body">
 <p><strong>Ask</strong> uses Manual. <strong>Auto</strong> lets Claude Code act on the messages
@@ -1723,10 +1727,33 @@ which can be Codex with <strong>Full access</strong>.</li>
 <li>Codex Bot chats send the Bot&#x27;s instructions and team roster to Codex. In shared threads,
 handoffs can pass results to a Bot using a different provider. VIKI omits approved memory
 records, sets the project instruction file budget to zero and checks for an empty MCP
-server list before sending. New Codex Bot chats start with <strong>Full access</strong> regardless of
-the default for ordinary chats. Codex can change files and use the network without asking.
-To change permissions for one chat, use its header before sending or between turns.</li>
+server list before sending. A Codex Bot cannot start if VIKI Agent finds a Codex rules
+file or cannot check the rules folder.</li>
 </ul>
+<h3 id="codex-bot-permissions">Codex Bot permissions</h3>
+<p>Use the chat header to change permissions before sending or between turns. The choice
+stays with the chat when you reopen it.</p>
+<ul>
+<li><strong>Full access</strong> is the starting mode for every new Codex Bot chat, regardless of your
+default for ordinary chats. The Bot can use the network and change files with your
+account&#x27;s permissions, including in protected and read-only vaults. VIKI Agent checks
+each command and file change Codex requests and answers without asking you.</li>
+<li><strong>Ask for approval</strong> runs the same checks first. You get an approval card for each
+request that passes. Review the command and folder or the proposed edits before deciding.</li>
+<li><strong>Approve for me</strong> turns off VIKI Agent&#x27;s Bot checks on commands and file changes.
+Codex reviews eligible requests and can still ask you to decide.</li>
+</ul>
+<p>In the two checked modes, VIKI Agent uses the same command and file checks as for a
+Claude Code Bot. It refuses pushes and GitHub changes it recognises, and protects Bot
+memory, your memory records, VIKI Agent&#x27;s data and Claude Code&#x27;s settings. After the
+Bot reads web content, the checks also refuse edits to instruction files, <code>.claude</code>
+folders and learned memory. A third refusal in one turn cancels the turn.</p>
+<p>If VIKI Agent cannot set up the checks or Codex reports different approval settings,
+the chat cannot start. If Codex reports an unchecked command running or a file change
+completing in a checked mode, VIKI Agent asks Codex to stop the turn. That cannot undo
+changes already made. The checks read command text. They cannot predict what a script
+will do, see input typed into a running program before it takes effect or review tools
+that run on the provider&#x27;s side, such as web search.</p>
 <h3 id="bot-memory">Bot memory</h3>
 <p>In Claude Code, each Bot chat, task thread, Bot-thread turn and routine run
 starts with <code>autoMemoryEnabled</code> off in its private settings file. The same file names a per-Bot

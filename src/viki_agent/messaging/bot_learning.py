@@ -2,9 +2,8 @@
 
 `BotLearning` is the one service the server binds (ADR-087, ADR-088, ADR-089):
 
-- `fence(session_id)`, before each spawn of a Claude Code Bot session: starts watching its turns
-  (`EpisodeRecorder`) and answers the session's write fence (`bot_fence.WriteFence`), which also
-  stores its taint;
+- `fence(session_id)` returns a Bot's write fence before each launch. Claude Code sessions
+  record episodes. For Codex, the recorder only tracks sources of outside text.
 - `recall_text(...)`, from `ProfileLaunchService.bot_system_prompt`: the approved memory the
   session starts with (`bot_recall`), remembering which lessons it recalled;
 - `observe(...)`, from the manager's observer: every session envelope, for the recorder;
@@ -152,18 +151,27 @@ class BotLearning:
         """Blocks. None for a session no Bot owns. `mcp_off` reads what a Bot (by its id) has
         switched off, at every MCP call; `own` reads a session's own app server names, here,
         once, and an error from it propagates so the session does not start ungated."""
-        info = self.episodes.session(session_id)
+        try:
+            info = self.episodes.session(session_id)
+        except StateError, OSError:
+            raise LearningError("binding_unavailable") from None
         if info is None:
             return None
+        if info.runtime not in ("claude", "codex"):
+            raise LearningError("binding_unavailable")
         try:
             workspace = self.workspaces.get(info.workspace_id)
         except WorkspaceError:
             raise LearningError("workspace_missing") from None
         vault = Path(workspace.root.display)
-        names = own(session_id)
-        with self._lock:
-            lessons = self._recalled.get(session_id, ())
-        self.recorder.watch(session_id, info, lessons)
+        if info.runtime == "codex":
+            # Unwatched Codex turns already go to EpisodeRecorder._observe_codex.
+            names: frozenset[str] = frozenset()
+        else:
+            names = own(session_id)
+            with self._lock:
+                lessons = self._recalled.get(session_id, ())
+            self.recorder.watch(session_id, info, lessons)
         return WriteFence(
             FenceRoots(
                 cwd=vault,
