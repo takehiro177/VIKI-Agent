@@ -262,6 +262,8 @@ def _killed_start(tmp_path: Path, point: str, step: int = 0) -> None:
             point,
             str(step),
         ],
+        # A migration can take several disk syncs before it reaches the requested crash.
+        timeout=90,
         cwd=tmp_path,
     )
     assert result.returncode == 73, result.stderr

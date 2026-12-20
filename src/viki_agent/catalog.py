@@ -1509,12 +1509,14 @@ class Catalog:
         roots, truncated = self._recorded_roots_page()
         for home in self.homes:
             vault_project = project_dir(home, self.vault)
-            folders: dict[Path, Path] = {}
+            # As in _candidates, preserve the spelling that went into the CLI's folder hash.
+            folders: dict[str, Path] = {}
             for sid, root in (roots or {}).items():
-                if root not in folders:
-                    folders[root] = project_dir(home, root)
-                if _UUID_RE.match(sid) and folders[root] != vault_project:
-                    candidates.append((folders[root] / f"{sid}.jsonl", root))
+                key = str(root)
+                if key not in folders:
+                    folders[key] = project_dir(home, root)
+                if _UUID_RE.match(sid) and folders[key] != vault_project:
+                    candidates.append((folders[key] / f"{sid}.jsonl", root))
 
         rows: list[SessionRow] = []
         unscanned: list[tuple[Path, os.stat_result, Path]] = []

@@ -483,3 +483,24 @@ def test_a_long_folder_lookup_lasts_one_batch(
     assert not reader.paths_for([LONG_SID_A])[LONG_SID_A].is_file()
     assert reader.transcript_home(LONG_SID_A) is None
     assert reader.history(LONG_SID_A).status == "missing"
+
+
+@pytest.mark.parametrize("length", [203, 210])
+def test_a_case_only_rename_of_a_long_folder_keeps_both_recorded_chats(
+    tmp_path: Path, length: int
+) -> None:
+    # The two roots compare equal on Windows, but the CLI hashes the actual spelling.
+    before = Path("/" + "x" * (length - len("//folder")) + "/folder")
+    after = before.with_name("Folder")
+    assert len(str(before)) == len(str(after)) == length
+    home = tmp_path / "home"
+    _write_long(_cli_folder(home, before), LONG_SID_A, 1, before)
+    _write_long(_cli_folder(home, after), LONG_SID_B, 2, after)
+    roots = {LONG_SID_A: before, LONG_SID_B: after}
+    reader = _bound(home, Roots(roots))
+
+    assert all(path.is_file() for path in reader.paths_for(list(roots)).values())
+    listing = reader.list_sessions()
+    assert listing.state == "ready"
+    assert {row.session_id for row in listing.sessions} == set(roots)
+    assert {hit.session_id for hit in reader.run_search("reply").hits} == set(roots)
