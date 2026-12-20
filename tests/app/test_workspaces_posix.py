@@ -253,8 +253,14 @@ def test_a_folder_made_again_at_a_protected_path_needs_the_owners_confirmation(
     service = service_at(tmp_path)
     first, _ = service.register_existing(COMMAND, str(root), bind_protected=True)
     stored = first.root.display
-    root.rmdir()
-    root.mkdir()
+    # Hold the old directory open so the filesystem cannot reuse its inode at mkdir.
+    old = os.open(root, os.O_RDONLY)
+    try:
+        root.rmdir()
+        root.mkdir()
+    finally:
+        os.close(old)
+    assert service.canonicalise(str(root)).physical_id != first.root.physical_id
     with pytest.raises(WorkspaceError) as refused:
         service.register_existing(OTHER_COMMAND, str(root))
     assert (refused.value.code, refused.value.extra) == (
