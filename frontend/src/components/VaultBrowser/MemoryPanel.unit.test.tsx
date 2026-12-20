@@ -429,6 +429,42 @@ describe("MemoryPanel actions in an ordinary vault", () => {
     expect(screen.queryByText(/Approve or retire that correction/)).toBeNull();
   });
 
+  it.each([true, false])(
+    "retains a different draft when an earlier correction exists (finish visible %s)",
+    async (finish) => {
+      const old = item({ state: "active", fields: { status: "approved" } });
+      const refreshed = finish
+        ? item({
+            state: "pending",
+            superseded_by: "00000000-0000-4000-8000-0000000000bb",
+            fields: { status: "approved" },
+          })
+        : old;
+      const memories = vi
+        .fn()
+        .mockResolvedValueOnce(listing([old]))
+        .mockResolvedValue(listing([refreshed]));
+      const patchMemory = vi.fn(async () => {
+        throw new KnowledgeError("already_corrected");
+      });
+      mount(fakeApi({ memories, patchMemory }));
+      await screen.findByText(STATE_EXPLANATION.active);
+      click("Correct");
+      type("New content", "This draft is different");
+      click("Apply");
+      const message = await screen.findByRole("alert");
+      expect(message.textContent).toContain("Copy your draft");
+      expect(message.textContent).toContain(finish ? "Finish correction" : "Approve or retire");
+      const content = screen.getByLabelText<HTMLTextAreaElement>("New content");
+      expect(content.value).toBe("This draft is different");
+      expect(content.disabled).toBe(false);
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
+      expect(patchMemory).toHaveBeenCalledTimes(1);
+      click("Cancel");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
   it("a correction refused as already saved that this device does not show says to approve or retire it", async () => {
     const memories = vi.fn(async () =>
       listing([item({ state: "active", fields: { status: "approved" } })]),

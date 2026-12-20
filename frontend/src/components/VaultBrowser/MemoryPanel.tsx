@@ -182,11 +182,21 @@ function ConfirmDialog({
     } catch (failure) {
       // A lost reply can mean either write succeeded, or the request never arrived.
       // Keep the draft while checking. The server also guards a retry against a late save.
-      if (action === "correct" && !(failure instanceof KnowledgeError)) {
+      if (
+        action === "correct" &&
+        (!(failure instanceof KnowledgeError) || (alreadySaved(failure) && claim !== item.claim))
+      ) {
         const list = await reload();
         if (!live.current) return;
         const original = list?.items.find((entry) => entry.fields.id === item.fields.id);
-        if (original && actionsFor(original).includes("finish_correction")) {
+        const finish = original && actionsFor(original).includes("finish_correction");
+        if (alreadySaved(failure)) {
+          // The earlier correction can contain different text. Leave this draft copyable.
+          const next = finish ? FINISH_IT : APPROVE_OR_RETIRE_IT;
+          setBlockedReason(
+            `${MEMORY_COPY.already_corrected} Copy your draft, then select Cancel. ${next}`,
+          );
+        } else if (finish) {
           setBlockedReason("A correction is already saved. Select Cancel, then Finish correction.");
         } else if (original?.state === "retired" || (original && original.sha256 !== item.sha256)) {
           setBlockedReason(
