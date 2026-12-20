@@ -409,10 +409,10 @@ def _spy_git(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]
     calls: list[tuple[str, ...]] = []
     real = rig.git.git
 
-    def spy(root: Path, *args: str, timeout: float = 5.0) -> str:
+    def spy(root: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
         if args[:1] == ("worktree",):
             calls.append(args[:2])
-        return real(root, *args, timeout=timeout)
+        return real(root, *args, timeout=timeout, index=index)
 
     monkeypatch.setattr(rig.git, "git", spy)
     return calls
@@ -731,6 +731,37 @@ async def test_a_local_edit_the_index_hides_keeps_the_worktree_as_hidden_changes
     assert (tree / "a.txt").read_text(encoding="utf-8") == "my local settings\n"
 
 
+def _cached_file(tree: Path) -> tuple[Path, int, bytes]:
+    """An entry older than its index, as on a quiet checkout."""
+    _git(tree, "config", "core.checkStat", "minimal")
+    tracked = tree / "a.txt"
+    stamp = 1_700_000_000 * 10**9
+    os.utime(tracked, ns=(stamp, stamp))
+    _git(tree, "update-index", "--refresh")
+    original = tracked.read_bytes()
+    changed = b"X" + original[1:]
+    assert original != changed
+    return tracked, stamp, changed
+
+
+@needs_git
+async def test_remove_preserves_a_tracked_edit_with_the_same_size_and_timestamp(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    tracked, stamp, changed = _cached_file(tree)
+    tracked.write_bytes(changed)
+    os.utime(tracked, ns=(stamp, stamp))
+    assert not _git(tree, "status", "--porcelain")
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    _assert_kept(rig, worktree, removal, "hidden_changes")
+    assert tracked.read_bytes() == changed
+
+
 @needs_git
 async def test_a_sparse_checkout_is_still_removed(tmp_path: Path) -> None:
     """Skip-worktree entries whose files are not on disk are a sparse checkout, not hidden
@@ -841,9 +872,9 @@ async def test_remove_reads_git_facts_only_and_never_walks_the_tree(
     asked: list[tuple[str, ...]] = []
     real = rig.git.git
 
-    def spy(root: Path, *args: str, timeout: float = 5.0) -> str:
+    def spy(root: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
         asked.append(args)
-        return real(root, *args, timeout=timeout)
+        return real(root, *args, timeout=timeout, index=index)
 
     def no_walk(_root: Path) -> Any:
         raise AssertionError("Remove walked the tree")

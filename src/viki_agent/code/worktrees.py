@@ -3504,8 +3504,8 @@ class WorktreeService:
                 return self._kept(row, decision, "unknown", back), None
             if self._holds_protected(admitted, tree, [*listed, *_staged_paths(staged)]):
                 return self._kept(row, decision, "protected_inside", back), None
-            if decision.action == "archive":
-                try:
+            try:
+                if decision.action == "archive":
                     snap = worktree_archive.snapshot(self._git, tree)
                     if (snap.head, snap.index_digest) != (head, facts.index_digest):
                         return self._kept(row, decision, "changed", back), None
@@ -3518,8 +3518,11 @@ class WorktreeService:
                         return self._kept(row, decision, "changed", back), None
                     if worktree_archive.snapshot(self._git, tree) != snap:
                         return self._kept(row, decision, "changed", back), None  # the archive stays
-                except worktree_archive.ArchiveError:
-                    return self._kept(row, decision, "git_refused", back), None
+                elif worktree_archive.tracked_differences(self._git, tree, head):
+                    return self._kept(row, decision, "changed", back), None
+            except worktree_archive.ArchiveError as exc:
+                reason = "changed" if exc.code == "changed" else "git_refused"
+                return self._kept(row, decision, reason, back), None
             if has_process_inside(tree):
                 return self._kept(row, decision, "in_use", back), None
             self._drop_leftover_trash(row)  # a reclaim's leftover would take the trash name

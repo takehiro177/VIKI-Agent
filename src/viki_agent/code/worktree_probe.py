@@ -28,7 +28,7 @@ from typing import Literal
 from viki_agent import osfs, winproc
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit, StatusRecord, chunks, status_records
-from viki_agent.code.worktree_archive import LONG_PATHS
+from viki_agent.code.worktree_archive import LONG_PATHS, tracked_differences
 from viki_agent.code.worktree_rules import MAX_WALK_ENTRIES, WALK_TIMEOUT_S, Facts
 
 # `code_checkout._IN_PROGRESS`, duplicated to avoid importing a module that imports `worktrees`.
@@ -189,6 +189,7 @@ def git_keep(
     markers = _git_paths(git, tree)[-len(_IN_PROGRESS) :]
     if any(os.path.lexists(tree / marker) for marker in markers):
         return "in_progress"
+    sparse: set[str] = set()
     raw = git.output(tree, *LONG_PATHS, "ls-files", "-z", "-v")
     for record in raw.split("\0"):
         if not record:
@@ -198,6 +199,8 @@ def git_keep(
         tag = record[0]
         if tag.islower() or (tag == "S" and os.path.lexists(_long(tree / record[2:]))):
             return "hidden_changes"
+        if tag == "S":
+            sparse.add(record[2:])
     refs = git.output(
         tree, "for-each-ref", "--format=%(refname)", "refs/worktree/", "refs/bisect/",
         "refs/rewritten/",
@@ -206,6 +209,8 @@ def git_keep(
         return "worktree_refs"
     if detached and _unpushed(git, tree, None) > 0:
         return "unpushed"
+    if tracked_differences(git, tree, "HEAD") - sparse:
+        return "hidden_changes"
     return None
 
 

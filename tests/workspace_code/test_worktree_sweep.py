@@ -1936,6 +1936,37 @@ async def test_done_retries_only_the_contents_it_archived(
 
 
 @needs_git
+@pytest.mark.parametrize("archive", [False, True])
+async def test_done_rechecks_tracked_bytes_even_when_the_timestamp_did_not_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, archive: bool
+) -> None:
+    from tests.workspace_code.test_worktree_home_cleanup import _home
+    from tests.workspace_code.test_worktree_removal import _cached_file
+
+    home = _home(tmp_path)
+    worktree = await home.make()
+    tree = Path(worktree.path)
+    tracked, stamp, changed = _cached_file(tree)
+    if archive:
+        (tree / "draft.txt").write_bytes(b"keep me")
+    refused = _reader_once(monkeypatch, tree)
+
+    def retry(delay: float) -> None:
+        tracked.write_bytes(changed)
+        os.utime(tracked, ns=(stamp, stamp))
+
+    monkeypatch.setattr("viki_agent.code.worktrees._pause", retry)
+    with pytest.raises(WorktreeError) as error:
+        await home.rig.service.done(worktree.worktree_id)
+    assert error.value.code == "changed"
+    assert refused == [1]
+    assert tracked.read_bytes() == changed
+    assert home.rig.state(worktree.worktree_id) == "ready"
+    if archive:
+        assert (tree / "draft.txt").read_bytes() == b"keep me"
+
+
+@needs_git
 async def test_done_rides_out_one_short_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

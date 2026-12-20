@@ -269,8 +269,7 @@ describe("MemoryPanel actions in an ordinary vault", () => {
   });
 
   // The server saves the replacement first, then retires the old record, and refuses a second
-  // replacement with `already_corrected`. So a refusal leaves the dialog open with the typed
-  // text, and only that answer (or an answer that is not a server refusal) closes it.
+  // replacement with `already_corrected`. Only that refusal closes the dialog.
   it.each(["vault_locked", "workspace_changed", "invalid_transition", "target_busy"])(
     "a correction refused as %s keeps the dialog and the typed text, and reloads the list",
     async (code) => {
@@ -293,19 +292,110 @@ describe("MemoryPanel actions in an ordinary vault", () => {
     },
   );
 
-  it("a correction that fails with something other than a refusal closes the dialog", async () => {
+  it("keeps a correction for manual retry when the request fails before delivery", async () => {
     const memories = vi.fn(async () => listing([item()]));
-    const patchMemory = vi.fn(async () => {
-      throw new Error("connection dropped");
-    });
+    const patchMemory = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue(WRITTEN);
+    const done = mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.candidate);
+    click("Correct");
+    type("New content", "unsaved correction");
+    await act(async () => click("Apply"));
+    expect(memories).toHaveBeenCalledTimes(2);
+    expect(patchMemory).toHaveBeenCalledTimes(1);
+    expect(done).not.toHaveBeenCalled();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe(
+      "unsaved correction",
+    );
+    expect(screen.getByRole("alert").textContent).toContain("try again");
+    await act(async () => click("Apply"));
+    expect(patchMemory).toHaveBeenCalledTimes(2);
+    expect(patchMemory).toHaveBeenLastCalledWith(
+      W,
+      ID,
+      expect.objectContaining({
+        action: "correct",
+        sha256: H1,
+        claim: "unsaved correction",
+      }),
+    );
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the draft and directs a lost reply to Finish correction when the reload finds a replacement", async () => {
+    const replacement = "00000000-0000-4000-8000-0000000000bb";
+    const reload = holdMemory<MemoryListing>();
+    const memories = vi
+      .fn()
+      .mockResolvedValueOnce(listing([item()]))
+      .mockReturnValue(reload.promise);
+    const patchMemory = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("connection dropped"))
+      .mockResolvedValue(WRITTEN);
     mount(fakeApi({ memories, patchMemory }));
     await screen.findByText(STATE_EXPLANATION.candidate);
     click("Correct");
-    click("Apply");
-    await waitFor(() => expect(memories).toHaveBeenCalledTimes(2));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("alert").textContent).toContain("Couldn't complete the action");
+    type("New content", "possibly saved");
+    await act(async () => click("Apply"));
+    expect(memories).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
+    await act(async () => reload.resolve(listing([item({ superseded_by: replacement })])));
+    expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe("possibly saved");
+    expect(screen.getByRole("alert").textContent).toContain("Finish correction");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
+    click("Cancel");
+    click("Finish correction");
+    await act(async () => click("Apply"));
+    expect(patchMemory).toHaveBeenCalledTimes(2);
+    expect(patchMemory).toHaveBeenLastCalledWith(
+      W,
+      ID,
+      expect.objectContaining({
+        action: "retire",
+        retiredBy: replacement,
+      }),
+    );
   });
+
+  it.each(["retired", "pending"])(
+    "preserves the draft after a lost reply with a %s record and no Finish action",
+    async (state) => {
+      const replacement = "00000000-0000-4000-8000-0000000000bb";
+      const retired = state === "retired";
+      const memories = vi
+        .fn()
+        .mockResolvedValueOnce(listing([item()]))
+        .mockResolvedValue(
+          listing([
+            retired
+              ? item({ state: "retired", fields: { status: "retired", retired_by: replacement } })
+              : item(),
+            item({
+              state: retired ? "active" : "pending",
+              ref: "memory/b.md",
+              fields: { id: replacement, status: "approved", supersedes: ID },
+            }),
+          ]),
+        );
+      const patchMemory = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+      mount(fakeApi({ memories, patchMemory }));
+      await screen.findByText(STATE_EXPLANATION.candidate);
+      click("Correct");
+      type("New content", "my draft");
+      await act(async () => click("Apply"));
+      expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe("my draft");
+      expect(screen.getByRole("alert").textContent).toContain(
+        retired ? "has changed" : "Approve or retire",
+      );
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "Finish correction" })).toBeNull();
+      expect(patchMemory).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("a correction on an old revision of a record that is now retired keeps the dialog, the text and the changed-record words", async () => {
     const NEW_ID = "00000000-0000-4000-8000-0000000000bb";
