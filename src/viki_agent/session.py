@@ -2324,8 +2324,7 @@ class SessionManager:
         return await self._bot_memory_resolver(session_id) if self._bot_memory_resolver else None
 
     def bind_bot_fence(self, resolver: FenceResolver) -> None:
-        """Install the resolver a Bot session calls after its prompt, before each spawn: its
-        write-fence hooks (`messaging/bot_fence.py`), which also record its taint."""
+        """Resolve each Bot process's fence for Claude hooks or Codex approval checks."""
         self._bot_fence_resolver = resolver
 
     async def _resolve_bot_fence(self, session_id: str) -> WriteFence | None:
@@ -2589,7 +2588,7 @@ class SessionManager:
         # The actor lock serializes starts and preference changes. Prepare fresh inputs
         # off the event loop before checking roots, so a brief SQLite lock can clear
         # without an await between admission and attaching the driver.
-        pending: tuple[str | None, str | None, str | None] | None = None
+        pending: tuple[str | None, str | None, str | None, WriteFence | None] | None = None
 
         def read_launch() -> tuple[str | None, str | None, str | None]:
             record = self._state.store.codex_session(session_id)
@@ -2602,14 +2601,32 @@ class SessionManager:
 
         async def prepare_launch(target: str) -> Path | None:
             nonlocal pending
-            pending = await asyncio.to_thread(read_launch)
-            return await root(target)
+            pending = None
+            inputs = await asyncio.to_thread(read_launch)
+            fence = None
+            if profile:
+                # Approve for me also needs the fence to record external sources.
+                try:
+                    fence = await self._resolve_bot_fence(session_id)
+                except StartError, StateError:
+                    raise
+                except Exception:
+                    fence = None
+                if fence is None:
+                    raise StartError(
+                        "bad_request",
+                        "This Bot's safety checks couldn't start. "
+                        "Restart VIKI Agent and try again.",
+                    )
+            cwd = await root(target)
+            pending = (*inputs, fence)
+            return cwd
 
         def make_driver(launch: Launch, prefs: Prefs, emit: Callable[[Event], None]) -> AgentDriver:
             nonlocal pending
             if pending is None or launch.cwd is None:
                 raise StartError("bad_request", "This Codex chat is unavailable.")
-            thread_id, model, effort = pending
+            thread_id, model, effort, fence = pending
             pending = None
             cwd = launch.cwd
             cli = find_codex_cli()
@@ -2659,6 +2676,7 @@ class SessionManager:
                 bot_prompt=launch.append_system_prompt if profile else None,
                 additional_roots=launch.add_dirs,
                 check_roots=check_roots,
+                **({"guard": fence} if fence is not None else {}),
             )
 
         async def check_root(target: str) -> None:

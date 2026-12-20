@@ -37,7 +37,8 @@ _FAULT_MESSAGES = {
 }
 
 Object = dict[str, Any]
-Notification = Callable[[str, Object], None]
+Notification = Callable[[str, Object], Awaitable[None] | None]
+_RuleSubject = Literal["Bot", "worker"]
 Reply = Callable[[], Awaitable[Object | None]]
 Request = Callable[[str | int, str, Object], Object | None | Reply]
 Failure = Literal["closed", "timeout", "protocol", "refused", "missing", "incompatible", "profile"]
@@ -47,7 +48,13 @@ class CodexRPCError(Exception):
     """A safe failure. Codex error data, stderr and request bodies do not travel with it."""
 
     def __init__(
-        self, reason: Failure, *, code: int | None = None, notify_path: Path | None = None
+        self,
+        reason: Failure,
+        *,
+        code: int | None = None,
+        notify_path: Path | None = None,
+        rules: tuple[_RuleSubject, Path] | None = None,
+        unreadable: bool = False,
     ) -> None:
         message = _FAULT_MESSAGES[reason]
         if notify_path is not None:
@@ -55,6 +62,15 @@ class CodexRPCError(Exception):
                 "Codex can't start: its settings file in VIKI Agent's data folder names a program "
                 f"to run after each turn. Remove the notify line from {notify_path}, "
                 "then try again."
+            )
+        if rules is not None:
+            role, folder = rules
+            message = (
+                f"Codex can't start this {role}: VIKI Agent couldn't check {folder} for rules "
+                "files. Make sure the folder is readable, then try again."
+                if unreadable
+                else f"Codex can't start this {role}: a rules file in {folder} could let commands "
+                "skip VIKI Agent's checks. Remove it, then try again."
             )
         super().__init__(message)
         self.reason: Failure = reason
@@ -93,7 +109,26 @@ def find_cli() -> Path | None:
     return None
 
 
-def _private_environment(home: Path) -> dict[str, str]:
+def _system_rules() -> Path:
+    if sys.platform == "win32":
+        data = os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
+        return Path(data) / "OpenAI" / "Codex" / "rules"
+    return Path("/etc/codex/rules")
+
+
+def _check_rules(home: Path, role: _RuleSubject) -> None:
+    for folder in (home / "rules", _system_rules()):
+        try:
+            with os.scandir(folder) as entries:
+                if any(entry.name.casefold().endswith(".rules") for entry in entries):
+                    raise CodexRPCError("profile", rules=(role, folder))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise CodexRPCError("profile", rules=(role, folder), unreadable=True) from None
+
+
+def _private_environment(home: Path, rules_for: _RuleSubject | None = None) -> dict[str, str]:
     if not home.is_absolute() or ".." in home.parts:
         raise CodexRPCError("profile")
     try:
@@ -110,6 +145,8 @@ def _private_environment(home: Path) -> dict[str, str]:
     else:
         if isinstance(notify, (list, str)) and notify:
             raise CodexRPCError("profile", notify_path=config)
+    if rules_for is not None:
+        _check_rules(home, rules_for)
     # Login and sessions share a CLI-owned profile. An outer Codex session or API route
     # must not supply this process's account, endpoints or provider settings.
     env = {
@@ -143,6 +180,7 @@ class CodexRPC:
         on_notification: Notification | None = None,
         on_request: Request | None = None,
         on_exit: Callable[[], None] | None = None,
+        rules_for: _RuleSubject | None = None,
     ) -> None:
         self._exe = exe
         self._cwd = cwd
@@ -150,6 +188,7 @@ class CodexRPC:
         self._on_notification = on_notification
         self._on_request = on_request
         self._on_exit = on_exit
+        self._rules_for: _RuleSubject | None = rules_for
         self._child: winproc.Child | None = None
         self._reader: asyncio.Task[None] | None = None
         self._reaper: asyncio.Task[None] | None = None
@@ -184,7 +223,7 @@ class CodexRPC:
                 version = await asyncio.to_thread(importlib.metadata.version, "viki-agent")
             except importlib.metadata.PackageNotFoundError:
                 version = "0.0.0"
-            env = await asyncio.to_thread(_private_environment, self._home)
+            env = await asyncio.to_thread(_private_environment, self._home, self._rules_for)
             if self._closing:
                 raise CodexRPCError("closed")
             try:
@@ -285,7 +324,9 @@ class CodexRPC:
                 raise CodexRPCError("protocol")
             if "id" not in frame:
                 if self._on_notification is not None:
-                    self._on_notification(method, params)
+                    pending = self._on_notification(method, params)
+                    if pending is not None:
+                        await pending
                 return
             if not (isinstance(request_id, str) or type(request_id) is int):
                 raise CodexRPCError("protocol")

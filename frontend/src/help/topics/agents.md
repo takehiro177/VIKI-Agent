@@ -19,7 +19,11 @@ The agent and Codex choices apply to this Bot in this vault. Claude Code model a
 
 Existing chats keep their agent and model settings. Each fresh chat in a shared thread uses that Bot's current choice. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
 
-A new Codex Bot chat starts with **Full access** even if you changed the default for ordinary chats. The Bot can run commands, change files and use the network with your account's permissions without asking. Change permissions in the chat header before sending or between turns. Reopening a chat keeps its last choice.
+A new Codex Bot chat starts with **Full access** even if you changed the default for ordinary chats. The Bot can use the network and change files with your account's permissions. VIKI Agent checks each command and file change Codex requests and answers without asking you.
+
+Choose **Ask for approval** to see a card for each request that passes those checks. **Approve for me** turns off VIKI Agent's Bot checks on commands and file changes. Codex reviews eligible requests and can still ask you to decide.
+
+Change permissions in the chat header before sending or between turns. Reopening a chat keeps its last choice.
 
 If a saved Codex model or level becomes unavailable, update the Bot and start a new chat. VIKI includes your saved instructions and team roster, skips memory recall and leaves out Claude Code settings and model connections. If the thread reports MCP servers, VIKI stops before sending. For MCP tools, select Claude Code and start a new chat.
 

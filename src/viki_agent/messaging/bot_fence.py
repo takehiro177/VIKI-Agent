@@ -78,11 +78,12 @@ file tools; a shell command that writes a file is read by the guard, from its te
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, cast
@@ -501,7 +502,9 @@ class WriteFence:
     three block, so the hooks call them in a thread. `own` holds the session's own app server
     names. `card_run` reads whether the session works a card run the app started; it blocks
     too, is read at each write and kept once true, and never marks. A worker chat's fence comes
-    from `for_worker` instead, and gives `worker_hooks()` only; a Bot's gives `hooks()` only."""
+    from `for_worker` instead, and gives `worker_hooks()` only; a Bot's gives `hooks()` only.
+    A Codex Bot's driver calls the same checks on Codex's approval requests (`check_command`,
+    `check_write`, `note`)."""
 
     def __init__(
         self,
@@ -566,26 +569,32 @@ class WriteFence:
     def is_tainted(self) -> bool:
         return bool(self._seen) or self._tainted()
 
-    def _card_run_now(self) -> bool:
-        if not self._card_run_seen:
-            self._card_run_seen = bool(self._card_run())
-        return self._card_run_seen
-
     async def _read_mcp_off(self) -> McpOff:
         for _ in range(MCP_READS - 1):
             with contextlib.suppress(Exception):
                 return await run_sync(self._mcp_off)
         return await run_sync(self._mcp_off)
 
-    async def _record(self, source: str | None) -> None:
-        if source is None or source in self._seen:
-            return
+    def _hold(self, source: str) -> bool:
+        if source in self._seen:
+            return False
         # Held here first, so a write later in this process is fenced even if storing fails.
         self._seen.add(source)
+        return True
+
+    async def _store(self, source: str) -> None:
         try:
             await run_sync(self._mark, source)
         except Exception as error:
             log.warning("Bot taint was not stored: %s", type(error).__name__)
+
+    async def _record(self, source: str | None) -> None:
+        if source is not None and self._hold(source):
+            await self._store(source)
+
+    def note(self, source: str) -> None:
+        if self._hold(source):
+            asyncio.create_task(self._store(source))
 
     async def observe(
         self, input_data: HookInput, tool_use_id: str | None, context: HookContext
@@ -602,21 +611,50 @@ class WriteFence:
             return {}
         session_id = data.get("session_id")
         try:
-            tainted = await run_sync(self.is_tainted)
-            card_run = await run_sync(self._card_run_now)
-            reason = fence_reason(
-                data.get("tool_name"),
-                cast(Mapping[str, Any], tool_input),
-                self.roots,
-                tainted=tainted,
-                worker=self._worker,
-                session_id=session_id if isinstance(session_id, str) else None,
-                card_run=card_run,
-            )
+            target = _target(cast(Mapping[str, Any], tool_input))
         except Exception as error:
             log.warning("Bot write fence failed: %s", type(error).__name__)
             return _deny(MSG_FAILED)
+        reason = await self.check_write(
+            [target] if target is not None else [],
+            session_id if isinstance(session_id, str) else None,
+            tool=data.get("tool_name"),
+        )
         return {} if reason is None else _deny(reason)
+
+    async def check_write(
+        self, paths: Sequence[str], session_id: str | None, *, tool: object = "Write"
+    ) -> str | None:
+        def check(tainted: bool, card_run: bool) -> str | None:
+            for path in paths:
+                reason = fence_reason(
+                    tool,
+                    {"file_path": path},
+                    self.roots,
+                    tainted=tainted,
+                    worker=self._worker,
+                    session_id=session_id,
+                    card_run=card_run,
+                )
+                if reason is not None:
+                    return reason
+            return None
+
+        try:
+            tainted = bool(self._seen) or await run_sync(self._tainted, abandon_on_cancel=True)
+            if not self._card_run_seen and await run_sync(self._card_run, abandon_on_cancel=True):
+                self._card_run_seen = True
+            # Only the loop holds new marks. If one arrived while paths resolved, check again
+            # with it. Both flags can only change from false to true.
+            while True:
+                tainted = tainted or bool(self._seen)
+                card_run = self._card_run_seen
+                reason = await run_sync(check, tainted, card_run, abandon_on_cancel=True)
+                if (tainted or not self._seen) and card_run == self._card_run_seen:
+                    return reason
+        except Exception as error:
+            log.warning("Bot write fence failed: %s", type(error).__name__)
+            return MSG_FAILED
 
     async def gate(
         self, input_data: HookInput, tool_use_id: str | None, context: HookContext
@@ -650,8 +688,10 @@ class WriteFence:
         command = command_of(data.get("tool_input"))
         if command is None:
             return {}
-        cwd = data.get("cwd")
+        reason = await self.check_command(command, data.get("cwd"))
+        return {} if reason is None else _deny(reason)
 
+    async def check_command(self, command: str, cwd: str | None) -> str | None:
         def check() -> str | None:
             return push_reason(command) or vault_reason(command, self.roots, cwd)
 
@@ -659,11 +699,10 @@ class WriteFence:
             # Off the event loop, under a deadline: a check still running is left to finish in
             # its thread, and the call is refused.
             with fail_after(GUARD_DEADLINE_S):
-                reason = await run_sync(check, abandon_on_cancel=True)
+                return await run_sync(check, abandon_on_cancel=True)
         except Exception as error:
             log.warning("Bot push guard failed: %s", type(error).__name__)
-            return _deny(MSG_GUARD_FAILED)
-        return {} if reason is None else _deny(reason)
+            return MSG_GUARD_FAILED
 
 
 FenceResolver = Callable[[str], Awaitable[WriteFence | None]]

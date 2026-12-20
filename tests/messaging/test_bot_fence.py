@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import sys
@@ -15,6 +16,8 @@ from typing import Any, cast
 import pytest
 from claude_agent_sdk import HookContext, HookInput
 
+from tests.messaging import test_push_guard as pushes
+from tests.messaging import test_shell_paths as shell
 from viki_agent.app.settings import McpOff, SettingsError
 from viki_agent.drivers.claude.control import Launch, build_argv
 from viki_agent.messaging import bot_fence
@@ -49,9 +52,12 @@ from viki_agent.messaging.push_guard import (
     MSG_GUARD_FAILED,
     MSG_PUSH,
     MSG_VAULT,
+    push_reason,
 )
-from viki_agent.messaging.shell_paths import SESSION_TMP
+from viki_agent.messaging.shell_paths import SESSION_TMP, vault_reason
 from viki_agent.winproc import run as winproc_run
+
+HANG_GUARD_S = 30
 
 
 @pytest.fixture
@@ -955,6 +961,7 @@ async def test_the_guard_refuses_when_it_cannot_check(
     fence = _fence(roots, _Taint())
     output = await fence.guard(_input("Bash", {"command": "git status"}), "t", _CONTEXT)
     assert output == _denied_with(MSG_GUARD_FAILED)
+    assert await fence.check_command("git status", str(roots.cwd)) == MSG_GUARD_FAILED
 
 
 async def test_the_guard_refuses_when_the_vault_check_cannot_run(
@@ -1441,6 +1448,11 @@ async def test_the_hook_reads_the_session_id_from_its_input_never_from_the_path(
 
     fence = _fence(bot_roots, _Taint())
     assert await fence.fence(call(SID), "t", _CONTEXT) == {}
+    assert await fence.check_write([plan], SID) is None
+    assert await fence.check_write([plan], None) == MSG_CLAUDE_HOME_WRITE
+    notebook = _input("NotebookEdit", {"notebook_path": plan})
+    cast(dict[str, Any], notebook)["session_id"] = SID
+    assert await fence.fence(notebook, "t", _CONTEXT) == _denied_with(MSG_CLAUDE_HOME_WRITE)
     assert await fence.fence(call(SID.upper()), "t", _CONTEXT) == {}
     for other in (OTHER_SID, "s", None, 7):
         assert await fence.fence(call(other), "t", _CONTEXT) == _denied_with(
@@ -1589,9 +1601,173 @@ async def test_a_failed_card_run_read_refuses_the_write_and_does_not_latch(
     for target in (roots.vault / "notes" / "a.md", roots.vault / "AGENTS.md"):
         denied = await fence.fence(_input("Write", _write(target)), "t", _CONTEXT)
         assert denied == _denied_with(MSG_FAILED), target
+        assert await fence.check_write([str(target)], None) == MSG_FAILED
     failing[0] = False
     agents = _input("Write", _write(roots.vault / "AGENTS.md"))
     assert await fence.fence(agents, "t", _CONTEXT) == {}
+
+
+async def test_check_command_matches_the_hook_for_the_guard_tables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOME", shell.U)
+    monkeypatch.setenv("USERPROFILE", shell.U)
+
+    async def compare(roots: FenceRoots, command: str, cwd: str | None) -> None:
+        fence = _fence(roots, _Taint())
+        call = _input("Bash", {"command": command})
+        cast(dict[str, Any], call)["cwd"] = cwd
+        output = await fence.guard(call, "t", _CONTEXT)
+        reason = push_reason(command) or vault_reason(command, roots, cwd)
+        assert await fence.check_command(command, cwd) == reason, (command, cwd)
+        assert output == ({} if reason is None else _denied_with(reason)), (command, cwd)
+
+    for command in pushes.ALLOWED + pushes.PUSH + pushes.GITHUB:
+        await compare(shell.WIN_ROOTS, command, shell.WIN)
+    for table in (
+        shell.WIN_DENIED,
+        shell.WIN_ALLOWED,
+        shell.WIN_DATA_DENIED,
+        shell.WIN_DATA_ALLOWED,
+    ):
+        for command, cwd in table:
+            await compare(shell.WIN_ROOTS, command, cwd)
+    for command, cwd in shell.POSIX_DENIED + shell.POSIX_ALLOWED:
+        await compare(shell.POSIX_ROOTS, command, cwd)
+    for cwd in (shell.HOME_TREE, shell.HOME_VAULT):
+        for command, _ in shell.HOME_DENIED:
+            await compare(shell._home_roots(cwd), command, cwd)
+    for command in shell.HOME_ALLOWED:
+        await compare(shell._home_roots(shell.HOME_TREE), command, shell.HOME_TREE)
+
+
+@pytest.mark.parametrize(("tainted", "card_run"), [(False, False), (True, False), (False, True)])
+async def test_check_write_matches_the_hook_for_each_place(
+    home_roots: FenceRoots, fake_home: Path, tainted: bool, card_run: bool
+) -> None:
+    roots = _bot_roots(home_roots)
+    taint = _Taint()
+    if tainted:
+        taint.mark("web")
+    fence = _card_run_fence(roots, taint, lambda: card_run)
+    for path in (
+        *(roots.vault / ref for ref in CARD_RUN_PLACES),
+        roots.vault / "bot-memory" / "b" / "x.md",
+        roots.app_memory / "w" / "b" / "MEMORY.md",
+        roots.vault / "memory" / "r.md",
+        roots.app_memory.parent / "app.sqlite3",
+        fake_home / ".claude" / "settings.json",
+        roots.app_memory.parent / SESSION_TMP / "ab12cd34" / "a.txt",
+        roots.vault / "notes" / "a.md",
+    ):
+        output = await fence.fence(_input("Write", _write(path)), "t", _CONTEXT)
+        reason = fence_reason("Write", _write(path), roots, tainted=tainted, card_run=card_run)
+        assert await fence.check_write([str(path)], None) == reason, path
+        assert output == ({} if reason is None else _denied_with(reason)), path
+
+
+async def test_check_write_returns_the_first_refusal(roots: FenceRoots) -> None:
+    fence = _fence(roots, _Taint())
+    paths = ["notes/a.md", "memory/r.md", "bot-memory/b/x.md"]
+    assert await fence.check_write(paths, None) == MSG_RECORDS
+    assert await fence.check_write(paths[::-1], None) == MSG_BOT_MEMORY
+
+
+async def test_check_write_resolves_paths_off_the_loop_and_keeps_a_new_mark(
+    roots: FenceRoots, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = asyncio.get_running_loop()
+    fence = _fence(roots, _Taint())
+    threads: list[int] = []
+
+    def check(*args: Any, **kwargs: Any) -> str | None:
+        threads.append(threading.get_ident())
+        if len(threads) == 1:
+            loop.call_soon_threadsafe(fence.note, "web")
+        return fence_reason(*args, **kwargs)
+
+    monkeypatch.setattr(bot_fence, "fence_reason", check)
+    assert await fence.check_write(["CLAUDE.md"], None) == MSG_TAINTED
+    assert threads and threading.get_ident() not in threads
+
+
+async def test_check_write_keeps_a_mark_received_during_the_card_read(roots: FenceRoots) -> None:
+    loop = asyncio.get_running_loop()
+    reading = asyncio.Event()
+    release = threading.Event()
+
+    def card_run() -> bool:
+        loop.call_soon_threadsafe(reading.set)
+        if not release.wait(HANG_GUARD_S):
+            raise TimeoutError
+        return False
+
+    fence = _card_run_fence(roots, _Taint(), card_run)
+    async with asyncio.timeout(HANG_GUARD_S):
+        pending = asyncio.create_task(fence.check_write(["CLAUDE.md"], None))
+        try:
+            await reading.wait()
+            fence.note("web")
+        finally:
+            release.set()
+        assert await pending == MSG_TAINTED
+
+
+async def test_cancelled_read_cannot_clear_a_newer_card_run(roots: FenceRoots) -> None:
+    loop = asyncio.get_running_loop()
+    reading = asyncio.Event()
+    finished = asyncio.Event()
+    release = threading.Event()
+    reads = 0
+
+    def card_run() -> bool:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            loop.call_soon_threadsafe(reading.set)
+            if not release.wait(HANG_GUARD_S):
+                raise TimeoutError
+            loop.call_soon_threadsafe(finished.set)
+            return False
+        return reads == 2
+
+    fence = _card_run_fence(roots, _Taint(), card_run)
+    async with asyncio.timeout(HANG_GUARD_S):
+        pending = asyncio.create_task(fence.check_write(["CLAUDE.md"], None))
+        try:
+            await reading.wait()
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+            assert await fence.check_write(["CLAUDE.md"], None) == MSG_CARD_RUN
+        finally:
+            release.set()
+        await finished.wait()
+        assert await fence.check_write(["CLAUDE.md"], None) == MSG_CARD_RUN
+        assert reads == 2
+
+
+async def test_note_holds_taint_at_once_and_stores_it_once_off_the_loop(roots: FenceRoots) -> None:
+    loop = asyncio.get_running_loop()
+    stored: list[tuple[str, int]] = []
+    done = asyncio.Event()
+
+    def mark(source: str) -> None:
+        stored.append((source, threading.get_ident()))
+        loop.call_soon_threadsafe(done.set)
+
+    fence = WriteFence(
+        roots, tainted=lambda: False, mark=mark, mcp_off=lambda: NOTHING_OFF, own=frozenset()
+    )
+    fence.note("web")
+    assert fence.is_tainted()
+    fence.note("web")
+    assert await fence.check_write(["CLAUDE.md"], None) == MSG_TAINTED
+    async with asyncio.timeout(HANG_GUARD_S):
+        await done.wait()
+    assert len(stored) == 1
+    assert stored[0][0] == "web"
+    assert stored[0][1] != threading.get_ident()
 
 
 async def test_a_worker_fence_leaves_the_trees_instruction_files_writable(

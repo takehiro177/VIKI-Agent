@@ -46,8 +46,9 @@ from viki_agent.conversations import codex
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
-from viki_agent.drivers.base import Answer
+from viki_agent.drivers.base import Answer, StartError
 from viki_agent.events import Event, ModelOption, SessionStarted, TextDone, TurnDone, Usage
+from viki_agent.messaging.bot_fence import WriteFence
 from viki_agent.messaging.bot_usage import BotUsage
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.server import create_app
@@ -116,6 +117,8 @@ def _client(rig: Rig) -> TestClient:
             catalog=rig.catalog,
             static_dir=None,
             workspaces=rig.workspaces,
+            # As at app startup, supply the exclusions so the server binds Bot learning.
+            denied_roots=lambda: (rig.home, rig.data),
             settings=rig.settings,
             readiness=rig.readiness,
             codex_login=CodexLogin(rig.data),
@@ -602,6 +605,46 @@ def test_open_during_bot_preparation_respects_the_committed_provider(
         assert not rig.drivers
 
 
+@pytest.mark.parametrize(
+    ("mode", "error"),
+    [
+        ("full_access", None),
+        ("ask", StartError("bad_request", "This Bot's vault is unavailable.")),
+        ("auto_review", RuntimeError("resolver failed")),
+    ],
+)
+def test_codex_bot_refuses_to_start_or_resume_without_its_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, error: Exception | None
+) -> None:
+    rig, bot_id = Rig(tmp_path), ident()
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    spawner = _spawn(monkeypatch, [], tmp_path)
+    with _client(rig) as client:
+        sid, request = _create_codex_bot(client, rig, bot_id)
+        path = f"/api/v2/bots/{bot_id}/chat"
+        assert client.post(path, headers=WRITE, json=request).status_code == 200
+        if mode != "full_access":
+            rig.state.store.bind_codex_thread(sid, NATIVE_ID)
+            rig.state.store.save_codex_mode(sid, mode)
+
+    resolve = AsyncMock(return_value=None, side_effect=error)
+    monkeypatch.setattr(session.SessionManager, "_resolve_bot_fence", resolve)
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, existing_only=True)
+        assert opened["data"]["mode"] == mode
+        frames = _mutate(ws, opened, "turn.send", text="Review")
+        resolve.assert_awaited_once_with(sid)
+        assert not spawner.children and not rig.drivers
+        assert frames[-1]["data"] == {"status": "rejected", "reason": "no_target"}
+        failure = next(frame["data"] for frame in frames if frame["type"] == "error")
+        assert failure["code"] == "bad_request"
+        assert failure["message"] == (
+            error.message
+            if isinstance(error, StartError)
+            else "This Bot's safety checks couldn't start. Restart VIKI Agent and try again."
+        )
+
+
 def test_removed_bot_cannot_send_on_a_live_codex_thread_but_keeps_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -618,7 +661,7 @@ def test_removed_bot_cannot_send_on_a_live_codex_thread_but_keeps_history(
             [
                 *_setup(tmp_path),
                 _call(4, "thread/start"),
-                _reply(4, _start_result(rig.vault)),
+                _reply(4, {**_start_result(rig.vault), "approvalPolicy": "untrusted"}),
                 _call(5, "mcpServerStatus/list"),
                 _reply(5, {"data": [], "nextCursor": None}),
                 _call(6, "turn/start"),
@@ -680,7 +723,7 @@ def test_bot_codex_model_and_effort_reach_the_thread_and_turn_after_restart(
                 ]
             )
         index = 5 if resume else 4
-        start = {**_start_result(rig.vault), "model": "gpt-y"}
+        start = {**_start_result(rig.vault), "model": "gpt-y", "approvalPolicy": "untrusted"}
         spawner = _spawn(
             monkeypatch,
             [
@@ -768,9 +811,21 @@ def test_codex_resumes_after_permission_changes_during_a_store_commit(
 ) -> None:
     rig = Rig(tmp_path)
     launches = []
+    fences: list[tuple[str, WriteFence]] = []
+    resolve = session.SessionManager._resolve_bot_fence
+
+    async def record_fence(manager: session.SessionManager, sid: str) -> WriteFence:
+        fence = await resolve(manager, sid)
+        assert fence is not None and fence.roots.cwd == rig.vault
+        fences.append((sid, fence))
+        return fence
 
     def factory(_exe: Path, _cwd: Path, **params: Any) -> FakeCodex:
         launches.append((params["thread_id"], params["mode"]))
+        if bot:
+            assert params["guard"] is fences[-1][1]
+        else:
+            assert "guard" not in params
         return FakeCodex(None, params["thread_id"], params["save_thread"], params["emit"])
 
     def contended(read: Callable[[str], object]) -> Callable[[str], object]:
@@ -784,6 +839,7 @@ def test_codex_resumes_after_permission_changes_during_a_store_commit(
 
         return lookup
 
+    monkeypatch.setattr(session.SessionManager, "_resolve_bot_fence", record_fence)
     monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
     monkeypatch.setattr(session, "CodexDriver", factory)
     with _client(rig) as client, authed(client) as ws:
@@ -808,6 +864,11 @@ def test_codex_resumes_after_permission_changes_during_a_store_commit(
             replies = [f["data"]["text"] for f in sent if f["type"] == "text.done"]
             assert replies == [f"Codex received Continue in {mode}"]
         assert launches == [(None, "full_access"), (NATIVE_ID, "ask"), (NATIVE_ID, "auto_review")]
+        if bot:
+            assert [target for target, _ in fences] == [opened["session_id"]] * 3
+            assert len({fence for _, fence in fences}) == 3
+        else:
+            assert not fences
 
 
 def test_window_selects_codex_and_reopens_the_same_thread(
