@@ -237,7 +237,9 @@ class ProfileService:
         document = source["document"]
         document["runtime"]["provider"] = target_runtime
         document["provenance"] = {
-            "kind": "duplicate",
+            # A copy of a chat's words is a chat's too: a Bot on it waits for Apply
+            # (`agent_manage.CHAT`).
+            "kind": "chat" if document["provenance"]["kind"] == "chat" else "duplicate",
             "derived_from": {"profile_id": source_id, "revision": expected_revision},
             "native_source": None,
         }

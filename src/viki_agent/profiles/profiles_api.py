@@ -36,6 +36,34 @@ def _integer(value: str) -> int:
     return int(value)
 
 
+def refusal(error: ProfileError) -> tuple[str, int]:
+    """The code and status a route answers `error` with."""
+    if error.code in {"corrupt", "protection"}:
+        return "unavailable", 503
+    if error.code == "not_found":
+        return error.code, 404
+    if error.code in {
+        "conflict",
+        "command_conflict",
+        "newer_version",
+        "workspace_restart_required",
+        "session_exists",
+        "transcript_missing",
+    }:
+        return error.code, 409
+    if error.code == "capacity":
+        return error.code, 429
+    if error.code in {
+        "provider_unavailable",
+        "settings_unavailable",
+        "workspace_unavailable",
+        "capability_unverified",
+        "invalid_catalog",
+    }:
+        return error.code, 503
+    return error.code, 400
+
+
 def profile_routes(
     service: ProfileService,
     *,
@@ -218,35 +246,10 @@ def profile_routes(
         try:
             return await asyncio.shield(task)
         except ProfileError as error:
-            if error.code in {"corrupt", "protection"}:
-                return failure("unavailable", "Profile storage is unavailable.", 503)
-            status = (
-                404
-                if error.code == "not_found"
-                else 409
-                if error.code
-                in {
-                    "conflict",
-                    "command_conflict",
-                    "newer_version",
-                    "workspace_restart_required",
-                    "session_exists",
-                    "transcript_missing",
-                }
-                else 429
-                if error.code == "capacity"
-                else 503
-                if error.code
-                in {
-                    "provider_unavailable",
-                    "settings_unavailable",
-                    "workspace_unavailable",
-                    "capability_unverified",
-                    "invalid_catalog",
-                }
-                else 400
-            )
-            return failure(error.code, "The profile operation could not be completed.", status)
+            code, status = refusal(error)
+            if code == "unavailable":
+                return failure(code, "Profile storage is unavailable.", status)
+            return failure(code, "The profile operation could not be completed.", status)
         except ProfileDocumentError as error:
             return json_response(
                 {
