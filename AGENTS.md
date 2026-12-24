@@ -1,6 +1,9 @@
 # VIKI Agent: contributor rules
 
-VIKI Agent is a local chat UI for a VIKI vault (`<vault>`). Its Python server
+VIKI Agent is the Decision Engine for an autonomous software factory: it keeps what an
+organization knows and decides in a shared VIKI vault (`<vault>`), works out what needs to happen
+next and has Bots carry it out within the user's limits. `docs/concepts.md`, "The vision", says why.
+It is a local app. Its Python server
 (Starlette/uvicorn, 127.0.0.1:8765) runs stock Claude Code or Codex per ordinary chat. The
 Claude driver uses stream-json, and the Codex driver uses the CLI's stdio app-server protocol.
 Both map their frames to the app's event protocol. The server serves a React UI in a Chromium

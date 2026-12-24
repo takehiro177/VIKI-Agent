@@ -3609,6 +3609,8 @@ def create_app(
                     storage=storage_answer,
                     chats=lambda: worker_chats,
                     history=worker_history,
+                    revoke_bot=bot_runtime.revoke if bot_runtime is not None else None,
+                    copies_released=copies_released,
                 )
             )
             routes.extend(

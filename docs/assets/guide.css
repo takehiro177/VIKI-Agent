@@ -208,7 +208,7 @@ main { min-width: 0; border-left: 1px solid var(--line); }
 .platforms li { display: inline-flex; align-items: center; gap: .5rem; }
 .platforms .icon { width: 1rem; height: 1rem; }
 .hero-shot { margin-top: clamp(2rem, 4vw, 3rem); }
-.hero-shot img, .wide-shot img, .feature-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--surface); }
+.hero-shot img, .feature-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--surface); }
 
 /* Chapters */
 .chapter { padding: clamp(3rem, 6vw, 5rem) clamp(1.5rem, 4.5vw, 5rem); border-top: 1px solid var(--hair); }
@@ -222,8 +222,8 @@ main { min-width: 0; border-left: 1px solid var(--line); }
 .fine { color: var(--faint); font-size: .9rem; line-height: 1.55; }
 .fine strong { color: var(--muted); font-weight: 600; }
 
-/* What it is: four parts and the line that connects them */
-.parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+/* Why decisions: the three capabilities and the line that connects them */
+.parts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .part { display: flex; flex-direction: column; padding: 1.5rem; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--surface); }
 .part h3 { margin-bottom: .75rem; font-size: 1.25rem; }
 .part p { color: var(--muted); }
@@ -270,8 +270,7 @@ main { min-width: 0; border-left: 1px solid var(--line); }
 .then-row p { color: var(--muted); font-size: .92rem; line-height: 1.55; }
 .then-row p strong { color: var(--ink); font-weight: 600; }
 
-/* Proactive work */
-.wide-shot { margin: 0; }
+/* The boundaries you set */
 .grants { display: grid; gap: .75rem; max-width: 60rem; padding: 1.25rem; border: 1px solid var(--card-line); border-radius: var(--radius); background: var(--surface); }
 .grant-row { display: flex; align-items: flex-start; gap: 1rem; }
 .grant { display: inline-block; flex: none; min-width: 6rem; padding: .125rem .75rem; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); text-align: center; font-size: .82rem; font-weight: 600; }

@@ -1,10 +1,11 @@
 # VIKI Agent documentation
 
-People across an organization can [share one Markdown vault through Git](using-the-app.md#share-a-vault-through-git).
-Record what your team knows, what it decided and why. A chat can use those notes to
-compare approaches, explain a past decision or write a test.
-The Decision Engine can suggest a next step or start work you’ve authorized. On Kanban,
-Chief assigns work to specialist Bots and Checker checks the result.
+VIKI Agent is the Decision Engine for an autonomous software factory. Your organization keeps
+what it knows, what it decided and why in one Markdown vault,
+[shared through Git](using-the-app.md#share-a-vault-through-git). The Decision Engine works out
+what needs to happen next, and can start work you’ve authorized. On Kanban, Chief assigns work to
+specialist Bots and Checker checks the result. [The vision](concepts.md#the-vision) explains why
+these parts belong together.
 
 1. Start with [Getting started](getting-started.md) to set up Claude Code or Codex.
 2. See [Chat and approve work](using-the-app.md#chat-and-approve-work) to choose an agent,

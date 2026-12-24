@@ -1,7 +1,8 @@
 # Getting started
 
-Install VIKI Agent from a source checkout, connect a model, and start a chat. The
-[guide](index.html) gives an illustrated overview; these manuals have the full steps.
+VIKI Agent is the Decision Engine for an autonomous software factory. Install it, connect a model
+and open or create the vault your organization shares. The [guide](index.html) gives an
+illustrated overview; these manuals have the full steps.
 
 ## What you need
 
@@ -118,8 +119,9 @@ The first launch opens the setup guide on **Welcome to VIKI**. Choose **Claude C
   Codex card in **Settings › Providers** shows **Ready** when the CLI and sign-in are ready.
   This sign-in is separate from Codex in your terminal.
 
-Choose **Create a vault**, **Open a folder** or **Set up later**. Opening a folder registers it
-read-only for VIKI saves. If that folder already has its own Claude Code instructions, hooks,
+A vault is a Markdown folder of what your organization knows, what it decided and why. Choose
+**Create a vault**, **Open a folder** or **Set up later**. Opening a folder registers it read-only
+for VIKI saves. If that folder already has its own Claude Code instructions, hooks,
 settings or Git repository, review those before you confirm it. With **Set up later**, you can
 chat without a vault. A new vault selection takes effect after you restart VIKI Agent. To work
 on code, open **Projects**, choose **Add project…** and trust the folder on its **Settings** tab.
