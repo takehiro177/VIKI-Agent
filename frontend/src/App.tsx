@@ -9249,7 +9249,6 @@ export function App({
       } catch {}
       throw new CardLineApiError(
         auto ? "no_thread" : result.failed === "launch_blocked" ? "launch_blocked" : "unavailable",
-        "launch",
       );
     }
   }

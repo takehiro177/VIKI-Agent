@@ -356,8 +356,11 @@ test("a Codex draft shows the notify fix on account check and blocked Enter", as
   expect(durable.submissions).toHaveLength(0);
   status = { state: "ready", models: MODELS, login_pending: false };
   fireEvent.click(check);
-  await waitFor(() => expect(send.disabled).toBe(false));
-  expect(screen.queryByText(message)).toBeNull();
+  // The composer's effect clears its blocked-Enter notice after Send becomes available.
+  await waitFor(() => {
+    expect(send.disabled).toBe(false);
+    expect(screen.queryByText(message)).toBeNull();
+  });
   expect(durable.submissions).toHaveLength(0);
 });
 

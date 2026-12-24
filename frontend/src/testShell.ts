@@ -631,7 +631,7 @@ export function fakeShellApi(overrides: Partial<FakeShellData> = {}): FakeShellA
     },
     async policy(workspaceId) {
       record("policy", workspaceId);
-      return data.inspection;
+      return { ...data.inspection, workspace_id: workspaceId };
     },
     async setPolicy(
       commandId,

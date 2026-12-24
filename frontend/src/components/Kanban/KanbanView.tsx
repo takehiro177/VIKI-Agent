@@ -374,9 +374,9 @@ export function KanbanView({
   // read synchronously, so a second click cannot slip in before the next render.
   const lineBusyRef = useRef(new Set<string>());
   const [lineBusy, setLineBusy] = useState<ReadonlySet<string>>(new Set());
-  const [lineNotes, setLineNotes] = useState<
-    ReadonlyMap<string, { text: string; start: "claim" | "launch" | null }>
-  >(new Map());
+  const [lineNotes, setLineNotes] = useState<ReadonlyMap<string, { text: string; start: boolean }>>(
+    new Map(),
+  );
   // The dry run's refusal codes per card ref, from the last answer that was still current.
   const [startCodes, setStartCodes] = useState<ReadonlyMap<string, string>>(new Map());
   const checkFlight = useRef({ busy: false, again: false });
@@ -517,8 +517,9 @@ export function KanbanView({
               for (const [slot, item] of items.entries()) {
                 const note = notes.get(item.ref);
                 if (!note?.start || previous.get(item.ref) !== note) continue;
-                // A dry run checks the claim. It cannot confirm that the chat opened.
-                if (note.start === "launch" && checked[slot] === null) continue;
+                // A ready answer explains nothing: the window's own refusals (no free task, the
+                // chat did not open) are outside the dry run. Only a refusal code replaces a note.
+                if (checked[slot] === null) continue;
                 next.delete(item.ref);
               }
               return next;
@@ -593,11 +594,7 @@ export function KanbanView({
     if (mountedRef.current) setLineBusy(new Set(lineBusyRef.current));
   }
 
-  function putNote(
-    ref: string,
-    text: string | null,
-    start: "claim" | "launch" | null = null,
-  ): void {
+  function putNote(ref: string, text: string | null, start = false): void {
     if (!mountedRef.current) return;
     setLineNotes((prev) => {
       const next = new Map(prev);
@@ -619,11 +616,7 @@ export function KanbanView({
       await onStartCard(card, botId);
     } catch (error) {
       started = cardLineWords(error);
-      putNote(
-        card.ref,
-        started,
-        error instanceof CardLineApiError && error.stage === "launch" ? "launch" : "claim",
-      );
+      putNote(card.ref, started, true);
     }
     markBusy(card.ref, false);
     if (mountedRef.current) request();

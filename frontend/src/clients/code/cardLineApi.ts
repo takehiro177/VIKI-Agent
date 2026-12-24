@@ -187,10 +187,7 @@ export interface CardOpsJson {
 /** The server's typed code, "not_found" for a 404 or 405 that carries none (an older server),
  * "invalid_vault" or "invalid_body" for a request refused before sending, or "unavailable". */
 export class CardLineApiError extends Error {
-  constructor(
-    readonly code: string,
-    readonly stage?: "launch",
-  ) {
+  constructor(readonly code: string) {
     super(code);
   }
 }

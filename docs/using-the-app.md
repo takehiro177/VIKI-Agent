@@ -2061,8 +2061,8 @@ of the vault that works its owner seat, shows **Start**.
 
 **Vault cards.** A todo or working card with no `project/<slug>` tag, and a Bot of the vault that
 works its owner seat, shows **Start**. It opens that Bot's task chat in the vault, with no
-worktree. Vault cards start automatically in eligible vaults under the same rules. VIKI
-respects previous opt-outs. The task, check and fix chats run in auto mode.
+worktree. After your first **Start**, other runs on that card can start automatically
+unless the vault has opted out. The task, check and fix chats run in auto mode.
 
 When you enable **Bots work on their own** in project **Settings**, the task, check
 and repair chats run in auto mode unless the Bot's profile pins a mode. Claude Code's auto

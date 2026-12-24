@@ -160,7 +160,7 @@ Plan-mode chats wait for your approval before making changes. **Approve** lets t
 
 Decision can run up to two chats at once. Each counts against its own daily limit. While one is open, Decision waits to start another chat on its own. Saved checks and inbox suggestions can still run. Look for **Started by VIKI** in your session list. **Stop** ends one chat and **Stop all** ends them all. Once you stop a chat, Decision won't restart that item on its own.
 
-Decision starts a Bot through its tested routine under **Start Bots' work**. Kanban can run up to two automatic cards at once without a routine. Vault cards start by default in eligible vaults unless you opted out. Code cards require **Bots work on their own** for automatic starts. Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send to your phone.
+Decision starts a Bot through its tested routine under **Start Bots' work**. Kanban can run up to two automatic cards at once without a routine. A vault card needs your first **Start** before automatic runs. Code cards require **Bots work on their own** for automatic starts. Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send to your phone.
 
 When Decision holds a chat under **Allowed**, **Why now** tells you why. You can start it yourself as under **Ask first**. Once you reach the daily limit for that kind of chat, the item offers no start. Chats you start from those items count too.
 

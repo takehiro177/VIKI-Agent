@@ -135,7 +135,7 @@ start eligible code cards. VIKI Agent stores the project's folder ID in `bots.au
 This also lets VIKI Agent push a checked commit and open a draft pull request under the
 [automatic publication rules](security.md#pull-request-writes-from-the-window). You merge it.
 
-Cards without a project tag can start by default in an open ordinary or protected vault.
+Cards without a project tag need your first **Start** before VIKI Agent starts runs on its own.
 `bots.manual_vaults` lists vault IDs that opted out. [Decision](decision-engine.md#start-bots-work)
 has its own settings for starting routines.
 

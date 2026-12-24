@@ -2111,7 +2111,7 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
     it.each(["unavailable", "launch_blocked"])(
       "a ready claim cannot erase a chat launch failure (%s)",
       async (code) => {
-        const onStartCard = vi.fn().mockRejectedValue(new CardLineApiError(code, "launch"));
+        const onStartCard = vi.fn().mockRejectedValue(new CardLineApiError(code));
         const onCheckStarts = vi.fn().mockResolvedValue([null]);
         setup(cardsApi({ "kanban/a.md": ["todo", TAGS] }), {
           botsApi: withProjects([engineer()]),
@@ -2128,6 +2128,24 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
             ? t("kanban.refusal.unavailable")
             : t("kanban.refusal.launch_blocked"),
         );
+      },
+    );
+
+    it.each(["tasks_full", "unavailable", "overloaded"])(
+      "a ready dry run cannot erase a Start refusal it does not check (%s)",
+      async (code) => {
+        const onCheckStarts = vi.fn().mockResolvedValue([null]);
+        setup(cardsApi({ "kanban/a.md": ["todo", TAGS] }), {
+          botsApi: withProjects([engineer()]),
+          onStartCard: vi.fn().mockRejectedValue(new CardLineApiError(code)),
+          onCheckStarts,
+        });
+        const tile = await waitFor(() => cardOf("kanban/a.md"));
+        await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(1));
+        fireEvent.click(within(tile).getByRole("button", { name: "Start" }));
+        await waitFor(() => expect(onCheckStarts).toHaveBeenCalledTimes(2));
+        await act(async () => {});
+        expect((await within(tile).findByRole("alert")).textContent).toBeTruthy();
       },
     );
 

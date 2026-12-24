@@ -1207,7 +1207,10 @@ what it leaves out.
 While a VIKI Agent window is open on an ordinary or protected vault, the window can start a
 code card by itself, in a project whose **Bots work on their own** switch is on, or a vault card (no
 project tag) in a vault whose Bots work on their own (the default; `bots.manual_vaults` lists the
-vaults opted out, the window has no switch for it, and a chat's change to it waits for Apply). It
+vaults opted out, the window has no switch for it, and a chat's change to it waits for Apply). A
+vault card also needs your first **Start**, including one a chat or a Bot wrote. VIKI Agent
+remembers that approval for the card's path in the vault on this computer. Ops, Checker and fixes
+need it too, unless the card already has a bound project copy. The window
 sends the same Start the Start button sends, with `auto: true`, so it is a third automatic start path beside
 Decision's routine and the Checker launcher. Like Start, it takes the window token only: no
 Bot, routine or other client can send it. The server decides every time and trusts nothing the
