@@ -43,11 +43,11 @@
    seat item (`SEATS`) takes its type's kind (`_SEAT_KINDS`: a waiting run "ask", a working one
    "inform", a Start offer "suggest", a run report or hold "report") and, all but a waiting run
    (`seat_waiting`), at most "list"; a Look item (`LOOKS`) takes its type's kind (`_LOOK_KINDS`:
-   a waiting chat and a memory drift "ask", the rest "report") and at most "list"; a Look
-   mission (`LOOK_MISSIONS`) reaches the arbiter with no `work_allowed`, so the arbiter gives it
-   no work, and then takes "suggest", at most "list", and work "prepare" only while it is not
-   silent, its `work_allowed` names prepare and the Look grant (`grant_look`) is not Off, else
-   none (`_look_outcome`); a second look (`SECOND_LOOKS`) reaches the arbiter with no
+   a waiting chat, a memory drift and the decision notes "ask", the rest "report") and at most
+   "list"; a Look mission (`LOOK_MISSIONS`) reaches the arbiter with no `work_allowed`, so the
+   arbiter gives it no work, and then takes "suggest", at most "list", and work "prepare" only while
+   it is not silent, its `work_allowed` names prepare and the Look grant (`grant_look`) is not Off,
+   else none (`_look_outcome`); a second look (`SECOND_LOOKS`) reaches the arbiter with no
    `work_allowed` too: its offer then takes `_look_outcome` under its own grant
    (`grant_second_look`), and its finding (`facts["found"]`) "suggest", the arbiter's level and
    no work; a project plan (`PROJECT_PLANS`) reaches it with no `work_allowed` as well: its
@@ -208,8 +208,13 @@ _SEAT_KINDS = {
     "seat_start": "suggest",
     "seat_report": "report",
 }
-# What each Look item asks of the user: only a waiting chat and a memory drift need an answer.
-_LOOK_KINDS = dict.fromkeys(LOOKS, "report") | {"chat_waiting": "ask", "memory_drift": "ask"}
+# What each Look item asks of the user: a waiting chat, a memory drift and the decision notes need
+# an answer.
+_LOOK_KINDS = dict.fromkeys(LOOKS, "report") | {
+    "chat_waiting": "ask",
+    "memory_drift": "ask",
+    "decision_notes": "ask",
+}
 _HEX_KEY = re.compile(r"[0-9a-f]{64}")
 _MICRO_USD_PER_MTOK = round(PRICE_USD_PER_MTOK * 1_000_000)
 _LATENCY_MS = 60_000  # the bounds of the stored columns

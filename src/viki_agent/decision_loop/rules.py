@@ -51,6 +51,7 @@ REASONS = (
     "seat_report",
     "recovery_needs_you",
     "memory_source_changed",
+    "decision_needs_you",
     "bridge_stopped",
     "chat_waiting",
     "send_uncertain",
@@ -274,6 +275,7 @@ _SEAT_REASONS = {
 _LOOK_REASONS = {
     "vault_recovery": "recovery_needs_you",
     "memory_drift": "memory_source_changed",
+    "decision_notes": "decision_needs_you",
     "bridge_stopped": "bridge_stopped",
     "chat_waiting": "chat_waiting",
     "send_uncertain": "send_uncertain",

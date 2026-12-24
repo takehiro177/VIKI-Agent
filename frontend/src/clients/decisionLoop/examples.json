@@ -94,7 +94,7 @@
     "nudge": 3,
     "glow": 5,
     "working": 1,
-    "open": 35,
+    "open": 36,
     "checked_at": "2026-10-21T14:02:00.000Z",
     "paused_until": null,
     "focus_until": "2026-10-21T15:00:00.000Z",
@@ -550,6 +550,32 @@
           }
         ],
         "created_at": "2026-10-21T07:45:00.000Z",
+        "mission_id": null
+      },
+      {
+        "item_key": "7d6679ff85e1e33a2cfbfab259ecd0c9493caac10b331890667eb2f5a2fc93eb",
+        "episode_id": "b0f7c6de-52a1-4c39-8e64-1f9d3a7b2c58",
+        "candidate": "decision_notes",
+        "kind": "ask",
+        "level": "list",
+        "what": "A decision waits for your answer.",
+        "why": "Chats and Bots follow a decision once you accept it.",
+        "evidence": [
+          {
+            "label": "The garden planner keeps one task list",
+            "workspace_id": "315d31aa-25ed-45a7-a4b8-5c582ce841fb",
+            "ref": "decisions/The garden planner keeps one task list.md"
+          }
+        ],
+        "actions": [
+          {
+            "type": "draft_new",
+            "label": "Go through it",
+            "primary": true,
+            "text": "Go through the decisions in this vault that need me, one question at a time, your recommendation first: each note in decisions/ that is still proposed, then each accepted one whose revisit date has come. Use this vault's own decide skill if it has one. Change a note only once I have answered."
+          }
+        ],
+        "created_at": "2026-10-21T07:42:00.000Z",
         "mission_id": null
       },
       {
@@ -1081,6 +1107,7 @@
         { "candidate": "seat_report", "start": 0.0, "now": 0.0, "support": 0 },
         { "candidate": "vault_recovery", "start": 0.0, "now": 0.0, "support": 0 },
         { "candidate": "memory_drift", "start": 0.0, "now": 0.0, "support": 0 },
+        { "candidate": "decision_notes", "start": 0.0, "now": 0.0, "support": 0 },
         { "candidate": "bridge_stopped", "start": 0.0, "now": 0.0, "support": 0 },
         { "candidate": "chat_waiting", "start": 0.0, "now": 0.0, "support": 0 },
         { "candidate": "send_uncertain", "start": 0.0, "now": 0.0, "support": 0 },

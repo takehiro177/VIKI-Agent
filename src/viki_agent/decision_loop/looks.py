@@ -1,5 +1,6 @@
 """The Look candidates: items for what VIKI sees without a chat in view, built from the facts
-`vault_look` and `app_look` read. Pure: no I/O, no clock read (`now` is passed in).
+`vault_look`, `decision_notes` and `app_look` read. Pure: no I/O, no clock read (`now` is passed
+in).
 
 Every item's title is its type words, with no evidence, related chat or ref, and no work
 (`work_allowed=()`), so `build_state` sends the model the kind of item and nothing it could name.
@@ -89,6 +90,47 @@ def vault_candidates(
             )
         )
     return found
+
+
+def decision_candidates(
+    read: contracts.DecisionNotes, scope: str, now: datetime
+) -> list[Candidate]:
+    """The one `decision_notes` item, or none: the decisions waiting for an answer ("proposed",
+    unchanged for `DECISION_WAIT`) and those due a second look ("accepted", with a revisit date of
+    today or earlier). It is keyed by both sets, so it returns only when one changes. `facts`:
+    "workspace_id", "waiting" and "due" (the counts) and "refs", the waiting ones first, oldest
+    change first, then the due ones by date, at most `MAX_DECISIONS_SHOWN`. A ref holds the
+    decision's title, so the refs stay out of `evidence`, which the model reads."""
+    waiting = sorted(
+        (
+            note
+            for note in read.notes
+            if note.status == "proposed" and now - note.changed >= contracts.DECISION_WAIT
+        ),
+        key=lambda note: (note.changed, note.ref),
+    )
+    dated = sorted(
+        (note.revisit, note.ref)
+        for note in read.notes
+        if note.status == "accepted" and note.revisit is not None and note.revisit <= now.date()
+    )
+    if not waiting and not dated:
+        return []
+    asked = [note.ref for note in waiting]
+    due = [ref for _, ref in dated]
+    return [
+        _look(
+            "decision_notes",
+            item_key("decision_notes", scope, "waiting", *sorted(asked), "due", *sorted(due)),
+            {
+                "workspace_id": scope,
+                "waiting": len(asked),
+                "due": len(due),
+                "refs": tuple([*asked, *due][: contracts.MAX_DECISIONS_SHOWN]),
+            },
+            (),
+        )
+    ]
 
 
 def app_candidates(

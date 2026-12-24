@@ -843,8 +843,9 @@ def test_the_launcher_example_shows_each_seat_type_with_its_actions() -> None:
 
 
 def test_the_launcher_example_shows_each_look_type_with_its_open_action() -> None:
-    """One launcher item per `LOOKS` type with no evidence and one primary action: the vault
-    ones open the vault view in the scope, the messaging one Messaging, the chat ones a chat."""
+    """One launcher item per `LOOKS` type with one primary action and, but for the decision
+    notes' chips, no evidence: the vault ones open the vault view in the scope, the decision notes
+    draft a message, the messaging one opens Messaging, the chat ones a chat."""
     items = {item["candidate"]: item for item in _built()["launcher"]["items"]}
     assert {
         name: (
@@ -856,12 +857,23 @@ def test_the_launcher_example_shows_each_look_type_with_its_open_action() -> Non
     } == {
         "vault_recovery": ("report", [], [("open_vault", True)]),
         "memory_drift": ("ask", [], [("open_vault", True)]),
+        "decision_notes": (
+            "ask",
+            [
+                {
+                    "label": "The garden planner keeps one task list",
+                    "workspace_id": wire._EXAMPLE_SCOPE,
+                    "ref": "decisions/The garden planner keeps one task list.md",
+                }
+            ],
+            [("draft_new", True)],
+        ),
         "bridge_stopped": ("report", [], [("open_messaging", True)]),
         "chat_waiting": ("ask", [], [("open_chat", True)]),
         "send_uncertain": ("report", [], [("open_chat", True)]),
         "mcp_context": ("report", [], [("open_chat", True)]),
     }
-    for name in contracts.VAULT_LOOKS:
+    for name in ("vault_recovery", "memory_drift"):
         (action,) = items[name]["actions"]
         assert action["workspace_id"] == wire._EXAMPLE_SCOPE
 
@@ -958,7 +970,7 @@ def test_the_launcher_example_shows_project_plan_offers_and_a_finding() -> None:
         ("open_chat", "Open plan", True)
     ]
     assert stalled_finding["actions"][0]["session_id"] == "8e7d6c5b-4a39-4281-9f0e-1d2c3b4a5f6e"
-    assert len({i["episode_id"] for i in _built()["launcher"]["items"]}) == 35
+    assert len({i["episode_id"] for i in _built()["launcher"]["items"]}) == 36
 
 
 def test_missions_block_counts_todays_project_plans() -> None:
@@ -1110,7 +1122,7 @@ def test_the_example_walk_names_each_misfit(
 def test_example_views_are_fresh_each_call() -> None:
     first = wire.example_views()
     first["launcher"]["items"].clear()
-    assert len(wire.example_views()["launcher"]["items"]) == 35
+    assert len(wire.example_views()["launcher"]["items"]) == 36
 
 
 def _client_vocabularies() -> dict[str, Any]:

@@ -22,6 +22,7 @@ import pytest
 from tests.decision_loop.fakes import WALL, FakeActor, FakeClock, FakeHost, settings_values
 from viki_agent import protection
 from viki_agent.automation.routines import stamp
+from viki_agent.decision_loop import action_registry
 from viki_agent.decision_loop.agenda import DecisionAgenda, ItemWrite
 from viki_agent.decision_loop.contracts import (
     CANDIDATES,
@@ -451,7 +452,9 @@ def test_the_brief_fills_the_template_from_the_item() -> None:
         f"Goal: {WHAT}\n"
         f"Evidence:\n- {LABEL}\n- Plan\n"
         "How: Plan only. Do not change files; present your plan for approval, opening with what "
-        "it will do in one or two plain sentences.\n"
+        "it will do in one or two plain sentences. If this folder has a decisions folder, "
+        "follow the accepted decisions in it that fit, or say in the plan which one should "
+        "change and why.\n"
         "Budget: this turn, at most 30 minutes.\n"
         "Done when: a plan for this, ready for approval\n"
         f"Deadline: {DEADLINE.astimezone().strftime('%Y-%m-%d %H:%M')}\n"
@@ -469,6 +472,35 @@ def test_the_brief_fills_the_template_from_the_item() -> None:
         "Report: lead with the result in one or two plain sentences; details after.\n"
         "Do not start other chats, change VIKI Agent settings, or edit AGENTS.md or memory files."
     )
+
+
+FOLLOW_DECISIONS = (
+    " If this folder has a decisions folder, follow the accepted decisions in it that fit, or say "
+    "in the plan which one should change and why."
+)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        item(),
+        item(candidate="act_idea"),
+        item(candidate=f"{action_registry.SAVED_PREFIX}tidy"),
+        project_plan(),
+        project_plan(candidate="overdue_tasks", ref=TASKS_NOTE),
+    ],
+    ids=["task", "idea", "saved", "stalled_project", "overdue_tasks"],
+)
+def test_a_plan_brief_ends_its_how_line_with_the_accepted_decisions(record: ItemRecord) -> None:
+    (how,) = [one for one in brief(record, "prepare").split("\n") if one.startswith("How: ")]
+    assert how.endswith("." + FOLLOW_DECISIONS)
+    assert how.count("decisions folder") == 1
+    assert "decisions folder" not in brief(record, "run")
+
+
+def test_run_look_and_second_look_briefs_leave_the_decisions_out() -> None:
+    for record in (look(), second_look(), second_look(candidate="correction_look")):
+        assert "decisions folder" not in brief(record, "prepare", leave_out=("approach",))
 
 
 def test_each_brief_line_stays_one_bounded_line() -> None:
@@ -1237,7 +1269,9 @@ def test_a_project_plan_brief_names_its_note_and_nothing_else() -> None:
         "approval: one sentence on where the project stands, then the three actions, each one "
         "a task line you would add to the project's tasks.md, then your reasons under "
         '"## Details". If the project looks finished or on hold, say so in one line and stop '
-        "without a plan. If the owner keeps planning, stop without another plan.\n"
+        "without a plan. If the owner keeps planning, stop without another plan. If this folder "
+        "has a decisions folder, follow the accepted decisions in it that fit, or say in the plan "
+        "which one should change and why.\n"
         "Budget: this turn, at most 30 minutes.\n"
         "Done when: three next actions presented as a plan for approval, or one line saying the "
         "project needs none\n"
@@ -1259,7 +1293,9 @@ def test_a_project_plan_brief_names_its_note_and_nothing_else() -> None:
         "done and how many need a new date, then gives one line per task: tick it if it looks "
         "done, else a new due date. Put what shows each one, and your reasons, under "
         '"## Details". If you cannot tell for any of them, say so in one line and stop without '
-        "a plan. If the owner keeps planning, stop without another plan.",
+        "a plan. If the owner keeps planning, stop without another plan. If this folder has a "
+        "decisions folder, follow the accepted decisions in it that fit, or say in the plan which "
+        "one should change and why.",
         "Budget: this turn, at most 30 minutes.",
         "Done when: one plan for approval, or one line saying you cannot tell",
     ]

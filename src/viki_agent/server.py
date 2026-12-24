@@ -174,6 +174,7 @@ from viki_agent.decision_loop.contracts import (
     WorkerChat,
     parse_settings,
 )
+from viki_agent.decision_loop.decision_notes import DecisionNotesReader
 from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.decision_loop.idea_runs import IdeaRuns
 from viki_agent.decision_loop.inbox_host import SuggestionHost
@@ -4142,6 +4143,7 @@ def create_app(
                 decisions,
                 catalog=native_inspector.inspect if native_inspector is not None else None,
                 look=vault_look.read if vault_look is not None else None,
+                decision_notes=DecisionNotesReader(reader).read,
             ),
             detectors.detect,
             clock=loop_clock,

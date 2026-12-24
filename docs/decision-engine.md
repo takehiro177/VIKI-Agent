@@ -288,7 +288,7 @@ In that case it stays open so you or VIKI can still start it, and its button the
 Whichever you pick, VIKI also checks soon after you switch chats or notes, open the launcher or come
 back to the window.
 
-Under it, eleven switches, ten of them on by default, sit in three groups: **In your vault**,
+Under it, twelve switches, eleven of them on by default, sit in three groups: **In your vault**,
 **In the app** and **Improvements**. These switches also work with simple rules. Each one turns a
 group of items on or off:
 
@@ -302,6 +302,7 @@ group of items on or off:
 | **Routines** | Your routines, and [your Bots' routine runs](#bot-runs) waiting for your OK or your answer; the Bot runs VIKI starts or offers follow **Start Bots' work** instead |
 | **Self-improvement** | [Offers to improve VIKI and your vault](#self-improvement) |
 | **Kanban** | [Kanban cards](#kanban-cards) that need you or stopped moving |
+| **Decisions** | [Decisions](#decisions) that wait for your answer or are due a second look |
 | **Vault health** | [Stopped saves, deleted notes about to expire, a nearly full store for deleted notes and memories to review](#vault-chats-and-bridges) |
 | **Messaging** | [Messaging bridges](#vault-chats-and-bridges) that stopped |
 | **Pull requests** | Pull requests and checks of your worktrees' branches, read with your `gh`; off by default |
@@ -464,6 +465,26 @@ Each card item shows the card's title and **Open card**, which opens its note in
   could not read keeps its item as it was.
 
 See [Bots](bots.md#kanban) for the card format.
+
+### Decisions
+
+While **Decisions** is on in **What VIKI watches** (on by default), VIKI looks for decisions that
+need you. It reads the notes directly in your vault's `decisions/` folder whose front matter says
+`type: decision`, whatever the vault's policy. One **Question** covers them all:
+
+- **Waiting for your answer:** a note with `status: proposed` that has not changed for a day.
+- **Due a second look:** a note with `status: accepted` whose `revisit` date, such as `2027-03-01`,
+  has come.
+
+The item names up to three of these notes, and each name opens its note. **Go through it**, or
+**Go through them** for several, puts a message in a new chat's message box. It asks the chat to take
+the decisions one at a time, with its recommendation first, and to change a note only after you
+answer. Nothing is sent until you send it.
+
+- **How loud it is:** the item stays in the list with no badge or nudge.
+- **When it closes:** once no decision needs you.
+- **Reading decisions:** VIKI reads a note again only after the note changes. It follows at most 512
+  notes, the most recently changed first.
 
 ### Bot runs
 
@@ -688,6 +709,8 @@ These kinds of item follow their own rules for what reaches the Decision model.
 
 - **Kanban cards:** with any tag on **Never send**, or `kanban/` as a folder there, card items stay
   out of every request and VIKI's own rules list them.
+- **Decisions:** the item sends only its kind to the Decision model, never which decisions wait or
+  how many.
 - **Bot runs:** a Bot's item sends only its kind to the Decision model. The seat, the routine and
   its cards stay on this computer.
 - **Vault, chats and bridges:** the items VIKI notices elsewhere in the app send only their kind to
@@ -777,7 +800,8 @@ The longer explanation of a line sits under **More about this**. The lines come 
 - **Prepared for your review:** nothing changes until you approve. **Prepare drafts**,
   **Look on my behalf**, **Take a second look at my work**, **Plan next steps for my projects**,
   **Suggest destinations for my inbox** and **Vault upkeep proposals** (with
-  **Daily limit: vault changes**).
+  **Daily limit: vault changes**). A plan for a due task or a project is asked to follow the
+  accepted decisions in the vault's `decisions/` folder, or to say which one should change.
 - **Work that can make changes:** chats use your usual Claude Code permissions, Bot runs use their
   routine's settings, and saved checks are your own commands. **Start chats to do work**,
   **Start Bots' work** (with **Let seats hand work to each other** under it) and

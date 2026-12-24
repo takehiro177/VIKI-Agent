@@ -1816,6 +1816,15 @@ def _example_tune_draft() -> str:
     )
 
 
+# The decision notes' draft, as templates.py words it.
+_EXAMPLE_DECISIONS_DRAFT = (
+    "Go through the decisions in this vault that need me, one question at a time, your "
+    "recommendation first: each note in decisions/ that is still proposed, then each accepted one "
+    "whose revisit date has come. Use this vault's own decide skill if it has one. Change a note "
+    "only once I have answered."
+)
+
+
 def _example_items() -> tuple[ItemRecord, ...]:
     scope = _EXAMPLE_SCOPE
     garden = "10-projects/garden-planner/tasks.md"
@@ -1825,6 +1834,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
     viewed = "fe07f4bf-5447-4a8d-9d58-b68385409b99"  # the chat in view: skill_offer's first session
     garden_note = "10-projects/garden/garden.md"
     garden_tasks = "10-projects/garden/tasks.md"
+    task_list = "decisions/The garden planner keeps one task list.md"
     return (
         _example_item(
             _EXAMPLE_KEY,
@@ -2159,6 +2169,22 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "2026-10-21T07:45:00.000Z",
             (),
             (ActionSpec("open_vault", "Open vault", True, workspace_id=scope),),
+        ),
+        _example_item(
+            item_key("decision_notes", scope, "waiting", task_list, "due"),
+            "b0f7c6de-52a1-4c39-8e64-1f9d3a7b2c58",
+            "decision_notes",
+            "ask",
+            "list",
+            "A decision waits for your answer.",
+            "Chats and Bots follow a decision once you accept it.",
+            "2026-10-21T07:42:00.000Z",
+            (
+                EvidenceLabel(
+                    "The garden planner keeps one task list", workspace_id=scope, ref=task_list
+                ),
+            ),
+            (ActionSpec("draft_new", "Go through it", True, text=_EXAMPLE_DECISIONS_DRAFT),),
         ),
         _example_item(
             item_key("bridge_stopped", "slack", "connection_lost", "2026-10-21"),

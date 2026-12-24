@@ -5,7 +5,7 @@
  * malformed response. A value that parses is returned exactly as the server sent it: nothing
  * here rewrites, trims or escapes a string.
  *
- * A type name is one of the 36 in `CANDIDATES` or an action name by shape (`isActionName`). One
+ * A type name is one of the 37 in `CANDIDATES` or an action name by shape (`isActionName`). One
  * the window cannot place drops only its own row: `parseLauncher` drops it from `items` and
  * `parsePage` from `held_back`, `recent` and `muted`, then checks the rest as above; every other
  * view refuses a name it cannot place.
@@ -257,7 +257,7 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): value i
 function nullableOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T | null {
   return value === null || oneOf(value, allowed);
 }
-/** One of the 36 types, or a registered action's name by its shape. */
+/** One of the 37 types, or a registered action's name by its shape. */
 function candidateName(value: unknown): value is DecisionCandidate {
   return oneOf(value, CANDIDATES) || isActionName(value);
 }

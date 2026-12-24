@@ -75,6 +75,8 @@ from viki_agent.decision_loop.contracts import (
     CodeLook,
     ContextHint,
     DecisionLoopError,
+    DecisionNote,
+    DecisionNotes,
     DecisionSettings,
     Evidence,
     Finding,
@@ -118,7 +120,12 @@ from viki_agent.decision_loop.cycle import (
     run_cycle,
 )
 from viki_agent.decision_loop.detectors import Observation, detect, seat_candidates
-from viki_agent.decision_loop.looks import app_candidates, code_candidates, vault_candidates
+from viki_agent.decision_loop.looks import (
+    app_candidates,
+    code_candidates,
+    decision_candidates,
+    vault_candidates,
+)
 from viki_agent.decision_loop.rules import POLICY_VERSION
 from viki_agent.decision_loop.seats import (
     SeatAsk,
@@ -1247,22 +1254,29 @@ def look_items() -> list[Candidate]:
         sends=(UncertainSend("command-1", session.format(3), NOW),),
         bridges=(StoppedBridge("mattermost", False, None),),
     )
-    found = vault_candidates(vault, SCOPE, "ordinary", NOW) + app_candidates(app, SCOPE, NOW)
+    noted = DecisionNote("decisions/a.md", "proposed", None, NOW - timedelta(days=2))
+    found = [
+        *vault_candidates(vault, SCOPE, "ordinary", NOW),
+        *decision_candidates(DecisionNotes((noted,)), SCOPE, NOW),
+        *app_candidates(app, SCOPE, NOW),
+    ]
     assert sorted(item.type for item in found) == sorted(LOOKS)
     return found
 
 
 @pytest.mark.parametrize("model_ok", [True, False], ids=["model", "rules"])
 async def test_look_items_take_their_kinds_and_stay_listed(rig: Rig, model_ok: bool) -> None:
-    """Whatever kind the model answers ("ask" here), whichever policy decided, a waiting chat and
-    a memory drift ask and every other Look item reports; the model's strong answers that nudge
-    other items leave every Look item at list, its episode too, with no work and no attention."""
+    """Whatever kind the model answers ("ask" here), whichever policy decided, a waiting chat, a
+    memory drift and the decision notes ask and every other Look item reports; the model's strong
+    answers that nudge other items leave every Look item at list, its episode too, with no work and
+    no attention."""
     items = look_items()
     result = await rig.cycle(*items, model_ok=model_ok)
     shown = {item.type: (rig.item(item).kind, rig.item(item).level) for item in items}
     assert shown == {
         "vault_recovery": ("report", "list"),
         "memory_drift": ("ask", "list"),
+        "decision_notes": ("ask", "list"),
         "bridge_stopped": ("report", "list"),
         "chat_waiting": ("ask", "list"),
         "send_uncertain": ("report", "list"),

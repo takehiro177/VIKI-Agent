@@ -140,6 +140,8 @@ from viki_agent.decision_loop.contracts import (
     CodeLook,
     ContextHint,
     DecisionLoopError,
+    DecisionNote,
+    DecisionNotes,
     DecisionSettings,
     Finding,
     HeavyServer,
@@ -3473,6 +3475,45 @@ async def test_the_vault_look_is_read_only_while_vault_health_is_on(rig: Rig) ->
     await rig.engine.recheck()
     assert (len(threads), seen[1].look, seen[1].failures) == (1, None, ("goals_unknown",))
     assert state_of(rig, drift) == "stale"
+
+
+async def test_the_decision_notes_are_read_only_while_their_switch_is_on(rig: Rig) -> None:
+    """While its switch is on, the cycle runs the decision read the gather left, once and off the
+    event loop, adds its failure words to the observation's and lists what waits, in a protected
+    vault too; with the switch off the read does not run and its item closes."""
+    threads: list[int] = []
+    seen: list[Observation] = []
+    waiting = DecisionNote("decisions/a.md", "proposed", None, WALL - timedelta(days=2))
+
+    def read_decisions() -> DecisionNotes:
+        threads.append(threading.get_ident())
+        return DecisionNotes((waiting,), ("decisions_partial",))
+
+    def detect(obs: Observation, *rest: Any) -> Sequence[Candidate]:
+        seen.append(obs)
+        return detectors.detect(obs, *rest)
+
+    rig.engine = rig.build(rig.keys, detect)
+    rig.observation = replace(
+        observation(),
+        policy="protected",
+        failures=("goals_unknown",),
+        read_decisions=read_decisions,
+    )
+    await rig.engine.recheck()
+    assert len(threads) == 1 and threads[0] != threading.get_ident()
+    assert seen[0].decisions is not None and seen[0].decisions.notes == (waiting,)
+    assert (seen[0].read_decisions, seen[0].failures) == (
+        None,
+        ("goals_unknown", "decisions_partial"),
+    )
+    key = item_key("decision_notes", SCOPE, "waiting", "decisions/a.md", "due")
+    assert state_of(rig, key) == "open"
+
+    rig.values["decision.watch.decisions"] = False
+    await rig.engine.recheck()
+    assert (len(threads), seen[1].decisions, seen[1].failures) == (1, None, ("goals_unknown",))
+    assert state_of(rig, key) == "stale"
 
 
 @pytest.mark.parametrize(

@@ -46,6 +46,10 @@ const TOPICS: Readonly<Record<string, { words: RegExp; candidates: DecisionCandi
       "seat_report",
     ],
   },
+  "decision.watch.decisions": {
+    words: /\b(recorded decisions?|proposed decisions?|decision notes?|my decisions)\b/,
+    candidates: ["decision_notes"],
+  },
   "decision.watch.vault_health": {
     words: /\b(vault health|recovery)\b/,
     candidates: ["vault_recovery", "memory_drift"],
