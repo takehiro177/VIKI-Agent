@@ -14919,7 +14919,11 @@ export function App({
                   const row = restSnapshot.sessions.find((r) => r.session_id === sessionId);
                   return row ? rowTitle(row) : "";
                 }}
-                onChanged={() => void shellStore.refreshSettings()}
+                onChanged={() => {
+                  void shellStore.refreshSettings();
+                  // A chat can make, rename or delete a Bot: the rail reads its list again.
+                  setBotsChanged((count) => count + 1);
+                }}
                 {...(routinesApi ? { routinesApi } : {})}
                 {...(routinesStore
                   ? { onRoutinesChanged: () => void routinesStore.refresh() }

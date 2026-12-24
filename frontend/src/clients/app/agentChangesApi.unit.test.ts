@@ -159,11 +159,11 @@ test("a 404 with no JSON body (the surface itself is gone) defaults to not_found
   expect(await codeOf(createAgentChangesApi("tok", gone).list())).toBe("not_found");
 });
 
-test("an answer over 4 MiB is unavailable", async () => {
+test("an answer over 24 MiB is unavailable", async () => {
   const big = vi.fn(
     async () =>
       new Response(
-        `${JSON.stringify({ seq: 1, changes: [] })}${" ".repeat(4 * 1024 * 1024 + 1024)}`,
+        `${JSON.stringify({ seq: 1, changes: [] })}${" ".repeat(24 * 1024 * 1024 + 1024)}`,
         { status: 200 },
       ),
   ) as typeof fetch;
@@ -407,7 +407,7 @@ test("list parses notices, drops a malformed one, and treats a missing field as 
   expect(older.notices).toEqual([]);
 });
 
-test("a Bot notice needs all four summary fields and carries no routine state", async () => {
+test("a Bot notice needs all four summary fields", async () => {
   const notice = {
     kind: "bot_added",
     change_id: "b1",
@@ -421,9 +421,12 @@ test("a Bot notice needs all four summary fields and carries no routine state", 
   const fetchImpl = reply({
     seq: 1,
     changes: [],
-    notices: [NOTICE, { ...notice, stopped: true }, ...malformed],
+    notices: [NOTICE, notice, ...malformed],
   });
-  expect((await createAgentChangesApi("tok", fetchImpl).list()).notices).toEqual([NOTICE, notice]);
+  expect((await createAgentChangesApi("tok", fetchImpl).list()).notices).toEqual([
+    NOTICE,
+    { ...notice, stopped: false },
+  ]);
 });
 
 test("decide sends dismiss", async () => {
@@ -445,4 +448,66 @@ test("a notice's stopped flag parses, defaulting to false, and decide sends stop
   await createAgentChangesApi("tok", fetchImpl).decide("n1", "stop");
   const init = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as RequestInit;
   expect(JSON.parse(String(init.body))).toEqual({ decision: "stop" });
+});
+
+const SUMMARY = {
+  action: "routine_edit",
+  name: "Nightly sweep",
+  routine_id: "r9",
+  facts: [{ label: "vault", value: "Garden vault" }],
+  changes: [{ field: "prompt", from: "old", to: "new" }],
+};
+const MANAGE = {
+  change_id: "m1",
+  session_id: "s1",
+  kind: "manage",
+  summary: SUMMARY,
+  expires_in_s: 600,
+};
+const MANAGED = { change_id: "m2", session_id: "s1", kind: "managed", summary: SUMMARY };
+const BOT_ADDED = {
+  change_id: "b1",
+  session_id: "s1",
+  kind: "bot_added",
+  summary: { bot_id: "b", name: "Scout", profile_id: "p", workspace_id: "w" },
+};
+
+test("manage holds, managed and bot_added notices parse", async () => {
+  const result = await createAgentChangesApi(
+    "tok",
+    reply({ seq: 1, changes: [MANAGE], notices: [MANAGED, BOT_ADDED] }),
+  ).list();
+  expect(result.changes).toEqual([MANAGE]);
+  expect(result.notices).toEqual([
+    { ...MANAGED, stopped: false },
+    { ...BOT_ADDED, stopped: false },
+  ]);
+});
+
+test("a malformed or unknown manage summary is dropped, not the rest", async () => {
+  const bad = [
+    { ...SUMMARY, action: "routine_explode" },
+    { ...SUMMARY, name: 1 },
+    { ...SUMMARY, routine_id: 4 },
+    { ...SUMMARY, facts: "none" },
+    { ...SUMMARY, facts: [{ label: "secret", value: "x" }] },
+    { ...SUMMARY, facts: [{ label: "vault", value: 2 }] },
+    { ...SUMMARY, changes: [{ field: "prompt", to: "new" }] },
+    { ...SUMMARY, changes: [{ from: null, to: "new" }] },
+    { ...SUMMARY, changes: null },
+  ].map((summary, n) => ({ ...MANAGE, change_id: `bad${n}`, summary }));
+  const result = await createAgentChangesApi(
+    "tok",
+    reply({
+      seq: 1,
+      changes: [...bad, MANAGE],
+      notices: [
+        ...bad.map((item) => ({ ...item, kind: "managed" })),
+        { ...BOT_ADDED, summary: { ...BOT_ADDED.summary, bot_id: null } },
+        MANAGED,
+      ],
+    }),
+  ).list();
+  expect(result.changes.map((change) => change.change_id)).toEqual(["m1"]);
+  expect(result.notices.map((notice) => notice.change_id)).toEqual(["m2"]);
 });

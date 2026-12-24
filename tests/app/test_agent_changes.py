@@ -478,7 +478,7 @@ def test_a_bot_notice_can_only_be_dismissed() -> None:
     }
     change_id = changes.notice(SESSION, summary, kind="bot_added")
     refused = decide(client, change_id, "stop")
-    assert refused.status_code == 400 and code(refused) == "invalid_decision"
+    assert refused.status_code == 400 and code(refused) == "invalid_input"
     for decision in ("apply", "reject"):
         assert code(decide(client, change_id, decision)) == "not_pending"
     assert client.get(PATH, headers=AUTH).json() == {
@@ -490,6 +490,7 @@ def test_a_bot_notice_can_only_be_dismissed() -> None:
                 "session_id": SESSION,
                 "kind": "bot_added",
                 "summary": summary,
+                "stopped": False,
             }
         ],
     }
@@ -533,14 +534,54 @@ def test_notices_cap_at_32_and_the_oldest_is_dropped() -> None:
     assert dropped.status_code == 404 and code(dropped) == "not_found"
 
 
-def test_bot_and_routine_notices_share_the_cap_but_only_routines_need_apply() -> None:
+def test_a_routine_is_dropped_only_when_the_cap_removes_its_own_notice() -> None:
     changes = AgentChanges(lambda grant_id: True)
     changes.notice(SESSION, NOTICE)
     for _ in range(agent_changes.MAX_NOTICES):
         changes.notice(SESSION, {"bot_id": "bot-1"}, kind="bot_added")
-    changes.notice(SESSION, {**NOTICE, "routine_id": "routine-2"})
+    assert not changes.dropped("routine-1")
+    for n in range(2, agent_changes.MAX_NOTICES + 1):
+        changes.notice(SESSION, {**NOTICE, "routine_id": f"routine-{n}"})
+    assert not changes.dropped("routine-1")
+    changes.notice(SESSION, {**NOTICE, "routine_id": "routine-last"})
     assert changes.dropped("routine-1")
-    assert not changes.dropped("bot-1") and not changes.dropped("routine-2")
+    assert not changes.dropped("routine-2") and not changes.dropped("routine-last")
+
+
+def test_changes_made_at_once_never_push_off_an_added_routine_s_notice() -> None:
+    changes = AgentChanges(lambda grant_id: True)
+    client = TestClient(app_for(changes), base_url=BASE)
+    added = changes.notice(SESSION, NOTICE)
+    edits = [
+        changes.notice(SESSION, {"action": "profile_edit", "name": f"n{n}"}, "managed")
+        for n in range(agent_changes.MAX_NOTICES + 3)
+    ]
+    listed = client.get(PATH, headers=AUTH).json()["notices"]
+    assert [notice["change_id"] for notice in listed] == [added, *edits[4:]]
+    assert decide(client, added, "stop").status_code == 200
+
+
+def test_a_change_made_at_once_still_shows_among_32_added_routines() -> None:
+    changes = AgentChanges(lambda grant_id: True)
+    client = TestClient(app_for(changes), base_url=BASE)
+    added = [changes.notice(SESSION, NOTICE) for _ in range(agent_changes.MAX_NOTICES)]
+    edit = changes.notice(SESSION, {"action": "profile_edit", "name": "n"}, "managed")
+    listed = client.get(PATH, headers=AUTH).json()["notices"]
+    assert [notice["change_id"] for notice in listed] == [*added[1:], edit]
+
+
+def test_a_notice_about_no_routine_keeps_its_kind_and_has_nothing_to_stop() -> None:
+    changes = AgentChanges(lambda grant_id: True)
+    client = TestClient(app_for(changes), base_url=BASE)
+    summary = {"bot_id": "bot-1", "name": "Scout"}
+    change_id = changes.notice(SESSION, summary, "bot_added")
+    seq = changes.seq
+    refused = decide(client, change_id, "stop")
+    assert refused.status_code == 400 and code(refused) == "invalid_input"
+    assert changes.seq == seq
+    [notice] = client.get(PATH, headers=AUTH).json()["notices"]
+    assert (notice["kind"], notice["summary"], notice["stopped"]) == ("bot_added", summary, False)
+    assert decide(client, change_id, "dismiss").status_code == 200
 
 
 def test_stop_marks_a_notice_s_routine_until_restart_and_never_a_hold() -> None:

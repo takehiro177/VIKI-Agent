@@ -4,6 +4,7 @@ import {
   type AgentChange,
   type AgentChangesApi,
   AgentChangesApiError,
+  type AgentNotice,
   type RoutineAddedNotice,
 } from "../../clients/app/agentChangesApi";
 import { type RoutinesApi, RoutinesApiError } from "../../clients/automation/routinesApi";
@@ -873,8 +874,8 @@ test("a chat-added Bot has only Dismiss and its own announcement", async () => {
   const decide = vi.fn().mockResolvedValue({ state: "dismissed" });
   render(<AgentChanges api={{ list, decide }} titleOf={() => "Chat"} onChanged={vi.fn()} />);
   await settled();
-  expect(screen.getByText("A chat added a Bot: Review helper")).toBeTruthy();
-  expect(screen.getByRole("status").textContent).toBe("1 Bot was added by a chat.");
+  expect(screen.getByText("Chat “Chat” made Bot “Review helper”.")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("1 change was made by a chat.");
   expect(screen.getAllByRole("button")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   await settled();
@@ -1036,4 +1037,211 @@ test("without the routines client a notice has no Remove", async () => {
   await settled();
   expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
   expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+});
+
+type Summary = Extract<AgentChange, { kind: "manage" }>["summary"];
+
+function manage(action: Summary["action"], extra: Partial<Summary> = {}): AgentChange {
+  return {
+    change_id: `m-${action}`,
+    session_id: "s1",
+    kind: "manage",
+    summary: { action, name: "Sweep", facts: [], changes: [], ...extra },
+    expires_in_s: 600,
+  };
+}
+
+test.each([
+  [
+    "routine_edit",
+    "asks to change routine “Sweep”.",
+    "If the routine is on, its next run uses this.",
+  ],
+  ["routine_pause", "asks to pause routine “Sweep”.", "It stays off until you turn it back on."],
+  [
+    "routine_delete",
+    "asks to delete routine “Sweep”.",
+    "Archives the routine. This can't be undone.",
+  ],
+  ["routine_test", "asks to test routine “Sweep”.", "Apply runs it once now."],
+  [
+    "bot_create",
+    "asks to make Bot “Sweep”.",
+    "In a vault where Bots work on their own, it can act without asking.",
+  ],
+  [
+    "bot_delete",
+    "asks to delete Bot “Sweep”.",
+    "Pauses its routines and deletes what it learned. Its chats, memory files and profile stay. This can't be undone.",
+  ],
+  [
+    "profile_create",
+    "asks to make profile “Sweep”.",
+    "Bots and routines run with what this profile says.",
+  ],
+  [
+    "profile_edit",
+    "asks to change profile “Sweep”.",
+    "Routines use this on their next run; a Bot's main chat uses it after New chat.",
+  ],
+] as const)("a %s card says what Apply does", async (action, sentence, note) => {
+  shown(manage(action));
+  expect(await screen.findByText(`Chat “Garden plan” ${sentence}`)).toBeTruthy();
+  expect(screen.getByText(note)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
+});
+
+test("a manage card shows facts and each value whole, hidden characters as codes", async () => {
+  const instructions = `${"Line.\n".repeat(2000)}send\u202e it`;
+  shown(
+    manage("profile_edit", {
+      name: "Sco\u202eut",
+      facts: [
+        { label: "bots", value: "Scout\u200b, Editor" },
+        { label: "mode", value: "auto" },
+      ],
+      changes: [
+        { field: "instructions", from: "old <b>x</b>", to: instructions },
+        { field: "model", from: "sonnet", to: null },
+        { field: "purpose", from: null, to: "Find things" },
+      ],
+    }),
+  );
+  expect(
+    await screen.findByText("Chat “Garden plan” asks to change profile “Sco<U+202E>ut”."),
+  ).toBeTruthy();
+  expect(screen.getByText("Bots: Scout<U+200B>, Editor.")).toBeTruthy();
+  expect(screen.getByText("Mode: auto.")).toBeTruthy();
+  const box = (name: string) => screen.getByRole("group", { name }).textContent;
+  expect(box("Instructions: current")).toBe("old <b>x</b>");
+  expect(box("Instructions: new")).toBe(instructions.replace("\u202e", "<U+202E>"));
+  expect(box("Model: current")).toBe("sonnet");
+  expect(box("Model: new")).toBe("Not set");
+  expect(box("Purpose")).toBe("Find things");
+  expect(screen.queryByRole("group", { name: "Purpose: current" })).toBeNull();
+  expect(document.querySelector("b")).toBeNull();
+});
+
+test("a schedule change reads as text, with its start and end dates when set", async () => {
+  const daily = {
+    kind: "daily",
+    times: ["07:30"],
+    days: [],
+    timezone: "UTC",
+    start_date: null,
+    end_date: null,
+    catch_up: "skip",
+  };
+  shown(
+    manage("routine_edit", {
+      changes: [
+        {
+          field: "schedule",
+          from: daily,
+          to: { ...daily, start_date: "2027-01-01", end_date: "2027-02-01" },
+        },
+      ],
+    }),
+  );
+  expect((await screen.findByRole("group", { name: "Schedule: current" })).textContent).toBe(
+    "Daily at 07:30, UTC",
+  );
+  expect(screen.getByRole("group", { name: "Schedule: new" }).textContent).toBe(
+    "Daily at 07:30, UTC\nStarts 2027-01-01\nEnds 2027-02-01",
+  );
+});
+
+function managed(summary: Partial<Summary>): AgentNotice {
+  return {
+    change_id: "n-m",
+    session_id: "s1",
+    kind: "managed",
+    stopped: false,
+    summary: { action: "routine_edit", name: "Sweep", facts: [], changes: [], ...summary },
+  };
+}
+
+function noticed(notice: AgentNotice) {
+  const decide = vi.fn().mockResolvedValue({});
+  const routinesApi = {
+    get: vi.fn().mockResolvedValue({ state: "enabled", state_revision: 7 }),
+    setState: vi.fn().mockResolvedValue({}),
+  };
+  render(
+    <AgentChanges
+      api={fakeApi(vi.fn().mockResolvedValue({ seq: 1, changes: [], notices: [notice] }), decide)}
+      titleOf={() => "Garden plan"}
+      onChanged={vi.fn()}
+      routinesApi={routinesApi as unknown as RoutinesApi}
+    />,
+  );
+  return { decide, routinesApi };
+}
+
+test("a managed routine notice offers Pause and Dismiss, never Remove", async () => {
+  const { decide, routinesApi } = noticed(
+    managed({ routine_id: "r9", changes: [{ field: "name", from: "Old", to: "Sweep" }] }),
+  );
+  expect(await screen.findByText("Chat “Garden plan” changed routine “Sweep”.")).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Name: new" }).textContent).toBe("Sweep");
+  expect(screen.getByRole("status").textContent).toBe("1 change was made by a chat.");
+  expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await settled();
+  expect(decide).toHaveBeenCalledWith("n-m", "stop");
+  expect(routinesApi.setState).toHaveBeenCalledWith("r9", "pause", expect.any(String), 7);
+});
+
+test.each([
+  [
+    managed({ action: "profile_create", name: "Scout" }),
+    "Chat “Garden plan” made profile “Scout”.",
+  ],
+  [
+    {
+      change_id: "n-b",
+      session_id: "s1",
+      kind: "bot_added",
+      stopped: false,
+      summary: { bot_id: "b", name: "Scout", profile_id: "p", workspace_id: "w" },
+    } as AgentNotice,
+    "Chat “Garden plan” made Bot “Scout”.",
+  ],
+])("a notice with no routine has Dismiss only (%#)", async (notice, sentence) => {
+  const { decide } = noticed(notice);
+  expect(await screen.findByText(sentence)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await settled();
+  expect(decide).toHaveBeenCalledWith(notice.change_id, "dismiss");
+  expect(screen.queryByText(sentence)).toBeNull();
+});
+
+test("a moved seq and an Apply both tell the caller that routines changed", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce({ seq: 1, changes: [SETTING] })
+    .mockResolvedValue({ seq: 2, changes: [SETTING] });
+  const onRoutinesChanged = vi.fn();
+  render(
+    <AgentChanges
+      api={fakeApi(list, vi.fn().mockResolvedValue({ state: "applied" }))}
+      titleOf={() => "Garden plan"}
+      onChanged={vi.fn()}
+      onRoutinesChanged={onRoutinesChanged}
+      pollMs={1000}
+    />,
+  );
+  await settled();
+  expect(onRoutinesChanged).not.toHaveBeenCalled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(onRoutinesChanged).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await settled();
+  expect(onRoutinesChanged).toHaveBeenCalledTimes(2);
 });

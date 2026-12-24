@@ -1,6 +1,6 @@
 /**
- * The Apply card: pending settings or routine changes a chat's agent CLI asked the window to
- * make, awaiting Apply or Reject. Lists on mount and polls every `pollMs` while the document is
+ * The Apply card: pending settings, routine, Bot or profile changes a chat's agent CLI asked the
+ * window to make, awaiting Apply or Reject, and notices of the ones it made at once. Lists on mount and polls every `pollMs` while the document is
  * visible; a `not_found` from the surface (it is gone) stops polling for good. Renders only its
  * empty, unseen status line while there is nothing pending and no decision error to dismiss.
  *
@@ -14,6 +14,7 @@ import {
   type AgentChangesApi,
   AgentChangesApiError,
   type AgentNotice,
+  type ManageSummary,
   type RoutineAddedNotice,
   type RoutineEnableSummary,
   type ScheduleSummary,
@@ -36,7 +37,8 @@ export interface AgentChangesProps {
   onChanged: () => void;
   /** The routines client Pause and Remove on a routine notice use; without it a notice has only Dismiss. */
   routinesApi?: RoutinesApi;
-  /** Called after Pause or Remove changed a routine, so the Routines view reads it again. */
+  /** Called after Pause or Remove changed a routine, and with `onChanged`, so the Routines view
+   * reads again. */
   onRoutinesChanged?: () => void;
   pollMs?: number;
 }
@@ -74,6 +76,11 @@ function scheduleText(schedule: ScheduleSummary): string {
  * one-line surface: each hidden character is written out as its code, so a bidi control in a
  * name cannot reorder the sentence around it. */
 function changeText(change: AgentChange, titleOf: (sessionId: string) => string): string {
+  if (change.kind === "manage")
+    return tf(`shell.agent_changes.ask_${change.summary.action}`, {
+      title: visibleLine(titleOf(change.session_id) || "Untitled chat"),
+      name: visibleLine(change.summary.name),
+    });
   if (change.kind === "worktree_done")
     return tf("shell.agent_changes.worktree_done", { name: visibleLine(change.summary.name) });
   if (change.kind === "worktree_change")
@@ -241,15 +248,6 @@ function noticeDetail(summary: RoutineAddedNotice["summary"]): ReactElement {
   );
 }
 
-function noticeText(notice: AgentNotice, titleOf: AgentChangesProps["titleOf"]): string {
-  const name = visibleLine(notice.summary.name);
-  if (notice.kind === "bot_added") return tf("shell.agent_changes.bot_added", { name });
-  return tf("shell.agent_changes.routine_added", {
-    title: visibleLine(titleOf(notice.session_id) || "Untitled chat"),
-    name,
-  });
-}
-
 function failureText(error: unknown): string {
   if (error instanceof RoutinesApiError) {
     const key = `routines.error.${error.code}`;
@@ -264,6 +262,108 @@ interface CardFailure {
   label: string;
   message: string;
   apply: boolean;
+}
+
+const SCHEDULE_KEYS = new Set([
+  "kind",
+  "times",
+  "days",
+  "timezone",
+  "start_date",
+  "end_date",
+  "catch_up",
+]);
+
+/** A schedule as the sentence the other cards use, plus its start and end dates when set; null for
+ * anything else, including a schedule with a key this build does not know, which shows as JSON. */
+function scheduleValue(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const { kind, times, days, timezone, start_date, end_date } = row;
+  if (
+    !Object.keys(row).every((key) => SCHEDULE_KEYS.has(key)) ||
+    (kind !== "manual" && kind !== "daily" && kind !== "weekly") ||
+    !Array.isArray(times) ||
+    !Array.isArray(days) ||
+    !(timezone === null || typeof timezone === "string")
+  )
+    return null;
+  const lines = [scheduleText({ kind, times, days, timezone })];
+  if (typeof start_date === "string") lines.push(tf("shell.agent_changes.starts", { start_date }));
+  if (typeof end_date === "string") lines.push(tf("shell.agent_changes.ends", { end_date }));
+  return lines.join("\n");
+}
+
+/** A changed value as the owner reads it: text as it is, anything structured as whole JSON. */
+function fieldValue(field: string, value: unknown): string {
+  if (value === null) return t("shell.agent_changes.unset");
+  if (typeof value === "string") return value;
+  return (field === "schedule" ? scheduleValue(value) : null) ?? JSON.stringify(value, null, 2);
+}
+
+const FIELDS = [
+  "name",
+  "purpose",
+  "prompt",
+  "schedule",
+  "deadline_minutes",
+  "run_only_if",
+  "on_confirmation",
+  "accent",
+  "shape",
+  "instructions",
+  "model",
+  "effort",
+  "permission_mode",
+  "mcp",
+] as const;
+
+/** A held or made routine, Bot or profile change: what Apply does, the facts, then every value. */
+function manageDetail(summary: ManageSummary): ReactElement {
+  return (
+    <div className="agent-changes-detail">
+      <p>{t(`shell.agent_changes.note_${summary.action}`)}</p>
+      {summary.facts.map((fact) => (
+        <p key={fact.label}>
+          {tf(`shell.agent_changes.fact_${fact.label}`, { value: visibleLine(fact.value) })}
+        </p>
+      ))}
+      {summary.changes.map(({ field, from, to }) => {
+        const known = FIELDS.find((name) => name === field);
+        const label = known ? t(`shell.agent_changes.field_${known}`) : visibleLine(field);
+        return from === null ? (
+          <ValueBox key={field} label={label} text={fieldValue(field, to)} />
+        ) : (
+          <div key={field}>
+            <ValueBox
+              label={tf("shell.agent_changes.field_current", { field: label })}
+              text={fieldValue(field, from)}
+            />
+            <ValueBox
+              label={tf("shell.agent_changes.field_new", { field: label })}
+              text={fieldValue(field, to)}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The sentence for a change a chat already made. */
+function noticeText(notice: AgentNotice, titleOf: AgentChangesProps["titleOf"]): string {
+  const title = visibleLine(titleOf(notice.session_id) || "Untitled chat");
+  const name = visibleLine(notice.summary.name);
+  if (notice.kind === "managed")
+    return tf(`shell.agent_changes.done_${notice.summary.action}`, { title, name });
+  if (notice.kind === "bot_added")
+    return tf("shell.agent_changes.done_bot_create", { title, name });
+  return tf("shell.agent_changes.routine_added", { title, name });
+}
+
+/** The routine a notice can pause; undefined when it is about none. */
+function routineOf(notice: AgentNotice): string | undefined {
+  return notice.kind === "bot_added" ? undefined : notice.summary.routine_id;
 }
 
 export function AgentChanges({
@@ -304,7 +404,10 @@ export function AgentChanges({
         // An older server (or a test double) sends no notices.
         setNotices(result.notices ?? []);
         setListError(null);
-        if (lastSeq.current !== null && lastSeq.current !== result.seq) onChangedRef.current();
+        if (lastSeq.current !== null && lastSeq.current !== result.seq) {
+          onChangedRef.current();
+          onRoutinesChangedRef.current?.();
+        }
         lastSeq.current = result.seq;
       } catch (err) {
         if (signal?.aborted) return;
@@ -366,7 +469,7 @@ export function AgentChanges({
       await run();
     } catch (err) {
       const label =
-        card.kind === "routine_added" || card.kind === "bot_added"
+        card.kind === "routine_added" || card.kind === "bot_added" || card.kind === "managed"
           ? noticeText(card, titleOf)
           : changeText(card, titleOf);
       const message = failureText(err);
@@ -392,7 +495,10 @@ export function AgentChanges({
         if (state !== (decision === "apply" ? "applied" : "rejected"))
           throw new AgentChangesApiError("failed", t("shell.agent_changes.not_applied"));
         setChanges((current) => current.filter((item) => item.change_id !== change.change_id));
-        if (decision === "apply") onChangedRef.current();
+        if (decision === "apply") {
+          onChangedRef.current();
+          onRoutinesChangedRef.current?.();
+        }
       },
       decision === "apply",
     );
@@ -407,18 +513,13 @@ export function AgentChanges({
   // then, if the routines client is here, turn the routine off when it is on. Only a read that
   // finds it off, or a successful pause, counts as fully paused; a failure throws with the stop
   // already sent, and a retry sends it again (idempotent).
-  async function pause(notice: RoutineAddedNotice): Promise<void> {
+  async function pause(notice: AgentNotice, routineId: string): Promise<void> {
     await api.decide(notice.change_id, "stop");
     setStoppedIds((current) => new Set(current).add(notice.change_id));
     if (!routinesApi) return;
-    const routine = await routinesApi.get(notice.summary.routine_id);
+    const routine = await routinesApi.get(routineId);
     if (routine.state === "enabled") {
-      await routinesApi.setState(
-        notice.summary.routine_id,
-        "pause",
-        crypto.randomUUID(),
-        routine.state_revision,
-      );
+      await routinesApi.setState(routineId, "pause", crypto.randomUUID(), routine.state_revision);
       onRoutinesChangedRef.current?.();
     }
     setPausedIds((current) => new Set(current).add(notice.change_id));
@@ -450,21 +551,15 @@ export function AgentChanges({
       : changes.length === 1
         ? t("shell.agent_changes.waiting_one")
         : tf("shell.agent_changes.waiting_other", { count: changes.length });
-  const bots = notices.filter((notice) => notice.kind === "bot_added").length;
-  const routines = notices.length - bots;
-  const addedRoutines =
-    routines === 0
+  // "Routines were added" only when that is all the notices say.
+  const kind = notices.every((notice) => notice.kind === "routine_added") ? "added" : "made";
+  const madeChanges =
+    notices.length === 0
       ? ""
-      : routines === 1
-        ? t("shell.agent_changes.added_one")
-        : tf("shell.agent_changes.added_other", { count: routines });
-  const addedBots =
-    bots === 0
-      ? ""
-      : bots === 1
-        ? t("shell.agent_changes.bots_one")
-        : tf("shell.agent_changes.bots_other", { count: bots });
-  const waiting = [waitingChanges, addedRoutines, addedBots].filter(Boolean).join(" ");
+      : notices.length === 1
+        ? t(`shell.agent_changes.${kind}_one`)
+        : tf(`shell.agent_changes.${kind}_other`, { count: notices.length });
+  const waiting = [waitingChanges, madeChanges].filter(Boolean).join(" ");
   const listed = new Set([...changes, ...notices].map((item) => item.change_id));
   return (
     <>
@@ -479,13 +574,15 @@ export function AgentChanges({
             return (
               <div key={change.change_id} className="readiness-banner agent-changes-card">
                 <span>{changeText(change, titleOf)}</span>
-                {change.kind === "worktree_done"
-                  ? worktreeDetail(change.summary)
-                  : change.kind === "worktree_change"
-                    ? worktreeChangeDetail(change.summary)
-                    : change.kind === "routine_enable"
-                      ? routineDetail(change.summary)
-                      : settingDetail(change.summary)}
+                {change.kind === "manage"
+                  ? manageDetail(change.summary)
+                  : change.kind === "worktree_done"
+                    ? worktreeDetail(change.summary)
+                    : change.kind === "worktree_change"
+                      ? worktreeChangeDetail(change.summary)
+                      : change.kind === "routine_enable"
+                        ? routineDetail(change.summary)
+                        : settingDetail(change.summary)}
                 {failure ? <p role="alert">{failure.message}</p> : null}
                 <div className="chat-only-banner-actions">
                   <button
@@ -511,13 +608,21 @@ export function AgentChanges({
           {notices.map((notice) => {
             const busy = pending.has(notice.change_id);
             const failure = failures.get(notice.change_id);
-            const routine = notice.kind === "routine_added";
             const paused = pausedIds.has(notice.change_id);
-            const stopped = routine && (notice.stopped || stoppedIds.has(notice.change_id));
+            const stopped = notice.stopped || stoppedIds.has(notice.change_id);
+            const routineId = routineOf(notice);
             return (
               <div key={notice.change_id} className="readiness-banner agent-changes-card">
                 <span>{noticeText(notice, titleOf)}</span>
-                {routine ? noticeDetail(notice.summary) : null}
+                {notice.kind === "routine_added" ? (
+                  noticeDetail(notice.summary)
+                ) : notice.kind === "managed" ? (
+                  manageDetail(notice.summary)
+                ) : (
+                  <div className="agent-changes-detail">
+                    <p>{t("shell.agent_changes.note_bot_create")}</p>
+                  </div>
+                )}
                 {failure ? <p role="alert">{failure.message}</p> : null}
                 {paused ? (
                   <p>{t("shell.agent_changes.paused")}</p>
@@ -525,17 +630,18 @@ export function AgentChanges({
                   <p>{t("shell.agent_changes.stopped")}</p>
                 ) : null}
                 <div className="chat-only-banner-actions">
-                  {!routine || paused ? null : (
+                  {paused || routineId === undefined ? null : (
                     <button
                       type="button"
                       className="btn alt sm"
                       disabled={busy}
-                      onClick={() => void onCard(notice, () => pause(notice))}
+                      onClick={() => void onCard(notice, () => pause(notice, routineId))}
                     >
                       {t("shell.agent_changes.pause")}
                     </button>
                   )}
-                  {routine && routinesApi ? (
+                  {/* Remove archives: only for a routine the chat itself added. */}
+                  {routinesApi && notice.kind === "routine_added" ? (
                     <button
                       type="button"
                       className="btn alt sm"

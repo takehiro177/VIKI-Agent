@@ -1,9 +1,10 @@
 """The agent surface's routine operations over a real `RoutineService` (the rig of
 `test_agent_api`): add, list, test through the stub runner, and enable. A chat adds and tests
 routines only for a profile with no MCP servers and no pinned permission mode that skips asking,
-or for one whose Bot works in the routine's vault; it tests only the routines its own session
-added. The window lists each new routine with its whole prompt. A routine whose notice dropped
-off the list before dismissal needs the owner's Apply to turn on."""
+or for one whose Bot works in the routine's vault; it tests and enables at once only the routines
+its own session added, while any other routine's test or enable waits for the window's Apply.
+Each routine a chat adds is a notice in the window's listing, whole prompt included, until the
+window dismisses it. A routine whose notice dropped off the list before that waits for Apply."""
 
 from __future__ import annotations
 
@@ -17,13 +18,13 @@ from tests.app.test_agent_api import NOW, SESSION, WINDOW, Rig, code, ident
 from tests.automation.test_routines import _document_raw, _manual_schedule
 from tests.profiles.test_profile_document import document as profile_document
 from tests.profiles.test_profiles_api import with_server
-from viki_agent.app.agent_api import ASKING_MODES
 from viki_agent.app.agent_changes import MAX_NOTICES
+from viki_agent.app.agent_manage import ASKING_MODES
 from viki_agent.automation.routines import RoutineError, record_tested, stamp
 from viki_agent.automation.tasks import Attempt
 from viki_agent.drivers.claude.control import PERMISSION_MODES
 
-NOT_ADDED_HERE = "A chat can test only a routine it added itself."
+PAUSED = "This routine is paused; it stays off until the owner turns it back on."
 NOT_ALLOWED = (
     "A chat can add or test a routine only for a profile with no MCP servers and no permission "
     "mode that skips asking (Accept edits or Auto), or for one whose Bot works in the routine's "
@@ -199,9 +200,9 @@ def test_a_test_runs_the_current_revision_through_the_runner(rig: Rig) -> None:
     ]
 
 
-def test_a_chat_tests_only_a_routine_its_own_session_added(rig: Rig) -> None:
+def test_a_chat_tests_at_once_only_a_routine_its_own_session_added(rig: Rig) -> None:
     owner_s = rig.routines.create(ident(), _document(rig))[0]["routine_id"]
-    _refused_with(_run(rig, owner_s), 403, "not_added_here", NOT_ADDED_HERE)
+    assert _run(rig, owner_s).status_code == 202
     other = rig.grants.issue(ident())
     assert other is not None
     another_chat_s = rig.client.post(
@@ -209,16 +210,17 @@ def test_a_chat_tests_only_a_routine_its_own_session_added(rig: Rig) -> None:
         headers={"authorization": f"Bearer {other.token}"},
         json={"command_id": ident(), "document": _document(rig, name="Theirs")},
     ).json()["routine"]["routine_id"]
-    _refused_with(_run(rig, another_chat_s), 403, "not_added_here", NOT_ADDED_HERE)
+    assert _run(rig, another_chat_s).status_code == 202
     assert rig.runner.calls == []
-    assert [entry["operation"] for entry in rig.journal()] == []
+    assert [hold["summary"]["routine_id"] for hold in rig.held()] == [owner_s, another_chat_s]
+    assert [entry["state"] for entry in rig.journal()] == ["pending", "pending"]
     # This chat's own, from a resumed chat: a new key for the same session.
     mine = _added(rig, _document(rig, name="Mine"))
     rig.grant.revoke()
     resumed = rig.grants.issue(SESSION)
     assert resumed is not None
     rig.grant = resumed
-    assert _run(rig, mine).status_code == 202
+    assert set(_run(rig, mine).json()) == {"run"}
     assert [call[0] for call in rig.runner.calls] == [mine]
 
 
@@ -242,7 +244,7 @@ def test_a_chat_tests_its_own_bot_routine_but_not_another_s(rig: Rig) -> None:
     owner_s = rig.routines.create(
         ident(), _document_raw(profile_id=profile_id, workspace_id=rig.workspace_id)
     )[0]["routine_id"]
-    _refused_with(_run(rig, owner_s), 403, "not_added_here", NOT_ADDED_HERE)
+    assert set(_run(rig, owner_s).json()) == {"pending"}
     assert [call[0] for call in rig.runner.calls] == [mine]
 
 
@@ -507,6 +509,20 @@ def test_a_routine_changed_before_apply_refuses_the_apply(rig: Rig) -> None:
     assert rig.scheduler.wakes == 0
 
 
+def test_a_paused_routine_edited_after_its_card_is_not_turned_on(rig: Rig) -> None:
+    """An edit of a paused routine leaves its state revision alone, so the hold must check the
+    revision whose prompt the card showed."""
+    routine_id = _tested(rig, _document(rig))
+    rig.routines.enable(routine_id, ident(), 2)
+    rig.routines.pause(routine_id, ident(), 3)
+    pending = _enable(rig, routine_id, 4).json()["pending"]
+    rig.routines.revise(routine_id, ident(), 1, _document(rig, prompt="Never shown."))
+    assert rig.routines.get(routine_id)["state_revision"] == 4
+    assert code(rig.decide(pending["change_id"])) == (409, "conflict")
+    assert rig.routines.get(routine_id)["state"] == "paused"
+    assert rig.scheduler.wakes == 0
+
+
 def test_an_unknown_routine_gets_404_and_a_malformed_id_400(rig: Rig) -> None:
     assert code(_enable(rig, ident())) == (404, "not_found")
     assert code(_enable(rig, "not-a-routine-id")) == (400, "invalid_id")
@@ -563,6 +579,24 @@ def test_a_routine_whose_notice_fell_off_the_list_waits_for_apply(rig: Rig) -> N
     assert rig.routines.get(first)["state"] == "enabled"
 
 
+def test_new_words_for_a_routine_whose_notice_fell_off_the_list_wait_for_apply(rig: Rig) -> None:
+    first = _added(rig, _document(rig, name="First"))
+
+    def reword(prompt: str) -> int:
+        body = {
+            "command_id": ident(),
+            "expected_revision": rig.routines.get(first)["current_revision"],
+            "changes": {"prompt": prompt},
+        }
+        return rig.send("PATCH", f"routines/{first}", body).status_code
+
+    assert reword("Listed words") == 200
+    for n in range(MAX_NOTICES):
+        _added(rig, _document(rig, name=f"Other {n}"))
+    assert reword("Unseen words") == 202
+    assert rig.routines.get(first)["document"]["prompt"] == "Listed words"
+
+
 def test_dismissing_a_routine_notice_still_lets_the_chat_test_and_enable_it(rig: Rig) -> None:
     routine_id = _added(rig, _document(rig))
     [notice] = _notices(rig)
@@ -593,12 +627,7 @@ def test_a_chat_cannot_run_or_turn_back_on_a_routine_the_owner_paused(rig: Rig) 
     assert _enable(rig, routine_id).status_code == 200
     rig.routines.pause(routine_id, ident(), 3)
     calls = list(rig.runner.calls)
-    _refused_with(
-        _run(rig, routine_id),
-        409,
-        "routine_paused",
-        "The owner paused this routine; a chat can't run it until the owner turns it back on.",
-    )
+    _refused_with(_run(rig, routine_id), 409, "routine_paused", PAUSED)
     assert rig.runner.calls == calls
     resumed = _enable(rig, routine_id, 4)
     assert resumed.status_code == 202
@@ -627,9 +656,6 @@ def test_a_chat_s_own_routine_whose_profile_no_longer_passes_is_held(rig: Rig) -
     [listed] = rig.held()
     assert listed["change_id"] == held.json()["pending"]["change_id"]
     assert rig.routines.get(routine_id)["state"] == "tested"
-
-
-PAUSED = "The owner paused this routine; a chat can't run it until the owner turns it back on."
 
 
 def test_stop_on_the_notice_holds_a_routine_the_chat_has_not_turned_on(rig: Rig) -> None:
