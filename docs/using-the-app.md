@@ -614,9 +614,18 @@ A Bot's own servers are added and removed in **Bot settings › MCP servers** on
 
 ### Ask a chat to change settings
 
-A chat you opened in the VIKI Agent window can read and change your settings, add and test
-routines, and create Bots, if you ask it to, by running its own command. It answers four kinds of
-request: **status**, **settings**, **routines** and **bots**.
+A chat you opened in the VIKI Agent window can change your settings and manage your routines, Bots
+and Bot profiles when you ask it to, by running its own command. It can:
+
+- read status and settings, and change settings;
+- list, show, add, edit, test, turn on, pause and delete routines;
+- show, create and delete Bots;
+- list, show, create and edit Bot profiles, which is also how it renames a Bot or changes its
+  instructions, model, permission mode or MCP servers. A Bot's main chat uses the change after
+  **New chat**.
+
+Showing a routine or a profile gives the chat its whole prompt or instructions, which it needs to
+edit them.
 
 - **New vaults:** **Start with VIKI** ships the skill that teaches a chat to use this. A Start
   with VIKI vault made earlier gets it through a starter update. **status** shows the starter
@@ -624,15 +633,31 @@ request: **status**, **settings**, **routines** and **bots**.
   without a starter record. A vault's own update state is separate.
 - **Permission:** running it is an ordinary tool call, so it shows the chat's usual permission
   card in every mode except **Auto**.
-- **What changes right away:** how the window looks (theme, density, font scale, reduced
-  motion), the sidebars' and launcher's layout, the code editor's font and wrap, a Bot's color and
-  icon, and read-aloud speed and voice.
-- **Everything else waits for your Apply:** every other setting, and turning on a routine the
-  chat didn't add, adds a banner with **Apply** and **Reject**. The banner names the chat and the
-  exact change: a setting's whole current and new value (for a reset, the value it discards), or
-  a routine's schedule, profile, vault and whole prompt. A long value scrolls in its own box, and
-  a hidden or text-reordering character shows as its code, for example `<U+202E>`. **Reject**,
-  or leaving it for 10 minutes, changes nothing.
+
+| The chat asks to | When it takes effect |
+|---|---|
+| Change how the window looks (theme, density, font scale, reduced motion), the sidebars' and launcher's layout, the code editor's font and wrap, a Bot's color and icon, or read-aloud speed and voice | At once |
+| Change any other setting | After your **Apply** |
+| Pause a routine | At once |
+| Edit only a routine's name, purpose or schedule | At once. Turning a manual routine into a scheduled one, or changing its start or end date, needs **Apply** |
+| Edit a routine's prompt or run options | At once for a routine the chat added that isn't paused or stopped and that it could still test; otherwise after your **Apply** |
+| Add, test and turn on a routine | At once for a routine the chat added (see below). Testing or turning on any other needs **Apply** |
+| Create a profile | At once, unless it has MCP servers, pins **Accept edits** or **Auto**, uses a model connection, or has a core team seat's name, such as Engineer |
+| Edit a profile | At once only if no Bot and no routine that isn't archived uses it, and it has none of those three before or after. A rename counts as an edit. A core team seat's profile, or a rename to a seat's name, needs **Apply** |
+| Create a Bot | At once only for a profile with none of those three, no routine, and text no chat wrote; otherwise after your **Apply** |
+| Delete a routine or a Bot | Always after your **Apply**. It can't be undone |
+
+- **Apply:** a change that waits adds a banner with **Apply** and **Reject**. The banner names the
+  chat and shows the whole change: current and new values, the prompt or instructions, and the Bots
+  and routines a profile edit reaches. A long value scrolls in its own box, and a hidden or
+  text-reordering character shows as its code, for example `<U+202E>`. **Reject**, or leaving it for
+  10 minutes, changes nothing. If the setting, routine, profile or Bot it would change has itself
+  changed since, **Apply** refuses and the chat has to ask again. Deleting a Bot also pauses a
+  routine you added to it after the banner appeared, and a new Bot takes its profile's routines with
+  the prompts they have by then.
+- **Changes made at once:** a routine's edit or pause, a profile's create or edit, and a new Bot
+  also show in the Apply list, as cards you can dismiss. A card about a routine has **Pause**. A
+  setting changed at once shows no card.
 - **Adding a routine:** a chat can add a routine, test it and turn it on by itself, with no
   Apply, for a profile with no MCP servers and no pinned permission mode that skips asking
   (**Accept edits** or **Auto**), or for a Bot's profile in that Bot's own vault. A profile
@@ -647,12 +672,14 @@ request: **status**, **settings**, **routines** and **bots**.
   When it can't (after a reload, for example), it says "The chat can't run it or turn it on."
   and keeps **Pause** available, so you can still pause a routine that is on. **Remove** archives the routine and can't be undone.
   **Dismiss** closes the card. The card stays until you dismiss it or the app restarts, and the
-  window keeps the 32 newest cards: an older one drops off when a 33rd arrives. The routine stays
+  window keeps 32 cards and drops the oldest one that isn't for an added routine first. The routine stays
   in **Routines** either way, unless you removed it.
-- **What a chat can't do here:** test a routine it didn't add itself, or one it added before
-  VIKI Agent last started (turning that one on waits for your Apply); add or test a routine for
-  a profile with MCP servers or such a pinned mode outside that Bot's own vault; or create a Bot
-  for a profile that already runs routines. Do those from **Routines** or **Agents** yourself.
+- **After a restart:** VIKI Agent no longer knows which chat added a routine, so testing it, turning
+  it on and editing its prompt wait for your **Apply**.
+- **What a chat can't do here:** move a routine to another profile or vault; add a routine for a
+  profile with MCP servers or such a pinned mode outside that Bot's own vault; set a profile's
+  allowed folders, denied tools, memory or limits; archive or delete a profile; or give an MCP
+  server a key, header or environment value. Do those from **Routines** or **Agents** yourself.
 - **Which chats can do this:** a chat you opened in the window. A chat VIKI starts and runs on
   its own (a Decision mission, an inbox suggestion run, a messaging bridge's conversation) gets
   none of its own while VIKI runs it, but behaves like any other chat you opened once you reopen
