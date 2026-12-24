@@ -36,7 +36,7 @@ Start a message with `/` to list skills, even in a new chat. Type part of a name
 
 **Also using this vault** names another Claude Code session with this folder open. It may be idle. Expand the notice to see all the names.
 
-Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281 or 2.1.332. In a Codex chat, press **Steer** or Enter to send text to the running reply. In **Connectors**, use **Browse Skills** to search enabled skills by name, description or source. **Insert into draft** puts the skill at the start of your message without sending it. After an error, a stop or a restart, check **Send history** before sending again.
+Use **Stop** or `Esc` to interrupt a running reply. In a Claude Code chat, **Steer** waits until Claude Code reads your next message after its current step. A message still waiting when you stop runs next. A slash command or a message in **Message VIKI** stays in the box for you to send. A profile chat steers on Claude Code 2.1.281, 2.1.332 or 2.1.358. In a Codex chat, press **Steer** or Enter to send text to the running reply. In **Connectors**, use **Browse Skills** to search enabled skills by name, description or source. **Insert into draft** puts the skill at the start of your message without sending it. After an error, a stop or a restart, check **Send history** before sending again.
 
 Open the search button in the chat header and expand **Send history** to check delivery or recover the message text. Restoring text opens it in a new message box.
 

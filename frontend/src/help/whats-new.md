@@ -27,6 +27,7 @@
 - **Follow up while Codex works.** Use Steer to send another instruction. If Codex cannot take it, the text stays in the message box.
 - **Connectors.** Search Codex skills by name and description, see their source and check which servers have connected.
 - **Worktree cleanup.** A worktree whose folder you deleted leaves the list a day after its last change, or three days for a branch you named, and its scratch folder stays. Cleanup leaves a folder alone when it is no longer that worktree.
+- **Opus 5.6 and Sonnet 5.6.** The model menu shows what your Claude Code offers, and Claude Code 2.1.358 lists both.
 
 ## VIKI Agent 0.2.0
 

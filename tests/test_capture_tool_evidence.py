@@ -135,7 +135,7 @@ def _assert_inits_report_version(frames: list[dict[str, Any]], label: str, versi
 
 
 # Capture 38's evidence and its two scrubbed sessions, per proven version.
-STEER_FIXTURES = {"2.1.281": "", "2.1.332": "-2.1.332"}
+STEER_FIXTURES = {"2.1.281": "", "2.1.332": "-2.1.332", "2.1.358": "-2.1.358"}
 
 
 def test_every_proven_version_has_steer_fixtures() -> None:

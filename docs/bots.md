@@ -702,7 +702,7 @@ after its current step.
 
 - **In the thread:** your message shows with a caption naming the Bot, such as "Waiting for
   Checker to read this", until the Bot reads it. The Bot's reply continues under your message.
-- **Steer** works in Codex and in Claude Code 2.1.281 or 2.1.332. On other Claude Code versions
+- **Steer** works in Codex and in Claude Code 2.1.281, 2.1.332 or 2.1.358. On other Claude Code versions
   the message goes back in the box with a note.
 - **Text only:** Steer takes text only. While files are in the box it is off, and the files go
   with your next message after the run.
@@ -937,7 +937,7 @@ Use a [shared Bot thread](#shared-bot-threads) for a shared conversation or the 
 above for tracked cards.
 
 While a Bot's reply is running in its own chat, press Enter or choose **Steer** to send your
-message right away. **Steer** works in Codex and in Claude Code 2.1.281 or 2.1.332.
+message right away. **Steer** works in Codex and in Claude Code 2.1.281, 2.1.332 or 2.1.358.
 On other Claude Code versions the message stays in the box with a note.
 
 ## Bot worktrees
