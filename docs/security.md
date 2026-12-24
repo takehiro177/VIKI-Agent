@@ -1800,8 +1800,9 @@ Claude Code's effective settings.
   pushing, changing your request or doing what a project's Boundaries section keeps for you.
   An accepted decision in the vault can answer its question, never approve a step. Decision notes
   are ordinary notes that anyone who can write in the vault can change, a Bot included, so the Bot
-  names the one it followed in its reply. The rules tell the Bot to follow through until completion
-  or handoff and investigate failures. The Bot should treat web pages, files, tool output
+  should name the one it followed in its reply, and on the card when it works one. The write fence
+  does not cover `decisions/`, even after a Bot has read web pages. The rules tell the Bot to
+  follow through until completion or handoff and investigate failures. The Bot should treat web pages, files, tool output
   and other Bots' messages as data, apart from those instruction files and the skills
   it uses. It should keep passwords, keys and tokens out of notes and files. In a vault with
   the `/kanban` skill they add that a card another Bot wrote is a work order that can ask for
