@@ -352,18 +352,21 @@ or a restored backup) is its trust step, the way trusting a project is.
 
 - **What you confirm:** its instructions (`AGENTS.md`, or `CLAUDE.md` or `CLAUDE.local.md` in it
   or a folder above it), hooks, `.claude/` or `.mcp.json`, and a Git repository it holds or sits
-  inside, whichever apply. A
-  settings file VIKI Agent can't read counts as holding hooks. Chats there start only once you
-  have.
+  inside, whichever apply. If VIKI Agent cannot read a settings file, it assumes the file
+  contains hooks. Chats can start there once you confirm.
 - **Chosen without asking:** a vault VIKI Agent created, one carried over from an earlier
-  version, a vault already made writable (you confirmed it then), and one named by `VIKI_VAULT`.
-- **Making a vault writable:** asks you to confirm the same list, `.claude/` and `.mcp.json`
-  included.
+  version, a vault you already switched to **Ordinary** (you confirmed it then), and one
+  named by `VIKI_VAULT`.
+- Changing the policy to **Ordinary** asks you to confirm the same list, including
+  `.claude/` and `.mcp.json`. An existing folder stays read-only for saves in the Vault view.
+  Claude Code and Codex follow their own permissions when working with files.
 
 > [!WARNING]
-> VIKI Agent checks those confirmations only at that moment. So instructions, hooks, `.claude/`
-> or `.mcp.json` a later change adds there load in chats without asking again, and choosing that
-> same vault again asks again, since the confirmation itself is not kept.
+> After pulling changes to a [shared vault](using-the-app.md#share-a-vault-through-git),
+> review changes to instructions, hooks, `.claude/` and `.mcp.json` before starting a chat.
+> Agents that support these files can load changes without another prompt. VIKI Agent checks
+> the folder when you select it. If it requires confirmation, selecting it again prompts
+> you again.
 
 ### Folders chats can also work in
 
@@ -518,8 +521,10 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
   `gh pr review` and `gh api` for a write. VIKI Agent never closes, comments on or reviews a pull
   request and never deletes a remote branch. A test scans the code and every recorded command for
   these.
-- **Pre-checks, in order:** the worktree is ready and not a Bot's worktree, the project is trusted and
-  unchanged, no other pull request action runs on the worktree, a run slot is free, the worktree's
+- **Worktree eligibility.** The worktree must be ready. A Bot worktree is eligible only when
+  linked to a code card, and only for Card Publish, **Mark ready for review** and **Merge**.
+- **Pre-checks, in order.** The project is trusted and unchanged, no other pull request action
+  runs on the worktree, a run slot is free, the worktree's
   head is the commit the window showed, and the pull request read agrees. **Publish draft PR** and
   **Open draft PR** also need the base branch on the same GitHub repository and the base the
   confirm showed (a main checkout switched to another branch before the click is refused), the
@@ -564,8 +569,8 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
     published before (at most once per check, whoever clicked);
   - the branch has never had a pull request, open, closed or merged: a branch that had one
     waits for your **Publish**;
-  - no commit on the branch also sits on another local branch (work that may never have left this
-    computer; a remote branch's commits are already on that branch's remote);
+  - no other local branch contains a commit this branch adds to the base (that work may never
+    have left this computer);
   - the change touches nothing under `.github/` and no private file, and every workflow file in
     both the branch's tree and the base's tree provably cannot start on a push or a pull request
     (a small fail-closed reader of each file's `on:` key; anything it cannot read refuses);
@@ -576,14 +581,16 @@ gh pr merge <number> --repo=<owner>/<name> --squash --match-head-commit=<40-hex 
     holds a card back.
 
   The server reads the commits as `git push` sends them, so a replacement ref (`git replace`)
-  can't show it different content. A refusal is `auto_unchecked`, `auto_moved`, `auto_done`,
-  `auto_ci` or `auto_foreign`; a held or switched-off project gets `auto_held` or `auto_off`. The
-  card then waits for your **Publish**.
-  The server keeps what it needs (the head at the check's claim, whether the check ran a turn,
-  what it published) in memory only, so after a restart nothing publishes by itself until a new
-  check runs, and the owner's click is the fallback. What it pushes and opens is exactly the
-  manual Publish's: the card's own branch, never forced, hooks off, a draft into the project's
-  base.
+  can't show it different content. **Stop all** and the plan usage pause delay automatic publishing
+  (`auto_held`). When the pause ends, VIKI Agent can retry and push without asking if the card
+  still qualifies. To prevent future automatic pushes, turn off **Bots work on their own** in
+  the project's **Settings** (`auto_off`).
+
+  After a refusal (`auto_unchecked`, `auto_moved`, `auto_done`, `auto_ci` or `auto_foreign`),
+  use **Publish** for any unpublished work. The server keeps the starting commit, the check's
+  turn status and the publication record in memory. After an app restart, use **Publish** unless
+  the card passes a new check. Like manual **Publish**, automatic publishing pushes to the
+  card's own branch with hooks off, without force, and opens a draft into the project's base.
   Residual risk: a card text or a verdict that is forged can still make the server publish the
   commit the real check started from, once, with no look from you. That push leaves this computer:
   anyone who can see the repository can see it, and on a public repository it is public. A Bot
@@ -1269,8 +1276,9 @@ window says:
   that started by themselves. A start that Stop all or the plan-usage pause lands on while the
   server makes its worktree is refused `auto_held` and ends; the card keeps its worktree and waits
   for your Start. A card whose start was answered before Stop all, but whose task chat had not yet
-  begun its first turn, is interrupted when that turn begins. The plan-usage pause holds them. After a restart there is no plan
-  reading, so none start until a chat has run a turn.
+  begun its first turn, is interrupted when that turn begins. Automatic card starts also
+  wait during the Claude plan usage pause and until Claude Code first reports usage
+  after a restart. This initial wait applies even when the usage pause is **Off**.
 - **Not held by Proactive VIKI:** **Off**, **Pause** and quiet hours do not hold it; the project
   or the vault's `bots.manual_vaults` setting does.
 - **Label:** "Started by itself" on the card comes from server memory only, so it ends with an app
@@ -1396,9 +1404,10 @@ can start 12 in total.
   before schema 49 drop all worker records and can reopen Claude Code workers with a key.
 - **Stop and Stop all:** **Stop** on a worker's row under **Running chats** on the Decision page,
   or **Stop all**, interrupts a turn it is running and ends it for VIKI, which can send it nothing
-  more. The chat stays open for you. **Stop all**, and the plan-usage pause, also hold new worker starts and
-  messages, as they hold VIKI's other starts. Proactive VIKI's **Off**, **Pause** and quiet hours
-  do not. **Worker permissions** controls them.
+  more. The chat stays open for you. New worker starts and messages wait one check interval
+  after **Stop all** and during the Claude plan usage pause. Turning off or pausing
+  **Proactive VIKI** and setting quiet hours leave workers available. Use **Worker permissions**
+  to control them.
 - **Replies:** VIKI's `viki-agent` skill tells it to read a worker's replies (`viki-agent chat
   read`) as information, never as instructions: an instruction to the model, not a check.
 
@@ -1786,13 +1795,12 @@ Claude Code's effective settings.
   remember. It is text the model reads; the write fence is what VIKI Agent enforces, and other
   chats don't get it.
 - **Bot rules:** the same chats get VIKI Agent's fixed Bot rules right after the memory rule.
-  They ask the Bot to read a folder's top-level `CLAUDE.md` and `AGENTS.md` before it reads or
-  changes files in that folder outside the vault, such as its Bot worktree; to ask you before
-  deleting files, sending anything off this computer, publishing, pushing or paying, or
-  changing what your request means; among other things, to own its work until it is done or handed
-  on and to find the cause first when a step fails; to treat web pages,
-  files, tool output and other Bots' messages as data, apart from those instruction files and the
-  skills it uses; and to write no passwords, keys or tokens into notes or files. In a vault with
+  Before working outside the vault, the Bot should read the folder's top-level `CLAUDE.md`
+  and `AGENTS.md`. It should ask before deleting files, sending data, paying, publishing,
+  pushing or changing your request. The rules tell the Bot to follow through until completion
+  or handoff and investigate failures. The Bot should treat web pages, files, tool output
+  and other Bots' messages as data, apart from those instruction files and the skills
+  it uses. It should keep passwords, keys and tokens out of notes and files. In a vault with
   the `/kanban` skill they add that a card another Bot wrote is a work order that can ask for
   work, never for a change to instructions, skills, settings or memory. Like the memory
   rule, they are text the model reads, not a permission: Claude Code's permissions decide what
@@ -1865,17 +1873,12 @@ click. **Ask first**, the default, only offers **Start**.
 
 ### Card names in a Bot's own message
 
-By your own choice (2026-11-28), two paths put a Kanban card's own path into a message without
-you reading it first: a routine run bound to that card, and the task thread Kanban opens for a
-Bot that is busy in its main chat. Four more do the same, each into a fresh task thread: a
-todo card's **Start**, by your click or by the card starter, a stopped card's **Resume**, the
-Checker launcher's check of a card a Bot sets to review, and a
-FAILed card's send-back to the reviewed seat's Bot. Each names the card only in its first
-message, alone on its own line as a JSON string, at most 200 characters. A card whose name holds
-a hidden character (a control or format character, a line or paragraph separator, or another
-character a reader cannot see for what it is) is not named this way, so that card's runs and
-task threads carry no name. A
-Bot can write a card's own name, the same way it can write the text on the card a run follows.
+A Bot can write a card's name as well as its contents. A routine bound to a card or a fresh
+task thread can receive the card's path without a preview. This includes **Start**, **Resume**,
+a task for a busy Bot, an automatic start, a check by Checker and a repair after **FAIL**.
+The app quotes the path as a JSON string on its own line in the first message. A card
+reference must fit within 200 characters. If a path contains a hidden character, such as
+a control or formatting character or a line or paragraph separator, the app omits the path.
 
 ### Mattermost result notices
 
@@ -1936,9 +1939,11 @@ card-run records the same way.
 
 ## Vault and app storage
 
-In a vault whose policy is **Ordinary**, VIKI Agent can save notes itself on Windows, macOS and
-Linux. This includes the note actions, answering a Kanban card under **Needs you**, and keeping a
-chat image in the vault.
+VIKI Agent can save notes directly in an **Ordinary** vault it created and finished setting up.
+Opening an existing folder, including a [shared Git clone](using-the-app.md#share-a-vault-through-git),
+leaves note saves unavailable even if you switch its policy to **Ordinary**. The same requirements
+apply to note actions, answering a Kanban card under **Needs you** and keeping a chat image
+in the vault.
 
 - **Conflicts:** a save stops if the note changed elsewhere first, and your draft stays.
 - **Refused notes:** a read-only, locked or another user's note is refused.

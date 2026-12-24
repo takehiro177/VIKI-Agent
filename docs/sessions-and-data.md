@@ -39,6 +39,12 @@ The database holds vault and project registrations, settings, session labels and
 and submitted text, recorded card answers, queues, routines, task records, Bot usage counts and
 other app state. Each agent stores its conversation transcript outside the database.
 
+In a [shared vault](using-the-app.md#share-a-vault-through-git), pulling a card brings in
+its text, including any verdict written there. Git leaves the app's run records, locks and
+project settings on each computer. Two computers can pick up the same card. Choose one
+computer to run the shared queue and leave other clones on **Read-only (existing folder)**
+where possible. **Protected** vaults can still run cards.
+
 Default app-data folders are:
 
 | Platform | App-data folder |

@@ -1,8 +1,10 @@
 # VIKI Agent documentation
 
-These guides describe VIKI Agent, a software factory for your computer: a Markdown vault that
-keeps what you know, a Bot team that works Kanban cards, and a Decision Engine that asks you when
-a call is yours.
+People across an organization can [share one Markdown vault through Git](using-the-app.md#share-a-vault-through-git).
+Record what your team knows, what it decided and why. A chat can use those notes to
+compare approaches, explain a past decision or write a test.
+The Decision Engine can suggest a next step or start work you’ve authorized. On Kanban,
+Chief assigns work to specialist Bots and Checker checks the result.
 
 1. Start with [Getting started](getting-started.md) to set up Claude Code or Codex.
 2. See [Chat and approve work](using-the-app.md#chat-and-approve-work) to choose an agent,
@@ -47,8 +49,10 @@ workflow questions, see:
 Without a message from you, a Bot starts through a routine (on its schedule, or under Decision's
 **Start Bots' work**), [the Checker launcher](security.md#the-checker-launcher),
 [the card starter](security.md#the-card-starter) or
-[the card healer](security.md#the-card-healer), which retries a stopped card once and hands a
-stuck card to Ops. Apart from the notice of a Bot whose delivery you turned on, VIKI does not send
+[the card healer](security.md#the-card-healer), which can retry a failed run once and ask
+Ops for help if the retry fails. Kanban respects an explicit stop. After a PASS, an
+eligible project can open a draft pull request automatically. You decide when to merge.
+Apart from the notice of a Bot whose delivery you turned on, VIKI does not send
 to your phone or message other chats or people.
 
 Messaging is configured separately. Keep the desktop host awake and the app running when you use
