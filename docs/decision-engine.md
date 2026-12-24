@@ -1,9 +1,11 @@
 # Decision
 
-The Decision Engine is the core of VIKI Agent. It weighs what changed against your goals and
-feedback, works out what should happen next and starts the work you allow. A call that needs
-judgment comes back to you. For example, it can bring you a blocked card's question, prepare a plan
-for a stalled project or run saved checks on a new commit.
+The Decision Engine is the core of VIKI Agent. It recognizes when action is needed, works out
+what should happen next and starts the work you allow. A call that needs judgment comes back to
+you. For example, it can bring you a blocked card's question, prepare a plan for a stalled
+project or run saved checks on a new commit. The optional
+[Decision model](#what-needs-the-decision-model) also weighs each item against your goals and
+feedback.
 
 On the **Decision** page, choose what it watches, what it suggests and what it can start on its own.
 
@@ -158,9 +160,10 @@ start paths retain their own checks.
 
 ## Where goals come from
 
-The Decision Engine weighs what it notices against the active projects in your vault. Each active
-project overview is one goal, so there is no separate goal form to fill in before using Chat or
-Bots.
+The active projects in your vault are your goals. The Decision Engine can prepare a plan when one
+has not changed for two weeks, and the optional [Decision model](#what-needs-the-decision-model)
+weighs each item against their titles. Each active project overview is one goal, so there is no
+separate goal form to fill in before using Chat or Bots.
 
 For a website project, put its overview at `10-projects/website/website.md`:
 

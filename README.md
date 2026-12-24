@@ -81,8 +81,8 @@ Ask a chat why a design was chosen and it can cite the notes behind the answer.
 
 <h3>Decision intelligence</h3>
 
-The Decision Engine weighs what changed against your goals, works out what should happen
-next and tells you why.
+The Decision Engine recognizes when action is needed, works out what should happen next
+and tells you why.
 
 </td>
 </tr>
@@ -92,9 +92,9 @@ next and tells you why.
 ### Decision Engine
 
 The Decision Engine watches your active projects, due tasks, cards, chats and repositories.
-When a project stalls, a task slips or a new commit lands, it weighs that against your goals
-and your earlier feedback. Then it stays quiet, suggests a step, prepares a plan or starts
-work you allow. **Why now** gives the reason.
+When a project stalls, a task slips or a new commit lands, it decides whether to stay quiet,
+suggest a step, prepare a plan or start work you allow. **Why now** gives the reason. The
+optional Decision model also weighs each item against your goals.
 
 [Decision guide](docs/decision-engine.md) · [Where goals come from](docs/decision-engine.md#where-goals-come-from)
 
