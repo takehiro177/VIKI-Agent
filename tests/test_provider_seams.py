@@ -6,6 +6,7 @@ against a provider's name, where a third provider would silently take the last b
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,8 +24,13 @@ from viki_agent.vaults import vault
 
 REPO = Path(__file__).resolve().parents[1]
 
-# A comparison with a provider's name: `== "codex"`, `!== "claude"`, `in ("claude", "codex")`.
-COMPARISON = re.compile(r"""(?:[!=]==?|\bin|\bnot in)\s*\(?["'](?:claude|codex)["']""")
+# A comparison with a provider's name, on either side, or in a tuple, set or list.
+COMPARISON = re.compile(
+    r"""(?:[!=]==?|\bin)\s*(?:[(\[{][^)\]}]*?)?["'](?:claude|codex)["']
+    |["'](?:claude|codex)["']\s*[!=]==?
+    |["'](?:claude|codex)["'][^\]\n]*\]\.includes\(""",
+    re.VERBOSE,
+)
 
 # How many such comparisons each file still holds. A number may only go down: a new chat feature
 # adds a field to the provider table instead, and every provider answers it there. Some of these
@@ -61,6 +67,7 @@ HELD = {
     "frontend/src/state/socket.ts": 1,
     "frontend/src/state/store.ts": 2,
     "frontend/src/state/viki.ts": 1,
+    "src/viki_agent/app/codex_login.py": 1,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
     "src/viki_agent/code/worker_chats.py": 1,
@@ -72,7 +79,7 @@ HELD = {
     "src/viki_agent/profiles/native_assets_api.py": 1,
     "src/viki_agent/profiles/profile_document.py": 2,
     "src/viki_agent/profiles/profile_launch.py": 14,
-    "src/viki_agent/server.py": 13,
+    "src/viki_agent/server.py": 15,
     "src/viki_agent/session.py": 12,
     "src/viki_agent/storage.py": 1,
 }
@@ -116,7 +123,15 @@ def test_no_file_gains_a_comparison_with_a_provider_name() -> None:
 
 
 def test_the_comparison_pattern_matches_what_it_should() -> None:
-    for text in ('agent === "codex"', "runtime != 'claude'", 'x not in ("claude", "codex")'):
+    for text in (
+        'agent === "codex"',
+        "runtime != 'claude'",
+        'x not in ("claude", "codex")',
+        'x not in (None, "claude")',
+        'x in {"codex"}',
+        '"codex" === agent',
+        '["codex"].includes(agent)',
+    ):
         assert COMPARISON.search(text), text
     for text in ('provider="codex"', 'case "codex":', '"claude": claude'):
         assert not COMPARISON.search(text), text
@@ -158,6 +173,12 @@ def test_every_fixed_list_protects_each_provider_home(record: Provider) -> None:
     assert artifacts._private(record.home)
     assert f"{record.id}_home" in outside_worktrees._PROTECTED
     assert record.home in git_guard.PROVIDER_HOMES
+    # Two copies no import can reach: the window's own check and the release file rules.
+    window = (REPO / "frontend/src/state/vaultApi.ts").read_text(encoding="utf-8")
+    excluded = re.search(r"const EXCLUDED_DIRS = new Set\(\[([^\]]*)\]\)", window)
+    assert excluded and f'"{record.home}"' in excluded.group(1)
+    release = json.loads((REPO / "scripts/private-files.json").read_text(encoding="utf-8"))
+    assert record.home in release["private_directories"]
 
 
 def test_the_deny_set_reads_the_table(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

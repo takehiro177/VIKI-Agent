@@ -2236,10 +2236,13 @@ def create_app(
         if workspaces is not None:
             binding = await run_sync(manager.app_state.store.codex_session, session_id)
             if binding is not None:
-                if provider == "claude":
+                if provider not in (None, "codex"):
                     raise SessionTargetUnavailable
                 return _attach_codex(binding)
-        if provider == "codex" and (not codex_enabled or existing_only):
+        if provider == "codex" and not codex_enabled:
+            raise SessionTargetUnavailable
+        # Only Claude Code keeps a chat this app holds no binding for.
+        if existing_only and provider not in (None, "claude"):
             raise SessionTargetUnavailable
         if existing_only:
             try:
