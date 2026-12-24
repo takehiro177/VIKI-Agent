@@ -78,6 +78,7 @@ _ESCAPES = re.compile(
 _TAIL_BYTES = 64 * 1024
 _SHOWN_LINES = 20
 _SHOWN_CHARS = 2000
+_EXIT_POLL_S = 0.05
 
 _REGISTRY = "https://registry.npmjs.org/-/package/{package}/dist-tags"
 _MAX_REPLY = 64 * 1024
@@ -406,7 +407,10 @@ class CliUpdates:
         try:
             try:
                 async with asyncio.timeout(self._limit_s):
-                    await process.wait()
+                    # Not `process.wait()`: on macOS and Linux it also waits for the pipes to
+                    # close, and a process the updater started can hold them open.
+                    while process.returncode is None:
+                        await asyncio.sleep(_EXIT_POLL_S)
             except TimeoutError:
                 timed_out = True
                 child.kill_tree()

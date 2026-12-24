@@ -387,7 +387,8 @@ async def test_a_grandchild_holding_the_pipe_delays_the_result_by_the_bound_only
     await updates.start()
     async with asyncio.timeout(HANG_GUARD_S):
         await rig.started.wait()
-        await rig.children[0].process.wait()
+        while rig.children[0].process.returncode is None:  # wait() waits for the pipes
+            await asyncio.sleep(0.05)
         exited = loop.time()
     row = (await _finished(updates))["claude"]
     assert loop.time() - exited < 6
