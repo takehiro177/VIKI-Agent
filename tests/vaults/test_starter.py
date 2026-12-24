@@ -566,7 +566,10 @@ def test_a_decision_made_from_the_template_reads_back(rendered: dict[str, str]) 
     made = template
     for old, new in (
         (f'<What was decided, as a claim: "{claim}">', claim),
-        ("<The decision and its main reason, in one or two sentences a reader can act on.>", reason),
+        (
+            "<The decision and its main reason, in one or two sentences a reader can act on.>",
+            reason,
+        ),
         ("status: proposed", "status: accepted"),
         ("<name, once a person has decided>", "Sam Lee"),
         ("<YYYY-MM-DD, or empty>", ""),
@@ -637,6 +640,21 @@ def test_the_helpers_leave_decisions_to_people(rendered: dict[str, str]) -> None
     assert "a result that goes against an `accepted` one fails" in agents["checker"]
     assert "never merge, reword or choose between two of them" in agents["curator"]
     assert "write no decision note yourself" in agents["librarian"]
+
+
+def test_a_section_the_templates_ask_for_has_a_rule_that_reads_it(
+    rendered: dict[str, str],
+) -> None:
+    """The owner fills these in by hand, so each one must change what an agent does."""
+    project, person = rendered["_templates/project.md"], rendered["_templates/person.md"]
+    skill = {name: rendered[f".claude/skills/{name}/SKILL.md"] for name in SKILLS}
+    assert "\n## Depends on\n" in project and "`## Depends on`" in skill["weekly"]
+    assert "\n## Boundaries\n" in project and "`## Boundaries`" in skill["kanban"]
+    assert "under the project's Boundaries" in rendered["AGENTS.md"]
+    assert "\n## Owns and decides\n" in person and "`70-people/`" in skill["decide"]
+    assert "\n## Decisions\n" in rendered["_templates/weekly.md"]
+    assert "`## Decisions`" in skill["weekly"]
+    assert "`revisit:`" in skill["weekly"] and "`revisit:`" in skill["daily"]
 
 
 # --- writing for the owner -------------------------------------------------------------------

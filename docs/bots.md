@@ -61,7 +61,8 @@ Chief's profile and `/kanban` guide this choice. Chief writes the card in the va
 
 If you [share a vault through Git](using-the-app.md#share-a-vault-through-git), agree on
 one computer to run the cards. Each copy has its own run history. Include the note's path
-in the request so the specialist knows where to find the decision. See
+in the request so the specialist knows where to find the decision. With the `/kanban` skill from
+starter 28, a seat also looks in `decisions/` itself. See
 [What a Bot reads](#what-a-bot-reads).
 
 ### From a card to automatic work
@@ -1761,6 +1762,8 @@ Vaults created with **Start with VIKI** include:
 - an empty `kanban/` folder and `_templates/card.md`;
 - an `AGENTS.md` whose Team section gives your own chats an overview of the team, and which lists
   `card` among the note types;
+- an empty `decisions/` folder, `_templates/decision.md` and the `/decide` skill, which [keep a
+  decision](using-the-app.md#keep-a-decision) for the next seat;
 - a `checker` agent with the tools Read, Glob and Grep;
 - the `/kanban` skill, which holds the card format and the rules every seat follows, and the
   `/standup` skill.
@@ -1784,6 +1787,8 @@ What the skills do:
 
 - **`/kanban`:** creates a card, picks up one card, asks the checker, hands off, passes a card to
   another seat, asks a seat for a part, or blocks with one question.
+- **`/decide`:** finds the decision already made, drafts a proposed one before a seat asks you, and
+  records your answer with its reason.
 - **`/standup`:** appends Needs you, Stuck and Done since yesterday to today's daily note, and
   changes no card.
 
@@ -1792,9 +1797,10 @@ Bot asks for the check the way `/kanban` says for that case, except an answer se
 a vault whose Kanban doesn't save to VIKI Agent. A
 send-back after a FAIL tells the Bot that a failed item it already met gets proof under the item
 and one question to you, not a change. The `/kanban` skill and the card template (`## Request`
-and the new Handoff field) come with starter 23, and passing a card on and asking a seat for a
-part come with starter 24; both reach an older vault through starter
-updates, as **Starter updates** in [Using the app](using-the-app.md) describes.
+and the new Handoff field) come with starter 23, passing a card on and asking a seat for a
+part come with starter 24, and looking up and recording decisions come with starter 28. All
+three reach an older vault through starter updates, as **Starter updates** in
+[Using the app](using-the-app.md) describes.
 
 Two ways let the team pass work on without you, both through the card:
 

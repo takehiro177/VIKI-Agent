@@ -850,8 +850,8 @@ Switching takes effect on the next launch.
 
 A new vault starts from one of two choices:
 
-- **Start with VIKI (recommended):** a vault ready for knowledge and decisions, with folders,
-  note templates, empty memory, Kanban, agents and skills. The form lists what **Start with VIKI** writes before you
+- **Start with VIKI (recommended):** a vault ready for knowledge and
+  [decisions](#keep-a-decision), with folders, note templates, empty memory, Kanban, agents and skills. The form lists what **Start with VIKI** writes before you
   create it.
 - **Blank folder:** holds only a welcome note, plus `.viki/vault.json` if you tick
   **Write portable metadata**.
@@ -915,6 +915,33 @@ Kanban runs. The Vault view still cannot save notes in a clone you opened. On a 
 answer goes to its Bot as a message, and the Bot writes it on the card. Each person approves
 Bot memory on their own computer. For a shared queue,
 [choose one computer to run the cards](sessions-and-data.md#the-apps-own-data-folder).
+
+### Keep a decision
+
+A vault made with **Start with VIKI** keeps each decision as one note in `decisions/`, titled with
+the decision itself. Tell a chat what you decided and why, or use `/decide`. The note holds your
+words, the reason, the options you turned down and what would reopen the question.
+
+- **Before anyone asks:** chats and Bots look in `decisions/` first and follow an accepted note.
+- **When nobody has decided yet:** a Bot drafts the options as a proposed note, asks one question on
+  its card and records your answer in that note. The card itself drops the options once you answer.
+- **When the facts change:** a new decision replaces the old one. The old note stays, marked as
+  replaced and linked to the new one.
+- **What counts:** only a person's own answer makes a decision accepted. A decision permits nothing by
+  itself: sending, deleting, pushing and paying still need your word each time.
+
+To fill a new vault, ask a chat to collect the decisions behind an existing project. It drafts them
+from the README, design notes and history for you to accept, correct or drop.
+
+These are instructions your agent follows, not a lock, so read what a chat recorded as you would any
+note. **Everything else** and **All notes** list these notes in the Vault view. A vault from an
+earlier starter gets the template and `/decide` as a **Starter update** (see
+[Choose or create a vault](#choose-or-create-a-vault)).
+
+A decision note names people, quotes them and says in its title what was decided. With the optional
+Decision model on, VIKI's requests can include a changed note's title, path and opening. To hold
+these notes back, add `decisions/` under
+[**Never send**](decision-engine.md#what-leaves-this-computer).
 
 ### The Vault view
 

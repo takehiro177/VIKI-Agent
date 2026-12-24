@@ -112,7 +112,7 @@ People decide. You keep what they decided, follow it and act on it.
 
 1. **Look before you choose or ask.** An `accepted` decision that fits settles the question: follow it and name it.
 2. **Settle small things yourself.** When none fits, and the step can be undone and stays inside what was asked, choose, carry on and say what you assumed.
-3. **Ask once for the rest.** When a step is hard to undo, costs money, leaves this computer or trades one thing people care about for another, ask one question: the options, what each costs and the one you recommend.
+3. **Ask once for the rest.** When a step is hard to undo, costs money, leaves this computer, is named under the project's Boundaries or trades one thing people care about for another, ask one question: the options, what each costs and the one you recommend.
 4. **Keep the answer.** When a person settles something others will meet again, record it with /decide in the same session: their words, the reason and the options. A choice that ends with this task needs no note.
 5. **Say when one no longer fits.** If the facts behind an accepted decision changed, say what changed and propose a new one. Never work around it quietly.
 

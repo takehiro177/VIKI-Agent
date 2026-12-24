@@ -48,7 +48,8 @@ saving the first one twice.</p>
 Chief&#x27;s profile and <code>/kanban</code> guide this choice. Chief writes the card in the vault.</p>
 <p>If you <a href="using-the-app.html#share-a-vault-through-git">share a vault through Git</a>, agree on
 one computer to run the cards. Each copy has its own run history. Include the note&#x27;s path
-in the request so the specialist knows where to find the decision. See
+in the request so the specialist knows where to find the decision. With the <code>/kanban</code> skill from
+starter 28, a seat also looks in <code>decisions/</code> itself. See
 <a href="#what-a-bot-reads">What a Bot reads</a>.</p>
 <h3 id="from-a-card-to-automatic-work">From a card to automatic work</h3>
 <p>Kanban can start eligible cards in the active vault without a routine. Cards without a
@@ -1541,6 +1542,8 @@ coordinates them.</p>
 <li>an empty <code>kanban/</code> folder and <code>_templates/card.md</code>;</li>
 <li>an <code>AGENTS.md</code> whose Team section gives your own chats an overview of the team, and which lists
 <code>card</code> among the note types;</li>
+<li>an empty <code>decisions/</code> folder, <code>_templates/decision.md</code> and the <code>/decide</code> skill, which <a href="using-the-app.html#keep-a-decision">keep a
+decision</a> for the next seat;</li>
 <li>a <code>checker</code> agent with the tools Read, Glob and Grep;</li>
 <li>the <code>/kanban</code> skill, which holds the card format and the rules every seat follows, and the
 <code>/standup</code> skill.</li>
@@ -1563,6 +1566,8 @@ older card&#x27;s <code>## Needs decision</code> heading reads the same way.</li
 <ul class="label-list">
 <li><strong class="label-term"><code>/kanban</code></strong><div class="label-body">creates a card, picks up one card, asks the checker, hands off, passes a card to
 another seat, asks a seat for a part, or blocks with one question.</div></li>
+<li><strong class="label-term"><code>/decide</code></strong><div class="label-body">finds the decision already made, drafts a proposed one before a seat asks you, and
+records your answer with its reason.</div></li>
 <li><strong class="label-term"><code>/standup</code></strong><div class="label-body">appends Needs you, Stuck and Done since yesterday to today&#x27;s daily note, and
 changes no card.</div></li>
 </ul>
@@ -1571,9 +1576,10 @@ Bot asks for the check the way <code>/kanban</code> says for that case, except a
 a vault whose Kanban doesn&#x27;t save to VIKI Agent. A
 send-back after a FAIL tells the Bot that a failed item it already met gets proof under the item
 and one question to you, not a change. The <code>/kanban</code> skill and the card template (<code>## Request</code>
-and the new Handoff field) come with starter 23, and passing a card on and asking a seat for a
-part come with starter 24; both reach an older vault through starter
-updates, as <strong>Starter updates</strong> in <a href="using-the-app.html">Using the app</a> describes.</p>
+and the new Handoff field) come with starter 23, passing a card on and asking a seat for a
+part come with starter 24, and looking up and recording decisions come with starter 28. All
+three reach an older vault through starter updates, as <strong>Starter updates</strong> in
+<a href="using-the-app.html">Using the app</a> describes.</p>
 <p>Two ways let the team pass work on without you, both through the card:</p>
 <ul class="label-list">
 <li><strong class="label-term">Pass a card on</strong><div class="label-body">when the rest of a card is another seat&#x27;s craft, a seat ticks what it
