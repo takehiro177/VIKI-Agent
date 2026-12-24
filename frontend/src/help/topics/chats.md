@@ -106,6 +106,10 @@ Rows that need you or failed come first, then the rest by title. A row shows a s
 
 A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark as unread**. It also offers **Fork**, **Select turns to export**, **Archive** and **Close session**. **Archive** hides a chat from the list but keeps no transcript. **Close session** also closes its tab. The left sidebar's **Archived** count shows how many chats you have archived.
 
+**Select turns to export** opens the chat and puts a checkbox on each finished turn. A bar shows how many are selected, with **Select all**, **Export Markdown** and **Export JSON with attachments**. Selecting **Select for export** under a reply shows the same bar. Press **Close selection** (×) or `Esc` to clear the selection and return to the message box. `Esc` here does not stop a running reply.
+
+**Fork** arms your next message to start a copy of the chat. Select **Cancel** in the note above the message box to stop that. Words you typed for the fork move to the chat's message box when that box is empty.
+
 ## Chat status and Outline
 
 In a chat that is not a Bot's or a thread's, the right sidebar's **Home** tab opens with:

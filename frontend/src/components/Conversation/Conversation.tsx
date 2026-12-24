@@ -509,6 +509,8 @@ export interface ConversationProps {
   jumpTo?: { turnId: string; request: number; blockId?: string } | undefined;
   historyGap?: boolean;
   selectedTurns?: ReadonlySet<string>;
+  /** Selection mode: each finished turn shows its checkbox. */
+  selecting?: boolean;
   onSelectTurn?: (turnId: string, selected: boolean) => void;
   onQuoteTurn?: (turn: Turn) => void;
   onBranchTurn?: (turn: Turn) => void;
@@ -545,6 +547,7 @@ export function Conversation({
   jumpTo,
   historyGap = false,
   selectedTurns,
+  selecting = false,
   onSelectTurn: onSelectTurnProp,
   onQuoteTurn: onQuoteTurnProp,
   onBranchTurn: onBranchTurnProp,
@@ -943,8 +946,16 @@ export function Conversation({
             <SourcesStrip turn={turn} sessionId={view.sessionId} />
             {turn.status !== "running" && (menuOffered || retryable || renderTurnActions) ? (
               <div className="turn-actions">
-                {selectedTurns?.has(turn.id) ? (
-                  <span className="turn-selected chip">Selected for export</span>
+                {selecting && onSelectTurn ? (
+                  <label className="turn-select">
+                    <input
+                      type="checkbox"
+                      className="turn-select-box"
+                      checked={selectedTurns?.has(turn.id) ?? false}
+                      onChange={(event) => onSelectTurn(turn.id, event.target.checked)}
+                    />
+                    Select for export
+                  </label>
                 ) : null}
                 {retryable ? (
                   <button type="button" onClick={() => onRetryTurn?.(turn)}>

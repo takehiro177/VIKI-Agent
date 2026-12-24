@@ -90,6 +90,8 @@ export interface ComposerProps {
   /** Success may clear an uncontrolled editor; controlled clearing belongs to the caller. */
   onSend: (text: string) => Promise<boolean>;
   onStop: () => void;
+  /** Given while turns are being selected: Escape leaves that mode instead of stopping. */
+  onExitSelection?: () => void;
   /** The textarea's accessible name. Default "Message"; LauncherChat passes
    * "Message VIKI". Nothing else about the box changes with it. */
   label?: string;
@@ -247,6 +249,7 @@ export function Composer({
   steer,
   onSend,
   onStop,
+  onExitSelection,
   label = "Message",
   placeholder,
   maxLength,
@@ -924,7 +927,11 @@ export function Composer({
         return;
       }
       if (dictating) dictationControls.cancel();
-      else if (running) onStop();
+      else if (onExitSelection) {
+        // Leaving selection mode never stops the reply.
+        event.preventDefault();
+        onExitSelection();
+      } else if (running) onStop();
       return;
     }
     if (event.key === "ArrowUp") {

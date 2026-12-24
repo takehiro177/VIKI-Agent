@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, type Ref, useEffect, useRef, useState } from "react";
 import type { ArchiveSummary, ChatArchivesApi } from "../../clients/conversations/chatArchivesApi";
 import type { AssetsApi } from "../../clients/media/assetsApi";
 import type { ReadOnlyConversationArchive } from "../../context/conversationTools";
@@ -22,40 +22,13 @@ export interface ArchiveToolsProps {
   readonly recordMissing?: boolean;
 }
 
-export function ArchiveTools({
-  archive,
-  onImport,
-  api,
-  assets,
-  recordMissing = false,
-}: ArchiveToolsProps): ReactElement {
-  const cutSelection = archive?.promptCut === true;
-  const [saved, setSaved] = useState<readonly ArchiveSummary[]>([]);
+/** One export or import at a time, with what to say about it. Leaving aborts it. */
+function useArchiveActions() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const [listError, setListError] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const operation = useRef<AbortController | null>(null);
-  function loadList(signal: AbortSignal): Promise<void> {
-    return api
-      .list(signal)
-      .then((rows) => {
-        setSaved(rows);
-        setListError(false);
-      })
-      .catch(() => {
-        if (!signal.aborted) setListError(true);
-      });
-  }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: loadList closes over api, the only reactive input.
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadList(controller.signal);
-    return () => {
-      controller.abort();
-      operation.current?.abort();
-    };
-  }, [api]);
+  useEffect(() => () => operation.current?.abort(), []);
   async function run(action: (signal: AbortSignal) => Promise<void>): Promise<void> {
     if (operation.current) return;
     const controller = new AbortController();
@@ -74,27 +47,39 @@ export function ArchiveTools({
       }
     }
   }
-  function download(content: string, type: string, extension: string): void {
-    if (new TextEncoder().encode(content).byteLength > ARCHIVE_MAX_BYTES)
-      throw new Error("too_large");
-    const url = URL.createObjectURL(new Blob([content], { type }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `conversation.${extension}`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  return { busy, error, note, setNote, run };
+}
+
+type ArchiveActions = ReturnType<typeof useArchiveActions>;
+
+function download(content: string, type: string, extension: string): void {
+  if (new TextEncoder().encode(content).byteLength > ARCHIVE_MAX_BYTES)
+    throw new Error("too_large");
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `conversation.${extension}`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function ExportButtons({
+  archive,
+  assets,
+  actions: { busy, run, setNote },
+}: {
+  archive: ReadOnlyConversationArchive | undefined;
+  assets: AssetsApi;
+  actions: ArchiveActions;
+}) {
+  const disabled = busy || !archive?.turns.length || archive.promptCut === true;
   return (
-    <section className="archive-tools" aria-label="Export / Import">
-      <p>
-        Export selected completed turns. JSON includes available attachment copies; Markdown
-        includes a manifest. Imported copies are read-only and stay separate from provider history.
-      </p>
+    <>
       <button
         type="button"
-        disabled={busy || !archive?.turns.length || cutSelection}
+        disabled={disabled}
         onClick={() =>
           archive &&
           void run(async () => download(exportConversationMarkdown(archive), "text/markdown", "md"))
@@ -104,7 +89,7 @@ export function ArchiveTools({
       </button>
       <button
         type="button"
-        disabled={busy || !archive?.turns.length || cutSelection}
+        disabled={disabled}
         onClick={() =>
           archive &&
           void run(async (signal) => {
@@ -119,6 +104,114 @@ export function ArchiveTools({
       >
         Export JSON with attachments
       </button>
+    </>
+  );
+}
+
+function ArchiveStatus({
+  archive,
+  recordMissing,
+  actions: { busy, error, note },
+}: {
+  archive: ReadOnlyConversationArchive | undefined;
+  recordMissing: boolean;
+  actions: ArchiveActions;
+}) {
+  return (
+    <>
+      {archive?.promptCut ? (
+        <p role="status">
+          {`A selected prompt is incomplete. Unselect that turn to export the rest. For messages sent from this app, choose Send history → Restore text${recordMissing ? "." : ". Earlier chats may be missing from Send history."}`}
+        </p>
+      ) : null}
+      {busy ? <p role="status">Processing…</p> : null}
+      {error ? (
+        <p role="alert">Could not process the file. Check it and try again. Limit: 8 MiB.</p>
+      ) : null}
+      {note ? <p role="status">{note}</p> : null}
+    </>
+  );
+}
+
+/** Selection mode's bar: what is ticked, the exports, and the way out. */
+export function SelectionBar({
+  count,
+  archive,
+  assets,
+  recordMissing = false,
+  onSelectAll,
+  onClose,
+  barRef,
+}: {
+  count: number;
+  archive: ReadOnlyConversationArchive | undefined;
+  assets: AssetsApi;
+  recordMissing?: boolean;
+  onSelectAll: () => void;
+  onClose: () => void;
+  barRef: Ref<HTMLElement>;
+}) {
+  const actions = useArchiveActions();
+  return (
+    <section className="selection-bar" aria-label="Selection" ref={barRef} tabIndex={-1}>
+      <div className="selection-bar-row">
+        <span role="status">{count} selected</span>
+        {count === 0 ? <span>Tick the replies to export</span> : null}
+        <button type="button" onClick={onSelectAll}>
+          Select all
+        </button>
+        <ExportButtons archive={archive} assets={assets} actions={actions} />
+        <button
+          type="button"
+          className="selection-bar-close"
+          aria-label="Close selection"
+          title="Close selection"
+          onClick={onClose}
+        >
+          ×
+        </button>
+      </div>
+      <ArchiveStatus archive={archive} recordMissing={recordMissing} actions={actions} />
+    </section>
+  );
+}
+
+export function ArchiveTools({
+  archive,
+  onImport,
+  api,
+  assets,
+  recordMissing = false,
+}: ArchiveToolsProps): ReactElement {
+  const [saved, setSaved] = useState<readonly ArchiveSummary[]>([]);
+  const [listError, setListError] = useState(false);
+  const actions = useArchiveActions();
+  const { busy, run } = actions;
+  function loadList(signal: AbortSignal): Promise<void> {
+    return api
+      .list(signal)
+      .then((rows) => {
+        setSaved(rows);
+        setListError(false);
+      })
+      .catch(() => {
+        if (!signal.aborted) setListError(true);
+      });
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadList closes over api, the only reactive input.
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadList(controller.signal);
+    return () => controller.abort();
+  }, [api]);
+  return (
+    <section className="archive-tools" aria-label="Export / Import">
+      <p>
+        Export selected completed turns. JSON includes available attachment copies; Markdown
+        includes a manifest. Imported copies are read-only and stay separate from provider history.
+        To choose turns, pick Select for export in a reply's More actions menu.
+      </p>
+      <ExportButtons archive={archive} assets={assets} actions={actions} />
       <label>
         Import a read-only copy
         <input
@@ -144,16 +237,7 @@ export function ArchiveTools({
           }}
         />
       </label>
-      {cutSelection ? (
-        <p role="status">
-          {`A selected prompt is incomplete. Unselect that turn to export the rest. For messages sent from this app, choose Send history → Restore text${recordMissing ? "." : ". Earlier chats may be missing from Send history."}`}
-        </p>
-      ) : null}
-      {busy ? <p role="status">Processing…</p> : null}
-      {error ? (
-        <p role="alert">Could not process the file. Check it and try again. Limit: 8 MiB.</p>
-      ) : null}
-      {note ? <p role="status">{note}</p> : null}
+      <ArchiveStatus archive={archive} recordMissing={recordMissing} actions={actions} />
       {listError ? (
         <p role="alert">
           Could not load the saved copies.

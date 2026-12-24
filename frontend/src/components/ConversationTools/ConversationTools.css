@@ -6,6 +6,45 @@
   flex-shrink: 0;
   font-size: 12px;
 }
+.selection-bar {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 12px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.selection-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 4px;
+}
+.selection-bar p {
+  margin: 4px;
+}
+.selection-bar button:disabled {
+  opacity: 0.5;
+}
+.selection-bar .selection-bar-close {
+  margin-left: auto;
+  font-size: 14px;
+  line-height: 1;
+}
+.conversation-tools-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.conversation-tools-head h2 {
+  margin: 0;
+  font-size: 13px;
+}
+.turn-select {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: auto;
+}
+.selection-bar button,
 .conversation-tools button,
 .turn-actions button {
   border: 1px solid var(--line);

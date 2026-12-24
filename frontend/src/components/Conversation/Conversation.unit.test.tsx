@@ -868,7 +868,7 @@ test("the menu holds all four turn actions in order when every one is offered", 
   ]);
 });
 
-test("checking Select for export in the menu notifies the parent, and the chip shows once selected", () => {
+test("checking Select for export in the menu notifies the parent, and selection mode shows its checkbox", () => {
   const onSelectTurn = vi.fn();
   const v = failedTurn();
   const turnId = v.turns[0]?.id;
@@ -876,7 +876,7 @@ test("checking Select for export in the menu notifies the parent, and the chip s
   const { rerender } = render(
     <Conversation view={v} nowMs={NOW} onOpenUrl={vi.fn()} onSelectTurn={onSelectTurn} />,
   );
-  expect(screen.queryByText("Selected for export")).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Select for export" })).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "More actions" }));
   const item = screen.getByRole("menuitemcheckbox", { name: "Select for export" });
@@ -892,9 +892,13 @@ test("checking Select for export in the menu notifies the parent, and the chip s
       onOpenUrl={vi.fn()}
       onSelectTurn={onSelectTurn}
       selectedTurns={new Set([turnId])}
+      selecting
     />,
   );
-  expect(screen.getByText("Selected for export")).toBeTruthy();
+  const tick = screen.getByRole<HTMLInputElement>("checkbox", { name: "Select for export" });
+  expect(tick.checked).toBe(true);
+  fireEvent.click(tick);
+  expect(onSelectTurn).toHaveBeenLastCalledWith(turnId, false);
   fireEvent.click(screen.getByRole("button", { name: "More actions" }));
   expect(
     screen

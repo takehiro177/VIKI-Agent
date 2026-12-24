@@ -27,7 +27,7 @@ The app keeps its own data folder for each platform. Open **Data locations** in 
 
 ## Export a chat
 
-In a chat, open its **Find, select and export** tools. Select **Export Markdown** for a readable file, or export a JSON archive to keep its attachments too.
+In a chat's row menu, choose **Select turns to export**, then tick the turns you want. Select **Export Markdown** for a readable file, or **Export JSON with attachments** to keep its attachments too. The chat's **Find, select and export** tools offer the same exports for the selected turns, and import a saved JSON archive.
 
 An imported archive opens read-only, so you can look back at it without starting a new chat.
 
