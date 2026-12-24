@@ -559,6 +559,8 @@ export interface HistoryPage {
     error?: "too_large" | "unavailable" | "busy" | "transcript_missing";
     /** The page came from the tail window of an over-budget transcript. */
     partial?: "tail_budget";
+    /** Tool steps of the page's oldest reply that the server left out. */
+    omitted_steps?: number;
   };
 }
 
