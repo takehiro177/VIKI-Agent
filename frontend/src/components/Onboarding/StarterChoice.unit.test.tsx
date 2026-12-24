@@ -153,7 +153,9 @@ describe("the viki preview", () => {
   it("lists the rest of what the starter set writes, and where the names come from", () => {
     render(<StarterChoice store={makeStore()} template="viki" onChange={vi.fn()} />);
     screen.getByText("What Start with VIKI writes"); // throws if absent
-    screen.getByText("Home.md, 50-maps/, empty decisions/ and kanban/ folders, and 00-inbox to 90-archive");
+    screen.getByText(
+      "Home.md, 50-maps/, empty decisions/ and kanban/ folders, and 00-inbox to 90-archive",
+    );
     screen.getByText("_templates/: one template per note type");
     screen.getByText("system/: empty memory files, a retro folder and the log");
     screen.getByText(

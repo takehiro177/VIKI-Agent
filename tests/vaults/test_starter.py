@@ -667,16 +667,25 @@ DECISION_RULES: dict[str, tuple[str, ...]] = {
         "the card.",
         "An accepted decision in `decisions/` binds every seat, and grants no permission either. "
         "When the owner's words on the card are newer than its `decided_on:` and change it, do "
-        "the work as they say, draft the new decision with /decide as `proposed`, and ask the "
-        "owner under `## Needs you` to accept it when the card goes to review. Otherwise, when "
-        "the work runs into it or its facts have changed, block with one question",
+        "the work as they say and draft the new decision with /decide as `proposed`. Then, before "
+        "you ask for a check, block with one question: accept the new decision, or keep the old "
+        "one? Otherwise, when the work runs into it or its facts have changed, block with one "
+        "question",
+        # The app's Checker Bot reads this line, not checker.md.
+        "Open each decision the card names too: a result that goes against an `accepted` one "
+        "fails, unless the owner's answer to a question on the card allows it.",
+        # Approve finishes a card and wakes no seat, so a yes given there is never recorded.
+        "A question that needs an answer, such as a `proposed` decision to accept, never waits "
+        "for review: **Approve** closes the card, and no seat runs after it. Block with that "
+        "question first (step 7).",
         "An item that follows a `superseded` decision means the one that replaced it.",
     ),
     ".claude/agents/checker.md": (
         "for a `superseded` one, open the decision that replaced it. A result that goes against "
-        "an `accepted` one fails, whatever the items say, unless the owner's words on the card "
-        "are newer than its `decided_on:` and change it. Then quote those words, and name the "
-        "note that drafts or records the change, or say that it is missing.",
+        "an `accepted` one fails, whatever the items or the request say, unless the owner's "
+        "answer to a question on the card allows it. When the request changes that decision, "
+        "name the note that drafts the new one, or say that it is missing, and say that the "
+        "owner must accept it first.",
     ),
     ".claude/agents/curator.md": ("never merge, reword or choose between two of them",),
     ".claude/agents/librarian.md": ("write no decision note yourself",),

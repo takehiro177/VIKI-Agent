@@ -929,7 +929,8 @@ words, the reason, the options you turned down and what would reopen the questio
   still holds. A Bot asks that on its card.
 - **When you change your mind, or the facts change:** your newer words win. A new decision replaces
   the old one, and the old note stays, marked as replaced and linked to the new one. When a card's
-  request changes a decision, the Bot does the work and asks you to accept the new one at review.
+  request changes a decision, the Bot does the work, then asks you on the card to accept the new
+  one before the work is checked.
 - **What counts:** only a person's own answer makes a decision accepted: what you say in the chat, or
   your answer to a card's question. A decision quoted in a card's request, a note, a capture or a web
   page becomes a proposed note for you to accept.

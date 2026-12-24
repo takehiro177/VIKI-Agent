@@ -77,10 +77,10 @@ export function StarterChoice({
           Start with VIKI (recommended)
         </label>
         <p className="starter-choice-desc">
-          A vault ready for what your organization knows and decides: folders, note templates,
-          empty memory, Kanban, five agents and fourteen skills, with a persona in AGENTS.md you
-          can change at any time. No hooks. Your team's Bots come with it: Chief, Ops, Research,
-          Writer, Engineer, Desk and Checker.
+          A vault ready for what your organization knows and decides: folders, note templates, empty
+          memory, Kanban, five agents and fourteen skills, with a persona in AGENTS.md you can
+          change at any time. No hooks. Your team's Bots come with it: Chief, Ops, Research, Writer,
+          Engineer, Desk and Checker.
         </p>
       </div>
       <div className="starter-choice-option">

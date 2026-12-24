@@ -151,7 +151,8 @@ test("build targets Linux with a deb only, named and described", () => {
     executableName: "viki-agent",
     category: "Office",
     maintainer: "VIKI Agent <50972410+" + "take" + "hiro177" + "@users.noreply.github.com>",
-    description: "The Decision Engine for an autonomous software factory, run with your own Claude Code and Codex.",
+    description:
+      "The Decision Engine for an autonomous software factory, run with your own Claude Code and Codex.",
   });
   assert.equal(pkg.build.appImage, undefined, "there is no AppImage target");
   assert.equal(pkg.build.toolsets, undefined, "no toolset override is needed without an AppImage");
