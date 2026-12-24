@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from viki_agent import protection
 from viki_agent.conversations.turn_parts import ExcerptPart
@@ -44,6 +46,13 @@ _MESSAGES = {
     "unsafe_path": "Couldn't check the draft's save location.",
     "unavailable": "Couldn't read or write the draft. Check the save location.",
 }
+# The key cap's answer once no empty row of a chat that never sent is left to free. Each chat
+# that has sent keeps its row; the Send history reset lets the next save free those.
+_KEYS_FULL = (
+    "This vault's draft storage is full. In the app menu, open Data locations and reset "
+    "Send history, then try again."
+)
+logger = logging.getLogger(__name__)
 
 
 class DraftError(RuntimeError):
@@ -61,6 +70,13 @@ class DraftConflict(DraftError):
         super().__init__("conflict")
 
 
+class _KeysFull(DraftError):
+    """`capacity` from the key count alone: freeing empty rows can make room."""
+
+    def __init__(self) -> None:
+        super().__init__("capacity", _KEYS_FULL)
+
+
 @dataclass(frozen=True)
 class Draft:
     key: str
@@ -69,6 +85,14 @@ class Draft:
     saved_at: str | None
     attachments: tuple[Attachment, ...] = ()
     parts: tuple[ExcerptPart, ...] = ()
+    # True only on the save that replaced a stored draft this account could not open. A class
+    # attribute, not a field, so the draft routes' JSON keeps its released shape.
+    replaced_unreadable: ClassVar[bool] = False
+
+
+@dataclass(frozen=True)
+class _ReplacedDraft(Draft):
+    replaced_unreadable: ClassVar[bool] = True
 
 
 @dataclass(frozen=True)
@@ -185,10 +209,21 @@ def decode_draft(scope: str, key: str, record: DraftRecord) -> Draft:
     return Draft(key, revision, turn.text, saved_at, turn.attachments, turn.parts)
 
 
+def _stored_size(current: Draft, record: DraftRecord | None, unreadable: bool) -> int:
+    """The text bytes the stored row counts toward the vault's quota. A row that does not open
+    still counts its plain `text_bytes` column."""
+    if unreadable and record is not None:
+        return record["text_bytes"]
+    return len(current.text.encode("utf-8"))
+
+
 class DraftService:
     def __init__(self, state: AppState, vault: Path) -> None:
         self._store = state.store
         self._scope = draft_scope(vault)
+        self._reclaimed = False
+        self._reclaim_refused = False
+        self._read_empty: set[tuple[str, int]] = set()
 
     def _private(self) -> None:
         require_private_store(self._store)
@@ -199,12 +234,73 @@ class DraftService:
     def _decode(self, key: str, record: DraftRecord) -> Draft:
         return decode_draft(self._scope, key, record)
 
+    def _current(self, key: str, record: DraftRecord | None) -> tuple[Draft, bool]:
+        """The stored draft, and True when its body does not open on this account (sealed under
+        another account, or damaged). Such a draft reads as empty at its stored revision, so
+        the next save replaces it; the row itself stays until then. When this account cannot
+        seal at all, the protection failure stands."""
+        if record is None:
+            return Draft(key, 0, "", None), False
+        try:
+            return self._decode(key, record), False
+        except protection.ProtectionError:
+            revision, _size, saved_at = _metadata(record)
+            format_value = record.get("format", 1)
+            if format_value not in {1, 2, 3}:
+                raise DraftError("corrupt") from None
+            # Seal and open a probe under the same context form: it passes only when protection
+            # works on this account, which tells an unreadable row from a broken account.
+            context = self._context(key, revision, format_value)
+            protection.unprotect(protection.protect(b"{}", context=context), context=context)
+            # A failure that was only momentary must not read a draft as empty: look once more.
+            try:
+                return self._decode(key, record), False
+            except protection.ProtectionError:
+                pass
+            return Draft(key, revision, "", saved_at), True
+
+    def _commit(self, write: Callable[[], DraftRecord | None]) -> DraftRecord | None:
+        """Run one draft write; at the key cap free empty rows once and retry once."""
+        try:
+            return write()
+        except _KeysFull:
+            if not self._reclaim():
+                raise
+        return write()
+
+    def _reclaim(self) -> bool:
+        try:
+            freed = self._store.reclaim_drafts(self._scope, max_keys=MAX_DRAFT_KEYS)
+        except StateError as refusal:
+            # A lock collision answers `busy`; the full table is still the true answer. Once per
+            # launch, so a contended store cannot grow the rotating log by a line per save.
+            if not self._reclaim_refused:
+                self._reclaim_refused = True
+                logger.warning("draft reclaim refused: %s", refusal.code)
+            return False
+        if freed and not self._reclaimed:
+            # Once per launch: from the moment a vault is full every new chat's save reclaims.
+            self._reclaimed = True
+            logger.warning("drafts reclaimed: %d", freed)
+        return freed > 0
+
+    @staticmethod
+    def _replaced(draft: Draft) -> Draft:
+        logger.warning("draft replaced: an unsent draft this account cannot open")
+        return _ReplacedDraft(
+            draft.key, draft.revision, draft.text, draft.saved_at, draft.attachments, draft.parts
+        )
+
     def get(self, key: str) -> Draft:
         key = _key(key)
         try:
             self._private()
             record = self._store.get_draft(self._scope, key)
-            return self._decode(key, record) if record is not None else Draft(key, 0, "", None)
+            draft, unreadable = self._current(key, record)
+            if unreadable and (key, draft.revision) not in self._read_empty:
+                self._read_empty.add((key, draft.revision))
+                logger.warning("draft read as empty: an unsent draft this account cannot open")
+            return draft
         except protection.ProtectionError:
             raise DraftError("protection") from None
         except StateError as exc:
@@ -268,8 +364,11 @@ class DraftService:
                 raise DraftError("too_large")
             return self._save_input(key, expected_revision, turn, encoded)
 
+        replaced = False
+
         def changed(record: DraftRecord | None, usage: tuple[int, int, int]) -> DraftRecord | None:
-            current = self._decode(key, record) if record is not None else Draft(key, 0, "", None)
+            nonlocal replaced
+            current, unreadable = self._current(key, record)
             if expected_revision != current.revision:
                 if (
                     expected_revision + 1 == current.revision
@@ -287,20 +386,22 @@ class DraftService:
             if current.revision == MAX_REVISION:
                 raise DraftError("capacity")
             keys, nonempty, total_bytes = usage
-            previous_size = len(current.text.encode("utf-8"))
+            previous_size = _stored_size(current, record, unreadable)
             previous_nonempty = bool(previous_size or current.attachments)
             if (
-                (record is None and keys >= MAX_DRAFT_KEYS)
-                or nonempty - previous_nonempty + turn.sendable > MAX_NONEMPTY_DRAFTS
+                nonempty - previous_nonempty + turn.sendable > MAX_NONEMPTY_DRAFTS
                 or total_bytes - previous_size + len(plaintext) > MAX_SCOPE_BYTES
             ):
                 raise DraftError("capacity")
+            if record is None and keys >= MAX_DRAFT_KEYS:
+                raise _KeysFull()
             revision = current.revision + 1
             ciphertext = protection.protect(
                 plaintext, context=self._context(key, revision, turn.wire_format)
             )
             if not isinstance(ciphertext, bytes) or not 0 < len(ciphertext) <= MAX_CIPHERTEXT_BYTES:
                 raise DraftError("protection")
+            replaced = unreadable
             return {
                 "revision": revision,
                 "body": ciphertext,
@@ -313,13 +414,14 @@ class DraftService:
 
         try:
             self._private()
-            record = self._store.update_draft(self._scope, key, changed)
+            record = self._commit(lambda: self._store.update_draft(self._scope, key, changed))
             # No plaintext gets published until the transaction context has committed.
-            return (
+            draft = (
                 Draft(key, record["revision"], turn.text, record["saved_at"])
                 if record
                 else Draft(key, 0, "", None)
             )
+            return self._replaced(draft) if replaced else draft
         except protection.ProtectionError:
             raise DraftError("protection") from None
         except StateError as exc:
@@ -334,11 +436,13 @@ class DraftService:
         # A typed save stores the JSON envelope, so its row is never format 1 -- not even for a
         # turn that carries neither an attachment nor an excerpt.
         format_value = max(2, turn.wire_format)
+        replaced = False
 
         def changed(
             record: DraftRecord | None, usage: tuple[int, int, int], metadata: list[dict[str, Any]]
         ) -> DraftRecord | None:
-            current = self._decode(key, record) if record is not None else Draft(key, 0, "", None)
+            nonlocal replaced
+            current, unreadable = self._current(key, record)
             if len(metadata) != len(turn.attachments) or any(
                 row["asset_id"] != item.asset_id
                 or row["media_type"] != item.media_type
@@ -365,20 +469,22 @@ class DraftService:
             if current.revision == MAX_REVISION:
                 raise DraftError("capacity")
             keys, nonempty, total_bytes = usage
-            previous_size = len(current.text.encode("utf-8"))
+            previous_size = _stored_size(current, record, unreadable)
             previous_nonempty = bool(previous_size or current.attachments)
             if (
-                (record is None and keys >= MAX_DRAFT_KEYS)
-                or nonempty - previous_nonempty + turn.sendable > MAX_NONEMPTY_DRAFTS
+                nonempty - previous_nonempty + turn.sendable > MAX_NONEMPTY_DRAFTS
                 or total_bytes - previous_size + turn.text_bytes > MAX_SCOPE_BYTES
             ):
                 raise DraftError("capacity")
+            if record is None and keys >= MAX_DRAFT_KEYS:
+                raise _KeysFull()
             revision = current.revision + 1
             ciphertext = protection.protect(
                 encoded, context=self._context(key, revision, format_value)
             )
             if not isinstance(ciphertext, bytes) or not 0 < len(ciphertext) <= MAX_CIPHERTEXT_BYTES:
                 raise DraftError("protection")
+            replaced = unreadable
             return {
                 "revision": revision,
                 "body": ciphertext,
@@ -391,8 +497,10 @@ class DraftService:
 
         try:
             self._private()
-            record = self._store.update_draft_input(self._scope, key, refs, changed)
-            return (
+            record = self._commit(
+                lambda: self._store.update_draft_input(self._scope, key, refs, changed)
+            )
+            draft = (
                 Draft(
                     key,
                     record["revision"],
@@ -404,6 +512,7 @@ class DraftService:
                 if record
                 else Draft(key, 0, "", None)
             )
+            return self._replaced(draft) if replaced else draft
         except protection.ProtectionError:
             raise DraftError("protection") from None
         except StateError as exc:

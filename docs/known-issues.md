@@ -14,6 +14,7 @@ model connections.
 
 | Situation | What to expect |
 |---|---|
+| You have sent messages in 4,096 chats in one vault | VIKI Agent keeps the latest send record for each chat. If these records fill the history, sending stops. Open **Data locations** in the app menu and reset **Send history** to send again. |
 | Signing in on Linux when neither `xdg-terminal-exec` nor `x-terminal-emulator` is installed | VIKI Agent can't open a sign-in console. Run `claude auth login` in a terminal instead. |
 | VIKI Agent opened from Finder, the Dock or a desktop menu (macOS or Linux) | It adds `~/.local/bin`, `/opt/homebrew/bin`, `/opt/homebrew/sbin` and `/usr/local/bin` to its PATH when they exist and are not on it. It does not run your shell, so a folder that only your shell's startup files add, such as a version manager's, is missing for saved checks and for Claude Code's MCP servers and hooks. Start VIKI Agent from a terminal to keep that PATH. |
 | Claude Code is installed, or moved, while VIKI Agent is open | VIKI Agent keeps using what it found at launch. Restart it to find the new installation. |
@@ -55,6 +56,7 @@ vaults, and opening the app data with an older build.
 | Situation | What to expect |
 |---|---|
 | A vault folder inside a cloud-synced folder | Windows refuses the OneDrive folders only. macOS refuses iCloud Drive (`~/Library/Mobile Documents`) and `~/Library/CloudStorage`, and the rest of `~/Library` as a system folder. Linux refuses no folder by name for being cloud-synced. Keep the vault outside any synced folder. |
+| Long paths on Windows with long paths disabled | VIKI Agent refuses to save, move or rename a note if the full path would exceed 259 UTF-16 units or a new folder path would exceed 247. Backups list entries that would exceed the limit at the destination as `too_long` and skip them. |
 | Direct note Save or note actions in a vault on another drive, such as a network drive (macOS or Linux) | The vault stays read-only. |
 | Direct note Save or note actions in a vault on a drive that isn't NTFS, such as an exFAT USB drive (Windows) | The vault stays read-only. The app says the vault's drive doesn't support saving notes. |
 | Direct note Save or a note action that replaces a note (macOS or Linux) | The replace does not keep extended attributes or Finder tags. |
@@ -65,7 +67,7 @@ vaults, and opening the app data with an older build.
 | A vault whose Git configuration includes another file, names a network path, or whose repository lists object alternates | The status bar's Git chip shows Git as unknown, and a note's history is empty. |
 | An Ordinary vault whose `AGENTS.md` or `CLAUDE.md` comes to hold the same text as a protected vault's file of that name | Saving that text in **Settings › Instructions and Persona** is refused. Another program's edit, a protected vault's file that changed since VIKI Agent last read it, or a vault made protected later can still bring the files into line; VIKI Agent then refuses every save to this vault. Change the file outside VIKI Agent so the two differ. |
 | A **Start with VIKI** vault whose `.claude/settings.json` denies `Edit(_raw/**)` | Claude Code applies that rule to new files too, so /learn and the researcher can't save originals into `_raw/`. Delete that line from the vault's `.claude/settings.json`. `_raw/` stays create-only through the first prime directive in the vault's `AGENTS.md`. |
-| Updating VIKI Agent | Each update step to `app.sqlite3` leaves a verified copy of the store beside it. VIKI Agent deletes none of them. So an update that crosses several store versions leaves one such copy for each step in the app's data folder. |
+| Updating VIKI Agent | An upgrade that changes the database format leaves one verified copy of the original database beside it, even if the upgrade crosses several versions. VIKI Agent keeps these copies. |
 | Opening the app data with an older build | The older build refuses it. Rolling back to the copy made before the update loses what the app stored after it, such as saved settings. See [Rolling back after an upgrade](security.md#rolling-back-after-an-upgrade). |
 
 ## Projects
@@ -77,6 +79,7 @@ These rows cover saving and Git in projects, managing folders and previews, and 
 | Situation | What to expect |
 |---|---|
 | A project on another drive, such as a network drive (macOS or Linux) | It is not supported for Save, commit, integrate, push and worktrees. |
+| A project that contains your Claude Code home folder | VIKI Agent refuses to add it. Choose a folder outside the Claude Code home that does not contain it. |
 | A project on a drive that isn't NTFS (Windows) | It is not supported for Save, commit, integrate, push and worktrees. |
 | A save that collides with another program's write (macOS or Linux) | With no file lock from the OS, the save keeps that program's version and says the file changed elsewhere. |
 | Another program keeps the file open for writing during a save | On macOS or Linux, with no file lock from the OS, that program can lose its own later write. On Windows, the save is refused with "Another app is using this file." instead. |
@@ -108,7 +111,7 @@ These rows cover saving and Git in projects, managing folders and previews, and 
 | A Bot's main chat, task thread, Bot thread or routine run | It gets no worktree. Starting a code card on Kanban creates one, whether you choose **Start** or the card starts automatically. A chat that already had its own worktree keeps it. |
 | A card's **Start** | It takes longer while the worktree is made. It waits up to 10 seconds for VIKI Agent's other work in that folder. VIKI Agent keeps at most 32 worktrees, so a 33rd worktree is refused until you remove one in the **Worktrees** tab. |
 | Git settings of a folder that has had a Bot worktree change | Any change does it. This includes an ordinary `git push -u`, a branch that sets upstream tracking, a changed remote or `git config` for your name or e-mail, run by you or by Claude Code in the worktree. VIKI Agent's own Git actions on that folder and its worktrees refuse until you undo the change or select **Confirm the current settings** in the **Worktrees** tab. The check goes on after the last Bot worktree is removed, until you remove the folder from the list. See [Bot worktrees](security.md#bot-worktrees) for the limits that remain. |
-| The identity read of a trusted project that has had a Bot worktree | When you open the folder's trust or policy page, VIKI Agent reads its Git identity (root commits and Git directory). It does not first compare its Git settings with the Bot worktree's, unlike the actions listed under [Bot worktrees](security.md#bot-worktrees). So that read follows the folder's current settings. |
+| Git identity after a project has had a Bot worktree | Opening the trust or policy page keeps the saved root commits and Git directory. VIKI Agent skips the Git commands that would refresh them because the worktree shares the project's Git settings. |
 | A Bot whose project's hooks folder holds a subfolder or a hard-linked file (the layout of husky 5 to 8) | A card's **Start** in that project makes no worktree and answers "VIKI Agent can't read this folder's Git settings safely." Change the hooks layout. |
 | A released Bot worktree cleanup can't handle safely | It stays on disk, marked **Released** in the **Worktrees** tab, and counts toward the 32-worktree limit until you remove it. This happens, for example, with a submodule, a switched branch, a merge in progress, or a changed file under a Git filter other than Git LFS. See [Worktree cleanup](using-the-app.md#worktree-cleanup) to remove one. |
 | A Bot worktree in a folder whose Git filter rewrites files on checkout (not Git LFS) | The project page can list unchanged files as changed, and **Remove** then reports changes. Running `git status` in the worktree yourself clears it. |

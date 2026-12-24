@@ -475,6 +475,25 @@ async def test_send_rejects_unverified_receipts(
         await http.send("literal")
 
 
+@pytest.mark.parametrize("echo", ["literal text\n", " literal text", "\tliteral text \r\n"])
+async def test_send_accepts_an_echo_that_differs_only_by_whitespace_at_its_ends(
+    http: DiscordHttp, server: Server, echo: str
+) -> None:
+    await http.bind()
+    server.send_changes = {"content": echo}
+    await http.send("literal text")
+
+
+@pytest.mark.parametrize("echo", ["literal tex", "Literal text", "literal  text", "literal\ntext"])
+async def test_send_refuses_an_echo_that_differs_inside_the_text(
+    http: DiscordHttp, server: Server, echo: str
+) -> None:
+    await http.bind()
+    server.send_changes = {"content": echo}
+    with pytest.raises(DiscordHttpError, match="^discord_post_invalid$"):
+        await http.send("literal text")
+
+
 @pytest.mark.parametrize(
     ("content", "reply"),
     [("", ""), ("a" * 2001, ""), ("\U0001f600" * 1001, ""), ("\ud800", ""), ("text", "../channel")],

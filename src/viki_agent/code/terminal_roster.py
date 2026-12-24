@@ -125,8 +125,11 @@ def terminal_env(base: Mapping[str, str], *, version: str, agent: bool = False) 
     """The environment for a spawned terminal session: `winproc.scrub_env`'s provider-safe
     copy, cleared of any inherited terminal identity named in `_DROP` and given VIKI's own in
     its place, plus a UTF-8 locale fallback when `base` names none of `_LOCALE`. An agent's
-    session on Windows also gets `_NO_CWD_LOOKUP`; the Shell alone stays as a terminal you
-    opened yourself, where a batch file may still call a sibling by its bare name."""
+    session on Windows also gets `_NO_CWD_LOOKUP` and a PATH of absolute entries only
+    (`winproc.absolute_path`), so neither the working folder nor a relative entry such as
+    `node_modules\\.bin` can answer for a program; the Shell alone stays as a terminal you
+    opened yourself, where a batch file may still call a sibling by its bare name, with the
+    user's own PATH."""
     env = winproc.scrub_env(base)
     env = {name: value for name, value in env.items() if name.upper() not in _DROP}
     env.update(
@@ -141,6 +144,9 @@ def terminal_env(base: Mapping[str, str], *, version: str, agent: bool = False) 
     if agent and sys.platform == "win32":
         # An npm `.cmd` shim runs a bare `node`, which cmd.exe looks for in the working folder
         # before PATH unless this is set: a `node.bat` in the project would run instead.
-        env = {name: value for name, value in env.items() if name.upper() != _NO_CWD_LOOKUP.upper()}
+        path = next((value for name, value in env.items() if name.upper() == "PATH"), None)
+        dropped = {_NO_CWD_LOOKUP.upper(), "PATH"}
+        env = {name: value for name, value in env.items() if name.upper() not in dropped}
+        env["PATH"] = winproc.absolute_path(path)
         env[_NO_CWD_LOOKUP] = "1"
     return env

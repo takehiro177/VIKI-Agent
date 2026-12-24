@@ -8,7 +8,16 @@ import {
 import { previewRefusal, previewStateWords } from "../../clients/code/previewWords";
 import { useRoots } from "../../state/sessionRoots";
 import { visibleTimeout } from "../../state/visibility";
-import { append, EMPTY, nextShown, POLL_MS, type Shown } from "./CheckOutput";
+import {
+  append,
+  backoffMs,
+  EMPTY,
+  isGone,
+  LOST_WORDS,
+  nextShown,
+  POLL_MS,
+  type Shown,
+} from "./CheckOutput";
 import { rootRefusal } from "./rootRefusal";
 import "./Previews.css";
 
@@ -453,6 +462,7 @@ function PreviewOutput({
   const [shown, setShown] = useState<Shown>({ text: "", dropped: false });
   const [ended, setEnded] = useState<PreviewJson | null>(null);
   const [failed, setFailed] = useState(false);
+  const [lost, setLost] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -463,11 +473,15 @@ function PreviewOutput({
     setShown({ text: "", dropped: false });
     setEnded(null);
     setFailed(false);
+    setLost(false);
+    let failures = 0;
 
     function poll() {
       api.output(previewId, next, controller.signal).then(
         (answer) => {
           if (controller.signal.aborted) return;
+          failures = 0;
+          setLost(false);
           next = answer.next;
           pending = append(pending, answer.text, answer.done);
           dropped ||= answer.dropped || pending.trimmed;
@@ -477,8 +491,15 @@ function PreviewOutput({
           if (answer.done) setEnded(answer.preview);
           else timer = setTimeout(poll, POLL_MS);
         },
-        () => {
-          if (!controller.signal.aborted) setFailed(true);
+        (error: unknown) => {
+          if (controller.signal.aborted) return;
+          if (isGone(error)) {
+            setFailed(true);
+            return;
+          }
+          failures += 1;
+          setLost(true);
+          timer = setTimeout(poll, backoffMs(failures));
         },
       );
     }
@@ -491,11 +512,13 @@ function PreviewOutput({
 
   const status = failed
     ? copy.failed
-    : ended
-      ? previewStateWords(ended)
-      : shown.text === ""
-        ? copy.waiting
-        : "";
+    : lost
+      ? LOST_WORDS
+      : ended
+        ? previewStateWords(ended)
+        : shown.text === ""
+          ? copy.waiting
+          : "";
   return (
     <div>
       <h4>{copy.heading(port)}</h4>

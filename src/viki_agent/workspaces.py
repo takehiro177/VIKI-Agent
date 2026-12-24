@@ -24,13 +24,15 @@ import re
 import stat
 import sys
 import threading
+import time
 import unicodedata
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from viki_agent import osfs, protection, rails, storage, winproc
 from viki_agent.domain import (
@@ -45,6 +47,7 @@ from viki_agent.domain import (
     WorkspaceKind,
     WorkspaceSource,
 )
+from viki_agent.file_ids import find_folder
 from viki_agent.storage import SessionStore, StateError, WorkspaceRow
 
 logger = logging.getLogger(__name__)
@@ -56,6 +59,25 @@ MAX_INSTRUCTION_BYTES = 1 << 20
 HEAD_BYTES = 4096
 MAX_IDENTITY_OIDS = 8
 MAX_IDENTITY_BYTES = 4096  # the `identity` column CHECK; never the thing that refuses a root
+# The search for a protected vault that no longer resolves (moved or deleted on its drive): it
+# lists at most this many folders of the folder being admitted, for at most this long, and runs
+# only while such a protected row on the same drive exists.
+MAX_PROTECTED_SEARCH_DIRS = 20_000
+PROTECTED_SEARCH_S = 2.0
+# Where a protected vault that no longer resolves is now, asked of the file system by its file
+# id (`file_ids.find_folder`, Windows): one lookup per such row, at most this many per check,
+# and none started once this budget has passed. A row not looked up counts as unknown.
+MAX_PROTECTED_LOOKUPS = 16
+PROTECTED_LOOKUP_S = 0.5
+_clock = time.monotonic
+# `.claude/hooks/` in the inspection digest: each entry's name and size, and the sha256 of the
+# first `MAX_HOOK_FILES_READ` files of at most `MAX_HOOK_BYTES` each; past a cap, the entry says
+# which one and adds the modification time. More than `MAX_HOOK_NAMES` entries: those listed,
+# then the full count and one value over the rest (names, sizes, times).
+MAX_HOOK_NAMES = 4096
+MAX_HOOK_FILES_READ = 64
+MAX_HOOK_BYTES = 256 * 1024
+TRUST_SETTINGS = ("settings.json", "settings.local.json")  # under `.claude/`
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
 EXCLUDED_FROM_WRITES = ("CLAUDE.md", ".claude/", ".git/")
 CODE_EDITOR_REFUSES = (
@@ -225,6 +247,35 @@ _MESSAGES = {
         "Open that registered folder instead."
     ),
     "protected_overlap": "This folder lies inside, or contains, a protected vault.",
+    # The three protected refusals below name the vault and a path ({name}, {path}): they are
+    # the owner's own folders, and the way out depends on them.
+    "protected_unresolved": (
+        "VIKI Agent can't tell whether this folder holds the protected vault {name}, which is no "
+        "longer at {path}. Open that vault from where it is now. If you deleted it, make a "
+        "folder at {path}, open it as a vault and confirm that it replaces the old one."
+    ),
+    "protected_recreated": (
+        "A protected vault, {name}, was registered at this path, and the folder here now is a "
+        "different one. If you moved that vault, open it from where it is now. If you deleted "
+        "it, confirm that this folder takes its place and stays protected."
+    ),
+    "protected_moved": (
+        "The protected vault {name} now lives at {path}. Open it from there, or move it back "
+        "before you use this path."
+    ),
+    # The same code and refusal when that place is the Recycle Bin (`extra["in_bin"]` is True):
+    # a path inside the bin is no place to open it from.
+    "protected_moved_in_bin": (
+        "The protected vault {name} is in the Recycle Bin. Restore it, or empty the Recycle Bin, "
+        "then try again."
+    ),
+    "stale_inspection": (
+        "This folder changed since you read its trust page. Read it again before you trust it."
+    ),
+    "project_busy": (
+        "This project still has a running preview, check or terminal. Stop it, then remove the "
+        "project."
+    ),
     "overlaps_registration": "This folder overlaps a registered vault.",
     "destination_not_empty": "The destination already has content.",
     "protected_root": "A protected vault's policy cannot be changed.",
@@ -243,12 +294,21 @@ _MESSAGES = {
 }
 
 
+class _Filled(dict[str, Any]):
+    """A message's values; a placeholder with no value stays as it is."""
+
+    def __missing__(self, key: str) -> str:
+        return "{" + key + "}"
+
+
 class WorkspaceError(RuntimeError):
-    """A safe service/API error; no raw path, native error or storage message escapes."""
+    """A safe service/API error; no native error or storage message escapes, and no path but
+    the protected vault's own in the refusals that name it as the way out ({name}, {path})."""
 
     def __init__(self, code: str, **extra: Any) -> None:
         self.code = code
-        self.message = _MESSAGES[code]
+        wording = f"{code}_in_bin" if extra.get("in_bin") is True else code
+        self.message = _MESSAGES.get(wording, _MESSAGES[code]).format_map(_Filled(extra))
         self.extra: Mapping[str, Any] = extra
         super().__init__(self.message)
 
@@ -285,6 +345,52 @@ class PolicyInspection:
     admissible: Mapping[str, object]
     excluded_from_writes: list[str]
     acknowledgements_required: list[str]
+    # sha256 over what the trust page shows and binds: the instruction files, the markers, the
+    # settings files and `.mcp.json`, and the names in `.claude/hooks/` (`_inspection_digest`).
+    digest: str
+
+
+Located = Literal["here", "moved", "gone", "unknown"]
+
+
+class ProtectedPlace(NamedTuple):
+    """Where a protected row is: its stored key, and the key its folder has now (None when the
+    folder is not known to be anywhere). `located` says how that is known:
+
+    - `here`: the stored path still resolves to the row's physical id;
+    - `moved`: the file system found the folder by its file id at `current_key`, and only that
+      key counts: a folder made again at the old path is refused (`protected_moved`);
+    - `gone`: the file system says no folder on that volume has the id: the row protects
+      nothing on that drive but its stored key, and a folder made again there takes its place;
+    - `unknown`: the file system cannot be asked (macOS and Linux, another volume or none at
+      the drive letter, no file ids, a failed call, the lookup bound): the bounded search runs,
+      and the row is re-pointed only on the owner's confirmation (`protected_recreated`)."""
+
+    workspace_id: str
+    physical_id: str
+    stored_key: str
+    current_key: str | None
+    device: str  # the part of `physical_id` before `:`
+    located: Located = "unknown"
+    name: str = ""
+    stored_display: str = ""
+    current_display: str | None = None
+
+
+def _place_keys(place: ProtectedPlace) -> tuple[str, ...]:
+    """The keys a protected place holds now: a moved vault only where it is now."""
+    if place.located == "moved" and place.current_key is not None:
+        return (place.current_key,)
+    return tuple(key for key in (place.stored_key, place.current_key) if key is not None)
+
+
+class GitProbe(NamedTuple):
+    """The Git half of an identity probe. `ok` is False when Git did not run or any read failed
+    or timed out: the values are then incomplete, never a statement that there is no Git."""
+
+    git_root_oids: tuple[str, ...]
+    git_common_dir: str | None
+    ok: bool
 
 
 if sys.platform == "win32":
@@ -516,34 +622,49 @@ def denied_roots(
     """
 
     def entry(
-        path: str | Path, category: str, *, prefix: bool = True, carve_outs: tuple[str, ...] = ()
-    ) -> DenyEntry:
-        if sys.platform == "win32":
-            text = os.path.abspath(str(path))
-            key = root_key(text.rstrip("\\") if len(text) > 3 else text)
-        else:
+        path: str | Path,
+        category: str,
+        *,
+        prefix: bool = True,
+        carve_outs: tuple[str, ...] = (),
+        resolve: bool = True,
+    ) -> list[DenyEntry]:
+        def denied(text: str) -> DenyEntry:
+            if sys.platform == "win32":
+                key = root_key(text.rstrip("\\") if len(text) > 3 else text)
+            else:
+                key = root_key(text)
+            return DenyEntry(
+                key=key,
+                display=text,
+                physical_id="0:0",  # the deny set is compared on keys only
+                aliased=False,
+                category=category,
+                prefix=prefix,
+                carve_outs=tuple(root_key(os.path.realpath(c)) for c in carve_outs),
+            )
+
+        if sys.platform != "win32":
             # A candidate is keyed after resolve(), so an entry reached through a link (macOS
             # /tmp, /var and /etc live under /private) is keyed by its target as well.
-            text = os.path.realpath(path)
-            key = root_key(text)
-        return DenyEntry(
-            key=key,
-            display=text,
-            physical_id="0:0",  # the deny set is compared on keys only
-            aliased=False,
-            category=category,
-            prefix=prefix,
-            carve_outs=tuple(root_key(os.path.realpath(c)) for c in carve_outs),
-        )
+            return [denied(os.path.realpath(path))]
+        # Windows keys a candidate after resolve() too: the entry keeps its literal spelling and
+        # adds the folder it really reaches (a junction, a symbolic link, an 8.3 name).
+        literal = denied(os.path.abspath(str(path)))
+        real = _real_spelling(literal.display) if resolve else None
+        if real is None:
+            return [literal]
+        other = denied(real)
+        return [literal] if other.key == literal.key else [literal, other]
 
     entries = [
-        entry(data_dir, "data_dir"),
-        entry(data_dir / "edge", "edge_profile"),
-        entry(data_dir / "scratch", "scratch"),
-        entry(install, "install"),
-        entry(home / ".claude", "claude_home"),
-        entry(home / ".codex", "codex_home"),
-        entry(home, "profile", prefix=False),
+        *entry(data_dir, "data_dir"),
+        *entry(data_dir / "edge", "edge_profile"),
+        *entry(data_dir / "scratch", "scratch"),
+        *entry(install, "install"),
+        *entry(home / ".claude", "claude_home"),
+        *entry(home / ".codex", "codex_home"),
+        *entry(home, "profile", prefix=False),
     ]
     # The Claude home CLAUDE_CONFIG_DIR names is a provider home too; a relative value is no
     # home the app uses (config._claude_home), so it denies nothing.
@@ -556,34 +677,59 @@ def denied_roots(
         "",
     )
     if config_dir and os.path.isabs(config_dir):
-        entries.append(entry(config_dir, "claude_home"))
-    entries += [entry(path, "claude_home") for path in claude_homes if path.is_absolute()]
+        entries += entry(config_dir, "claude_home")
+    for path in claude_homes:
+        if path.is_absolute():
+            entries += entry(path, "claude_home")
     if sys.platform != "win32":
-        entries.append(entry("/", "drive_root", prefix=False))  # the one POSIX drive root
+        entries += entry("/", "drive_root", prefix=False)  # the one POSIX drive root
         if env.get("TMPDIR"):
-            entries.append(entry(env["TMPDIR"], "temp"))
-        entries += [entry(home / relative, category) for relative, category in _HOME_DENY]
-        entries += [
-            entry(path, category, prefix=prefix, carve_outs=_CARVE_OUTS.get(path, ()))
-            for path, category, prefix in SYSTEM_DENY
-        ]
+            entries += entry(env["TMPDIR"], "temp")
+        for relative, category in _HOME_DENY:
+            entries += entry(home / relative, category)
+        for path, category, prefix in SYSTEM_DENY:
+            entries += entry(path, category, prefix=prefix, carve_outs=_CARVE_OUTS.get(path, ()))
         return tuple(entries)
     # Windows names are case-insensitive, and a scrubbed `os.environ` holds them upper-cased.
     named = {name.upper(): value for name, value in env.items()}
-    entries += [
-        entry(named[name.upper()], category)
-        for name, category in _PREFIX_VARIABLES
-        if named.get(name.upper())
-    ]
-    entries += [
-        entry(named[name.upper()], "onedrive")
-        for name in _CLOUD_VARIABLES
-        if named.get(name.upper())
-    ]
+    for name, category in _PREFIX_VARIABLES:
+        if named.get(name.upper()):
+            entries += entry(named[name.upper()], category)
+    for name in _CLOUD_VARIABLES:
+        if named.get(name.upper()):
+            entries += entry(named[name.upper()], "onedrive")
     # A drive root is never a workspace; naming all 26 needs neither the environment nor a
     # volume scan, and each denies only itself so ordinary folders below stay registrable.
-    entries += [entry(f"{letter}:\\", "drive_root", prefix=False) for letter in _DRIVE_LETTERS]
+    # A drive root is never resolved: a candidate drive root is keyed by its own letter.
+    for letter in _DRIVE_LETTERS:
+        entries += entry(f"{letter}:\\", "drive_root", prefix=False, resolve=False)
     return tuple(entries)
+
+
+def _local_drive(path: str) -> bool:
+    """Whether a Windows path names a drive letter on a fixed or removable disk; a mapped
+    network drive, an absent letter or any other form is not one."""
+    if sys.platform != "win32":
+        return False
+    drive = ntpath.splitdrive(path)[0]
+    if len(drive) != 2 or drive[1] != ":":
+        return False
+    return drive_type(drive + "\\") in (_DRIVE_FIXED, _DRIVE_REMOVABLE)
+
+
+def _real_spelling(literal: str) -> str | None:
+    """The folder a Windows deny entry really reaches, or None when it is not followed: an
+    entry or a target that names a host, or one that is not on a local disk (a redirected or
+    mapped network folder is never opened to find out)."""
+    if winproc._names_host(literal) or not _local_drive(literal):
+        return None
+    try:
+        real = os.path.realpath(literal)
+    except OSError, ValueError:
+        return None
+    if winproc._names_host(real) or not _local_drive(real):
+        return None
+    return real
 
 
 def _measure_file(path: Path) -> tuple[int, str | None] | None:
@@ -648,59 +794,257 @@ def probe_identity(
 ) -> RootIdentity:
     """Record what identifies this directory: Git root commits, common dir, instruction hashes.
 
-    Git runs read-only with two capped calls, inside `winproc.untrusted_git` unless `trusted`
-    is set. Only a code row already admitted `ordinary` passes `trusted=True`, so that its
-    identity survives repository settings the untrusted read refuses (a shared clone's
-    alternates, a local include), as its rail lookups do. Unlike `CodeGit.operation`, this probe
-    does not first compare the folder's Git settings with a Bot-copy baseline
-    (`git_guard.verify`), as it did not before either: an open item. A vault stays
-    untrusted at every policy — that promise is unconditional — and so does every registration
-    probe, trusted project included: a folder earns `trusted=True` only once `set_policy`
-    has already admitted it. An absent Git, a scope override or any failure leaves the physical
-    identity and the hashes to carry the binding.
+    Git runs read-only with two capped calls (`probe_git_identity`), inside
+    `winproc.untrusted_git` unless `trusted` is set. Only a code row already admitted `ordinary`
+    passes `trusted=True`, so that its identity survives repository settings the untrusted read
+    refuses (a shared clone's alternates, a local include), as its rail lookups do. A folder
+    where Bots work (one with a Bot-copy Git settings baseline) is never probed with Git on
+    inspection: `WorkspaceService._refresh_identity` passes `git_available=False` and keeps the
+    stored Git fields. A vault stays untrusted at every policy — that promise is unconditional —
+    and so does every registration probe, trusted project included: a folder earns
+    `trusted=True` only once `set_policy` has already admitted it. An absent Git, a scope
+    override or any failure leaves the physical identity and the hashes to carry the binding.
     """
+    git = probe_git_identity(root, git_available=git_available, trusted=trusted)
+    return RootIdentity(
+        git_root_oids=git.git_root_oids,
+        git_common_dir=git.git_common_dir,
+        instruction_hashes=_instruction_hashes(root),
+        established=bool(git.git_root_oids or git.git_common_dir),
+        inherits_from=None,
+        probed_at=_now(),
+    )
+
+
+def probe_git_identity(root: CanonicalRoot, *, git_available: bool, trusted: bool) -> GitProbe:
+    """The Git half of `probe_identity`; `ok` only when both reads ran and answered."""
+    if not git_available or rails._has_git_scope_override():
+        return GitProbe((), None, False)
+
+    def try_git(*args: str) -> str | None:
+        try:
+            return winproc.git(root.display, *args, timeout=GIT_TIMEOUT_S).strip()
+        except Exception as exc:  # a path or Git stderr never reaches the log
+            logger.warning("workspace git probe failed: %s (%s)", args[0], type(exc).__name__)
+            return None
+
+    scope = contextlib.nullcontext() if trusted else winproc.untrusted_git()
+    with scope:
+        # A missing object would start a lazy promisor fetch, which runs the folder's own
+        # `uploadpack` or `sshCommand`: nothing in a folder runs before it is trusted. The
+        # closing `--` keeps a top-level entry named `HEAD` (or `head` on a case-insensitive
+        # volume) from making the revision ambiguous, which would fail the probe and leave
+        # a copy of a protected root bound by its instruction files alone.
+        listed = try_git("rev-list", "--missing=allow-promisor", "--max-parents=0", "HEAD", "--")
+        named = try_git("rev-parse", "--git-common-dir")
     oids: tuple[str, ...] = ()
     common_dir: str | None = None
-    if git_available and not rails._has_git_scope_override():
+    if listed:
+        oids = tuple(sorted(listed.split()))[:MAX_IDENTITY_OIDS]
+    if named:
+        try:
+            common_dir = root_key(Path(root.display, named).resolve(strict=True))
+        except OSError:
+            common_dir = None
+    return GitProbe(oids, common_dir, bool(oids) and common_dir is not None)
 
-        def try_git(*args: str) -> str | None:
-            try:
-                return winproc.git(root.display, *args, timeout=GIT_TIMEOUT_S).strip()
-            except Exception as exc:  # a path or Git stderr never reaches the log
-                logger.warning("workspace git probe failed: %s (%s)", args[0], type(exc).__name__)
-                return None
 
-        scope = contextlib.nullcontext() if trusted else winproc.untrusted_git()
-        with scope:
-            # A missing object would start a lazy promisor fetch, which runs the folder's own
-            # `uploadpack` or `sshCommand`: nothing in a folder runs before it is trusted. The
-            # closing `--` keeps a top-level entry named `HEAD` (or `head` on a case-insensitive
-            # volume) from making the revision ambiguous, which would fail the probe and leave
-            # a copy of a protected root bound by its instruction files alone.
-            listed = try_git(
-                "rev-list", "--missing=allow-promisor", "--max-parents=0", "HEAD", "--"
-            )
-            named = try_git("rev-parse", "--git-common-dir")
-        if listed:
-            oids = tuple(sorted(listed.split()))[:MAX_IDENTITY_OIDS]
-        if named:
-            try:
-                common_dir = root_key(Path(root.display, named).resolve(strict=True))
-            except OSError:
-                common_dir = None
+def _instruction_hashes(root: CanonicalRoot) -> dict[str, str]:
+    """The hash half of `probe_identity`: each instruction file's sha256, when it has one."""
     hashes = {}
     for name in INSTRUCTION_FILES:
         measured = _measure_file(Path(root.display, name))
         if measured is not None and measured[1] is not None:
             hashes[name] = measured[1]
-    return RootIdentity(
-        git_root_oids=oids,
-        git_common_dir=common_dir,
-        instruction_hashes=hashes,
-        established=bool(oids or common_dir),
-        inherits_from=None,
-        probed_at=_now(),
+    return hashes
+
+
+def _kept_git_fields(probed: GitProbe, stored: RootIdentity) -> tuple[tuple[str, ...], str | None]:
+    """The Git fields to record: the probe's when it answered in full; otherwise each field the
+    probe left empty keeps its stored value, so a failed or timed-out read never blanks it."""
+    if probed.ok:
+        return probed.git_root_oids, probed.git_common_dir
+    return (
+        probed.git_root_oids or stored.git_root_oids,
+        probed.git_common_dir or stored.git_common_dir,
     )
+
+
+def _settings_state(path: Path) -> str:
+    """A settings file for the inspection digest: its sha256, or what stands in for it."""
+    try:
+        data = osfs.read_regular(path, MAX_INSTRUCTION_BYTES + 1)
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "unreadable"
+    if len(data) > MAX_INSTRUCTION_BYTES:
+        return "too_large"
+    return hashlib.sha256(data).hexdigest()
+
+
+def _hooks_state(folder: Path) -> list[list[Any]] | str:
+    """`.claude/hooks/` for the inspection digest, by name order: `[name, size, sha256]` for a
+    file read whole; `[name, size, "too_large", mtime_ns]` past `MAX_HOOK_BYTES`; `[name, size,
+    "not_read", mtime_ns]` past `MAX_HOOK_FILES_READ`; `[name, "folder"]`, `[name, "other"]` (a
+    link or anything not a plain file) and `[name, "unreadable"]`; past `MAX_HOOK_NAMES` entries,
+    `["too_many", count, sha256 over the unlisted names, sizes and times]` closes the list.
+    A file the digest cannot read whole is bound by its name, size and modification time, not
+    by its content. "absent" or "unreadable" stand in for the folder."""
+    try:
+        names = sorted(os.listdir(folder))
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "unreadable"
+    entries: list[list[Any]] = []
+    read = 0
+    for name in names[:MAX_HOOK_NAMES]:
+        path = folder / name
+        try:
+            info = os.lstat(path)
+        except OSError:
+            entries.append([name, "unreadable"])
+            continue
+        if stat.S_ISDIR(info.st_mode) and not _reparse(info):
+            entries.append([name, "folder"])
+            continue
+        if not stat.S_ISREG(info.st_mode) or _reparse(info):
+            entries.append([name, "other"])
+            continue
+        if read >= MAX_HOOK_FILES_READ:
+            entries.append([name, info.st_size, "not_read", info.st_mtime_ns])
+            continue
+        read += 1
+        try:
+            data = osfs.read_regular(path, MAX_HOOK_BYTES + 1)
+        except OSError:
+            entries.append([name, "unreadable"])
+            continue
+        if len(data) > MAX_HOOK_BYTES:
+            entries.append([name, info.st_size, "too_large", info.st_mtime_ns])
+            continue
+        entries.append([name, len(data), hashlib.sha256(data).hexdigest()])
+    if len(names) > MAX_HOOK_NAMES:
+        entries.append(["too_many", len(names), _unlisted_hooks(folder, names[MAX_HOOK_NAMES:])])
+    return entries
+
+
+def _unlisted_hooks(folder: Path, names: Sequence[str]) -> str:
+    """One sha256 over the names, sizes and modification times of hook entries past the name
+    cap; an entry that cannot be stat'ed counts as unreadable instead of being left out."""
+    parts: list[list[Any]] = []
+    for name in names:
+        try:
+            info = os.lstat(folder / name)
+        except OSError:
+            parts.append([name, "unreadable"])
+            continue
+        parts.append([name, info.st_size, info.st_mtime_ns])
+    text = json.dumps(parts, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _inspection_digest(
+    display: Path, instructions: Sequence[InstructionFile], markers: Mapping[str, bool]
+) -> str:
+    """sha256 over a canonical JSON of what the trust page shows and Trust applies to."""
+    document = {
+        "instructions": [[item.path, item.sha256, item.bytes] for item in instructions],
+        "markers": dict(markers),
+        "settings": {
+            **{name: _settings_state(display / ".claude" / name) for name in TRUST_SETTINGS},
+            ".mcp.json": _settings_state(display / ".mcp.json"),
+        },
+        "hooks": _hooks_state(display / ".claude" / "hooks"),
+    }
+    text = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _device_of(path: Path) -> str | None:
+    """The device of `path`, or of its nearest existing folder above; None when none is."""
+    for level in (path, *path.parents):
+        try:
+            return str(os.lstat(level).st_dev)
+        except OSError:
+            continue
+    return None
+
+
+def _held_by(path: Path, wanted: Collection[str]) -> str | None:
+    """The wanted physical id of `path` itself or of any existing folder above it."""
+    for level in (path, *path.parents):
+        try:
+            info = os.lstat(level)
+        except OSError:
+            continue
+        found = f"{info.st_dev}:{info.st_ino}"
+        if found in wanted:
+            return found
+    return None
+
+
+def _search_physical_ids(start: Path, wanted: Collection[str]) -> tuple[str | None, bool]:
+    """Look for a folder with a wanted physical id below `start`: (the id found, True), (None,
+    True) when every folder was listed without it, (None, False) when the search could not
+    finish: `MAX_PROTECTED_SEARCH_DIRS` folders listed, `PROTECTED_SEARCH_S` passed, or a folder
+    that cannot be read. Breadth first over plain folders; a reparse point is never entered.
+    Each id comes from `os.lstat` (on Windows a `DirEntry`'s own stat carries no file index)."""
+    deadline = _clock() + PROTECTED_SEARCH_S
+    queue: deque[str] = deque([os.fspath(start)])
+    listed = seen = 0
+    while queue:
+        if listed >= MAX_PROTECTED_SEARCH_DIRS or _clock() > deadline:
+            return None, False
+        folder = queue.popleft()
+        listed += 1
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen % 1024 == 0 and _clock() > deadline:
+                        return None, False  # one folder holding a great many entries
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    info = os.lstat(entry.path)
+                    if _reparse(info):
+                        continue
+                    found = f"{info.st_dev}:{info.st_ino}"
+                    if found in wanted:
+                        return found, True
+                    queue.append(entry.path)
+        except OSError:
+            return None, False  # an unreadable folder could hold it
+    return None, True
+
+
+def _look_up(row: WorkspaceRow) -> tuple[Located, CanonicalRoot | None]:
+    """Where a registration's folder is now, asked of the file system by its file id on the
+    volume its stored path names (`file_ids.find_folder`; Windows, NTFS and ReFS). `moved` comes
+    with the folder's root, re-canonicalised and matched to the row's physical id; `gone` and
+    `unknown` come with None. Only a local drive is asked: never a network or absent letter."""
+    device, _, index = row["physical_id"].partition(":")
+    drive = ntpath.splitdrive(row["display_root"])[0]
+    if (
+        sys.platform != "win32"
+        or not device.isdigit()
+        or not index.isdigit()
+        or not _local_drive(row["display_root"])
+    ):
+        return "unknown", None
+    found = find_folder(drive + "\\", int(device), int(index))
+    if found.answer == "gone":
+        return "gone", None
+    if found.answer != "found" or found.path is None:
+        return "unknown", None
+    try:
+        root = canonical_root(found.path, deny=())
+    except WorkspaceError:
+        return "unknown", None
+    if root.physical_id != row["physical_id"]:
+        return "unknown", None
+    return "moved", root
 
 
 _ID_NAMESPACE = "viki-agent"  # persisted: ids derived from this fixed string must not change
@@ -902,6 +1246,51 @@ def _shares_identity(candidate: RootIdentity, row: WorkspaceRow) -> bool:
     )
 
 
+def _in_recycle_bin(display: str | None) -> bool:
+    """Whether `display` lies in a Recycle Bin folder: `$Recycle.Bin`, in any letter case,
+    directly under a drive root."""
+    drive, rest = ntpath.splitdrive(display or "")
+    parts = [part for part in rest.replace("/", "\\").split("\\") if part]
+    return bool(drive) and bool(parts) and parts[0].casefold() == "$recycle.bin"
+
+
+def _refuse_recreated(
+    row: WorkspaceRow, places: Sequence[ProtectedPlace], *, confirmed: bool
+) -> None:
+    """A folder made again at protected `row`'s path takes its place only once the old folder
+    is known to be gone: the file system reported it gone, or the owner confirmed it. Found
+    elsewhere is `protected_moved`, naming where it is now; not known is `protected_recreated`."""
+    place = next(
+        (
+            place
+            for place in places
+            if place.workspace_id == row["workspace_id"] and place.physical_id == row["physical_id"]
+        ),
+        None,
+    )
+    located = "unknown" if place is None else place.located
+    if located == "gone":
+        return
+    if located == "moved" and place is not None:
+        extra: dict[str, Any] = {
+            "workspace_id": row["workspace_id"],
+            "name": row["name"],
+            "path": place.current_display,
+        }
+        if _in_recycle_bin(place.current_display):
+            extra["in_bin"] = True
+        raise WorkspaceError("protected_moved", **extra)
+    if located == "here":  # it resolved again meanwhile: a per-directory case difference
+        raise WorkspaceError("case_collision", display=row["display_root"])
+    if not confirmed:
+        raise WorkspaceError(
+            "protected_recreated",
+            workspace_id=row["workspace_id"],
+            name=row["name"],
+            path=row["display_root"],
+        )
+
+
 def _overlaps(key: str, other: str) -> bool:
     return _under(key, other) or _under(other, key)
 
@@ -954,6 +1343,9 @@ class WorkspaceService:
         self._git_available = git_available
         self._hide_previews = hide_previews
         self._active: ActiveWorkspace | None = None
+        self._deny: tuple[CanonicalRoot, ...] | None = None
+        # (name, check): whether a project still has live work of that kind (`add_live_check`).
+        self._live_checks: list[tuple[str, Callable[[str], bool]]] = []
         # One registry lock; use destination reservations if unrelated updates need
         # concurrency. Bootstrap holds it across its guarded service calls; a backup holds it
         # without keeping a SQLite transaction open. Both acquire it in their worker thread.
@@ -973,13 +1365,157 @@ class WorkspaceService:
             return self._store.update_workspace(workspace_id, changed)
 
     def deny(self) -> tuple[CanonicalRoot, ...]:
-        return denied_roots(
-            self._env,
-            data_dir=self._data_dir,
-            home=self._home,
-            install=self._install_dir,
-            claude_homes=self._claude_homes,
-        )
+        # Computed once: it runs on every canonicalise and save, its Windows entries read where
+        # each folder really is on disk, and its inputs are fixed at construction.
+        if self._deny is None:
+            self._deny = denied_roots(
+                self._env,
+                data_dir=self._data_dir,
+                home=self._home,
+                install=self._install_dir,
+                claude_homes=self._claude_homes,
+            )
+        return self._deny
+
+    def add_live_check(self, name: str, check: Callable[[str], bool]) -> None:
+        """Register a check that answers whether a project (by workspace id) still has live
+        work: `preview`, `check` or `terminal`. `remove` refuses while any answers True."""
+        self._live_checks.append((name, check))
+
+    def protected_places(self, rows: Sequence[WorkspaceRow] | None = None) -> list[ProtectedPlace]:
+        """Every protected row's stored key and where its folder is now (`ProtectedPlace`).
+
+        A row whose stored path no longer resolves to its physical id is looked up by its file
+        id (`_look_up`), within `MAX_PROTECTED_LOOKUPS` and `PROTECTED_LOOKUP_S` per call; a
+        row past the bound is `unknown`. Rows that resolve cost no lookup."""
+        places = []
+        lookups = 0
+        deadline = _clock() + PROTECTED_LOOKUP_S
+        for row in self._store.list_workspaces() if rows is None else rows:
+            if row["policy"] != "protected":
+                continue
+            current = self.current_root(_to_workspace(row))
+            located: Located = "here"
+            if current is None:
+                located = "unknown"
+                if lookups < MAX_PROTECTED_LOOKUPS and (lookups == 0 or _clock() < deadline):
+                    lookups += 1
+                    located, current = _look_up(row)
+            places.append(
+                ProtectedPlace(
+                    workspace_id=row["workspace_id"],
+                    physical_id=row["physical_id"],
+                    stored_key=row["canonical_key"],
+                    current_key=None if current is None else current.key,
+                    device=row["physical_id"].partition(":")[0],
+                    located=located,
+                    name=row["name"],
+                    stored_display=row["display_root"],
+                    current_display=None if current is None else current.display,
+                )
+            )
+        return places
+
+    def refuse_protected_overlap(
+        self,
+        key: str,
+        *,
+        physical_id: str | None = None,
+        search: Path | None = None,
+        places: list[ProtectedPlace] | None = None,
+        skip: str | None = None,
+    ) -> None:
+        """Refuse a folder that is, lies under or holds a protected vault, wherever that vault
+        is now. `key` is compared with the keys each protected row holds now (`_place_keys`:
+        a vault the file system found elsewhere only by its current key), and `physical_id`
+        with its physical id; `skip` names the candidate's own row.
+
+        With `search` (the candidate folder, which may not exist yet), a protected row on the
+        candidate's drive whose place is `unknown` is looked for in the folders above `search`
+        and, within `MAX_PROTECTED_SEARCH_DIRS` and `PROTECTED_SEARCH_S`, below it: found is
+        `protected_overlap`; a search that cannot finish is `protected_unresolved`, since the
+        vault may be inside. A protected row on another drive (an unplugged one) never blocks,
+        and nothing is searched while every protected row on the drive resolves or was found or
+        reported gone by its file id. Never call this with `search` inside a writer
+        transaction. Raises `WorkspaceError`; returns nothing when the folder is clear.
+        """
+        places = self.protected_places() if places is None else places
+        for place in places:
+            if place.workspace_id == skip:
+                continue
+            if physical_id is not None and physical_id == place.physical_id:
+                raise WorkspaceError("protected_overlap", workspace_id=place.workspace_id)
+            for other in _place_keys(place):
+                if key == other or _overlaps(key, other):
+                    raise WorkspaceError("protected_overlap", workspace_id=place.workspace_id)
+        if search is not None:
+            self._refuse_moved_inside(search, places, physical_id=physical_id, skip=skip)
+
+    @staticmethod
+    def _refuse_moved_inside(
+        search: Path, places: list[ProtectedPlace], *, physical_id: str | None, skip: str | None
+    ) -> None:
+        """The search half of `refuse_protected_overlap`."""
+        if physical_id is not None and not physical_id.startswith("pending:"):
+            device: str | None = physical_id.partition(":")[0]
+        else:
+            device = _device_of(search)
+        wanted = {
+            place.physical_id: place
+            for place in places
+            if place.workspace_id != skip
+            and place.current_key is None
+            and place.located != "gone"
+            and place.device == device
+        }
+        if not wanted:
+            return
+        found = _held_by(search, wanted)
+        complete = True
+        if found is None and os.path.isdir(search):
+            found, complete = _search_physical_ids(search, wanted)
+        if found is not None:
+            raise WorkspaceError("protected_overlap", workspace_id=wanted[found].workspace_id)
+        if not complete:
+            first = next(iter(wanted.values()))
+            raise WorkspaceError(
+                "protected_unresolved",
+                workspace_id=first.workspace_id,
+                name=first.name,
+                path=first.stored_display,
+            )
+
+    @staticmethod
+    def _places_in(
+        rows: Sequence[WorkspaceRow], places: Sequence[ProtectedPlace] | None
+    ) -> list[ProtectedPlace]:
+        """The protected places of `rows` without touching the disk: each row's stored key, and
+        the current key `places` (read before the transaction) found for the same folder."""
+        current = {place.workspace_id: place for place in places or ()}
+        found = []
+        for row in rows:
+            if row["policy"] != "protected":
+                continue
+            known = current.get(row["workspace_id"])
+            same = (
+                known is not None
+                and known.physical_id == row["physical_id"]
+                and known.stored_key == row["canonical_key"]
+            )
+            found.append(
+                ProtectedPlace(
+                    workspace_id=row["workspace_id"],
+                    physical_id=row["physical_id"],
+                    stored_key=row["canonical_key"],
+                    current_key=known.current_key if same and known else None,
+                    device=row["physical_id"].partition(":")[0],
+                    located=known.located if same and known else "unknown",
+                    name=row["name"],
+                    stored_display=row["display_root"],
+                    current_display=known.current_display if same and known else None,
+                )
+            )
+        return found
 
     def canonicalise(self, raw: str) -> CanonicalRoot:
         return canonical_root(raw, deny=self.deny())
@@ -1062,10 +1598,14 @@ class WorkspaceService:
         return None
 
     def contains_data_dir(self, data_dir: Path) -> Workspace | None:
-        """The registration that holds the app's own data directory, for the launcher's stop."""
-        key = root_key(os.path.abspath(str(data_dir)))
+        """The registration that holds the app's own data directory, for the launcher's stop.
+        Rows are keyed by where folders really are, so the data directory is compared by its
+        literal spelling and by the folder it really reaches (a junction, a link, an 8.3 name)."""
+        keys = {root_key(os.path.abspath(str(data_dir))), root_key(os.path.realpath(data_dir))}
         for row in self._store.list_workspaces():
-            if key == row["canonical_key"] or _under(key, row["canonical_key"]):
+            if any(
+                key == row["canonical_key"] or _under(key, row["canonical_key"]) for key in keys
+            ):
                 return _to_workspace(row)
         return None
 
@@ -1076,6 +1616,7 @@ class WorkspaceService:
         *,
         bind_protected: bool = False,
         kind: RowKind = "vault",
+        confirm_recreated: bool = False,
     ) -> tuple[Workspace, bool]:
         """Register an existing folder read-only, or return the registration it already has.
 
@@ -1083,6 +1624,12 @@ class WorkspaceService:
         `set_policy`'s own transition, so no commit holds it at a policy the user could later
         make writable. A registration that already exists is returned as it is. A project
         starts untrusted (`existing_readonly`); the other kind's row for it is `kind_mismatch`.
+
+        A folder made again at a protected row's path takes that row's place, staying
+        protected, only once the old folder is known to be gone: the file system reports it gone
+        (Windows), or `confirm_recreated` carries the owner's word that it was deleted. While the
+        file system finds the old folder elsewhere the answer is `protected_moved`, confirmed or
+        not; while it cannot tell, it is `protected_recreated` until the owner confirms.
         """
         root = self.canonicalise(raw_path)
         identity = probe_identity(root, git_available=self._git_available())
@@ -1096,6 +1643,7 @@ class WorkspaceService:
             name=Path(root.display).name or root.display,
             bind_protected=bind_protected,
             kind=kind,
+            confirm_recreated=confirm_recreated,
         )
 
     def register_created(
@@ -1111,6 +1659,11 @@ class WorkspaceService:
             physical_id=f"pending:{command_id}",
             aliased=root.aliased,
         )
+        # Read before the transaction: where each protected vault is now, and whether the
+        # destination's folders above lie inside one that moved (the destination is created
+        # empty, so there is nothing below it to search).
+        places = self.protected_places()
+        self._refuse_moved_inside(Path(root.display), places, physical_id=None, skip=None)
         result: dict[str, WorkspaceRow] = {}
 
         def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
@@ -1130,7 +1683,7 @@ class WorkspaceService:
                         workspace_id=row["workspace_id"],
                     )
                 raise WorkspaceError("destination_not_empty", hint="open_existing")
-            self._refuse_overlaps(root.key, rows)
+            self._refuse_overlaps(root.key, rows, places=places)
             row = _new_row(
                 workspace_id,
                 root=placeholder,
@@ -1249,6 +1802,11 @@ class WorkspaceService:
         worktrees = self._store.worktrees_in_states(("creating", "ready", "removing", "kept"))
         if any(row["workspace_id"] == workspace_id for row in worktrees):
             raise WorkspaceError("worktrees_present")
+        # A running preview, check or terminal would outlive the row, where no screen lists or
+        # stops it; the same gap as the worktree read above applies to work started meanwhile.
+        for name, running in self._live_checks:
+            if running(workspace_id):
+                raise WorkspaceError("project_busy", running=name)
 
         def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
             refuse(current)
@@ -1256,14 +1814,22 @@ class WorkspaceService:
 
         self._update_workspace(workspace_id, changed)
 
-    def _refuse_overlaps(self, key: str, rows: list[WorkspaceRow]) -> None:
-        # Protection first: an overlap with a protected root has its own typed reason.
-        for row in sorted(rows, key=lambda candidate: candidate["policy"] != "protected"):
+    def _refuse_overlaps(
+        self,
+        key: str,
+        rows: Sequence[WorkspaceRow],
+        *,
+        places: Sequence[ProtectedPlace] | None = None,
+        skip: str | None = None,
+    ) -> None:
+        # Protection first: an overlap with a protected root has its own typed reason, judged on
+        # its stored key and on the key `places` found it at now (read before the transaction).
+        self.refuse_protected_overlap(key, places=self._places_in(rows, places), skip=skip)
+        for row in rows:
+            if row["workspace_id"] == skip or row["policy"] == "protected":
+                continue
             if _overlaps(key, row["canonical_key"]):
-                code = (
-                    "protected_overlap" if row["policy"] == "protected" else "overlaps_registration"
-                )
-                raise WorkspaceError(code, workspace_id=row["workspace_id"])
+                raise WorkspaceError("overlaps_registration", workspace_id=row["workspace_id"])
 
     def _bind(
         self,
@@ -1279,14 +1845,31 @@ class WorkspaceService:
         select: bool = False,
         bind_protected: bool = False,
         kind: RowKind = "vault",
+        confirm_recreated: bool = False,
     ) -> tuple[Workspace, bool]:
         """Bind a registration in `_evaluate`'s numbered order, decided inside the writer
-        transaction that writes it."""
+        transaction that writes it.
+
+        What needs the disk is read first, outside the transaction: where each protected vault
+        is now (`protected_places`), which same-key rows no longer resolve (a folder made again
+        at a registered path), and the bounded search for a protected vault that moved.
+        """
         workspace_id = str(uuid.uuid4())
         result: dict[str, Any] = {}
+        before = self._store.list_workspaces()
+        places = self.protected_places(before)
+        stale = frozenset(
+            row["workspace_id"]
+            for row in before
+            if row["canonical_key"] == root.key
+            and row["physical_id"] != root.physical_id
+            and row["bootstrap"] != "pending"
+            and self.current_root(_to_workspace(row)) is None
+        )
+        searched = self._search_verdict(root, before, places, stale)
 
         def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
-            row, created, reattach = self._evaluate(
+            row, created, mode, inherit = self._evaluate(
                 command_id,
                 root,
                 rows,
@@ -1298,19 +1881,32 @@ class WorkspaceService:
                 face_dir=face_dir,
                 workspace_id=workspace_id,
                 kind=kind,
+                places=places,
+                stale=stale,
+                searched=searched,
+                confirm_recreated=confirm_recreated,
             )
             if bind_protected and created and row["policy"] != "protected":
                 # `set_policy`'s checks for `protected`: the transition rule runs here, and its
                 # root is available because this call canonicalised it a moment ago.
                 row = _with_policy(row, "protected", command_id)
-            result["row"], result["created"], result["reattach"] = row, created, reattach
+            result["row"], result["created"] = row, created
+            result["mode"], result["inherit"] = mode, inherit
             # The store writes only under the id it was given, so an existing row is written
             # by its own call below; this transaction still read every row before deciding.
             return row if created else None
 
         self._update_workspace(workspace_id, changed)
-        if result["reattach"]:
+        if result["mode"] == "reattach":
             result["row"] = self._reattach(result["row"]["workspace_id"], root)
+        elif result["mode"] == "relink":
+            result["row"] = self._relink(
+                result["row"]["workspace_id"],
+                root,
+                identity,
+                inherit=result["inherit"],
+                places=places,
+            )
         row: WorkspaceRow = result["row"]
         if (
             select
@@ -1334,8 +1930,18 @@ class WorkspaceService:
         face_dir: str | None,
         workspace_id: str,
         kind: RowKind,
-    ) -> tuple[WorkspaceRow, bool, bool]:
-        """(row, created, reattach): `created` rows are written by the calling transaction."""
+        places: Sequence[ProtectedPlace] = (),
+        stale: Collection[str] = (),
+        searched: WorkspaceError | None = None,
+        confirm_recreated: bool = False,
+    ) -> tuple[WorkspaceRow, bool, Literal["reattach", "relink"] | None, str | None]:
+        """(row, created, mode, inherit): `created` rows are written by the calling transaction;
+        `mode` names the follow-up write of an existing row (`_reattach`, `_relink`), and
+        `inherit` the protected row a re-pointed folder now shares its identity with.
+
+        `places`, `stale` and `searched` were read before the transaction (`_bind`): where each
+        protected vault is now, the same-key rows that no longer resolve, and the verdict of the
+        bounded search for a protected vault that moved, raised where criterion 4 runs."""
         # 1. the same directory through any alias, reattached when it moved within its volume;
         # a row of the other kind is never relabelled
         for row in rows:
@@ -1352,30 +1958,61 @@ class WorkspaceService:
                 for other in others:
                     if other["canonical_key"] == root.key:
                         raise WorkspaceError("case_collision", display=other["display_root"])
-                self._refuse_overlaps(root.key, others)
-            return row, False, moved
+                if row["policy"] == "protected":
+                    # Protection follows the folder: only another protected vault holds it
+                    # back. A registration around its new place is then refused by its key.
+                    self.refuse_protected_overlap(
+                        root.key, places=self._places_in(rows, places), skip=row["workspace_id"]
+                    )
+                else:
+                    self._refuse_overlaps(root.key, others, places=places)
+                    if searched is not None:
+                        raise searched
+            return row, False, "reattach" if moved else None, None
+        relink: WorkspaceRow | None = None
         for row in rows:
             if row["canonical_key"] != root.key:
                 continue
             # 2. a reservation still holds this key; its own command resumes it
             if row["bootstrap"] == "pending":
                 if row["command_id"] == command_id:
-                    return row, False, False
+                    return row, False, None, None
                 raise WorkspaceError(
                     "destination_not_empty",
                     hint="cancel_bootstrap",
                     workspace_id=row["workspace_id"],
                 )
-            # 3. same key, different directory: a per-directory case difference, never reused
+            # 3. same key, different directory: a folder made again where a registration's
+            # folder no longer resolves is re-pointed (criteria 4 to 6 still run for it), a
+            # protected one only once its old folder is known to be gone; while the registered
+            # folder still resolves it is a per-directory case difference
+            if row["workspace_id"] in stale and row["kind"] == kind:
+                if row["policy"] == "protected":
+                    _refuse_recreated(row, places, confirmed=confirm_recreated)
+                relink = row
+                break
             raise WorkspaceError("case_collision", display=row["display_root"])
-        protected = [row for row in rows if row["policy"] == "protected"]
-        # 4. an ancestor or descendant of a protected root never becomes a row
-        for row in protected:
-            if _overlaps(root.key, row["canonical_key"]):
-                raise WorkspaceError("protected_overlap", workspace_id=row["workspace_id"])
+        skip = None if relink is None else relink["workspace_id"]
+        protected = [
+            row for row in rows if row["policy"] == "protected" and row["workspace_id"] != skip
+        ]
+        # 4. an ancestor or descendant of a protected root never becomes a row, wherever that
+        # root is now (its stored key, the key it resolves to, or the bounded search for it)
+        self.refuse_protected_overlap(
+            root.key,
+            physical_id=root.physical_id,
+            places=self._places_in(rows, places),
+            skip=skip,
+        )
+        if searched is not None:
+            raise searched
         # 5. a clone, copy, worktree or cross-volume move of a protected root stays protected
         for row in protected:
             if _shares_identity(identity, row):
+                if relink is not None:
+                    others = [other for other in rows if other["workspace_id"] != skip]
+                    self._refuse_overlaps(root.key, others, places=places, skip=skip)
+                    return relink, False, "relink", row["workspace_id"]
                 inherited = RootIdentity(
                     git_root_oids=identity.git_root_oids,
                     git_common_dir=identity.git_common_dir,
@@ -1398,10 +2035,15 @@ class WorkspaceService:
                         kind=kind,
                     ),
                     True,
-                    False,
+                    None,
+                    None,
                 )
         # 6. overlap with any other registration
-        self._refuse_overlaps(root.key, rows)
+        self._refuse_overlaps(
+            root.key, [row for row in rows if row["workspace_id"] != skip], places=places
+        )
+        if relink is not None:
+            return relink, False, "relink", None
         # 7. the route's own policy
         return (
             _new_row(
@@ -1417,16 +2059,103 @@ class WorkspaceService:
                 kind=kind,
             ),
             True,
-            False,
+            None,
+            None,
         )
+
+    def _search_verdict(
+        self,
+        root: CanonicalRoot,
+        rows: Sequence[WorkspaceRow],
+        places: list[ProtectedPlace],
+        stale: Collection[str],
+    ) -> WorkspaceError | None:
+        """The bounded search of `refuse_protected_overlap` for a registration, run before its
+        transaction: only for a new row or a moved one, never for a protected row's own move
+        (its protection follows it) or a row already at this path. The refusal, or None."""
+        same = next((row for row in rows if row["physical_id"] == root.physical_id), None)
+        if same is not None and (
+            same["policy"] == "protected"
+            or (same["canonical_key"] == root.key and same["display_root"] == root.display)
+        ):
+            return None
+        skip = same["workspace_id"] if same is not None else next(iter(stale), None)
+        try:
+            self._refuse_moved_inside(
+                Path(root.display), places, physical_id=root.physical_id, skip=skip
+            )
+        except WorkspaceError as exc:
+            return exc
+        return None
+
+    def _relink(
+        self,
+        workspace_id: str,
+        root: CanonicalRoot,
+        identity: RootIdentity,
+        *,
+        inherit: str | None,
+        places: Sequence[ProtectedPlace],
+    ) -> WorkspaceRow:
+        """Point a registration whose folder no longer resolves at the folder made again at its
+        path (a restore, a fresh clone, a copy back). A protected row stays protected; an
+        ordinary one drops to `existing_readonly`, so the owner trusts the new folder again; a
+        folder that shares a protected row's identity (`inherit`) becomes protected."""
+        result: dict[str, WorkspaceRow] = {}
+
+        def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
+            if (
+                current is None
+                or current["canonical_key"] != root.key
+                or current["bootstrap"] == "pending"
+            ):
+                raise WorkspaceError("unknown_workspace")
+            if current["physical_id"] == root.physical_id:
+                result["row"] = current  # another call re-pointed it already
+                return None
+            others = [row for row in rows if row["workspace_id"] != workspace_id]
+            for other in others:
+                if other["physical_id"] == root.physical_id or other["canonical_key"] == root.key:
+                    raise WorkspaceError("case_collision", display=other["display_root"])
+            if current["policy"] == "protected":
+                self.refuse_protected_overlap(
+                    root.key, places=self._places_in(rows, places), skip=workspace_id
+                )
+            else:
+                self._refuse_overlaps(root.key, others, places=places)
+            stored = _identity_of(current)
+            policy: PolicyKind = current["policy"]
+            inherits_from = stored.inherits_from
+            if policy != "protected" and inherit is not None:
+                policy, inherits_from = "protected", inherit
+            elif policy == "ordinary":
+                policy = "existing_readonly"
+            row = dict(current)
+            row.update(
+                physical_id=root.physical_id,
+                canonical_key=root.key,
+                display_root=root.display,
+                identity=_identity_json(replace(identity, inherits_from=inherits_from)),
+                policy=policy,
+                policy_revision=current["policy_revision"] + int(policy != current["policy"]),
+                revision=current["revision"] + 1,
+                updated_at=_now(),
+            )
+            result["row"] = row
+            return row
+
+        self._update_workspace(workspace_id, changed)
+        return result["row"]
 
     def _reattach(self, workspace_id: str, root: CanonicalRoot) -> WorkspaceRow:
         """Point an existing registration at the same directory's new path, policy unchanged.
 
         A name the user never customised — still the old root's own basename — follows
         the move to the new one, the same way a fresh registration derives a name; any other
-        name stays.
+        name stays. A protected row is held back only by another protected row: its protection
+        follows the folder.
         """
+        places = self.protected_places()  # read before the transaction
         result: dict[str, WorkspaceRow] = {}
 
         def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
@@ -1436,7 +2165,12 @@ class WorkspaceService:
             for other in others:
                 if other["canonical_key"] == root.key:
                     raise WorkspaceError("case_collision", display=other["display_root"])
-            self._refuse_overlaps(root.key, others)
+            if current["policy"] == "protected":
+                self.refuse_protected_overlap(
+                    root.key, places=self._places_in(rows, places), skip=workspace_id
+                )
+            else:
+                self._refuse_overlaps(root.key, others, places=places)
             row = dict(current)
             name = row["name"]
             if name == Path(current["display_root"]).name:
@@ -1498,15 +2232,33 @@ class WorkspaceService:
                     too_large=digest is None,
                 )
             )
+        key = workspace.root.key
         overlaps = [
             row["workspace_id"]
             for row in self._store.list_workspaces()
-            if row["workspace_id"] != workspace_id
-            and _overlaps(workspace.root.key, row["canonical_key"])
+            if row["workspace_id"] != workspace_id and _overlaps(key, row["canonical_key"])
         ]
+        # A protected vault counts where it is now as well (moved, or reached through a
+        # junction left behind). The bounded search is left to Trust itself: the page answers
+        # at once.
+        held = [
+            place.workspace_id
+            for place in self.protected_places()
+            if place.workspace_id != workspace_id
+            and any(other == key or _overlaps(key, other) for other in _place_keys(place))
+        ]
+        overlaps += [found for found in held if found not in overlaps]
         required = self._acknowledgements(markers)
         protected = workspace.policy == "protected"
-        reason = "protected_root" if protected else None if available else "root_unavailable"
+        reason = (
+            "protected_root"
+            if protected
+            else "root_unavailable"
+            if not available
+            else "protected_overlap"
+            if held
+            else None
+        )
         return PolicyInspection(
             workspace_id=workspace_id,
             policy=workspace.policy,
@@ -1523,7 +2275,7 @@ class WorkspaceService:
             },
             overlaps=overlaps,
             admissible={
-                "ordinary": available and not protected,
+                "ordinary": available and not protected and not held,
                 "protected": available and not protected,  # already protected: nothing to set
                 "reason": reason,
             },
@@ -1531,6 +2283,7 @@ class WorkspaceService:
                 CODE_EDITOR_REFUSES if workspace.kind == "code" else EXCLUDED_FROM_WRITES
             ),
             acknowledgements_required=required,
+            digest=_inspection_digest(display, instructions, markers),
         )
 
     def _refresh_identity(self, workspace: Workspace, root: CanonicalRoot) -> Workspace:
@@ -1546,24 +2299,39 @@ class WorkspaceService:
         The row `revision` is not touched: observing the same directory again is not a
         change to the registration, and the caller of `set_policy` compares that number.
         Recording is best effort; an inspection answers even when the store cannot be written.
+
+        A project where Bots work (a trusted code row with a Bot-copy Git settings baseline) is
+        read with no Git at all: a Bot copy can change the folder's shared Git settings (an
+        include, for one), which the app's own Git refuses through that baseline, so its stored
+        Git fields stay. Whenever the Git read does not answer in full (no Git, a failure, a
+        timeout), the stored Git fields are kept rather than written empty.
         """
         trusted = workspace.kind == "code" and workspace.policy == "ordinary"
-        observed = probe_identity(root, git_available=self._git_available(), trusted=trusted)
-        probed = RootIdentity(
-            git_root_oids=observed.git_root_oids,
-            git_common_dir=observed.git_common_dir,
-            instruction_hashes=observed.instruction_hashes,
-            established=observed.established,
-            inherits_from=workspace.identity.inherits_from,
-            probed_at=observed.probed_at,
-        )
+        git_available = self._git_available()
+        if trusted and self._store.bot_code_baseline(workspace.workspace_id) is not None:
+            git_available = False
+        git = probe_git_identity(root, git_available=git_available, trusted=trusted)
+        hashes = _instruction_hashes(root)
+        stamp = _now()
+
+        def recorded(stored: RootIdentity) -> RootIdentity:
+            oids, common_dir = _kept_git_fields(git, stored)
+            return RootIdentity(
+                git_root_oids=oids,
+                git_common_dir=common_dir,
+                instruction_hashes=hashes,
+                established=bool(oids or common_dir) or (not git.ok and stored.established),
+                inherits_from=stored.inherits_from,
+                probed_at=stamp,
+            )
+
         result: dict[str, WorkspaceRow] = {}
 
         def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
             if current is None:
                 raise WorkspaceError("unknown_workspace")
             row = dict(current)
-            row["identity"] = _identity_json(probed)
+            row["identity"] = _identity_json(recorded(_identity_of(current)))
             row["updated_at"] = _now()
             result["row"] = row
             return row
@@ -1575,7 +2343,7 @@ class WorkspaceService:
             # inspection with a document. The response carries what was just observed and
             # the row keeps what it had. The code is the whole log entry; never a path.
             logger.warning("workspace identity not recorded: %s", exc.code)
-            return replace(workspace, identity=probed)
+            return replace(workspace, identity=recorded(workspace.identity))
         return _to_workspace(result["row"])
 
     @staticmethod
@@ -1635,12 +2403,30 @@ class WorkspaceService:
         expected_policy_revision: int,
         policy: PolicyKind,
         acknowledged: Sequence[str],
+        *,
+        inspection_digest: str | None = None,
     ) -> Workspace:
+        """Move a registration to `policy`. `inspection_digest`, the `digest` of the inspection
+        the trust page showed, binds the change to what the owner read: when the folder's
+        instructions, hooks or settings changed since, the change is `stale_inspection`. Making
+        a folder `ordinary` also refuses one that is, lies under or holds a protected vault,
+        wherever that vault is now (`refuse_protected_overlap`, with its bounded search)."""
         inspection = self._inspect(workspace_id, trusting=policy == "ordinary")
         _refuse_transition(inspection.policy, policy)
         if not inspection.root_available:
             raise WorkspaceError("root_unavailable")
+        if inspection_digest is not None and inspection_digest != inspection.digest:
+            raise WorkspaceError("stale_inspection")
         if policy == "ordinary":
+            current = self.current_root(self.get(workspace_id, kind=None))
+            if current is None:
+                raise WorkspaceError("root_unavailable")
+            self.refuse_protected_overlap(
+                current.key,
+                physical_id=current.physical_id,
+                search=Path(current.display),
+                skip=workspace_id,
+            )
             _refuse_unacknowledged(inspection, acknowledged)
         result: dict[str, WorkspaceRow] = {}
 
@@ -1690,6 +2476,10 @@ class WorkspaceService:
         `acknowledged` names every item its inspection requires; the acknowledgement is not
         stored, so choosing it again asks again. A vault the app created and a row carried
         over from an earlier version (`migrated`) are chosen as before.
+
+        A vault that is, lies under or holds another protected vault, wherever that vault is now,
+        is not chosen (`refuse_protected_overlap`, with its bounded search): chats there could
+        edit the protected vault's files.
         """
         if workspace_id is not None:
             row = self._store.get_workspace(workspace_id)
@@ -1702,6 +2492,14 @@ class WorkspaceService:
                 if not inspection.root_available:
                     raise WorkspaceError("root_unavailable")
                 _refuse_unacknowledged(inspection, acknowledged)
+            current = self.current_root(_to_workspace(row))
+            if current is not None:
+                self.refuse_protected_overlap(
+                    current.key,
+                    physical_id=current.physical_id,
+                    search=Path(current.display),
+                    skip=workspace_id,
+                )
         if before_commit is not None:
             before_commit()
         self._store.select_workspace(workspace_id)
@@ -1777,10 +2575,11 @@ class WorkspaceService:
                 return _to_workspace(row)
         identity = probe_identity(root, git_available=self._git_available())
         protected = [row for row in rows if row["policy"] == "protected"]
-        for row in protected:
-            if _overlaps(root.key, row["canonical_key"]):
-                logger.warning("VIKI_VAULT ignored: protected_overlap")
-                return None
+        try:
+            self.refuse_protected_overlap(root.key, places=self.protected_places(rows))
+        except WorkspaceError:
+            logger.warning("VIKI_VAULT ignored: protected_overlap")
+            return None
         policy: PolicyKind = "existing_readonly"
         inherits = None
         for row in protected:

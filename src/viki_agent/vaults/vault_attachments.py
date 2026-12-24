@@ -61,16 +61,21 @@ def _stem(name: str) -> str:
     return stem or _UNNAMED
 
 
-def _candidate_refs(name: str, sha256: str, media_type: str) -> tuple[str, str]:
-    """The plain name, then the hash-suffixed one for when another file holds it."""
+def _candidate_refs(name: str, sha256: str, media_type: str) -> tuple[str, ...]:
+    """The plain name, then the hash-suffixed one for when another file holds it. The second is
+    offered only when it is itself a valid name."""
     stem, suffix = _stem(name), _SUFFIXES[media_type]
-    refs = (f"{FOLDER}/{stem}{suffix}", f"{FOLDER}/{stem}-{sha256[:12]}{suffix}")
+    plain = f"{FOLDER}/{stem}{suffix}"
     try:
-        for ref in refs:
-            attachment_ref(ref)
+        attachment_ref(plain)
     except MutationError:
         raise AttachmentError("invalid_name") from None
-    return refs
+    suffixed = f"{FOLDER}/{stem}-{sha256[:12]}{suffix}"
+    try:
+        attachment_ref(suffixed)
+    except MutationError:
+        return (plain,)
+    return (plain, suffixed)
 
 
 class VaultAttachmentService:
@@ -122,24 +127,42 @@ class VaultAttachmentService:
             )
             if reused:
                 return KeptAttachment(ref, True, len(data))
-            outcome = await self._publications.save(
-                workspace_id,
-                policy_revision,
-                root_physical_id,
-                ref,
-                data,
-                expected_sha256=None,
-                create_folders=True,
-                wait_s=self._lease_wait_s,
-            )
+            try:
+                outcome = await self._publications.save(
+                    workspace_id,
+                    policy_revision,
+                    root_physical_id,
+                    ref,
+                    data,
+                    expected_sha256=None,
+                    create_folders=True,
+                    wait_s=self._lease_wait_s,
+                )
+                conflict_id = outcome.operation_id if outcome.status == "conflict" else None
+                lost = outcome.status == "conflict"
+            except PublicationError as exc:
+                if exc.code != "conflict":
+                    raise
+                conflict_id, lost = exc.operation_id, True
+            if lost:
+                # Another writer created the name between the probe and the save, and create-only
+                # kept it. If it holds these same bytes, this keep is a reuse.
+                if await self._holds(workspace_id, policy_revision, root_physical_id, ref, sha256):
+                    return KeptAttachment(ref, True, len(data))
+                raise AttachmentError("conflict", conflict_id)
         except PublicationError as exc:
             raise AttachmentError(exc.code, exc.operation_id) from None
         except MutationError as exc:
             raise AttachmentError(exc.code) from None
-        if outcome.status == "conflict":
-            # Another writer created the name between the probe and the save; create-only kept it.
-            raise AttachmentError("conflict", outcome.operation_id)
         return KeptAttachment(ref, False, len(data))
+
+    async def _holds(
+        self, workspace_id: str, policy_revision: int, root_physical_id: str, ref: str, sha256: str
+    ) -> bool:
+        root = await run_sync(self._resolve_root, workspace_id, policy_revision, root_physical_id)
+        async with self._coordinator.lease(root, (ref,), wait_s=self._lease_wait_s) as lease:
+            existing = await run_sync(self._native.attachment_sha256, lease, root, ref)
+        return existing == sha256
 
     def _require_writable(self, workspace_id: str) -> None:
         try:
@@ -154,7 +177,7 @@ class VaultAttachmentService:
         workspace_id: str,
         policy_revision: int,
         root_physical_id: str,
-        refs: tuple[str, str],
+        refs: tuple[str, ...],
         sha256: str,
     ) -> tuple[str, bool]:
         """The first candidate already holding these bytes (reused) or absent (to create)."""

@@ -744,6 +744,25 @@ def test_remove_deletes_a_clean_worktree_and_keeps_a_dirty_one(tmp_path: Path) -
 
 
 @needs_git
+def test_remove_keeps_a_worktree_whose_trash_name_is_taken(tmp_path: Path) -> None:
+    """A `.trash-<id>` beside the tree that is not a plain folder is never deleted, and the tree
+    is not renamed onto it: the answer names it (`trash_left`) and the row stays as it was."""
+    rig = _rig(tmp_path, _committed(tmp_path), git=True)
+    with TestClient(rig.app()) as client:
+        made = post(client, rig.create_url(), rig.create_fields()).json()["worktree"]
+        tree = Path(made["path"])
+        taken = tree.parent / f".trash-{made['worktree_id']}"
+        taken.write_text("not a folder\n", encoding="utf-8")
+
+        kept = post(client, f"/api/v2/worktrees/{made['worktree_id']}/remove", rig.remove_fields())
+
+    body = _no_store(kept, 200)
+    assert (body["outcome"], body["reason"], body["changes"]) == ("kept", "trash_left", None)
+    assert body["worktree"] == made
+    assert tree.is_dir() and taken.read_text(encoding="utf-8") == "not a folder\n"
+
+
+@needs_git
 @pytest.mark.parametrize("thread", [False, True])
 async def test_live_bot_task_or_thread_prevents_remove_and_sweep(
     tmp_path: Path, thread: bool
@@ -1304,6 +1323,56 @@ def test_each_service_refusal_has_its_status_and_a_fixed_message(
     assert str(raised) not in error["message"] and error["message"] != str(raised)
     assert [r for r in caplog.records if r.name == roots_api.__name__] == []
     assert len(spy.calls) == 1
+
+
+class RoutedSpy(Spy):
+    """A `Spy` for the adopt and restore routes, which raises what it was given."""
+
+    async def adopt(self, *args: Any) -> Worktree:
+        await self._enter("adopt", args)
+        return self._worktree(args[0], "b", "ready")
+
+    async def restore(self, *args: Any) -> Worktree:
+        await self._enter("restore", args)
+        return self._worktree(WS, "b", "ready")
+
+
+def test_an_adopt_of_a_tree_that_changed_since_it_was_shown_is_409_adopt_changed(
+    tmp_path: Path,
+) -> None:
+    """Adopt's pin (`WorktreeError("adopt_changed")`) reaches the window as a 409 with its own
+    words, not as `unavailable`."""
+    spy = RoutedSpy(WorktreeError("adopt_changed"))
+    fields = {
+        "policy_revision": 1,
+        "root_physical_id": "1:2",
+        "path": str(tmp_path / "tree"),
+        "name": None,
+    }
+    with TestClient(_spied(spy)) as client:
+        response = post(client, f"/api/v2/code/{WS}/outside-worktrees/adopt", fields)
+    error = _refused(response, 409, "adopt_changed")
+    assert error["message"] == (
+        "The worktree changed since you chose it. Look at it again, then adopt it."
+    )
+
+
+def test_a_restore_blocked_by_another_branch_says_what_to_do() -> None:
+    """On restore the user cannot choose a name: the words name the branch in the way and the
+    fix, where create says "Choose a different name"."""
+    spy = RoutedSpy(WorktreeError("branch_exists"))
+    fields = {"policy_revision": 1, "root_physical_id": "1:2"}
+    with TestClient(_spied(spy)) as client:
+        restored = post(client, f"/api/v2/worktrees/{WT}/restore", fields)
+        created = post(client, *POSTS["create"])
+    assert _refused(restored, 409, "branch_exists")["message"] == (
+        "Another branch is in the way: it has the same name as this worktree's branch, or the "
+        "two names can't both exist (like feat/a and feat/a/b). Rename or delete that branch "
+        "with Git, then restore."
+    )
+    assert _refused(created, 409, "branch_exists")["message"] == (
+        "A branch with this name already exists. Choose a different name."
+    )
 
 
 @pytest.mark.parametrize("route", POSTS)

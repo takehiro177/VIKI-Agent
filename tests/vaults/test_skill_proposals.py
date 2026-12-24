@@ -783,6 +783,67 @@ def test_state_is_applied_when_the_file_was_written_with_crlf(
     assert (len(scans), len(reads)) == (3, 2)
 
 
+def _as_the_handoff_block_shows(text: str) -> str:
+    # The hand-off's fenced block shows the proposal without its final line feed.
+    return text[:-1] if text.endswith("\n") else text
+
+
+def test_a_new_skill_written_from_the_handoff_block_reads_applied(harness: Harness) -> None:
+    item = harness.create(TEXT)
+    harness.mark(item, approved_at=STAMP)
+    assert harness.states() == {NAME: ("handed", False)}
+
+    harness.install(_as_the_handoff_block_shows(TEXT))
+
+    assert harness.states()[NAME][0] == "applied"
+
+
+def test_a_changed_skill_written_from_the_handoff_block_reads_applied(harness: Harness) -> None:
+    harness.install(INSTALLED)
+    item = harness.create(TEXT)
+    harness.mark(item, approved_at=STAMP)
+
+    harness.install(_as_the_handoff_block_shows(TEXT).replace("\n", "\r\n"))
+
+    assert harness.states()[NAME][0] == "applied"
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        TEXT.replace("walk the", "walk  the"),
+        TEXT.replace(SECRET, SECRET + " "),
+        TEXT.replace("\n\t", " \n\t"),
+        TEXT.replace("\n", "\r"),
+    ],
+    ids=["extra_inner_space", "trailing_space_in_body", "trailing_space_in_header", "lone_returns"],
+)
+def test_a_skill_that_differs_by_more_than_line_endings_reads_stale(
+    harness: Harness, changed: str
+) -> None:
+    """Only line endings and the one final line feed may differ from the proposed text: a space
+    added inside or at the end of a line, or a lone carriage return, is another text."""
+    harness.install(INSTALLED)
+    item = harness.create(TEXT)
+    harness.mark(item, approved_at=STAMP)
+    assert changed != TEXT
+
+    harness.install(changed)
+
+    assert harness.states()[NAME][0] != "applied"
+
+
+def test_a_base_file_one_line_feed_short_of_the_proposal_still_waits(harness: Harness) -> None:
+    """A proposal that only adds the final line feed to the installed file is not applied by
+    that file: the base check comes first."""
+    installed = _as_the_handoff_block_shows(TEXT)
+    harness.install(installed)
+    item = harness.create(TEXT)
+    harness.mark(item, approved_at=STAMP)
+
+    assert harness.states() == {NAME: ("handed", False)}
+
+
 def test_state_is_rejected_unless_the_file_matches(harness: Harness) -> None:
     harness.install(INSTALLED)
     kept = harness.create()

@@ -109,6 +109,8 @@ export function ProjectsView({
   const roots = useRoots();
   const narrow = !useLayoutMode().leftDocked;
   const [dialog, setDialog] = useState<NewWorktreeStart | null>(null);
+  // Why a Create made nothing: the project it named can no longer take a worktree.
+  const [notice, setNotice] = useState("");
   // View state: the storage page, which a page chosen from the tree or elsewhere replaces.
   const [storageOpen, setStorageOpen] = useState(false);
 
@@ -218,7 +220,11 @@ export function ProjectsView({
 
   function create(workspaceId: string, form: NewWorktreeForm): void {
     const target = targetOf(workspaceId);
-    if (!target) return;
+    if (!target) {
+      setNotice(t("projects.new.project_removed"));
+      return;
+    }
+    setNotice("");
     const started = here.current;
     void store.create(target, form).then((made) => finish(started, made, form.firstMessage));
   }
@@ -229,7 +235,11 @@ export function ProjectsView({
     const targets = workspaceIds
       .map(targetOf)
       .filter((target): target is CreateTarget => target !== null);
-    if (targets.length !== workspaceIds.length) return;
+    if (targets.length !== workspaceIds.length) {
+      setNotice(t("projects.new.project_removed"));
+      return;
+    }
+    setNotice("");
     void store.createAcross(targets, form, (record) => startSession(record, form.firstMessage));
   }
 
@@ -295,6 +305,11 @@ export function ProjectsView({
               </button>
             </div>
           </header>
+          {notice !== "" ? (
+            <p role="alert" className="projects-note">
+              {notice}
+            </p>
+          ) : null}
           <ProjectTree
             groups={groups}
             summary={summary}

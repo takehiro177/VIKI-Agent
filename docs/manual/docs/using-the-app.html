@@ -145,6 +145,10 @@ when you reopen a chat. If VIKI cannot confirm your choice, select it again befo
 default in <strong>Settings › Chat › Claude Code permissions</strong> or leave it to Claude Code.
 A profile chat keeps its profile&#x27;s mode. When Claude Code runs agents, select their
 count in the header to see their runs in the VIKI panel.</p>
+<p>When Claude Code asks for permission, the card shows the command options, web address,
+skill arguments or workflow script. VIKI Agent refuses a request if its card text exceeds
+16,000 characters. This can happen with an MCP call with a 20 KB body, a long Workflow
+script or a long WebFetch prompt. Ask Claude Code to split the request.</p>
 <h3 id="choose-codex-permissions">Choose Codex permissions</h3>
 <p>Set the default for new ordinary chats in <strong>Settings › Chat › Codex permissions</strong>. This applies
 in every location, including protected and read-only vaults and chats without a folder.
@@ -747,7 +751,8 @@ from a confirmed update for this vault. A trusted local copy of <code>starter-hi
 can supply the comparison when the command is unavailable. If neither source is available,
 the review says so and continues. The check does not apply changes or mark them reviewed.</p>
 <p>If interrupted starter setup cannot resume because its files or setup details changed, choose
-<strong>Cancel</strong> and start a new setup.</p>
+<strong>Cancel</strong>. VIKI Agent removes only files it wrote that you haven&#x27;t changed. Anything else
+stays in the folder. Choose <strong>Open existing</strong> to open it or pick another folder for a new setup.</p>
 <p><strong>Other vaults</strong> lists every vault you have registered besides the active one. It also lists
 <strong>Chat only</strong>, unless that is already active. Each row&#x27;s <strong>Use this vault</strong> switches to it.
 <strong>Switch vault</strong> in the app menu opens this page. <strong>Claude account per vault</strong> picks the account new
@@ -827,7 +832,10 @@ The note text and the path for a new note are read-only while the app creates, s
 the note.</p>
 <ul class="label-list">
 <li><strong class="label-term">Creating</strong><div class="label-body">review the path and content before creating.</div></li>
-<li><strong class="label-term">Saving</strong><div class="label-body">if the note changed elsewhere first, saving stops and your draft stays.</div></li>
+<li><strong class="label-term">Saving</strong><div class="label-body">if the note changed elsewhere first, saving stops and your draft stays. When the
+editor can read the changed note, it shows the version on disk beside your draft. Choose
+<strong>Use this version</strong> or <strong>Keep my draft</strong>. Remove any invisible control characters the
+editor flags before saving.</div></li>
 <li><strong class="label-term">Archive</strong><div class="label-body">moves a note under <code>archive/</code>. Use Move to put it back.</div></li>
 <li><strong class="label-term">Delete</strong><div class="label-body">creates a recovery item when capacity permits. You can restore that deleted note for
 30 days while the item is available.</div></li>
@@ -879,8 +887,8 @@ missing or is read-only. It applies from the next card session; when a chat prop
 change, it waits for your <strong>Apply</strong>. <strong>Remove from list…</strong> also drops it.</li>
 <li><strong>Claude account:</strong> new chats in this project run on the account chosen here, unless the chat or
 its Bot chooses another.</li>
-<li><strong>Remove from list…</strong> asks you to confirm and
-leaves nothing on disk changed.</li>
+<li><strong>Remove from list…</strong> asks you to confirm and leaves the files on disk unchanged.
+Stop any running preview, check or terminal in the project first.</li>
 </ul>
 <div class="manual-alert alert-warning" role="note"><p class="alert-title"><span class="icon icon-alert" aria-hidden="true"></span>Warning</p>
 <p>Trust a project only if you are willing to run its project commands with your account&#x27;s rights.
@@ -996,6 +1004,9 @@ fetched {base}. Fetch was offline.&quot;</li>
 <li><strong>Pull</strong> when the branch&#x27;s remote copy is ahead, <strong>Sync</strong> when it is both ahead and behind (pull,
 then push), and <strong>Push {n} commits</strong> (&quot;Push 1 commit&quot;) when only your side is ahead.</li>
 </ul>
+<p>In <strong>Review</strong>, <strong>Push {branch} to {remote}</strong> names the destination. If Git&#x27;s
+<code>branch.&lt;name&gt;.pushRemote</code> or <code>remote.pushDefault</code> sends pushes to a different remote
+from the one the branch fetches from, push from a terminal. VIKI Agent can&#x27;t push that branch.</p>
 <p><strong>⋯ More</strong> also has <strong>Update from base</strong> at any time, and <strong>Abort merge…</strong> while a merge is stopped.
 Abort asks first (&quot;This stops the merge and returns the worktree to how it was before. Nothing from
 the base is kept.&quot;), and it covers merges only; a rebase, cherry-pick or revert is finished in a chat
@@ -1072,9 +1083,12 @@ the project it came from, and a worktree already made is removed again. Its bran
 name stays used after a failed try, so choose another name to retry. The chat that starts is in
 the first project&#x27;s worktree only. Up to 8 projects at once: the one you chose and 7 more.</p>
 <h4 id="clean-up-and-remove-from-list">Clean up and Remove from list</h4>
-<p><strong>Clean up</strong> on a merged worktree removes it with its local branch; when the proof does not hold at
-that moment, it archives the worktree for 30 days with its branch kept. The page says &quot;The
-worktree is removed.&quot; or &quot;Its work is archived and its branch is kept.&quot; <strong>Remove from list</strong> on a
+<p>On the worktree page, <strong>Clean up</strong> asks you to confirm and says that ignored files go with
+the worktree.
+If the work is still proven merged, it removes the worktree and its local branch. Otherwise it
+archives the work for 30 days and keeps the branch. The page says &quot;The worktree and its ignored
+files are removed.&quot; or &quot;Its work is archived and its branch is kept. Ignored files were deleted.&quot;</p>
+<p><strong>Remove from list</strong> on a
 missing worktree drops the record of a folder that is gone at once, keeps its branch and deletes
 any scratch folder. The cleanup sweep drops such a record by itself only once the worktree has
 been idle for 24 hours since its record last changed (72 hours for one you named), and it keeps
@@ -1082,7 +1096,10 @@ the scratch folder. On a project whose folder
 is gone, use <strong>Remove from list…</strong> on its <strong>Settings</strong> tab. <strong>Remove worktree…</strong> deletes the worktree&#x27;s
 folder, including ignored files such as build output, and keeps the branch and its commits; it
 refuses when files are changed or new, when a chat runs there, or while a closing chat or another
-program has the folder open.</p>
+program has the folder open. It also keeps the worktree when files are hidden from Git with
+assume-unchanged or skip-worktree, when a merge or rebase is in progress, when it has per-worktree
+refs, when commits exist only on a detached HEAD, or when a folder from an earlier removal is
+still beside it.</p>
 <h4 id="in-a-chat-and-on-kanban">In a chat and on Kanban</h4>
 <p>In a Claude Code or Codex chat, <strong>Work</strong> shows only the ready worktree linked to the chat
 or the main checkout you started it in. A draft opened in an existing checkout shows it
@@ -1213,7 +1230,9 @@ GitHub stays, changes or not (&quot;Its pull request is still open.&quot;), unle
 proven merged.</div></li>
 <li><strong class="label-term">Archived for 30 days, its branch kept</strong><div class="label-body">any other worktree: one with uncommitted changes, or
 a clean one whose work is not proven merged (&quot;Its commits aren&#x27;t proven merged; its branch
-stays.&quot;), pushed or not. The sweep never deletes the branch of an archived worktree.</div></li>
+stays.&quot;), pushed or not. The sweep never deletes the branch of an archived worktree.
+If another copy of VIKI Agent made the archive using a separate data folder, this copy
+keeps it for 90 days.</div></li>
 <li><strong class="label-term">The worktree&#x27;s branch</strong><div class="label-body">deleted with a proven-merged worktree even when a remote has a branch
 of that name, since the merge is on the base branch. It is never deleted while another worktree
 has it checked out, and VIKI Agent never deletes a branch on a remote.</div></li>
@@ -1296,49 +1315,49 @@ keeps the scratch folder and <strong>Remove from list</strong> deletes it.</p>
 worktrees, and finish one, by running <code>viki-agent</code>
 (<a href="security.html#the-viki-agent-command-in-chats">The viki-agent command in chats</a>). Each trusted
 project has a short name (its slug, from the folder&#x27;s name), and <code>viki-agent project list</code> shows them.</p>
-<ul class="label-list">
-<li><strong class="label-term">Where they go</strong><div class="label-body">
-<p>the work home, one folder per project. Its default is a <code>viki-work</code> folder
+<ul>
+<li>
+<p><strong>Where they go:</strong> the work home, one folder per project. Its default is a <code>viki-work</code> folder
 in your home folder. <strong>Settings › General › Work home</strong> (<code>code.work_home</code>) names another
 absolute path; leave it empty for the default. A chat&#x27;s change to this setting waits for your
 Apply, like any setting that is not about how the window looks.</p>
-</div></li>
-<li><strong class="label-term">What the folder must be</strong><div class="label-body">
-<p>not a project or inside one, not inside a Git repository, not
+</li>
+<li>
+<p><strong>What the folder must be:</strong> not a project or inside one, not inside a Git repository, not
 VIKI Agent&#x27;s data folder or the folder of Bot copies beside it, nor inside or around either, and
 with no link in its path. An existing folder must already be private to you, else VIKI Agent
 refuses to use it; a missing one is created private. If it can&#x27;t be used, the command says so
 and points you to <strong>Settings › General</strong>.</p>
-</div></li>
-<li><strong class="label-term">What a chat gets</strong><div class="label-body">
-<p><code>&lt;work home&gt;/&lt;project&gt;/&lt;name&gt;</code>, a worktree on its own branch (default
+</li>
+<li>
+<p><strong>What a chat gets:</strong> <code>&lt;work home&gt;/&lt;project&gt;/&lt;name&gt;</code>, a worktree on its own branch (default
 <code>viki/&lt;name&gt;</code>, from the folder&#x27;s last commit unless <code>--from</code> names a branch, tag or full commit
 id), and an empty private scratch folder <code>&lt;work home&gt;/&lt;project&gt;/.scratch/&lt;name&gt;</code>. The command
 replies with the worktree&#x27;s path, scratch folder, branch and base commit. The name is 1 to 64
 letters, digits, <code>.</code>, <code>_</code> or <code>-</code> and unique within the project, even after the worktree is
 removed. A purpose is a line of text up to 200 characters.</p>
-</div></li>
-<li><strong class="label-term">Where the window shows it</strong><div class="label-body">
-<p>a vault chat counts as working in the newest worktree it made
+</li>
+<li>
+<p><strong>Where the window shows it:</strong> a vault chat counts as working in the newest worktree it made
 that is not removed or being removed. <strong>Work</strong> shows it when ready. <strong>Overview</strong> keeps the
 vault counts and changes. The <strong>Files</strong> tab&#x27;s <strong>This chat</strong> and <strong>Project</strong> views show the
 worktree&#x27;s project, and the chat&#x27;s header shows the worktree&#x27;s chip. The worktree counts
 the chat as its own in Projects and in <strong>Work</strong>. The chat keeps running in its own folder.</p>
-</div></li>
-<li><strong class="label-term">Hooks are off</strong><div class="label-body">
-<p>a worktree a chat makes is added with the repository&#x27;s hooks switched off,
+</li>
+<li>
+<p><strong>Hooks are off:</strong> a worktree a chat makes is added with the repository&#x27;s hooks switched off,
 as for a Bot&#x27;s copy.</p>
-</div></li>
-<li><strong class="label-term">Local files</strong><div class="label-body">
-<p>a <code>.worktreeinclude</code> file at the main checkout&#x27;s root, in gitignore syntax,
+</li>
+<li>
+<p><strong>Local files:</strong> a <code>.worktreeinclude</code> file at the main checkout&#x27;s root, in gitignore syntax,
 names files to copy into a new or restored worktree made in the window or by a chat. Only
 files that are git-ignored in the main checkout and match a pattern are copied: regular files,
 never through a link, never over an existing file. It copies all or nothing, under 2,000 files,
 500 MiB in total and 50 MiB per file. A <code>**/</code> pattern does reach into a wholly ignored folder.
 The copy runs nothing. Bot copies and adopted worktrees get none.</p>
-</div></li>
-<li><strong class="label-term">Setup check</strong><div class="label-body">
-<p>add a saved check in the <strong>Checks</strong> tab with <strong>Run in every new worktree</strong>
+</li>
+<li>
+<p><strong>Setup check:</strong> add a saved check in the <strong>Checks</strong> tab with <strong>Run in every new worktree</strong>
 ticked. Each project has at most one; the box is set only when you add the check, so to
 change it, delete the check and add it again. VIKI Agent runs it on its own only in a worktree
 you make in the window. A <strong>Restore</strong>, in the window or by a chat, gets its <code>.worktreeinclude</code>
@@ -1348,16 +1367,16 @@ waits for your <strong>Apply</strong> too; the reason is that a chat made it, or
 check is a command you typed and runs the repository&#x27;s code with your account&#x27;s rights and no
 sandbox. The run is an ordinary run of that check: see its output and history in the
 <strong>Checks</strong> tab.</p>
-</div></li>
-<li><strong class="label-term">What the reply shows</strong><div class="label-body">
-<p>a chat&#x27;s <code>worktree new</code> and <code>worktree restore</code> replies show
+</li>
+<li>
+<p><strong>What the reply shows:</strong> a chat&#x27;s <code>worktree new</code> and <code>worktree restore</code> replies show
 <code>included</code> (copied, skipped, refused) and <code>setup</code>. <code>worktree list</code> shows each tree&#x27;s <code>setup</code>:
 <code>none</code>, <code>held</code>, <code>running</code>, <code>passed</code>, <code>failed</code>, <code>timed_out</code>, <code>cancelled</code> or <code>interrupted</code>.
 <code>not_started</code> appears only in the <code>worktree new</code> and restore replies, when the hold itself was
 refused.</p>
-</div></li>
-<li><strong class="label-term">Card link</strong><div class="label-body">
-<p><code>worktree new --card kanban/&lt;card&gt;.md</code> ties the new worktree to one Kanban card
+</li>
+<li>
+<p><strong>Card link:</strong> <code>worktree new --card kanban/&lt;card&gt;.md</code> ties the new worktree to one Kanban card
 of the vault that is active in this launch. The card must be a note directly in <code>kanban/</code>
 whose front matter VIKI Agent can read. If the card has <code>project/&lt;slug&gt;</code> tags, one of them must
 name the <code>--project</code>&#x27;s slug; a card without front matter or without such tags passes. Otherwise
@@ -1368,18 +1387,18 @@ now; run it again). Every worktree row in <code>worktree new</code>, <code>workt
 worktree list shows <code>card</code> as <code>{&quot;vault_id&quot;, &quot;ref&quot;}</code>, or <code>null</code> for a worktree with no card. The
 check writes nothing to the card, and the link is kept with an archived worktree and shown again
 after a restore. A worktree has at most one card.</p>
-</div></li>
-<li><strong class="label-term">Disk space</strong><div class="label-body">
-<p>a new worktree is refused when less than 5 GiB is free where it would go.</p>
-</div></li>
-<li><strong class="label-term">Limit</strong><div class="label-body">
-<p>chats together can hold at most 16 live worktrees, inside the 32 that VIKI Agent
+</li>
+<li>
+<p><strong>Disk space:</strong> a new worktree is refused when less than 5 GiB is free where it would go.</p>
+</li>
+<li>
+<p><strong>Limit:</strong> chats together can hold at most 16 live worktrees, inside the 32 that VIKI Agent
 keeps in all, so a new one is refused with <code>worktree_limit</code> until one is finished with
 <code>worktree done</code>. Restoring a chat&#x27;s archived worktree counts the same way. Worktrees made in
 the window and Bot copies keep the rest.</p>
-</div></li>
-<li><strong class="label-term">Commands</strong><div class="label-body">
-
+</li>
+<li>
+<p><strong>Commands:</strong></p>
 <pre><code class="language-text">viki-agent chat start --worktree &lt;id&gt; --message &lt;text&gt; | chat list
 viki-agent chat read &lt;id&gt; | chat send &lt;id&gt; --message &lt;text&gt; | chat stop &lt;id&gt;
 viki-agent project list | project show &lt;slug&gt;
@@ -1392,9 +1411,9 @@ viki-agent worktree update &lt;id&gt; [--from base|remote] | worktree abort &lt;
 </code></pre>
 <p>The last two lines are described under <a href="#changes-ahead-and-behind">Changes, ahead and
 behind</a>.</p>
-</div></li>
-<li><strong class="label-term">Finishing</strong><div class="label-body">
-<p><code>worktree done</code> removes the tree when its work is proven merged
+</li>
+<li>
+<p><strong>Finishing:</strong> <code>worktree done</code> removes the tree when its work is proven merged
 (<a href="#how-a-merge-is-proven">how</a>), otherwise archives it
 with its branch kept (30 days, restorable from the project&#x27;s <strong>Worktrees</strong> tab or <code>worktree restore</code>). It
 does not wait for the idle window and works with <strong>Clean up idle worktrees</strong> off. A pinned
@@ -1403,17 +1422,17 @@ refused (<code>pr_open</code>, status 409: &quot;Its pull request is still open.
 PR merges.&quot;). <code>done</code> runs at once only for
 a worktree the calling chat made. For any other chat&#x27;s or the window&#x27;s tree it waits for your
 Apply, which shows <strong>Finish worktree</strong>, and the command exits with code 3.</p>
-</div></li>
-<li><strong class="label-term">Pin</strong><div class="label-body">
-<p><code>worktree set --pin</code> keeps a tree out of the cleanup sweep until <code>--unpin</code>. <code>set</code> and
+</li>
+<li>
+<p><strong>Pin:</strong> <code>worktree set --pin</code> keeps a tree out of the cleanup sweep until <code>--unpin</code>. <code>set</code> and
 <code>restore</code> act at once.</p>
-</div></li>
-<li><strong class="label-term">Bot trees stay where they were</strong><div class="label-body">
-<p>the copies Bots work in still use VIKI Agent&#x27;s own private folder.
+</li>
+<li>
+<p><strong>Bot trees stay where they were:</strong> the copies Bots work in still use VIKI Agent&#x27;s own private folder.
 A worktree you make with <strong>New worktree</strong> in the window goes in the work home, like a chat&#x27;s.</p>
-</div></li>
-<li><strong class="label-term">Worker chats</strong><div class="label-body">
-<p>Open <strong>Settings › Chat › Worker chats</strong>. Under <strong>Worker agent</strong>, choose
+</li>
+<li>
+<p><strong>Worker chats:</strong> Open <strong>Settings › Chat › Worker chats</strong>. Under <strong>Worker agent</strong>, choose
 <strong>Claude Code</strong> (the default) or <strong>Codex</strong> for new workers. Existing workers keep their agent.
 Set <strong>Worker permissions</strong> to <strong>Ask</strong> or <strong>Auto</strong> to turn workers on. <strong>Off</strong> is the default.
 Ask an ordinary Claude Code chat to split the work. It can start up to 3 workers at once,
@@ -1425,30 +1444,17 @@ to you. <strong>Auto</strong> lets Codex review them. Workers don&#x27;t inherit
 <a href="security.html#worker-chats">Worker safeguards</a> differ by agent.</li>
 <li>Open <strong>Decision › Running chats</strong> to open or stop a worker. <strong>Stop all</strong> ends them all.</li>
 </ul>
-</div></li>
-<li><strong class="label-term">Upgrade</strong><div class="label-body">
-<p>the first start with this version moves the database to schema 49 and leaves a
-backup beside it, <code>app.sqlite3.v48-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses the
-upgraded database; going back means restoring the backup, which loses what changed since. It
-also drops every worker&#x27;s record, so after going back don&#x27;t reopen worker chats: they would
-start as ordinary chats, with a <code>viki-agent</code> key.</p>
-</div></li>
-<li><strong class="label-term">Upgrade, lesson scores</strong><div class="label-body">
-<p>the first start with this version moves the database to schema 50
-and leaves a backup beside it, <code>app.sqlite3.v49-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent
-refuses the upgraded database; going back means restoring the backup, which loses what changed
-since.</p>
-</div></li>
-<li><strong class="label-term">Upgrade, actions</strong><div class="label-body">
-<p>the first start with this version moves the database to schema 51 and
-leaves a backup beside it, <code>app.sqlite3.v50-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses the
-upgraded database; going back means restoring the backup, which loses what changed since.</p>
-</div></li>
-<li><strong class="label-term">Upgrade, saved actions</strong><div class="label-body">
-<p>the first start with this version moves the database to schema 55
-and leaves a backup beside it, <code>app.sqlite3.v54-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses
-the upgraded database; going back means restoring the backup, which loses what changed since.</p>
-</div></li>
+</li>
+<li>
+<p>An upgrade leaves one <a href="troubleshooting.html#read-only-recovery-window">backup</a> at the database
+version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
+actions and 55 added saved actions. An older VIKI Agent refuses a newer database. Restoring
+the backup loses changes made since the upgrade.</p>
+</li>
+<li>
+<p>Going back to a version before schema 49 also drops every worker&#x27;s record. Don&#x27;t reopen worker
+chats there. They would start as ordinary chats with a <code>viki-agent</code> key.</p>
+</li>
 </ul>
 <h3 id="bot-worktrees-in-the-worktrees-tab">Bot worktrees in the Worktrees tab</h3>
 <p>When VIKI archives a Bot worktree, it appears under <strong>Archived worktrees</strong>. After you select <strong>Restore</strong>, the restored

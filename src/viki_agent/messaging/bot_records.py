@@ -12,7 +12,7 @@ import stat
 import sys
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
@@ -220,6 +220,7 @@ class BotRecordWriter:
         expected_sha256: str | None,
         create_folders: bool = False,
         wait_s: float | None = None,
+        before_write: Callable[[], None] | None = None,
     ) -> PublicationOutcome:
         if not isinstance(ref, str):
             raise PublicationError("invalid_publication")
@@ -252,6 +253,8 @@ class BotRecordWriter:
                 ):
                     raise PublicationError("stale_revision")
                 with _held_folder(self._data, workspace_id, create=create_folders) as (parent, fd):
+                    if before_write is not None:
+                        before_write()
                     return _publish(parent / f"{record_id}.md", fd, content, expected_sha256)
 
         try:

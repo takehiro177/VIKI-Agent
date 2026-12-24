@@ -18,6 +18,7 @@ import viki_agent.code.code_update as code_update
 from tests.workspace_code.test_code_checkout import STAMP, Rig, _head, _rig
 from tests.workspace_code.test_code_git import _commit, _git, needs_git
 from tests.workspace_code.test_code_health import _add, _bare, _fails, _write
+from tests.workspace_code.test_code_integration import _add_file, _tree, protected_moved_into
 from viki_agent import winproc
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import HARDENING, _subcommand_at
@@ -975,6 +976,39 @@ async def test_a_worktree_that_is_not_ready_or_unknown_is_refused(tmp_path: Path
     assert await _refused(_update(rig, worktree_id, path)) == "worktree_not_ready"
     unknown = "00000000-0000-4000-8000-000000000099"
     assert await _refused(_update(rig, unknown, path)) == "unknown_worktree"
+
+
+@needs_git
+@pytest.mark.parametrize("ref", ["Private/planted.md", "Private/new/deeper/planted.md"])
+async def test_an_update_into_a_protected_vault_moved_into_the_worktree_is_refused(
+    tmp_path: Path, ref: str
+) -> None:
+    rig = _rig(tmp_path)
+    worktree_id, path = _add(rig, "a")
+    mine = _own_commit(path)
+    _add_file(rig.folder, ref, "from the base\n")
+    vault = protected_moved_into(rig.workspaces, rig.short, path)
+    before = _tree(vault)
+
+    assert await _refused(_update(rig, worktree_id, path)) == "trust_required"
+    assert _tree(vault) == before
+    assert _head(path) == mine and operation(rig.git, path) is None
+
+
+@needs_git
+async def test_an_update_beside_a_protected_vault_in_the_worktree_still_merges(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    worktree_id, path = _add(rig, "a")
+    _own_commit(path)
+    _add_file(rig.folder, "docs/Private/n.md", "a folder of the same name elsewhere\n")
+    vault = protected_moved_into(rig.workspaces, rig.short, path)
+    before = _tree(vault)
+
+    assert (await _update(rig, worktree_id, path)).outcome == "merged"
+    assert (path / "docs" / "Private" / "n.md").is_file()
+    assert _tree(vault) == before
 
 
 # --- abort --------------------------------------------------------------------------------------

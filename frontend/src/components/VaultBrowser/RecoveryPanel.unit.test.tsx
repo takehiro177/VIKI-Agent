@@ -745,3 +745,70 @@ it.each(["success", "rejection"] as const)(
     expect(currentApi.apply).toHaveBeenCalledTimes(1);
   },
 );
+
+describe("RecoveryPanel when the list cannot be read", () => {
+  it("says so with a Retry button instead of claiming there is nothing to recover", async () => {
+    const recovery = vi
+      .fn()
+      .mockRejectedValueOnce(new VaultOpsError("unavailable"))
+      .mockResolvedValue(list([entry]));
+    mount(fakeApi({ recovery }));
+    expect(await screen.findByText("Couldn't read the recovery list.")).toBeTruthy();
+    expect(screen.queryByText("There are no deleted notes to restore.")).toBeNull();
+    expect(screen.queryByText("There are no unfinished operations.")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("notes/old.md")).toBeTruthy();
+    expect(screen.queryByText("Couldn't read the recovery list.")).toBeNull();
+    expect(recovery).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps saying so when the retry fails too", async () => {
+    const recovery = vi.fn().mockRejectedValue(new VaultOpsError("overloaded"));
+    mount(fakeApi({ recovery }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(recovery).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Couldn't read the recovery list.")).toBeTruthy();
+    expect(screen.queryByText("There are no unfinished operations.")).toBeNull();
+  });
+});
+
+describe("RecoveryPanel with an unreadable record", () => {
+  const unreadable: StuckOperation = {
+    operation_id: SID,
+    kind: "unreadable",
+    state: "unreadable",
+    paths: [],
+  };
+
+  it("labels it, shows no paths and discards it by id", async () => {
+    const recovery = vi
+      .fn()
+      .mockResolvedValueOnce(list([], [unreadable]))
+      .mockResolvedValue(list());
+    const api = fakeApi({ recovery });
+    mount(api);
+    expect(await screen.findByText("Unreadable record")).toBeTruthy();
+    expect(screen.getByText("—")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Discard record" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() => expect(api.forgetOperation).toHaveBeenCalledWith(SID));
+    await waitFor(() => expect(screen.queryByText("Unreadable record")).toBeNull());
+  });
+});
+
+describe("RecoveryPanel restore refusals", () => {
+  it("tells the owner to restore into a shorter folder when the path is too long", async () => {
+    const apply = vi.fn().mockRejectedValue(new VaultOpsError("path_too_long"));
+    mount(fakeApi({ apply }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    expect(
+      await screen.findByText(
+        "That location's path is too long for Windows. Restore it to a shorter folder.",
+      ),
+    ).toBeTruthy();
+  });
+});

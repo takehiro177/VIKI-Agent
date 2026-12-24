@@ -14,7 +14,9 @@ from tests.persistence.test_storage import (
     _after_step_48,
     _after_step_49,
     _after_steps_50_to_55,
+    _backup_versions,
     _downgrade_session_labels,
+    _upgrade_stopping_at,
 )
 from tests.persistence.test_storage_roots import _code, _id, _race, _root, _store
 from viki_agent import storage
@@ -74,10 +76,15 @@ def test_fresh_store_has_schema20_roots_and_byte_bound(tmp_path: Path) -> None:
                 connection.execute("UPDATE session_roots SET additional_roots=?", (raw,))
 
 
-def test_v19_migration_preserves_all_rows_and_a_validated_backup(tmp_path: Path) -> None:
+def test_v19_migration_preserves_all_rows_and_a_validated_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     database = _version_nineteen(tmp_path)
     with contextlib.closing(sqlite3.connect(database)) as connection:
         before = _rows(connection)
+    # Runs stopped at 20 and then 21 leave backups of the store as steps 19 and 20 made it.
+    _upgrade_stopping_at(tmp_path, monkeypatch, 20)
+    _upgrade_stopping_at(tmp_path, monkeypatch, 21)
     store = _store(tmp_path)
     session = store.get(_id(1))
     assert session is not None and session["model"] == "preserved-v19-model"
@@ -132,8 +139,8 @@ def test_v19_migration_preserves_all_rows_and_a_validated_backup(tmp_path: Path)
         store._validate(saved, (21,))
         assert saved.execute("PRAGMA user_version").fetchone() == (21,)
         assert _rows(saved) == before
-    # Each step from 19 through the current schema backs up its source version.
-    assert len(list(tmp_path.glob("*backup*"))) == storage.SCHEMA_VERSION - 19
+    # Each run backed up the version it started from, once.
+    assert _backup_versions(tmp_path) == [19, 20, 21]
     assert _code(lambda: _old_version_connection(store)) == "incompatible"
 
 

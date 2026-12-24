@@ -23,6 +23,8 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from tests.workspace_code.test_code_api import ORIGIN
+from tests.workspace_code.test_code_checkout import STAMP as CHECKOUT_STAMP
+from tests.workspace_code.test_code_checkout import _rig as _checkout_rig
 from tests.workspace_code.test_code_git import _git
 from tests.workspace_code.test_roots_api import (
     ALPHA,
@@ -34,8 +36,10 @@ from tests.workspace_code.test_roots_api import (
     _rig,
     needs_git,
 )
+from tests.workspace_code.test_session_roots import bot_copy
 from viki_agent import winproc
-from viki_agent.code.code_files import CodeError
+from viki_agent.code.code_files import CodeError, CodeFiles
+from viki_agent.code.code_git import CodeGit
 from viki_agent.code.issues import (
     BODY_CUT,
     GH_TIMEOUT_S,
@@ -345,8 +349,19 @@ def test_a_list_drops_every_item_whose_number_title_or_link_is_wrong(tmp_path: P
     ]
     setup = _setup(tmp_path, done=Done(stdout=json.dumps(items)))
     found = setup.reader.open_issues(setup.rig.workspace_id, None)
-    # GitHub matches an owner's and a repository's name in any letter case, its host not.
-    assert [issue.number for issue in found] == [7, 23]
+    # The host is matched exactly; the owner and name may differ (`gh` was asked with `--repo`,
+    # and a renamed or moved repository answers with its new name).
+    assert [issue.number for issue in found] == [7, 8, 9, 23]
+
+
+def test_a_renamed_or_moved_repository_keeps_its_issues(tmp_path: Path) -> None:
+    moved = "https://github.com/new-owner/new-name/issues"
+    setup = _setup(tmp_path, done=Done(stdout=json.dumps([_item(5, url=f"{moved}/5")])))
+    [issue] = setup.reader.open_issues(setup.rig.workspace_id, None)
+    assert (issue.number, issue.url) == (5, f"{moved}/5")
+    assert setup.run.calls[0]["argv"][4] == REPO  # asked about the remote's own name
+    setup.run.done = Done(stdout=json.dumps(_item(5, body="x", url=f"{moved}/5")))
+    assert setup.reader.issue(setup.rig.workspace_id, None, 5).url == f"{moved}/5"
 
 
 def test_a_list_keeps_at_most_fifty(tmp_path: Path) -> None:
@@ -358,7 +373,7 @@ def test_a_list_keeps_at_most_fifty(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "item",
     [
-        _item(12, body="x", url="https://github.com/octo/other/issues/12"),
+        _item(12, body="x", url="https://gist.github.com/octo/repo/issues/12"),
         _item(13, body="x", url=f"https://github.com/{REPO}/issues/13"),
         _item(12, body=None),
         _item(12, body=["x"]),
@@ -462,6 +477,175 @@ def test_an_untrusted_or_unknown_folder_runs_nothing(tmp_path: Path) -> None:
     _refuses("trust_required", reader.open_issues, rig.workspace_id, None)
     _refuses("unknown_workspace", reader.issue, ALPHA, None, 1)
     assert run.calls == []
+
+
+def _ready_worktree(setup: Setup, path: Path) -> None:
+    """A real `git worktree add` of the folder on `feature` and its `ready` row `ALPHA`."""
+    _git(setup.rig.root, "worktree", "add", "-q", "-b", "feature", str(path))
+    setup.rig.store.insert_worktree(
+        {
+            "worktree_id": ALPHA,
+            "workspace_id": setup.rig.workspace_id,
+            "path": str(path),
+            "branch": "feature",
+            "base_oid": _git(setup.rig.root, "rev-parse", "HEAD").strip(),
+            "state": "creating",
+            "created_at": "2026-11-20T00:00:00.000Z",
+            "updated_at": "2026-11-20T00:00:00.000Z",
+        },
+        limit=32,
+    )
+    setup.rig.store.update_worktree_state(ALPHA, "creating", "ready", "2026-11-20T00:00:00.000Z")
+
+
+def _admin(path: Path) -> Path:
+    """The Git directory Git itself names for the checkout at `path`."""
+    return Path(os.path.realpath(_git(path, "rev-parse", "--absolute-git-dir").strip()))
+
+
+def _git_keys(env: dict[str, str]) -> list[tuple[str, str]]:
+    """Every `GIT_DIR` and `GIT_WORK_TREE` key of `env`, in any letter case, with its value."""
+    return sorted(
+        (key.upper(), value)
+        for key, value in env.items()
+        if key.upper() in ("GIT_DIR", "GIT_WORK_TREE")
+    )
+
+
+class PointerSwap(FakeRun):
+    """`FakeRun` that first points the checkout's `.git` file at `planted`, a Git directory made
+    inside the checkout, as a Bot may do in its own copy after the app's checks and before `gh`
+    starts."""
+
+    def __init__(self, planted: Path, done: Done | None = None) -> None:
+        super().__init__(done)
+        self.planted = planted
+
+    def __call__(self, argv: list[str], *, cwd: Path, timeout: float, env: dict[str, str]) -> Done:
+        pointer = Path(cwd) / ".git"
+        pointer.unlink()  # Git hides it on Windows: replace it rather than write over it
+        pointer.write_text(f"gitdir: {self.planted.as_posix()}\n", encoding="utf-8")
+        return super().__call__(argv, cwd=cwd, timeout=timeout, env=env)
+
+
+def _planted(copy: Path) -> Path:
+    """A repository of its own inside `copy`: its Git directory."""
+    planted = copy / "planted"
+    planted.mkdir()
+    _git(planted, "init", "-q", "-b", "feature")
+    return planted / ".git"
+
+
+def _assert_pinned(call: dict[str, Any], admin: Path, root: Path) -> None:
+    keys = _git_keys(call["env"])
+    assert [key for key, _value in keys] == ["GIT_DIR", "GIT_WORK_TREE"]
+    found = {key: Path(os.path.realpath(value)) for key, value in keys}
+    assert found == {"GIT_DIR": admin, "GIT_WORK_TREE": Path(os.path.realpath(root))}
+    assert Path(os.path.realpath(call["cwd"])) == Path(os.path.realpath(root))
+
+
+def test_gh_in_a_worktree_reads_the_git_directory_the_app_verified(tmp_path: Path) -> None:
+    setup = _setup(tmp_path)
+    path = tmp_path / "worktree"
+    _ready_worktree(setup, path)
+    admin = _admin(path)
+    planted = _planted(path)
+    # Inherited keys of the same names, in another letter case, never reach `gh`.
+    environ = {**setup.environ, "git_dir": str(planted), "Git_Work_Tree": str(planted.parent)}
+    run = PointerSwap(planted)
+    reader = IssueReader(setup.rig.store, setup.rig.git, environ=environ, run=run)
+    reader.open_issues(setup.rig.workspace_id, ALPHA)
+    [call] = run.calls
+    _assert_pinned(call, admin, path)
+    assert admin != Path(os.path.realpath(planted))
+
+
+def test_gh_in_a_bot_copy_reads_the_git_directory_the_app_verified(tmp_path: Path) -> None:
+    rig = _checkout_rig(tmp_path)
+    rig.git = CodeGit(
+        rig.workspaces, CodeFiles(rig.workspaces), git_available=lambda: True,
+        bot_code_store=rig.store,
+    )  # fmt: skip
+    _git(rig.folder, "remote", "add", "origin", REMOTE)  # before the baseline: part of it
+    assert rig.store.insert_bot_code_baseline(
+        {
+            "workspace_id": rig.workspace_id,
+            "git_fingerprint": rig.git.settings_fingerprint(rig.folder),
+            "created_at": CHECKOUT_STAMP,
+        }
+    )
+    worktree_id, copy = rig.worktree()
+    bot_copy(rig.store, rig.workspace_id, worktree_id)
+    assert rig.git._guard is not None and rig.git._guard.bot_copy(copy)
+    admin = _admin(copy)
+    run = PointerSwap(_planted(copy))
+    environ = {"PATH": str(_gh(tmp_path).parent), "HOME": str(tmp_path / "home")}
+    IssueReader(rig.store, rig.git, environ=environ, run=run).open_issues(
+        rig.workspace_id, worktree_id
+    )
+    [call] = run.calls
+    _assert_pinned(call, admin, copy)
+
+
+def test_a_pointer_flipped_while_git_names_the_directory_never_reaches_gh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _checkout_rig(tmp_path)
+    rig.git = CodeGit(
+        rig.workspaces, CodeFiles(rig.workspaces), git_available=lambda: True,
+        bot_code_store=rig.store,
+    )  # fmt: skip
+    _git(rig.folder, "remote", "add", "origin", REMOTE)
+    assert rig.store.insert_bot_code_baseline(
+        {
+            "workspace_id": rig.workspace_id,
+            "git_fingerprint": rig.git.settings_fingerprint(rig.folder),
+            "created_at": CHECKOUT_STAMP,
+        }
+    )
+    worktree_id, copy = rig.worktree()
+    bot_copy(rig.store, rig.workspace_id, worktree_id)
+    planted = _planted(copy)
+    pointer = copy / ".git"
+    real = pointer.read_text(encoding="utf-8")
+    real_git = winproc.git
+
+    def put(text: str) -> None:
+        pointer.unlink()
+        pointer.write_text(text, encoding="utf-8")
+
+    def racing_git(root: Path, *args: str, **kwargs: Any) -> str:
+        if "--absolute-git-dir" in args and Path(root) == copy:
+            put(f"gitdir: {planted.as_posix()}\n")  # the flip lands as Git starts
+            try:
+                return real_git(root, *args, **kwargs)
+            finally:
+                put(real)  # and is undone before the next command's pointer recheck
+        return real_git(root, *args, **kwargs)
+
+    monkeypatch.setattr(winproc, "git", racing_git)
+    run = FakeRun()
+    environ = {"PATH": str(_gh(tmp_path).parent), "HOME": str(tmp_path / "home")}
+    reader = IssueReader(rig.store, rig.git, environ=environ, run=run)
+    with pytest.raises(CodeError) as caught:
+        reader.open_issues(rig.workspace_id, worktree_id)
+    assert caught.value.code == "git_settings_changed"
+    assert run.calls == []
+
+
+def test_gh_in_the_folder_itself_reads_its_own_git_directory(tmp_path: Path) -> None:
+    setup = _setup(tmp_path)
+    setup.reader.open_issues(setup.rig.workspace_id, None)
+    [call] = setup.run.calls
+    _assert_pinned(call, _admin(setup.rig.root), setup.rig.root)
+
+
+def test_a_view_runs_gh_on_the_folders_own_git_directory_too(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, done=Done(stdout=json.dumps(_item(7, body="text", state="OPEN"))))
+    setup.reader.issue(setup.rig.workspace_id, None, 7)
+    [call] = setup.run.calls
+    assert call["argv"][1:3] == ["issue", "view"]
+    _assert_pinned(call, _admin(setup.rig.root), setup.rig.root)
 
 
 def test_a_worktree_runs_gh_in_its_own_folder(tmp_path: Path) -> None:

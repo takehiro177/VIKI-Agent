@@ -54,7 +54,7 @@ import {
 } from "../Workbench/PullRequest";
 import { Review } from "../Workbench/Review";
 import { StageMark } from "./StageMark";
-import { baseBranch, useHealth, WorktreeFacts, whyText } from "./WorktreeFacts";
+import { baseBranch, keptWords, useHealth, WorktreeFacts, whyText } from "./WorktreeFacts";
 import "./WorktreePage.css";
 
 /** The server's refusal code for a keep reason, back to the reason the cleanup list words. */
@@ -68,7 +68,7 @@ function doneRefusalText(error: unknown): string {
   const code = error instanceof RootsApiError ? error.code : "";
   const reason = KEEP_REASON[code] ?? code;
   if (reason !== "" && Object.hasOwn(en, `worktrees.reason.${reason}`))
-    return keptReasonText({
+    return keptWords({
       worktree_id: "",
       action: "keep",
       reason: reason as DecisionJson["reason"],
@@ -181,6 +181,18 @@ const PR_KINDS: readonly PrimaryAction["kind"][] = [
 /** The pull request buttons a card's Bot copy keeps: Publish is the Kanban card's (Open card). */
 const CARD_PR_KINDS: readonly PrimaryAction["kind"][] = ["mark_ready", "merge"];
 
+/** Pull request refusals that share another code's words, as the table's `REFUSALS` does. A write
+ * GitHub may already have taken (`gh_invalid_output`, `merge_unconfirmed`) says so. */
+const PR_ALIASES: Readonly<Record<string, string>> = {
+  root_unavailable: "folder_changed",
+  unknown_workspace: "folder_changed",
+  vault_locked: "folder_changed",
+  git_failed: "git",
+  git_unavailable: "git",
+  gh_invalid_output: "may_have_finished",
+  merge_unconfirmed: "may_have_finished",
+};
+
 /** The words for a refused or failed pull request write: the catalog's row for its code, else the
  * generic line. */
 function prRefusalText(error: unknown): string {
@@ -190,7 +202,12 @@ function prRefusalText(error: unknown): string {
   // No answer from the server (a network error or the client's timeout) or one that could not be
   // read: the write may have reached GitHub.
   if (code === "" || code === "unavailable") return t("projects.refusal.may_have_finished");
-  const key = `projects.refusal.${code}`;
+  // Changed Git settings have a way out of their own, in the Worktrees tab.
+  if (code === "git_settings_changed") return t("worktrees.refusal.git_settings_changed");
+  // Card-line codes: the card line words them as `kanban.refusal.*`, so these live under `projects.pr.*`.
+  if (code === "not_repository") return t("projects.pr.not_repository");
+  if (code === "unsupported_branch") return t("projects.pr.unsupported_branch");
+  const key = `projects.refusal.${Object.hasOwn(PR_ALIASES, code) ? PR_ALIASES[code] : code}`;
   if (code !== "" && code !== "other" && Object.hasOwn(en, key)) return t(key as keyof typeof en);
   return t("projects.refusal.generic");
 }
@@ -317,6 +334,16 @@ export function WorktreePage({
   const [moreOpen, setMoreOpen] = useState(false);
   const [busy, setBusy] = useState<"done" | "git" | "pr" | null>(null);
   const [confirm, setConfirm] = useState<PrConfirm | null>(null);
+  /** Clean up's card is open: nothing is deleted until it is confirmed. */
+  const [cleaning, setCleaning] = useState(false);
+  // A write that ends after the page is gone must not move the user back to a page they left.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   // Send to chat with several chats asks which one; the draft waits here, unsent.
   const [choosing, setChoosing] = useState<{
     chats: readonly { session_id: string; title: string }[];
@@ -390,6 +417,7 @@ export function WorktreePage({
   useEffect(() => {
     if (running) {
       setConfirm(null);
+      setCleaning(false);
       setChoosing(null);
     }
   }, [running]);
@@ -508,8 +536,11 @@ export function WorktreePage({
       const sentence = await finishCard(merged.number);
       if (cleanup?.action === "remove") {
         // This page is gone once the app handles it: the sentence goes to where the owner stays.
-        if (sentence === "") onFinished?.(cleanup);
-        else onFinished?.(cleanup, sentence);
+        // A user who already left for another page stays where they are.
+        if (mounted.current) {
+          if (sentence === "") onFinished?.(cleanup);
+          else onFinished?.(cleanup, sentence);
+        }
         return {
           text: `${tf("projects.pr.merged_cleaned", { number: merged.number })}${sentence === "" ? "" : ` ${sentence}`}`,
           refusal: false,
@@ -667,7 +698,7 @@ export function WorktreePage({
     try {
       const decision = await api.done(row.worktreeId);
       if (decision.action === "keep") {
-        setOutcome({ text: keptReasonText(decision), refusal: true });
+        setOutcome({ text: keptWords(decision), refusal: true });
       } else {
         setOutcome({
           text: t(
@@ -675,7 +706,7 @@ export function WorktreePage({
           ),
           refusal: false,
         });
-        onFinished?.(decision);
+        if (mounted.current) onFinished?.(decision);
       }
     } catch (error) {
       setOutcome({ text: doneRefusalText(error), refusal: true });
@@ -691,9 +722,12 @@ export function WorktreePage({
       case "retry":
         onRetry?.();
         break;
+      // A folder that is gone has nothing to delete; Clean up asks first.
       case "remove_from_list":
-      case "clean_up":
         void finish();
+        break;
+      case "clean_up":
+        setCleaning(true);
         break;
       case "answer_in_chat":
         onOpenChat(facts.chats.waitingId);
@@ -861,6 +895,20 @@ export function WorktreePage({
             void (confirm.kind === "merge" ? mergePr(confirm) : createDraft(confirm))
           }
           onCancel={() => setConfirm(null)}
+        />
+      ) : null}
+      {cleaning ? (
+        <ConfirmDialog
+          label={tf("projects.cleanup.title", { name: row.name })}
+          body={tf("projects.cleanup.body", { branch: row.branch })}
+          confirmLabel={t("projects.cleanup.confirm")}
+          destructive
+          irreversible
+          onConfirm={() => {
+            setCleaning(false);
+            void finish();
+          }}
+          onCancel={() => setCleaning(false)}
         />
       ) : null}
       {aborting ? (

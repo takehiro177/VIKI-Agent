@@ -374,7 +374,7 @@ STATUS = {
         "create_refused ready_refused merge_refused gh_missing gh_signed_out not_github "
         "trust_required workspace_changed worktree_not_ready worktree_moved",
         429: "overloaded",
-        503: "gh_timeout gh_failed",
+        503: "gh_timeout gh_failed merge_unconfirmed",
     }.items()
     for code in codes.split()
 }
@@ -388,6 +388,9 @@ MESSAGES = {
     "ready_refused": _REFUSED,
     "merge_refused": _REFUSED,
     "gh_timeout": "GitHub didn't answer in time. Refresh to see whether it went through.",
+    "merge_unconfirmed": (
+        "The merge was sent, but VIKI couldn't read the result. Refresh to see whether it finished."
+    ),
 }
 
 

@@ -58,6 +58,41 @@ function refRepeatsTitle(noteRef: string, title: string): boolean {
   return parts.length === 2 && file.toLowerCase() === title.toLowerCase();
 }
 
+function linkLabels(text: string): string {
+  const link = /\[([^[\]\n]*)\]\(/g;
+  let result = "";
+  let start = 0;
+  for (let match = link.exec(text); match; match = link.exec(text)) {
+    let depth = 1;
+    for (let i = link.lastIndex; i < text.length; i++) {
+      if (text[i] === "\\") i++;
+      else if (text[i] === "(") depth++;
+      else if (text[i] === ")" && --depth === 0) {
+        result += text.slice(start, match.index) + match[1];
+        start = i + 1;
+        link.lastIndex = start;
+        break;
+      }
+    }
+    if (depth > 0) break;
+  }
+  return result + text.slice(start);
+}
+
+/** A summary as plain text: `[[Note|alias]]` reads "alias", `[[Note]]` reads "Note", links read as
+ * their text and the inline marks `**`, `*`, `_` and backticks are dropped. */
+export function plainSummary(text: string): string {
+  return linkLabels(text)
+    .replace(
+      /\[\[([^[\]|#\n]+)(?:#[^[\]|\n]*)?(?:\|([^[\]]+))?\]\]/g,
+      (_m, name: string, alias?: string) => (alias ?? name).trim(),
+    )
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/\*(?!\s)([^*\n]+)(?<!\s)\*/g, "$1")
+    .replace(/(^|[^\w])_([^_\n]+)_(?![\w])/g, "$1$2")
+    .replace(/`+([^`]*)`+/g, "$1");
+}
+
 function genericLabel(value: string): boolean {
   return /^(?:skill|readme|index)(?:\.(?:md|markdown))?$/i.test(value);
 }
@@ -173,7 +208,9 @@ export function NoteCard({
       >
         {title}
       </button>
-      {metadata?.summary ? <p className="note-card-summary">{metadata.summary}</p> : null}
+      {metadata?.summary ? (
+        <p className="note-card-summary">{plainSummary(metadata.summary)}</p>
+      ) : null}
       <div className="note-card-facts">
         {metadata?.status || metadata?.confidence ? (
           <p className="note-card-meta">

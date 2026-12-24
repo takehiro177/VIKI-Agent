@@ -1,10 +1,15 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { CheckOutputJson, CheckRunJson, ChecksApi } from "../../clients/code/checksApi";
+import {
+  type CheckOutputJson,
+  type CheckRunJson,
+  type ChecksApi,
+  ChecksApiError,
+} from "../../clients/code/checksApi";
 import { runLine } from "../../clients/code/checkWords";
 import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
-import { CheckOutput, cleanOutput, nextShown, POLL_MS } from "./CheckOutput";
+import { backoffMs, CheckOutput, cleanOutput, nextShown, POLL_MS } from "./CheckOutput";
 
 const RUN = "00000000-0000-4000-8000-0000000000b1";
 const OTHER = "00000000-0000-4000-8000-0000000000b2";
@@ -201,14 +206,63 @@ test("past the cap the oldest lines go and the note shows", async () => {
   expect(screen.getByText("Earlier output was dropped.")).toBeTruthy();
 });
 
-test("a failure stops polling and says so", async () => {
-  const { api, output } = stub(answer({ next: 1, text: "a" }), new Error("down"));
+test("an unknown run stops polling and says so", async () => {
+  const { api, output } = stub(answer({ next: 1, text: "a" }), new ChecksApiError("unknown_run"));
   const { onSettled } = await show(api);
   await tick();
   expect(screen.getByRole("status").textContent).toBe("The output could not be loaded.");
   await tick(POLL_MS * 10);
   expect(output).toHaveBeenCalledTimes(2);
   expect(onSettled).not.toHaveBeenCalled();
+});
+
+test("a failure after a recovery waits 1 s again, not longer", async () => {
+  const { api, output } = stub(
+    answer({ next: 1, text: "a" }),
+    new Error("network"),
+    new Error("network"),
+    answer({ start: 1, next: 2, text: "b" }),
+    new Error("network"),
+    answer({ start: 2, next: 3, text: "c" }),
+  );
+  await show(api);
+  await tick(); // read 2 fails; wait 1 s
+  await tick(1000); // read 3 fails; wait 2 s
+  await tick(2000); // read 4 works
+  expect(output).toHaveBeenCalledTimes(4);
+  await tick(); // read 5 fails; the wait starts again at 1 s
+  expect(output).toHaveBeenCalledTimes(5);
+  await tick(1000);
+  expect(output).toHaveBeenCalledTimes(6);
+  expect(pre()?.textContent).toBe("abc");
+});
+
+test("a transient failure keeps polling, backs off and says it is retrying", async () => {
+  const { api, output } = stub(
+    answer({ next: 1, text: "a" }),
+    new ChecksApiError("overloaded"),
+    new Error("network"),
+    answer({ start: 1, next: 2, text: "b" }),
+  );
+  await show(api);
+  await tick(); // the second read fails
+  expect(screen.getByRole("status").textContent).toBe("Lost contact with the output. Retrying…");
+  await tick(999);
+  expect(output).toHaveBeenCalledTimes(2);
+  await tick(1); // 1 s later: the third read fails
+  expect(output).toHaveBeenCalledTimes(3);
+  await tick(1999);
+  expect(output).toHaveBeenCalledTimes(3);
+  await tick(1); // 2 s later: it works again
+  expect(output).toHaveBeenCalledTimes(4);
+  expect(pre()?.textContent).toBe("ab");
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
+test("the wait between retries grows to 15 seconds and no further", () => {
+  expect([1, 2, 3, 4, 5, 6, 20].map(backoffMs)).toEqual([
+    1000, 2000, 4000, 8000, 15000, 15000, 15000,
+  ]);
 });
 
 test("unmount aborts the call and clears the timer", async () => {

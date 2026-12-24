@@ -89,6 +89,8 @@ export const catalog = defineCatalog({
     "projects.why.idle": "Nothing is running here.",
     "projects.why.ready_to_merge": "Checks passed and the pull request is ready to merge.",
     "projects.why.in_review": "The pull request is open and waiting on checks or review.",
+    "projects.why.in_review_review": "Checks passed; waiting on review.",
+    "projects.why.in_review_checks": "Waiting on checks.",
     "projects.why.gh_missing": "Install the GitHub CLI (gh) to open pull requests from here.",
     "projects.why.gh_signed_out":
       "The GitHub CLI (gh) isn't signed in. Run gh auth login in a terminal, or open the pull request on GitHub.",
@@ -153,8 +155,14 @@ export const catalog = defineCatalog({
     "projects.more.update_from_base": "Update from base",
     "projects.more.abort_merge": "Abort merge…",
 
-    "projects.done.removed": "The worktree is removed.",
-    "projects.done.archived": "Its work is archived and its branch is kept.",
+    // Clean up asks first: the card names what goes, ignored files included.
+    "projects.cleanup.title": "Clean up {name}?",
+    "projects.cleanup.body":
+      "This deletes the worktree's folder, including git-ignored files such as .env and build output. When its work is proven merged, its local branch {branch} is deleted too; otherwise its work is archived and the branch stays.",
+    "projects.cleanup.confirm": "Clean up",
+    "projects.done.removed": "The worktree and its ignored files are removed.",
+    "projects.done.archived":
+      "Its work is archived and its branch is kept. Ignored files were deleted.",
     "projects.done.working": "Cleaning up…",
     "projects.done.failed": "The worktree could not be cleaned up. Try again.",
 
@@ -252,6 +260,13 @@ export const catalog = defineCatalog({
       "Not removed: {count} changed or new files. Commit or discard them first.",
     "projects.remove.git_refused":
       "Git did not remove the worktree. Check its folder, then try again.",
+    "projects.remove.git_refused_path":
+      "Git did not remove the worktree. Check its folder, then try again. If another folder stands at the worktree's path, delete that folder, then remove again.",
+    "projects.remove.kept": "Kept the worktree. {reason}",
+    "projects.remove.protected_inside":
+      "Kept the worktree: a protected folder, such as a vault, is inside it. Move that folder out of the worktree, then try again.",
+    "projects.remove.trash_left":
+      "Kept the worktree. A folder from an earlier removal is still beside it (.trash-…), and it may hold files that exist nowhere else. Move out anything you need, delete the folder, then remove again.",
 
     "projects.new.title": "New worktree",
     "projects.new.project": "Project",
@@ -262,6 +277,11 @@ export const catalog = defineCatalog({
     "projects.new.start_branch": "Branch",
     "projects.new.purpose": "Purpose",
     "projects.new.first_message": "First message (not sent)",
+    "projects.new.name_rule":
+      "Use lowercase letters, digits, dots, dashes and underscores, up to 64 characters.",
+    "projects.new.name_use": "Use {name}",
+    "projects.new.project_removed": "This project was removed. Choose another one.",
+    "projects.new.choose_project": "Choose a project",
     "projects.new.cancel": "Cancel",
     "projects.new.create": "Create worktree",
     "projects.new.creating": "Creating worktree…",
@@ -328,6 +348,10 @@ export const catalog = defineCatalog({
     // Refusal codes of the worktree and session-root routes that no other row words.
     "projects.refusal.generic": "That did not work. Try again.",
     "projects.refusal.git": "Git could not do this. Try again later.",
+    "projects.pr.unsupported_branch":
+      "VIKI Agent can't use this branch name. Rename the branch with Git, then try again.",
+    "projects.pr.not_repository":
+      "This folder is not the top folder of a Git repository. Add the repository's top folder as a project, then try again.",
     "projects.refusal.folder_changed": "This folder changed. Reopen the project and try again.",
     "projects.refusal.not_ready": "This worktree is not ready.",
     "projects.refusal.top_folder": "Worktrees need the repository's top folder.",
@@ -377,6 +401,12 @@ export const catalog = defineCatalog({
       "GitHub may have finished it. Refresh to see whether it went through.",
     "projects.refusal.may_have_finished":
       "GitHub may have finished it. Refresh to see whether it went through.",
+    "projects.refusal.merge_unconfirmed":
+      "GitHub may have finished it. Refresh to see whether it went through.",
+    "projects.refusal.adopt_changed":
+      "The worktree changed since you chose it. Look at it again, then adopt it.",
+    // A draft chat's project changed after the pick (the picker's own option reads the same).
+    "projects.draft.changed": "Project changed — choose again",
     "projects.refusal.branch_changed":
       "This worktree is on another branch now. Review it again before you publish.",
     "projects.refusal.unknown_worktree": "That worktree is no longer in the list.",

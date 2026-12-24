@@ -29,7 +29,7 @@ from tests.workspace_code.test_worktree_ready import (
 )
 from tests.workspace_code.test_worktree_sweep import _age
 from viki_agent import winproc
-from viki_agent.code import worktree_reclaim
+from viki_agent.code import worktree_probe, worktree_reclaim, worktrees
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit
 from viki_agent.code.worktree_reclaim import (
@@ -568,8 +568,9 @@ def test_the_folder_is_moved_out_of_the_tree_to_its_trash_before_it_is_deleted(
     monkeypatch.setattr(shutil, "rmtree", halfway)
 
     # Gone from the tree; what the failed delete left waits in the trash for the sweep's purge.
-    assert delete_folder(tree, "build/", _trash(tree))
-    assert deleted == [_trash(tree)]
+    # Changed on purpose in 0.3.0: with bytes still in the trash the answer is False.
+    assert not delete_folder(tree, "build/", _trash(tree))
+    assert deleted == [Path(worktree_probe._long(_trash(tree)))]  # deleted through long paths
     assert not os.path.lexists(tree / "build")
     assert (_trash(tree) / "two.bin").is_file() and not (_trash(tree) / "one.bin").exists()
     assert os.lstat(tree).st_mtime_ns == before[tree]
@@ -1045,6 +1046,9 @@ async def test_preview_and_confirm_through_the_real_guard(tmp_path: Path) -> Non
 async def test_what_a_failed_delete_leaves_is_purged_with_the_sweeps_trash(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Changed on purpose in 0.3.0: a folder moved out of the tree whose trash could not be
+    deleted is no longer reported deleted (its bytes are still on disk); it counts as left, and
+    the sweep's purge deletes it later."""
     home = _home(tmp_path)
     rig = home.rig
     worktree = await home.make("clean")
@@ -1056,15 +1060,56 @@ async def test_what_a_failed_delete_leaves_is_purged_with_the_sweeps_trash(
     _write(tree, "node_modules/pkg/index.js", b"x" * 64)
     _age(tree, OLD)
     rig.store.update_worktree_state(worktree.worktree_id, "ready", "ready", STAMP)
-    monkeypatch.setattr(worktree_reclaim, "_delete_trash", lambda _trash: None)  # it fails
+    monkeypatch.setattr(worktree_reclaim, "_delete_trash", lambda _trash: False)  # it fails
     reclaimer = Reclaimer(rig.service, rig.git)
 
     preview = await reclaimer.preview()
     reply = await reclaimer.reclaim(preview["token"])
 
-    assert reply["worktrees"][0]["outcome"] == "reclaimed"
+    assert reply["worktrees"] == [
+        {
+            "worktree_id": worktree.worktree_id,
+            "outcome": "partial",
+            "bytes": 0,
+            "deleted": 0,
+            "left": 1,
+        }
+    ]
     assert not (tree / "node_modules").exists()
     trash = tree.parent / f".trash-{worktree.worktree_id}"  # the name the service purges
     assert (trash / "pkg" / "index.js").is_file()
     await asyncio.to_thread(rig.service._purge_trash)  # pyright: ignore[reportPrivateUsage]
     assert not os.path.lexists(trash) and tree.is_dir()
+
+
+@needs_git
+@pytest.mark.skipif(sys.platform != "win32", reason="MAX_PATH is Windows only")
+async def test_a_deep_node_modules_is_deleted_and_the_tree_stays_removable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With long paths off (Windows' default), a folder past MAX_PATH is still deleted from its
+    trash, so the trash name is free for a later removal."""
+    home = _home(tmp_path)
+    worktree = await home.make()
+    tree = Path(worktree.path)
+    deep = tree / "node_modules"
+    while len(str(deep)) < 300:
+        deep = deep / ("pkg" + "n" * 30)
+    os.makedirs("\\\\?\\" + str(deep))
+    with open("\\\\?\\" + str(deep / "index.js"), "w", encoding="utf-8") as handle:
+        handle.write("module.exports = 1\n")
+    trash = tree.parent / f".trash-{worktree.worktree_id}"
+    monkeypatch.setattr(worktrees, "_pause", lambda _s: None)
+
+    answered = delete_folder(tree, "node_modules/", trash)
+    left = os.path.lexists(trash)
+    workspace = home.rig.workspaces.get(home.rig.workspace_id, kind="code")
+    try:
+        removal = await home.rig.service.remove(
+            worktree.worktree_id, workspace.policy_revision, workspace.root.physical_id
+        )
+        outcome = removal.outcome
+    except WorktreeError as exc:
+        outcome = exc.code
+
+    assert (answered, left, outcome) == (True, False, "removed")

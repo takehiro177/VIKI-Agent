@@ -220,6 +220,60 @@ def test_each_fixed_location_is_refused_under_its_category(
 
 
 @posix_only
+def test_a_symlinked_agent_home_and_data_folder_are_found_by_their_targets(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    real = tmp_path / "dotfiles" / "claude"
+    real.mkdir(parents=True)
+    (home / ".claude").symlink_to(real, target_is_directory=True)
+    service = service_at(tmp_path)
+    for raw in (str(real), str(real.parent)):
+        with pytest.raises(WorkspaceError) as refused:
+            service.canonicalise(raw)
+        assert refused.value.code == "denied_location", raw
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    workspace, _ = service.register_existing(COMMAND, str(vault))
+    alias = tmp_path / "alias"
+    alias.symlink_to(vault, target_is_directory=True)
+    held = service.contains_data_dir(alias / "app-data")
+    assert held is not None and held.workspace_id == workspace.workspace_id
+
+
+@posix_only
+def test_a_folder_made_again_at_a_protected_path_needs_the_owners_confirmation(
+    tmp_path: Path,
+) -> None:
+    # The file system cannot say where a moved folder is now, so a protected vault's place is
+    # taken only when the owner confirms that it was deleted.
+    root = tmp_path / "Notes"
+    root.mkdir()
+    service = service_at(tmp_path)
+    first, _ = service.register_existing(COMMAND, str(root), bind_protected=True)
+    stored = first.root.display
+    # Hold the old directory open so the filesystem cannot reuse its inode at mkdir.
+    old = os.open(root, os.O_RDONLY)
+    try:
+        root.rmdir()
+        root.mkdir()
+    finally:
+        os.close(old)
+    assert service.canonicalise(str(root)).physical_id != first.root.physical_id
+    with pytest.raises(WorkspaceError) as refused:
+        service.register_existing(OTHER_COMMAND, str(root))
+    assert (refused.value.code, refused.value.extra) == (
+        "protected_recreated",
+        {"workspace_id": first.workspace_id, "name": "Notes", "path": stored},
+    )
+    assert "Notes" in refused.value.message
+    again, created = service.register_existing(OTHER_COMMAND, str(root), confirm_recreated=True)
+    assert (again.workspace_id, again.policy, created) == (first.workspace_id, "protected", False)
+    assert service.current_root(again) == again.root
+
+
+@posix_only
 def test_tmpdir_from_the_environment_is_denied(tmp_path: Path) -> None:
     assert sys.platform != "win32"
     (tmp_path / "vault").mkdir()

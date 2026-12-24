@@ -130,7 +130,7 @@ def test_a_bot_copy_branch_gets_the_named_tier_and_no_tier_of_its_own() -> None:
     assert not hasattr(worktree_rules, "BOT_BRANCH")
 
 
-def test_reasons_covers_every_decide_outcome_plus_the_act_only_four() -> None:
+def test_reasons_covers_every_decide_outcome_plus_the_act_only_five() -> None:
     expected = {
         "unknown",
         "pinned",
@@ -157,9 +157,10 @@ def test_reasons_covers_every_decide_outcome_plus_the_act_only_four() -> None:
         "changed",
         "in_use",
         "git_refused",
+        "protected_inside",
     }
     assert set(REASONS) == expected
-    assert len(REASONS) == len(expected) == 25  # no duplicates
+    assert len(REASONS) == len(expected) == 26  # no duplicates
     assert REASONS[:2] == ("unknown", "pinned")  # the client mirrors this order
     assert REASONS[14:17] == ("merged", "pr_open", "not_merged")
 

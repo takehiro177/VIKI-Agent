@@ -20,8 +20,10 @@ check failed or pending (`pr_changed`); GitHub pins
 the same commit, and the pull request is read again after `gh` exits 0: merged at that commit into
 that base, the worktree is cleaned up remove-only through `finish` with a `KnownMerge` (a cleanup
 that fails answers `merged` with none); merged into another base, it is `merged` with no
-cleanup; still open into that base (a merge queue), it is `queued`; anything else is
-`gh_failed`. Logs carry a code or `gh`'s exit code only, never its output or the title.
+cleanup; still open into that base (a merge queue), it is `queued`; a read after the merge that
+fails is `merge_unconfirmed` (the merge was sent; the result is unknown); anything else is
+`gh_failed`. Every `gh` run gets the worktree's Git directory as the target names it
+(`GhCli.output`). Logs carry a code or `gh`'s exit code only, never its output or the title.
 """
 
 from __future__ import annotations
@@ -191,11 +193,16 @@ class PullActions:
         head_oid: str,
         title: str,
         base: str,
+        *,
+        before_create: Callable[[], None] | None = None,
     ) -> Created:
         """`create` for a Kanban card's Bot copy, which `create` refuses (`bot_copy`), called
         only by `CardPublish.publish` once its pins hold and the branch is pushed. The title is
         the one the owner's confirm showed, sent as it is: one `_title` would change is
-        `invalid_body`, so the pull request's title is that one or there is none."""
+        `invalid_body`, so the pull request's title is that one or there is none.
+        `before_create`, when given, is called once in a worker thread inside the `gh` slot,
+        after the push and open pull request checks and right before `gh pr create`; a
+        `CodeError` it raises refuses with no `gh pr create`."""
         return await self._open_draft(
             worktree_id,
             policy_revision,
@@ -204,6 +211,7 @@ class PullActions:
             exact_title(title),
             base,
             card=True,
+            before_create=before_create,
         )
 
     async def refuse_open_pull(self, workspace_id: str, worktree_id: str, head_oid: str) -> None:
@@ -232,7 +240,7 @@ class PullActions:
         repo = "/".join(target.repo)
         args = ["pr", "list", "--repo", repo, "--head", target.branch, "--state", "all"]
         args += ["--limit", str(MAX_PULLS), "--json", LIST_FIELDS]
-        found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS)
+        found = self._gh.read(target.root, args, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
         if not isinstance(found, list):
             raise CodeError("gh_invalid_output")
         return bool(found)
@@ -268,6 +276,7 @@ class PullActions:
         base: str,
         *,
         card: bool,
+        before_create: Callable[[], None] | None = None,
     ) -> Created:
         _require_oid(head_oid)
         if not isinstance(base, str) or not valid_branch(base):
@@ -277,7 +286,14 @@ class PullActions:
         )
         with self._one_action(worktree_id):
             return await asyncio.to_thread(
-                self._create, workspace_id, worktree_id, branch, head_oid, text, base
+                self._create,
+                workspace_id,
+                worktree_id,
+                branch,
+                head_oid,
+                text,
+                base,
+                before_create,
             )
 
     async def ready(
@@ -387,7 +403,7 @@ class PullActions:
     def _run(self, target: GhTarget, args: list[str], refused: str) -> str:
         """`gh`'s output for one write; a non-zero exit but a sign-in is `refused`."""
         try:
-            return self._gh.output(target.root, args, MAX_OUTPUT_CHARS)
+            return self._gh.output(target.root, args, MAX_OUTPUT_CHARS, git_dir=target.git_dir)
         except CodeError as exc:
             if exc.code == "gh_invalid_output":  # exit 0 with more output than kept
                 return ""
@@ -404,6 +420,7 @@ class PullActions:
         head_oid: str,
         title: str,
         shown: str,
+        before_create: Callable[[], None] | None = None,
     ) -> Created:
         with self._gh.slot(wait=GH_TIMEOUT_S):
             target, status = self._target(workspace_id, worktree_id, branch, head_oid)
@@ -414,6 +431,8 @@ class PullActions:
             self._pushed(target)
             if _open_on_branch(status):
                 raise CodeError("pr_exists")
+            if before_create is not None:
+                before_create()
             repo = "/".join(target.repo)
             args = ["pr", "create", f"--repo={repo}", "--draft", f"--head={target.branch}"]
             args += [f"--base={base}", f"--title={title}", "--body="]
@@ -470,7 +489,8 @@ class PullActions:
     ) -> Pull:
         """The pull request as GitHub shows it after the merge: merged at `head_oid` (into any
         base: the caller compares it with `base`) or still open at `head_oid` into `base`, else
-        `gh_failed`."""
+        `gh_failed`. Once `gh pr merge` exited 0, a read that fails is `merge_unconfirmed`:
+        the merge was sent and its result is unknown."""
         with self._gh.slot(wait=GH_TIMEOUT_S):
             target, status = self._target(workspace_id, worktree_id, branch, head_oid)
             pull = status.pull
@@ -483,7 +503,11 @@ class PullActions:
             args = ["pr", "merge", str(number), f"--repo={repo}", "--squash"]
             args += [f"--match-head-commit={head_oid}"]
             self._run(target, args, "merge_refused")
-            after = self._reader.status_of(target).pull
+            try:
+                after = self._reader.status_of(target).pull
+            except CodeError as exc:
+                _LOGGER.warning("read after a merge failed: %s", exc.code)
+                raise CodeError("merge_unconfirmed") from None
         if after is None or after.number != number or after.head_ref_oid != head_oid:
             raise CodeError("gh_failed")
         if after.state not in ("MERGED", "OPEN"):

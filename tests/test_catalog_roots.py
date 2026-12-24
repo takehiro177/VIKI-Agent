@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,8 @@ from typing import Any
 import pytest
 
 from viki_agent import catalog as catalog_module
-from viki_agent.catalog import Catalog, project_dir
+from viki_agent import osfs
+from viki_agent.catalog import Catalog, _simple_hash, project_dir
 from viki_agent.conversations.conversation_search import ConversationSearch
 from viki_agent.events import ToolStarted
 
@@ -190,6 +192,28 @@ def test_a_recorded_session_answers_exists_and_its_transcript_path(home: Path) -
     assert catalog.root_for(RECORDED) == OTHER and catalog.root_for(ACTIVE) == VAULT
 
 
+def test_transcript_path_respects_the_catalogs_view_of_which_sessions_exist(home: Path) -> None:
+    class ListedCatalog(Catalog):
+        def exists(self, session_id: str) -> bool:
+            return session_id != ACTIVE
+
+    reader = ListedCatalog(home, VAULT)
+    assert Catalog(home, VAULT).transcript_path(ACTIVE) is not None
+    assert reader.transcript_path(ACTIVE) is None
+    assert reader.transcript_path(UNRECORDED) == project_dir(home, VAULT) / f"{UNRECORDED}.jsonl"
+    assert reader.transcript_path("not-a-session") is None
+
+
+def test_transcript_path_returns_the_path_it_checked(home: Path) -> None:
+    class ChangingRoots(Roots):
+        def root_of(self, session_id: str) -> Path | None:
+            return self.roots.pop(session_id, None)
+
+    reader = _bound(home, ChangingRoots({RECORDED: OTHER}))
+    assert reader.transcript_path(RECORDED) == project_dir(home, OTHER) / f"{RECORDED}.jsonl"
+    assert reader.transcript_path(RECORDED) is None
+
+
 def test_a_recorded_session_searches_its_title_and_body(home: Path) -> None:
     roots = Roots({RECORDED: OTHER})
     catalog = _bound(home, roots)
@@ -302,3 +326,203 @@ def test_a_deadline_mid_listing_is_partial_with_recorded_files_counted(
     assert {row.session_id for row in cut.sessions} == {recorded[0], recorded[1]}
     full = catalog.list_sessions(clock=lambda: 0.0)
     assert (full.state, len(full.sessions)) == ("ready", 5)
+
+
+class PagedRoots(Roots):
+    """A lookup whose roots page reports the cap cut the snapshot short."""
+
+    def __init__(self, roots: dict[str, Path], truncated: bool) -> None:
+        super().__init__(roots)
+        self.truncated = truncated
+
+    def transcript_roots_page(self) -> tuple[Mapping[str, Path], bool]:
+        return dict(self.roots), self.truncated
+
+
+def test_roots_cut_short_by_the_cap_make_the_listing_partial(home: Path) -> None:
+    result = _bound(home, PagedRoots({RECORDED: OTHER}, True)).list_sessions()
+
+    assert (result.state, result.reason) == ("partial", "scan_budget")
+    assert result.omitted >= 1
+    assert {row.session_id for row in result.sessions} == {ACTIVE, RECORDED}
+
+
+def test_roots_that_were_not_cut_short_leave_the_listing_ready(home: Path) -> None:
+    result = _bound(home, PagedRoots({RECORDED: OTHER}, False)).list_sessions()
+
+    assert (result.state, result.omitted) == ("ready", 0)
+
+
+def test_the_cap_with_the_real_roots_store_is_not_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from viki_agent.code import session_roots
+    from viki_agent.code.session_roots import SessionRoots
+    from viki_agent.state import AppState, Prefs
+
+    monkeypatch.setattr(session_roots, "MAX_ROOT_ROWS", 1)
+    monkeypatch.setattr(catalog_module, "MAX_ROOT_ROWS", 1)
+    store = AppState(tmp_path / "data" / "state.json", Prefs()).store
+    home, vault, code = tmp_path / "home", tmp_path / "vault", tmp_path / "code"
+    for folder in (home, vault, code):
+        folder.mkdir()
+    ids = [_uuid(9, 1), _uuid(9, 2)]
+    for day, sid in enumerate(ids, start=1):
+        store.put_session_root(
+            {
+                "session_id": sid,
+                "workspace_id": "00000000-0000-4000-8000-000000000101",
+                "worktree_id": None,
+                "display_root": str(code),
+                "created_at": f"2026-10-0{day}T00:00:00.000Z",
+            }
+        )
+        _write(home, code, sid, _turn(day, f"chat {day}", "reply", "x.py"))
+
+    class Lookup:
+        root_of = SessionRoots.root_of
+        roots_for = SessionRoots.roots_for
+        transcript_roots = SessionRoots.transcript_roots
+        transcript_roots_page = SessionRoots.transcript_roots_page
+
+        def __init__(self) -> None:
+            self._store = store
+
+    reader = Catalog(home, vault)
+    reader.bind_roots(Lookup())
+    listing = reader.list_sessions()
+
+    assert listing.state == "partial" and listing.reason == "scan_budget"
+    assert listing.omitted >= 1
+
+
+# Two long folders whose sanitized names share their first 200 characters (sibling worktrees).
+LONG_BASE = "/srv/work/" + "/".join(["trial-design-and-label-mechanics"] * 6)
+LONG_A = Path(LONG_BASE + "/worktree-a")
+LONG_B = Path(LONG_BASE + "/worktree-b")
+LONG_SID_A = "aaaaaaaa-1111-4111-8111-111111111111"
+LONG_SID_B = "bbbbbbbb-2222-4222-8222-222222222222"
+
+
+def _cli_folder(home: Path, root: Path, hash_text: str | None = None) -> Path:
+    """Claude Code's folder for a long path: 200 sanitized characters, "-", a hash."""
+    text = str(root)
+    sanitized = re.sub("[^a-zA-Z0-9]", "-", text)
+    return home / "projects" / f"{sanitized[:200]}-{hash_text or _simple_hash(text)}"
+
+
+def _write_long(folder: Path, session_id: str, seed: int, cwd: Path) -> None:
+    """A transcript in `folder` whose records name `cwd`, as Claude Code writes them."""
+    target = Path(osfs.long_path(folder))
+    target.mkdir(parents=True, exist_ok=True)
+    lines = [{**line, "cwd": str(cwd)} for line in _turn(seed, f"chat {seed}", "reply", "x.py")]
+    (target / f"{session_id}.jsonl").write_bytes(
+        "".join(json.dumps(line) + "\n" for line in lines).encode("utf-8")
+    )
+
+
+def test_a_long_folder_never_lists_a_sibling_projects_chats(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    assert len(re.sub("[^a-zA-Z0-9]", "-", str(LONG_A))) > 200
+    assert _cli_folder(home, LONG_A) != _cli_folder(home, LONG_B)
+    _write_long(_cli_folder(home, LONG_B), LONG_SID_B, 2, LONG_B)  # only B has chats so far
+    waiting = Catalog(home, LONG_A)
+
+    assert [row.session_id for row in waiting.list_sessions().sessions] == []
+    assert project_dir(home, LONG_A).name == _cli_folder(home, LONG_A).name
+
+    _write_long(_cli_folder(home, LONG_A), LONG_SID_A, 1, LONG_A)  # A's first chat
+
+    for reader in (waiting, Catalog(home, LONG_A)):
+        assert [row.session_id for row in reader.list_sessions().sessions] == [LONG_SID_A]
+
+
+def test_one_prefix_match_that_records_another_path_is_refused(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _write_long(_cli_folder(home, LONG_B), LONG_SID_B, 2, LONG_B)
+
+    assert project_dir(home, LONG_A).name == _cli_folder(home, LONG_A).name
+    assert project_dir(home, LONG_B).name == _cli_folder(home, LONG_B).name
+
+
+def test_two_prefix_matches_are_refused_even_when_both_record_the_path(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _write_long(_cli_folder(home, LONG_A, "zzzzzz"), LONG_SID_A, 1, LONG_A)
+    _write_long(_cli_folder(home, LONG_A, "yyyyyy"), LONG_SID_B, 2, LONG_A)
+
+    assert project_dir(home, LONG_A).name == _cli_folder(home, LONG_A).name
+
+
+@pytest.mark.parametrize("has_fallback", [False, True])
+def test_a_running_catalog_opens_the_long_folder_it_now_lists(
+    tmp_path: Path, has_fallback: bool
+) -> None:
+    home = tmp_path / "home"
+    exact = _cli_folder(home, LONG_A)
+    fallback = _cli_folder(home, LONG_A, "zzzzzz")
+    if has_fallback:
+        _write_long(fallback, LONG_SID_B, 2, LONG_A)
+    reader = Catalog(home, LONG_A)
+    assert reader.exists(LONG_SID_B) is has_fallback
+    assert not reader.exists(LONG_SID_A)
+
+    # Either the first chat creates the alternate folder, or the exact folder takes precedence.
+    current = exact if has_fallback else fallback
+    _write_long(current, LONG_SID_A, 1, LONG_A)
+    assert [row.session_id for row in reader.list_sessions().sessions] == [LONG_SID_A]
+    assert reader.exists(LONG_SID_A)
+    assert reader.transcript_home(LONG_SID_A) == home
+    assert (
+        reader.transcript_path(LONG_SID_A) == Path(osfs.long_path(current)) / f"{LONG_SID_A}.jsonl"
+    )
+    assert reader.history(LONG_SID_A).events
+    assert not reader.exists(LONG_SID_B)
+
+
+def test_a_long_folder_lookup_lasts_one_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    alternate = _cli_folder(home, LONG_A, "zzzzzz")
+    _write_long(alternate, LONG_SID_A, 1, LONG_A)
+    _write_long(alternate, LONG_SID_B, 2, LONG_A)
+    reader = Catalog(home, LONG_A)
+    lookups = 0
+
+    def counted(folder: Path, text: str) -> bool:
+        nonlocal lookups
+        lookups += 1
+        return records_path(folder, text)
+
+    records_path = catalog_module._records_path
+    monkeypatch.setattr(catalog_module, "_records_path", counted)
+    paths = reader.paths_for([LONG_SID_A, LONG_SID_B])
+    assert all(path.is_file() for path in paths.values())
+    assert lookups == 1
+
+    # A second alternate makes the choice ambiguous, including for a previously listed chat.
+    _write_long(_cli_folder(home, LONG_B, "yyyyyy"), LONG_SID_B, 2, LONG_B)
+    assert not reader.paths_for([LONG_SID_A])[LONG_SID_A].is_file()
+    assert reader.transcript_home(LONG_SID_A) is None
+    assert reader.history(LONG_SID_A).status == "missing"
+
+
+@pytest.mark.parametrize("length", [203, 210])
+def test_a_case_only_rename_of_a_long_folder_keeps_both_recorded_chats(
+    tmp_path: Path, length: int
+) -> None:
+    # The two roots compare equal on Windows, but the CLI hashes the actual spelling.
+    before = Path("/" + "x" * (length - len("//folder")) + "/folder")
+    after = before.with_name("Folder")
+    assert len(str(before)) == len(str(after)) == length
+    home = tmp_path / "home"
+    _write_long(_cli_folder(home, before), LONG_SID_A, 1, before)
+    _write_long(_cli_folder(home, after), LONG_SID_B, 2, after)
+    roots = {LONG_SID_A: before, LONG_SID_B: after}
+    reader = _bound(home, Roots(roots))
+
+    assert all(path.is_file() for path in reader.paths_for(list(roots)).values())
+    listing = reader.list_sessions()
+    assert listing.state == "ready"
+    assert {row.session_id for row in listing.sessions} == set(roots)
+    assert {hit.session_id for hit in reader.run_search("reply").hits} == set(roots)

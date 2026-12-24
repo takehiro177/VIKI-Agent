@@ -15,13 +15,16 @@ from tests.persistence.test_storage import (
     _after_steps_50_to_55,
     _downgrade_bot_code,
     _insert_profile_binding,
+    _upgrade_stopping_at,
 )
 from tests.persistence.test_storage_schema_proposals import _every_row
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
 
 
-def test_v38_upgrade_has_a_valid_backup_and_keeps_every_existing_row(tmp_path: Path) -> None:
+def test_v38_upgrade_has_a_valid_backup_and_keeps_every_existing_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     sid = "00000000-0000-4000-8000-000000000001"
     state.remember(sid, mode="plan", effort="high", model="synthetic-model")
@@ -40,6 +43,8 @@ def test_v38_upgrade_has_a_valid_backup_and_keeps_every_existing_row(tmp_path: P
         connection.execute("PRAGMA user_version=38")
         connection.commit()
         before = _every_row(connection)
+    # A first run stopped at 39 leaves a v39 backup: the store as step 38 made it.
+    _upgrade_stopping_at(tmp_path, monkeypatch, 39)
     reopened = AppState(tmp_path / "state.json", Prefs())
     assert reopened.prefs(ordinary).model == qualified
     with reopened.store._connection() as connection:

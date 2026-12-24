@@ -706,6 +706,70 @@ describe("the output view", () => {
     expect(output).toHaveBeenCalledTimes(1);
   });
 
+  test("two failures in a row wait 1 s, then 2 s", async () => {
+    const output = vi
+      .fn()
+      .mockResolvedValueOnce(outputOf({ next: 4, text: "one\n" }))
+      .mockRejectedValueOnce(new PreviewsApiError("overloaded"))
+      .mockRejectedValueOnce(new PreviewsApiError("overloaded"))
+      .mockResolvedValue(outputOf({ start: 4, next: 8, text: "two\n" }));
+    const api = stub({ list: vi.fn().mockResolvedValue([preview("listening")]), output });
+    await show(api);
+    click("Output");
+    await settle();
+    await tick(POLL_MS); // read 2 fails; wait 1 s
+    expect(output).toHaveBeenCalledTimes(2);
+    await tick(1000); // read 3 fails; wait 2 s
+    expect(output).toHaveBeenCalledTimes(3);
+    await tick(1999);
+    expect(output).toHaveBeenCalledTimes(3);
+    await tick(1);
+    expect(output).toHaveBeenCalledTimes(4);
+  });
+
+  test("a failure after a recovery waits 1 s again, not longer", async () => {
+    const output = vi
+      .fn()
+      .mockResolvedValueOnce(outputOf({ next: 4, text: "one\n" }))
+      .mockRejectedValueOnce(new PreviewsApiError("overloaded"))
+      .mockRejectedValueOnce(new PreviewsApiError("overloaded"))
+      .mockResolvedValueOnce(outputOf({ start: 4, next: 8, text: "two\n" }))
+      .mockRejectedValueOnce(new PreviewsApiError("overloaded"))
+      .mockResolvedValue(outputOf({ start: 8, next: 12, text: "three\n" }));
+    const api = stub({ list: vi.fn().mockResolvedValue([preview("listening")]), output });
+    await show(api);
+    click("Output");
+    await settle();
+    await tick(POLL_MS);
+    await tick(1000);
+    await tick(2000); // read 4 works
+    expect(output).toHaveBeenCalledTimes(4);
+    await tick(POLL_MS); // read 5 fails; the wait starts again at 1 s
+    expect(output).toHaveBeenCalledTimes(5);
+    await tick(1000);
+    expect(output).toHaveBeenCalledTimes(6);
+  });
+
+  test("a transient failure keeps the output flowing and says it is retrying", async () => {
+    const output = vi
+      .fn()
+      .mockResolvedValueOnce(outputOf({ next: 4, text: "one\n" }))
+      .mockRejectedValueOnce(new PreviewsApiError("overloaded"))
+      .mockResolvedValue(outputOf({ start: 4, next: 8, text: "two\n" }));
+    const api = stub({ list: vi.fn().mockResolvedValue([preview("listening")]), output });
+    await show(api);
+    click("Output");
+    await settle();
+    await tick(POLL_MS);
+    expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain(
+      "Lost contact with the output. Retrying…",
+    );
+    await tick(1000);
+    expect(output).toHaveBeenCalledTimes(3);
+    expect(screen.getByText(/one\s+two/).tagName).toBe("PRE");
+    expect(screen.queryByText("Lost contact with the output. Retrying…")).toBeNull();
+  });
+
   test("the output is text", async () => {
     const text = "<script>alert(1)</script>";
     const api = stub({

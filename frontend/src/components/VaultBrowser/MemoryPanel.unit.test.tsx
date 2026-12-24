@@ -268,6 +268,267 @@ describe("MemoryPanel actions in an ordinary vault", () => {
     );
   });
 
+  // The server saves the replacement first, then retires the old record, and refuses a second
+  // replacement with `already_corrected`. Only that refusal closes the dialog.
+  it.each(["vault_locked", "workspace_changed", "invalid_transition", "target_busy"])(
+    "a correction refused as %s keeps the dialog and the typed text, and reloads the list",
+    async (code) => {
+      const memories = vi.fn(async () => listing([item()]));
+      const patchMemory = vi.fn(async () => {
+        throw new KnowledgeError(code);
+      });
+      mount(fakeApi({ memories, patchMemory }));
+      await screen.findByText(STATE_EXPLANATION.candidate);
+      click("Correct");
+      type("New content", "edited claim text");
+      click("Apply");
+      await waitFor(() => expect(memories).toHaveBeenCalledTimes(2));
+      expect(patchMemory).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe(
+        "edited claim text",
+      );
+      expect(screen.getByRole("alert").textContent).toMatch(/\S/);
+    },
+  );
+
+  it("keeps a correction for manual retry when the request fails before delivery", async () => {
+    const memories = vi.fn(async () => listing([item()]));
+    const patchMemory = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue(WRITTEN);
+    const done = mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.candidate);
+    click("Correct");
+    type("New content", "unsaved correction");
+    await act(async () => click("Apply"));
+    expect(memories).toHaveBeenCalledTimes(2);
+    expect(patchMemory).toHaveBeenCalledTimes(1);
+    expect(done).not.toHaveBeenCalled();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe(
+      "unsaved correction",
+    );
+    expect(screen.getByRole("alert").textContent).toContain("try again");
+    await act(async () => click("Apply"));
+    expect(patchMemory).toHaveBeenCalledTimes(2);
+    expect(patchMemory).toHaveBeenLastCalledWith(
+      W,
+      ID,
+      expect.objectContaining({
+        action: "correct",
+        sha256: H1,
+        claim: "unsaved correction",
+      }),
+    );
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the draft and directs a lost reply to Finish correction when the reload finds a replacement", async () => {
+    const replacement = "00000000-0000-4000-8000-0000000000bb";
+    const reload = holdMemory<MemoryListing>();
+    const memories = vi
+      .fn()
+      .mockResolvedValueOnce(listing([item()]))
+      .mockReturnValue(reload.promise);
+    const patchMemory = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("connection dropped"))
+      .mockResolvedValue(WRITTEN);
+    mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.candidate);
+    click("Correct");
+    type("New content", "possibly saved");
+    await act(async () => click("Apply"));
+    expect(memories).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
+    await act(async () => reload.resolve(listing([item({ superseded_by: replacement })])));
+    expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe("possibly saved");
+    expect(screen.getByRole("alert").textContent).toContain("Finish correction");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
+    click("Cancel");
+    click("Finish correction");
+    await act(async () => click("Apply"));
+    expect(patchMemory).toHaveBeenCalledTimes(2);
+    expect(patchMemory).toHaveBeenLastCalledWith(
+      W,
+      ID,
+      expect.objectContaining({
+        action: "retire",
+        retiredBy: replacement,
+      }),
+    );
+  });
+
+  it.each(["retired", "pending"])(
+    "preserves the draft after a lost reply with a %s record and no Finish action",
+    async (state) => {
+      const replacement = "00000000-0000-4000-8000-0000000000bb";
+      const retired = state === "retired";
+      const memories = vi
+        .fn()
+        .mockResolvedValueOnce(listing([item()]))
+        .mockResolvedValue(
+          listing([
+            retired
+              ? item({ state: "retired", fields: { status: "retired", retired_by: replacement } })
+              : item(),
+            item({
+              state: retired ? "active" : "pending",
+              ref: "memory/b.md",
+              fields: { id: replacement, status: "approved", supersedes: ID },
+            }),
+          ]),
+        );
+      const patchMemory = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+      mount(fakeApi({ memories, patchMemory }));
+      await screen.findByText(STATE_EXPLANATION.candidate);
+      click("Correct");
+      type("New content", "my draft");
+      await act(async () => click("Apply"));
+      expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe("my draft");
+      expect(screen.getByRole("alert").textContent).toContain(
+        retired ? "has changed" : "Approve or retire",
+      );
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "Finish correction" })).toBeNull();
+      expect(patchMemory).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("a correction on an old revision of a record that is now retired keeps the dialog, the text and the changed-record words", async () => {
+    const NEW_ID = "00000000-0000-4000-8000-0000000000bb";
+    const memories = vi
+      .fn()
+      .mockResolvedValueOnce(listing([item({ state: "active", fields: { status: "approved" } })]))
+      .mockResolvedValue(
+        listing([
+          item({ state: "retired", fields: { status: "retired", retired_by: NEW_ID } }),
+          item({
+            state: "active",
+            ref: "memory/b.md",
+            fields: { id: NEW_ID, status: "approved", supersedes: ID },
+          }),
+        ]),
+      );
+    const patchMemory = vi.fn(async () => {
+      throw new KnowledgeError("stale_revision");
+    });
+    mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.active);
+    click("Correct");
+    type("New content", "edited claim text");
+    click("Apply");
+    expect(await screen.findByText(/This memory has changed/)).toBeTruthy();
+    await waitFor(() => expect(memories).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe(
+      "edited claim text",
+    );
+    expect(screen.queryByText(/Approve or retire that correction/)).toBeNull();
+  });
+
+  it.each([true, false])(
+    "retains a different draft when an earlier correction exists (finish visible %s)",
+    async (finish) => {
+      const old = item({ state: "active", fields: { status: "approved" } });
+      const refreshed = finish
+        ? item({
+            state: "pending",
+            superseded_by: "00000000-0000-4000-8000-0000000000bb",
+            fields: { status: "approved" },
+          })
+        : old;
+      const memories = vi
+        .fn()
+        .mockResolvedValueOnce(listing([old]))
+        .mockResolvedValue(listing([refreshed]));
+      const patchMemory = vi.fn(async () => {
+        throw new KnowledgeError("already_corrected");
+      });
+      mount(fakeApi({ memories, patchMemory }));
+      await screen.findByText(STATE_EXPLANATION.active);
+      click("Correct");
+      type("New content", "This draft is different");
+      click("Apply");
+      const message = await screen.findByRole("alert");
+      expect(message.textContent).toContain("Copy your draft");
+      expect(message.textContent).toContain(finish ? "Finish correction" : "Approve or retire");
+      const content = screen.getByLabelText<HTMLTextAreaElement>("New content");
+      expect(content.value).toBe("This draft is different");
+      expect(content.disabled).toBe(false);
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
+      expect(patchMemory).toHaveBeenCalledTimes(1);
+      click("Cancel");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
+  it("a correction refused as already saved that this device does not show says to approve or retire it", async () => {
+    const memories = vi.fn(async () =>
+      listing([item({ state: "active", fields: { status: "approved" } })]),
+    );
+    const patchMemory = vi.fn(async () => {
+      throw new KnowledgeError("already_corrected");
+    });
+    mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.active);
+    click("Correct");
+    click("Apply");
+    expect(
+      await screen.findByText(
+        "This memory already has a saved correction. Approve or retire that correction first.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finish correction" })).toBeNull();
+    expect(screen.queryByText(/Use Finish correction/)).toBeNull();
+  });
+
+  it("a correction refused as already saved points to Finish correction", async () => {
+    const NEW_ID = "00000000-0000-4000-8000-0000000000bb";
+    const memories = vi
+      .fn()
+      .mockResolvedValueOnce(listing([item({ state: "active", fields: { status: "approved" } })]))
+      .mockResolvedValue(
+        listing([
+          item({ state: "pending", superseded_by: NEW_ID, fields: { status: "approved" } }),
+        ]),
+      );
+    const patchMemory = vi.fn(async () => {
+      throw new KnowledgeError("already_corrected");
+    });
+    mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.active);
+    click("Correct");
+    click("Apply");
+    expect(
+      await screen.findByText(
+        "This memory already has a saved correction. Use Finish correction to complete it.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Finish correction" })).toBeTruthy();
+  });
+
+  it("a correction refused before any save keeps the dialog and the typed text", async () => {
+    const memories = vi.fn(async () => listing([item()]));
+    const patchMemory = vi.fn(async () => {
+      throw new KnowledgeError("invalid_input");
+    });
+    mount(fakeApi({ memories, patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.candidate);
+    click("Correct");
+    type("New content", "edited claim text");
+    click("Apply");
+    expect(await screen.findByText("The memory's content isn't valid.")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe(
+      "edited claim text",
+    );
+  });
+
   it("no narrow action for a vault-scoped record", async () => {
     mount(fakeApi());
     await screen.findByText(STATE_EXPLANATION.candidate);

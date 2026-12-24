@@ -72,6 +72,11 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _staged(path: Path) -> str:
+    """The blob `git add` stages for the file."""
+    return _git(path.parent, "hash-object", "--", path.name).strip()
+
+
 def _hash_object(root: Path, text: str) -> str:
     source = root.parent / "blob-source"
     source.write_text(text, encoding="utf-8")
@@ -100,16 +105,27 @@ def _count_git(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...
     return calls
 
 
+def _lf(text: str) -> str:
+    """A diff with its line ends as `\n`: the rig's files end in `\r\n` on Windows."""
+    return text.replace("\r\n", "\n")
+
+
 # --- the digest ---------------------------------------------------------------------------------
 
 
-def test_digest_is_the_sha256_of_path_head_blob_and_worktree_bytes() -> None:
-    blob, sha = "b" * 40, "c" * 64
+def test_digest_is_the_sha256_of_path_head_blob_worktree_bytes_mode_and_staged_blob() -> None:
+    blob, sha, mode, staged = "b" * 40, "c" * 64, "100755", "d" * 40
     assert (
-        digest("a.txt", blob, sha) == hashlib.sha256(f"a.txt\0{blob}\0{sha}".encode()).hexdigest()
+        digest("a.txt", blob, sha)
+        == hashlib.sha256(f"a.txt\0{blob}\0{sha}\0-\0-".encode()).hexdigest()
     )
     assert (
-        digest("ä/a.txt", None, None) == hashlib.sha256("ä/a.txt\0-\0absent".encode()).hexdigest()
+        digest("a.txt", blob, sha, mode, staged)
+        == hashlib.sha256(f"a.txt\0{blob}\0{sha}\0{mode}\0{staged}".encode()).hexdigest()
+    )
+    assert (
+        digest("ä/a.txt", None, None)
+        == hashlib.sha256("ä/a.txt\0-\0absent\0-\0-".encode()).hexdigest()
     )
 
 
@@ -121,13 +137,191 @@ def test_a_digest_follows_the_worktree_bytes(tmp_path: Path) -> None:
     target.write_text("changed\n", encoding="utf-8")
     first = _entries(rig)["a.txt"]
     assert first == ReviewEntry(
-        "a.txt", "modified", "text", digest("a.txt", blob, _sha(target)), 1, 1
+        "a.txt",
+        "modified",
+        "text",
+        digest("a.txt", blob, _sha(target), "100644", _staged(target)),
+        1,
+        1,
     )
 
     target.write_text("changed again\n", encoding="utf-8")
     second = _entries(rig)["a.txt"]
-    assert second.digest == digest("a.txt", blob, _sha(target))
+    assert second.digest == digest("a.txt", blob, _sha(target), "100644", _staged(target))
     assert second.digest != first.digest
+
+
+@needs_git
+def test_a_digest_follows_the_file_mode(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _git(rig.folder, "config", "core.filemode", "false")  # the index mode is the mode then
+    (rig.folder / "a.txt").write_text("changed\n", encoding="utf-8")
+    first = _entries(rig)["a.txt"]
+
+    _git(rig.folder, "update-index", "--chmod=+x", "a.txt")
+    second = _entries(rig)["a.txt"]
+    assert second.kind == "text" and second.digest != first.digest
+
+    _git(rig.folder, "update-index", "--chmod=-x", "a.txt")
+    assert _entries(rig)["a.txt"].digest == first.digest
+
+
+@needs_git
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows files have no exec bit to change")
+@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "new"])
+def test_a_digest_follows_the_exec_bit_of_the_file_itself(tmp_path: Path, tracked: bool) -> None:
+    rig = _rig(tmp_path)
+    _git(rig.folder, "config", "core.filemode", "true")
+    target = rig.folder / ("a.txt" if tracked else "n.txt")
+    target.write_text("changed\n", encoding="utf-8")
+    first = _entries(rig)[target.name]
+
+    target.chmod(0o755)
+    second = _entries(rig)[target.name]
+    assert second.kind == "text" and second.digest != first.digest
+
+    target.chmod(0o644)
+    assert _entries(rig)[target.name].digest == first.digest
+
+
+@needs_git
+def test_a_new_files_digest_follows_the_mode_staged_for_it(tmp_path: Path) -> None:
+    """With `core.filemode` off, a new file is added as `100644` unless its index entry says
+    otherwise: a mode set after the review changes the digest, and only then."""
+    rig = _rig(tmp_path)
+    _git(rig.folder, "config", "core.filemode", "false")
+    (rig.folder / "n.txt").write_bytes(b"#!/bin/sh\necho hi\n")
+    first = _entries(rig)["n.txt"]
+    assert first.kind == "text" and first.digest is not None
+
+    _git(rig.folder, "add", "n.txt")
+    assert _entries(rig)["n.txt"].digest == first.digest  # the commit's own add moves nothing
+
+    _git(rig.folder, "update-index", "--chmod=+x", "n.txt")
+    second = _entries(rig)["n.txt"]
+    assert second.kind == "text" and second.digest != first.digest
+
+    _git(rig.folder, "update-index", "--chmod=-x", "n.txt")
+    assert _entries(rig)["n.txt"].digest == first.digest
+
+
+@needs_git
+@pytest.mark.parametrize("change", ["autocrlf on", "eol attribute", "autocrlf off"])
+def test_a_digest_follows_the_blob_git_would_stage(tmp_path: Path, change: str) -> None:
+    """A line-ending setting changed after the review changes what `add` stages for the same
+    bytes, so it changes the digest."""
+    rig = _rig(tmp_path)
+    folder = rig.folder
+    (folder / "a.txt").write_bytes(b"one\ntwo\n")
+    _commit(folder, "lf")
+    if change == "autocrlf off":
+        _git(folder, "config", "core.autocrlf", "true")
+    (folder / "a.txt").write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    first = _entries(rig)["a.txt"]
+
+    if change == "autocrlf on":
+        _git(folder, "config", "core.autocrlf", "true")
+    elif change == "eol attribute":
+        (folder / ".gitattributes").write_bytes(b"a.txt text eol=lf\n")
+    else:
+        _git(folder, "config", "core.autocrlf", "false")
+    second = _entries(rig)["a.txt"]
+
+    assert second.kind == "text" and second.digest != first.digest
+    staged = _git(folder, "hash-object", "--", "a.txt").strip()
+    assert second.digest == digest(
+        "a.txt", _blob(folder, "a.txt"), _sha(folder / "a.txt"), "100644", staged
+    )
+
+
+@needs_git
+def test_the_staged_blob_is_asked_once_for_the_text_paths_that_are_on_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    (rig.folder / "a.txt").write_text("changed\n", encoding="utf-8")
+    (rig.folder / "n.txt").write_text("new\n", encoding="utf-8")
+    (rig.folder / "dir" / "b.txt").unlink()
+    (rig.folder / "b.bin").write_bytes(b"\0\1\2binary")
+    calls = _count_git(rig, monkeypatch)
+
+    _found(rig)
+
+    hashed = [args for args in calls if args[0] == "hash-object"]
+    assert hashed == [("hash-object", "--", "a.txt", "n.txt")]
+
+
+@needs_git
+def test_the_staged_blob_runs_no_program_a_filter_names(tmp_path: Path) -> None:
+    """A path a conversion filter names is `filtered` and never reaches the blob read; the
+    other paths' blob read starts no filter either."""
+    rig = _rig(tmp_path)
+    folder = rig.folder
+    marker = rig.short / "filter-ran"
+    with (folder / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write(f"[filter \"up\"]\n\tclean = echo ran >> '{marker.as_posix()}'; cat\n")
+    (folder / "f.txt").write_text("filtered\n", encoding="utf-8")
+    (folder / "plain.txt").write_text("plain\n", encoding="utf-8")
+    (folder / ".git" / "info").mkdir(exist_ok=True)
+    (folder / ".git" / "info" / "attributes").write_text("f.txt filter=up\n", encoding="utf-8")
+    _git(folder, "hash-object", "--", "f.txt")  # the filter does start for a blob read of it
+    assert marker.exists()
+    marker.unlink()
+
+    found = _entries(rig)
+
+    assert (found["f.txt"].kind, found["plain.txt"].kind) == ("filtered", "text")
+    assert not marker.exists()
+
+
+@needs_git
+@pytest.mark.parametrize("worktree_view", [False, True], ids=["entries", "view"])
+def test_the_review_does_not_depend_on_the_repositorys_display_settings(
+    tmp_path: Path, worktree_view: bool
+) -> None:
+    """A diff program, a conversion filter, name prefixes and an order file in the repository
+    change neither the entries nor the diff the owner reads, and none of them runs."""
+    rig = _rig(tmp_path)
+    (rig.folder / "a.txt").write_text("changed\n", encoding="utf-8")
+    (rig.folder / "dir" / "b.txt").unlink()
+    (rig.folder / "new.txt").write_text("new\n", encoding="utf-8")
+
+    def read() -> object:
+        if worktree_view:
+            return _review(rig).view(rig.workspace_id, "a.txt", None, integration=False)
+        return _found(rig)
+
+    (rig.folder / "order").write_text("new.txt\na.txt\n", encoding="utf-8")
+    (rig.folder / ".gitattributes").write_text("* diff=marker\n", encoding="utf-8")
+    plain = read()
+    markers = {name: rig.short / f"{name}-ran" for name in ("external", "textconv")}
+
+    def hook(name: str) -> str:
+        return f"\"echo ran > '{markers[name].as_posix()}'\""
+
+    with (rig.folder / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write(
+            f"[diff]\n\texternal = {hook('external')}\n\tnoprefix = true\n"
+            "\tmnemonicPrefix = true\n\torderFile = order\n"
+            f'[diff "marker"]\n\ttextconv = {hook("textconv")}\n'
+        )
+
+    assert read() == plain
+    assert [name for name, marker in markers.items() if marker.exists()] == []
+
+
+@needs_git
+def test_a_digest_stays_the_same_when_its_path_is_staged(tmp_path: Path) -> None:
+    """The commit compares digests again after its own add."""
+    rig = _rig(tmp_path)
+    (rig.folder / "a.txt").write_text("changed\n", encoding="utf-8")
+    (rig.folder / "new.txt").write_text("new\n", encoding="utf-8")
+    (rig.folder / "dir" / "b.txt").unlink()
+    before = {path: entry.digest for path, entry in _entries(rig).items()}
+
+    _git(rig.folder, "add", "--", "a.txt", "new.txt", "dir/b.txt")
+
+    assert {path: entry.digest for path, entry in _entries(rig).items()} == before
 
 
 @needs_git
@@ -145,18 +339,38 @@ def test_modified_added_deleted_and_untracked_text_carry_their_digests(tmp_path:
 
     assert found.items == (
         ReviewEntry(
-            "a.txt", "modified", "text", digest("a.txt", a_blob, _sha(folder / "a.txt")), 1, 1
+            "a.txt",
+            "modified",
+            "text",
+            digest("a.txt", a_blob, _sha(folder / "a.txt"), "100644", _staged(folder / "a.txt")),
+            1,
+            1,
         ),
         ReviewEntry(
             "added.txt",
             "added",
             "text",
-            digest("added.txt", None, _sha(folder / "added.txt")),
+            digest(
+                "added.txt",
+                None,
+                _sha(folder / "added.txt"),
+                "100644",
+                _staged(folder / "added.txt"),
+            ),
             1,
             0,
         ),
-        ReviewEntry("dir/b.txt", "deleted", "text", digest("dir/b.txt", b_blob, None), 0, 1),
-        ReviewEntry("new.txt", "added", "text", digest("new.txt", None, _sha(folder / "new.txt"))),
+        ReviewEntry(
+            "dir/b.txt", "deleted", "text", digest("dir/b.txt", b_blob, None, "000000"), 0, 1
+        ),
+        ReviewEntry(
+            "new.txt",
+            "added",
+            "text",
+            digest(
+                "new.txt", None, _sha(folder / "new.txt"), "100644", _staged(folder / "new.txt")
+            ),
+        ),
     )
     assert (found.truncated, found.unmerged) == (False, False)
 
@@ -256,7 +470,7 @@ def test_every_kind_in_one_checkout(tmp_path: Path) -> None:
         "new.lfs": ("added", "filtered"),
         "ok.txt": ("added", "text"),
     }
-    assert found["tree/x.txt"].digest == digest("tree/x.txt", x_blob, None)
+    assert found["tree/x.txt"].digest == digest("tree/x.txt", x_blob, None, "000000")
     assert {path for path, entry in found.items() if entry.digest is not None} == {
         "tree/x.txt",
         "ok.txt",
@@ -341,7 +555,8 @@ def test_the_readers_outcomes_map_to_kinds(
     monkeypatch.setattr(code_review, "read_at", read)
     entry = _entries(rig)["new.txt"]
     assert entry.kind == kind
-    assert entry.digest == (digest("new.txt", None, "e" * 64) if kind == "text" else None)
+    expected = digest("new.txt", None, "e" * 64, "100644", _staged(rig.folder / "new.txt"))
+    assert entry.digest == (expected if kind == "text" else None)
 
 
 @needs_git
@@ -464,7 +679,11 @@ def test_the_review_charges_actual_bytes_after_growth_and_stops_after_the_probe(
     assert consumed == [10, 10, 6]  # only the final growth-detection byte exceeds the budget
     assert entries["r3.txt"].digest is None and entries["r4.txt"].digest is None
     assert entries["r1.txt"].digest == digest(
-        "r1.txt", None, hashlib.sha256(b"0123456789").hexdigest()
+        "r1.txt",
+        None,
+        hashlib.sha256(b"0123456789").hexdigest(),
+        "100644",
+        _staged(rig.folder / "r1.txt"),
     )
 
 
@@ -670,7 +889,7 @@ def test_the_view_of_a_tracked_file_is_its_diff(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     (rig.folder / "a.txt").write_text("alpha 2\n", encoding="utf-8")
     found = _review(rig).view(rig.workspace_id, "a.txt", None, integration=False)
-    assert found.diff is not None and "-alpha\n+alpha 2" in found.diff
+    assert found.diff is not None and "-alpha\n+alpha 2" in _lf(found.diff)
     assert (found.path, found.content, found.reason) == ("a.txt", None, None)
 
 
@@ -706,10 +925,27 @@ def test_the_view_of_a_range_path_is_the_diff_between_the_heads(tmp_path: Path) 
 
     found = _review(rig).view(rig.workspace_id, "a.txt", worktree_id, integration=True)
 
-    assert found.diff is not None and "-alpha\n+worktree" in found.diff
+    assert found.diff is not None and "-alpha\n+worktree" in _lf(found.diff)
     assert "not committed" not in found.diff
     with pytest.raises(ValueError, match="worktree"):
         _review(rig).view(rig.workspace_id, "a.txt", None, integration=True)
+
+
+@needs_git
+def test_the_view_of_a_range_path_leaves_out_what_the_folder_changed_since(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    worktree_id, path = rig.worktree()
+    (path / "a.txt").write_text("worktree\n", encoding="utf-8")
+    _commit(path, "in the worktree")
+    (rig.folder / "a.txt").write_text("alpha\nfolder line\n", encoding="utf-8")
+    _commit(rig.folder, "the folder moves on")
+
+    found = _review(rig).view(rig.workspace_id, "a.txt", worktree_id, integration=True)
+
+    assert found.diff is not None and "-alpha\n+worktree\n" in _lf(found.diff)
+    assert "folder line" not in found.diff
 
 
 @needs_git

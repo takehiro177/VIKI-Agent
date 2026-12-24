@@ -55,9 +55,23 @@ cut from each segment, as Windows stores the name.
   `viki-agent${x}/app.sqlite3` read as `viki-agent/app.sqlite3`) is read the same way. A UNC,
   device or drive-relative path is read by that same tail test. A token holding more than four
   drive paths refuses as unchecked.
+- Each word is also read as bash reads it, from the command's own text with its quotes
+  (`_bash_words`): outside single quotes a backslash is read as bash reads it (`\\` is one `\`,
+  which stays a separator; `\x` is `x`; a backslash before a line break joins the lines; in
+  double quotes only before `$`, `` ` ``, `"`, `\` or a line break; in `$'...'` the plain escapes
+  such as `\\` and `\'`), and an unquoted brace group is read as each of its expansions (comma
+  lists, nesting, `{1..3}` and `{a..c}` sequences, the groups found as bash 5.2 finds them:
+  `_Braces`; `${...}` and a quoted or escaped brace stay text). Each such reading is a word of
+  its own, read by every test above; a word that holds an expansion bash would make at run time
+  keeps the tail tests too. It only adds refusals. At most `BRACE_WORD` expansions per word,
+  `BRACE_COMMAND` per command and `BRACE_CHARS` characters of them are read, and the search for
+  groups walks at most `BRACE_STEPS` pieces: past that, a word holding a separator, a `~` or a
+  drive refuses with `MSG_TOO_LONG`, and any other (`{1..1000}`) is read only as above.
 
-It cannot see a path built at run time, a bare name, a `cd` into a protected folder, or a command
-run on a folder that holds one (`rm -r <vault>`). The write fence still guards the file tools.
+It cannot see a path built at run time, a character written by its code in `$'...'`, a bare
+name, a `cd` into a protected folder, or a command run on a folder that holds one
+(`rm -r <vault>`). It does not promise to follow every way a shell can rewrite a word. The write
+fence still guards the file tools.
 """
 
 from __future__ import annotations
@@ -125,6 +139,46 @@ SESSION_TMP = "session-tmp"
 _RUN_ON = 8
 # Drive paths read inside one token; a token holding more refuses.
 _INNER_DRIVES = 4
+# bash's brace expansions read (`_bash_readings`): per word, per command, their characters per
+# command, and the pieces a command's brace matching may walk.
+BRACE_COMMAND = 4096
+BRACE_WORD = BRACE_COMMAND
+BRACE_CHARS = 4 * MAX_COMMAND
+BRACE_STEPS = 10 * MAX_COMMAND
+# A bash word's pieces: text (quotes removed, escapes read) and the unquoted `{`, `,` and `}`.
+_TEXT, _OPEN, _COMMA, _CLOSE = 0, 1, 2, 3
+_BRACE_KINDS = {"{": _OPEN, ",": _COMMA, "}": _CLOSE}
+# Where bash ends a word: unquoted whitespace, an operator, a parenthesis or a backtick.
+_BASH_ENDS = frozenset(" \t\r\n;|&()<>`")
+_BASH_PLAIN = re.compile(r"[^ \t\r\n;|&()<>`'\"\\${},]+")
+_BASH_DOUBLE = re.compile(r'(?:\\.|[^"\\])*+', re.DOTALL)
+_BASH_ANSI = re.compile(r"(?:\\.|[^'\\])*+", re.DOTALL)
+_BASH_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
+# In double quotes a backslash escapes only these; a backslash before a line break joins lines.
+_DOUBLE_ESCAPES = frozenset('$`"\\')
+# The plain escapes of `$'...'`; one that writes a character by its code is kept as written.
+_ANSI_ESCAPES = {
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "?": "?",
+    "a": "\a",
+    "b": "\b",
+    "e": "\x1b",
+    "E": "\x1b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+}
+# An expansion bash makes at run time: a variable, a substitution or a backtick.
+_LIVE = re.compile(r"\$[A-Za-z_0-9@*#?!$({-]|`")
+_SEQ_NUMBERS = re.compile(r"([+-]?[0-9]{1,18})\.\.([+-]?[0-9]{1,18})(?:\.\.([+-]?[0-9]{1,18}))?")
+_SEQ_LETTERS = re.compile(r"([A-Za-z])\.\.([A-Za-z])(?:\.\.([+-]?[0-9]{1,18}))?")
+_PATH_LIKE = re.compile(r"[/\\~]|[A-Za-z]:")
+# A `,` in a group's raw text that no backslash escapes (bash does not count quotes here).
+_RAW_COMMA = re.compile(r"(?:\\.|[^\\,])*+,", re.DOTALL)
 
 
 def _short_glob(cut: str) -> str:
@@ -376,6 +430,316 @@ def _words(
                 yield text, odd, len(piece.text), follows, command, False
 
 
+@dataclass(slots=True)
+class _BashWord:
+    """One word as bash reads it: its raw text, its pieces (`_TEXT`, quoted or escaped or not, or
+    a brace mark) and where each starts in the raw text, whether it holds an expansion bash makes
+    at run time, and whether it is a command's first word."""
+
+    raw: str
+    kinds: list[int]
+    parts: list[str]
+    quoted: list[bool]
+    starts: list[int]
+    live: bool
+    command: bool
+
+
+def _add(word: _BashWord, kind: int, text: str, quoted: bool, at: int) -> None:
+    """A piece; text joins the text before it when both are quoted or both are not, and an empty
+    quoted text stays a piece, as bash's reader sees its quotes."""
+    if kind == _TEXT and word.kinds and word.kinds[-1] == _TEXT and word.quoted[-1] == quoted:
+        word.parts[-1] += text
+    elif text or quoted:
+        word.kinds.append(kind)
+        word.parts.append(text)
+        word.quoted.append(quoted)
+        word.starts.append(at)
+
+
+def _parameter_end(command: str, k: int) -> int:
+    """The end of a `${...}` whose text starts at `k`, its nested braces counted."""
+    depth = 1
+    for j in range(k, len(command)):
+        if command[j] == "{":
+            depth += 1
+        elif command[j] == "}":
+            depth -= 1
+            if not depth:
+                return j + 1
+    return len(command)
+
+
+def _double_quoted(content: str) -> str:
+    return _BASH_ESCAPE.sub(
+        lambda m: m[1] if m[1] in _DOUBLE_ESCAPES else "" if m[1] == "\n" else m[0], content
+    )
+
+
+def _bash_words(command: str) -> Iterator[_BashWord]:
+    """The command's words as bash splits them, quotes and escapes read (see the module
+    docstring). A parenthesis and a backtick end a word too, so a substitution's words are words
+    of their own."""
+    n, i, first = len(command), 0, True
+    while i < n:
+        ch = command[i]
+        if ch in _BASH_ENDS:
+            if ch not in " \t\r":
+                first = ch in ";|&(\n`"
+            i += 1
+            continue
+        # The raw text as bash's parser leaves it for brace expansion: a line joined, and a
+        # `$'...'` already single-quoted text.
+        word = _BashWord("", [], [], [], [], False, first)
+        raw: list[str] = []
+        at, first = 0, False
+        while i < n and (ch := command[i]) not in _BASH_ENDS:
+            start = i
+            if ch == "\\":
+                if command.startswith("\n", i + 1):
+                    i += 2
+                    continue
+                if command.startswith("\r\n", i + 1):
+                    i += 3
+                    continue
+                _add(word, _TEXT, command[i + 1 : i + 2] or "\\", True, at)
+                i += 2
+            elif ch == "'":
+                end = command.find("'", i + 1)
+                end = n if end < 0 else end
+                _add(word, _TEXT, command[i + 1 : end], True, at)
+                i = end + 1
+            elif ch == "$" and command.startswith("'", i + 1):
+                body = _BASH_ANSI.match(command, i + 2)
+                assert body is not None
+                text = _BASH_ESCAPE.sub(lambda m: _ANSI_ESCAPES.get(m[1], m[0]), body[0])
+                _add(word, _TEXT, text, True, at)
+                i = body.end() + 1
+                raw.append("'" + text.replace("'", "'\\''") + "'")
+                at += len(raw[-1])
+                continue
+            elif ch == '"' or (ch == "$" and command.startswith('"', i + 1)):
+                body = _BASH_DOUBLE.match(command, i + (2 if ch == "$" else 1))
+                assert body is not None
+                word.live = word.live or _LIVE.search(body[0]) is not None
+                _add(word, _TEXT, _double_quoted(body[0]), True, at)
+                i = body.end() + 1
+            elif ch == "$" and command.startswith("{", i + 1):
+                # Its braces, commas and dots are its own, as quoted text's are.
+                end = _parameter_end(command, i + 2)
+                word.live = True
+                _add(word, _TEXT, command[i:end], True, at)
+                i = end
+            elif ch == "$":
+                word.live = word.live or _LIVE.match(command, i) is not None
+                _add(word, _TEXT, ch, False, at)
+                i += 1
+            elif ch in _BRACE_KINDS:
+                _add(word, _BRACE_KINDS[ch], ch, False, at)
+                i += 1
+            else:
+                plain = _BASH_PLAIN.match(command, i)
+                assert plain is not None
+                _add(word, _TEXT, plain[0], False, at)
+                i = plain.end()
+            raw.append(command[start:i])
+            at += len(raw[-1])
+        word.raw = "".join(raw)
+        yield word
+
+
+class _Over(Exception):
+    """A word's brace expansions pass the bound."""
+
+
+@dataclass(slots=True)
+class _Budget:
+    """What is left of a command's brace bound (`BRACE_COMMAND`, `BRACE_CHARS`, `BRACE_STEPS`)."""
+
+    count: int = BRACE_COMMAND
+    chars: int = BRACE_CHARS
+    steps: int = BRACE_STEPS
+
+
+def _sequence(text: str) -> list[str] | None:
+    """A `{x..y}` or `{x..y..step}` sequence's items as bash makes them, or None: numbers (a
+    leading zero pads every item to the longer end's width) or single letters; a step's sign is
+    ignored and 0 is 1."""
+    numbers = _SEQ_NUMBERS.fullmatch(text)
+    letters = None if numbers else _SEQ_LETTERS.fullmatch(text)
+    found = numbers or letters
+    if found is None:
+        return None
+    step = abs(int(found[3] or 1)) or 1
+    if letters:
+        a, b = ord(found[1]), ord(found[2])
+        codes = range(a, b + 1, step) if a <= b else range(a, b - 1, -step)
+        return [chr(c) for c in codes]
+    a, b = int(found[1]), int(found[2])
+    if abs(b - a) // step >= BRACE_WORD:
+        raise _Over
+    padded = any(len(e.lstrip("+-")) > 1 and e.lstrip("+-")[0] == "0" for e in found.groups()[:2])
+    width = max(len(found[1]), len(found[2])) if padded else 0
+    items = range(a, b + 1, step) if a <= b else range(a, b - 1, -step)
+    return [("-" + str(-v).zfill(width - 1)) if v < 0 else str(v).zfill(width) for v in items]
+
+
+def _dots(text: str, before_close: bool) -> bool:
+    """Whether unquoted text holds bash's `..` sequence mark: one no `}` follows."""
+    k = text.find("..")
+    while k >= 0:
+        if k + 2 < len(text) or not before_close:
+            return True
+        k = text.find("..", k + 1)
+    return False
+
+
+class _Braces:
+    """A word's brace groups, found as bash's own reader finds them (bash 5.2's `braces.c`).
+    From each `{`, its `}` is the first at its level once an unquoted `,` or `..` at that level
+    came before it (an earlier `}` is text); a `{` with no such `}`, and a `{}` that starts a
+    text, is text. Of a group, the first in a text: when its raw text holds a `,` no backslash
+    escapes (quotes do not count), it expands to each part between its top-level commas, or to
+    its whole inside when it has none; else a `{x..y}` sequence expands to its items; else it is
+    text, and the rest of the text is read on."""
+
+    def __init__(self, word: _BashWord, budget: _Budget) -> None:
+        self.word = word
+        self.budget = budget
+        self.groups: dict[int, tuple[int, list[int] | None] | None] = {}
+        self.items: dict[int, list[str]] = {}
+        self.prefix = [0, *itertools.accumulate(len(p) for p in word.parts)]
+
+    def group(self, k: int) -> tuple[int, list[int] | None] | None:
+        """The `}` that closes the `{` at `k`, and its top-level commas when it expands to its
+        parts (None for a sequence, whose items are kept, or for a group that is text); None for
+        a `{` that is text."""
+        if k in self.groups:
+            return self.groups[k]
+        kinds, parts, quoted = self.word.kinds, self.word.parts, self.word.quoted
+        level, marked, end, commas = 0, False, -1, []
+        j = k + 1
+        while j < len(kinds):
+            kind = kinds[j]
+            if kind == _OPEN:
+                level += 1
+            elif kind == _CLOSE:
+                if level:
+                    level -= 1
+                elif marked:
+                    end = j
+                    break
+            elif level:
+                pass
+            elif kind == _COMMA:
+                commas.append(j)
+                marked = True
+            elif not (marked or quoted[j]):
+                marked = _dots(parts[j], j + 1 < len(kinds) and kinds[j + 1] == _CLOSE)
+            j += 1
+        self.budget.steps -= j - k
+        if self.budget.steps < 0:
+            raise _Over
+        found: tuple[int, list[int] | None] | None = None
+        if end >= 0:
+            starts = self.word.starts
+            if _RAW_COMMA.match(self.word.raw, starts[k] + 1, starts[end]):
+                found = (end, commas)
+            else:
+                found = (end, None)
+                if end == k + 2 and kinds[k + 1] == _TEXT and not quoted[k + 1]:
+                    items = _sequence(parts[k + 1])
+                    if items is not None:
+                        self.items[k] = items
+        self.groups[k] = found
+        return found
+
+    def next_group(self, head: int, hi: int) -> tuple[int, int, list[int] | None] | None:
+        """The first group of the text that starts at `head` and ends before `hi`: its `{`, its
+        `}` and its commas (`group`)."""
+        kinds = self.word.kinds
+        for k in range(head, hi):
+            if kinds[k] != _OPEN or (k == head and k + 1 < hi and kinds[k + 1] == _CLOSE):
+                continue
+            found = self.group(k)
+            if found is not None and found[0] < hi:
+                return k, *found
+        return None
+
+    def expands(self, lo: int, hi: int) -> bool:
+        """Whether a group in `[lo, hi)` expands (a sequence or parts)."""
+        head = lo
+        while (found := self.next_group(head, hi)) is not None:
+            k, end, commas = found
+            if commas is not None or k in self.items:
+                return True
+            head = end + 1
+        return False
+
+    def size(self, lo: int, hi: int, depth: int, room: _Budget) -> tuple[int, int]:
+        """How many expansions `[lo, hi)` has and their characters; `_Over` past `room`."""
+        if depth > BRACE_WORD:
+            raise _Over
+        count, chars, start, head = 1, 0, lo, lo
+        while (found := self.next_group(head, hi)) is not None:
+            k, end, commas = found
+            head = end + 1
+            if commas is None and k not in self.items:
+                continue
+            chars += (self.prefix[k] - self.prefix[start]) * count
+            if commas is None:
+                items = self.items[k]
+                many, length = len(items), sum(map(len, items))
+            else:
+                many = length = 0
+                for a, b in itertools.pairwise([k, *commas, end]):
+                    c, n = self.size(a + 1, b, depth + 1, room)
+                    many, length = many + c, length + n
+            count, chars = count * many, chars * many + length * count
+            if count > room.count or chars > room.chars:
+                raise _Over
+            start = end + 1
+        chars += (self.prefix[hi] - self.prefix[start]) * count
+        if chars > room.chars:
+            raise _Over
+        return count, chars
+
+    def expand(self, lo: int, hi: int) -> list[str]:
+        out, start, head, parts = [""], lo, lo, self.word.parts
+        while (found := self.next_group(head, hi)) is not None:
+            k, end, commas = found
+            head = end + 1
+            if commas is None and k not in self.items:
+                continue
+            text = "".join(parts[start:k])
+            if commas is None:
+                items = self.items[k]
+            else:
+                cuts = itertools.pairwise([k, *commas, end])
+                items = [s for a, b in cuts for s in self.expand(a + 1, b)]
+            out = [o + text + s for o in out for s in items]
+            start = end + 1
+        text = "".join(parts[start:hi])
+        return [o + text for o in out]
+
+
+def _bash_readings(word: _BashWord, budget: _Budget) -> list[str] | None:
+    """The texts bash makes of a word that holds a backslash or a brace group that expands
+    (none for another word: the split reads it the same); None past the bound for a path-like
+    word, which refuses unchecked."""
+    try:
+        braces = _Braces(word, budget) if _OPEN in word.kinds else None
+        if braces is None or not braces.expands(0, len(word.kinds)):
+            return ["".join(word.parts)] if "\\" in word.raw else []
+        room = _Budget(min(BRACE_WORD, budget.count), budget.chars)
+        count, chars = braces.size(0, len(word.kinds), 0, room)
+    except _Over:
+        return None if _PATH_LIKE.search(word.raw) else []
+    budget.count -= count
+    budget.chars -= chars
+    return braces.expand(0, len(word.kinds))
+
+
 def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None:
     """Why a Bot may not run this shell command, or None. `cwd` is the hook's working folder.
     Either variant refusing refuses; roots it cannot read as absolute paths refuse."""
@@ -445,12 +809,49 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
                     return True
         return False
 
+    # A long command often repeats a word; each reading is judged once.
+    @functools.cache
+    def judge(
+        text: str, odd: bool, whole: bool, leads: bool, follows: bool, cut: bool
+    ) -> str | None:
+        # The glue and the command place belong to the word itself (`whole`), not to an `=`
+        # value or a drive path inside it.
+        read = _reads(text, base, None if home.startswith("~") else home)
+        if any(protected(place) for place in read.places):
+            return MSG_VAULT
+        for root, open_folder, message in kept:
+            if any(in_kept(place, root, open_folder) for place in read.places):
+                return message
+        # An odd word with a literal absolute start that reaches under the vault. One read
+        # from the working folder counts by its tail alone: `$WT/x` most likely brings its own
+        # root, and `open(notes/x.md)` names an ordinary note.
+        reaches = odd and not read.relative
+        if reaches and any(_names(place, vault) for place in read.places):
+            return MSG_VAULT
+        for root, _, message in kept:
+            if reaches and any(near_kept(place, text, root) for place in read.places):
+                return message
+        if odd or read.by_tail:
+            tail, head = _tail(text)
+            if _matches(tail, marks):
+                return MSG_VAULT
+            named = not (whole and leads)
+            runs_on = cut and whole
+            first = named and whole and follows
+            for root, open_folder, message in kept:
+                if kept_tail(tail, text, first, runs_on, root, open_folder) or (
+                    head and kept_tail((*head, *tail), "", named, runs_on, root, open_folder)
+                ):
+                    return message
+        return None
+
     spaced = [
         s
         for s in (*vault, *app_memory, *(s for root, _, _ in kept[1:] for s in root))
         if any(ch.isspace() for ch in s)
     ]
-    for variant, tick_splits in itertools.product(expansion_variants(command), (False, True)):
+    variants = expansion_variants(command)
+    for variant, tick_splits in itertools.product(variants, (False, True)):
         known: frozenset[str] | None = None
         if variant != command:
             known = frozenset(p.text for p in _glued_pieces(command, tick_splits))
@@ -460,35 +861,27 @@ def vault_reason(command: str, roots: FenceRoots, cwd: str | None) -> str | None
             if texts is None:
                 return MSG_GUARD_FAILED
             for index, text in enumerate(texts):
-                # The glue and the command place belong to the word itself, not to an `=`
-                # value or a drive path inside it.
-                whole = index == 0
-                read = _reads(text, base, None if home.startswith("~") else home)
-                if any(protected(place) for place in read.places):
-                    return MSG_VAULT
-                for root, open_folder, message in kept:
-                    if any(in_kept(place, root, open_folder) for place in read.places):
-                        return message
-                # An odd word with a literal absolute start that reaches under the vault. One
-                # read from the working folder counts by its tail alone: `$WT/x` most likely
-                # brings its own root, and `open(notes/x.md)` names an ordinary note.
-                reaches = odd and not read.relative
-                if reaches and any(_names(place, vault) for place in read.places):
-                    return MSG_VAULT
-                for root, _, message in kept:
-                    if reaches and any(near_kept(place, text, root) for place in read.places):
-                        return message
-                if odd or read.by_tail:
-                    tail, head = _tail(text)
-                    if _matches(tail, marks):
-                        return MSG_VAULT
-                    named = not (whole and leads)
-                    runs_on = cut and whole
-                    first = named and whole and follows
-                    for root, open_folder, message in kept:
-                        if kept_tail(tail, text, first, runs_on, root, open_folder) or (
-                            head
-                            and kept_tail((*head, *tail), "", named, runs_on, root, open_folder)
-                        ):
-                            return message
+                reason = judge(text, odd, index == 0, leads, follows, cut)
+                if reason:
+                    return reason
+    # Each word as bash reads it: escapes and brace expansions. In an expansion variant, a word
+    # the command itself lacks is odd, as it is above.
+    budget = _Budget()
+    raw_words: set[str] = set()
+    for variant in dict.fromkeys(variants):
+        for bash_word in _bash_words(variant):
+            if variant == command:
+                raw_words.add(bash_word.raw)
+            readings = _bash_readings(bash_word, budget)
+            if readings is None:
+                return MSG_TOO_LONG
+            odd = bash_word.live or bash_word.raw not in raw_words
+            for reading in readings:
+                texts = _candidates(reading, len(reading))
+                if texts is None:
+                    return MSG_GUARD_FAILED
+                for index, text in enumerate(texts):
+                    reason = judge(text, odd, index == 0, bash_word.command, False, False)
+                    if reason:
+                        return reason
     return None

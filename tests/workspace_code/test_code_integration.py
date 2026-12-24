@@ -4,9 +4,11 @@ under the whole-root lease."""
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import os
 import shutil
+import sys
 import tempfile
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
@@ -15,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from tests.app.test_workspaces import service_at, store_at
+from tests.app.test_workspaces import protected_at, service_at, store_at
 from tests.workspace_code.test_code_git import _commit, _git, _repo
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import winproc
@@ -346,6 +348,111 @@ async def test_a_busy_session_in_the_folder_is_checkout_busy(tmp_path: Path) -> 
     rig.busy.clear()
     rig.busy.add(SESSION)  # a turn in the worktree itself does not hold the folder
     assert await rig.integrate() == _head(path)
+
+
+# --- a protected vault inside the folder ------------------------------------------------------
+
+
+def _tree(root: Path) -> list[tuple[str, bytes | None]]:
+    return sorted(
+        (path.relative_to(root).as_posix(), None if path.is_dir() else path.read_bytes())
+        for path in root.rglob("*")
+    )
+
+
+def _add_file(cwd: Path, ref: str, text: str) -> str:
+    (cwd / ref).parent.mkdir(parents=True, exist_ok=True)
+    (cwd / ref).write_text(text, encoding="utf-8")
+    _commit(cwd, ref)
+    return _head(cwd)
+
+
+def protected_moved_into(workspaces: WorkspaceService, short: Path, folder: Path) -> Path:
+    """A protected vault made beside `folder`, then moved into it with no junction left behind,
+    so `folder` was trusted before the vault arrived; it stays untracked there."""
+    private = short / "Private"
+    (private / "sub").mkdir(parents=True)
+    (private / "secret.md").write_bytes(b"mine\n")
+    (private / "sub" / "deep.md").write_bytes(b"deeper\n")
+    protected_at(workspaces, private)
+    moved = folder / "Private"
+    private.rename(moved)
+    return moved
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "ref", ["Private/planted.md", "Private/sub/planted.md", "Private/new/deeper/planted.md"]
+)
+async def test_a_range_into_a_protected_vault_moved_into_the_folder_is_refused(
+    tmp_path: Path, ref: str
+) -> None:
+    rig = _rig(tmp_path)
+    _, path = rig.worktree()
+    _add_file(path, ref, "from the branch\n")
+    vault = protected_moved_into(rig.workspaces, rig.short, rig.folder)
+    before, head = _tree(vault), _head(rig.folder)
+
+    assert await _refused(rig.integrate()) == "trust_required"
+    assert _tree(vault) == before
+    assert _head(rig.folder) == head
+    assert _git(rig.folder, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+@needs_git
+async def test_a_range_beside_a_protected_vault_in_the_folder_still_integrates(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    _, path = rig.worktree()
+    _add_file(path, "docs/Private/n.md", "a folder of the same name elsewhere\n")
+    head = _add_file(path, "Privateer.md", "beside\n")
+    vault = protected_moved_into(rig.workspaces, rig.short, rig.folder)
+    before = _tree(vault)
+
+    assert await rig.integrate() == head
+    assert (rig.folder / "docs" / "Private" / "n.md").read_text(encoding="utf-8") == (
+        "a folder of the same name elsewhere\n"
+    )
+    assert _tree(vault) == before
+
+
+@needs_git
+async def test_a_range_that_turns_a_file_into_a_folder_still_integrates(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _, path = rig.worktree()
+    protected_moved_into(rig.workspaces, rig.short, rig.folder)
+    (path / "a.txt").unlink()
+    head = _add_file(path, "a.txt/inside.txt", "now a folder\n")
+
+    assert await rig.integrate() == head
+    assert (rig.folder / "a.txt" / "inside.txt").read_text(encoding="utf-8") == "now a folder\n"
+
+
+@needs_git
+@pytest.mark.skipif(sys.platform != "win32", reason="replaces the Windows handle read")
+async def test_a_folder_whose_id_cannot_be_read_refuses_the_integrate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    _, path = rig.worktree()
+    head = _add_file(path, "docs/n.md", "theirs\n")
+    (rig.folder / "docs").mkdir()
+    before = _head(rig.folder)
+    assert sys.platform == "win32"
+    real = vault_mutation._handle_info  # pyright: ignore[reportPrivateUsage]
+    calls = [0]
+
+    def fails_below_the_root(handle: int) -> Any:
+        calls[0] += 1
+        if calls[0] > 1:  # the root's own read is the first
+            raise ctypes.WinError(5, "GetFileInformationByHandle")
+        return real(handle)
+
+    monkeypatch.setattr(vault_mutation, "_handle_info", fails_below_the_root)
+    assert await _refused(rig.integrate()) == "root_unavailable"
+    assert _head(rig.folder) == before != head
+    assert not (rig.folder / "docs" / "n.md").exists()
 
 
 # --- push ---------------------------------------------------------------------------------------

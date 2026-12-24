@@ -330,6 +330,35 @@ async def test_a_destination_that_exists_is_taken(tmp_path: Path) -> None:
     assert await rig.refusal(worktree.worktree_id) == "name_taken"
 
 
+async def test_a_destination_made_while_the_move_waits_is_taken_and_left_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder that appears at the destination after the first checks, under the lease and
+    before Git (Git would move the tree into it): `name_taken`, the folder holds only its own
+    files, and the row and the tree are as they were."""
+    rig = _rig(tmp_path)
+    worktree, tree = await rig.adopt()
+    service = rig.case.service
+    destination = rig.folder / "moved"
+    real = service._move_checked
+
+    def checked(code_root: Path, row: Any) -> None:
+        real(code_root, row)
+        destination.mkdir()
+        (destination / "secret.md").write_bytes(b"mine\n")
+
+    monkeypatch.setattr(service, "_move_checked", checked)
+
+    with pytest.raises(WorktreeError) as refused:
+        await rig.move(worktree.worktree_id)
+
+    assert refused.value.code == "name_taken"
+    assert sorted(p.name for p in destination.iterdir()) == ["secret.md"]
+    assert rig.row(worktree.worktree_id) == (str(tree), "one", "ready", "adopted")
+    assert tree.is_dir()
+    assert not service._roots.blocked(worktree.worktree_id)
+
+
 async def test_a_project_without_a_usable_work_home_is_refused(tmp_path: Path) -> None:
     rig = _rig(tmp_path, project_folder=lambda _workspace_id: None)
     worktree, _tree = await rig.adopt()

@@ -23,10 +23,10 @@ from typing import Any
 
 import pytest
 
-from tests.app.test_workspaces import COMMAND, make_junction, service_at, store_at
+from tests.app.test_workspaces import COMMAND, make_junction, protected_at, service_at, store_at
 from tests.workspace_code.test_code_git import _commit, _git
 from tests.workspace_code.test_workspaces_code import trusted
-from tests.workspace_code.test_worktree_removal import SESSION, FakeActor
+from tests.workspace_code.test_worktree_removal import SESSION, WINDOWS_ONLY, FakeActor
 from tests.workspace_code.test_worktrees import (
     _committed,
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
@@ -1037,6 +1037,48 @@ async def test_a_tree_git_would_refuse_is_kept_before_any_archive_is_saved(
         assert _git(rig.repo, "for-each-ref", "--format=%(refname)", PREFIX).strip() == ""
 
 
+def _linked_tree(tmp_path: Path) -> tuple[Path, Path]:
+    """A repository and a clean linked worktree of it on its own branch."""
+    repo = _committed(tmp_path)
+    tree = tmp_path / "tree"
+    _git(repo, "worktree", "add", "-q", "-b", "side", str(tree))
+    return repo, tree
+
+
+@needs_git
+def test_a_clean_registered_worktree_is_one_git_would_remove(tmp_path: Path) -> None:
+    repo, tree = _linked_tree(tmp_path)
+    assert worktrees._git_would_refuse(repo, tree, "") is False
+
+
+@needs_git
+def test_a_locked_worktree_is_one_git_would_refuse(tmp_path: Path) -> None:
+    """Git refuses a locked worktree before it moves anything, so the sweep keeps it."""
+    repo, tree = _linked_tree(tmp_path)
+    _git(repo, "worktree", "lock", str(tree))
+    assert worktrees._git_would_refuse(repo, tree, "") is True
+
+
+@needs_git
+def test_a_worktree_with_submodule_data_in_its_admin_folder_is_one_git_would_refuse(
+    tmp_path: Path,
+) -> None:
+    repo, tree = _linked_tree(tmp_path)
+    (repo / ".git" / "worktrees" / tree.name / "modules").mkdir()
+    assert worktrees._git_would_refuse(repo, tree, "") is True
+
+
+@needs_git
+def test_a_checked_out_submodule_in_the_staged_list_is_one_git_would_refuse(
+    tmp_path: Path,
+) -> None:
+    repo, tree = _linked_tree(tmp_path)
+    (tree / "sub").mkdir()
+    (tree / "sub" / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    staged = "160000 " + "a" * 40 + " 0\tsub\0"
+    assert worktrees._git_would_refuse(repo, tree, staged) is True
+
+
 def _files(tree: Path) -> set[str]:
     return {
         Path(root, name).relative_to(tree).as_posix()
@@ -1375,6 +1417,624 @@ async def test_a_refused_worktree_remove_renames_the_tree_back(
 
 
 @needs_git
+async def test_a_kept_act_leaves_the_rows_last_change_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The act changed nothing in the tree: its setup and idle clock stand."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    _age(Path(worktree.path), PAST)
+    before = rig.store.get_worktree(worktree.worktree_id)
+    assert before is not None
+    real = rig.git.git
+
+    def refusing(root: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
+        if ("worktree", "remove") in zip(args, args[1:], strict=False):
+            raise RuntimeError("refused")
+        if index is None:
+            return real(root, *args, timeout=timeout)
+        return real(root, *args, timeout=timeout, index=index)
+
+    monkeypatch.setattr(rig.git, "git", refusing)
+
+    decisions = await rig.service.sweep()
+
+    after = rig.store.get_worktree(worktree.worktree_id)
+    assert _verdicts(decisions) == {worktree.worktree_id: ("keep", "git_refused")}
+    assert after is not None
+    assert (after["state"], after["updated_at"]) == ("ready", before["updated_at"])
+
+
+WORK = "work only this tree holds\n"
+
+
+UNTRACKED = "untracked only here\n"
+
+
+async def _stuck_archive(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, *, refusals: int | None, occupied: bool = False
+) -> tuple[Worktree, Path, list[Decision]]:
+    """An idle dirty tree whose archive verdict met a refused `git worktree remove` (its first
+    `refusals` runs in the sweep, every one with None) and a refused rename back: a scanner
+    holds a file, or with `occupied` something made a folder at the tree's path meanwhile.
+    Answers the tree, its `.trash-<id>` and the sweep's verdicts."""
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    (tree / "a.txt").write_text(WORK, encoding="utf-8")
+    (tree / "new.txt").write_text(UNTRACKED, encoding="utf-8")
+    _age(tree, PAST)
+    real_git, real_rename = rig.git.git, os.rename
+    trash = tree.parent / f".trash-{worktree.worktree_id}"
+    refused: list[int] = []
+
+    def refusing(root: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
+        removing = ("worktree", "remove") in zip(args, args[1:], strict=False)
+        if removing and (refusals is None or len(refused) < refusals):
+            refused.append(1)
+            if occupied:
+                (tree / ".vscode").mkdir(parents=True)  # the path is taken: no rename back
+            raise RuntimeError("git worktree remove failed")
+        if index is None:
+            return real_git(root, *args, timeout=timeout)
+        return real_git(root, *args, timeout=timeout, index=index)
+
+    def rename(source: Any, target: Any) -> None:
+        if Path(source) == trash:  # only the rename back is refused
+            raise PermissionError(13, "Access is denied")
+        real_rename(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.git, "git", refusing)
+        if not occupied:
+            patch.setattr(os, "rename", rename)
+        decisions = await rig.service.sweep()
+    return worktree, trash, decisions
+
+
+async def _restores_the_work(rig: Rig, worktree: Worktree) -> None:
+    assert [found.worktree_id for found in rig.service.archives(rig.workspace_id)] == [
+        worktree.worktree_id
+    ]
+    workspace = rig.workspaces.get(rig.workspace_id, kind="code")
+    await rig.service.restore(
+        worktree.worktree_id, workspace.policy_revision, workspace.root.physical_id
+    )
+    assert (Path(worktree.path) / "a.txt").read_text(encoding="utf-8") == WORK
+
+
+@needs_git
+async def test_a_stuck_archive_verdict_ends_listed_and_restorable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git refused `worktree remove` once and the rename back failed: the work is already in
+    the archive, so the missing path is unregistered, the row settles `removed`, the renamed
+    tree is deleted, and the archive is listed and restorable."""
+    rig = _rig(tmp_path)
+    worktree, trash, decisions = await _stuck_archive(rig, monkeypatch, refusals=1)
+    wid = worktree.worktree_id
+
+    assert _verdicts(decisions) == {wid: ("archive", "dirty")}
+    assert rig.state(wid) == "removed"
+    assert root_key(worktree.path) not in rig.listed()
+    assert not os.path.lexists(worktree.path) and not os.path.lexists(trash)
+    await _restores_the_work(rig, worktree)
+
+
+@needs_git
+async def test_a_stuck_archive_verdict_git_still_refuses_keeps_the_tree_until_remove(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git refuses to unregister the missing path too: the row stays `kept`, the next sweep's
+    purge leaves the renamed tree beside its missing path, and the owner's Remove then
+    unregisters it, so the archive is listed and restorable."""
+    rig = _rig(tmp_path)
+    worktree, trash, decisions = await _stuck_archive(rig, monkeypatch, refusals=None)
+    wid = worktree.worktree_id
+    assert _verdicts(decisions) == {wid: ("keep", "git_refused")}
+    assert rig.state(wid) == "kept"
+
+    await rig.service.sweep()
+
+    assert rig.state(wid) == "kept"
+    assert (trash / "a.txt").read_text(encoding="utf-8") == WORK
+    assert _archive(rig, wid) != ""
+    workspace = rig.workspaces.get(rig.workspace_id, kind="code")
+    removal = await rig.service.remove(wid, workspace.policy_revision, workspace.root.physical_id)
+    assert (removal.outcome, rig.state(wid)) == ("removed", "removed")
+    await _restores_the_work(rig, worktree)
+
+
+def _holds_the_work(trash: Path) -> bool:
+    return (trash / "a.txt").read_text(encoding="utf-8") == WORK and (trash / "new.txt").read_text(
+        encoding="utf-8"
+    ) == UNTRACKED
+
+
+async def _remove_row(rig: Rig, worktree_id: str) -> worktrees.Removal:
+    workspace = rig.workspaces.get(rig.workspace_id, kind="code")
+    return await rig.service.remove(
+        worktree_id, workspace.policy_revision, workspace.root.physical_id
+    )
+
+
+@needs_git
+async def test_a_renamed_tree_whose_path_was_taken_is_kept_through_sweeps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git refused `worktree remove` and the path was taken, so the rename back failed: the row
+    is `kept` with a folder at its path, and the purge leaves the renamed tree, edited and
+    untracked files in it, with its archive ref."""
+    rig = _rig(tmp_path)
+    worktree, trash, decisions = await _stuck_archive(
+        rig, monkeypatch, refusals=None, occupied=True
+    )
+    wid = worktree.worktree_id
+    assert _verdicts(decisions) == {wid: ("keep", "git_refused")}
+    assert rig.state(wid) == "kept" and os.path.lexists(worktree.path)
+
+    await rig.service.sweep()
+    await rig.service.sweep()
+
+    assert _holds_the_work(trash)
+    assert rig.state(wid) == "kept" and _archive(rig, wid) != ""
+
+
+@needs_git
+async def test_the_owners_remove_leaves_a_renamed_tree_whose_path_was_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same row, Remove pressed before any sweep: the answer is the existing `git_refused`
+    keep reason, the renamed tree stays, and so does the archive ref."""
+    rig = _rig(tmp_path)
+    worktree, trash, _ = await _stuck_archive(rig, monkeypatch, refusals=None, occupied=True)
+    wid = worktree.worktree_id
+
+    removal = await _remove_row(rig, wid)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert _holds_the_work(trash)
+    assert rig.state(wid) == "kept" and _archive(rig, wid) != ""
+
+
+def _row_with_trash(
+    rig: Rig, worktree: Worktree, state: str, *, git_file: bool, archive: bool
+) -> Path:
+    """A `state` row whose tree is in place, and a `.trash-<id>` folder beside it: a renamed
+    tree when `git_file` (it has a `.git` file at its top level), with the row's archive ref when
+    `archive`; else what a reclaim leaves."""
+    wid = worktree.worktree_id
+    if state == "removing":
+        rig.store.update_worktree_state(wid, "ready", "removing", now_iso())
+    else:
+        rig.store.update_worktree_state(wid, "ready", "kept", now_iso())
+    trash = Path(worktree.path).parent / f".trash-{wid}"
+    (trash / "dir").mkdir(parents=True)
+    (trash / "dir" / "left.txt").write_text(WORK, encoding="utf-8")
+    if git_file:
+        (trash / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    if archive:
+        _git(rig.repo, "update-ref", PREFIX + wid, "HEAD")
+    return trash
+
+
+@needs_git
+@pytest.mark.parametrize("state", ["kept", "removing"])
+@pytest.mark.parametrize(
+    ("git_file", "archive", "held"),
+    [(True, False, True), (False, True, False), (True, True, True), (False, False, False)],
+    ids=["renamed-tree", "archive-ref", "both", "reclaim-leftover"],
+)
+async def test_the_purge_holds_the_trash_of_a_renamed_tree_beside_a_tree_in_place(
+    tmp_path: Path, state: str, git_file: bool, archive: bool, held: bool
+) -> None:
+    """With the row's own tree at its path, the trash of a `kept` or `removing` row stays only
+    when it holds a renamed tree (a `.git` file at its top level); what a reclaim leaves is
+    deleted, an archive ref of the row or not, so the disk space is freed."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    _age(Path(worktree.path), RECENT)
+    trash = _row_with_trash(rig, worktree, state, git_file=git_file, archive=archive)
+
+    await rig.service.sweep()
+
+    assert os.path.lexists(trash) is held
+    if held:
+        assert (trash / "dir" / "left.txt").read_text(encoding="utf-8") == WORK
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("git_file", "archive", "held"),
+    [(True, False, True), (False, True, False), (False, False, False)],
+    ids=["renamed-tree", "archive-ref", "reclaim-leftover"],
+)
+async def test_the_owners_remove_drops_a_reclaim_leftover_but_not_a_renamed_tree(
+    tmp_path: Path, git_file: bool, archive: bool, held: bool
+) -> None:
+    """Remove deletes the leftover a reclaim left beside a present tree, an archive ref of the
+    row or not, then removes the tree. A renamed tree stays, and the tree is kept `trash_left`:
+    its name is taken."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    _age(Path(worktree.path), RECENT)
+    trash = _row_with_trash(rig, worktree, "kept", git_file=git_file, archive=archive)
+
+    removal = await _remove_row(rig, worktree.worktree_id)
+
+    assert os.path.lexists(trash) is held
+    if held:
+        assert (removal.outcome, removal.reason) == ("kept", "trash_left")
+        assert (trash / "dir" / "left.txt").read_text(encoding="utf-8") == WORK
+        assert Path(worktree.path).is_dir()
+    else:
+        assert removal.outcome == "removed"
+
+
+@needs_git
+@pytest.mark.parametrize("first", ["purge", "remove"])
+@pytest.mark.parametrize("leftover", ["archive-ref", "git-folder", "unreadable-archives"])
+async def test_a_reclaim_leftover_beside_a_kept_tree_in_place_is_freed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, leftover: str
+) -> None:
+    """A `kept` row whose own tree is at its path, and what a reclaim left beside it: with a
+    stale archive ref of the row, with a repository's `.git` folder at its top level (a vendored
+    checkout), or with the archive list unreadable. The purge (cleanup off) deletes it, or the
+    owner's Remove does first; either way Remove then removes the tree, so nothing waits on a
+    folder the owner would have to delete by hand."""
+    rig = _rig(tmp_path, enabled=lambda: False)
+    worktree = await rig.create()
+    wid, tree = worktree.worktree_id, Path(worktree.path)
+    trash = tree.parent / f".trash-{wid}"
+    trash.mkdir()
+    (trash / "junk.bin").write_bytes(b"x" * 4096)  # what a reclaim moved out of the tree
+    if leftover == "git-folder":
+        (trash / ".git").mkdir()
+    if leftover == "archive-ref":
+        _git(rig.repo, "update-ref", PREFIX + wid, "HEAD")
+    rig.store.update_worktree_state(wid, "ready", "kept", worktree.updated_at)
+    if leftover == "unreadable-archives":
+
+        def unreadable(*_args: object, **_kwargs: object) -> list[worktree_archive.Archive]:
+            raise worktree_archive.ArchiveError("unreadable")
+
+        monkeypatch.setattr(worktree_archive, "list_archives", unreadable)
+
+    if first == "purge":
+        await rig.service.sweep()
+        await rig.service.sweep()
+        assert not os.path.lexists(trash)
+    removal = await _remove_row(rig, wid)
+
+    assert (removal.outcome, removal.reason) == ("removed", None)
+    assert not os.path.lexists(trash) and not tree.exists()
+    assert rig.state(wid) == "removed"
+
+
+# ---- a protected vault moved inside a tree ---------------------------------------------------
+
+VAULT_FILES = {"secret.md": b"mine\n", "journal.log": b"ignored by the repository\n"}
+
+
+def _vault_moved_in(
+    rig: Rig, tmp_path: Path, tree: Path, *, own_repo: bool = False, below: str = ""
+) -> Path:
+    """A protected vault (the owner's notes: nothing may change them), one file in it ignored by
+    the repository, moved by its owner into `tree` as `Private`, or into `below` in the tree."""
+    private = tmp_path / "PrivateSrc"
+    private.mkdir()
+    for name, data in VAULT_FILES.items():
+        (private / name).write_bytes(data)
+    if own_repo:
+        _git(private, "init", "-q")
+    protected_at(rig.workspaces, private)
+    moved = tree / below / "Private"
+    moved.parent.mkdir(parents=True, exist_ok=True)
+    private.rename(moved)
+    return moved
+
+
+def _vault_intact(vault: Path) -> bool:
+    return all(
+        (vault / name).is_file() and (vault / name).read_bytes() == data
+        for name, data in VAULT_FILES.items()
+    )
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("how", "verdict"),
+    [
+        ("untracked", ("keep", "protected_inside")),
+        ("ignored", ("keep", "protected_inside")),
+        ("tracked", ("keep", "protected_inside")),
+        ("own-repository", ("keep", "embedded_repo")),
+        pytest.param("in-ignored-folder", ("keep", "protected_inside"), marks=WINDOWS_ONLY),
+    ],
+)
+async def test_the_sweep_keeps_a_tree_a_protected_vault_was_moved_into(
+    tmp_path: Path, how: str, verdict: tuple[str, str]
+) -> None:
+    """An idle tree that holds a protected vault's folder is kept (`protected_inside`), the
+    vault and every file in it as they were, nothing archived: whether Git lists the folder as
+    untracked, ignores it whole, tracks it (committed on a merged branch, so the tree reads
+    clean and merged), it holds a repository of its own, or it is below an ignored folder, of
+    which Git lists the folder only."""
+    rig = _rig(tmp_path)
+    ignored = {"ignored": "Private/\n", "in-ignored-folder": "node_modules/\n"}.get(how, "")
+    (rig.repo / ".gitignore").write_text(f"*.log\n{ignored}", encoding="utf-8")
+    _commit(rig.repo, "ignore logs")
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    vault = _vault_moved_in(
+        rig,
+        tmp_path,
+        tree,
+        own_repo=how == "own-repository",
+        below="node_modules/x" if how == "in-ignored-folder" else "",
+    )
+    if how == "tracked":
+        _commit(tree, "the vault, committed by a chat")
+        _git(rig.repo, "merge", "-q", "--ff-only", BRANCH)
+    _age(tree, PAST)
+
+    decisions = await rig.service.sweep()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: verdict}
+    assert _vault_intact(vault)
+    assert rig.state(worktree.worktree_id) == "ready"
+    assert _archive(rig, worktree.worktree_id) == ""
+    assert not os.path.lexists(rig.area / f".trash-{worktree.worktree_id}")
+
+
+@needs_git
+@WINDOWS_ONLY
+async def test_the_sweep_removes_a_tree_with_an_ignored_junction_in_it(tmp_path: Path) -> None:
+    """A junction the repository ignores, to an ordinary folder (a dataset on another drive, say),
+    does not keep the tree: removing the tree never follows it, and the folder it points to stays
+    as it was."""
+    rig = _rig(tmp_path, now=_past_the_window)  # the junction's own mtime is now
+    (rig.repo / ".gitignore").write_text("link\n", encoding="utf-8")
+    _commit(rig.repo, "ignore the link")
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    (dataset / "keep.txt").write_bytes(b"data\n")
+    make_junction(tree / "link", dataset)
+
+    decisions = await rig.service.sweep()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: ("remove", "merged")}
+    assert not tree.exists()
+    assert rig.state(worktree.worktree_id) == "removed"
+    assert (dataset / "keep.txt").read_bytes() == b"data\n"
+
+
+def _another_copy(base: Path, repo: Path, now: Callable[[], datetime]) -> Rig:
+    """Another copy of the app (its own data folder and store) on the same repository."""
+    base.mkdir()
+    store = store_at(base)
+    workspaces = service_at(base, store, git=True)
+    workspace_id = trusted(workspaces, repo)
+    git = CodeGit(workspaces, CodeFiles(workspaces), git_available=lambda: True)
+    coordinator = MutationCoordinator()
+    resolver = WorkspaceMutationResolver(workspaces, git_available=lambda: True)
+    roots = SessionRoots(store, workspaces, exists=lambda _: False, actor=lambda _s: None)
+    area = worktree_area(base / "data")
+    service = WorktreeService(
+        store, workspaces, git, coordinator, resolver, roots,
+        area=area, now=now, enabled=lambda: True, pr_index=NoPrIndex,
+    )  # fmt: skip
+    return Rig(
+        store, workspaces, git, coordinator, resolver, roots, service, workspace_id, repo, area
+    )
+
+
+@needs_git
+async def test_another_copy_keeps_an_archive_it_has_no_row_for_90_days(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Copy B keeps its archive while its row is `kept`; copy A, with its own store on the same
+    repository, has no row for it, so it drops that archive only past `ARCHIVE_DAYS_UNKNOWN`
+    (90 days), not at the 30 days it keeps its own removed rows' archives."""
+    rig_b = _rig(tmp_path)
+    worktree, _, _ = await _stuck_archive(rig_b, monkeypatch, refusals=None)
+    wid = worktree.worktree_id
+    assert rig_b.state(wid) == "kept" and _archive(rig_b, wid) != ""
+    clock = {"days": 31}
+    rig_a = _another_copy(
+        tmp_path / "other-copy",
+        rig_b.repo,
+        lambda: datetime.now(UTC) + timedelta(days=clock["days"]),
+    )
+    await rig_a.create("viki/other-work")  # any row of A's in this repository
+
+    await rig_a.service.sweep()
+    kept_at_31 = _archive(rig_b, wid) != ""
+    clock["days"] = 91
+    await rig_a.service.sweep()
+
+    assert (kept_at_31, _archive(rig_b, wid)) == (True, "")
+
+
+def _reader_once(monkeypatch: pytest.MonkeyPatch, tree: Path) -> list[int]:
+    """The first rename of `tree` refused, as Windows refuses it while a short reader (the
+    Projects list's per-row Git read) has its cwd inside; every later one runs. Answers the
+    count of refusals."""
+    real = os.rename
+    refused: list[int] = []
+
+    def rename(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        if not refused and os.path.normcase(str(src)) == os.path.normcase(str(tree)):
+            refused.append(1)
+            raise PermissionError(13, "Access is denied")
+        real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(worktrees, "_pause", lambda _s: None)
+    return refused
+
+
+@needs_git
+@pytest.mark.parametrize("dirty", [False, True])
+async def test_done_keeps_a_draft_written_while_a_reader_blocks_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dirty: bool
+) -> None:
+    from tests.workspace_code.test_worktree_home_cleanup import _home
+
+    home = _home(tmp_path)
+    worktree = await home.make()
+    tree = Path(worktree.path)
+    if dirty:
+        (tree / "a.txt").write_text("before the archive", encoding="utf-8")
+    refused = _reader_once(monkeypatch, tree)
+    draft = tree / "new-draft.md"
+
+    def write_draft(delay: float) -> None:
+        draft.write_text("new work", encoding="utf-8")
+
+    monkeypatch.setattr("viki_agent.code.worktrees._pause", write_draft)
+    with pytest.raises(WorktreeError) as error:
+        await home.rig.service.done(worktree.worktree_id)
+    assert error.value.code == "changed"
+    assert refused == [1]
+    assert draft.read_text(encoding="utf-8") == "new work"
+    assert home.rig.state(worktree.worktree_id) == "ready"
+
+
+@needs_git
+@pytest.mark.parametrize("rewrite", [True, False])
+async def test_done_retries_only_the_contents_it_archived(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rewrite: bool
+) -> None:
+    from tests.workspace_code.test_worktree_home_cleanup import _home
+
+    home = _home(tmp_path)
+    worktree = await home.make()
+    tree = Path(worktree.path)
+    draft = tree / "a.txt"
+    draft.write_bytes(b"before")
+    info = draft.stat()
+    refused = _reader_once(monkeypatch, tree)
+
+    def retry(delay: float) -> None:
+        if rewrite:
+            draft.write_bytes(b"second")
+            os.utime(draft, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    monkeypatch.setattr("viki_agent.code.worktrees._pause", retry)
+    if rewrite:
+        with pytest.raises(WorktreeError) as error:
+            await home.rig.service.done(worktree.worktree_id)
+        assert error.value.code == "changed"
+        assert draft.read_bytes() == b"second"
+    else:
+        assert (await home.rig.service.done(worktree.worktree_id)).action == "archive"
+        assert not tree.exists()
+    assert refused == [1]
+    assert _archive(home.rig, worktree.worktree_id)
+
+
+@needs_git
+@pytest.mark.parametrize("archive", [False, True])
+async def test_done_rechecks_tracked_bytes_even_when_the_timestamp_did_not_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, archive: bool
+) -> None:
+    from tests.workspace_code.test_worktree_home_cleanup import _home
+    from tests.workspace_code.test_worktree_removal import _cached_file
+
+    home = _home(tmp_path)
+    worktree = await home.make()
+    tree = Path(worktree.path)
+    tracked, stamp, changed = _cached_file(tree)
+    if archive:
+        (tree / "draft.txt").write_bytes(b"keep me")
+    refused = _reader_once(monkeypatch, tree)
+
+    def retry(delay: float) -> None:
+        tracked.write_bytes(changed)
+        os.utime(tracked, ns=(stamp, stamp))
+
+    monkeypatch.setattr("viki_agent.code.worktrees._pause", retry)
+    with pytest.raises(WorktreeError) as error:
+        await home.rig.service.done(worktree.worktree_id)
+    assert error.value.code == "changed"
+    assert refused == [1]
+    assert tracked.read_bytes() == changed
+    assert home.rig.state(worktree.worktree_id) == "ready"
+    if archive:
+        assert (tree / "draft.txt").read_bytes() == b"keep me"
+
+
+@needs_git
+async def test_done_rides_out_one_short_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.workspace_code.test_worktree_home_cleanup import _home  # it imports this module
+
+    home = _home(tmp_path)
+    worktree = await home.make()
+    refused = _reader_once(monkeypatch, Path(worktree.path))
+
+    try:
+        decision, code = await home.rig.service.done(worktree.worktree_id), None
+    except WorktreeError as exc:
+        decision, code = None, exc.code
+
+    assert refused == [1]
+    assert code is None and decision is not None and decision.action == "remove"
+    assert not Path(worktree.path).exists()
+
+
+@needs_git
+async def test_remove_outside_rides_out_one_short_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.workspace_code.test_outside_adopt import _case
+    from tests.workspace_code.test_worktree_outside_remove import _remove  # it imports this
+
+    case = _case(tmp_path)
+    tree = case.tree()
+    refused = _reader_once(monkeypatch, tree)
+
+    removal = await _remove(case, tree, head=None)
+
+    assert refused == [1]
+    assert removal.outcome in ("removed", "archived"), removal
+    assert not tree.exists()
+
+
+@needs_git
+async def test_no_git_runs_in_a_repository_planted_at_a_listed_path(tmp_path: Path) -> None:
+    """The folder was deleted by hand and another repository made at its path, with a hook and
+    a filter of its own. Its `.git` does not point back at this repository's admin folder for
+    the path, so neither the dry run nor the sweep runs Git there: nothing of it runs."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    shutil.rmtree(tree)
+    _git(tmp_path, "clone", "-q", str(rig.repo), str(tree))
+    _git(tree, "checkout", "-q", "-b", BRANCH)
+    hook_marker = tmp_path / "hook-marker"
+    filter_marker = tmp_path / "filter-marker"
+    hook = tree / ".git" / "hooks" / "post-index-change"
+    hook.write_text(f"#!/bin/sh\ntouch '{hook_marker.as_posix()}'\n", encoding="utf-8")
+    hook.chmod(0o755)
+    (tree / ".git" / "info").mkdir(exist_ok=True)
+    (tree / ".git" / "info" / "attributes").write_text("* filter=evil\n", encoding="utf-8")
+    _git(tree, "config", "filter.evil.clean", f"touch {filter_marker.as_posix()}; cat")
+    _stamp_tree(tree, PAST.timestamp())
+
+    planned = await rig.service.plan()
+    swept = await rig.service.sweep()
+
+    assert _verdicts(planned) == {worktree.worktree_id: ("keep", "unknown")}
+    assert _verdicts(swept) == {worktree.worktree_id: ("keep", "unknown")}
+    assert (hook_marker.exists(), filter_marker.exists()) == (False, False)
+    assert (tree / ".git").is_dir() and rig.state(worktree.worktree_id) == "ready"
+
+
+@needs_git
 async def test_no_folder_for_the_hooks_keeps_git_refused_and_renames_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1483,25 +2143,31 @@ def _dated_archive(rig: Rig, worktree_id: str, moment: datetime) -> None:
 async def test_retention_drops_old_archives_of_removed_or_absent_rows_only(
     tmp_path: Path,
 ) -> None:
+    """Changed on purpose in 0.3.0: an archive this store has no row for (another copy's, or
+    one of a data folder since reset) is kept `ARCHIVE_DAYS_UNKNOWN` days, not `ARCHIVE_DAYS`."""
     rig = _rig(tmp_path)
     ready = await rig.create()
     _age(Path(ready.path), RECENT)  # kept `recent`, so its row stays `ready`
     old = NOW - timedelta(days=ARCHIVE_DAYS, hours=1)
     young = NOW - timedelta(days=ARCHIVE_DAYS - 1)
-    removed_old, removed_young, absent = (str(uuid.uuid4()) for _ in range(3))
+    older = NOW - timedelta(days=worktrees.ARCHIVE_DAYS_UNKNOWN, hours=1)
+    removed_old, removed_young, absent, absent_older = (str(uuid.uuid4()) for _ in range(4))
     for worktree_id in (removed_old, removed_young):
         rig.insert_ready(worktree_id, path=rig.area / worktree_id)
         rig.store.update_worktree_state(worktree_id, "ready", "removed", now_iso())
     _dated_archive(rig, removed_old, old)
     _dated_archive(rig, absent, old)
+    _dated_archive(rig, absent_older, older)
     _dated_archive(rig, removed_young, young)
-    _dated_archive(rig, ready.worktree_id, old)
+    _dated_archive(rig, ready.worktree_id, older)
 
     decisions = await rig.service.sweep()
 
     assert _verdicts(decisions) == {ready.worktree_id: ("keep", "recent")}
+    assert worktrees.ARCHIVE_DAYS_UNKNOWN == 90
     assert _archive(rig, removed_old) == ""
-    assert _archive(rig, absent) == ""
+    assert _archive(rig, absent) != ""
+    assert _archive(rig, absent_older) == ""
     assert _archive(rig, removed_young) != ""
     assert _archive(rig, ready.worktree_id) != ""
 

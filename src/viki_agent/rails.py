@@ -13,16 +13,29 @@ Rules (tests/acceptance/test_rails_accept.py pins them):
   single spaces, stripped), `tools` (a plain comma-separated value, or an indented YAML `- item`
   sequence collected into that same comma-separated form, split and stripped, [] when absent),
   `model` ("" when absent). A file without frontmatter is skipped. `last_run` comes from
-  `last_runs` by name ("" when the agent never ran).
+  `last_runs` by name ("" when the agent never ran). An agent file that is a link (a symbolic
+  link, a junction or another name-surrogate reparse point) is skipped, as is one replaced
+  between that check and its read, and only the first 256 KiB of each file is read. When
+  `.claude` or `.claude/agents` is a symbolic link or a junction, the list is []. The listing
+  stops at 1,000 entries or 2 s and keeps the agents read so far.
 - last_runs(project_dir): {agentType: ISO 8601 UTC, second precision, "Z" suffix} of the newest
   file per agentType over every `<project_dir>/*/subagents/**/*.meta.json` whose JSON object
   has a string `agentType`; unreadable or malformed files are skipped; a missing folder gives {}.
-  A meta file is read again only when its size or modification time changed.
+  A meta file is read again only when its size or modification time changed. The walk stops at
+  50,000 entries or 2 s and keeps the newest stamps found so far.
 - routines(): the three planned rows, in this order, all planned=True until a schedule exists:
   ("07:30", "/daily · morning brief"), ("22:00", "curator · nightly"),
   ("Sun 18:00", "/weekly + /retro").
 - counts(vault): files (not directories; any path part starting with "." excluded) anywhere under
-  `30-knowledge/`, `40-sources/` and `00-inbox/`; a missing folder counts 0.
+  `30-knowledge/`, `40-sources/` and `00-inbox/`; a missing folder counts 0. A file symbolic
+  link counts (by its stat; it is never read).
+- Every walk (counts, last_runs) lists folders one at a time and never descends a folder link:
+  a symbolic link or a junction is neither followed nor counted, and a counted folder that is
+  itself one counts 0. A cloud placeholder folder is a real folder and is walked. A folder that
+  cannot be listed is skipped. The walks run in the server's shared thread pool and a thread
+  cannot be cancelled, so each one is bounded whatever the folder holds: counts stops at
+  200,000 entries or 3 s over its three folders and then raises, which read() reports as
+  counts_state "error" (no partial numbers). A bound that is hit is logged once per launch.
 - git_chip(vault): through winproc.git, independently read the current branch, short HEAD,
   HEAD commit date, and status. Only a successful status read gives a dirty count, including
   zero. Failed status is unknown, never clean. A successful blank branch with known HEAD is
@@ -33,7 +46,9 @@ Rules (tests/acceptance/test_rails_accept.py pins them):
   `winproc.untrusted_git` (a vault's own repository settings are nobody's to trust, at any
   policy), and status stays out of submodules.
 - vault_git(vault): the same four lookups, giving the chip and, from the same status answer
-  (`--porcelain -z --no-renames`, read unstripped), the changed paths. `dirty` counts every
+  (`--porcelain -z --no-renames`, read unstripped), the changed paths. Untracked files are
+  shown whatever the vault's Git configuration says (`--untracked-files=normal`, which also
+  lists an untracked folder as one path). `dirty` counts every
   record. The list holds at most 200 paths (`truncated` when more qualified) and leaves out a
   path longer than 1024 characters, one with a control character or lone surrogate, and one
   with any part the code reader treats as private (`code.code_files.is_private`): private
@@ -53,16 +68,19 @@ Rules (tests/acceptance/test_rails_accept.py pins them):
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
 import re
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from stat import S_ISDIR
+from stat import S_ISDIR, S_ISREG
 from typing import Literal
 
-from viki_agent import winproc
+from viki_agent import osfs, winproc
 from viki_agent.events import (
     AgentInfo,
     ChangedPath,
@@ -120,10 +138,143 @@ def _read_text_or_none(path: Path) -> str | None:
     return text.removeprefix("﻿")
 
 
-def _read_text(path: Path) -> str:
-    """UTF-8 text of `path` (CRLF is normalised by text-mode read; a leading BOM is stripped
-    here, since plain "utf-8" decoding leaves it in). "" when the file can't be read."""
-    return _read_text_or_none(path) or ""
+# --- bounded walks ---------------------------------------------------------------------------
+#
+# The rail's reads run in the server's shared thread pool, beside the chat list, search and
+# history reads, and a thread cannot be cancelled. So every walk ends by itself: it never
+# descends a folder link, and it stops at an entry cap and a deadline whatever the folder
+# holds. With every part at its bound and git at its own (5 s a lookup), one rail read holds a
+# thread for at most about 32 s, inside the window's 60 s refresh.
+#
+# counts: 200,000 entries is far above a large personal vault (a few thousand notes in the three
+# folders) and a local SSD lists that many in about a second; 3 s leaves room for a slow disk.
+# last_runs and agents read Claude's own folders, which are smaller, so they get 50,000 and
+# 1,000 entries and 2 s each.
+_COUNTS_ENTRIES = 200_000
+_COUNTS_SECONDS = 3.0
+_LAST_RUNS_ENTRIES = 50_000
+_LAST_RUNS_SECONDS = 2.0
+_AGENTS_ENTRIES = 1_000
+_AGENTS_SECONDS = 2.0
+_AGENT_FILE_BYTES = 256 * 1024
+
+# Windows reparse tags with this bit name another path (symbolic links, junctions, WSL links);
+# cloud placeholders do not have it and stay ordinary files and folders.
+_NAME_SURROGATE = 0x20000000
+
+# Each bound hit is logged once per launch: the rail refreshes every 60 s.
+_LOGGED_BUDGETS: set[str] = set()
+
+# The listing call, kept as a module name so a test can refuse one folder.
+_scandir = os.scandir
+
+
+class _WalkBudget(Exception):
+    """A walk reached its entry cap or its deadline."""
+
+
+class _Budget:
+    """Entries left and a monotonic deadline, shared by every folder of one call."""
+
+    __slots__ = ("deadline", "entries_left")
+
+    def __init__(self, entries: int, seconds: float) -> None:
+        self.entries_left = entries
+        self.deadline = time.monotonic() + seconds
+
+    def spend(self) -> None:
+        self.entries_left -= 1
+        if self.entries_left < 0 or time.monotonic() >= self.deadline:
+            raise _WalkBudget
+
+
+def _log_budget_once(part: str) -> None:
+    if part not in _LOGGED_BUDGETS:
+        _LOGGED_BUDGETS.add(part)
+        _LOGGER.warning("rails: %s budget", part)
+
+
+def _is_real_folder(entry: os.DirEntry[str]) -> bool:
+    """A folder the walk may enter: a directory that is neither a symbolic link nor a junction.
+    Every other reparse point (a cloud placeholder folder) is an ordinary folder here."""
+    return (
+        entry.is_dir(follow_symlinks=False) and not entry.is_symlink() and not entry.is_junction()
+    )
+
+
+def _is_real_folder_path(path: Path) -> bool:
+    try:
+        return S_ISDIR(path.lstat().st_mode) and not path.is_junction()
+    except OSError:
+        return False
+
+
+def _is_link_path(path: Path) -> bool:
+    """A symbolic link or a junction (a path that does not exist is neither)."""
+    try:
+        return path.is_symlink() or path.is_junction()
+    except OSError:
+        return False
+
+
+def _walk_files(folder: Path, budget: _Budget, *, hidden: bool) -> Iterator[os.DirEntry[str]]:
+    """Each file entry under `folder`, from an explicit stack of folders. Folder links are never
+    entered and never yielded; a file symbolic link is yielded (it is only ever stat'ed). With
+    `hidden` False a name starting with "." is neither entered nor yielded. A folder that
+    cannot be listed is skipped. Every listed entry spends the budget, which raises
+    `_WalkBudget` when it runs out."""
+    stack = [os.fspath(folder)]
+    while stack:
+        try:
+            listing = _scandir(stack.pop())
+        except OSError:
+            continue
+        with listing:
+            while True:
+                try:
+                    entry = next(listing)
+                except StopIteration, OSError:
+                    break
+                budget.spend()
+                if not hidden and entry.name.startswith("."):
+                    continue
+                try:
+                    if _is_real_folder(entry):
+                        stack.append(entry.path)
+                        continue
+                    is_file = entry.is_file()
+                except OSError:
+                    continue
+                if is_file:
+                    yield entry
+
+
+def _is_link_entry(entry: os.DirEntry[str]) -> bool:
+    """A symbolic link, a junction or any other reparse point that names another path."""
+    info = entry.stat(follow_symlinks=False)
+    return (
+        entry.is_symlink()
+        or entry.is_junction()
+        or bool(getattr(info, "st_reparse_tag", 0) & _NAME_SURROGATE)
+    )
+
+
+def _agent_text(path: str, checked: os.stat_result) -> str | None:
+    """The first `_AGENT_FILE_BYTES` of an agent file as text, newlines normalised as a text-mode
+    read would and a leading BOM stripped. None when it can't be read, or when the file opened
+    is not the file `checked` described (it was replaced after the check)."""
+
+    def same_file(fd: int) -> None:
+        opened = os.fstat(fd)
+        if (opened.st_ino, opened.st_dev) != (checked.st_ino, checked.st_dev):
+            raise OSError(errno.ESTALE, "the file changed after it was checked")
+
+    try:
+        raw = osfs.read_regular(path, _AGENT_FILE_BYTES, follow_symlinks=False, pre_read=same_file)
+    except OSError:
+        return None
+    text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return text.removeprefix("﻿")
 
 
 def _strip_quotes(value: str) -> str:
@@ -177,26 +328,48 @@ def _parse_frontmatter(text: str) -> dict[str, str] | None:
 
 def agents(vault: Path, last_runs: dict[str, str]) -> list[AgentInfo]:
     folder = vault / ".claude" / "agents"
+    # A link or a junction there would lead the read out of the vault. A missing or plain-file
+    # folder is left to the listing below, which reports it as it always did.
+    if _is_link_path(folder.parent) or _is_link_path(folder):
+        return []
+    budget = _Budget(_AGENTS_ENTRIES, _AGENTS_SECONDS)
     try:
-        paths = [p for p in folder.iterdir() if p.is_file() and p.suffix == ".md"]
+        listing = _scandir(folder)
     except FileNotFoundError:
         return []
     out: list[AgentInfo] = []
-    for path in paths:
-        fields = _parse_frontmatter(_read_text(path))
-        if fields is None:
-            continue
-        name = fields.get("name") or path.stem
-        tools = [tool.strip() for tool in fields.get("tools", "").split(",") if tool.strip()]
-        out.append(
-            AgentInfo(
-                name=name,
-                description=fields.get("description", ""),
-                tools=tools,
-                model=fields.get("model", ""),
-                last_run=last_runs.get(name, ""),
-            )
-        )
+    try:
+        with listing:
+            for entry in listing:
+                budget.spend()
+                path = Path(entry.path)
+                if path.suffix != ".md":
+                    continue
+                try:
+                    # The listing's own entry data carries no file identity on Windows, so the
+                    # check and the identity come from one lstat of the path.
+                    checked = os.lstat(entry.path)
+                    if _is_link_entry(entry) or not S_ISREG(checked.st_mode):
+                        continue
+                except OSError:
+                    continue
+                text = _agent_text(entry.path, checked)
+                fields = _parse_frontmatter(text) if text is not None else None
+                if fields is None:
+                    continue
+                name = fields.get("name") or path.stem
+                tools = [t.strip() for t in fields.get("tools", "").split(",") if t.strip()]
+                out.append(
+                    AgentInfo(
+                        name=name,
+                        description=fields.get("description", ""),
+                        tools=tools,
+                        model=fields.get("model", ""),
+                        last_run=last_runs.get(name, ""),
+                    )
+                )
+    except _WalkBudget:
+        _log_budget_once("agents")
     out.sort(key=lambda agent: agent.name)
     return out
 
@@ -221,31 +394,60 @@ def _agent_type(text: str) -> str | None:
 _META_CACHE: tuple[Path, dict[Path, tuple[int, int, str | None]]] | None = None
 
 
+def _meta_paths(project_dir: Path, budget: _Budget) -> Iterator[Path]:
+    """`<project_dir>/*/subagents/**/*.meta.json`, through real folders only."""
+    try:
+        listing = _scandir(project_dir)
+    except OSError:
+        return
+    sessions: list[str] = []
+    with listing:
+        while True:
+            try:
+                entry = next(listing)
+            except StopIteration, OSError:
+                break
+            budget.spend()
+            try:
+                if _is_real_folder(entry):
+                    sessions.append(entry.path)
+            except OSError:
+                continue
+    for session in sessions:
+        subagents = Path(session, "subagents")
+        if not _is_real_folder_path(subagents):
+            continue
+        for entry in _walk_files(subagents, budget, hidden=True):
+            if entry.name.endswith(".meta.json"):
+                yield Path(entry.path)
+
+
 def last_runs(project_dir: Path) -> dict[str, str]:
     global _META_CACHE
-    try:
-        paths = list(project_dir.glob("*/subagents/**/*.meta.json"))
-    except FileNotFoundError:
-        return {}
+    budget = _Budget(_LAST_RUNS_ENTRIES, _LAST_RUNS_SECONDS)
     cached = _META_CACHE[1] if _META_CACHE is not None and _META_CACHE[0] == project_dir else {}
     fresh: dict[Path, tuple[int, int, str | None]] = {}
     newest: dict[str, float] = {}
-    for path in paths:
-        try:
-            stat = path.stat()
-        except OSError:
-            continue
-        known = cached.get(path)
-        if known is not None and known[:2] == (stat.st_mtime_ns, stat.st_size):
-            agent_type = known[2]
-        else:
-            text = _read_text_or_none(path)
-            if text is None:
+    try:
+        for path in _meta_paths(project_dir, budget):
+            try:
+                stat = path.stat()
+            except OSError:
                 continue
-            agent_type = _agent_type(text)
-        fresh[path] = (stat.st_mtime_ns, stat.st_size, agent_type)
-        if agent_type is not None and stat.st_mtime > newest.get(agent_type, float("-inf")):
-            newest[agent_type] = stat.st_mtime
+            known = cached.get(path)
+            if known is not None and known[:2] == (stat.st_mtime_ns, stat.st_size):
+                agent_type = known[2]
+            else:
+                text = _read_text_or_none(path)
+                if text is None:
+                    continue
+                agent_type = _agent_type(text)
+            fresh[path] = (stat.st_mtime_ns, stat.st_size, agent_type)
+            if agent_type is not None and stat.st_mtime > newest.get(agent_type, float("-inf")):
+                newest[agent_type] = stat.st_mtime
+    except _WalkBudget:
+        # Keep what was found: the roster shows the newest runs seen, never an endless walk.
+        _log_budget_once("last_runs")
     _META_CACHE = (project_dir, fresh)
     return {agent_type: _iso_seconds(mtime) for agent_type, mtime in newest.items()}
 
@@ -259,14 +461,14 @@ def routines() -> list[Routine]:
 
 
 def counts(vault: Path) -> VaultCounts:
+    """Raises `_WalkBudget` past its bound: the counts are then unavailable, never partial."""
+    budget = _Budget(_COUNTS_ENTRIES, _COUNTS_SECONDS)
+
     def count_files(folder: Path) -> int:
-        if not folder.is_dir():
+        # A missing folder, and one that is itself a link or a junction, counts 0.
+        if not _is_real_folder_path(folder):
             return 0
-        return sum(
-            1
-            for p in folder.rglob("*")
-            if p.is_file() and not any(part.startswith(".") for part in p.relative_to(folder).parts)
-        )
+        return sum(1 for _ in _walk_files(folder, budget, hidden=False))
 
     return VaultCounts(
         knowledge=count_files(vault / "30-knowledge"),
@@ -416,7 +618,13 @@ def vault_git(vault: Path) -> tuple[GitChip, VaultChanges | None]:
                 _DATE_SEEN[vault] = (head_read, date)
         # Unstripped: the first record of an unstaged change starts with a space.
         status = try_git(
-            "status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all", strip=False
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=all",
+            "--untracked-files=normal",
+            strip=False,
         )
         absent = (
             status is None
@@ -501,6 +709,8 @@ def rails_read(vault: Path, project_dir: Path) -> Rails:
     try:
         count = counts(vault)
         counts_state = "ready"
+    except _WalkBudget:
+        _log_budget_once("counts")
     except Exception as exc:
         _LOGGER.warning("rails: counts failed (%s)", type(exc).__name__)
     try:

@@ -34,7 +34,7 @@ _BLOCK_SCALAR = re.compile(r"[|>][1-9+-]*[ \t]*(?:#.*)?\Z")
 # comment after it; a plain scalar's comment.
 _QUOTED = re.compile(r"""('(?:[^']|'')*'|"(?:[^"\\]|\\.)*")(?:[ \t]+#.*)?\Z""")
 _FLOW_SEQUENCE = re.compile(r"\[([^\[\]{}]*)\](?:[ \t]+#.*)?\Z")
-_COMMENT = re.compile(r"[ \t]+#.*\Z")
+_COMMENT = re.compile(r"[ \t]#")
 # What a plain scalar may not start with to count as a pattern here: YAML's indicators.
 _INDICATORS = "-?:,[]{}#&*!|>%@`'\""
 _NULLS = frozenset({"", "~", "null", "Null", "NULL"})
@@ -65,7 +65,10 @@ def _scalar(value: str) -> bool:
         return len(quoted.group(1)) > 2
     if not value or value[0] in _INDICATORS:
         return False
-    return _COMMENT.sub("", value) not in _NULLS
+    # The first space or tab before a `#` starts the comment; one search keeps this linear.
+    hit = _COMMENT.search(value)
+    plain = value if hit is None else value[: hit.start()].rstrip(" \t")
+    return plain not in _NULLS
 
 
 def _pattern(value: str) -> bool:

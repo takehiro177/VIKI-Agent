@@ -707,3 +707,44 @@ async def test_known_failure_denies_confirmed_allow_before_cleanup_and_preserves
         for bridge in bridges.values():
             assert bridge.socket.closed.is_set() and bridge.transport.closes == 1
             assert not bridge.timer.sleepers
+
+
+def _posted_texts(harness: Harness) -> list[str]:
+    return [body.get("text") or body.get("content") or "" for body in harness.sent_bodies()]
+
+
+@pytest.mark.parametrize("in_flight", [False, True])
+async def test_turn_off_posts_the_stop_line_even_while_a_post_is_in_flight(
+    bridge: Harness, tmp_path: Path, in_flight: bool
+) -> None:
+    from tests.messaging.test_mattermost_bot import Rig
+
+    rig = Rig(tmp_path)
+    bot = RemoteBot(bridge.channel, rig.manager, rig.approvals, create_actor=rig.create)
+    running = asyncio.create_task(bot.run())
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = bridge.transport.handler
+
+    async def held(request: httpx2.Request) -> Any:
+        response = original(request)
+        if b"Long reply in flight" in request.content:
+            entered.set()
+            await release.wait()
+        return response
+
+    try:
+        await asyncio.wait_for(bridge.sent.wait(), 5)
+        await settle()
+        assert bot.state == "connected"
+        if in_flight:
+            bridge.transport.handler = held
+            bot._reply("Long reply in flight", "")
+            await asyncio.wait_for(entered.wait(), 5)
+        bot.disarm("turned_off")  # What MessagingRuntime.set_enabled(provider, False) does first.
+        await bot.close()
+    finally:
+        release.set()
+        await asyncio.gather(running, return_exceptions=True)
+        await rig.approvals.close()
+        await rig.manager.close_all()
+    assert any("turned off" in text for text in _posted_texts(bridge)), _posted_texts(bridge)

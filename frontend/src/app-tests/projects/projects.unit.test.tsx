@@ -2133,7 +2133,9 @@ test("AC-13: Merge answered merged with cleanup remove lands on the project with
   expect(prActions.merge).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("region", { name: "fix-login" })).toBeNull();
   expect(screen.getByRole("region", { name: "app" }).querySelector("h2")?.textContent).toBe("app");
-  expect(document.querySelector(".projects-note")?.textContent).toBe("The worktree is removed.");
+  expect(document.querySelector(".projects-note")?.textContent).toBe(
+    "The worktree and its ignored files are removed.",
+  );
   // The project's pull requests are read again after the write.
   await waitFor(() => expect(pulls.api.project.mock.calls.length).toBeGreaterThan(reads));
 });

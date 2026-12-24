@@ -118,14 +118,26 @@ test("keeps only the rows of the workspace, with the reason's words", async () =
   expect(screen.getAllByText(FORGET).length).toBe(2);
 });
 
-test("renders nothing when there are no rows or the read fails", async () => {
+test("renders nothing when there are no rows", async () => {
   const empty = setup([row({ workspace_id: "w2" })]);
   await waitFor(() => expect(empty.list).toHaveBeenCalled());
   expect(empty.view.container.innerHTML).toBe("");
-  cleanup();
-  const failed = setup(new Error("down"));
-  await waitFor(() => expect(failed.list).toHaveBeenCalled());
-  expect(failed.view.container.innerHTML).toBe("");
+});
+
+test("a failed read says so and Retry reads again", async () => {
+  const list = vi
+    .fn()
+    .mockRejectedValueOnce(new VaultOpsError("overloaded"))
+    .mockResolvedValue([row()]);
+  const recovery: CodeRecoveryApi = { list, forget: vi.fn() };
+  render(<CodeRecovery recovery={recovery} workspaceId="w1" refreshKey={0} />);
+  await settle();
+  expect(screen.getByText("Couldn't read the recovery state.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await settle();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("Couldn't read the recovery state.")).toBeNull();
+  expect(screen.getByText("src/a.py")).toBeTruthy();
 });
 
 test("a declined confirm calls nothing", async () => {

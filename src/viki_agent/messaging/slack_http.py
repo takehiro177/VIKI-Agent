@@ -318,6 +318,10 @@ class SlackHttp:
                     self._failure_handler()
 
     def _http_failed(self, error: FixedHttpError) -> None:
+        if error.cancelled:
+            # The bridge is stopping, not the service failing: keep the binding so the
+            # farewell line can still post.
+            return
         if error.unanswered and self.stop_reason is None:
             self.stop_reason = "server_unreachable"
         if error.status_code == 429:

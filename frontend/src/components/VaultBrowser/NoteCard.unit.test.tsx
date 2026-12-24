@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { OverviewNote, VaultEntry } from "../../state/vaultApi";
 import { narrowBlock, readCss, ruleIn } from "../../testing/css";
-import { NoteCard } from "./NoteCard";
+import { NoteCard, plainSummary } from "./NoteCard";
 
 afterEach(cleanup);
 
@@ -337,4 +337,37 @@ it("leaves out the section a list already names and keeps a non-default type", (
   expect(container.querySelector(".note-card-kicker")?.textContent).toBe("thinking");
   rerender(card("thinking", false));
   expect(container.querySelector(".note-card-kicker")?.textContent).toBe("Knowledge · thinking");
+});
+
+it("the Featured card summary shows plain text, not wikilinks or Markdown marks", () => {
+  const summary =
+    "Builds on [[Beta]] and [[Gamma|the gamma note]], **matters** for [the docs](https://example.com).";
+  const { container } = render(
+    <NoteCard
+      noteRef="30-knowledge/alpha/SKILL.md"
+      overview={note({ summary })}
+      variant="lead"
+      kind="lead"
+      onOpen={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".note-card-summary")?.textContent).toBe(
+    "Builds on Beta and the gamma note, matters for the docs.",
+  );
+});
+
+it("keeps arithmetic intact and removes the whole link destination", () => {
+  expect(plainSummary("Total = 2 * 3 * 4")).toBe("Total = 2 * 3 * 4");
+  expect(plainSummary("See [units](https://example.org/Unit_(length)/more) today")).toBe(
+    "See units today",
+  );
+  expect(plainSummary("[a](x(y(z))) and [b](w)")).toBe("a and b");
+  expect(plainSummary("See [units](incomplete")).toBe("See [units](incomplete");
+});
+
+it("plainSummary drops inline marks and keeps the words", () => {
+  expect(plainSummary("A *b* _c_ `d` **e** [[N|alias]] [[M#H]] [t](u)")).toBe(
+    "A b c d e alias M t",
+  );
+  expect(plainSummary("snake_case_name stays")).toBe("snake_case_name stays");
 });

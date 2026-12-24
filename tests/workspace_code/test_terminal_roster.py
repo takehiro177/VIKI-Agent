@@ -177,6 +177,21 @@ def test_terminal_env_on_windows_keeps_cmd_from_running_programs_in_the_folder(
     assert env["NoDefaultCurrentDirectoryInExePath"] == "1"
 
 
+def test_an_agent_terminal_on_windows_keeps_only_absolute_path_entries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An agent's npm shim runs a bare `node`: a relative PATH entry would find one in the
+    project. The Shell keeps the user's PATH as it is."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    path = ';.;node_modules\\.bin; "C:\\Program Files\\nodejs" ;\\tools;C:\\bin'
+    base = {"Path": path, "VIKI_KEEP": "1"}
+    env = terminal_env(base, version="1", agent=True)
+    assert [name for name in env if name.upper() == "PATH"] == ["PATH"]
+    assert env["PATH"] == "C:\\Program Files\\nodejs;C:\\bin"
+    assert env["VIKI_KEEP"] == "1"
+    assert terminal_env(base, version="1")["Path"] == path
+
+
 def test_terminal_env_for_the_shell_alone_keeps_cmd_as_a_terminal_you_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

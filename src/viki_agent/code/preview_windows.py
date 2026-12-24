@@ -116,6 +116,10 @@ class PreviewWindows:
         self._trackers.add(tracker)
         tracker.add_done_callback(self._trackers.discard)
 
+    def has_owner(self, owner: str) -> bool:
+        """Whether a window of this owner is open."""
+        return owner in self._windows.values()
+
     def close_owner(self, owner: str) -> None:
         for child, held_by in list(self._windows.items()):
             if held_by == owner:

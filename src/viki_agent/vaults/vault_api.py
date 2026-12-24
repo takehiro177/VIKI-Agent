@@ -32,6 +32,8 @@ MAX_QUERY_BYTES = 1_024
 MAX_VAULT_REQUESTS = 4
 MAX_EXCERPT_REQUESTS = 2
 MAX_METADATA_BODY = 128 * 1024
+# Seconds the metadata body may take to arrive; the same limit as a note save's intake.
+INTAKE_S = 5.0
 MAX_METADATA_RESPONSE = 512 * 1024
 MAX_OVERVIEW_RESPONSE = 2 * 1024 * 1024
 _METADATA_REASONS = (
@@ -153,10 +155,11 @@ async def _metadata_refs(request: Request) -> list[str]:
     if request.scope.get("query_string", b""):
         raise VaultError("invalid_metadata_request")
     encoded = bytearray()
-    async for chunk in request.stream():
-        if len(chunk) > MAX_METADATA_BODY - len(encoded):
-            raise VaultError("metadata_request_too_large")
-        encoded.extend(chunk)
+    with anyio.fail_after(INTAKE_S):
+        async for chunk in request.stream():
+            if len(chunk) > MAX_METADATA_BODY - len(encoded):
+                raise VaultError("metadata_request_too_large")
+            encoded.extend(chunk)
     try:
         body = json.loads(encoded.decode("utf-8"), object_pairs_hook=unique_object)
     except ValueError, UnicodeError, RecursionError:
@@ -314,7 +317,10 @@ def vault_routes(
     async def perform(request: Request) -> Response:
         workspace_id = request.path_params["workspace_id"]
         if _is_metadata(request):
-            refs = await _metadata_refs(request)
+            try:
+                refs = await _metadata_refs(request)
+            except TimeoutError:
+                return failure("intake_timeout", "The request timed out.", 408)
             return _metadata_response(await run_sync(service.metadata, workspace_id, refs))
         if _is_overview(request):
             if request.scope.get("query_string", b""):

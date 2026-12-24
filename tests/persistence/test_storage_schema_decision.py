@@ -19,8 +19,10 @@ from tests.persistence.test_storage import (
     _after_step_48,
     _after_step_49,
     _after_steps_50_to_55,
+    _backup_versions,
     _downgrade_decision_loop,
     _downgrade_jev_tables,
+    _upgrade_stopping_at,
     _workspace,
 )
 from viki_agent import storage
@@ -538,21 +540,21 @@ def _kept_rows(connection: sqlite3.Connection) -> dict[str, list[Any]]:
     }
 
 
-def test_a_v18_store_upgrades_through_24(tmp_path: Path) -> None:
-    """One open crosses step 19, which adds the episode tables, up to step 24, which moves them,
-    each step beside its own validated backup; every other row comes across."""
+def test_a_v18_store_upgrades_through_24(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Upgrade runs cross step 19, which adds the episode tables, up to step 24, which moves
+    them, each run beside its own validated backup; every other row comes across."""
     database = _v18_store(tmp_path)
     with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as source:
         assert _tables(source, "jev_*") == {}
         assert _tables(source, "decision_*") == {}
         rows = _kept_rows(source)
     assert all(len(value) == 1 for value in rows.values())
+    # A first run stopped at 23 leaves the store just before step 24 moves the episode tables.
+    _upgrade_stopping_at(tmp_path, monkeypatch, 23)
 
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v18-model")
-    assert sorted(
-        int(path.name.split(".")[2].split("-")[0][1:]) for path in tmp_path.glob("*backup*")
-    ) == list(range(18, storage.SCHEMA_VERSION))
+    assert _backup_versions(tmp_path) == [18, 23]
     for version, step_19 in ((18, {}), (23, storage.JEV_SCHEMAS)):
         (backup,) = tmp_path.glob(f"app.sqlite3.v{version}-backup-*.sqlite3")
         with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:

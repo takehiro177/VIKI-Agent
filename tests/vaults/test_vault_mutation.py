@@ -3,15 +3,19 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import errno
+import functools
 import hashlib
 import json
 import os
 import sys
 import uuid
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from viki_agent import osfs
 from viki_agent.domain import CanonicalRoot, RootIdentity, Workspace
 from viki_agent.vaults import vault_mutation as native
 from viki_agent.vaults.vault import EXCLUDED_DIRS, PRIVATE_NAMES, STAGE_PREFIX, WRITE_ONLY_NAMES
@@ -1463,3 +1467,670 @@ def test_the_fingerprint_cap_is_the_note_cap_unless_a_larger_one_is_asked(tmp_pa
         assert not caught.value.stage_retained
     finally:
         native._CloseHandle(handle)
+
+
+# Long paths: with the plain-path limit in force (Windows with long paths off), every write
+# destination is checked before anything is created, renamed or written.
+
+
+def _leaf_of_units(base: Path, units: int, suffix: str = ".md") -> str:
+    """A leaf under `base` whose absolute path is exactly `units` UTF-16 units long."""
+    leaf = units - osfs.path_units(base) - 1
+    assert len(suffix) < leaf <= 255, "the scratch folder does not fit this case"
+    return "n" * (leaf - len(suffix)) + suffix
+
+
+@pytest.fixture
+def plain_path_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+
+
+@pytest.mark.usefixtures("plain_path_limit")
+async def test_a_stage_past_the_limit_refuses_before_its_stage_exists(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    publication = VaultPublication()
+    leaf = _leaf_of_units(tmp_path, 260)
+    async with MutationCoordinator().lease(root, (leaf,)) as lease:
+        with pytest.raises(MutationError) as caught:
+            _stage(publication, lease, root, leaf, b"note")
+    assert (caught.value.code, caught.value.stage_retained) == ("path_too_long", False)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("plain_path_limit")
+async def test_a_move_past_the_limit_refuses_and_leaves_the_note_where_it_was(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "n.md"
+    source.write_bytes(b"note")
+    root = _root(tmp_path)
+    expected = _fingerprint(source, b"note")
+    too_long, fits = _leaf_of_units(tmp_path, 260), _leaf_of_units(tmp_path, 259)
+    publication = VaultPublication()
+    async with MutationCoordinator().lease(root, ("n.md", too_long, fits)) as lease:
+        with pytest.raises(MutationError) as caught:
+            publication.move_verified(lease, root, "n.md", too_long, expected)
+        assert caught.value.code == "path_too_long"
+        assert _tree(tmp_path) == [("n.md", b"note")]
+        assert publication.move_verified(lease, root, "n.md", fits, expected).ref == fits
+    assert _tree(tmp_path) == [(fits, b"note")]
+
+
+@pytest.mark.usefixtures("plain_path_limit")
+async def test_a_folder_chain_past_the_folder_limit_creates_no_folder(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    publication = VaultPublication()
+    deep = _leaf_of_units(tmp_path / "a", 248, suffix="")
+    async with MutationCoordinator().lease(root, (f"a/{deep}/n.md",)) as lease:
+        with pytest.raises(MutationError) as caught:
+            publication.ensure_folders(lease, root, ("a", deep))
+        assert caught.value.code == "path_too_long"
+    assert list(tmp_path.iterdir()) == []  # not even the short first folder
+    fits = _leaf_of_units(tmp_path / "a", 247, suffix="")
+    async with MutationCoordinator().lease(root, (f"a/{fits}/n.md",)) as lease:
+        assert publication.ensure_folders(lease, root, ("a", fits)) == ("a", f"a/{fits}")
+
+
+@pytest.mark.usefixtures("plain_path_limit")
+async def test_an_existing_deep_folder_still_takes_a_short_note(tmp_path: Path) -> None:
+    """The folder rule is for folders the writer creates; one already there is walked as is."""
+    deep = _leaf_of_units(tmp_path, 250, suffix="")
+    os.mkdir(osfs.long_path(tmp_path / deep))
+    root = _root(tmp_path)
+    publication = VaultPublication()
+    try:
+        async with MutationCoordinator().lease(root, (f"{deep}/n.md",)) as lease:
+            assert publication.ensure_folders(lease, root, (deep,)) == ()
+            staged = _stage(publication, lease, root, f"{deep}/n.md", b"note")
+            publication.publish_create(lease, staged)
+        with open(osfs.long_path(tmp_path / deep / "n.md"), "rb") as handle:
+            assert handle.read() == b"note"
+    finally:
+        if os.path.lexists(osfs.long_path(tmp_path / deep / "n.md")):
+            os.unlink(osfs.long_path(tmp_path / deep / "n.md"))
+        os.rmdir(osfs.long_path(tmp_path / deep))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs a case-insensitive volume (NTFS)")
+@pytest.mark.parametrize("kind", ["vault", "code"])
+async def test_a_replace_under_a_stale_letter_case_is_a_conflict(tmp_path: Path, kind: str) -> None:
+    """Another program renamed `note.md` to `Note.md`: the replace keeps its rename."""
+    (tmp_path / "note.md").write_bytes(b"old")
+    root = replace(_root(tmp_path), kind=kind)  # type: ignore[arg-type]
+    publication = VaultPublication()
+    async with MutationCoordinator().lease(root, ("note.md",)) as lease:
+        staged = _stage(publication, lease, root, "note.md", b"new")
+        (tmp_path / "note.md").rename(tmp_path / "Note.md")
+        with (
+            pytest.raises(MutationError) as caught,
+            publication.prepare_replace(
+                lease, staged, hashlib.sha256(b"old").hexdigest(), staged.backup_name
+            ),
+        ):
+            pass
+        assert (caught.value.code, caught.value.stage_retained) == ("conflict", True)
+        assert publication.discard(lease, staged)
+    assert _tree(tmp_path) == [("Note.md", b"old")]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs a case-insensitive volume (NTFS)")
+async def test_a_save_under_a_stale_letter_case_keeps_the_other_programs_rename(
+    tmp_path: Path,
+) -> None:
+    """The editor read `note.md`; the user renamed it `Note.md` in Explorer; the editor's save
+    with the hash it read answers `conflict` and the rename stays."""
+    from viki_agent.storage import SessionStore
+    from viki_agent.vaults.vault_publication import PublicationJournal, VaultPublicationService
+
+    vault = (tmp_path / "vault").resolve()
+    vault.mkdir()
+    (vault / "note.md").write_bytes(b"old")
+    root = _root(vault)
+    journal = PublicationJournal(SessionStore(tmp_path / "state.sqlite3", lambda: {}))
+    service = VaultPublicationService(journal, lambda *_: root, MutationCoordinator())
+
+    (vault / "note.md").rename(vault / "Note.md")  # another program's case-only rename
+
+    outcome = await service.save(
+        root.workspace_id,
+        root.policy_revision,
+        root.physical_id,
+        "note.md",
+        b"new",
+        expected_sha256=hashlib.sha256(b"old").hexdigest(),
+    )
+    assert outcome.status == "conflict"
+    assert [(entry.name, entry.read_bytes()) for entry in vault.iterdir()] == [("Note.md", b"old")]
+    assert journal.list_pending() == []
+
+
+# Hard rule 1 admission: each of its conditions is held by a test of its own.
+
+
+def test_a_non_persistent_vault_is_not_admitted(tmp_path: Path) -> None:
+    workspace = replace(_workspace(tmp_path), persistent=False)
+    with pytest.raises(MutationError, match="ordinary_workspace_required"):
+        OrdinaryMutationRoot.from_admitted_workspace(workspace)
+
+
+@pytest.mark.parametrize("bootstrap", ["pending", "none", "failed"])
+def test_a_vault_with_unfinished_bootstrap_is_not_admitted(tmp_path: Path, bootstrap: str) -> None:
+    workspace = replace(_workspace(tmp_path), bootstrap=bootstrap)  # type: ignore[arg-type]
+    with pytest.raises(MutationError, match="ordinary_workspace_required"):
+        OrdinaryMutationRoot.from_admitted_workspace(workspace)
+
+
+# Hard rule 1 where bytes land: a protected vault's folder inside an admitted root (moved there
+# after the root was trusted) is recognised by its physical id on every write's folder walk.
+
+
+def _folder_id(path: Path) -> str:
+    info = path.stat()
+    return f"{info.st_dev}:{info.st_ino}"
+
+
+def _with_protected(tmp_path: Path, name: str = "Private") -> tuple[OrdinaryMutationRoot, Path]:
+    """An admitted root `outer` that holds a protected vault's folder `name`, and an ordinary
+    `notes` folder beside it."""
+    outer = tmp_path / "outer"
+    protected = outer / name
+    (protected / "sub").mkdir(parents=True)
+    (protected / "secret.md").write_bytes(b"mine\n")
+    (protected / "sub" / "deep.md").write_bytes(b"deeper\n")
+    (outer / "notes").mkdir()
+    (outer / "notes" / "n.md").write_bytes(b"ordinary\n")
+    return replace(_root(outer), protected_ids=frozenset({_folder_id(protected)})), outer
+
+
+def _expected(path: Path) -> FileFingerprint:
+    return _fingerprint(path, path.read_bytes())
+
+
+_STAGE_NAME = f"{STAGE_PREFIX}{uuid.UUID(int=7)}.tmp"
+
+# One write of each primitive whose folder walk passes through the protected folder: (the refs
+# the lease holds, the write).
+_THROUGH_PROTECTED: dict[str, tuple[tuple[str, ...], Any]] = {
+    "save a new note": (
+        ("Private/new.md",),
+        lambda p, lease, root, outer: _stage(p, lease, root, "Private/new.md", b"x"),
+    ),
+    "save over a note": (
+        ("Private/secret.md",),
+        lambda p, lease, root, outer: _stage(p, lease, root, "Private/secret.md", b"x"),
+    ),
+    "save in a folder below": (
+        ("Private/sub/new.md",),
+        lambda p, lease, root, outer: _stage(p, lease, root, "Private/sub/new.md", b"x"),
+    ),
+    "create folders inside": (
+        ("Private/new/n.md",),
+        lambda p, lease, root, outer: p.ensure_folders(lease, root, ("Private", "new")),
+    ),
+    "walk to the folder itself": (
+        ("Private/n.md",),
+        lambda p, lease, root, outer: p.ensure_folders(lease, root, ("Private",)),
+    ),
+    "move a note out": (
+        ("Private/secret.md", "out.md"),
+        lambda p, lease, root, outer: p.move_verified(
+            lease, root, "Private/secret.md", "out.md", _expected(outer / "Private" / "secret.md")
+        ),
+    ),
+    "move a note in": (
+        ("notes/n.md", "Private/n.md"),
+        lambda p, lease, root, outer: p.move_verified(
+            lease, root, "notes/n.md", "Private/n.md", _expected(outer / "notes" / "n.md")
+        ),
+    ),
+    "rename in place": (
+        ("Private/secret.md", "Private/renamed.md"),
+        lambda p, lease, root, outer: p.move_verified(
+            lease,
+            root,
+            "Private/secret.md",
+            "Private/renamed.md",
+            _expected(outer / "Private" / "secret.md"),
+        ),
+    ),
+    "remove": (
+        ("Private/secret.md",),
+        lambda p, lease, root, outer: p.remove_verified(
+            lease, root, "Private/secret.md", _expected(outer / "Private" / "secret.md")
+        ),
+    ),
+    "read before a remove": (
+        ("Private/secret.md",),
+        lambda p, lease, root, outer: p.read_verified(
+            lease, root, "Private/secret.md", _expected(outer / "Private" / "secret.md")
+        ),
+    ),
+    "recover a stage": (
+        ("Private/secret.md",),
+        lambda p, lease, root, outer: p.move_verified_no_replace(
+            lease,
+            root,
+            "Private/secret.md",
+            _STAGE_NAME,
+            _expected(outer / "Private" / "secret.md"),
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("write", sorted(_THROUGH_PROTECTED))
+async def test_a_write_through_a_protected_vaults_folder_is_refused_and_changes_nothing(
+    tmp_path: Path, write: str
+) -> None:
+    root, outer = _with_protected(tmp_path)
+    refs, act = _THROUGH_PROTECTED[write]
+    before = _tree(outer)
+    async with MutationCoordinator().lease(root, refs) as lease:
+        with pytest.raises(MutationError) as caught:
+            act(VaultPublication(), lease, root, outer)
+    assert (caught.value.code, caught.value.stage_retained) == (
+        "ordinary_workspace_required",
+        False,
+    )
+    assert _tree(outer) == before  # nothing written, created, renamed or deleted
+
+
+async def test_a_stage_made_before_the_folder_became_protected_is_never_published(
+    tmp_path: Path,
+) -> None:
+    """Publishing and replacing walk again: a stage left from before stays where it is."""
+    root, outer = _with_protected(tmp_path)
+    plain = replace(root, protected_ids=frozenset())
+    publication = VaultPublication()
+    async with MutationCoordinator().lease(root, ("Private/new.md", "Private/secret.md")) as lease:
+        created = _stage(publication, lease, plain, "Private/new.md", b"x")
+        replacing = _stage(publication, lease, plain, "Private/secret.md", b"y")
+        before = _tree(outer)
+        with pytest.raises(MutationError, match="ordinary_workspace_required"):
+            publication.publish_create(lease, replace(created, root=root))
+        with (
+            pytest.raises(MutationError, match="ordinary_workspace_required"),
+            publication.prepare_replace(
+                lease,
+                replace(replacing, root=root),
+                hashlib.sha256(b"mine\n").hexdigest(),
+                replacing.backup_name,
+            ),
+        ):
+            pass
+        with pytest.raises(MutationError, match="ordinary_workspace_required"):
+            publication.discard(lease, replace(created, root=root))
+    assert _tree(outer) == before
+    assert (outer / "Private" / "secret.md").read_bytes() == b"mine\n"
+
+
+async def test_an_attachment_into_a_protected_vault_named_attachments_is_refused(
+    tmp_path: Path,
+) -> None:
+    root, outer = _with_protected(tmp_path, "attachments")
+    before = _tree(outer)
+    publication = VaultPublication()
+    async with MutationCoordinator().lease(root, ("attachments/a.png",)) as lease:
+        with pytest.raises(MutationError, match="ordinary_workspace_required"):
+            _stage(publication, lease, root, "attachments/a.png", b"\x89PNG\r\n\x1a\n")
+        with pytest.raises(MutationError, match="ordinary_workspace_required"):
+            publication.attachment_sha256(lease, root, "attachments/a.png")
+    assert _tree(outer) == before
+
+
+async def test_a_code_save_through_a_protected_vaults_folder_is_refused(tmp_path: Path) -> None:
+    root, outer = _with_protected(tmp_path)
+    code = replace(root, kind="code")
+    before = _tree(outer)
+    async with MutationCoordinator().lease(code, ("Private/secret.md",)) as lease:
+        with pytest.raises(MutationError, match="ordinary_workspace_required"):
+            _stage(VaultPublication(), lease, code, "Private/secret.md", b"overwritten\n")
+    assert _tree(outer) == before
+
+
+async def test_an_instruction_save_on_a_root_that_is_a_protected_vault_is_refused(
+    tmp_path: Path,
+) -> None:
+    """An instruction file sits at the root, so its walk opens the root alone."""
+    (tmp_path / "CLAUDE.md").write_bytes(b"# mine\n")
+    plain = replace(_root(tmp_path), kind="instructions")
+    root = replace(plain, protected_ids=frozenset({plain.physical_id}))
+    async with MutationCoordinator().lease(root, ("CLAUDE.md",)) as lease:
+        with pytest.raises(MutationError, match="ordinary_workspace_required"):
+            _stage(VaultPublication(), lease, root, "CLAUDE.md", b"# theirs\n")
+    assert _tree(tmp_path) == [("CLAUDE.md", b"# mine\n")]
+
+
+async def test_writes_beside_a_protected_vaults_folder_still_work(tmp_path: Path) -> None:
+    root, outer = _with_protected(tmp_path)
+    publication = VaultPublication()
+    refs = ("notes/new.md", "notes/more/n.md", "notes/n.md", "top.md")
+    async with MutationCoordinator().lease(root, refs) as lease:
+        publication.publish_create(lease, _stage(publication, lease, root, "notes/new.md", b"x"))
+        assert publication.ensure_folders(lease, root, ("notes", "more")) == ("notes/more",)
+        publication.move_verified(
+            lease, root, "notes/n.md", "top.md", _expected(outer / "notes" / "n.md")
+        )
+    assert (outer / "notes" / "new.md").read_bytes() == b"x"
+    assert (outer / "top.md").read_bytes() == b"ordinary\n"
+    assert (outer / "Private" / "secret.md").read_bytes() == b"mine\n"
+
+
+def test_the_walk_reads_a_folders_id_in_the_registrys_format(tmp_path: Path) -> None:
+    """The id the walk reads from the opened folder handle is the one `canonical_root` stores
+    for a registration, on this platform's real ids."""
+    from viki_agent.workspaces import canonical_root
+
+    sub = tmp_path / "Private"
+    sub.mkdir()
+    registered = canonical_root(str(sub), deny=()).physical_id
+    with native._guard_parent(_root(tmp_path), ("Private",)) as (_path, handle):
+        if sys.platform == "win32":
+            walked = native._handle_info(handle).fingerprint.physical_id
+        else:
+            walked = native._physical_id(os.fstat(handle))
+    assert walked == registered
+
+
+@_WIN32_JUNCTION
+async def test_a_junction_into_a_protected_vaults_folder_is_refused(tmp_path: Path) -> None:
+    root, outer = _with_protected(tmp_path)
+    made = await asyncio.to_thread(
+        run,
+        [
+            os.environ["COMSPEC"],
+            "/d",
+            "/c",
+            "mklink",
+            "/J",
+            str(outer / "link"),
+            str(outer / "Private"),
+        ],
+        cwd=outer,
+    )
+    assert made.returncode == 0, made.stderr
+    before = _tree(outer / "Private")
+    publication = VaultPublication()
+    async with MutationCoordinator().lease(root, ("link/new.md", "link/new/n.md")) as lease:
+        with pytest.raises(MutationError) as staged:
+            _stage(publication, lease, root, "link/new.md", b"x")
+        with pytest.raises(MutationError) as folders:
+            publication.ensure_folders(lease, root, ("link", "new"))
+    # The walk never follows a link, so the folder behind it is never reached.
+    assert (staged.value.code, folders.value.code) == ("unsafe_parent", "unsafe_parent")
+    assert _tree(outer / "Private") == before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="replaces the Win32 handle-information read")
+async def test_a_folder_whose_id_cannot_be_read_refuses_the_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, outer = _with_protected(tmp_path)
+    before = _tree(outer)
+    assert sys.platform == "win32"
+    real = native._handle_info
+    calls = {"n": 0}
+
+    def fails_below_the_root(handle: int) -> Any:
+        calls["n"] += 1
+        if calls["n"] > 1:  # the root's own read is the first
+            raise ctypes.WinError(5, "GetFileInformationByHandle")
+        return real(handle)
+
+    monkeypatch.setattr(native, "_handle_info", fails_below_the_root)
+    async with MutationCoordinator().lease(root, ("notes/new.md",)) as lease:
+        with pytest.raises(OSError):
+            _stage(VaultPublication(), lease, root, "notes/new.md", b"x")
+    assert _tree(outer) == before
+
+
+async def test_a_writes_identity_reads_do_not_grow_with_protected_vaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One identity read per folder on the way, whatever the number of protected vaults: the
+    check is a set lookup on the read the walk already makes."""
+    root, outer = _with_protected(tmp_path)
+    many = replace(root, protected_ids=root.protected_ids | {f"9:{n}" for n in range(500)})
+    none = replace(root, protected_ids=frozenset())
+    name = "_handle_info" if sys.platform == "win32" else "fstat"
+    owner: Any = native if sys.platform == "win32" else os
+    real = getattr(owner, name)
+    counts: list[int] = []
+    for n, candidate in enumerate((none, root, many)):
+        calls = [0]
+
+        def counted(*args: Any, _calls: list[int] = calls, **kwargs: Any) -> Any:
+            _calls[0] += 1
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, counted)
+        ref = f"notes/deeper/n{n}.md"
+        try:
+            async with MutationCoordinator().lease(candidate, (ref,)) as lease:
+                if n == 0:
+                    (outer / "notes" / "deeper").mkdir()
+                staged = _stage(VaultPublication(), lease, candidate, ref, b"x")
+                VaultPublication().publish_create(lease, staged)
+        finally:
+            monkeypatch.setattr(owner, name, real)
+        counts.append(calls[0])
+    assert counts[0] == counts[1] == counts[2], counts
+
+
+# A writer that does not take the walk (a Git merge) asks it first for every path it will write.
+
+
+@pytest.mark.parametrize(
+    "path", ["Private/new.md", "Private/sub/new.md", "Private/missing/deeper/new.md"]
+)
+def test_a_path_through_a_protected_vaults_folder_is_refused_before_another_writer(
+    tmp_path: Path, path: str
+) -> None:
+    root, outer = _with_protected(tmp_path)
+    before = _tree(outer)
+    with pytest.raises(MutationError) as caught:
+        native.refuse_protected_folders(root, ["notes/a.md", path])
+    assert caught.value.code == "ordinary_workspace_required"
+    assert _tree(outer) == before
+
+
+def test_paths_beside_a_protected_vaults_folder_pass_for_another_writer(tmp_path: Path) -> None:
+    root, outer = _with_protected(tmp_path)
+    before = _tree(outer)
+    native.refuse_protected_folders(
+        root,
+        [
+            "top.md",
+            "notes/n.md",
+            "notes/new/deeper/x.md",  # folders that do not exist yet
+            "missing/a/b.md",
+            "notes/n.md/inside.md",  # a file the writer turns into a folder
+            "Privateer/x.md",
+        ],
+    )
+    native.refuse_protected_folders(root, [])
+    assert _tree(outer) == before
+
+
+@_WIN32_JUNCTION
+def test_a_junction_on_the_way_refuses_another_writer(tmp_path: Path) -> None:
+    root, outer = _with_protected(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    _junction(outer / "linked", elsewhere)
+    with pytest.raises(MutationError) as caught:
+        native.refuse_protected_folders(root, ["linked/x.md"])
+    assert caught.value.code == "unsafe_parent"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="replaces the Win32 handle-information read")
+def test_a_folder_id_that_cannot_be_read_refuses_another_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _outer = _with_protected(tmp_path)
+    assert sys.platform == "win32"
+    real = native._handle_info
+    calls = {"n": 0}
+
+    def fails_below_the_root(handle: int) -> Any:
+        calls["n"] += 1
+        if calls["n"] > 1:  # the root's own read is the first
+            raise ctypes.WinError(5, "GetFileInformationByHandle")
+        return real(handle)
+
+    monkeypatch.setattr(native, "_handle_info", fails_below_the_root)
+    with pytest.raises(OSError):
+        native.refuse_protected_folders(root, ["notes/new.md"])
+
+
+def test_another_writers_check_opens_each_folder_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Paths that share folders cost one open per folder, not one walk each; nothing is opened
+    below a folder that does not exist."""
+    root, outer = _with_protected(tmp_path)
+    (outer / "notes" / "deeper").mkdir()
+    name = "_open_directory_relative" if sys.platform == "win32" else "_open_directory_at"
+    real = getattr(native, name)
+    opened: list[str] = []
+
+    def counted(parent: int, part: str, *args: Any) -> Any:
+        opened.append(part)
+        return real(parent, part, *args)
+
+    monkeypatch.setattr(native, name, counted)
+    native.refuse_protected_folders(
+        root,
+        [f"notes/deeper/n{n}.md" for n in range(50)]
+        + ["notes/n.md", "top.md", "gone/a/b/c.md", "gone/x/y.md"],
+    )
+    assert sorted(opened) == ["deeper", "gone", "notes"]
+
+
+# The same, end to end: the registry, the resolver and the save services a user's Save reaches.
+
+
+def _junction(link: Path, target: Path) -> None:
+    made = run(
+        [os.environ["COMSPEC"], "/d", "/c", "mklink", "/J", str(link), str(target)],
+        cwd=link.parent,
+    )
+    assert made.returncode == 0, made.stderr
+
+
+@pytest.mark.parametrize("junction", [False, pytest.param(True, marks=_WIN32_JUNCTION)])
+async def test_a_protected_vault_moved_into_a_trusted_code_folder_is_never_written(
+    tmp_path: Path, junction: bool
+) -> None:
+    """The folder was trusted while the protected vault was elsewhere; then the owner moved the
+    vault into it (leaving a junction at the old path, or not)."""
+    from tests.app.test_workspaces import protected_at, service_at, store_at
+    from tests.workspace_code.test_workspaces_code import trusted
+    from viki_agent.code.code_save import CodeSaver
+    from viki_agent.vaults.vault_publication import PublicationJournal, VaultPublicationService
+    from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
+
+    store = store_at(tmp_path)
+    service = service_at(tmp_path, store)
+    private = tmp_path / "Private"
+    private.mkdir()
+    (private / "secret.md").write_bytes(b"mine\n")
+    protected_id = protected_at(service, private)
+    outer = tmp_path / "Everything"
+    outer.mkdir()
+    code = service.get(trusted(service, outer), kind="code")
+    private.rename(outer / "Private")
+    if junction:
+        _junction(private, outer / "Private")
+    resolver = WorkspaceMutationResolver(service, git_available=lambda: False)
+    journal = PublicationJournal(store)
+    publications = VaultPublicationService(
+        journal, functools.partial(resolver, kind=None), MutationCoordinator()
+    )
+    saver = CodeSaver(service, publications)
+
+    async def save(ref: str, expected: str | None) -> str:
+        outcome = await saver.save(
+            code.workspace_id,
+            code.policy_revision,
+            code.root.physical_id,
+            ref,
+            "overwritten by the app\n",
+            encoding="utf-8",
+            newline="lf",
+            expected_sha256=expected,
+        )
+        return outcome.status
+
+    before = _tree(outer / "Private")
+    for ref, expected in (
+        ("Private/secret.md", hashlib.sha256(b"mine\n").hexdigest()),
+        ("Private/new.md", None),
+    ):
+        with pytest.raises(MutationError) as caught:
+            await save(ref, expected)
+        assert caught.value.code == "ordinary_workspace_required"
+    assert _tree(outer / "Private") == before
+    assert journal.list_pending() == []
+    assert service.get(protected_id).policy == "protected"
+    if junction:
+        # The stored path still leads to the vault, now inside this folder: no write anywhere.
+        with pytest.raises(MutationError, match="ordinary_workspace_required"):
+            await save("readme.md", None)
+        assert not (outer / "readme.md").exists()
+    else:
+        assert await save("readme.md", None) == "saved"
+
+
+async def test_a_protected_vault_moved_into_an_ordinary_vault_is_never_written(
+    tmp_path: Path,
+) -> None:
+    """A note save, a save that creates folders and an attachment, into two protected vaults
+    moved into a vault the app created."""
+    from tests.app.test_workspaces import COMMAND, protected_at, service_at, store_at
+    from viki_agent.vault_storage import VaultBootstrap
+    from viki_agent.vaults.vault_publication import PublicationJournal, VaultPublicationService
+    from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
+
+    store = store_at(tmp_path)
+    service = service_at(tmp_path, store)
+    resources = tmp_path / "resources"
+    resources.mkdir()
+    (resources / "welcome.en.md").write_text("# Welcome\n", encoding="utf-8")
+    (tmp_path / "vaults").mkdir()
+    vault, created, _ = VaultBootstrap(service, resources=resources, home=tmp_path / "home").create(
+        COMMAND, "Notes", str(tmp_path / "vaults"), None, "en", False
+    )
+    assert created and vault.policy == "ordinary"
+    inside = Path(vault.root.display)
+    for name in ("Private", "attachments"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "secret.md").write_bytes(b"mine\n")
+        protected_at(service, folder)
+        folder.rename(inside / name)
+    journal = PublicationJournal(store)
+    publications = VaultPublicationService(
+        journal,
+        WorkspaceMutationResolver(service, git_available=lambda: False),
+        MutationCoordinator(),
+    )
+    snapshot = (vault.workspace_id, vault.policy_revision, vault.root.physical_id)
+    before = {name: _tree(inside / name) for name in ("Private", "attachments")}
+    writes: list[tuple[str, bytes, str | None, bool]] = [
+        ("Private/secret.md", b"theirs\n", hashlib.sha256(b"mine\n").hexdigest(), False),
+        ("Private/new/deeper/n.md", b"theirs\n", None, True),
+        ("attachments/a.png", b"\x89PNG\r\n\x1a\n", None, False),
+    ]
+    for ref, content, expected, create_folders in writes:
+        with pytest.raises(MutationError) as caught:
+            await publications.save(
+                *snapshot, ref, content, expected_sha256=expected, create_folders=create_folders
+            )
+        assert caught.value.code == "ordinary_workspace_required", ref
+    assert {name: _tree(inside / name) for name in before} == before
+    assert journal.list_pending() == []
+    outcome = await publications.save(
+        *snapshot, "notes/n.md", b"# mine\n", expected_sha256=None, create_folders=True
+    )
+    assert outcome.status == "saved"

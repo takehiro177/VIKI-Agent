@@ -50,7 +50,16 @@ _KIND_KEYS = {
 _STATUS = {
     code: status
     for status, codes in (
-        (400, ("invalid_operation", "invalid_publication", "invalid_ref", "excluded_path")),
+        (
+            400,
+            (
+                "invalid_operation",
+                "invalid_publication",
+                "invalid_ref",
+                "excluded_path",
+                "path_too_long",
+            ),
+        ),
         (404, ("unknown_operation", "unknown_publication", "recovery_missing")),
         (
             409,

@@ -91,6 +91,11 @@ _GONE = (
     "That request is no longer waiting, so this message answered nothing and was not sent to "
     "Claude."
 )
+_NOT_WAITING = (
+    "That request is no longer waiting, so this answer was not recorded. Check VIKI Agent desktop."
+)
+# Codes meaning another place answered the request first.
+_ANSWERED_ELSEWHERE = frozenset({"already_decided", "stale_request"})
 _BUSY = "Conversation is busy. Send your message again after the turn ends."
 _SHOWING = (
     "A request is being shown here. Answer it once it has appeared; this message was not sent to "
@@ -1450,9 +1455,14 @@ class RemoteBot:
                 self._deciding_card = card
             try:
                 summary, _ = await self.approvals.decide(value)
-            except ApprovalError, ApprovalDispatchRejected:
+            except (ApprovalError, ApprovalDispatchRejected) as error:
                 if not card.desktop:
-                    raise
+                    if error.code not in _ANSWERED_ELSEWHERE:
+                        raise
+                    # The desktop's choice was recorded first: it stands. Stay armed, deny
+                    # nothing, and say this answer was not recorded.
+                    self._reply(_NOT_WAITING, root)
+                    return
                 # The desk may have answered first: stay armed and leave the card to the desktop.
                 self._reply("Choice not recorded. Check VIKI Agent desktop.", root)
                 return

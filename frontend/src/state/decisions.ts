@@ -27,12 +27,12 @@ export interface NativeDecision {
  * the decisions route returns. `collectDecisions` yields only the native kind. */
 export type DecisionItem = NativeDecision | VaultProposalItem;
 
-export function hasCodexPreview(request: PermissionRequestedData): boolean {
+export function hasRequestPreview(request: PermissionRequestedData): boolean {
   return request.host_command !== undefined || request.file_change !== undefined;
 }
 
 export function canAnswerFromSummary(request: PermissionRequestedData): boolean {
-  return request.kind === "tool" && !hasCodexPreview(request);
+  return request.kind === "tool" && !hasRequestPreview(request);
 }
 
 /** Cuts to at most 200 code points without splitting a surrogate pair. */
@@ -58,8 +58,15 @@ export function collectDecisions(
       const action = card.kind === "permission" ? card.data.tool : "AskUserQuestion";
       const resource =
         card.kind === "permission" ? card.data.summary : (card.data.questions[0]?.question ?? "");
+      // Both providers can send file previews. Claude Code omits the provider
+      // on session.started. Keep the older preview hint only until a session is known.
+      const provider = view.provider ?? view.info?.provider;
       const isCodex =
-        view.provider === "codex" || (card.kind === "permission" && hasCodexPreview(card.data));
+        provider === "codex" ||
+        (provider === undefined &&
+          view.info === null &&
+          card.kind === "permission" &&
+          hasRequestPreview(card.data));
       items.push({
         kind: card.kind,
         id: `${sessionId}:${card.data.tool_use_id}`,

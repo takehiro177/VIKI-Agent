@@ -14,11 +14,21 @@ const MAX = 1024 * 1024;
 const OVERLOAD_RETRY_MS = 1000;
 const STATES = ["creating", "ready", "removing", "removed", "kept"] as const;
 const OUTCOMES = ["removed", "kept"] as const;
-const REASONS = ["dirty", "git_refused", "unknown_state"] as const;
+const REASONS = [
+  "dirty",
+  "git_refused",
+  "unknown_state",
+  "hidden_changes",
+  "worktree_refs",
+  "in_progress",
+  "unpushed",
+  "trash_left",
+  "protected_inside",
+] as const;
 const BOT_KINDS = ["session", "task", "thread"] as const;
 const FINGERPRINT = /^[0-9a-f]{64}$/;
 // The cleanup policy's own action and reason codes (`worktree_rules.py::REASONS`, same order),
-// distinct from `REASONS` above (remove's three outcome reasons).
+// distinct from `REASONS` above (remove's own outcome reasons).
 const ACTIONS = ["remove", "archive", "keep"] as const;
 const DECISION_REASONS = [
   "unknown",
@@ -46,6 +56,7 @@ const DECISION_REASONS = [
   "changed",
   "in_use",
   "git_refused",
+  "protected_inside",
 ] as const;
 
 export type WorktreeState = (typeof STATES)[number];

@@ -1,6 +1,7 @@
 /** The worktree page's facts: what the project's git health says about one worktree (`healthFacts`,
  * read by `useHealth`), the one line of why (`whyText`) and the facts line (`WorktreeFacts`). */
 import { type ReactElement, useEffect, useState } from "react";
+import type { DecisionJson } from "../../clients/code/rootsApi";
 import {
   type HealthBaseJson,
   type HealthWorktreeJson,
@@ -9,6 +10,7 @@ import {
 } from "../../clients/code/syncApi";
 import { t, tf } from "../../i18n/t";
 import { primaryAction } from "../../state/primaryAction";
+import { keptReasonText } from "../../state/projects";
 import type { GitFacts, ProjectFacts, Stage } from "../../state/stage";
 
 /** `committable` is false while a merge, rebase or the like is in progress or the change list was
@@ -119,6 +121,18 @@ function ghText(f: ProjectFacts): string | null {
   return t(`projects.why.${action.reason}`);
 }
 
+/** Which wait an open pull request is in: only checks pending, only review pending, else both or
+ * not known. */
+function inReviewText(f: ProjectFacts): string {
+  const pull = f.pr?.read === "ok" ? f.pr.pull : null;
+  if (pull === null) return t("projects.why.in_review");
+  const checks = pull.checks === "pending";
+  const review = pull.review === "required";
+  if (review && !checks) return t("projects.why.in_review_review");
+  if (checks && !review) return t("projects.why.in_review_checks");
+  return t("projects.why.in_review");
+}
+
 /** Line 3's words: why the worktree stands where it does. An untrusted project says so first. */
 export function whyText(f: ProjectFacts, s: Stage): string {
   if (!f.trusted) return t("projects.why.untrusted");
@@ -139,7 +153,7 @@ export function whyText(f: ProjectFacts, s: Stage): string {
     case "ready_to_merge":
       return t("projects.why.ready_to_merge");
     case "in_review":
-      return t("projects.why.in_review");
+      return inReviewText(f);
     case "idle":
       return ghText(f) ?? t("projects.why.idle");
   }
@@ -203,4 +217,12 @@ export function WorktreeFacts({ branch, git, onRefresh }: WorktreeFactsProps): R
       ) : null}
     </p>
   );
+}
+
+/** Why a Done kept the worktree, as a sentence that stands alone: a protected folder gets the full
+ * "Kept the worktree: …" words, any other reason its catalog words. */
+export function keptWords(decision: DecisionJson): string {
+  return decision.reason === "protected_inside"
+    ? t("projects.remove.protected_inside")
+    : keptReasonText(decision);
 }

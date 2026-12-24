@@ -266,6 +266,23 @@ def test_a_malformed_action_body_is_400(harness: Harness, body: dict[str, Any]) 
     assert refused.status_code == 400 and _code(refused) == "invalid_request"
 
 
+def test_a_text_with_a_lone_surrogate_is_a_typed_400(harness: Harness) -> None:
+    """JSON can carry a lone surrogate, which no UTF-8 note can hold."""
+    client = TestClient(harness.client.app, raise_server_exceptions=False)
+    base = harness.note(BASE_TEXT)
+    raw = f'{{"ref": "{REF}", "text": "edited \\ud800 line\\n", "base_revision": "{base}"}}'
+
+    answer = client.post(
+        harness.create_url,
+        headers={**POST, "Content-Type": "application/json"},
+        content=raw.encode("ascii"),
+    )
+
+    assert answer.status_code == 400, (answer.status_code, answer.text[:200])
+    assert _code(answer) == "invalid_request"
+    assert "ud800" not in answer.text and "edited" not in answer.text
+
+
 def test_a_bad_ref_and_a_stale_base_are_refused_without_echoing_the_text(
     harness: Harness,
 ) -> None:

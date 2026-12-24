@@ -417,18 +417,24 @@ test("main refuses an unsupported argument before touching anything else (exit 2
   assert.equal(result.stderr.trim(), "dist refused: unsupported argument(s): -p, always");
 });
 
-test("main refuses with no compiled backend (exit 1, names scripts/compile.py and the path)", (t) => {
-  const backend = backendBinary(REPO, process.platform);
-  if (existsSync(backend)) {
-    t.skip(`a compiled backend exists at ${backend}; this checkout is expected not to have one`);
-    return;
+test("main refuses with no compiled backend (exit 1, names scripts/compile.py and the path)", () => {
+  // Runs a copy of the script in a temporary tree, so the answer never depends on whether this
+  // checkout has a compiled backend.
+  const fixture = buildNoticesRefusalFixture({ backend: false });
+  try {
+    const result = spawnSync(process.execPath, [fixture.distMjs, "--dir"], {
+      env: NO_SIGNING_ENV,
+      encoding: "utf8",
+      timeout: SPAWN_TIMEOUT_MS,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(
+      result.stderr.trim(),
+      `dist refused: build the compiled server first (scripts/compile.py): ${backendBinary(fixture.repo, process.platform)}`,
+    );
+  } finally {
+    fixture.cleanup();
   }
-  const result = runDist(["--dir"], NO_SIGNING_ENV);
-  assert.equal(result.status, 1);
-  assert.equal(
-    result.stderr.trim(),
-    `dist refused: build the compiled server first (scripts/compile.py): ${backend}`,
-  );
 });
 
 test("main refuses a macOS unsigned-build fallback once the build is actually signed (exit 2)", (t) => {
@@ -444,19 +450,23 @@ test("main refuses a macOS unsigned-build fallback once the build is actually si
     t.skip('linux has no signing concept; this build can never be "signed"');
     return;
   }
-  // main() checks for the compiled backend before it reads signing, so only a run with one
-  // (after `scripts/compile.py` has built it) reaches the fallback refusal.
-  const backend = backendBinary(REPO, process.platform);
-  if (!existsSync(backend)) {
-    t.skip(`no compiled backend at ${backend}; main refuses before the fallback check`);
-    return;
+  // main() checks for the compiled backend before it reads signing, so the temporary tree carries
+  // a stub one.
+  const fixture = buildNoticesRefusalFixture();
+  try {
+    const result = spawnSync(process.execPath, [fixture.distMjs, "-c.mac.hardenedRuntime=false"], {
+      env: { ...NO_SIGNING_ENV, ...signedEnv },
+      encoding: "utf8",
+      timeout: SPAWN_TIMEOUT_MS,
+    });
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(
+      result.stderr.trim(),
+      "dist refused: the -c.mac fallbacks are for unsigned builds only",
+    );
+  } finally {
+    fixture.cleanup();
   }
-  const result = runDist(["-c.mac.hardenedRuntime=false"], { ...NO_SIGNING_ENV, ...signedEnv });
-  assert.equal(result.status, 2);
-  assert.equal(
-    result.stderr.trim(),
-    "dist refused: the -c.mac fallbacks are for unsigned builds only",
-  );
 });
 
 // -- main(): notices.problems refuses before electron-builder is ever resolved ------------------
@@ -467,8 +477,11 @@ test("main refuses a macOS unsigned-build fallback once the build is actually si
 // copy carries no node_modules at all, so even a version of this script that skipped the refusal
 // could never actually resolve, let alone run, electron-builder here.
 
-/** @returns {{distMjs: string, cleanup: () => void}} */
-function buildNoticesRefusalFixture() {
+/**
+ * @param {{ backend?: boolean }} [options] `backend: false` leaves the compiled backend out.
+ * @returns {{distMjs: string, repo: string, cleanup: () => void}}
+ */
+function buildNoticesRefusalFixture({ backend: withBackend = true } = {}) {
   const repo = mkdtempSync(join(tmpdir(), "dist-notices-refusal-"));
   const desktopDir = join(repo, "desktop");
   const buildDir = join(desktopDir, "build");
@@ -503,8 +516,10 @@ function buildNoticesRefusalFixture() {
     writeFileSync(join(dir, "package-lock.json"), JSON.stringify({ packages: { "": {} } }));
   }
   const backend = backendBinary(repo, process.platform);
-  mkdirSync(dirname(backend), { recursive: true });
-  writeFileSync(backend, "stub");
+  if (withBackend) {
+    mkdirSync(dirname(backend), { recursive: true });
+    writeFileSync(backend, "stub");
+  }
   mkdirSync(join(repo, "dist", "compiled"), { recursive: true });
   writeFileSync(
     join(repo, "dist", "compiled", "viki-agent-licences.json"),
@@ -518,6 +533,7 @@ function buildNoticesRefusalFixture() {
   );
   return {
     distMjs: join(buildDir, "dist.mjs"),
+    repo,
     cleanup: () => rmSync(repo, { recursive: true, force: true }),
   };
 }

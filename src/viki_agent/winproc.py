@@ -36,6 +36,7 @@ import contextlib
 import errno
 import io
 import logging
+import ntpath
 import os
 import re
 import select
@@ -155,15 +156,63 @@ def prepend_user_bin(
         env["PATH"] = os.pathsep.join([*missing, path])
 
 
+def _names_batch(name: str) -> bool:
+    """Whether Windows opens `name` as a batch file: it drops a name's trailing dots and
+    spaces, so the suffix counts without them."""
+    return name.rstrip(". ").lower().endswith((".cmd", ".bat"))
+
+
 def resolve_exe(path: str | os.PathLike[str]) -> Path:
     """Validate an executable for direct use: a real file, never a Windows batch shim, and
-    executable on POSIX."""
+    executable on POSIX. On Windows a name counts as Windows opens it, without its trailing dots
+    and spaces, and so does the name of the final path a link leads to: either one naming a
+    `.cmd` or `.bat` refuses, and a name of nothing but dots and spaces is not found."""
     exe = Path(path)
-    if sys.platform == "win32" and exe.suffix.lower() in {".cmd", ".bat"}:
-        raise ValueError(f"refusing batch shim {exe}: point at the native .exe instead")
+    if sys.platform == "win32":
+        if _names_batch(exe.name):
+            raise ValueError(f"refusing batch shim {exe}: point at the native .exe instead")
+        if not exe.name.rstrip(". "):
+            raise FileNotFoundError(f"executable not found: {exe}")
     if not exe.is_file() or (sys.platform != "win32" and not os.access(exe, os.X_OK)):
         raise FileNotFoundError(f"executable not found: {exe}")
+    if sys.platform == "win32" and _names_batch(os.path.basename(os.path.realpath(exe))):
+        raise ValueError(f"refusing batch shim {exe}: point at the native .exe instead")
     return exe
+
+
+def _windows_path_entries(value: str) -> list[str]:
+    """A Windows PATH's entries as cmd.exe reads them: `;` ends an entry only outside double
+    quotes, and the quotes themselves are dropped."""
+    entries = [""]
+    for at, part in enumerate(value.split('"')):
+        if at % 2:  # between a pair of quotes
+            entries[-1] += part
+        else:
+            first, *rest = part.split(ntpath.pathsep)
+            entries[-1] += first
+            entries += rest
+    return entries
+
+
+def absolute_path(value: str | None) -> str:
+    """`value`, a PATH, with only its absolute entries, in their order and duplicates kept. On
+    Windows the entries are read as cmd.exe reads them (`_windows_path_entries`), each then
+    loses its surrounding whitespace, and counts only with a drive or a server (`\\tools`
+    alone is relative to the current drive); an entry that holds `;` is quoted again. With
+    nothing left: `os.defpath` on POSIX, the system directory on Windows."""
+    if sys.platform == "win32":
+        entries = (raw.strip() for raw in _windows_path_entries(value or ""))
+        kept = [entry for entry in entries if ntpath.isabs(entry) and ntpath.splitdrive(entry)[0]]
+        quoted = (f'"{entry}"' if ntpath.pathsep in entry else entry for entry in kept)
+        return ntpath.pathsep.join(quoted) or str(system_dir())
+    return os.pathsep.join(e for e in (value or "").split(os.pathsep) if os.path.isabs(e)) or (
+        os.defpath  # an empty PATH would search the working directory too
+    )
+
+
+def _path_value(env: Mapping[str, str]) -> str | None:
+    """The PATH of `env`, its name in any letter case (Windows names are case-insensitive)."""
+    return next((value for name, value in env.items() if name.upper() == "PATH"), None)
 
 
 def find_on_path(name: str, path: str | None) -> Path | None:
@@ -1464,11 +1513,14 @@ def run(
     timeout: float = 15.0,
     input: str | None = None,
     env: Mapping[str, str] | None = None,
+    keep_cr: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run a short command windowless and capture its UTF-8 output. Blocking: wrap in
     `asyncio.to_thread` from async code. `input`, when given, is written to its stdin;
     otherwise stdin is the null device. `env`, when given, goes to Popen as given; None
-    inherits the caller's environment, as today.
+    inherits the caller's environment, as today. Output is read as text, where a line ends
+    in `\\n` alone; with `keep_cr` it is read as bytes and decoded as UTF-8 with every `\\r`
+    kept (bytes that are not UTF-8 are replaced either way), and `input` goes in as UTF-8.
 
     The command runs inside a kill-on-close Job like `spawn()`: git.exe is a wrapper whose
     grandchild inherits the pipes, so killing the launched pid alone would leave `timeout`
@@ -1476,13 +1528,17 @@ def run(
     ends the whole tree on Windows, so the timeout is a real bound there. On POSIX the Job is
     the command's process group: a timeout kills the group, and closing the Job after a normal
     exit kills whatever the command left behind in it, but a descendant that already left the
-    group (by calling setsid itself) is not in it to kill; the timeout's own second
-    `communicate()` then bounds `run()` instead, waiting for every remaining holder of the
-    pipes."""
+    group (by calling setsid itself) is not in it to kill. Reading what is left after a timeout
+    is bounded too (`_DRAIN_S`): past it the pipes close and the timeout is raised with what
+    was read, so a timed-out `run()` returns within `timeout` plus that bound."""
     job = Job()
     # None omits the kwarg entirely (not env=None), so a caller that fakes Popen and keys off
     # whether "env" was passed at all sees no `env` argument when no override is given.
     popen_kwargs: dict[str, Any] = {} if env is None else {"env": dict(env)}
+    if not keep_cr:
+        popen_kwargs |= {"encoding": "utf-8", "errors": "replace"}
+    # Bytes for a pipe opened without `encoding` (`keep_cr`), text otherwise.
+    sent: Any = input.encode() if keep_cr and input is not None else input
     try:
         with subprocess.Popen(
             list(argv),
@@ -1490,30 +1546,44 @@ def run(
             stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            encoding="utf-8",
-            errors="replace",
             creationflags=_CREATION_FLAGS,
             start_new_session=sys.platform != "win32",
             **popen_kwargs,
         ) as process:
             try:
                 job.adopt(process.pid)
-                stdout, stderr = process.communicate(input=input, timeout=timeout)
+                stdout, stderr = process.communicate(input=sent, timeout=timeout)
             except subprocess.TimeoutExpired:
                 job.terminate()
-                # No timeout here, so a descendant that left the group (setsid)
-                # and still holds a pipe end bounds this call instead of `timeout`; upgrade
-                # by passing a timeout too and closing the pipes on its own expiry.
-                stdout, stderr = process.communicate()
+                try:
+                    stdout, stderr = process.communicate(timeout=_DRAIN_S)
+                except subprocess.TimeoutExpired as late:
+                    # Something outside the Job still holds a pipe: stop reading.
+                    for pipe in (process.stdout, process.stderr):
+                        if pipe is not None:
+                            with contextlib.suppress(OSError):
+                                pipe.close()
+                    stdout, stderr = late.output, late.stderr
                 raise subprocess.TimeoutExpired(
-                    process.args, timeout, output=stdout, stderr=stderr
+                    process.args, timeout, output=_utf8(stdout), stderr=_utf8(stderr)
                 ) from None
             except BaseException:
                 process.kill()  # a suspended pid that adopt() rejected would never exit
                 raise
-        return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+        return subprocess.CompletedProcess(
+            process.args, process.returncode, _utf8(stdout), _utf8(stderr)
+        )
     finally:
         job.close()
+
+
+# How long `run()` goes on reading after a timeout ended its Job.
+_DRAIN_S = 5.0
+
+
+def _utf8(data: str | bytes | None) -> Any:
+    """Bytes decoded as UTF-8, with any byte that is not UTF-8 replaced; text or None as given."""
+    return data.decode("utf-8", errors="replace") if isinstance(data, bytes) else data
 
 
 def system_dir() -> Path:
@@ -1638,29 +1708,26 @@ def start_shell(command: str, *, cwd: str | os.PathLike[str], env: Mapping[str, 
     strips only the outer quotes this adds, and cmd.exe reads the rest as typed.
     NoDefaultCurrentDirectoryInExePath=1 makes cmd.exe look for a bare program name on PATH only,
     so a folder's own `git.bat` cannot answer for `git`; a program in the folder runs by its path
-    (`.\\build.bat`). POSIX uses /bin/sh -c in a new session and keeps only absolute PATH
-    entries, so an empty or relative entry cannot find a program in the working directory.
+    (`.\\build.bat`). POSIX uses /bin/sh -c in a new session. On every OS only absolute PATH
+    entries are kept (`absolute_path`), so a relative entry such as `.` or `node_modules\\.bin`
+    cannot find a program in the working folder.
     """
     if any(c in command for c in "\r\n\0"):
         raise ValueError("a shell command is one line without NUL")
     argv: str | list[str]
     if sys.platform == "win32":
         child_env = {
-            k: v for k, v in env.items() if k.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"
+            k: v
+            for k, v in env.items()
+            if k.upper() not in ("PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH")
         }
+        child_env["PATH"] = absolute_path(_path_value(env))
         child_env["NoDefaultCurrentDirectoryInExePath"] = "1"
         comspec = resolve_exe(system_dir() / "cmd.exe")
         argv = f'"{comspec}" /d /s /c "{command}"'
     else:
         child_env = dict(env)
-        child_env["PATH"] = (
-            os.pathsep.join(
-                entry
-                for entry in env.get("PATH", os.defpath).split(os.pathsep)
-                if os.path.isabs(entry)
-            )
-            or os.defpath
-        )  # an empty PATH would search the working directory too
+        child_env["PATH"] = absolute_path(env.get("PATH"))
         argv = ["/bin/sh", "-c", command]
     job = Job()
     try:
@@ -1701,6 +1768,25 @@ def _git_exe() -> Path:
     raise FileNotFoundError("git executable not found in absolute PATH entries")
 
 
+# Every `git()` child gets these options before its subcommand, so it reads the history the
+# commit objects record. The command line outranks every configuration file, the repository's
+# own included: no replace ref (Git 2.39, measured, lets a repository's `core.useReplaceRefs`
+# outrank the variable below), and no commit-graph cache, whose parents and trees Git does not
+# check against the commits. With the grafts file at null, Git's notice about it stays off.
+# A repository setting that ignores submodules would also hide a pointer change a push sends.
+_HISTORY_OPTIONS = (
+    "-c",
+    "core.useReplaceRefs=false",
+    "-c",
+    "core.commitGraph=false",
+    "-c",
+    "advice.graftFileDeprecated=false",
+    "-c",
+    "diff.ignoreSubmodules=none",
+)
+# And these variables: replace refs ignored, and a grafts file that grafts nothing.
+_NO_REPLACE = "GIT_NO_REPLACE_OBJECTS"
+_GRAFT_FILE = "GIT_GRAFT_FILE"
 # Set by `untrusted_git()` for the Git commands of one thread or task.
 _UNTRUSTED_GIT: ContextVar[bool] = ContextVar("viki_untrusted_git", default=False)
 # No fsmonitor hook and no signature program, and a folder without a `.git` entry is no
@@ -1819,10 +1905,11 @@ def _refuse_network_metadata(
     the command: Git's own search stops at that `.git`'s folder (`GIT_CEILING_DIRECTORIES`),
     since past an unusable `.git` folder Git would go on up to a repository this check never
     saw, and that folder is the work tree (`GIT_WORK_TREE`), since Git's setup opens
-    `core.worktree` before the read prints a line. The read runs within `timeout` with
-    `--no-includes` and `--no-pager`: deciding on a pager reads the settings with includes on.
-    Once that read has run, it returns the key of every setting it listed, in every scope and
-    in Git's order."""
+    `core.worktree` before the read prints a line. Git splits the ceiling on the path-list
+    separator (`os.pathsep`), so a `.git` whose folder's parent path holds one is refused. The
+    read runs within `timeout` with `--no-includes` and `--no-pager`: deciding on a pager reads
+    the settings with includes on. Once that read has run, it returns the key of every setting
+    it listed, in every scope and in Git's order."""
     start = Path(cwd).resolve()
     for level in (start, *start.parents):
         # Git reads a bare layout's pointer on its way up, before `safe.bareRepository` says no.
@@ -1848,6 +1935,8 @@ def _refuse_network_metadata(
         break
     else:
         return None
+    if level.parent != level and os.pathsep in os.fspath(level.parent):
+        raise RuntimeError(_METADATA_REFUSED)  # the ceiling could not stop Git's search there
     env["GIT_WORK_TREE"] = os.fspath(level)
     if level.parent != level:
         env["GIT_CEILING_DIRECTORIES"] = os.fspath(level.parent)
@@ -1910,6 +1999,7 @@ def git(
     timeout: float = 15.0,
     index: Path | None = None,
     isolated_config: bool = False,
+    keep_cr: bool = False,
 ) -> str:
     """Run a git command: read-only, apart from the worktree service's `worktree add` and
     `worktree remove`, the review services' `add`, `commit`, `merge --ff-only` and
@@ -1922,6 +2012,16 @@ def git(
     `index` is given, a `read-tree`, `write-tree` or `add -A` into that private temporary
     index. `--no-optional-locks` keeps git from taking
     index.lock next to a live agent; `core.quotepath=off` keeps non-ASCII paths readable.
+
+    Every command reads the history the commit objects record, so a review shows the files a
+    push sends and a merge proof judges the real parents: replace refs, the grafts file and the
+    commit-graph cache are out of play (`_HISTORY_OPTIONS` before the subcommand, and in the
+    child's environment alone `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE` at `os.devnull`,
+    over any inherited value in any letter case). The child always gets an environment of its
+    own, a copy of `os.environ` unless an option below changes it.
+
+    `keep_cr` reads the command's output with every `\\r` kept (`run`); the metadata and
+    settings reads of an untrusted read stay text.
 
     `index`, when given, must be an absolute path: a relative one raises ValueError before any
     process starts. Its parent must be a fresh private folder holding nothing else, because the
@@ -1948,18 +2048,18 @@ def git(
     metadata check, settings reads and the command share `timeout`."""
     if index is not None and not index.is_absolute():
         raise ValueError(f"index must be an absolute path: {index}")
-    argv = [str(_git_exe()), "--no-optional-locks", "-c", "core.quotepath=off"]
-    env = None
+    argv = [str(_git_exe()), "--no-optional-locks", "-c", "core.quotepath=off", *_HISTORY_OPTIONS]
     home = (
         tempfile.TemporaryDirectory(prefix="viki-git-home-", ignore_cleanup_errors=True)
         if isolated_config
         else contextlib.nullcontext()
     )
     with home as empty:
+        env = dict(os.environ)
         if empty is not None:
             env = {
                 name: value
-                for name, value in os.environ.items()
+                for name, value in env.items()
                 if not (name.upper() == "GIT_CONFIG" or name.upper().startswith("GIT_CONFIG_"))
             }
             env |= {
@@ -1976,19 +2076,20 @@ def git(
                 "-c",
                 f"core.hooksPath={os.fspath(index.parent)}",
             ]
-            env = {**(os.environ if env is None else env), "GIT_INDEX_FILE": os.fspath(index)}
+            env["GIT_INDEX_FILE"] = os.fspath(index)
         if "protocol.allow=never" in args:
             # Git lets an inherited `GIT_ALLOW_PROTOCOL` outrank `protocol.allow`, so a command
             # that refuses every transport through its options gets none, in any letter case.
             env = {
-                name: value
-                for name, value in (os.environ if env is None else env).items()
-                if name.upper() != "GIT_ALLOW_PROTOCOL"
+                name: value for name, value in env.items() if name.upper() != "GIT_ALLOW_PROTOCOL"
             }
+        history = {_NO_REPLACE: "1", _GRAFT_FILE: os.devnull}
+        env = {name: value for name, value in env.items() if name.upper() not in history}
+        env |= history
         if _UNTRUSTED_GIT.get():
             deadline = time.monotonic() + timeout
             argv += _UNTRUSTED_OPTIONS
-            env = {**(os.environ if env is None else env), **_UNTRUSTED_ENVIRONMENT}
+            env = {**env, **_UNTRUSTED_ENVIRONMENT}
             keys = _refuse_network_metadata(argv, cwd, env, timeout)
             if keys is not None:
                 timeout = max(deadline - time.monotonic(), 0.0)
@@ -1997,7 +2098,11 @@ def git(
                 keys = _setting_names(argv, cwd, env, timeout)
                 timeout = max(deadline - time.monotonic(), 0.0)
             argv += _filters_off(keys)
-        done = run([*argv, *args], cwd=cwd, timeout=timeout, env=env)
+        # `keep_cr` goes on only when asked, so a default call's `run` arguments stay as before.
+        if keep_cr:
+            done = run([*argv, *args], cwd=cwd, timeout=timeout, env=env, keep_cr=True)
+        else:
+            done = run([*argv, *args], cwd=cwd, timeout=timeout, env=env)
     if done.returncode != 0:
         raise RuntimeError(f"git {args[0] if args else ''} failed: {done.stderr.strip()}")
     return done.stdout

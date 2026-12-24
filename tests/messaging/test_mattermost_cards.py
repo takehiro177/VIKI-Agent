@@ -14,6 +14,7 @@ import pytest
 from claude_agent_sdk import PermissionResultDeny, ToolPermissionContext
 
 from tests.conversations.test_session import Drivers, GatedDriver, gated
+from viki_agent.conversations.stream_state import MAX_CARDS
 from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.drivers.claude import driver as driver_module
 from viki_agent.drivers.claude.control import Launch
@@ -159,22 +160,9 @@ def test_final_encoded_json_cap_is_checked(monkeypatch: pytest.MonkeyPatch) -> N
     assert driver_module._permission_json("Bash", {"command": "small"}) is None
 
 
-@pytest.mark.parametrize(
-    "bad",
-    [
-        "x" * (2 << 20),
-        "\u00e9" * 2000,
-        chr(127) * 2000,
-        [None] * 3000,
-        float("nan"),
-        {1: "bad key"},
-        object(),
-    ],
-    ids=["huge-string", "ascii-expansion", "del-expansion", "nodes", "nan", "key", "non-json"],
-)
-async def test_invalid_or_large_raw_values_never_reach_json_serialization(
-    cards: Cards, monkeypatch: pytest.MonkeyPatch, bad: Any
-) -> None:
+@pytest.fixture
+def serialized(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Every full-detail document the driver hands to json.dumps."""
     calls: list[dict[str, Any]] = []
     dumps = driver_module.json.dumps
 
@@ -184,23 +172,95 @@ async def test_invalid_or_large_raw_values_never_reach_json_serialization(
         return dumps(value, *args, **kwargs)
 
     monkeypatch.setattr(driver_module.json, "dumps", bounded_dumps)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["\u00e9" * 2000, chr(127) * 2000, float("nan"), {1: "bad key"}, object()],
+    ids=["ascii-expansion", "del-expansion", "nan", "key", "non-json"],
+)
+async def test_invalid_or_large_raw_values_never_reach_json_serialization(
+    cards: Cards, serialized: list[dict[str, Any]], bad: Any
+) -> None:
     tracemalloc.start()
     try:
         binding = await cards.raise_card({"label": "safe", "hidden": bad})
         assert cards.actor.remote_permission("card", binding) is None
-        assert calls == []
+        assert serialized == []
         assert tracemalloc.get_traced_memory()[1] < 128 << 10
     finally:
         tracemalloc.stop()
 
 
-async def test_deep_or_cyclic_input_is_not_copied(cards: Cards) -> None:
+async def refusal(cards: Cards, tool_input: dict[str, Any]) -> PermissionResultDeny:
+    """The driver's answer to a request it refuses before any card is raised."""
+    cards.tasks.append(
+        asyncio.create_task(
+            cards.driver._can_use_tool(TOOL, tool_input, ToolPermissionContext(tool_use_id="card"))
+        )
+    )
+    async with asyncio.timeout(5):
+        result = await cards.tasks[-1]
+    assert isinstance(result, PermissionResultDeny)
+    assert not any(event["type"] == "permission.requested" for event in cards.events)
+    assert not cards.driver.pending()
+    return result
+
+
+@pytest.mark.parametrize(
+    ("bad", "bound"),
+    [("x" * (2 << 20), 128 << 10), ([None] * 3000, 300 << 10), ([None] * 1_000_000, 300 << 10)],
+    ids=["huge-string", "nodes", "million-nodes"],
+)
+async def test_a_huge_input_is_refused_without_being_copied_or_serialized(
+    cards: Cards, serialized: list[dict[str, Any]], bad: Any, bound: int
+) -> None:
+    # The peak is bounded by the card's text limit, never by the size of the input.
+    tracemalloc.start()
+    try:
+        result = await refusal(cards, {"label": "safe", "hidden": bad})
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert result.message == driver_module.MSG_REQUEST_LIMIT
+    assert serialized == []
+    assert peak < bound
+
+
+async def test_deep_or_cyclic_input_is_not_copied(
+    cards: Cards, serialized: list[dict[str, Any]]
+) -> None:
     deep: dict[str, Any] = {}
     for _ in range(40):
         deep = {"nested": deep}
     deep["cycle"] = deep
-    binding = await cards.raise_card({"label": "safe", "hidden": deep})
-    assert cards.actor.remote_permission("card", binding) is None
+    tracemalloc.start()
+    try:
+        result = await refusal(cards, {"label": "safe", "hidden": deep})
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert result.message == driver_module.MSG_REQUEST_DEPTH
+    assert serialized == []
+    assert peak < 128 << 10
+
+
+async def test_a_full_table_of_pending_japanese_write_cards_reaches_the_owner(
+    cards: Cards,
+) -> None:
+    content = (
+        "\u65e5\u672c\u8a9e\u306e\u6587\u7ae0\u3067\u3059\u3002" * 3000
+    )  # 27,000 characters, cut in the card's preview
+    for n in range(MAX_CARDS):
+        await cards.raise_card(
+            {"file_path": f"C:/SyntheticVault/n{n}.md", "content": content},
+            tool="Write",
+            card_id=f"w{n}",
+        )
+    assert not [event for event in cards.events if event["type"] == "error"]
+    assert not any(task.done() for task in cards.tasks)
+    assert len(cards.driver.pending()) == MAX_CARDS
 
 
 async def test_mutated_input_and_reused_native_binding_fail_closed(cards: Cards) -> None:

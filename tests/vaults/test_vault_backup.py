@@ -25,6 +25,7 @@ from typing import Any, cast
 import pytest
 
 from tests.app.test_data_api import make_junction
+from viki_agent import osfs
 from viki_agent.domain import CanonicalRoot, Workspace
 from viki_agent.vaults import vault_backup
 from viki_agent.vaults.vault_backup import (
@@ -477,12 +478,12 @@ async def test_the_manifest_names_the_stricter_of_the_two_policy_readings(
     kit.note("note.md", "A note whose policy changes mid-copy\n")
     copy = kit.service._copy
 
-    def change_then_copy(ref: str, source: Path, target: Path) -> Any:
+    def change_then_copy(ref: str, source: Path, target: Path, identity: Any) -> Any:
         # A fresh record, as the real service reads its row on every `get`.
         kit.spaces.spaces[kit.wid] = SimpleNamespace(
             **{**vars(kit.spaces.get(kit.wid)), "policy": then}
         )
-        return copy(ref, source, target)
+        return copy(ref, source, target, identity)
 
     monkeypatch.setattr(kit.service, "_copy", change_then_copy)
 
@@ -569,3 +570,108 @@ async def test_the_exact_manifest_byte_bound_controls_final_publication(
     else:
         result, _ = await kit.run(str(destination))
         assert (destination / result.folder / MANIFEST_NAME).read_bytes() == raw
+
+
+def _leaf_of_units(base: Path, units: int, suffix: str = ".md") -> str:
+    """A leaf under `base` whose absolute path is exactly `units` UTF-16 units long."""
+    leaf = units - osfs.path_units(base) - 1
+    assert len(suffix) < leaf <= 255, "the scratch folder does not fit this case"
+    return "n" * (leaf - len(suffix)) + suffix
+
+
+async def test_a_note_whose_copy_would_pass_the_limit_is_skipped_and_the_rest_completes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows with long paths off: the copy's path (destination, backup folder, ref) passes
+    259 units though the note's own path does not. That note is listed `too_long`; the backup
+    finishes, verified, with no `.partial` left."""
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+    kit = harness(tmp_path)
+    destination = kit.dest / ("b" * 60)
+    destination.mkdir()
+    partial = destination / f"{VAULT_NAME} backup {STAMP}{PARTIAL_SUFFIX}"
+    ref = _leaf_of_units(partial, 260)
+    kit.note("short.md", "kept\n")
+    kit.note(ref, "a long-titled note\n")
+    assert osfs.path_units(kit.root / ref) <= 259
+    before = snapshot(kit.root)
+
+    preview = await kit.service.preview(kit.wid, str(destination))
+    assert preview.files == 2
+    result, _ = await kit.run(str(destination))
+
+    assert result.files == 1
+    assert [(row.ref, row.reason) for row in result.skipped] == [(ref, "too_long")]
+    assert sorted(item.name for item in destination.iterdir()) == [result.folder]
+    document = manifest_of(destination / result.folder)
+    assert [row["path"] for row in document["files"]] == ["short.md"]
+    assert document["skipped"] == [{"path": ref, "reason": "too_long"}]
+    assert snapshot(kit.root) == before
+
+
+async def test_a_note_whose_copy_needs_a_folder_past_the_folder_limit_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+    kit = harness(tmp_path)
+    partial = kit.dest / f"{VAULT_NAME} backup {STAMP}{PARTIAL_SUFFIX}"
+    ref = _leaf_of_units(partial, 248, suffix="") + "/a.md"
+    assert osfs.path_units(partial / ref) <= 259
+    kit.note(ref, "deep\n")
+    kit.note("short.md", "kept\n")
+
+    result, _ = await kit.run()
+
+    assert [(row.ref, row.reason) for row in result.skipped] == [(ref, "too_long")]
+    assert sorted(item.name for item in (kit.dest / result.folder).iterdir()) == sorted(
+        [MANIFEST_NAME, "short.md"]
+    )
+
+
+async def test_a_folder_swapped_for_a_junction_after_the_plan_is_not_copied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan walks with lstat and skips links; a folder made a junction (a symlink off
+    Windows) before the copy would otherwise copy a file from outside the vault."""
+    kit = harness(tmp_path)
+    kit.note("notes/a.md", "vault note\n")
+    kit.note("kept.md", "kept\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "a.md").write_text("OUTSIDE SECRET\n", encoding="utf-8")
+    real_plan = kit.service._plan
+
+    def plan_then_swap(root: Path) -> Any:
+        plan = real_plan(root)
+        (kit.root / "notes" / "a.md").unlink()
+        (kit.root / "notes").rmdir()
+        make_junction(kit.root / "notes", outside)
+        return plan
+
+    monkeypatch.setattr(kit.service, "_plan", plan_then_swap)
+    result, _ = await kit.run()
+
+    folder = kit.dest / result.folder
+    assert [(row.ref, row.reason) for row in result.skipped] == [("notes/a.md", "changed")]
+    assert not (folder / "notes").exists()
+    assert [row["path"] for row in manifest_of(folder)["files"]] == ["kept.md"]
+
+
+async def test_a_note_replaced_by_another_file_after_the_plan_is_skipped_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kit = harness(tmp_path)
+    kit.note("a.md", "planned\n")
+    real_plan = kit.service._plan
+
+    def plan_then_replace(root: Path) -> Any:
+        plan = real_plan(root)
+        (kit.root / "other.tmp").write_text("another file\n", encoding="utf-8")
+        os.replace(kit.root / "other.tmp", kit.root / "a.md")
+        return plan
+
+    monkeypatch.setattr(kit.service, "_plan", plan_then_replace)
+    result, _ = await kit.run()
+
+    assert [(row.ref, row.reason) for row in result.skipped] == [("a.md", "changed")]
+    assert manifest_of(kit.dest / result.folder)["files"] == []

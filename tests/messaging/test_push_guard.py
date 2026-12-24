@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+import string
 import time
 
 import pytest
@@ -10,6 +12,7 @@ from viki_agent.messaging.bot_fence import GUARD_DEADLINE_S
 from viki_agent.messaging.push_guard import (
     EXPANSION_PASSES,
     MAX_COMMAND,
+    MSG_BRACKET,
     MSG_DATA,
     MSG_GITHUB,
     MSG_GUARD_FAILED,
@@ -756,6 +759,570 @@ def test_a_value_holding_another_quote_is_not_closed(command: str) -> None:
     assert push_reason(command) == MSG_PUSH
 
 
+# With Git's `help.autocorrect` on, Git runs an unknown subcommand as the command closest to it,
+# so `git -c help.autocorrect=immediate pusj` pushes. The owner's own Git config may turn it on
+# out of the guard's sight, so a command naming the setting refuses, and so does an unknown
+# subcommand within Git's own similarity limit of a pushing name. Git's own commands near one
+# (`pull`, `p4`, `gui`, `lfs`) run as typed.
+AUTOCORRECT_PUSH = [
+    "git -c help.autocorrect=immediate pusj origin HEAD",
+    "git config --global help.autocorrect immediate",
+    "git pusj",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=help.autocorrect GIT_CONFIG_VALUE_0=immediate git pusj",
+    "git -c help.autocorrect=1 psuh",
+    "git -c help.autocorrect=prompt pusj",
+    # More spellings of the setting, and other misspellings Git corrects to a pushing name.
+    "git -c Help.AutoCorrect=1 status",
+    "GIT_CONFIG_PARAMETERS=\"'help.autocorrect=1'\" git status",
+    "git uphs origin main",
+    "git pshx",
+    "git PUSJ",
+    "git snd-pack origin",
+    "git credentail fill",
+    "git remot-https origin https://example.invalid/r.git",
+    "git lsf push origin main",
+    "git subtre push --prefix=x origin main",
+]
+AUTOCORRECT_ALLOWED = [
+    "git status",
+    "git stash",
+    "git show",
+    "git pull",
+    "git log --oneline",
+    "gh pr view 1",
+    "gh run list",
+    "git prune",
+    "git pull --rebase origin main",
+    "git p4 sync",
+    "git gui",
+    "git repack -ad",
+    "git remote -v",
+    "git lfs ls-files",
+    "git rm push.txt",
+    "git log push",
+    "git lsf ls-files",
+    "git stash push -m wip",
+]
+
+
+@pytest.mark.parametrize("command", AUTOCORRECT_PUSH)
+def test_autocorrect_to_a_pushing_name_is_refused(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+@pytest.mark.parametrize("command", AUTOCORRECT_ALLOWED)
+def test_real_commands_near_a_pushing_name_are_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+# A glob in the program name, or cmd's delayed expansion (`!X!`), can hide git or gh:
+# `/mingw64/bin/gi?.exe push` pushes in Git Bash. A glob is matched against git, gh and the
+# git-<pushing name> programs; `*` alone matches every program and is not read as one.
+GLOB_PUSH = [
+    "/mingw64/bin/gi?.exe push -q origin HEAD:refs/heads/viaglob",
+    "/c/Program\\ Files/Git/cmd/gi*.exe push",
+    "& (gcm gi*) push",
+    'cmd /v:on /c "g!PATHEXT:~0,0!it push"',
+    # More of the same: a class, an extension glob, a git-<pushing name> program.
+    "/usr/bin/g[i]t push",
+    "[g]it push",
+    "git.??? push",
+    "/mingw64/libexec/git-core/git-pu?h origin",
+    "/mingw64/libexec/git-core/*-push origin",
+    "& (Get-Command -Name G?T) push",
+]
+GLOB_GITHUB = [
+    "/c/Program\\ Files/GitHub\\ CLI/g?.exe pr merge 1",
+    "& (gcm g?) pr create",
+    'cmd /v:on /c "g!X!h pr merge 1"',
+]
+GLOB_ALLOWED = [
+    "ls *.py",
+    "git add src/*.ts",
+    "cp build/* out/",
+    'find . -name "*push*"',
+    "ls tests/messaging/*push*",
+    "find . -name '*git*'",
+    "/mingw64/bin/gi?.exe status",
+    "& (gcm gi*) log -1",
+    "gh api repos/o/r/pulls -q .[].title",
+    'git commit -m "why not?"',
+    "echo hi! there!",
+    'cmd /v:on /c "echo !X! && git status"',
+]
+
+
+@pytest.mark.parametrize("command", GLOB_PUSH)
+def test_a_glob_or_delayed_expansion_hiding_git_is_refused(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+@pytest.mark.parametrize("command", GLOB_GITHUB)
+def test_a_glob_or_delayed_expansion_hiding_gh_is_refused(command: str) -> None:
+    assert push_reason(command) == MSG_GITHUB
+
+
+@pytest.mark.parametrize("command", GLOB_ALLOWED)
+def test_globs_and_bangs_in_reads_are_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+# A class holding `]`, an escaped `]` or a POSIX class runs git in Git Bash; cmd's `%...%` and
+# `!...!` hide git when they hold a space; Git picks a misspelled token source or remote helper
+# the list omits when an install has it (git-credential-helper-selector does).
+REVIEW_PUSH = [
+    "/mingw64/bin/[[:lower:]]it.exe push origin HEAD",
+    "/mingw64/bin/g[]i]t.exe push origin HEAD",
+    "/usr/bin/[[:lower:]]it push",
+    "/usr/bin/g[\\]i]t push",
+    "/usr/bin/g[[=i=]]t push",
+    r'cmd /v:on /c "g!ProgramFiles:C:\Program Files=!it push"',
+    r'cmd /c "g%ProgramFiles:C:\Program Files=%it push"',
+    "git credentail-helper-selector get",
+    "git credentail-manager-core get",
+    "git credentail-anything get",
+    "git remot-gcrypt origin",
+]
+REVIEW_GITHUB = ["/mingw64/bin/g[]h] pr merge 1"]
+# A glob among a file command's operands is a file name, so it must not refuse.
+REVIEW_ALLOWED = ["ls g* docs", "mv *t* backup/", "cp *i* out/"]
+# A glob anywhere else is still read as a program, and Git's own dashed commands near a helper
+# family run as typed.
+STILL_REFUSED = [
+    "ls $(/mingw64/bin/gi?.exe push)",
+    "ls x && /mingw64/bin/gi?.exe push",
+    "ls `/mingw64/bin/gi?.exe push`",
+    'bash -c "/mingw64/bin/gi?.exe push"',
+    "env /mingw64/bin/gi?.exe push",
+    "[g][i][t] push",
+]
+STILL_ALLOWED = [
+    "git rev-parse HEAD",
+    "git rev-list -n1 HEAD",
+    "git merge-base a b",
+    "git merge-tree a b",
+    "git fmt-merge-msg",
+    "git get-tar-commit-id",
+]
+
+
+@pytest.mark.parametrize("command", REVIEW_PUSH + STILL_REFUSED)
+def test_review_push_spellings_are_refused(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+@pytest.mark.parametrize("command", REVIEW_GITHUB)
+def test_review_github_spellings_are_refused(command: str) -> None:
+    assert push_reason(command) == MSG_GITHUB
+
+
+@pytest.mark.parametrize("command", REVIEW_ALLOWED + STILL_ALLOWED)
+def test_review_reads_are_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+# A class holding a quoted or escaped space runs git in Git Bash, and no reading of the class can
+# tell every such member apart, so a program name holding a `[...]` pattern refuses whatever the
+# class holds; the tests `[` and `[[` still run.
+BRACKET_PUSH = [
+    '/mingw64/bin/g[" i"]t.exe push',
+    "/mingw64/bin/g['i ']t.exe push",
+    "/mingw64/bin/g[i\\ ]t.exe push",
+    "[g][i][t] push",
+    "g[]i]t.exe push",
+    "/usr/bin/[[:lower:]]it push",
+    'bash -c "g[i]t push"',
+    'bash -c "g[x]t push"',
+    "env g[i]t push",
+    "xargs g[i]t",
+    # The same in a wrapper's program or a `-c` string, and after an assignment.
+    'env /mingw64/bin/g[" i"]t.exe push',
+    "bash -c 'g[\" i\"]t push'",
+    'bash -c "g[\\" i\\"]t push"',
+]
+# A class that names no git or gh refuses for the pattern alone, and says so.
+BRACKET_ONLY = [
+    "./build[1].sh",
+    "X=1 ./build[1].sh",
+    "echo x; ./b[1].sh",
+    "echo $(./b[1].sh)",
+]
+BRACKET_ALLOWED = [
+    "echo a[1]",
+    "ls [abc]*.txt",
+    'grep -E "[0-9]+" f',
+    "test -f x",
+    "[ -f x ] && git status",
+    "[[ -n $x ]] && echo y",
+    'if [ "$a" = b ]; then echo c; fi',
+    # Brackets in operands, quoted text and here-doc bodies are not program names.
+    'python -c "import sys; print(sys.argv[1])" x',
+    "jq '.[0].name' f.json",
+    "git commit -m \"$(cat <<'EOF'\nfix: x\n\n[skip ci]\nEOF\n)\"",
+    "cat > setup.cfg <<'EOF'\n[metadata]\nname = x\nEOF",
+    "cat > a.toml <<EOF\n[tool.ruff]\nEOF\ngit status",
+    "find . -name '[a]*'",
+    "uv run pytest tests/a.py::test_x[1]",
+]
+
+
+@pytest.mark.parametrize("command", BRACKET_PUSH)
+def test_a_bracket_pattern_in_a_program_name_is_refused(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+@pytest.mark.parametrize("command", BRACKET_ONLY)
+def test_a_bracket_pattern_naming_no_git_says_why(command: str) -> None:
+    assert push_reason(command) == MSG_BRACKET
+
+
+@pytest.mark.parametrize("command", BRACKET_ALLOWED)
+def test_brackets_outside_program_names_are_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+# Everyday PowerShell whose program word holds a type or an index: a static member, an indexed
+# variable, an index on a group's value and a typed assignment. As a bash glob none can name a
+# pushing program, cmd globs no program name, and PowerShell reads each as a value.
+POWERSHELL_ALLOWED = [
+    "[IO.File]::ReadAllText('x')",
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; git status",
+    "$a[0] = 1",
+    "$env:X.Split(';')[0]",
+    "(Get-ChildItem)[0].Name",
+    "[int]$n = 3",
+    # Close variants.
+    "[System.IO.Path]::Combine($a[0], 'b')",
+    "[Math]::Max([int]::MaxValue, 1)",
+    "$lines[-1]",
+    "$m.Groups[1].Value",
+    "$env:Path[0]",
+    "$x = (Get-Content f)[0]",
+    "(Get-ChildItem)[0].FullName.Split('\\')[0]",
+    "[string]$env:X = 'a'",
+    "[int]$n = 3; git log -1",
+    "[Console]::OutputEncoding",
+    # An index after a variable may be a key, a variable or a range; after a group, a range.
+    "$h['key'] = 1",
+    '$h["key"]',
+    "$h[$k] = 1",
+    "$a[$i] = 1",
+    "$lines[0..9]",
+    "(Get-Content x)[0..9]",
+    "foreach ($k in $h.Keys) { $n++; $h[$k] = 1 }",
+    # The way out `MSG_BRACKET` names: put the value in a variable first.
+    "$o = [pscustomobject]@{ Name = 'x' }",
+    "$o = [ordered]@{}",
+    "$null = $list.Add('x')",
+    "$a = [string[]]('x','y')",
+    "$x = [xml](Get-Content x)",
+]
+# What must still refuse: a pattern that may hide git, a typed variable not before `=`, an index
+# glued to a substitution or an extended glob (`$(echo gi)[t]` runs git in bash), and every other
+# rule after a boundary.
+POWERSHELL_STILL_REFUSED = [
+    ("[g]it push", MSG_PUSH),
+    ("[IO.File]::x; g[i]t push", MSG_PUSH),
+    ("$a[0]; [g]it push", MSG_PUSH),
+    ("[guid]$x push", MSG_BRACKET),
+    ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; g[i]t push", MSG_PUSH),
+    ("[Console]::OutputEncoding = 1; git push", MSG_PUSH),
+    ("$a[0] = 1 | gh pr merge 1", MSG_GITHUB),
+    ("(Get-ChildItem)[0].Name\n[g]it push", MSG_PUSH),
+    ("& (gcm gi?)[0] push", MSG_PUSH),
+    ("case x in (x)[g]it push;; esac", MSG_PUSH),
+    ("$a[gp]*", MSG_BRACKET),
+    ("$a[gi]*", MSG_BRACKET),
+    ("$a[g]it push", MSG_PUSH),
+    ("$a[x]; g[i]t push", MSG_PUSH),
+    ("$(echo gi)[t] push", MSG_BRACKET),
+    ("@(gi)[t] push", MSG_PUSH),
+    # A group's digit index leaves a digit, which no pushing name holds; a range may leave `.`.
+    ("@(1,2)[0]", MSG_BRACKET),
+    ("env @(git)[0..9]exe push", MSG_PUSH),
+    ("<(x)[0]", MSG_BRACKET),
+    ("x)[0]", MSG_BRACKET),
+    ("[int]$n =3", MSG_BRACKET),
+    ("[int]$n\n= 3", MSG_BRACKET),
+    ("[int]$n x = 3", MSG_BRACKET),
+    ("[i*]$n = 3", MSG_BRACKET),
+    ("[IO.File]::g[i]t", MSG_PUSH),
+    ("[IO.File]::b[1]", MSG_BRACKET),
+    ("$a[0]x", MSG_BRACKET),
+    # A value as a statement's first word refuses; `MSG_BRACKET` says to assign it first.
+    ("[pscustomobject]@{ Name = 'x' }", MSG_BRACKET),
+    ("[ordered]@{}", MSG_BRACKET),
+    ("[void]$list.Add('x')", MSG_BRACKET),
+    ("[string[]]$a = 'x','y'", MSG_BRACKET),
+    ("[xml](Get-Content x)", MSG_BRACKET),
+]
+
+
+@pytest.mark.parametrize("command", POWERSHELL_ALLOWED)
+def test_powershell_types_and_indexes_are_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+@pytest.mark.parametrize(("command", "reason"), POWERSHELL_STILL_REFUSED)
+def test_powershell_shapes_do_not_open_the_bracket_rule(command: str, reason: str) -> None:
+    assert push_reason(command) == reason
+
+
+def test_an_index_is_no_wider_than_its_variable() -> None:
+    # bash reads `$a[t]` as `${a}` and then a class of `t`: at most `${a}t`, which the guard
+    # leaves to the variable like any program built from one.
+    assert push_reason("${a}t push") is None
+    assert push_reason("$a[t] push") is None
+
+
+# With extglob on, which a command can turn on out of sight (`bash -O extglob`, `BASHOPTS`), a
+# group glued into a program name matches git or gh with no file in the folder. A group reads as
+# a `*`, and like a class it refuses however the command goes on (`xargs g@(i)t`).
+EXTGLOB_PUSH = [
+    "shopt -s extglob\n/mingw64/bin/g@(i)t.exe push",
+    "shopt -s extglob\ng@(i)t push",
+    "shopt -s extglob\ng+(i)t push",
+    "shopt -s extglob\ng!(x)t push",
+    "shopt -s extglob\nenv g@(i)t push",
+    "shopt -s extglob\n/mingw64/bin/git-@(p)ush",
+    "shopt -s extglob\n/mingw64/bin/g+(i)t.exe push",
+    "g@(i|x)t push",
+    "g@(@(i))t push",
+    "@(gi)t push",
+    'bash -O extglob -c "g@(i)t push"',
+    "xargs g@(i)t",
+    "env @(g)it push",
+    # `g*` may be git too, and Git may correct `pr` to `push`.
+    "shopt -s extglob\ng@(h) pr merge 1",
+]
+EXTGLOB_GITHUB = ["shopt -s extglob\n@(g)h pr merge 1", "+(g)h issue close 1"]
+# Groups among a file command's operands, PowerShell's arrays and calls, and a substitution.
+EXTGLOB_ALLOWED = [
+    "ls !(*.txt)",
+    "rm -f @(a|b).tmp",
+    "Write-Output @(1,2)",
+    "$x = @(1,2)",
+    "$n = 2*(3+4)",
+    "if (!(Test-Path x)) { git status }",
+    "echo $(git status)",
+    "Get-Item foo(bar)",
+    "python -c 'print(1)'",
+]
+
+
+@pytest.mark.parametrize("command", EXTGLOB_PUSH)
+def test_an_extended_glob_hiding_git_is_refused(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+@pytest.mark.parametrize("command", EXTGLOB_GITHUB)
+def test_an_extended_glob_hiding_gh_is_refused(command: str) -> None:
+    assert push_reason(command) == MSG_GITHUB
+
+
+@pytest.mark.parametrize("command", EXTGLOB_ALLOWED)
+def test_extended_globs_outside_program_names_are_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+# With extglob on, bash may match a program name that holds a `!(...)` group whatever follows the
+# group in the word, so the group and the rest of its word read as an open end. The rows are
+# words bash matches that an earlier reading missed.
+NEGATED_GROUP_REFUSED = [
+    ("{ \\g[i]*(t|y)*!(n)s* push; }", MSG_PUSH),
+    ("/mingw64/bin/git.exe*!(n)q push", MSG_PUSH),
+    ("/mingw64/bin/gh.exe*!(n)zz pr merge 1", MSG_GITHUB),
+]
+
+
+@pytest.mark.parametrize(("command", "reason"), NEGATED_GROUP_REFUSED)
+def test_a_negated_group_leaves_the_program_name_open(command: str, reason: str) -> None:
+    assert push_reason(command) == reason
+
+
+# Pins for two readings, each a row that bash matches and that the guard would miss without it:
+# the bash-escape reading in `_class_programs` and the `$'...'` decoding in
+# `_Brackets.token`. The `held` reset in `_brackets` has no pin: its mutant's only miss is a glob
+# of wildcards alone, a limit every reading shares.
+READING_PINS = [
+    ("env gi[r-u[.-.]]\\-pus[[:lower:]t'\n'] origin", MSG_PUSH),
+    ("echo \\[ ; env $'g'[\"\r\"[[=i=]]t push", MSG_PUSH),
+]
+
+
+@pytest.mark.parametrize(("command", "reason"), READING_PINS)
+def test_escapes_in_a_bracket_word_are_read_as_bash_reads_them(command: str, reason: str) -> None:
+    assert push_reason(command) == reason
+
+
+# Three everyday PowerShell shapes stay refused on purpose: their first word holds a class, and
+# `MSG_BRACKET` tells the Bot to assign the value to a variable first.
+DELIBERATE_BRACKET = [
+    ("[void]$list.Add('x')", MSG_BRACKET),
+    ("[string[]]$names = 'a','b'", MSG_BRACKET),
+    ("@(1,2)[0]", MSG_BRACKET),
+]
+
+
+@pytest.mark.parametrize(("command", "reason"), DELIBERATE_BRACKET)
+def test_three_powershell_shapes_stay_refused(command: str, reason: str) -> None:
+    assert push_reason(command) == reason
+
+
+# A class of any length matches one character, so one longer than the short reading's limit still
+# hides git, after any word the bracket rule takes for the program.
+_LONG = "g[" + "i" * 65 + "]t"
+_LONG_POSIX = "g[" + "[:alpha:]" * 65 + "]t"
+LONG_CLASS_PUSH = [
+    "{ /mingw64/bin/" + _LONG + ".exe push; }",
+    "env " + _LONG + " push",
+    "exec " + _LONG + " push",
+    "time " + _LONG + " push",
+    "! " + _LONG + " push",
+    "if " + _LONG + " push; then :; fi",
+    "xargs " + _LONG,
+    _LONG + " push",
+    "env " + _LONG_POSIX + " push",
+    "env g[" + "\\i" * 65 + "]t push",
+    # A bracket expression may hold a bare or escaped `[`, an escaped `]`, a POSIX member next to
+    # a bare `[`, or be negated, and still match the `i` of git.
+    "{ /mingw64/bin/g[[" + "i" * 65 + "]t.exe push; }",
+    "env g[[" + "i" * 65 + "]t push",
+    "exec g[\\[" + "i" * 65 + "]t push",
+    "env g[\\]" + "i" * 65 + "]t push",
+    "env g[[:alpha:][" + "i" * 65 + "]t push",
+    "env g[!abc" + "x" * 65 + "]t push",
+    "env g[^abc" + "x" * 65 + "]t push",
+    "env g[]" + "i" * 65 + "]t push",
+    "env g[\\]\\[" + "i" * 65 + "]t push",
+    "env g[" + "i" * 65 + "[[:alpha:]]t push",
+    # A quoted `]` is a member, not the end, in the shell that runs the word.
+    'env g[i"]"' + "i" * 65 + "]t push",
+    "env g[i']'" + "i" * 65 + "]t push",
+    'env g[i"]"iit]t push',
+    "env g[i']'iit]t push",
+    "bash -c \"env g[i']'" + "i" * 65 + ']t push"',
+    'bash -c \'env g[i"]"' + "i" * 65 + "]t push'",
+    'bash -c "env g[i\\"]\\"' + "i" * 65 + ']t push"',
+    'env g[i\'"\'"]"' + "i" * 65 + "]t push",
+]
+# Long bracket text that is no glob in a program's place: quoted arguments, here-doc bodies and
+# PowerShell values.
+_NUMBERS = ", ".join(str(n) for n in range(70))
+LONG_BRACKET_ALLOWED = [
+    f'python -c "x = [{_NUMBERS}]; print(x)"',
+    "jq '.[0:" + "9" * 70 + "]' f.json",
+    "cat > a.toml <<'EOF'\n[" + "a" * 70 + "]\nEOF",
+    'echo "[' + "a b " * 20 + ']"',
+    "grep -E '[" + "a-z" * 25 + "]+' f",
+    "$h['" + "k" * 70 + "'] = 1",
+    'git commit -m "fix: [' + "x" * 70 + ']"',
+]
+
+
+@pytest.mark.parametrize("command", LONG_CLASS_PUSH)
+def test_a_long_class_hiding_git_is_refused(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+@pytest.mark.parametrize("command", LONG_BRACKET_ALLOWED)
+def test_long_bracket_text_outside_program_names_is_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+# A bracket expression the class reading cannot take whole is read on its own from its `[`: one
+# after an earlier `[` or quote on the line, one holding `]` in an equivalence or collating
+# member, one holding a quoted line break. Each runs git or gh in Git Bash.
+_I65 = "i" * 65
+WHOLE_PUSH = [
+    "echo [ $'\\'' ; env /mingw64/bin/g[[" + _I65 + "]t.exe push",
+    "echo [ ; env g[i]t push",
+    "echo [ $'\\'' ; env g[i]t push",
+    'echo "it\'s" [ ; env gi[t] push',
+    "echo [ ; { g[i]t push; }",
+    "x=[a\nenv g[i]t push",
+    "echo \\' [ ; time g[i]t push",
+    # bash's `$'\''` is one quoted `'`, so the quoted `]` after it is a member.
+    "echo $'\\'' ; env g[i']'x]t push",
+    "env /mingw64/bin/gi[[=]=]t].exe push",
+    'env /mingw64/bin/gi[[=]=]"t"].exe push',
+    "env /mingw64/bin/gi[[.].]t].exe push",
+    'env /mingw64/bin/g["\n"i]t.exe push',
+    'env /mingw64/bin/g["\r"i]t.exe push',
+    "env g['\n'i]t push",
+    # The word around such an expression is read far enough to hold a helper's `-`.
+    'env /mingw64/libexec/git-core/git-pus["\n"h] origin',
+    'env /mingw64/libexec/git-core/git-credentia["\n"l] fill',
+    # A name glob anchored at its start may be a `git-<name>` program without showing its `-`.
+    "env /mingw64/libexec/git-core/g*sh origin",
+    # For a character an equivalence member does not match, bash reads the `]` after it as a
+    # member and the expression runs on: `[[=x=]][i]` matches `i`.
+    "env g[[=x=]][i]t push",
+    "env /mingw64/bin/[[=x=]][g]it.exe push",
+    # Running on past two such members it may be the `g` of gh; the run is read as `?*`, which
+    # may be git too.
+    "env [[=x=]][[=y=]][g][h] pr merge 1",
+    # A `[=` member runs to its `=]`, and an empty quoted word before a `]` leaves it the first
+    # member.
+    "env /mingw64/libexec/git-core/git-pu[s[=m\\[=]]h origin",
+    'env g[""]i]t push',
+    '{ g[!""]x]t push; }',
+    # Git Bash deletes a carriage return no line feed follows.
+    "gi\rt push",
+    "env g\rit push",
+]
+WHOLE_GITHUB = [
+    "env g[[=]=]h] pr merge 1",
+    "env /mingw64/bin/g[[=]=]h].exe pr merge 1",
+    'env g["\n"h] pr merge 1',
+    "echo [ ; env g[h] pr merge 1",
+    "g\rh pr merge 1",
+]
+# Ordinary lines: a Markdown-link search (a pattern of only wildcards is no program name) and
+# PowerShell's indexes after indexes, read as the characters they match. A long class among a
+# file command's operands is read whole, as a file name. A carriage return in ordinary text,
+# read as a break or deleted, names no git.
+WHOLE_ALLOWED = [
+    "rg -o '\\[[^]]*\\]\\([^)]*\\)' README.md",
+    "$m['k'][1]",
+    "$a[0][1]",
+    "$m['k'][1] = 2",
+    "ls g[" + _I65 + "]t",
+    "git status\r\ngit log -1",
+    "echo a\rb && git status",
+]
+# What those two readings must not let through.
+WHOLE_STILL_REFUSED = [
+    ("env g?* push", MSG_PUSH),
+    ("env $a[g][i]t push", MSG_PUSH),
+    ("env /mingw64/bin/$a[g][i]t.exe push", MSG_PUSH),
+    ("$a[g][h] pr merge 1", MSG_GITHUB),
+    ("env [g][h] pr merge 1", MSG_GITHUB),
+    # Removing the substitution leaves two classes, read as any two characters.
+    ("$(echo gi)[t][0] push", MSG_GITHUB),
+]
+
+
+@pytest.mark.parametrize("command", WHOLE_PUSH)
+def test_an_expression_read_on_its_own_hiding_git_is_refused(command: str) -> None:
+    assert push_reason(command) == MSG_PUSH
+
+
+@pytest.mark.parametrize("command", WHOLE_GITHUB)
+def test_an_expression_read_on_its_own_hiding_gh_is_refused(command: str) -> None:
+    assert push_reason(command) == MSG_GITHUB
+
+
+@pytest.mark.parametrize("command", WHOLE_ALLOWED)
+def test_ordinary_brackets_are_allowed(command: str) -> None:
+    assert push_reason(command) is None
+
+
+@pytest.mark.parametrize(("command", "reason"), WHOLE_STILL_REFUSED)
+def test_wildcard_and_index_readings_still_refuse(command: str, reason: str) -> None:
+    assert push_reason(command) == reason
+
+
 def test_a_here_doc_body_keeps_its_verdict() -> None:
     assert push_reason("cat <<'EOF' > notes.txt\ngit push\nEOF") == MSG_PUSH
 
@@ -823,15 +1390,87 @@ def _fill(unit: str) -> str:
         'git -C "( ',
         "git -C 'a\" ",
         "^ ",
+        # Autocorrect distances, globs and cmd's delayed expansion.
+        "git pusj ",
+        "git credentail-managre ",
+        "git abcdefghijk ",
+        "gi?.exe ",
+        "g!x!it ",
+        "gi[t] ",
+        # A class search must not run to the word's end from each `[`.
+        "[",
+        "[\\[",
+        # PowerShell values the bracket rule lets pass, each read to the command's end.
+        "$a[0] = 1; ",
+        "[int]$n = 3; ",
+        "(x)[0];",
+        "[int]$n" + " " * 64 + "= 3;",
+        # Long classes, POSIX members and extended-glob groups, each scan stopping at a bracket.
+        "g[" + "i" * 70 + "]t ",
+        "[" + "[:alpha:]" * 70 + "] ",
+        "[[:alpha:]",
+        "[x" + "[:a:]" * 20,
+        "[" + "i" * 70,
+        "[" + "\\i" * 70,
+        "g@(i)t ",
+        "@(",
+        "@(" * 50 + ")" * 50,
+        "!(x",
+        # Every bracket expression is decided in one pass, whatever its members.
+        "env g[[" + "i" * 65 + "]t x; ",
+        "[a",
+        "x [a",
+        '["]',
+        "['\"",
+        '[\\"[',
+        "[i'" + "]" * 5,
+        "x [" + "a" * 70 + "] ",
+        "[" * 50 + "a" * 70 + "] ",
+        'g[i"]"iit]t\'\\" ',
+        # Every `[` read as a start, members that run to their close, runs past `[=c=]]`, and a
+        # second reading without glued carriage returns.
+        "echo [ ; x[a]",
+        'x["\n"a]y',
+        "x[[=a=]]y",
+        "[[=a=]]",
+        "[[:a",
+        "[[=a",
+        "$'\\'' [",
+        "\\g[",
+        "$a[0][1] ",
+        "g\r[i]t ",
+        'x["\n"a]y\r',
     ],
 )
 def test_the_longest_command_is_checked_quickly(unit: str) -> None:
-    # Linear runs take about a second at most when idle; the quadratic check took 35-191 s. The
-    # bound leaves room for a loaded test machine and stays inside the guard's deadline.
+    # A linear check takes about a second when idle, a quadratic one minutes. CPU time keeps a busy
+    # test machine out of the measure; the bound stays inside the deadline.
     command = _fill(unit)
-    started = time.perf_counter()
+    started = time.thread_time()
     push_reason(command)
-    assert time.perf_counter() - started < GUARD_DEADLINE_S * 0.75
+    assert time.thread_time() - started < GUARD_DEADLINE_S * 0.75
+
+
+def _distinct(unit: str) -> str:
+    """A longest command of `unit` repeated, its `{}` a new four-letter word each time, after an
+    expansion, a class and an empty word, which multiply the readings."""
+    words = ("".join(w) for w in itertools.product(string.ascii_lowercase, repeat=4))
+    parts = ['echo $x [a] "" ; ']
+    size = len(parts[0])
+    while size < MAX_COMMAND:
+        parts.append(unit.format(next(words)))
+        size += len(parts[-1])
+    return "".join(parts)[:MAX_COMMAND]
+
+
+# Distinct words defeat any cache of words across checks, so each must be worked out once per
+# check (`_Memo`); `x ?{} ` is the costliest shape found, a glob per word.
+@pytest.mark.parametrize("unit", ["git subtrzz{}; ", "git cr{}-x; ", "g{}* ", "x ?{} ", "x ?{}\r"])
+def test_a_longest_command_of_distinct_words_is_checked_quickly(unit: str) -> None:
+    command = _distinct(unit)
+    started = time.thread_time()
+    push_reason(command)
+    assert time.thread_time() - started < GUARD_DEADLINE_S * 0.75
 
 
 @pytest.mark.parametrize("command", PROBE_PUSH)
@@ -941,3 +1580,8 @@ def test_messages() -> None:
         "VIKI Agent couldn't check this command, so it was refused. Try again."
     )
     assert MSG_TOO_LONG == "This command is too long for VIKI Agent to check. Split it."
+    assert MSG_BRACKET == (
+        "A program's name can't hold a [...] pattern: the shell may match it to another program, "
+        "such as git. Name the program plainly; in PowerShell, assign a value to a variable first "
+        "($o = [pscustomobject]@{...}, $null = $list.Add('x'))."
+    )

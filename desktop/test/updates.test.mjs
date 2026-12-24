@@ -377,10 +377,17 @@ test("bad version still gets the generic failed box when the call is manual", as
   ]);
 });
 
-// A real "latest" release can be tagged with a valid semver electron-updater accepts (a
-// pre-release or build suffix) or carry incidental whitespace; none of these contain an x.y.z
-// substring the un-anchored half of SEMVER_LIKE would also reject, so each one pins the anchors.
-const BAD_VERSION_ANCHORS = ["0.3.0-rc.1", "0.3.0+x", " 0.3.0", "0.3.0 "];
+// A real "latest" release can be tagged with a valid semver electron-updater accepts (a build
+// suffix) or carry incidental whitespace; each one pins the anchors. A bounded pre-release suffix
+// is accepted instead (see the pre-release tests below).
+const BAD_VERSION_ANCHORS = [
+  "0.3.0+x",
+  "0.3.0-rc.1+x",
+  " 0.3.0",
+  "0.3.0 ",
+  " 0.3.0-rc.1",
+  "0.3.0-rc.1 ",
+];
 
 for (const bad of BAD_VERSION_ANCHORS) {
   test(`bad version anchor ${JSON.stringify(bad)} fails the check: no automatic box, no openUrl`, async () => {
@@ -433,6 +440,58 @@ test("a throwing load fails the check and warns only the fixed text", async (t) 
   assert.equal(await checker.check({ manual: false, ask: askMustNotRun() }), "failed");
   assert.deepEqual(warnings, [["update check failed"]]);
 });
+
+// -- pre-release versions: a bounded suffix is trusted, anything else is refused ---------------
+
+/** A checker whose feed answers `updateInfo.version = version` for an app at `appVersion`. */
+function feedChecker(version, isUpdateAvailable, appVersion = "0.3.0-rc.1") {
+  const updater = fakeUpdater(async () => ({ isUpdateAvailable, updateInfo: { version } }));
+  return createUpdateChecker({
+    ...baseArgs({ version: appVersion }),
+    load: loadReturning(updater),
+  });
+}
+
+test("a pre-release build that is up to date is told it is up to date", async () => {
+  const ask = recordingAsk(0);
+  assert.equal(await feedChecker("0.3.0-rc.1", false).check({ manual: true, ask }), "current");
+});
+
+test("a newer pre-release is offered as ready", async () => {
+  const ask = recordingAsk(1);
+  assert.equal(await feedChecker("0.3.0-rc.2", true).check({ manual: true, ask }), "ready");
+  assert.equal(ask.calls[0].message, "VIKI Agent 0.3.0-rc.2 is ready");
+});
+
+for (const version of ["1.0.0-beta.1", "1.2.3-rc.1.4"]) {
+  test(`the pre-release version ${version} is accepted`, async () => {
+    const ask = recordingAsk(1);
+    assert.equal(await feedChecker(version, true).check({ manual: true, ask }), "ready");
+    assert.equal(ask.calls[0].message, `VIKI Agent ${version} is ready`);
+  });
+}
+
+for (const version of [
+  "0.3.0+build",
+  "0.3.0-rc.1+build",
+  "0.3.0-",
+  "0.3.0-rc..1",
+  "0.3.0-rc.",
+  "v0.3.0",
+  "0.3.0-rc 1",
+  '0.3.0-rc"1',
+  "0.3.0-rc'1",
+  "0.3.0-<b>",
+  "0.3.0-a.b.c.d.e",
+  `0.3.0-${"a".repeat(40)}`,
+]) {
+  test(`the version ${JSON.stringify(version)} never reaches a dialog`, async () => {
+    assert.equal(
+      await feedChecker(version, true).check({ manual: false, ask: askMustNotRun() }),
+      "failed",
+    );
+  });
+}
 
 // -- load runs at most once; the update flags are reset before every real check ----------------
 

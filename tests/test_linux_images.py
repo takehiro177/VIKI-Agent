@@ -16,6 +16,7 @@ and runs node, npm, uv and xvfb-run only as the user. Both files are plain LF te
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -31,6 +32,7 @@ LINUX_DIR = REPO / "scripts" / "linux"
 DOCKERFILE = LINUX_DIR / "Dockerfile"
 RUN_SH = LINUX_DIR / "run.sh"
 GITATTRIBUTES = REPO / ".gitattributes"
+HANG_GUARD_S = 30.0  # a guard on a command that normally ends in seconds, not a work budget
 
 _PINNED_RE = re.compile(r"@sha256:[0-9a-fA-F]{64}$")
 _SNAPSHOT_RE = re.compile(r'APT::Snapshot\s+"(\d{8}T\d{6}Z)"')
@@ -561,7 +563,8 @@ def test_run_sh_check_suite_runs_docs_after_lint_and_keeps_its_own_rerun() -> No
         assert match is not None
         return match.group(1)
 
-    assert "npm run test:docs" in body("check_docs")
+    # the docs step also reads the tracked generated manual: a docs change that was not built fails
+    assert "as_user npm run test:docs && as_user npm run check:docs" in body("check_docs")
     python = body("check_python")
     assert "grep -q -- '--no-rerun' \"$WORK/scripts/check.py\"" in python
     assert "scripts/check.py --py --no-rerun\n  else\n" in python
@@ -625,7 +628,9 @@ def test_keep_evidence_copies_only_evidence_names_in_a_real_sh(tmp_path: Path) -
     sh = shutil.which("sh")
     if sh is None:
         pytest.skip("no sh on PATH")
-    probe = winproc.run([sh, "-c", "find . -maxdepth 0 -printf x"], cwd=tmp_path)
+    probe = winproc.run(
+        [sh, "-c", "find . -maxdepth 0 -printf x"], cwd=tmp_path, timeout=HANG_GUARD_S
+    )
     if probe.returncode != 0 or probe.stdout != "x":
         pytest.skip("find has no -printf")
     text = RUN_SH.read_text(encoding="utf-8")
@@ -639,13 +644,199 @@ def test_keep_evidence_copies_only_evidence_names_in_a_real_sh(tmp_path: Path) -
         (source / name).write_bytes(name.encode())
     script = f'as_user() {{ "$@"; }}\nkeep_evidence() {{{match.group(1)}}}\nkeep_evidence ev\n'
     env = {**os.environ, "REPORTS": str(tmp_path / "reports"), "OUT": str(tmp_path / "out")}
-    done = winproc.run([sh, "-c", script], cwd=tmp_path, env=env)
+    # one process per copied file: a hang guard, not a bound on how fast this PC spawns them
+    done = winproc.run([sh, "-c", script], cwd=tmp_path, env=env, timeout=HANG_GUARD_S)
     assert done.returncode == 0, done.stderr
     copied = {p.name for p in (tmp_path / "out" / "ev").iterdir()}
     assert {"a--t.png", "a--t.json"} <= copied
     assert (tmp_path / "out" / "ev" / "a--t.png").read_bytes() == b"a--t.png"
     assert not copied & {"a b--t.png", ".x--t.json", "plain.png", "sub", "c--t.png"}
     assert len(copied) <= 250
+
+
+def _run_sh_body(name: str) -> str:
+    match = re.search(rf"(?ms)^{name}\(\) \{{$(.*?)^\}}$", RUN_SH.read_text(encoding="utf-8"))
+    assert match is not None, name
+    return match.group(1)
+
+
+def _case_body(label: str) -> str:
+    """The text of one suite's arm of run.sh's final `case "$SUITE" in`."""
+    text = RUN_SH.read_text(encoding="utf-8")
+    match = re.search(rf"(?ms)^  {label}\)$(.*?)^    ;;$", text)
+    assert match is not None, label
+    return match.group(1)
+
+
+def _sh_with(tmp_path: Path, names: list[str], call: str, **env: str) -> str:
+    """The stdout of `call` run by the container's own `sh`, with run.sh's functions `names`
+    defined and `as_user` standing in as a plain call; skips when there is no `sh`."""
+    sh = shutil.which("sh")
+    if sh is None:
+        pytest.skip("no sh on PATH")
+    functions = "\n".join(f"{name}() {{{_run_sh_body(name)}}}" for name in names)
+    script = f'as_user() {{ "$@"; }}\n{functions}\n{call}\n'
+    env = {
+        **os.environ,
+        "OUT": (tmp_path / "out").as_posix(),
+        "WORK": (tmp_path / "work").as_posix(),
+        "VIKI_E2E_ONLY": "",
+        **env,
+    }
+    (tmp_path / "out").mkdir(exist_ok=True)
+    done = winproc.run([sh, "-c", script], cwd=tmp_path, env=env, timeout=HANG_GUARD_S)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def _banner_log(count: int, dead: int, *, colour: bool = False) -> str:
+    """The lines of a Vitest log that `count` unhandled errors leave, `dead` of them dead
+    workers; with `colour` the count is bold, as the container's log keeps Vitest's colours."""
+    number = f"\x1b[1m{count}\x1b[22m" if colour else str(count)
+    log = f"Vitest caught {number} unhandled error{'s' if count > 1 else ''} during the test run.\n"
+    return log + "".join(
+        "Caused by: Error: Worker exited unexpectedly with exit code 1 during started state"
+        f" while running test file /tmp/work/frontend/e2e/f{i}.test.ts\n"
+        for i in range(dead)
+    )
+
+
+@pytest.mark.parametrize(
+    ("log", "found"),
+    [
+        (_banner_log(1, 1), True),
+        (_banner_log(3, 0), True),
+        (_banner_log(2, 2, colour=True), True),
+        ("Test Files  1 failed | 808 passed (809)\n", False),
+        (None, False),
+    ],
+    ids=["one error", "three errors", "coloured count", "no banner", "no log"],
+)
+def test_run_sh_vitest_banner_is_found_in_a_real_sh(
+    tmp_path: Path, log: str | None, found: bool
+) -> None:
+    (tmp_path / "out").mkdir()
+    if log is not None:
+        (tmp_path / "out" / "unit.log").write_text(log, encoding="utf-8")
+    call = "if vitest_banner unit; then echo found; else echo none; fi"
+    out = _sh_with(tmp_path, ["plain_log", "vitest_banner"], call)
+    assert out.strip() == ("found" if found else "none")
+
+
+@pytest.mark.parametrize(
+    ("log", "allowed"),
+    [
+        (None, True),
+        ("Test Files  1 failed | 58 passed (59)\n", True),
+        (_banner_log(1, 1), True),
+        (_banner_log(2, 2, colour=True), True),
+        (_banner_log(2, 1), False),
+        (_banner_log(1, 0), False),
+        (_banner_log(1, 2), False),
+    ],
+    ids=["no log", "no banner", "one dead", "coloured two dead", "extra error", "no dead", "extra"],
+)
+def test_run_sh_reruns_browser_files_only_when_dead_workers_explain_the_banner(
+    tmp_path: Path, log: str | None, allowed: bool
+) -> None:
+    (tmp_path / "out").mkdir()
+    if log is not None:
+        (tmp_path / "out" / "e2e.log").write_text(log, encoding="utf-8")
+    call = "if e2e_rerun_allowed; then echo rerun; else echo no; fi"
+    out = _sh_with(tmp_path, ["plain_log", "vitest_banner", "e2e_rerun_allowed"], call)
+    assert out.strip() == ("rerun" if allowed else "no")
+
+
+def test_run_sh_failing_files_lists_failed_and_unfinished_files_in_a_real_sh(
+    tmp_path: Path,
+) -> None:
+    """A file that failed, and a file `passed` with a `pending` test (its worker died), are both
+    handed to the rerun; a finished one is not."""
+    if shutil.which("node") is None:
+        pytest.skip("no node on PATH")
+    results = [
+        {"name": "/tmp/work/a.test.ts", "status": "failed", "assertionResults": []},
+        {
+            "name": "/tmp/work/b.test.ts",
+            "status": "passed",
+            "assertionResults": [{"status": "passed"}, {"status": "pending"}],
+        },
+        {
+            "name": "/tmp/work/c.test.ts",
+            "status": "passed",
+            "assertionResults": [{"status": "passed"}],
+        },
+        {
+            "name": "/tmp/work/d.test.ts",
+            "status": "skipped",
+            "assertionResults": [{"status": "skipped"}],
+        },
+    ]
+    report = tmp_path / "e2e.json"
+    report.write_text(json.dumps({"testResults": results}), encoding="utf-8")
+    out = _sh_with(tmp_path, ["failing_files"], f'failing_files "{report.as_posix()}"')
+    assert out.split() == ["/tmp/work/a.test.ts", "/tmp/work/b.test.ts"]
+
+
+@pytest.mark.parametrize(
+    ("only", "listed"),
+    [
+        ("", ["frontend/e2e/b.test.ts", "frontend/e2e/sub/c.test.ts"]),
+        ("e2e/b.test.ts", ["frontend/e2e/b.test.ts"]),
+        ("e2e/a.test.ts", []),
+    ],
+)
+def test_run_sh_lists_the_browser_files_the_report_never_reported(
+    tmp_path: Path, only: str, listed: list[str]
+) -> None:
+    """The report has an entry for a only; b and sub/c died before they were reported. A run
+    narrowed to one file answers for that file alone."""
+    if shutil.which("node") is None or shutil.which("find") is None:
+        pytest.skip("no node or find on PATH")
+    work = tmp_path / "work"
+    for name in ("a.test.ts", "b.test.ts", "sub/c.test.ts", "helper.ts"):
+        (work / "frontend" / "e2e" / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / "frontend" / "e2e" / name).write_text("", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    entry = {"name": (work / "frontend" / "e2e" / "a.test.ts").as_posix(), "status": "passed"}
+    (out / "e2e.json").write_text(json.dumps({"testResults": [entry]}), encoding="utf-8")
+    stdout = _sh_with(tmp_path, ["unfinished_e2e"], "unfinished_e2e", VIKI_E2E_ONLY=only)
+    assert sorted(stdout.split()) == listed
+
+
+def test_run_sh_check_suite_does_not_rerun_unit_files_after_the_banner() -> None:
+    case = _case_body("check")
+    assert 'if [ -n "$files" ] && ! vitest_banner unit; then\n      run_step unit-rerun' in case
+    assert "Vitest caught" in _run_sh_body("vitest_banner")
+    assert "grep -Eq" in _run_sh_body("vitest_banner")
+    assert "\\x1b" in _run_sh_body("plain_log")  # the log keeps Vitest's colour codes
+
+
+def test_run_sh_e2e_suite_lists_unfinished_files_and_gates_the_rerun_on_the_banner() -> None:
+    case = _case_body("e2e")
+    order = [
+        "run_step e2e e2e_e2e",
+        'unfinished_e2e > "$OUT/e2e-unfinished.txt"',
+        'failing_files "$OUT/e2e.json"',
+        'sed "s|^|$WORK/|" "$OUT/e2e-unfinished.txt"',
+        'if [ -n "$files" ] && e2e_rerun_allowed; then\n      run_step e2e-rerun',
+    ]
+    positions = [case.index(line) for line in order]
+    assert positions == sorted(positions)
+    body = _run_sh_body("e2e_rerun_allowed")
+    assert "Worker exited unexpectedly" in body
+    assert "find \"$WORK/frontend/e2e\" -type f -name '*.test.ts'" in _run_sh_body("unfinished_e2e")
+
+
+def test_run_sh_oldgit_suite_runs_the_winproc_git_tests_on_the_old_git() -> None:
+    """tests/test_winproc_git.py holds the one test that fails only on old Git (the
+    `core.useReplaceRefs=false` option): the Linux check sees that regression only here."""
+    body = _run_sh_body("oldgit_python")
+    pytest_line = next(line for line in body.splitlines() if "pytest -q" in line)
+    assert pytest_line.split()[-2:] == ["tests/workspace_code", "tests/test_winproc_git.py"]
+    assert "echo 'FAILED: pytest tests/workspace_code tests/test_winproc_git.py'" in body
+    assert (REPO / "tests" / "test_winproc_git.py").is_file()
 
 
 def test_linux_package_and_compile_prepare_the_snapshots_pinned_sidecar() -> None:

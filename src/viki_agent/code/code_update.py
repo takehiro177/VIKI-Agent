@@ -4,7 +4,9 @@ and abort a stopped merge.
 The client names no ref, path or remote: the base comes from `code_health.sync_base`, the
 branch's remote from `code_remote.select_remote`, and every argv is fixed around names that pass
 `valid_branch` and `REMOTE_NAME`. A fetch asks for one branch ref, at the code folder, without
-tags or submodules; a merge never stashes and overwrites no ignored file. Both run with
+tags or submodules; a merge never stashes and overwrites no ignored file, and right before it
+every path that differs between HEAD and the source is judged by the vault writer's own folder
+walk, so it writes nothing under a protected vault's folder moved into the worktree. Both run with
 `gc.auto=0` and `maintenance.auto=false`, so neither starts a garbage collection. Every call runs
 under the whole-root lease, and update and abort refuse a Bot code copy and a checkout where an
 app session has a turn running (other than the `except_session` the caller names), before the
@@ -17,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -34,11 +36,18 @@ from viki_agent.code.code_checkout import (
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit, StatusRecord, status_records
 from viki_agent.code.code_health import Base, _local_oid, operation, sync_base
-from viki_agent.code.code_integration import _failed, _require_oid
+from viki_agent.code.code_integration import (
+    _admitted_again,
+    _failed,
+    _refuse_protected,
+    _require_oid,
+)
+from viki_agent.code.code_range import nul_fields
 from viki_agent.code.code_remote import select_remote
 from viki_agent.storage import SessionStore
 from viki_agent.vaults.vault_mutation import MutationCoordinator, OrdinaryMutationRoot
 from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
+from viki_agent.workspaces import WorkspaceError, canonical_root
 
 FETCH_TIMEOUT_S = 30.0
 PROBE_TIMEOUT_S = 10.0
@@ -51,6 +60,19 @@ _NO_PROMPT = ("-c", "credential.interactive=never")
 
 Source = Literal["base", "remote"]
 Fetched = Literal["fetched", "git_failed", "timed_out"]
+
+
+def _checkout_root(admitted: OrdinaryMutationRoot, path: Path) -> OrdinaryMutationRoot:
+    """The admitted folder's root, moved to the worktree `path` that Git merges into, so the
+    folder walk starts at the worktree's own folder; the protected ids stay the resolver's.
+    A worktree that is no longer a plain local folder is `worktree_moved`."""
+    try:
+        found = canonical_root(str(path), deny=())
+    except WorkspaceError:
+        raise CodeError("worktree_moved") from None
+    return replace(
+        admitted, path=Path(found.display), canonical_key=found.key, physical_id=found.physical_id
+    )
 
 
 @dataclass(frozen=True)
@@ -215,7 +237,7 @@ class CodeUpdate:
                 return found
             # A turn may have started during the fetch: the merge alone runs unchecked.
             await self._idle(work, busy)
-            return await asyncio.to_thread(self._merge, work, head_oid, *found)
+            return await asyncio.to_thread(self._merge, work, root, head_oid, *found)
 
     def _busy_but(self, except_session: str | None) -> Callable[[str], bool]:
         if except_session is None:
@@ -331,15 +353,23 @@ class CodeUpdate:
         return name, f"refs/remotes/{name}", got == "fetched"
 
     def _merge(
-        self, work: Checkout, head_oid: str, ref: str, fetched: bool, name: str
+        self,
+        work: Checkout,
+        admitted: OrdinaryMutationRoot,
+        head_oid: str,
+        ref: str,
+        fetched: bool,
+        name: str,
     ) -> UpdateResult:
         """The checks again (a turn may have run during the fetch), then the merge."""
+        current = _admitted_again(self._resolve_root, admitted)
         with self._git.operation(work.root, fresh=True):
             self._clean(work, head_oid)
             root = work.root
             source_oid = _local_oid(self._git, root, ref)
             if source_oid is None:
                 raise CodeError("source_missing")
+            _refuse_protected(_checkout_root(current, root), self._incoming(root, ref))
             try:
                 # Without `--no-overwrite-ignore` Git silently replaces an ignored file at a
                 # path the merge adds.
@@ -354,6 +384,16 @@ class CodeUpdate:
                 _failed("merge", exc)
                 return self._stopped(root, head_oid, source_oid, fetched, name)
             return UpdateResult("merged", self._git.head(root), fetched, name)
+
+    def _incoming(self, root: Path, ref: str) -> list[str]:
+        """Every path whose content differs between HEAD and `ref`: the paths the merge may
+        write, conflicts included. A tree-to-tree diff, so neither the index nor a file is read
+        or written."""
+        raw = self._git.output(root, "diff", "--name-only", "-z", "--no-renames", "HEAD", ref, "--")
+        try:
+            return nul_fields(raw)
+        except ValueError:
+            raise CodeError("git_failed") from None
 
     def _stopped(
         self, root: Path, head_oid: str, source_oid: str, fetched: bool, name: str

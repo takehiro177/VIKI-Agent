@@ -69,10 +69,20 @@ An older build may not open data upgraded by a newer one.
 
 - **Rolling back:** if you need to roll back, return to the matching build or a complete cold
   backup. Changes made after that backup will be absent.
-- **Upgrade backups:** each upgrade step also leaves a verified copy of the database as it was,
-  `app.sqlite3.v<N>-backup-<id>.sqlite3`, in the app-data folder. See
-  [Sharing diagnostics and backups](security.md#sharing-diagnostics-and-backups) for restoring
-  one.
+- Each upgrade leaves one verified copy of the database in the app-data folder.
+  In `app.sqlite3.v<N>-backup-<id>.sqlite3`, `<N>` is the version the upgrade started from.
+  VIKI Agent keeps these copies, including the copies earlier versions made at each step.
+  Once the app works, you can delete the ones you no longer need.
+- If a crash or forced shutdown interrupts an upgrade, VIKI Agent rolls back the unfinished
+  change on its next start and finishes the upgrade. It keeps the state at the interruption
+  in `app.sqlite3.hot-journal-<id>.sqlite3` and its `-journal` file for recovery help.
+  You can delete both once the app works. Do not use either file to replace the database.
+
+Before you [restore a backup](security.md#sharing-diagnostics-and-backups) in place of
+`app.sqlite3`, close VIKI Agent and move any `app.sqlite3-journal` file out of that folder.
+If VIKI Agent then says the store needs recovery and `app.sqlite3-journal` is still beside
+the database, close VIKI Agent, move that file out of the folder and start again. Your
+restored copy is unchanged.
 
 ### Updating a source checkout
 

@@ -33,7 +33,7 @@ from viki_agent.code.code_checkout import (
 )
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit
-from viki_agent.code.code_range import OID, TreeEntry, nul_fields, tree_entries
+from viki_agent.code.code_range import MODE, OID, TreeEntry, nul_fields, tree_entries
 from viki_agent.code.code_review import CodeReview
 from viki_agent.storage import SessionStore
 from viki_agent.vaults.vault_mutation import (
@@ -56,8 +56,9 @@ _PATH_CODES = {"invalid_ref": "invalid_path", "excluded_path": "private_path"}
 @dataclass(frozen=True)
 class CommitResult:
     head_oid: str
-    # Approved paths whose committed blob is not the one VIKI's add staged: a hook, or another
-    # program after the post-add checks, rewrote it. The commit still lands, so the user is told.
+    # Approved paths whose committed blob or mode is not the one VIKI's add staged: a hook, or
+    # another program after the post-add checks, rewrote it. The commit still lands, so the user
+    # is told.
     hook_changed: tuple[str, ...]
     unexpected: tuple[str, ...]  # paths the commit changed outside the approval
 
@@ -95,8 +96,9 @@ def _fields(raw: str) -> list[str]:
         raise CodeError("git_failed") from None
 
 
-def _blob(entry: TreeEntry | None) -> str | None:
-    return entry.oid if entry is not None and entry.type == "blob" else None
+def _blob(entry: TreeEntry | None) -> tuple[str, str] | None:
+    """The mode and blob id of a committed blob."""
+    return (entry.mode, entry.oid) if entry is not None and entry.type == "blob" else None
 
 
 class CodeCommitter:
@@ -192,10 +194,10 @@ class CodeCommitter:
 
         paths = list(approval)
         self._git.output(root, *hooks, "add", "--", *paths, timeout=ADD_TIMEOUT_S)
-        # The blobs are taken first, so a stage by a hook, or by another program after the checks
-        # below, shows in `hook_changed`: those checks cannot see one that lands after them, and
-        # one that lands before them is `stale_review`. From here a refusal leaves the add in the
-        # index. Exactly the approved
+        # The staged modes and blobs are taken first, so a stage by a hook, or by another program
+        # after the checks below, shows in `hook_changed`: those checks cannot see one that lands
+        # after them, and one that lands before them is `stale_review`. From here a refusal leaves
+        # the add in the index. Exactly the approved
         # paths staged rules out another program's stage before the add; the digests again prove
         # the worktree still holds the reviewed bytes (a write before the add changes them), and
         # the empty diff that the index equals that worktree. Only digests are compared: a clean
@@ -247,20 +249,21 @@ class CodeCommitter:
             _fields(self._git.output(root, "diff", "--cached", "--name-only", "-z", "--no-renames"))
         )
 
-    def _staged_blobs(self, root: Path, paths: list[str]) -> dict[str, str]:
-        """Each staged path's blob id; a staged deletion is absent."""
-        blobs: dict[str, str] = {}
+    def _staged_blobs(self, root: Path, paths: list[str]) -> dict[str, tuple[str, str]]:
+        """Each staged path's mode and blob id; a staged deletion is absent."""
+        blobs: dict[str, tuple[str, str]] = {}
         for record in _fields(self._git.output(root, "ls-files", "-s", "-z", "--", *paths)):
             meta, _, path = record.partition("\t")
             fields = meta.split(" ")
             if (
                 len(fields) != 3
+                or not MODE.fullmatch(fields[0])
                 or not OID.fullmatch(fields[1])
                 or fields[2] != "0"
                 or path in blobs
             ):
                 raise CodeError("git_failed")
-            blobs[path] = fields[1]
+            blobs[path] = (fields[0], fields[1])
         if not blobs.keys() <= set(paths):
             raise CodeError("git_failed")
         return blobs

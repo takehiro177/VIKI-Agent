@@ -69,6 +69,9 @@ class FixedHttpError(RuntimeError):
 
     code = "messaging_http_failed"
     unanswered = False
+    # True only when something outside the request cancelled it (the bridge stopping): the
+    # service did not fail, so a client must stay usable for its farewell line.
+    cancelled = False
 
     def __init__(
         self,
@@ -76,11 +79,14 @@ class FixedHttpError(RuntimeError):
         headers: dict[str, str] | None = None,
         *,
         unanswered: bool = False,
+        cancelled: bool = False,
     ) -> None:
         self.status_code = status_code
         self.headers = headers or {}
         if unanswered:
             self.unanswered = True
+        if cancelled:
+            self.cancelled = True
         super().__init__(self.code)
 
 
@@ -229,7 +235,7 @@ class FixedJsonHttp:
         notified = False
         unanswered = False
 
-        def notify_failure() -> None:
+        def notify_failure(*, cancelled: bool = False) -> None:
             nonlocal notified
             if notified:
                 return
@@ -237,7 +243,9 @@ class FixedJsonHttp:
             if self._failure_callback is not None:
                 with suppress(Exception):
                     self._failure_callback(
-                        FixedHttpError(status_code, dict(headers), unanswered=unanswered)
+                        FixedHttpError(
+                            status_code, dict(headers), unanswered=unanswered, cancelled=cancelled
+                        )
                     )
 
         if not self._admitted(method, path) or (
@@ -250,7 +258,7 @@ class FixedJsonHttp:
             notify_failure()
             raise FixedHttpError
         try:
-            async with asyncio.timeout(REQUEST_DEADLINE_S):
+            async with asyncio.timeout(REQUEST_DEADLINE_S) as deadline:
                 self._client.cookies.clear()
                 raw_body = (
                     json.dumps(
@@ -308,14 +316,18 @@ class FixedJsonHttp:
                         parse_float=_float,
                     )
                     return value, headers
-                except BaseException:
+                except BaseException as error:
                     # Revocation cannot wait behind response cleanup or its cancellation.
-                    notify_failure()
+                    # A cancel before the deadline came from outside: not a service failure.
+                    notify_failure(
+                        cancelled=isinstance(error, asyncio.CancelledError)
+                        and not deadline.expired()
+                    )
                     raise
                 finally:
                     await response.aclose()
         except asyncio.CancelledError:
-            notify_failure()
+            notify_failure(cancelled=True)
             raise
         except httpx2.TransportError, TimeoutError:
             unanswered = status_code is None

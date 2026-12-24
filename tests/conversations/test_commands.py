@@ -9,6 +9,7 @@ import hashlib
 import json
 import sqlite3
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, cast, get_args
@@ -29,6 +30,7 @@ from viki_agent.conversations.drafts import DraftService
 from viki_agent.conversations.turn_parts import ExcerptPart
 from viki_agent.session import CommandDispatchResult, DispatchReason
 from viki_agent.state import AppState, Prefs
+from viki_agent.storage import StateError
 from viki_agent.turn_input import (
     CLAUDE_MAX_ATTACHMENT_BYTES,
     CLAUDE_MAX_DIMENSION,
@@ -726,3 +728,183 @@ def test_uncertain_lists_earlier_launches_unknown_sends_only(
         with pytest.raises(CommandError) as failure:
             service.uncertain(since, limit)
         assert failure.value.code == "invalid_page"
+
+
+LATER = "00000000-0000-4000-8000-000000000008"
+CHAT = "00000000-0000-4000-8000-000000000009"
+FULL = (
+    "This vault's send history is full. In the app menu, open Data locations and reset "
+    "Send history, then send again."
+)
+
+
+def _launch(tmp_path: Path, owner: str) -> tuple[DraftService, CommandService]:
+    """One launch of the app on the same data folder and vault, as `owner`."""
+    state = AppState(tmp_path / "data" / "state.json", Prefs())
+    return DraftService(state, tmp_path / "vault"), CommandService(
+        state, tmp_path / "vault", owner=owner
+    )
+
+
+def _send_finished(
+    editor: DraftService, service: CommandService, session_id: str, text: str | TurnInput
+) -> CommandInput:
+    """What the window does for one message: save the draft, accept it, the turn reaches the
+    model, and the editor clears."""
+    saved = editor.save(session_id, editor.get(session_id).revision, text)
+    value = CommandInput(str(uuid.uuid4()), session_id, GEN, saved.revision)
+    service.accept(value)
+    service.mark_dispatching(value.command_id)
+    service.finish(value.command_id, "unknown", "native_unconfirmed")
+    editor.save(session_id, saved.revision, "")
+    return value
+
+
+def _fill_history(service: CommandService, total: int, sends_per_chat: int) -> None:
+    """Copy the vault's one finished send under fresh ids until it holds `total` sends,
+    `sends_per_chat` revisions to a chat: months of use without thousands of DPAPI round trips.
+    The copies' bodies are never opened; their metadata reads as valid."""
+    with contextlib.closing(sqlite3.connect(service._store.path)) as connection:
+        columns = [row[1] for row in connection.execute("PRAGMA table_info(commands)")]
+        template = connection.execute(f"SELECT {','.join(columns)} FROM commands").fetchone()
+        missing = total - connection.execute("SELECT count(*) FROM commands").fetchone()[0]
+        rows, chat = [], ""
+        for index in range(missing):
+            if index % sends_per_chat == 0:
+                chat = str(uuid.uuid4())
+            row = dict(zip(columns, template, strict=True))
+            row.update(
+                command_id=str(uuid.uuid4()),
+                session_id=chat,
+                source_draft_id=chat,
+                draft_revision=index % sends_per_chat + 1,
+            )
+            row["request_hash"] = commands._request_hash(
+                CommandInput(row["command_id"], chat, row["generation"], row["draft_revision"])
+            )
+            rows.append(tuple(row[name] for name in columns))
+        connection.executemany(
+            f"INSERT INTO commands ({','.join(columns)}) VALUES ({','.join('?' * len(columns))})",
+            rows,
+        )
+        connection.commit()
+
+
+def _send_ids(service: CommandService) -> set[str]:
+    return {row[0] for row in _query(service, "SELECT command_id FROM commands")}
+
+
+def test_a_full_send_history_frees_an_earlier_launch_s_older_send_and_sends(
+    tmp_path: Path,
+) -> None:
+    editor, first = _launch(tmp_path, OWNER)
+    kept = _send_finished(editor, first, SID, "first message")
+    _fill_history(first, commands.MAX_COMMANDS, sends_per_chat=2)
+    chats = _query(first, "SELECT count(DISTINCT session_id) FROM commands")[0][0]
+
+    # A new launch, a brand-new chat, one ordinary message.
+    editor, later = _launch(tmp_path, LATER)
+    sent = _send_finished(editor, later, OTHER, "hello again")
+
+    assert later.get(sent.command_id).text == "hello again"
+    assert _query(later, "SELECT count(*) FROM commands") == [(commands.MAX_COMMANDS,)]
+    # One older revision went; every chat still has its newest send.
+    assert _query(later, "SELECT count(DISTINCT session_id) FROM commands") == [(chats + 1,)]
+    assert _query(
+        later,
+        "SELECT count(*) FROM commands c WHERE NOT EXISTS (SELECT 1 FROM commands n "
+        "WHERE n.session_id=c.session_id AND n.draft_revision>c.draft_revision)",
+    ) == [(chats + 1,)]
+    # A window still open from the earlier launch re-posts its send: the same receipt.
+    record, created = later.accept(kept)
+    assert not created and record.text == "first message"
+
+
+def test_a_full_history_of_one_send_a_chat_refuses_with_the_remedy_that_works(
+    tmp_path: Path,
+) -> None:
+    editor, first = _launch(tmp_path, OWNER)
+    _send_finished(editor, first, SID, "first message")
+    _fill_history(first, commands.MAX_COMMANDS, sends_per_chat=1)
+    before = _send_ids(first)
+
+    editor, later = _launch(tmp_path, LATER)
+    saved = editor.save(OTHER, 0, "hello again")
+    value = CommandInput(CID, OTHER, GEN, saved.revision)
+    with pytest.raises(CommandError) as refusal:
+        later.accept(value)
+
+    # Each chat keeps its newest send, so nothing can be freed and nothing was deleted.
+    assert refusal.value.code == "capacity" and refusal.value.message == FULL
+    assert _send_ids(later) == before
+    # The remedy it names: reset Send history, then send again.
+    later._store.delete_scope_rows("commands", later._scope, LATER)
+    record, created = later.accept(value)
+    assert created and record.text == "hello again"
+
+
+def test_reclaim_keeps_each_chat_s_newest_send_and_a_reopened_window_never_sends_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(commands, "MAX_COMMANDS", 3)
+    editor, first = _launch(tmp_path, OWNER)
+    older = _send_finished(editor, first, SID, "one")
+    newer = _send_finished(editor, first, SID, "two")
+    other_chat = _send_finished(editor, first, CHAT, "three")
+
+    editor, later = _launch(tmp_path, LATER)
+    sent = _send_finished(editor, later, OTHER, "four")
+
+    assert _send_ids(later) == {newer.command_id, other_chat.command_id, sent.command_id}
+    # The kept newest send answers its receipt; the reclaimed one is never sent again.
+    assert later.accept(newer)[1] is False
+    with pytest.raises(CommandError) as again:
+        later.accept(older)
+    assert again.value.code == "draft_conflict"
+    assert _send_ids(later) == {newer.command_id, other_chat.command_id, sent.command_id}
+
+
+def test_reclaim_skips_a_bot_thread_member_s_sends_and_a_send_with_an_attachment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(commands, "MAX_COMMANDS", 4)
+    editor, first = _launch(tmp_path, OWNER)
+    _send_finished(editor, first, SID, "bot thread one")
+    _send_finished(editor, first, SID, "bot thread two")
+    _send_finished(editor, first, CHAT, TurnInput("look", (_put_image(first),)))
+    _send_finished(editor, first, CHAT, "after the image")
+    with contextlib.closing(sqlite3.connect(first._store.path)) as connection:
+        connection.execute("INSERT INTO bot_thread_sessions VALUES (?,?)", (OTHER, SID))
+        connection.commit()
+    before = _send_ids(first)
+
+    editor, later = _launch(tmp_path, LATER)
+    saved = editor.save(OTHER, 0, "five")
+    with pytest.raises(CommandError) as refusal:
+        later.accept(CommandInput(CID, OTHER, GEN, saved.revision))
+
+    assert refusal.value.code == "capacity" and refusal.value.message == FULL
+    assert _send_ids(later) == before
+    assert _query(later, "SELECT count(*) FROM asset_refs WHERE owner_kind='command'") == [(1,)]
+
+
+def test_a_busy_reclaim_keeps_the_capacity_answer_and_logs_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(commands, "MAX_COMMANDS", 1)
+    editor, first = _launch(tmp_path, OWNER)
+    _send_finished(editor, first, SID, "one")
+    editor, later = _launch(tmp_path, LATER)
+
+    def busy(*args: Any, **kwargs: Any) -> int:
+        raise StateError("busy")
+
+    monkeypatch.setattr(later._store, "reclaim_commands", busy)
+    saved = editor.save(OTHER, 0, "two")
+    for command_id in (CID, OTHER):
+        with pytest.raises(CommandError) as refusal:
+            later.accept(CommandInput(command_id, OTHER, GEN, saved.revision))
+        assert refusal.value.code == "capacity" and refusal.value.message == FULL
+    assert [
+        record.getMessage() for record in caplog.records if record.name == commands.__name__
+    ] == ["send history reclaim refused: busy"]

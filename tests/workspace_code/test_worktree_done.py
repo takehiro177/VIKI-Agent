@@ -7,6 +7,7 @@ repositories in `tmp_path`; the project folder comes through `project_folder`.""
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -14,12 +15,16 @@ from typing import Any
 
 import pytest
 
+from tests.app.test_workspaces import make_junction
 from tests.workspace_code.test_code_git import _commit, _git
 from tests.workspace_code.test_worktree_home_cleanup import Home, _home, _insert
+from tests.workspace_code.test_worktree_removal import WINDOWS_ONLY
 from tests.workspace_code.test_worktree_sweep import (
     Prs,
     _archive,
     _branches,
+    _vault_intact,
+    _vault_moved_in,
     bind_copy,
     push_commit,
 )
@@ -527,6 +532,133 @@ async def test_done_keeps_a_tree_of_an_untrusted_folder(tmp_path: Path) -> None:
     assert await _refusal(home, worktree.worktree_id) == "trust_required"
 
     assert Path(worktree.path).is_dir() and home.rig.state(worktree.worktree_id) == "ready"
+
+
+# --- what an earlier act left beside the tree -----------------------------------------------
+
+
+def _reclaim_leftover(tree: Path, worktree_id: str) -> Path:
+    """What `worktree_reclaim.delete_folder` leaves when its delete fails part way."""
+    trash = tree.parent / f".trash-{worktree_id}"
+    (trash / "lib").mkdir(parents=True)
+    (trash / "lib" / "held.bin").write_bytes(b"x")
+    return trash
+
+
+@needs_git
+async def test_done_deletes_a_reclaim_leftover_before_it_renames_the_tree(tmp_path: Path) -> None:
+    home = _home(tmp_path)
+    worktree = await home.make()
+    trash = _reclaim_leftover(Path(worktree.path), worktree.worktree_id)
+
+    try:
+        decision, code = await _done(home, worktree.worktree_id), None
+    except WorktreeError as exc:
+        decision, code = None, exc.code
+
+    assert code is None and decision is not None and decision.action == "remove"
+    assert not Path(worktree.path).exists() and not os.path.lexists(trash)
+    assert home.rig.state(worktree.worktree_id) == "removed"
+
+
+@needs_git
+async def test_done_archives_a_dirty_tree_and_deletes_the_reclaim_leftover_beside_it(
+    tmp_path: Path,
+) -> None:
+    """Done's own leftover drop holds only a folder with a `.git` at its top level: the archive
+    it has just saved does not hold a reclaim's leftover, so the tree is archived and removed."""
+    home = _home(tmp_path)
+    worktree = await home.make()
+    tree = Path(worktree.path)
+    (tree / "a.txt").write_text("work\n", encoding="utf-8")
+    trash = _reclaim_leftover(tree, worktree.worktree_id)
+
+    decision = await _done(home, worktree.worktree_id)
+
+    assert (decision.action, decision.reason) == ("archive", "dirty")
+    assert _archive(home.rig, worktree.worktree_id) != ""
+    assert not tree.exists() and not os.path.lexists(trash)
+    assert home.rig.state(worktree.worktree_id) == "removed"
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "how", ["untracked", pytest.param("in-ignored-folder", marks=WINDOWS_ONLY)]
+)
+async def test_done_keeps_a_tree_a_protected_vault_was_moved_into(tmp_path: Path, how: str) -> None:
+    """A protected vault's folder inside the tree, whether Git lists it or lists only the
+    ignored folder it is below: Done refuses (`protected_inside`) before anything is archived or
+    renamed, the vault and every file in it as they were."""
+    home = _home(tmp_path)
+    if how == "in-ignored-folder":
+        (home.rig.repo / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+        _commit(home.rig.repo, "ignore node_modules")
+    worktree = await home.make()
+    vault = _vault_moved_in(
+        home.rig,
+        tmp_path,
+        Path(worktree.path),
+        below="node_modules/x" if how == "in-ignored-folder" else "",
+    )
+
+    assert await _refusal(home, worktree.worktree_id) == "protected_inside"
+
+    _unchanged(home, worktree)
+    assert _vault_intact(vault)
+    assert not os.path.lexists(home.folder / f".trash-{worktree.worktree_id}")
+
+
+@needs_git
+@WINDOWS_ONLY
+async def test_done_removes_a_tree_with_an_ignored_junction_in_it(tmp_path: Path) -> None:
+    """A junction the repository ignores, to an ordinary folder, does not keep the tree: removing
+    it never follows the junction, and the folder it points to stays as it was."""
+    home = _home(tmp_path)
+    (home.rig.repo / ".gitignore").write_text("link\n", encoding="utf-8")
+    _commit(home.rig.repo, "ignore the link")
+    worktree = await home.make()
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    (dataset / "keep.txt").write_bytes(b"data\n")
+    make_junction(Path(worktree.path) / "link", dataset)
+
+    decision = await _done(home, worktree.worktree_id)
+
+    assert decision.action == "remove"
+    assert not Path(worktree.path).exists()
+    assert home.rig.state(worktree.worktree_id) == "removed"
+    assert (dataset / "keep.txt").read_bytes() == b"data\n"
+
+
+@needs_git
+async def test_merge_cleanup_deletes_a_reclaim_leftover_before_it_renames_the_tree(
+    tmp_path: Path,
+) -> None:
+    home = _home(tmp_path)
+    worktree = await home.make()  # no commit of its own: proven merged by the tree proof
+    trash = _reclaim_leftover(Path(worktree.path), worktree.worktree_id)
+
+    decision = await home.rig.service.finish_merged(worktree.worktree_id, Prs())
+
+    assert decision.action == "remove", decision
+    assert not Path(worktree.path).exists() and not os.path.lexists(trash)
+
+
+@needs_git
+async def test_done_keeps_a_tree_whose_trash_name_is_taken_and_renames_nothing(
+    tmp_path: Path,
+) -> None:
+    """A `.trash-<id>` that is not a plain folder is not deleted; the tree is not renamed onto
+    it and stays as it was."""
+    home = _home(tmp_path)
+    worktree = await home.make()
+    taken = Path(worktree.path).parent / f".trash-{worktree.worktree_id}"
+    taken.write_text("not a folder\n", encoding="utf-8")
+
+    assert await _refusal(home, worktree.worktree_id) == "worktree_in_use"
+
+    _unchanged(home, worktree)
+    assert taken.read_text(encoding="utf-8") == "not a folder\n"
 
 
 # --- the merge proof (AC-9, AC-10) ----------------------------------------------------------

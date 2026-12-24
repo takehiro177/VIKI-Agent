@@ -261,6 +261,30 @@ async def test_stop_while_the_reader_blocks_ends_every_thread_and_releases_once(
     assert not pump.send(b"late")
 
 
+@pytest.mark.parametrize("operation", ["terminate", "release"])
+async def test_cleanup_io_error_does_not_strand_the_writer_or_the_waiter(
+    rig: Rig, operation: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    finish = getattr(rig.fake, operation)
+
+    def fail() -> None:
+        finish()
+        raise OSError("private terminal detail")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.fake, operation, fail)
+        rig.fake.exit(0)
+        supervisor = next(t for t in rig.threads if t.name == "viki-terminal-supervisor")
+        await asyncio.to_thread(supervisor.join, HANG_GUARD_S)
+        assert not supervisor.is_alive()
+        assert rig.fake.released == 1
+        assert not rig.pump.send(b"after exit")
+        await rig.until(lambda: len(rig.events) == 2)
+    assert rig.events == [("exit", 0), ("released", 1)]
+    assert f"{operation} failed (OSError)" in caplog.text
+    assert "private terminal detail" not in caplog.text
+
+
 async def test_the_exit_is_handed_over_before_the_release(rig: Rig) -> None:
     fake = rig.fake
     fake.output.put(b"abc")

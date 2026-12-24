@@ -17,6 +17,7 @@ import io
 import json
 import re
 import sys
+import warnings
 import zipfile
 import zlib
 from collections import Counter
@@ -419,7 +420,36 @@ def _committed_files() -> list[str]:
     return sorted({name for name in tracked + untracked if name})
 
 
+def _warn_when_scan_is_off() -> None:
+    """The scan reads a contributor's own words from a git-ignored file; on a fresh clone or in
+    the Docker image it has none and checks only the built-in rules. Say so."""
+    if not scrub_fixture.PRIVATE_WORDS:
+        warnings.warn(
+            "no private words: the private-word scan covers only the built-in rules",
+            UserWarning,
+            stacklevel=2,
+        )
+
+
+def test_the_private_word_scan_says_when_it_has_no_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(scrub_fixture, "PRIVATE_WORDS", {})
+    with pytest.warns(UserWarning, match="no private words"):
+        _warn_when_scan_is_off()
+
+
+def test_the_private_word_scan_is_quiet_when_it_has_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(scrub_fixture, "PRIVATE_WORDS", {SURNAME: "Owner"})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _warn_when_scan_is_off()
+
+
 def test_committed_files_carry_no_owner_data() -> None:
+    _warn_when_scan_is_off()
     offenders: dict[str, list[str]] = {}
     scanned: list[str] = []
     for name in _committed_files():

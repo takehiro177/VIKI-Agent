@@ -78,7 +78,10 @@ class BackupError(RuntimeError):
 @dataclass(frozen=True)
 class BackupSkip:
     ref: str
-    reason: str  # reparse_point | unreadable | unsafe_name | not_regular | too_large
+    # reparse_point | unreadable | unsafe_name | not_regular | too_large | too_long (its copy's
+    # path would pass what Windows opens by a plain path) | changed (a link or another file
+    # stands where the plan saw the note)
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -103,6 +106,12 @@ class _Plan:
     refs: tuple[str, ...]
     skipped: tuple[BackupSkip, ...]
     bytes: int
+    # ref -> (st_dev, st_ino) of the file the plan's lstat saw; the copy reads only that file.
+    identities: dict[str, tuple[int, int]]
+
+
+class _Changed(OSError):
+    """The file opened for a copy is not the one the plan saw."""
 
 
 def _iso(epoch: float) -> str:
@@ -214,6 +223,7 @@ class VaultBackupService:
         """Walk the vault for note-suffix files outside dot-directories, following no reparse
         point and reading no file. Refuses over the bound before anything is written."""
         sizes: dict[str, int] = {}
+        identities: dict[str, tuple[int, int]] = {}
         skipped: list[BackupSkip] = []
         total = 0
         visited = 0
@@ -267,11 +277,17 @@ class VaultBackupService:
                         skipped.append(BackupSkip(ref, "too_large"))
                         continue
                     sizes[ref] = info.st_size
+                    identities[ref] = (info.st_dev, info.st_ino)
                     total += info.st_size
                     if len(sizes) > MAX_BACKUP_FILES or total > MAX_BACKUP_BYTES:
                         raise BackupError("backup_too_large")
         refs = _one_per_fold(sizes, skipped)
-        return _Plan(tuple(refs), tuple(skipped), sum(sizes[ref] for ref in refs))
+        return _Plan(
+            tuple(refs),
+            tuple(skipped),
+            sum(sizes[ref] for ref in refs),
+            {ref: identities[ref] for ref in refs},
+        )
 
     def _write(self, workspace: Workspace, root: Path, destination: Path) -> BackupResult:
         # Recheck after the source lease wait and keep every registration write out until the
@@ -291,7 +307,12 @@ class VaultBackupService:
             files: list[dict[str, Any]] = []
             total = 0
             for ref in plan.refs:
-                copied = self._copy(ref, root / PurePosixPath(ref), partial / PurePosixPath(ref))
+                copied = self._copy(
+                    ref,
+                    root / PurePosixPath(ref),
+                    partial / PurePosixPath(ref),
+                    plan.identities[ref],
+                )
                 if isinstance(copied, BackupSkip):
                     skipped.append(copied)
                     continue
@@ -338,15 +359,43 @@ class VaultBackupService:
                 raise BackupError("unavailable") from None
             return BackupResult(folder=name, files=len(files), bytes=total, skipped=tuple(skipped))
 
-    def _copy(self, ref: str, source: Path, target: Path) -> tuple[int, str] | BackupSkip:
+    def _copy(
+        self, ref: str, source: Path, target: Path, identity: tuple[int, int]
+    ) -> tuple[int, str] | BackupSkip:
         """Copy one note, hashing it, then verify the copy by re-reading the destination.
 
-        An unreadable or grown source answers the skip row for it, with nothing created. A
-        destination that reads back as other bytes refuses the whole backup: the `.partial` folder
-        is never renamed, so no unverified copy is a backup.
+        An unreadable or grown source answers the skip row for it, with nothing created. So does
+        a copy whose path, or a folder it needs, a plain-path reader could not open or create
+        (`too_long`: Windows with long paths off), and a source that is no longer the file the
+        plan saw (`changed`: a folder on its way became a link or junction, or another file
+        stands at its name), so nothing outside the vault is ever copied. A destination that
+        reads back as other bytes refuses the whole backup: the `.partial` folder is never
+        renamed, so no unverified copy is a backup.
         """
+        if not osfs.readable_path(target) or (
+            not target.parent.is_dir() and not osfs.readable_path(target.parent, folder=True)
+        ):
+            return BackupSkip(ref, "too_long")
+        # `read_regular` follows a link on Windows, so each folder below the vault root is
+        # checked first, and the file opened must be the one the plan's lstat saw.
+        for folder in source.parents[: len(PurePosixPath(ref).parts) - 1]:
+            try:
+                if _is_reparse(folder.lstat()):
+                    return BackupSkip(ref, "changed")
+            except OSError:
+                return BackupSkip(ref, "unreadable")
+
+        def planned(fd: int) -> None:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino) != identity:
+                raise _Changed
+
         try:
-            data = osfs.read_regular(source, MAX_NOTE_BYTES + 1, follow_symlinks=False)
+            data = osfs.read_regular(
+                source, MAX_NOTE_BYTES + 1, follow_symlinks=False, pre_read=planned
+            )
+        except _Changed:
+            return BackupSkip(ref, "changed")
         except OSError:
             return BackupSkip(ref, "unreadable")
         if len(data) > MAX_NOTE_BYTES:

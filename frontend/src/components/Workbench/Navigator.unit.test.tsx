@@ -135,7 +135,7 @@ test("tree shows truncated and empty words", async () => {
 test("tree failure words", async () => {
   for (const [code, text] of [
     ["root_unavailable", "The folder is not where it was registered."],
-    ["overloaded", "This folder could not be listed."],
+    ["overloaded", "Couldn't read this folder."],
   ] as [string, string][]) {
     const api = fakeApi({
       tree: vi.fn(async () => {

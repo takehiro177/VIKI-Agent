@@ -528,9 +528,10 @@ def test_remove_container_succeeds_on_the_retry_and_prints_nothing(
 
 
 def test_default_suites_are_check_e2e_desktop_and_oldgit() -> None:
+    """Changed on purpose: --base has no fixed default; it is chosen at run time."""
     args = linux_check._parse_args([])
     assert args.suites == ["check", "e2e", "desktop", "oldgit"]
-    assert (args.head, args.base, args.fresh) == (None, "origin/main", False)
+    assert (args.head, args.base, args.fresh) == (None, None, False)
 
 
 def test_suite_is_repeatable_and_deduped_in_first_seen_order() -> None:
@@ -1232,13 +1233,103 @@ def test_a_warning_is_printed_once_when_another_run_looks_active(
 def test_head_line_says_clean_when_the_working_tree_matches_head(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Changed on purpose: with no --base the check compares with public/main, not origin/main."""
     _patch_flow(monkeypatch, tmp_path, {("head", "check"): PASSED}, status=b"")
     linux_check.main(["--suite", "check"])
     out = capsys.readouterr().out
     assert (
         f"linux check: head working tree on {HEAD_SHORT} (clean), "
-        f"base {BASE_SHORT} (merge base with origin/main)" in out
+        f"base {BASE_SHORT} (merge base with public/main)" in out
     )
+
+
+def _only_refs(monkeypatch: pytest.MonkeyPatch, existing: set[str]) -> tuple[list[str], list[str]]:
+    """Wrap the faked git so `rev-parse --verify --quiet <ref>^{commit}` succeeds only for a ref
+    in ``existing``. Returns the refs asked about and the refs given to `merge-base`."""
+    asked: list[str] = []
+    merged: list[str] = []
+    inner = linux_check.git
+
+    def git(*args: str) -> bytes:
+        if args[:3] == ("rev-parse", "--verify", "--quiet"):
+            ref = args[3].removesuffix("^{commit}")
+            asked.append(ref)
+            if ref not in existing:
+                raise linux_check.RunnerError(f"git {' '.join(args)} failed: ")
+            return b"abc\n"
+        if args[0] == "merge-base":
+            merged.append(args[2])
+        return inner(*args)
+
+    monkeypatch.setattr(linux_check, "git", git)
+    return asked, merged
+
+
+def test_default_base_prefers_public_main(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _patch_flow(monkeypatch, tmp_path, {("head", "check"): PASSED})
+    _, merged = _only_refs(monkeypatch, {"public/main", "origin/main"})
+    assert linux_check.main(["--suite", "check"]) == 0
+    assert merged == ["public/main"]
+    assert "(merge base with public/main)" in capsys.readouterr().out
+
+
+def test_default_base_falls_back_to_origin_main(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _patch_flow(monkeypatch, tmp_path, {("head", "check"): PASSED})
+    asked, merged = _only_refs(monkeypatch, {"origin/main"})
+    assert linux_check.main(["--suite", "check"]) == 0
+    assert asked == ["public/main", "origin/main"]
+    assert merged == ["origin/main"]
+    assert "(merge base with origin/main)" in capsys.readouterr().out
+
+
+def test_an_explicit_base_is_used_without_looking_for_a_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_flow(monkeypatch, tmp_path, {("head", "check"): PASSED})
+    asked, merged = _only_refs(monkeypatch, set())
+    assert linux_check.main(["--suite", "check", "--base", "upstream/main"]) == 0
+    assert (asked, merged) == ([], ["upstream/main"])
+
+
+def test_no_base_ref_is_exit_2(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _patch_flow(monkeypatch, tmp_path, {("head", "check"): PASSED})
+    _only_refs(monkeypatch, set())
+    assert linux_check.main(["--suite", "check"]) == 2
+    out = capsys.readouterr().out
+    assert "linux check could not run" in out
+    assert "pass --base" in out
+
+
+def _flaky_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], count: int
+) -> str:
+    ids = frozenset(f"check node{n}" for n in range(count))
+    head = linux_results.Failures(ids, frozenset())  # failed once, passed on the rerun
+    _patch_flow(monkeypatch, tmp_path, {("head", "check"): head, ("base", "check"): PASSED})
+    assert linux_check.main(["--suite", "check"]) == 0
+    return capsys.readouterr().out
+
+
+def test_three_flaky_ids_print_the_release_rule(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = _flaky_summary(monkeypatch, tmp_path, capsys, 3)
+    assert "flaky ids: 3 tests failed once and passed alone." in out
+    assert "Rerun each alone three times before you merge" in out
+
+
+def test_two_flaky_ids_print_no_rule(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = _flaky_summary(monkeypatch, tmp_path, capsys, 2)
+    assert "flaky, passed on one of its two runs" in out
+    assert "Rerun each alone" not in out
 
 
 def test_head_line_counts_paths_differing_from_head(
@@ -1281,6 +1372,7 @@ def test_an_explicit_head_commit_skips_the_clean_check(
 def test_the_exact_summary_lists_new_known_and_flaky_ids(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Changed on purpose: with no --base the check compares with public/main, not origin/main."""
     check_head = linux_results.Failures(
         frozenset({"check nodeX", "check nodeZ"}), frozenset({"check nodeX"})
     )
@@ -1304,7 +1396,7 @@ def test_the_exact_summary_lists_new_known_and_flaky_ids(
     assert exit_code == 1
     expected = [
         f"linux check: head working tree on {HEAD_SHORT} (clean), "
-        f"base {BASE_SHORT} (merge base with origin/main)",
+        f"base {BASE_SHORT} (merge base with public/main)",
         "image main: reused",
         "head check: 1 failed (1s)",
         "base check: 1 failed (1s)",

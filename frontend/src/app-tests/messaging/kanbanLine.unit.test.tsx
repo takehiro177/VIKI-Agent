@@ -1149,8 +1149,10 @@ test("a merge that removes the worktree still tells the owner, on the Projects n
       } as never);
     },
   });
-  const note = await screen.findByText(/The worktree is removed\./);
-  expect(note.textContent).toBe("The worktree is removed. Approve the card on Kanban to finish.");
+  const note = await screen.findByText(/The worktree and its ignored files are removed\./);
+  expect(note.textContent).toBe(
+    "The worktree and its ignored files are removed. Approve the card on Kanban to finish.",
+  );
   expect(note.className).toContain("projects-note");
   expect(vault.saveNote).toHaveBeenCalledTimes(1);
   expect(line.release).not.toHaveBeenCalled();
@@ -1158,8 +1160,10 @@ test("a merge that removes the worktree still tells the owner, on the Projects n
 
 test("a merge that removes the worktree says the card is done once it was written", async () => {
   const { vault } = await openMergeConfirm(undefined, "merged", { cleanup: "remove" });
-  const note = await screen.findByText(/The worktree is removed\./);
-  expect(note.textContent).toBe("The worktree is removed. The card is done.");
+  const note = await screen.findByText(/The worktree and its ignored files are removed\./);
+  expect(note.textContent).toBe(
+    "The worktree and its ignored files are removed. The card is done.",
+  );
   expect(vault.saveNote).toHaveBeenCalledTimes(1);
 });
 

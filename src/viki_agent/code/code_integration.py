@@ -3,7 +3,9 @@
 Integrate is a fast-forward to the reviewed commit id, never to a branch name, and push sends
 that commit id to the remote's branch without force, so neither can move a branch anywhere the
 user did not review. The fast-forward overwrites no untracked or ignored file: Git refuses it
-first. Both run under the whole-root lease; `check` only reads
+first. Nor does it write under a protected vault's folder moved into the folder: right before
+it, every range path's folders are judged by the vault writer's own folder walk, with the
+admission read again. Both run under the whole-root lease; `check` only reads
 the remote. For a Bot code copy, the fast-forward of its head and the push of its branch run with
 `core.hooksPath` at an empty private folder, so no repository hook runs; every other integrate and
 push keeps the user's hooks. Git runs through `CodeGit`, so `HARDENING` applies. A failing Git
@@ -16,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -40,7 +42,9 @@ from viki_agent.code.worktrees import valid_branch
 from viki_agent.storage import SessionStore
 from viki_agent.vaults.vault_mutation import (
     MutationCoordinator,
+    MutationError,
     OrdinaryMutationRoot,
+    refuse_protected_folders,
 )
 from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
 
@@ -72,6 +76,34 @@ def _require_oid(*oids: str) -> None:
 def _failed(subcommand: str, exc: Exception) -> None:
     # Only the subcommand and exception type: Git's stderr may hold a remote URL with a token.
     _LOGGER.warning("code: git %s failed (%s)", subcommand, type(exc).__name__)
+
+
+def _admitted_again(
+    resolve_root: WorkspaceMutationResolver, root: OrdinaryMutationRoot
+) -> OrdinaryMutationRoot:
+    """Under the lease, right before a merge: the same admission again, with the protected
+    folders' ids as they are now (a folder made protected during the wait counts)."""
+    current = admit(resolve_root, root.workspace_id, root.policy_revision, root.physical_id)
+    if current != root:
+        raise CodeError("workspace_changed")
+    return current
+
+
+def _refuse_protected(root: OrdinaryMutationRoot, paths: Iterable[str]) -> None:
+    """Before a merge writes `paths` (relative to `root`): no folder on the way to one is a
+    protected vault's, judged by the writer's own folder walk. Git's writes never pass that walk,
+    so a protected vault moved into this folder is checked here. A protected folder is
+    `trust_required`, the code save's word for it; a folder the walk cannot judge refuses
+    too (`root_unavailable`, or `unsupported_filesystem`). Nothing is written either way."""
+    try:
+        refuse_protected_folders(root, paths)
+    except MutationError as exc:
+        if exc.code == "unsupported_filesystem":
+            raise CodeError("unsupported_filesystem") from None
+        protected = exc.code == "ordinary_workspace_required"
+        raise CodeError("trust_required" if protected else "root_unavailable") from None
+    except OSError:
+        raise CodeError("root_unavailable") from None
 
 
 class CodeIntegration:
@@ -112,7 +144,7 @@ class CodeIntegration:
             if await busy_in(self._store, self._busy, work.workspace_id, None):
                 raise CodeError("checkout_busy")
             return await asyncio.to_thread(
-                self._fast_forward, work, target_branch, target_oid, head_oid
+                self._fast_forward, work, root, target_branch, target_oid, head_oid
             )
 
     def _integration_target(
@@ -127,15 +159,26 @@ class CodeIntegration:
         )
 
     def _fast_forward(
-        self, work: Checkout, target_branch: str, target_oid: str, head_oid: str
+        self,
+        work: Checkout,
+        root: OrdinaryMutationRoot,
+        target_branch: str,
+        target_oid: str,
+        head_oid: str,
     ) -> str:
-        """Under the lease: the Git settings and every expectation again, then
+        """Under the lease: the admission, the Git settings and every expectation again, then
         `merge --ff-only` in the folder, with hooks off when the worktree is a Bot copy."""
+        current = _admitted_again(self._resolve_root, root)
         with self._git.operation(work.folder, fresh=True):
-            return self._fast_forward_checked(work, target_branch, target_oid, head_oid)
+            return self._fast_forward_checked(work, current, target_branch, target_oid, head_oid)
 
     def _fast_forward_checked(
-        self, work: Checkout, target_branch: str, target_oid: str, head_oid: str
+        self,
+        work: Checkout,
+        root: OrdinaryMutationRoot,
+        target_branch: str,
+        target_oid: str,
+        head_oid: str,
     ) -> str:
         assert work.worktree_id is not None
         row = self._store.get_worktree(work.worktree_id)
@@ -161,6 +204,7 @@ class CodeIntegration:
             raise CodeError("dirty_target")
         if in_progress(self._git, folder):
             raise CodeError("in_progress")
+        _refuse_protected(root, (path.path for path in paths))
         with hooks_off(is_bot_copy(self._store, work.worktree_id)) as hooks:
             self._merge(folder, target_oid, head_oid, hooks)
         if self._head_or_none(folder) != head_oid:

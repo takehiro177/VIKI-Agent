@@ -4,13 +4,15 @@ A memory record is an ordinary note, `memory/<id>.md`, in `memory_record`'s gram
 write here is one journalled save through `VaultPublicationService.save` against the record's
 current SHA-256, or its absence for a new record (hard rule 1, `AGENTS.md`): there is no writer of
 its own. Authority is local: a record is `active` only while this device's `memory_reviews` row
-holds its exact hash, so a file gains nothing from saying `approved`. A protected vault takes no
-memory write; there `promote` seals the composed record as a proposal instead.
+holds its exact hash, so a file gains nothing from saying `approved`. Retiring a record moves that
+row to the retired bytes before they are saved, so this device's approval is withdrawn for good,
+whatever bytes come back later. A protected vault takes no memory write; there `promote` seals the
+composed record as a proposal instead.
 
 A correction is two saves in a fixed order: the new record, whose `supersedes` names the old one,
-then the old one retired with `retired_by`. A cut between them leaves both records live and the new
-one naming what it replaces, which `list` reports as the old record's `superseded_by`, so the user
-can finish it with `retire(..., retired_by=...)`.
+then the old one retired with `retired_by`. A cut between them leaves the old record unretired but
+no longer approved here, and the new one naming what it replaces, which `list` reports as the old
+record's `superseded_by`, so the user can finish it with `retire(..., retired_by=...)`.
 
 `list` blocks on vault reads, so a caller on the event loop runs it in a thread; the write methods
 are coroutines that do their own blocking work in threads.
@@ -18,6 +20,7 @@ are coroutines that do their own blocking work in threads.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import hashlib
 import time
@@ -160,6 +163,7 @@ class RecordPublisher(Protocol):
         expected_sha256: str | None,
         create_folders: bool = False,
         wait_s: float | None = None,
+        before_write: Callable[[], None] | None = None,
     ) -> PublicationOutcome: ...
 
 
@@ -182,6 +186,7 @@ class MemoryService:
         self._proposals = proposals
         self._lease_wait_s = lease_wait_s
         self._wall = wall
+        self._corrections: dict[tuple[str, str], asyncio.Lock] = {}
 
     def lookup(self, workspace_id: str, memory_id: str) -> MemoryItem | None:
         """Read one exact ref even when a listing would be partial. Only absence returns None.
@@ -306,6 +311,9 @@ class MemoryService:
         *,
         retired_by: str | None = None,
     ) -> Written:
+        """Withdraw this device's approval, then save the record `retired`. The approval moves to
+        the retired bytes before the save, so the approved bytes coming back later (a Git revert,
+        a sync tool) read `pending`, and a failed save leaves the record unused, not active."""
         policy, record = await run_sync(lambda: self._load(workspace_id, memory_id, sha256))
         _require_writable(policy)
         if record.fields.status == "retired":
@@ -313,8 +321,18 @@ class MemoryService:
         retired = dataclasses.replace(
             record.fields, status="retired", reviewed=self._stamp(), retired_by=retired_by
         )
+        # A refusal before admission leaves this device's approval alone. Once admitted,
+        # withdraw it before writing. Record the retired hash again after saving in case an
+        # Approve landed between the withdrawal and the file change.
         return await self._save(
-            workspace_id, policy_revision, root_physical_id, retired, record.claim, sha256, False
+            workspace_id,
+            policy_revision,
+            root_physical_id,
+            retired,
+            record.claim,
+            sha256,
+            True,
+            withdraw=True,
         )
 
     async def correct(
@@ -329,15 +347,53 @@ class MemoryService:
         sources: Sequence[Source] | None = None,
     ) -> Corrected:
         """Save an approved replacement naming the old record, then retire the old one: the order
-        whose interruption loses nothing. A refusal of the second save carries the new
-        record's id as `replacement_id`; `list` then offers to finish. The replacement keeps the
-        old record's kind (an inference becomes `assistant`), scope and creator, and its sources
-        unless `sources` names new ones."""
-        policy, record = await run_sync(lambda: self._load(workspace_id, memory_id, sha256))
+        whose interruption loses nothing. The old record's approval is withdrawn between the two
+        saves, so only the replacement is active even if the second save fails. A refusal of the
+        second save carries the new record's id as `replacement_id`; `list` then offers to
+        finish, and a second correction of the same record refuses `already_corrected` with that
+        id rather than saving another replacement. The replacement keeps the old record's kind
+        (an inference becomes `assistant`), scope and creator, and its sources unless `sources`
+        names new ones.
+
+        Corrections of one record run one at a time, from the read of the record to the second
+        save, so a second Correct at the same moment meets the first one's replacement and
+        refuses `already_corrected` instead of saving another."""
+        lock = self._corrections.setdefault((workspace_id, memory_id), asyncio.Lock())
+        async with lock:
+            return await self._correct(
+                workspace_id, memory_id, sha256, claim, policy_revision, root_physical_id, sources
+            )
+
+    async def _correct(
+        self,
+        workspace_id: str,
+        memory_id: str,
+        sha256: str,
+        claim: str,
+        policy_revision: int,
+        root_physical_id: str,
+        sources: Sequence[Source] | None,
+    ) -> Corrected:
+        try:
+            policy, record = await run_sync(lambda: self._load(workspace_id, memory_id, sha256))
+        except MemoryServiceError as exc:
+            # A record that is not retired but has moved on while it already has a replacement
+            # (a correction cut, or waiting for approval) still names it. A retired record's
+            # correction is finished, so only its revision is out of date.
+            if exc.code == "stale_revision" and not await run_sync(
+                lambda: self._is_retired(workspace_id, memory_id)
+            ):
+                replaced = await run_sync(lambda: self._replacement(workspace_id, memory_id))
+                if replaced is not None:
+                    raise MemoryServiceError("already_corrected", replacement_id=replaced) from None
+            raise
         _require_writable(policy)
         old = record.fields
         if old.status == "retired":
             raise MemoryServiceError("invalid_transition")
+        replaced = await run_sync(lambda: self._replacement(workspace_id, memory_id))
+        if replaced is not None:
+            raise MemoryServiceError("already_corrected", replacement_id=replaced)
         now = self._stamp()
         replacement = Fields(
             str(uuid.uuid4()),
@@ -358,6 +414,7 @@ class MemoryService:
             workspace_id, policy_revision, root_physical_id, replacement, claim, None, True
         )
         try:
+            await self._withdraw(workspace_id, retired, record.claim)
             gone = await self._save(
                 workspace_id,
                 policy_revision,
@@ -365,7 +422,7 @@ class MemoryService:
                 retired,
                 record.claim,
                 sha256,
-                False,
+                True,
             )
         except MemoryServiceError as exc:
             raise MemoryServiceError(exc.code, **exc.extra, replacement_id=new.memory_id) from None
@@ -513,6 +570,32 @@ class MemoryService:
             raise MemoryServiceError("stale_revision", current_revision=note.sha256)
         return policy, _parse_record(memory_id, note.source)
 
+    def _is_retired(self, workspace_id: str, memory_id: str) -> bool:
+        """Whether the record as read now is retired; a record that cannot be read counts as
+        retired, so the caller keeps its own refusal."""
+        try:
+            item = self.lookup(workspace_id, memory_id)
+        except MemoryServiceError:
+            return True
+        return item is None or item.fields.status == "retired"
+
+    def _replacement(self, workspace_id: str, memory_id: str) -> str | None:
+        """The id of a record that is not retired and names `memory_id` in `supersedes`, an
+        active one first: a correction already saved for that record."""
+        found = [
+            item
+            for item in self.list(workspace_id).items
+            if item.fields.supersedes == memory_id and item.state != "retired"
+        ]
+        found.sort(key=lambda item: item.state != "active")
+        return found[0].fields.id if found else None
+
+    async def _withdraw(self, workspace_id: str, retired: Fields, claim: str) -> None:
+        """Point this device's approval of the record at its retired bytes, before they are
+        saved: the bytes it had approved no longer match."""
+        digest = hashlib.sha256(_compose(retired, claim).encode("utf-8")).hexdigest()
+        await run_sync(lambda: self._review(workspace_id, retired.id, digest))
+
     def _written_replay(self, workspace_id: str, memory_id: str) -> Written | None:
         """The record already at the ref when it names `memory_id`; its original operation is not
         known, so `operation_id` is None."""
@@ -562,10 +645,17 @@ class MemoryService:
         claim: str,
         expected_sha256: str | None,
         review: bool,
+        *,
+        withdraw: bool = False,
     ) -> Written:
         """One journalled save of the composed record; with `review`, then record its hash."""
         content = _compose(fields, claim).encode("utf-8")
         ref = _ref(fields.id)
+        digest = hashlib.sha256(content).hexdigest()
+
+        def record_review() -> None:
+            self._review(workspace_id, fields.id, digest)
+
         try:
             outcome = await self._publications.save(
                 workspace_id,
@@ -578,6 +668,7 @@ class MemoryService:
                 # expected hash needs its folder to exist already.
                 create_folders=expected_sha256 is None,
                 wait_s=self._lease_wait_s,
+                before_write=record_review if withdraw else None,
             )
         except PublicationError as exc:
             raise MemoryServiceError(exc.code, operation_id=exc.operation_id) from None
@@ -585,9 +676,8 @@ class MemoryService:
             raise MemoryServiceError(exc.code) from None
         if outcome.status == "conflict":
             raise MemoryServiceError("conflict", operation_id=outcome.operation_id)
-        digest = hashlib.sha256(content).hexdigest()
         if review:
-            await run_sync(lambda: self._review(workspace_id, fields.id, digest))
+            await run_sync(record_review)
         created = outcome.created_folders if isinstance(outcome, FolderOutcome) else ()
         return Written(fields.id, ref, digest, outcome.operation_id, created)
 

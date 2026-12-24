@@ -113,14 +113,51 @@ keep_lastfailed() {
   as_user cat "$WORK/.pytest_cache/v/cache/lastfailed" > "$OUT/$1" 2>/dev/null || printf '{}' > "$OUT/$1"
 }
 
-# testResults[].name (file path) for every failed file in the vitest json report $1; empty when
-# there is nothing to rerun. node runs as the user, with the path as an argument, not as source.
+# testResults[].name (file path) for every file in the vitest json report $1 that failed or did not
+# finish (a `pending` test: its worker died); empty when there is nothing to rerun. node runs as the
+# user, with the path as an argument, not as source.
 failing_files() {
   as_user node -e '
     const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-    const f = r.testResults.filter(function (t) { return t.status === "failed"; }).map(function (t) { return t.name; });
+    const f = r.testResults.filter(function (t) { return t.status === "failed" || (t.assertionResults || []).some(function (a) { return a.status === "pending"; }); }).map(function (t) { return t.name; });
     process.stdout.write(f.join("\n"));
   ' "$1" 2>/dev/null
+}
+
+# /out/$1.log without colour codes (Vitest's survive in the log).
+plain_log() {
+  sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$OUT/$1.log" 2>/dev/null
+}
+
+# Whether /out/$1.log holds Vitest's unhandled-errors banner. Its json report does not record those
+# errors, and a rerun of the failed files could pass and hide them.
+vitest_banner() {
+  plain_log "$1" | grep -Eq 'Vitest caught [0-9]+ unhandled errors? during the test run'
+}
+
+# Whether the failed browser files may be rerun: with the banner in the log, only when its count is
+# the number of dead workers ("Worker exited unexpectedly"). linux_results.py checks which files.
+e2e_rerun_allowed() {
+  vitest_banner e2e || return 0
+  caught="$(plain_log e2e | grep -Eo 'Vitest caught [0-9]+' | grep -Eo '[0-9]+$' | sort -n | tail -n 1)"
+  dead="$(plain_log e2e | grep -Ec 'Worker exited unexpectedly .* while running test file')"
+  [ "$caught" = "$dead" ]
+}
+
+# The browser files (paths relative to $WORK, one per line) that /out/e2e.json has no entry for:
+# their worker died before it reported them. A run narrowed to one file by VIKI_E2E_ONLY answers
+# for that file alone. node runs as the user, with the report path and $WORK/ as arguments.
+unfinished_e2e() {
+  if [ -n "${VIKI_E2E_ONLY:-}" ]; then
+    printf '%s\n' "$WORK/frontend/$VIKI_E2E_ONLY"
+  else
+    as_user find "$WORK/frontend/e2e" -type f -name '*.test.ts' 2>/dev/null
+  fi | as_user node -e '
+    const fs = require("fs");
+    const seen = new Set(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).testResults.map(function (t) { return t.name; }));
+    const f = fs.readFileSync(0, "utf8").split("\n").filter(function (p) { return p && !seen.has(p); }).map(function (p) { return p.slice(process.argv[2].length); });
+    process.stdout.write(f.length ? f.join("\n") + "\n" : "");
+  ' "$OUT/e2e.json" "$WORK/" 2>/dev/null
 }
 
 check_setup() {
@@ -147,7 +184,7 @@ check_lint() {
 }
 
 check_docs() {
-  cd "$WORK/frontend" && as_user npm run test:docs
+  cd "$WORK/frontend" && as_user npm run test:docs && as_user npm run check:docs
 }
 
 check_typecheck() {
@@ -268,16 +305,18 @@ oldgit_setup() {
   as_user uv sync --locked --quiet
 }
 
-# Runs tests/workspace_code on a real old Git (Debian 12's 2.39.5). That Git has no
-# `check-attr --source` (added in 2.40), so `code_range.filters` takes its fallback: it reads
-# the commit's tree into a private temporary index and runs `check-attr --cached` against it.
-# On failure this ends its own log with the line _python_failures reads, same as check.py does
-# for the check suite's python step, so the ids still surface instead of a bare
-# "no result line".
+# Runs tests/workspace_code and tests/test_winproc_git.py on a real old Git (Debian 12's 2.39.5).
+# That Git has no `check-attr --source` (added in 2.40), so `code_range.filters` takes its
+# fallback: it reads the commit's tree into a private temporary index and runs `check-attr
+# --cached` against it. tests/test_winproc_git.py runs here too: its test of the `-c
+# core.useReplaceRefs=false` option fails without the option on this Git and passes without it on
+# Git 2.43, so only this Git can show that regression. On failure this ends its own log with the
+# line _python_failures reads, same as check.py does for the check suite's python step, so the
+# ids still surface instead of a bare "no result line".
 oldgit_python() {
-  as_user uv run --locked pytest -q -n auto --maxprocesses 12 --dist load tests/workspace_code
+  as_user uv run --locked pytest -q -n auto --maxprocesses 12 --dist load tests/workspace_code tests/test_winproc_git.py
   rc=$?
-  [ "$rc" -eq 0 ] || echo 'FAILED: pytest tests/workspace_code'
+  [ "$rc" -eq 0 ] || echo 'FAILED: pytest tests/workspace_code tests/test_winproc_git.py'
   return "$rc"
 }
 
@@ -298,7 +337,7 @@ case "$SUITE" in
     run_step unit check_unit
     keep_report unit.json
     files="$(failing_files "$OUT/unit.json")"
-    if [ -n "$files" ]; then
+    if [ -n "$files" ] && ! vitest_banner unit; then
       run_step unit-rerun check_unit_rerun "$files"
       keep_report unit-rerun.json
     fi
@@ -309,8 +348,11 @@ case "$SUITE" in
     run_step e2e e2e_e2e
     keep_report e2e.json
     keep_evidence e2e-evidence
-    files="$(failing_files "$OUT/e2e.json")"
-    if [ -n "$files" ]; then
+    unfinished_e2e > "$OUT/e2e-unfinished.txt"
+    files="$(
+      { failing_files "$OUT/e2e.json"; echo; sed "s|^|$WORK/|" "$OUT/e2e-unfinished.txt"; } | sed '/^$/d' | sort -u
+    )"
+    if [ -n "$files" ] && e2e_rerun_allowed; then
       run_step e2e-rerun e2e_e2e_rerun "$files"
       keep_report e2e-rerun.json
       keep_evidence e2e-evidence-rerun

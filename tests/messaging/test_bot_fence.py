@@ -1629,3 +1629,113 @@ async def test_the_guard_refuses_claude_homes_for_a_worker_and_a_bot(
     ):
         call = _worker_input(home_roots, "Bash", {"command": command})
         assert await worker.guard(call, "t", _CONTEXT) == {}
+
+
+# --- a target is also judged as Claude Code may expand it (the fence reads it itself)
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit"])
+def test_a_tilde_home_target_is_judged_as_the_home_folder(
+    home_roots: FenceRoots, fake_home: Path, tool: str
+) -> None:
+    key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+    targets = ["~/.claude/settings.json", "~/.claude.json"]
+    if os.name == "nt":
+        targets.append("~\\.claude\\settings.json")
+    for target in targets:
+        call = {key: target}
+        bot = fence_reason(tool, call, _bot_roots(home_roots), tainted=False)
+        worker = fence_reason(tool, call, home_roots, tainted=False, worker=True)
+        assert (bot, worker) == (MSG_CLAUDE_HOME_WRITE, MSG_CLAUDE_HOME_WRITE), target
+        # A tainted session is refused too; which message comes first is not the point.
+        assert fence_reason(tool, call, _bot_roots(home_roots), tainted=True) is not None
+
+
+@pytest.mark.parametrize("refused", ["first", "last"])
+def test_a_target_is_refused_when_any_one_spelling_is_refused(
+    home_roots: FenceRoots, monkeypatch: pytest.MonkeyPatch, refused: str
+) -> None:
+    spellings = bot_fence._spellings("  ~/notes.md  ")
+    assert len(spellings) > 1
+    odd = spellings[0] if refused == "first" else spellings[-1]
+
+    def reason_for(raw: str, *args: object, **kwargs: object) -> str | None:
+        return "refused" if raw == odd else None
+
+    monkeypatch.setattr(bot_fence, "_reason_for", reason_for)
+    got = fence_reason("Write", {"file_path": "  ~/notes.md  "}, home_roots, tainted=False)
+    assert got == "refused"
+
+
+def test_a_tilde_target_that_lands_in_an_ordinary_place_still_passes(
+    home_roots: FenceRoots, fake_home: Path
+) -> None:
+    bot = _bot_roots(home_roots)
+    for target in ("~/notes.md", "~/.claude.json.bak", "~other/.claude/settings.json"):
+        assert fence_reason("Write", {"file_path": target}, bot, tainted=False) is None, target
+
+
+def test_a_workers_tilde_target_outside_its_tree_is_refused(
+    home_roots: FenceRoots, fake_home: Path
+) -> None:
+    for target in ("~/notes.md", "~", "  ~/notes.md"):
+        got = fence_reason("Write", {"file_path": target}, home_roots, tainted=False, worker=True)
+        assert got == MSG_WORKER_WRITE, target
+    inside = fence_reason(
+        "Write", {"file_path": "src/y.py"}, home_roots, tainted=False, worker=True
+    )
+    assert inside is None
+
+
+def test_a_bots_own_plan_file_is_still_open_through_a_tilde_spelling(
+    home_roots: FenceRoots, fake_home: Path
+) -> None:
+    bot = _bot_roots(home_roots)
+    own = {"file_path": f"~/.claude/plans/x-of-{SID}.md"}
+    assert fence_reason("Write", own, bot, tainted=False, session_id=SID) is None
+    other = {"file_path": f"~/.claude/plans/x-of-{OTHER_SID}.md"}
+    assert fence_reason("Write", other, bot, tainted=False, session_id=SID) == (
+        MSG_CLAUDE_HOME_WRITE
+    )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Git Bash drive paths are a Windows spelling")
+@pytest.mark.parametrize("prefix", ["/", "/cygdrive/", "/proc/cygdrive/", "/mnt/"])
+def test_a_git_bash_drive_path_is_judged_as_the_windows_path(
+    home_roots: FenceRoots, fake_home: Path, prefix: str
+) -> None:
+    tail = str(fake_home / ".claude" / "settings.json")[2:].replace("\\", "/")
+    target = {"file_path": f"{prefix}{fake_home.drive[0].lower()}{tail}"}
+    bot = fence_reason("Write", target, _bot_roots(home_roots), tainted=False)
+    assert bot == MSG_CLAUDE_HOME_WRITE, target
+    assert fence_reason("Write", target, _bot_roots(home_roots), tainted=True) is not None
+    assert fence_reason("Write", target, home_roots, tainted=False, worker=True) is not None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the drive reading is a Windows spelling")
+def test_a_slash_drive_path_is_read_as_it_is_off_windows(
+    home_roots: FenceRoots, fake_home: Path
+) -> None:
+    tail = str(fake_home / ".claude" / "settings.json")
+    for target in (f"/c{tail}", f"/mnt/c{tail}", "/c/x/.claude/settings.json"):
+        got = fence_reason("Write", {"file_path": target}, _bot_roots(home_roots), tainted=False)
+        assert got is None, target
+
+
+@pytest.mark.parametrize("suffix", ["\n", "\r\n", "\t", " ", "﻿", " \n"])
+def test_whitespace_after_a_target_does_not_hide_it_from_a_tainted_session(
+    roots: FenceRoots, suffix: str
+) -> None:
+    for ref in ("CLAUDE.md", "system/memory/lessons.md", ".claude/skills/a.md"):
+        target = _write(str(roots.vault / ref) + suffix)
+        assert fence_reason("Write", target, roots, tainted=True) == MSG_TAINTED, ref
+        assert fence_reason("Write", target, roots, tainted=False, card_run=True) == (
+            MSG_CARD_RUN
+        ), ref
+
+
+def test_whitespace_after_an_ordinary_target_still_passes(roots: FenceRoots) -> None:
+    note = str(roots.vault / "notes" / "a.md")
+    for target in (note + "\n", note + "\t", note + " ", note + "﻿"):
+        for tainted in (False, True):
+            assert fence_reason("Write", _write(target), roots, tainted=tainted) is None

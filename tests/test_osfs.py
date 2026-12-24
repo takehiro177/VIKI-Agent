@@ -462,3 +462,108 @@ def test_read_regular_refuses_a_fifo_without_blocking(tmp_path: Path) -> None:
         pytest.fail("the open blocked on the FIFO instead of refusing it at once")
 
     assert isinstance(outcome[0], OSError)
+
+
+# Long paths: the extended-length form for walks, and the rule the writers keep so that a plain
+# path reader (the app's, Explorer's) can always open what was written.
+
+
+def _padded(base: Path, units: int, *, suffix: str = "") -> Path:
+    """A child of `base` whose absolute path is exactly `units` UTF-16 units long."""
+    leaf = units - osfs.path_units(base) - 1
+    assert leaf > len(suffix), "the scratch folder is too deep for this case"
+    return base / ("p" * (leaf - len(suffix)) + suffix)
+
+
+@windows_only
+def test_long_path_lists_and_stats_a_300_character_path(tmp_path: Path) -> None:
+    """A path past MAX_PATH lists and stats through `long_path`; with long paths off (the
+    Windows default) the plain spelling of the same path does not."""
+    folders = [tmp_path]
+    while osfs.path_units(folders[-1]) < 280:
+        folders.append(folders[-1] / ("d" * 60))
+    note = folders[-1] / "note.md"
+    assert osfs.path_units(note) >= 300
+    for folder in folders[1:]:
+        os.mkdir(osfs.long_path(folder))
+    try:
+        with open(osfs.long_path(note), "wb") as handle:
+            handle.write(b"kept")
+        assert os.listdir(osfs.long_path(folders[-1])) == ["note.md"]
+        assert os.stat(osfs.long_path(note)).st_size == 4
+        if osfs.max_path_applies():
+            with pytest.raises(OSError):
+                os.stat(note)
+    finally:
+        if os.path.lexists(osfs.long_path(note)):
+            os.unlink(osfs.long_path(note))
+        for folder in reversed(folders[1:]):
+            os.rmdir(osfs.long_path(folder))
+
+
+@windows_only
+def test_long_path_spells_each_windows_form_as_the_walk_needs_it(tmp_path: Path) -> None:
+    assert osfs.long_path(tmp_path) == "\\\\?\\" + str(tmp_path)
+    assert osfs.long_path(str(tmp_path)) == "\\\\?\\" + str(tmp_path)
+    assert osfs.long_path("\\\\server\\share\\note.md") == "\\\\?\\UNC\\server\\share\\note.md"
+    assert osfs.long_path("\\\\.\\PIPE\\name") == "\\\\.\\PIPE\\name"
+    assert osfs.long_path("\\\\?\\C:\\already") == "\\\\?\\C:\\already"
+    assert osfs.long_path("relative") == "\\\\?\\" + os.path.abspath("relative")
+
+
+@posix_only
+def test_long_path_leaves_a_posix_path_as_it_is(tmp_path: Path) -> None:
+    assert osfs.long_path(tmp_path) == str(tmp_path)
+    assert osfs.long_path("relative/x") == "relative/x"
+
+
+def test_path_units_counts_utf16_units_of_the_absolute_path(tmp_path: Path) -> None:
+    base = osfs.path_units(tmp_path / "a")
+    assert base == len(str((tmp_path / "a").absolute()))
+    assert osfs.path_units(tmp_path / "\u6df1") == base  # one Japanese character, one unit
+    assert osfs.path_units(tmp_path / "\U0001f600") == base + 1  # an emoji is two units
+    assert osfs.path_units(str(tmp_path / "a")) == base
+
+
+def test_readable_path_allows_259_units_and_refuses_260_when_the_limit_applies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: True)
+    assert (osfs.MAX_READABLE_FILE, osfs.MAX_READABLE_FOLDER) == (259, 247)
+    assert osfs.readable_path(_padded(tmp_path, 259, suffix=".md"))
+    assert not osfs.readable_path(_padded(tmp_path, 260, suffix=".md"))
+    assert osfs.readable_path(_padded(tmp_path, 247), folder=True)
+    assert not osfs.readable_path(_padded(tmp_path, 248), folder=True)
+    assert osfs.readable_path(_padded(tmp_path, 248))  # the same path as a file is fine
+
+
+def test_readable_path_never_refuses_when_long_paths_are_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(osfs, "max_path_applies", lambda: False)
+    assert osfs.readable_path(tmp_path / ("p" * 255) / ("q" * 255))
+    assert osfs.readable_path(tmp_path / ("p" * 255) / ("q" * 255), folder=True)
+
+
+def test_max_path_applies_follows_the_system_and_this_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if sys.platform != "win32":
+        assert osfs.max_path_applies() is False
+        return
+    import ctypes
+
+    enabled = ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled()
+    assert osfs.max_path_applies() is (not enabled)
+
+    def broken(*_args: object, **_kwargs: object) -> object:
+        raise OSError("no such library")
+
+    osfs.max_path_applies.cache_clear()
+    try:
+        monkeypatch.setattr(osfs.ctypes, "WinDLL", broken)
+        assert osfs.max_path_applies() is True  # a failed query counts as "the limit applies"
+    finally:
+        monkeypatch.undo()
+        osfs.max_path_applies.cache_clear()
+    assert osfs.max_path_applies() is (not enabled)

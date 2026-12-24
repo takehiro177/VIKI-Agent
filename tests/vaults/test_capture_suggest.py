@@ -463,6 +463,51 @@ async def test_a_chatty_turn_still_meets_its_absolute_deadline() -> None:
     assert host.sessions[run.session_id].interrupts == 1
 
 
+async def _ends_within(tasks: set[asyncio.Task[None]], seconds: float) -> None:
+    """Wait for every run task at most `seconds`, then cancel what is left."""
+    try:
+        await asyncio.wait(set(tasks), timeout=seconds)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_a_send_that_never_returns_still_ends_at_the_deadline() -> None:
+    """The run's one deadline covers sending the prompt too, and a new run can start after."""
+    host = FakeHost(hang, answer(REF_A))
+    suggester, tasks = make(host, deadline_s=0.1)
+
+    run = await suggester.start(WS)
+    await _ends_within(tasks, 2)  # 20x the deadline: ample if the deadline bounds the whole run
+
+    assert suggester.run_for(WS) == ended(run, "deadline")
+    assert host.sessions[run.session_id].interrupts == 1
+    assert host.calls == remembered(run.session_id)
+    second = await suggester.start(WS)
+    await settle(tasks)
+    assert suggester.run_for(WS) == ended(second, suggested=1)
+
+
+async def test_a_session_closed_while_its_send_hangs_ends_the_run() -> None:
+    async def closed_while_sending(session: FakeSession) -> bool | None:
+        session.emit(*closed("requested"))
+        await asyncio.Event().wait()
+        return True
+
+    host = FakeHost(closed_while_sending, answer(REF_A))
+    suggester, tasks = make(host)
+
+    run = await suggester.start(WS)
+    await _ends_within(tasks, 2)
+
+    assert suggester.run_for(WS) == ended(run, "cancelled")
+    assert host.calls == remembered(run.session_id)
+    second = await suggester.start(WS)
+    await settle(tasks)
+    assert suggester.run_for(WS) == ended(second, suggested=1)
+
+
 @pytest.mark.parametrize(
     ("script", "rejected"),
     [

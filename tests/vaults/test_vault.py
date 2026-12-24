@@ -348,6 +348,28 @@ def test_scan_and_search_report_typed_limits(
     assert len(search) == 1
 
 
+def test_backlinks_of_a_note_the_stopped_scan_did_not_reach_answer_a_partial_empty_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "aaa").mkdir()
+    for index in range(3):
+        (tmp_path / "aaa" / f"n{index}.md").write_text("x\n", encoding="utf-8")
+    (tmp_path / "zzz").mkdir()
+    (tmp_path / "zzz" / "target.md").write_text("# target\n", encoding="utf-8")
+    monkeypatch.setattr(vault_module, "MAX_ENTRIES", 2)
+    vault = service(tmp_path)
+
+    result = vault.backlinks("w", "zzz/target.md", deadline=10)
+    assert result.partial
+    assert "entry_limit" in result.partial_reasons
+    assert len(result) == 0
+
+    for absent in ("zzz/absent.md", "gone/target.md"):
+        with pytest.raises(VaultError) as raised:
+            vault.backlinks("w", absent, deadline=10)
+        assert raised.value.code == "missing_note"
+
+
 def test_a_large_synthetic_vault_lists_every_note_with_nothing_omitted(tmp_path: Path) -> None:
     """The scan reads no content, so 22.9 MiB of notes never charges a read budget."""
     content = b"x" * 8_000

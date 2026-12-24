@@ -163,3 +163,20 @@ test("an alias spanning a setext --- line is left untouched", () => {
   const source = "See [[x|first\n---\nsecond]] now.";
   expect(linkWikilinks(source, always)).toBe(source);
 });
+
+test("an alias that looks like an address is never the label of a note link", () => {
+  expect(linkWikilinks("[[Private plan|https://docs.example/guide]]", always)).toBe(
+    "[Private plan](viki-note:Private%20plan)",
+  );
+  expect(linkWikilinks("[[Private plan|www.example.com]]", always)).toBe(
+    "[Private plan](viki-note:Private%20plan)",
+  );
+  expect(linkWikilinks("[[Plan|mailto:a@b.c]]", always)).toBe("[Plan](viki-note:Plan)");
+});
+
+test("an alias that is not an address stays the label, and plain text keeps any alias", () => {
+  expect(linkWikilinks("[[Plan|the plan: v2]]", always)).toBe("[the plan: v2](viki-note:Plan)");
+  expect(linkWikilinks("[[Plan|https://docs.example/guide]]", never)).toBe(
+    "https://docs.example/guide",
+  );
+});
