@@ -1,6 +1,6 @@
 # Routines
 
-Routines are prompts VIKI runs for you, on a schedule or on demand, in a vault you choose.
+Routines are prompts VIKI runs in a vault you choose, on a schedule without a new request from you, or on demand.
 
 Each attempt starts a fresh chat with the current profile instructions and the routine
 prompt. For a profile that has a Bot in the routine's vault, the instructions and VIKI Agent's memory rule and Bot rules are the chat's system prompt, the prompt is its first message, and the chat skips the vault's own instruction files. A Bot lists routines using its profile and vault, but their results do not append to

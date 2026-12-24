@@ -14,8 +14,9 @@ Scope for ALL checks below: content notes only — exclude `_templates/`, `.clau
    - **Dead links:** `[[targets]]` with no matching basename (`rg -o '\[\[[^\]|#]+' -r '$0'` vs `Glob **/*.md` basenames). Distinguish *breadcrumbs* (intentional, listed under a MOC's Open questions) from *breaks* (typo'd or renamed targets).
    - **Orphans:** notes in `30-knowledge/`/`40-sources/` with no incoming links and no `up:` hub
    - **Schema violations:** missing/invalid `type:`, `status:` (per the type-specific vocabularies in AGENTS.md), `created:`, unquoted wikilinks in YAML, `type: source` without `source:`, duplicate basenames among linkable notes
+   - **Decisions:** `accepted` notes without `decided_by:` or the person's quoted words, `superseded` ones without `superseded_by:`, `proposed` ones older than a month, and two `accepted` notes that answer one question differently
    - **Duplicate candidates:** near-identical titles or heavily overlapping content
    - **Staleness:** "as of" dates older than 6 months; `00-inbox/` item count + oldest age; `status: draft` notes older than a month (except `type: thinking` — unfinished thinking notes may stay draft indefinitely)
 2. **Auto-fix (mechanical only):** obvious wikilink typos where exactly one basename is a clear match, missing `modified:` fields, unquoted YAML wikilinks. One commit for lint fixes when the vault is a Git repository.
-3. **Propose (never auto-apply):** merges for duplicates, `up:` assignments for orphans, archiving for stale drafts.
+3. **Propose (never auto-apply):** merges for duplicates, `up:` assignments for orphans, archiving for stale drafts, one question for two decisions that disagree.
 4. **Write** a dated snapshot to the top of `system/metrics.md` (keep prior snapshots — the trend is the point), append to `system/log.md`, and give the owner a 5-line summary with the worst finding first.
