@@ -24,20 +24,23 @@ from viki_agent.vaults import vault
 
 REPO = Path(__file__).resolve().parents[1]
 
-# A comparison with a provider's name, on either side, or in a tuple, set or list.
+# A comparison with a provider's name: on either side, as a case, or in a tuple, set or list.
+_NAME = r"""["'`](?:claude|codex)["'`]"""
 COMPARISON = re.compile(
-    r"""(?:[!=]==?|\bin)\s*(?:[(\[{][^)\]}]*?)?["'](?:claude|codex)["']
-    |["'](?:claude|codex)["']\s*[!=]==?
-    |["'](?:claude|codex)["'][^\]\n]*\]\.includes\(""",
+    rf"""(?:[!=]==?|\bin)\s*(?:(?:frozenset|set|tuple)\()?\s*(?:[(\[{{][^)\]}}]*?)?{_NAME}
+    |\bcase\s+[(\[]?\s*{_NAME}
+    |{_NAME}(?:\s+as\s+const)?\s*[!=]==?
+    |{_NAME}[^\]]{{0,80}}\][^\n.]{{0,30}}\.(?:includes|has|some|indexOf)\(""",
     re.VERBOSE,
 )
 
-# How many such comparisons each file still holds. A number may only go down: a new chat feature
+# How many such comparisons each file holds. A number goes down with the code and goes up only for
+# a branch the type checker keeps complete (`assert_never`, `unreachableAgent`): a new chat feature
 # adds a field to the provider table instead, and every provider answers it there. Some of these
 # stay for good, because the thing they name exists for one provider only (Claude Code's own
 # catalog, its model connections, unattended routines).
 HELD = {
-    "frontend/src/App.tsx": 13,
+    "frontend/src/App.tsx": 15,
     "frontend/src/clients/conversations/inventoryApi.ts": 3,
     "frontend/src/clients/media/assetsApi.ts": 1,
     "frontend/src/clients/profiles/nativeAssetsApi.ts": 3,
@@ -70,7 +73,7 @@ HELD = {
     "src/viki_agent/app/codex_login.py": 1,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
-    "src/viki_agent/code/worker_chats.py": 1,
+    "src/viki_agent/code/worker_chats.py": 3,
     "src/viki_agent/conversations/inventory_api.py": 2,
     "src/viki_agent/conversations/stream_state.py": 1,
     "src/viki_agent/events.py": 1,
@@ -108,17 +111,22 @@ def _sources() -> list[Path]:
     return sorted(files)
 
 
-def test_no_file_gains_a_comparison_with_a_provider_name() -> None:
+def test_each_file_holds_its_number_of_comparisons_with_a_provider_name() -> None:
     found = {
         path.relative_to(REPO).as_posix(): len(COMPARISON.findall(path.read_text(encoding="utf-8")))
         for path in _sources()
     }
-    grown = {name: count for name, count in found.items() if count > HELD.get(name, 0)}
-    assert not grown, (
-        f"new comparisons with a provider's name: {grown}. Add a field to the provider table "
-        "(drivers/provider.py, or CHAT_CAPABILITIES in state/chatAgents.ts) and read it, so "
-        "that every provider answers. If the feature exists for one provider only, raise the "
-        "file's number in HELD and say why in the pull request."
+    changed = {
+        name: f"{HELD.get(name, 0)} -> {found.get(name, 0)}"
+        for name in sorted(HELD.keys() | found.keys())
+        if HELD.get(name, 0) != found.get(name, 0)
+    }
+    assert not changed, (
+        f"comparisons with a provider's name: {changed}. Fewer: lower the file's number in HELD. "
+        "More: add a field to the provider table (drivers/provider.py, or CHAT_CAPABILITIES in "
+        "state/chatAgents.ts) and read it, so that every provider answers. If the feature exists "
+        "for one provider only, or the type checker keeps the branch complete, raise the number "
+        "and say why in the pull request."
     )
 
 
@@ -131,9 +139,16 @@ def test_the_comparison_pattern_matches_what_it_should() -> None:
         'x in {"codex"}',
         '"codex" === agent',
         '["codex"].includes(agent)',
+        '[\n  "claude",\n  "codex",\n].includes(agent)',
+        '["codex"].some((id) => id === agent)',
+        'new Set(["codex"]).has(agent)',
+        'agent in frozenset({"codex"})',
+        "agent === `codex`",
+        'case "codex":',
+        'case ("codex", choice):',
     ):
         assert COMPARISON.search(text), text
-    for text in ('provider="codex"', 'case "codex":', '"claude": claude'):
+    for text in ('provider="codex"', '"claude": claude', 'for agent in ("a", "b"): start("codex")'):
         assert not COMPARISON.search(text), text
 
 

@@ -46,7 +46,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, assert_never
+from typing import Any, Literal, Never
 
 import anyio
 from anyio.to_thread import run_sync
@@ -518,6 +518,12 @@ def _log_dropped(raw: Any) -> None:
 
 class SessionTargetUnavailable(Exception):
     """A window target lacks a current transcript or eligible prepared profile binding."""
+
+
+def _refuse_unbranched(provider: Never) -> Never:
+    """The end of a branch per provider. A new provider fails the type check at the call, and an
+    app built without its branch answers the window that the chat is unavailable."""
+    raise SessionTargetUnavailable
 
 
 def existing_session_source(
@@ -2321,7 +2327,7 @@ def create_app(
             )
             return _attach_codex(binding)
         if provider not in (None, "claude"):
-            assert_never(provider)
+            _refuse_unbranched(provider)
         if exists:
             return manager.open(session_id, profile=False, agent_cli=True)
         if labelled:
