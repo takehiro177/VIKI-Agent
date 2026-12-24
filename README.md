@@ -6,7 +6,7 @@
 
 # VIKI Agent
 
-**Proactive coding guided by human knowledge and decisions**
+**The Decision Engine for an autonomous software factory**
 
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-1f1f1f?style=flat-square)](LICENSE)
 [![Python 3.14 or newer](https://img.shields.io/badge/python-3.14%2B-1f1f1f?style=flat-square&logo=python&logoColor=white)](docs/getting-started.md#what-you-need)
@@ -17,33 +17,57 @@
 [![FOSSA license scan](https://app.fossa.com/api/projects/git%2Bgithub.com%2Ftakehiro177%2FVIKI-Agent.svg?type=shield&issueType=license)](https://app.fossa.com/projects/git%2Bgithub.com%2Ftakehiro177%2FVIKI-Agent?ref=badge_shield&issueType=license)
 [![FOSSA security scan](https://app.fossa.com/api/projects/git%2Bgithub.com%2Ftakehiro177%2FVIKI-Agent.svg?type=shield&issueType=security)](https://app.fossa.com/projects/git%2Bgithub.com%2Ftakehiro177%2FVIKI-Agent?ref=badge_shield&issueType=security)
 
-[Download](#download) · [Guide](https://takehiro177.github.io/VIKI-Agent/) ·
+[The vision](docs/concepts.md#the-vision) · [Download](#download) ·
+[Guide](https://takehiro177.github.io/VIKI-Agent/) ·
 [Get started](docs/getting-started.md) · [Manual](docs/using-the-app.md) ·
 [Security model](docs/security.md) · [Sponsor](https://github.com/sponsors/takehiro177)
 
 </div>
 
-In a **Markdown vault**, people across your organization can share what they know,
-what they’ve decided and why. **Claude Code** and **Codex** can use those notes to
-compare options and explain the tradeoffs. Between prompts, VIKI’s **Decision Engine**
-can suggest the next step, prepare a plan or start work you allow. **Bots** can
-implement changes, check the result and open a draft pull request for your review.
+AI writes code faster than an organization can decide what to build, why, and which trade-offs
+to accept. Those decisions stay in separate chats. The next session starts without them, and
+someone answers the same question again.
+
+VIKI Agent gives people, chats and Bots one shared **vault** of what your organization knows,
+what it decided and why. Its **Decision Engine** works out what needs to happen next, then
+suggests it, plans it or starts it within the limits you set. **Bots** carry the work to a
+checked result and bring you the calls that need human judgment. It runs on your computer and
+works through **Claude Code** and **Codex**.
+
+## How it works
+
+An autonomous software factory needs collective memory, decision intelligence and proactive
+execution. [The vision](docs/concepts.md#the-vision) explains why, and lists what VIKI Agent
+does for each today.
+
+<a href="docs/concepts.md#the-vision"><img src="docs/assets/diagrams/factory-line.svg" alt="People share one VIKI vault through Git. The Decision Engine reads active project titles and due tasks from the vault, works out the next step, then suggests, plans or starts it. The Chief Bot assigns a Kanban card to a specialist Bot, which can use the knowledge and decisions in the vault. In the development preview, the Verifier Bot checks each requirement and sends gaps back to the specialist. VIKI Agent runs the saved proof command before and after an authorized merge. Your answers and the lessons you approve go back into the vault." width="100%" /></a>
+
+The diagram shows the [Verifier preview](docs/bots.md#verifier-preview), where you can authorize
+automatic merges.
 
 ## Features
 
-These scripted examples use sample data from the [Verifier preview](docs/bots.md#verifier-preview).
-In the current app, the review Bot is called **Checker** and you decide when to merge.
+These scripted examples use sample data from the same preview. In the current app, the review
+Bot is called **Checker** and you decide when to merge.
 
 <table>
+<tr>
+<td colspan="2">
+
+<h3>Collective memory</h3>
+
+A decision made once is there for the next person, chat and Bot.
+
+</td>
+</tr>
 <tr>
 <td width="50%" valign="middle">
 
 ### Knowledge and decisions
 
-Keep a personal vault or share one private Git repository across your organization.
-Contributors pull the latest notes, record what they learned or decided, then commit
-and push with Git. Ask why your team chose an approach and a chat can cite the notes
-behind that decision.
+Keep one Markdown vault in a private Git repository your organization shares. People pull
+the latest notes, record what they learned, what they decided and why, then commit and push.
+Ask a chat why a design was chosen and it can cite the notes behind the answer.
 
 [Share a vault through Git](docs/using-the-app.md#share-a-vault-through-git) · [The Vault view](docs/using-the-app.md#the-vault-view)
 
@@ -53,15 +77,26 @@ behind that decision.
 </td>
 </tr>
 <tr>
+<td colspan="2">
+
+<h3>Decision intelligence</h3>
+
+The Decision Engine weighs what changed against your goals, works out what should happen
+next and tells you why.
+
+</td>
+</tr>
+<tr>
 <td width="50%" valign="middle">
 
 ### Decision Engine
 
-If uncommitted changes sit untouched for a day in a trusted project, VIKI can offer to
-review them or start a review within your daily limit. It can also plan next steps for
-a stalled project or run your saved checks on a new commit. **Why now** explains each suggestion.
+The Decision Engine watches your active projects, due tasks, cards, chats and repositories.
+When a project stalls, a task slips or a new commit lands, it weighs that against your goals
+and your earlier feedback. Then it stays quiet, suggests a step, prepares a plan or starts
+work you allow. **Why now** gives the reason.
 
-[Decision guide](docs/decision-engine.md)
+[Decision guide](docs/decision-engine.md) · [Where goals come from](docs/decision-engine.md#where-goals-come-from)
 
 </td>
 <td width="50%">
@@ -71,12 +106,29 @@ a stalled project or run your saved checks on a new commit. **Why now** explains
 <tr>
 <td width="50%" valign="middle">
 
-### Review a plan while you work
+### What VIKI sees
 
-While you work, VIKI can investigate in a separate plan-mode chat. **Live now** shows when
-the plan needs your approval. Open the chat to review the findings and proposed changes.
+One picture of the work in flight: chats, terminals, worktrees, pull requests, cards,
+checks, approvals and tasks. VIKI counts them all and lists the ones that need you, such as
+a blocked card's question or an overdue task.
 
-[Look on my behalf](docs/decision-engine.md#look-on-my-behalf)
+[What VIKI sees](docs/decision-engine.md#what-viki-sees)
+
+</td>
+<td width="50%">
+  <a href="docs/decision-engine.md#what-viki-sees"><img src="docs/assets/shots/decision-sees.jpg" alt="What VIKI sees counts three chats, one worktree, one pull request, six cards and three tasks. It lists a question about the release window and an overdue task to review timeout logs." width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### A plan before you ask
+
+While you work on something else, VIKI investigates in its own plan-mode chat. It can look
+over changes left half done or propose next steps for a stalled project. Read what it found,
+then approve the plan or keep planning. Nothing changes before you approve.
+
+[Look on my behalf](docs/decision-engine.md#look-on-my-behalf) · [Plan next steps for my projects](docs/decision-engine.md#plan-next-steps-for-my-projects)
 
 </td>
 <td width="50%">
@@ -84,14 +136,59 @@ the plan needs your approval. Open the chat to review the findings and proposed 
 </td>
 </tr>
 <tr>
+<td colspan="2">
+
+<h3>Proactive execution</h3>
+
+Bots carry work to a checked result within the boundaries you set. A call that needs human
+judgment comes back to you.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Bots work on their own
+
+Turn on **Bots work on their own** in a trusted project and its code cards start by
+themselves. A specialist Bot makes the change in the card's own worktree. Checker tests each
+requirement and sends gaps back for repair. You review the change and decide when to merge.
+
+The preview also shows **Prove and merge**. With your permission, VIKI Agent runs your
+project's checks before and after an automatic merge.
+
+[Kanban](docs/bots.md#kanban) · [Verifier preview](docs/bots.md#verifier-preview)
+
+</td>
+<td width="50%">
+  <a href="docs/bots.md#kanban"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/kanban.poster.jpg"><source srcset="docs/assets/readme-features/kanban.webp" type="image/webp"><img src="docs/assets/readme-features/kanban.poster.jpg" alt="Project settings show automatic work and a proof command. The retry card moves from Working to Being verified, shows Proven during project checks, then Merged." width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Questions only a person can settle
+
+A Bot that reaches a call it should not make stops at one question, with the options and the
+one it recommends. Answer on Kanban and the Bot carries on. Your words go on the card, so
+the next Bot reads them too.
+
+[Answer a card](docs/bots.md#kanban)
+
+</td>
+<td width="50%">
+  <a href="docs/bots.md#kanban"><img src="docs/assets/shots/needs-you.jpg" alt="Needs you shows one blocked card from Chief. When should we release the retry fix? This week is recommended, next week allows more time for testing, or you reply in your own words." width="100%" /></a>
+</td>
+</tr>
+<tr>
 <td width="50%" valign="middle">
 
 ### Your Bot team
 
-Add all seven Bots from the Bots page. Chief assigns work, Ops helps with stalled
-cards, and specialists handle research, writing, engineering and desk work. A separate
-Bot checks the result. Open a Bot's **Home** to see its cards or **Files** to see its
-memory, skills and work.
+Chief turns a request into cards for the right Bots. Specialists handle research, writing,
+engineering and desk work. Ops gets stalled cards moving again, and Checker tests the
+result. Each card carries its request, evidence and handoffs, so one Bot can continue where
+another stopped.
 
 [Your team](docs/bots.md#your-team)
 
@@ -105,8 +202,8 @@ memory, skills and work.
 
 ### A shared thread with Chief
 
-Ask Chief for one outcome in a shared thread. Follow the handoffs and read the evidence
-for each requirement. In the preview, Verifier reports **PROVEN** when every item passes.
+Ask Chief for one outcome in a shared thread. Follow the handoffs and read the evidence for
+each requirement. In the preview, Verifier reports **PROVEN** when every item passes.
 
 [Shared Bot threads](docs/bots.md#shared-bot-threads)
 
@@ -118,30 +215,11 @@ for each requirement. In the preview, Verifier reports **PROVEN** when every ite
 <tr>
 <td width="50%" valign="middle">
 
-### Bots work on their own
-
-Turn on **Bots work on their own** in a trusted project to let code cards start
-automatically. A specialist Bot works in the card's worktree. Checker can send gaps
-back for repair. You review the change and decide when to merge.
-
-The preview also shows **Prove and merge**. With your permission, VIKI Agent runs
-your project's checks before and after an automatic merge.
-
-[Kanban](docs/bots.md#kanban) · [Verifier preview](docs/bots.md#verifier-preview)
-
-</td>
-<td width="50%">
-  <a href="docs/bots.md#kanban"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/kanban.poster.jpg"><source srcset="docs/assets/readme-features/kanban.webp" type="image/webp"><img src="docs/assets/readme-features/kanban.poster.jpg" alt="Project settings show automatic work and a proof command. The retry card moves from Working to Being verified, shows Proven during project checks, then Merged." width="100%" /></picture></a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
 ### A worktree for a project chat
 
-Pick a project under **Work in**, and your first **Send** gives the chat its own worktree and
-branch. The right sidebar's **Work** tab shows its changes, commits and pull request, and VIKI
-Agent cleans the worktree up once its work is proven merged.
+Pick a project under **Work in**, and your first **Send** gives the chat its own worktree
+and branch. The right sidebar's **Work** tab shows its changes, commits and pull request,
+and VIKI Agent cleans the worktree up once its work is proven merged.
 
 [New worktree](docs/using-the-app.md#new-worktree)
 
@@ -155,8 +233,8 @@ Agent cleans the worktree up once its work is proven merged.
 
 ### Projects
 
-See the status of each worktree, inspect the changes and open the related chat.
-In project settings, choose whether Bots can start work on code cards.
+See the status of each worktree, inspect the changes and open the related chat. In project
+settings, choose whether Bots can start work on code cards.
 
 [Projects](docs/using-the-app.md#projects)
 
@@ -172,7 +250,8 @@ In project settings, choose whether Bots can start work on code cards.
 
 An ordinary Claude Code chat can split a change across up to three workers at once, each in
 its own worktree, then read their results. In **Settings › Chat › Worker chats**, choose
-**Claude Code** or **Codex** for new workers and set **Worker permissions** to **Ask** or **Auto**.
+**Claude Code** or **Codex** for new workers and set **Worker permissions** to **Ask** or
+**Auto**.
 
 [Worker chats](docs/decision-engine.md#chats-viki-starts)
 
@@ -184,17 +263,27 @@ its own worktree, then read their results. In **Settings › Chat › Worker cha
 <tr>
 <td width="50%" valign="middle">
 
-### Between chats
+### Routines
 
-**Between chats**, in the right sidebar's **Home** tab, lists the newest messages your chats
-received from other Claude Code sessions: who sent each one, which chat it went to, and its first
-line. Select one to open that chat.
+Save a prompt as a routine, test it, then put it on a schedule. Routines run while VIKI
+Agent is open.
 
-[Between chats](docs/using-the-app.md#between-chats)
+[Routines](docs/using-the-app.md#routines)
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#between-chats"><img src="docs/assets/readme-features/between-chats.poster.jpg" alt="Between chats shows three messages about the timeout, the regression test and the cause of duplicate rows." width="100%" /></a>
+  <a href="docs/using-the-app.md#routines"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/routines.poster.jpg"><source srcset="docs/assets/readme-features/routines.webp" type="image/webp"><img src="docs/assets/readme-features/routines.poster.jpg" alt="A test run of Morning load check completes. The user enables its schedule." width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td colspan="2">
+
+<h3>Your agents, models and window</h3>
+
+Agents and models keep improving, and the prompts and workflows built around their limits
+matter less each time. What to build, why and when still decides the result. Your vault, cards
+and evidence stay when you switch.
+
 </td>
 </tr>
 <tr>
@@ -202,10 +291,10 @@ line. Select one to open that chat.
 
 ### Your shell and 19 coding agents
 
-Start your shell, or any of 19 known coding agents you have installed, such as Codex, Gemini CLI or
-OpenCode ([all 19](#supported-agents)), as a tab in the project or worktree you choose. Each tab,
-and its row in **Live now**, shows whether the program is working, waiting for you or ready, as
-far as its output tells.
+Start your shell, or any of 19 known coding agents you have installed, such as Codex, Gemini
+CLI or OpenCode ([all 19](#supported-agents)), as a tab in the project or worktree you
+choose. Each tab, and its row in **Live now**, shows whether the program is working, waiting
+for you or ready, as far as its output tells.
 
 [Terminals](docs/using-the-app.md#terminals)
 
@@ -219,8 +308,8 @@ far as its output tells.
 
 ### Your model, a local LLM included
 
-Use your Claude plan, or run a chat on another tool-calling model: a cloud API, or a local LLM such
-as Ollama or LM Studio. The bundled Magpie routes requests across providers.
+Use your Claude plan, or run a chat on another tool-calling model: a cloud API, or a local
+LLM such as Ollama or LM Studio. The bundled Magpie routes requests across providers.
 
 [Using your own model](docs/using-the-app.md#using-your-own-model)
 
@@ -234,8 +323,8 @@ as Ollama or LM Studio. The bundled Magpie routes requests across providers.
 
 ### Tabs and panes
 
-Work in up to four chats, files and terminals side by side. Each opens as a tab, and dragging a
-tab to a pane's edge splits the window.
+Work in up to four chats, files and terminals side by side. Each opens as a tab, and
+dragging a tab to a pane's edge splits the window.
 
 [Tabs and panes](docs/using-the-app.md#tabs-and-panes)
 
@@ -247,39 +336,40 @@ tab to a pane's edge splits the window.
 <tr>
 <td width="50%" valign="middle">
 
-### Routines
+### Between chats
 
-Save a prompt as a routine, test it, then put it on a schedule. Routines run while VIKI Agent is
-open.
+**Between chats**, in the right sidebar's **Home** tab, lists the newest messages your chats
+received from other Claude Code sessions: who sent each one, which chat it went to, and its
+first line. Select one to open that chat.
 
-[Routines](docs/using-the-app.md#routines)
+[Between chats](docs/using-the-app.md#between-chats)
 
 </td>
 <td width="50%">
-  <a href="docs/using-the-app.md#routines"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/routines.poster.jpg"><source srcset="docs/assets/readme-features/routines.webp" type="image/webp"><img src="docs/assets/readme-features/routines.poster.jpg" alt="A test run of Morning load check completes. The user enables its schedule." width="100%" /></picture></a>
+  <a href="docs/using-the-app.md#between-chats"><img src="docs/assets/readme-features/between-chats.poster.jpg" alt="Between chats shows three messages about the timeout, the regression test and the cause of duplicate rows." width="100%" /></a>
 </td>
 </tr>
 </table>
 
 **Also in the box:**
 
-- **[Live now](docs/using-the-app.md#live-now)**: the chats, Bot turns and routine runs this window
-  is running, at the top of the left sidebar.
 - **[Bots learn what you approve](docs/bots.md#learning)**: a Bot proposes lessons from finished
   work with the evidence quoted, and keeps one only after you apply it.
-- **[Several Claude accounts](docs/configuration.md#several-claude-accounts)**: pick one for each
-  project, vault, Bot or chat.
-- **[Issues to worktrees](docs/using-the-app.md#issues)**: a project's open GitHub issues, read
-  through your own `gh`, each one a click from a new worktree.
-- **[Hands-free voice](docs/using-the-app.md#hands-free-voice-conversation)**: talk with VIKI and
-  hear replies read aloud, or dictate.
+- **[Drafts for your review](docs/concepts.md#grants-for-drafts-and-starts)**: skills, literature
+  notes, retrospectives and better Decision questions that VIKI proposes.
+- **[Learning you can inspect](docs/decision-engine.md#learning)**: the Decision Engine adapts to
+  your feedback without retraining Claude or JEV. Inspect it, turn it off or reset it.
 - **[Decision model](docs/decision-engine.md#what-jev-contributes)**: optional. JEV, TypeSafe's
   model, rates what the Decision Engine notices. It has its own key, and you choose what leaves
   this computer.
-- **[Learning you can inspect](docs/decision-engine.md#learning)**: the Decision Engine adapts to
-  your feedback without retraining Claude or JEV. Inspect it, turn it off or reset it.
-- **[Drafts for your review](docs/concepts.md#grants-for-drafts-and-starts)**: skills, literature
-  notes, retrospectives and better Decision questions that VIKI proposes.
+- **[Live now](docs/using-the-app.md#live-now)**: the chats, Bot turns and routine runs this window
+  is running, at the top of the left sidebar.
+- **[Issues to worktrees](docs/using-the-app.md#issues)**: a project's open GitHub issues, read
+  through your own `gh`, each one a click from a new worktree.
+- **[Several Claude accounts](docs/configuration.md#several-claude-accounts)**: pick one for each
+  project, vault, Bot or chat.
+- **[Hands-free voice](docs/using-the-app.md#hands-free-voice-conversation)**: talk with VIKI and
+  hear replies read aloud, or dictate.
 - **[Messaging](docs/messaging.md)**: optional Slack, Discord and Mattermost bridges.
 
 ## Supported agents
