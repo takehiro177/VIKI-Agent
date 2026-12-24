@@ -77,6 +77,7 @@ def _leaf_of(namespace: argparse.Namespace) -> tuple[str, ...]:
         "settings_command",
         "routines_command",
         "bots_command",
+        "profiles_command",
         "dictation_command",
         "issues_command",
         "project_command",

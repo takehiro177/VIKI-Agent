@@ -3,11 +3,10 @@ import { boundedJson } from "../boundedResponse";
 // The wire format is the server's window-token-only Apply surface: `GET /api/v2/agent-changes`
 // and `POST /api/v2/agent-changes/{change_id}`.
 const BASE = "/api/v2/agent-changes";
-// Up to 16 held changes, each carrying its values whole: a routine's prompt is at most 32,768
-// UTF-8 bytes, and a held setting's two values at most 8,192 characters each. The server escapes
-// every non-ASCII or control character as \uXXXX (a character outside the BMP as two), so one
-// change measures at most about 192 KiB and 16 about 3 MiB. 4 MiB gives that room.
-const MAX = 4 * 1024 * 1024;
+// Held changes and notices carry their values whole. A routine or profile summary is at most
+// 384 KiB serialized (the server refuses a longer one), and 24 MiB holds a full list of them. A
+// smaller bound would fail the whole read and hide every card.
+const MAX = 24 * 1024 * 1024;
 const TIMEOUT = 15_000;
 
 export interface SettingChangeSummary {
@@ -70,7 +69,45 @@ export interface WorktreeChangeSummary {
   /** Update only: where the merge comes from; absent for every other action. */
   source?: "base" | "remote";
 }
+const MANAGE_ACTIONS = [
+  "routine_edit",
+  "routine_pause",
+  "routine_delete",
+  "routine_test",
+  "bot_create",
+  "bot_delete",
+  "profile_create",
+  "profile_edit",
+] as const;
+export type ManageAction = (typeof MANAGE_ACTIONS)[number];
+const FACT_LABELS = ["profile", "vault", "state", "bots", "routines", "mode", "model"] as const;
+export interface ManageFact {
+  label: (typeof FACT_LABELS)[number];
+  value: string;
+}
+export interface ManageFieldChange {
+  field: string;
+  /** null when there was no value before: only the new one is shown. */
+  from: unknown;
+  to: unknown;
+}
+/** A chat's change to a routine, Bot or profile, held (`manage`) or already made (`managed`). */
+export interface ManageSummary {
+  action: ManageAction;
+  name: string;
+  /** Routine actions only. */
+  routine_id?: string;
+  facts: ManageFact[];
+  changes: ManageFieldChange[];
+}
 export type AgentChange =
+  | {
+      change_id: string;
+      session_id: string;
+      kind: "manage";
+      summary: ManageSummary;
+      expires_in_s: number;
+    }
   | {
       change_id: string;
       session_id: string;
@@ -118,6 +155,23 @@ export interface RoutineAddedNotice {
   stopped: boolean;
 }
 
+export type AgentNotice =
+  | RoutineAddedNotice
+  | {
+      change_id: string;
+      session_id: string;
+      kind: "managed";
+      summary: ManageSummary;
+      stopped: boolean;
+    }
+  | {
+      change_id: string;
+      session_id: string;
+      kind: "bot_added";
+      summary: { bot_id: string; name: string; profile_id: string; workspace_id: string };
+      stopped: boolean;
+    };
+
 /** The server's typed `{code, message}`; "unavailable" when the answer carries neither. */
 export class AgentChangesApiError extends Error {
   constructor(
@@ -131,7 +185,7 @@ export class AgentChangesApiError extends Error {
 export interface AgentChangesApi {
   list(
     signal?: AbortSignal,
-  ): Promise<{ seq: number; changes: AgentChange[]; notices: RoutineAddedNotice[] }>;
+  ): Promise<{ seq: number; changes: AgentChange[]; notices: AgentNotice[] }>;
   decide(id: string, decision: "apply" | "reject" | "dismiss" | "stop"): Promise<{ state: string }>;
 }
 
@@ -189,6 +243,29 @@ function parseWorkspace(value: unknown): WorkspaceRef | undefined {
   return { workspace_id: row.workspace_id, name: row.name };
 }
 
+/** All or nothing: an entry this build cannot read would leave part of the change unshown, and the
+ * owner must not Apply what they cannot see. */
+function parseManage(summary: Record<string, unknown>): ManageSummary | null {
+  const action = MANAGE_ACTIONS.find((known) => known === summary.action);
+  const { name, routine_id } = summary;
+  if (!action || !str(name) || !(routine_id === undefined || str(routine_id))) return null;
+  if (!Array.isArray(summary.facts) || !Array.isArray(summary.changes)) return null;
+  const facts: ManageFact[] = [];
+  for (const raw of summary.facts) {
+    const row = record(raw);
+    const label = FACT_LABELS.find((known) => known === row?.label);
+    if (!row || !label || !str(row.value)) return null;
+    facts.push({ label, value: row.value });
+  }
+  const changes: ManageFieldChange[] = [];
+  for (const raw of summary.changes) {
+    const row = record(raw);
+    if (!row || !str(row.field) || !("from" in row) || !("to" in row)) return null;
+    changes.push({ field: row.field, from: row.from, to: row.to });
+  }
+  return { action, name, ...(routine_id === undefined ? {} : { routine_id }), facts, changes };
+}
+
 /** An unrecognized `kind`, or a summary missing that kind's own fields, is dropped rather than
  * failing the whole list: a server ahead of this build may add a third kind. */
 function parseChange(value: unknown): AgentChange | null {
@@ -196,6 +273,18 @@ function parseChange(value: unknown): AgentChange | null {
   if (!row || !str(row.change_id) || !str(row.session_id) || !finite(row.expires_in_s)) return null;
   const summary = record(row.summary);
   if (!summary) return null;
+  if (row.kind === "manage") {
+    const managed = parseManage(summary);
+    return (
+      managed && {
+        change_id: row.change_id,
+        session_id: row.session_id,
+        kind: "manage",
+        summary: managed,
+        expires_in_s: row.expires_in_s,
+      }
+    );
+  }
   if (row.kind === "setting" && str(summary.key) && typeof summary.reset === "boolean") {
     return {
       change_id: row.change_id,
@@ -295,22 +384,34 @@ function parseChange(value: unknown): AgentChange | null {
 }
 
 /** Dropped (null) like an unknown change: a malformed notice must not hide the others. */
-function parseNotice(value: unknown): RoutineAddedNotice | null {
+function parseNotice(value: unknown): AgentNotice | null {
   const row = record(value);
-  if (!row || !str(row.change_id) || !str(row.session_id) || row.kind !== "routine_added")
-    return null;
+  if (!row || !str(row.change_id) || !str(row.session_id)) return null;
   const summary = record(row.summary);
-  if (!summary || !str(summary.routine_id) || !str(summary.name) || !str(summary.prompt))
-    return null;
+  if (!summary) return null;
+  const head = {
+    change_id: row.change_id,
+    session_id: row.session_id,
+    stopped: row.stopped === true,
+  };
+  if (row.kind === "managed") {
+    const managed = parseManage(summary);
+    return managed && { ...head, kind: "managed", summary: managed };
+  }
+  if (row.kind === "bot_added") {
+    const { bot_id, name, profile_id, workspace_id } = summary;
+    if (!str(bot_id) || !str(name) || !str(profile_id) || !str(workspace_id)) return null;
+    return { ...head, kind: "bot_added", summary: { bot_id, name, profile_id, workspace_id } };
+  }
+  if (row.kind !== "routine_added") return null;
+  if (!str(summary.routine_id) || !str(summary.name) || !str(summary.prompt)) return null;
   const schedule = parseSchedule(summary.schedule);
   const profile = parseProfile(summary.profile);
   const workspace = parseWorkspace(summary.workspace);
   if (!schedule || !profile || !workspace || typeof summary.runs_as_bot !== "boolean") return null;
   return {
-    change_id: row.change_id,
-    session_id: row.session_id,
+    ...head,
     kind: "routine_added",
-    stopped: row.stopped === true,
     summary: {
       routine_id: summary.routine_id,
       name: summary.name,
@@ -379,7 +480,7 @@ export function createAgentChangesApi(
         if (parsed) changes.push(parsed);
       }
       // An older server sends no `notices`.
-      const notices: RoutineAddedNotice[] = [];
+      const notices: AgentNotice[] = [];
       for (const raw of Array.isArray(answer.notices) ? answer.notices : []) {
         const parsed = parseNotice(raw);
         if (parsed) notices.push(parsed);
