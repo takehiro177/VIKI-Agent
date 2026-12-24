@@ -150,7 +150,7 @@ import { SignInStrip } from "./components/Cards/SignInStrip";
 import { AgentChip } from "./components/Composer/AgentChip";
 import type { ComposerActivity } from "./components/Composer/Composer";
 import { commandState, DraftRecovery, excerptRefusal } from "./components/Composer/DraftRecovery";
-import { withExcerpt } from "./components/Composer/ExcerptChips";
+import { EXCERPTS_PER_TURN, withExcerpt } from "./components/Composer/ExcerptChips";
 import { McpServersButton } from "./components/Composer/McpServers";
 import { MediaComposer, type MediaComposerProps } from "./components/Composer/MediaComposer";
 import { useModelChoice } from "./components/Composer/modelChoice";
@@ -612,7 +612,7 @@ import {
 } from "./state/view";
 import { useSnapshot, type Viki } from "./state/viki";
 import { workWhy } from "./state/workWhy";
-import type { Attachment } from "./turnInput";
+import { type Attachment, parseAttachments } from "./turnInput";
 import { DictationContext } from "./voice/dictationContext";
 import { HandsFreeNotice, HandsFreeStrip, VoiceControl } from "./voice/HandsFreeControls";
 import { HANDS_FREE_OFF } from "./voice/handsFree";
@@ -2915,6 +2915,7 @@ export function App({
   const [agentsSection, setAgentsSection] = useState<AgentsSectionId>("profiles");
   const attemptedForks = useRef(new Set<string>());
   const sendingKeys = useRef(new Set<string>());
+  const [sendingFork, setSendingFork] = useState<string | null>(null);
   // A draft can become an open session before its first mode is confirmed.
   const firstModes = useRef(new Map<string, { generation: string | null; mode: string }>());
   const [modePending, setModePending] = useState<ReadonlySet<string>>(() => new Set());
@@ -6290,8 +6291,25 @@ export function App({
   const recovery = shellSnapshot.recovery;
   const view: View = recovery ? "recovery" : nav.view;
   const selecting = selectMode || selectedTurns.size > 0;
+  // The bar acts on the replies it ticks. A code preview over the chat, or a file, terminal or
+  // thread tab in front of it, hides them: the bar goes, the selection stays.
+  const codePreviewShown = Boolean(codeApi && codeRequest);
+  const messagesGroup = !drawnPanes
+    ? undefined
+    : visibleMultiPanes
+      ? paneGroups(panes.layout).find(
+          (group) => group.id === (panes.layout.focusedChat ?? panes.layout.focused),
+        )
+      : focusedGroup(panes.layout);
+  const front = messagesGroup?.active ?? null;
+  const sideTabInFront =
+    front !== null &&
+    !panes.layout.drafts?.[front] &&
+    (Boolean(fileOf(panes.layout.files, front)) || isTerminalTab(front) || isThreadTab(front));
   const selectionShown =
     selecting &&
+    !codePreviewShown &&
+    !sideTabInFront &&
     Boolean(archives && assets && selectedView) &&
     view === "chat" &&
     !recovery &&
@@ -7403,7 +7421,7 @@ export function App({
       view !== "chat" ||
       staleWindow ||
       archiveOpen ||
-      (codeApi && codeRequest) ||
+      codePreviewShown ||
       !archives ||
       !assets ||
       !conversationSearch ||
@@ -7495,20 +7513,50 @@ export function App({
     setFocusWanted("composer");
   }
 
-  /** Disarms the fork. Words typed for it move to the source chat's box only when that box is
-   * known to be empty; otherwise both drafts stay as they are. */
+  /** Disarms the fork, after moving what was typed for it to the end of the source chat's box:
+   * the fork's own editor cannot be reached again. The fork stays armed when the box cannot take
+   * it all, and a fork whose send has begun cannot be cancelled. */
   async function cancelFork(sourceId: string, forkId: string): Promise<void> {
+    if (sendingKeys.current.has(forkId)) return;
+    const excerpts = excerptsByEditor[forkId] ?? [];
+    const typed = editors.getSnapshot().editors[forkId];
+    if (typed?.text || typed?.attachments.length || excerpts.length) {
+      await editors.ensure(sourceId);
+      // Enter may have started the send while the source draft loaded.
+      if (sendingKeys.current.has(forkId)) return;
+      const { [sourceId]: source, [forkId]: fork } = editors.getSnapshot().editors;
+      const held = excerptsByEditor[sourceId] ?? [];
+      const text = [source?.text, fork?.text].filter(Boolean).join("\n\n");
+      const attachments = [
+        ...(source?.attachments ?? []),
+        ...(fork?.attachments ?? []).filter(
+          (added) => !source?.attachments.some((item) => item.asset_id === added.asset_id),
+        ),
+      ];
+      if (
+        !source ||
+        (source.status !== "saved" && source.status !== "saving") ||
+        source.pendingCommand ||
+        source.submitting ||
+        new TextEncoder().encode(text).byteLength > 1 << 20 ||
+        !parseAttachments(attachments) ||
+        held.length + excerpts.length > EXCERPTS_PER_TURN
+      ) {
+        setSendRefusals((current) => ({
+          ...current,
+          [forkId]: "This chat's message box can't take these words now. The fork stays armed.",
+        }));
+        return;
+      }
+      editors.edit(sourceId, text);
+      editors.attach(sourceId, attachments);
+      setEditorExcerpts(sourceId, excerpts.reduce(withExcerpt, held));
+      editors.edit(forkId, "");
+      editors.attach(forkId, []);
+      setEditorExcerpts(forkId, []);
+    }
     setForkArmedFrom(null);
     setFocusWanted("composer");
-    await editors.ensure(sourceId);
-    const { [sourceId]: source, [forkId]: fork } = editors.getSnapshot().editors;
-    if (!source || !fork || (source.status !== "saved" && source.status !== "saving")) return;
-    if (source.text || source.attachments.length) return;
-    if (!fork.text && !fork.attachments.length) return;
-    editors.edit(sourceId, fork.text);
-    editors.attach(sourceId, fork.attachments);
-    editors.edit(forkId, "");
-    editors.attach(forkId, []);
   }
 
   /** Opens `text` in a NEW editor, keeping the current one. False when this window has no editor
@@ -7887,6 +7935,8 @@ export function App({
       return false;
     }
     sendingKeys.current.add(key);
+    // A ref renders nothing, and the fork note's Cancel has to show that the send has begun.
+    if (forkArmed) setSendingFork(key);
     if (excerptParts.length > 0) pendingExcerptEditors.current.add(key);
     try {
       let target: { session_id: string; generation: string } | null;
@@ -8043,6 +8093,7 @@ export function App({
       return receipt !== null;
     } finally {
       sendingKeys.current.delete(key);
+      setSendingFork((current) => (current === key ? null : current));
       pendingExcerptEditors.current.delete(key);
     }
   }
@@ -14232,6 +14283,7 @@ export function App({
             <button
               type="button"
               className="btn txt sm"
+              disabled={sendingFork === key}
               onClick={() => id && void cancelFork(id, key)}
             >
               Cancel

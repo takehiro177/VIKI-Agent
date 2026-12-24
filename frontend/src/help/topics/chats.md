@@ -108,7 +108,7 @@ A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark a
 
 **Select turns to export** opens the chat and puts a checkbox on each finished turn. A bar shows how many are selected, with **Select all**, **Export Markdown** and **Export JSON with attachments**. Selecting **Select for export** under a reply shows the same bar. Press **Close selection** (×) or `Esc` to clear the selection and return to the message box. `Esc` here does not stop a running reply.
 
-**Fork** arms your next message to start a copy of the chat. Select **Cancel** in the note above the message box to stop that. Words you typed for the fork move to the chat's message box when that box is empty.
+**Fork** arms your next message to start a copy of the chat. Select **Cancel** in the note above the message box to stop that. What you typed or attached for the fork moves to the end of the chat's message box; if the box cannot take it all, the fork stays armed. A fork that is being sent cannot be cancelled.
 
 ## Chat status and Outline
 
