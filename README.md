@@ -40,7 +40,7 @@ An autonomous software factory needs collective memory, decision intelligence an
 execution. [The vision](docs/concepts.md#the-vision) explains why, and lists what VIKI Agent
 does for each today.
 
-<a href="docs/concepts.md#the-vision"><img src="docs/assets/diagrams/factory-line.svg" alt="People share one VIKI vault through Git. The Decision Engine reads active project titles and due tasks from the vault, works out the next step, then suggests, plans or starts it. The Chief Bot assigns a Kanban card to a specialist Bot, which can use the knowledge and decisions in the vault. In the development preview, the Verifier Bot checks each requirement and sends gaps back to the specialist. VIKI Agent runs the saved proof command before and after an authorized merge. Your answers and the lessons you approve go back into the vault." width="100%" /></a>
+<a href="docs/concepts.md#the-vision"><img src="docs/assets/diagrams/factory-line.svg" alt="People share one VIKI vault through Git. The Decision Engine reads active project titles and due tasks from the vault, works out the next step, then suggests, plans or starts it. The Chief Bot assigns a Kanban card to a specialist Bot, which can use the knowledge and decisions in the vault. In the development preview, the Verifier Bot checks each requirement and sends gaps back to the specialist. VIKI Agent runs the saved proof command before and after an authorized merge. Your answers go back into the vault." width="100%" /></a>
 
 The diagram shows the [Verifier preview](docs/bots.md#verifier-preview), where you can authorize
 automatic merges.

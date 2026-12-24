@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 968 470" role="img" aria-labelledby="fl-title fl-desc" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
   <title id="fl-title">How the VIKI vault guides the Decision Engine and Bots in the Verifier preview</title>
-  <desc id="fl-desc">People share one VIKI vault through Git. The Decision Engine reads active project titles and due tasks from the vault, works out the next step, then suggests, plans or starts it. The Chief Bot assigns a Kanban card to a specialist Bot, which can use the knowledge and decisions in the vault. In the development preview, the Verifier Bot checks each requirement and sends gaps back to the specialist. VIKI Agent runs the saved proof command before and after an authorized merge. Your answers and the lessons you approve go back into the vault.</desc>
+  <desc id="fl-desc">People share one VIKI vault through Git. The Decision Engine reads active project titles and due tasks from the vault, works out the next step, then suggests, plans or starts it. The Chief Bot assigns a Kanban card to a specialist Bot, which can use the knowledge and decisions in the vault. In the development preview, the Verifier Bot checks each requirement and sends gaps back to the specialist. VIKI Agent runs the saved proof command before and after an authorized merge. Your answers go back into the vault.</desc>
   <metadata>Git logo by Jason Long, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/). Original white logomark from https://git-scm.com/images/logos/downloads/Git-Icon-White.svg, scaled to fit.</metadata>
   <defs>
     <marker id="fl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#8f8f8f"/></marker>
@@ -61,7 +61,7 @@
   <text x="800" y="253" text-anchor="middle" font-size="14" fill="#b3b3b3">checks again</text>
   <text x="800" y="277" text-anchor="middle" font-size="14" fill="#b3b3b3">after merge</text>
   <text x="341" y="357" text-anchor="end" font-size="14" fill="#b3b3b3">knowledge and decisions</text>
-  <text x="577" y="357" font-size="14" fill="#b3b3b3">your answers and approved lessons</text>
+  <text x="577" y="357" font-size="14" fill="#b3b3b3">your answers</text>
 
   <rect x="2" y="380" width="964" height="72" rx="8" fill="#111111" stroke="#333333"/>
   <text x="22" y="410" font-size="18" font-weight="600" fill="#f8f8ff">VIKI vault</text>

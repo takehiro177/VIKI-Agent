@@ -95,7 +95,7 @@ You choose what Decision can start. Kanban has separate controls for automatic w
 | Part | What it does | Why it helps |
 |---|---|---|
 | Markdown vault | Holds what people know, what they decided and why, as notes you can read, link, search and attach as excerpts | The next person, chat or Bot can start from a decision instead of making it again |
-| Decision (the Decision Engine) | Uses local rules and an optional model to weigh what needs attention against your goals, recent activity and feedback | Works out what should happen next, then suggests it, prepares a plan or starts work you allow |
+| Decision (the Decision Engine) | Applies local rules to what needs attention. The optional Decision model also weighs it against your goals, recent activity and feedback | Works out what should happen next, then suggests it, prepares a plan or starts work you allow |
 | Bots | Chief assigns a card, a specialist does the work and Checker checks each requirement | The work reaches a checked result, and a question only a person can settle comes back to you |
 | Chat agent | Uses the installed Claude Code or Codex CLI for the conversation and presents its tool activity and permission requests | Lets you review the work from the chat |
 | Project | Connects a trusted code repository to chat, its worktrees, git health and pull requests | Lets you inspect a change in its project context |
